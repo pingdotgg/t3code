@@ -1,3 +1,4 @@
+import type { SettingsTextDrafts } from "@t3tools/client-runtime/settings-text-drafts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
@@ -5,7 +6,14 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
-import { createContext, type ReactNode, useContext } from "react";
+import {
+  createContext,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+  useContext,
+  useState,
+} from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
@@ -20,6 +28,9 @@ import {
 } from "./scopedSettings";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
+
+/** By setting and selection. Kept here because a settings page remounts when the selection changes. */
+type FailedSettingTexts = Readonly<Record<string, SettingsTextDrafts<"text">>>;
 
 type ProjectFileMember = readonly [
   environmentId: EnvironmentId,
@@ -116,6 +127,8 @@ const SettingsScopeContext = createContext<
       deviceOnly: boolean;
       search: SettingsScopeSearch;
       selectScope: (next: SettingsScopeSearch) => void;
+      failedTexts: FailedSettingTexts;
+      setFailedTexts: Dispatch<SetStateAction<FailedSettingTexts>>;
     })
   | null
 >(null);
@@ -135,7 +148,15 @@ export function SettingsScopeProvider({
   children: ReactNode;
 }) {
   const resolved = useResolvedSettingsScope(search, singleEnvironment);
-  const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
+  const [failedTexts, setFailedTexts] = useState<FailedSettingTexts>({});
+  const value = {
+    ...resolved,
+    singleEnvironment,
+    deviceOnly,
+    selectScope: onChange,
+    failedTexts,
+    setFailedTexts,
+  };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }
 

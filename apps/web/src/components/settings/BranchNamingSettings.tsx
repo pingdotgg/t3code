@@ -8,6 +8,7 @@ import { Textarea } from "../ui/textarea";
 import { SettingsRow, SettingResetButton } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
+import { useFailedSettingText } from "./useFailedSettingText";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -33,6 +34,14 @@ export function BranchNamingSettings() {
   const modeMixed = useScopedSettingsMixed(["branchNamingMode"]);
   const prefixMixed = useScopedSettingsMixed(["branchNamePrefix"]);
   const instructionsMixed = useScopedSettingsMixed(["branchNameInstructions"]);
+  const failedPrefix = useFailedSettingText(
+    "branchNamePrefix",
+    prefixMixed ? null : settings.branchNamePrefix,
+  );
+  const failedInstructions = useFailedSettingText(
+    "branchNameInstructions",
+    instructionsMixed ? null : settings.branchNameInstructions,
+  );
 
   return (
     <>
@@ -95,16 +104,17 @@ export function BranchNamingSettings() {
             settings.branchNamePrefix !== DEFAULT_SERVER_SETTINGS.branchNamePrefix ? (
               <SettingResetButton
                 ariaLabel={gt`Reset branch prefix to default`}
-                onClick={() =>
-                  updateSettings({ branchNamePrefix: DEFAULT_SERVER_SETTINGS.branchNamePrefix })
-                }
+                onClick={() => {
+                  failedPrefix.forget();
+                  updateSettings({ branchNamePrefix: DEFAULT_SERVER_SETTINGS.branchNamePrefix });
+                }}
               />
             ) : null
           }
           control={
             <Input
               dir="ltr"
-              key={`${scopeKey}:${prefixMixed}:${settings.branchNamePrefix}`}
+              key={`${scopeKey}:${prefixMixed}:${settings.branchNamePrefix}:${failedPrefix.text}`}
               aria-label={gt`Branch prefix`}
               autoCapitalize="none"
               spellCheck={false}
@@ -114,12 +124,17 @@ export function BranchNamingSettings() {
               placeholder={
                 prefixMixed ? gt({ context: "values differ across targets" })`Mixed` : gt`No prefix`
               }
-              defaultValue={prefixMixed ? "" : settings.branchNamePrefix}
+              defaultValue={failedPrefix.text ?? (prefixMixed ? "" : settings.branchNamePrefix)}
               onBlur={(event) => {
-                const value = event.target.value.trim();
-                if (prefixEdited.current && (prefixMixed || value !== settings.branchNamePrefix))
-                  updateSettings({ branchNamePrefix: value });
+                if (!prefixEdited.current) return;
                 prefixEdited.current = false;
+                failedPrefix.forget();
+                const value = event.target.value.trim();
+                if (prefixMixed || value !== settings.branchNamePrefix)
+                  updateSettings(
+                    { branchNamePrefix: value },
+                    { onFailed: () => failedPrefix.keep(value) },
+                  );
               }}
             />
           }
@@ -135,33 +150,41 @@ export function BranchNamingSettings() {
             instructionsMixed || settings.branchNameInstructions !== "" ? (
               <SettingResetButton
                 ariaLabel={gt`Reset branch naming instructions to default`}
-                onClick={() => updateSettings({ branchNameInstructions: "" })}
+                onClick={() => {
+                  failedInstructions.forget();
+                  updateSettings({ branchNameInstructions: "" });
+                }}
               />
             ) : null
           }
         >
           <div className="mt-3 max-w-2xl pb-3.5">
             <Textarea
-              key={`${scopeKey}:${instructionsMixed}:${settings.branchNameInstructions}`}
+              key={`${scopeKey}:${instructionsMixed}:${settings.branchNameInstructions}:${failedInstructions.text}`}
               aria-label={gt`Branch naming instructions`}
               onChange={() => {
                 instructionsEdited.current = true;
               }}
               rows={4}
-              defaultValue={instructionsMixed ? "" : settings.branchNameInstructions}
+              defaultValue={
+                failedInstructions.text ??
+                (instructionsMixed ? "" : settings.branchNameInstructions)
+              }
               placeholder={
                 instructionsMixed
                   ? gt`Mixed. Enter instructions to apply to all selected targets.`
                   : gt`Use julius/ followed by the issue ID and a short description.`
               }
               onBlur={(event) => {
-                const value = event.target.value.trim();
-                if (
-                  instructionsEdited.current &&
-                  (instructionsMixed || value !== settings.branchNameInstructions)
-                )
-                  updateSettings({ branchNameInstructions: value });
+                if (!instructionsEdited.current) return;
                 instructionsEdited.current = false;
+                failedInstructions.forget();
+                const value = event.target.value.trim();
+                if (instructionsMixed || value !== settings.branchNameInstructions)
+                  updateSettings(
+                    { branchNameInstructions: value },
+                    { onFailed: () => failedInstructions.keep(value) },
+                  );
               }}
             />
           </div>

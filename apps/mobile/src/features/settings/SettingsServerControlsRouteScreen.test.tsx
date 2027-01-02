@@ -323,6 +323,43 @@ describe("SettingsServerControlsRouteScreen", () => {
     expect(prefix().text).toBe("fix/");
   });
 
+  it.each([
+    { name: "whose save reached only one of them", typed: ["feat/"] },
+    { name: "typed back to the saved value", typed: ["feat/", "t3"] },
+  ])("does not send text for two environments $name over a newer one", async ({ typed }) => {
+    const local = environment("local", "Local");
+    const remote = environment("remote", "Remote");
+    const prefix = () => mocks.worktree.texts!.field("branchNamePrefix");
+    const show = (...targets: (typeof local)[]) =>
+      act(async () => {
+        mocks.targets = targets;
+        mocks.rerender();
+      });
+    mocks.updateSettings.mockImplementation(async ({ environmentId }) =>
+      environmentId === "remote"
+        ? AsyncResult.failure(Cause.fail("offline"))
+        : AsyncResult.success(undefined),
+    );
+    mocks.targets = [local, remote];
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    for (const text of typed) act(() => prefix().setText(text));
+    await show(local);
+    act(() => prefix().setText("fix/"));
+    await act(async () => mocks.worktree.texts!.save());
+    expect(mocks.updateSettings).toHaveBeenLastCalledWith({
+      environmentId: "local",
+      input: { patch: { branchNamePrefix: "fix/" } },
+    });
+    local.serverConfig.settings = { ...local.serverConfig.settings, branchNamePrefix: "fix/" };
+    await show(local);
+    mocks.updateSettings.mockClear();
+
+    await show(local, remote);
+    expect(mocks.worktree.texts!.changed).toBe(false);
+    await show(local);
+    expect(mocks.updateSettings).not.toHaveBeenCalled();
+  });
+
   it("disables auto-settle when a selected environment cannot save settings", () => {
     const remote = environment("remote", "Remote");
     // Auto-settle rows skip a server without auto-settlement, but the page still saves to it.

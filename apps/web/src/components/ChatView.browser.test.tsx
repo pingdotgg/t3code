@@ -33,7 +33,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { DEFAULT_CLIENT_SETTINGS, ServerSettingsError } from "@t3tools/contracts/settings";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   decodeComposerContextFragment,
@@ -2359,4 +2359,78 @@ it("the move card offers a machine that answers again once its picker is opened"
   reason = null;
   await picker.click();
   await expect.element(move).toBeEnabled();
+});
+
+// regression: #70677 the settings route remounts its page for each environment
+it("keeps a branch prefix whose save fails after typing for another environment", async () => {
+  const other = EnvironmentId.make("environment-other");
+  using _environment = installFakeEnvironment([], {
+    settings: { branchNamingMode: "static", branchNamePrefix: "t3" },
+  });
+  const saves: unknown[] = [];
+  const first = Promise.withResolvers<void>();
+  using _save = answerRpc(
+    WS_METHODS.serverUpdateSettings,
+    (input: { patch: unknown }, environmentId) => {
+      saves.push([environmentId, input.patch]);
+      return Effect.promise(() =>
+        environmentId === other ? Promise.resolve() : first.promise,
+      ).pipe(
+        Effect.andThen(
+          Effect.fail(
+            new ServerSettingsError({ settingsPath: "settings.json", operation: "write-file" }),
+          ),
+        ),
+      );
+    },
+  );
+  await using cleanup = new AsyncDisposableStack();
+  cleanup.defer(async () => {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, other);
+  });
+  await using app = await openApp(`/settings/worktrees?machine=${ENVIRONMENT_ID}`);
+  const connectionId = "bearer:other";
+  await runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.register,
+    new BearerConnectionRegistration({
+      target: new BearerConnectionTarget({ environmentId: other, label: "Other", connectionId }),
+      profile: new BearerConnectionProfile({
+        connectionId,
+        environmentId: other,
+        label: "Other",
+        httpBaseUrl: "http://other.test",
+        wsBaseUrl: "ws://other.test",
+      }),
+      credential: new BearerConnectionCredential({ token: "token" }),
+    }),
+  );
+  const show = (machine: EnvironmentId) =>
+    app.router.navigate({ to: "/settings/worktrees", search: { machine } });
+  const prefix = page.getByRole("textbox", { name: "Branch prefix" });
+  const type = async (text: string) => {
+    await expect.element(prefix).toBeEnabled();
+    await userEvent.fill(prefix, text);
+    await userEvent.tab();
+  };
+
+  await type("feat/");
+  await show(other);
+  await expect.element(prefix).toHaveValue("t3");
+  await type("fix/");
+  await vi.waitFor(() =>
+    expect(saves).toEqual([
+      [ENVIRONMENT_ID, { branchNamePrefix: "feat/" }],
+      [other, { branchNamePrefix: "fix/" }],
+    ]),
+  );
+  first.resolve();
+  await show(ENVIRONMENT_ID);
+  await expect.element(prefix).toHaveValue("feat/");
+  // Shown only: a field that was not edited saves nothing.
+  (prefix.element() as HTMLInputElement).focus();
+  await userEvent.tab();
+  await show(other);
+  await expect.element(prefix).toHaveValue("fix/");
+  expect(saves).toHaveLength(2);
 });

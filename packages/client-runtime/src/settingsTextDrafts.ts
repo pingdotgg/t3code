@@ -1,6 +1,6 @@
 /** Text typed into the fields of a settings page and not saved yet. */
 export interface SettingsTextDrafts<Key extends string> {
-  /** What the text is saved to. The page saves it before another selection replaces it. */
+  /** What the text is saved to, as its targets joined by commas. */
   readonly targetsKey: string;
   readonly texts: Partial<
     Record<
@@ -50,15 +50,16 @@ export function withSettingsTextDraft<Key extends string>(
 
 /**
  * Notes the texts of a save, so a server that reports one back late does not count as someone
- * else's change over what was typed since.
+ * else's change over what was typed since. The texts it does not send are dropped: they are what
+ * is saved, and kept they would be sent over a newer value once the targets differ.
  */
 export function withSentTexts<Key extends string>(
   drafts: SettingsTextDrafts<Key>,
   patch: Partial<Record<Key, string>>,
 ): SettingsTextDrafts<Key> {
-  const texts = { ...drafts.texts };
+  const texts: SettingsTextDrafts<Key>["texts"] = {};
   for (const key of Object.keys(patch) as Key[]) {
-    const draft = texts[key];
+    const draft = drafts.texts[key];
     const sent = patch[key];
     if (draft !== undefined && sent !== undefined) {
       texts[key] = { ...draft, over: [...new Set(draft.over).add(sent)] };
@@ -81,26 +82,25 @@ export function forgetSavedTextDrafts<Key extends string>(
   return { ...drafts, texts };
 }
 
-/** The texts being typed, and the unsaved texts of selections left before them. */
+/** The texts being typed, and the ones typed for the selection before, whose save may yet fail. */
 export interface SettingsTextDraftsBySelection<Key extends string> {
   readonly current: SettingsTextDrafts<Key> | null;
-  /** By `targetsKey`. Only texts no save is known to have stored, so it is empty as a rule. */
-  readonly left: Readonly<Record<string, SettingsTextDrafts<Key>>>;
+  /** One selection only, so typing never walks or copies a list of them. */
+  readonly left: SettingsTextDrafts<Key> | null;
 }
 
-const hasTexts = (drafts: SettingsTextDrafts<string>) => Object.keys(drafts.texts).length > 0;
+const hasTexts = (drafts: SettingsTextDrafts<string> | null) =>
+  drafts !== null && Object.keys(drafts.texts).length > 0;
 
 export function settingsTextDraftsFor<Key extends string>(
   all: SettingsTextDraftsBySelection<Key>,
   targetsKey: string,
 ): SettingsTextDrafts<Key> | null {
-  return all.current?.targetsKey === targetsKey ? all.current : (all.left[targetsKey] ?? null);
+  if (all.current?.targetsKey === targetsKey) return all.current;
+  return all.left?.targetsKey === targetsKey ? all.left : null;
 }
 
-/**
- * The first edit of another selection sets the texts before it aside rather than dropping them:
- * their save may still be running, and it may fail.
- */
+/** The first edit of another selection sets the texts before it aside rather than dropping them. */
 export function typeSettingsText<Key extends string>(
   all: SettingsTextDraftsBySelection<Key>,
   targetsKey: string,
@@ -111,26 +111,57 @@ export function typeSettingsText<Key extends string>(
   if (current === null || current.targetsKey === targetsKey) {
     return { current: withSettingsTextDraft(current, targetsKey, key, edit), left };
   }
-  const returning = left[targetsKey];
-  const next = withSettingsTextDraft(returning ?? null, targetsKey, key, edit);
-  if (returning === undefined && !hasTexts(current)) return { current: next, left };
-  const others = { ...left };
-  delete others[targetsKey];
-  if (hasTexts(current)) others[current.targetsKey] = current;
-  return { current: next, left: others };
+  const returning = left?.targetsKey === targetsKey ? left : null;
+  return {
+    current: withSettingsTextDraft(returning, targetsKey, key, edit),
+    left: hasTexts(current) ? current : returning === null ? left : null,
+  };
 }
 
-/** Replaces the texts of one selection, wherever they are kept. Without texts they are dropped. */
+/** Replaces the texts of one selection, wherever they are kept. */
 export function putSettingsTextDrafts<Key extends string>(
   all: SettingsTextDraftsBySelection<Key>,
   drafts: SettingsTextDrafts<Key>,
 ): SettingsTextDraftsBySelection<Key> {
-  if (all.current?.targetsKey === drafts.targetsKey) return { ...all, current: drafts };
-  if (all.left[drafts.targetsKey] === undefined && !hasTexts(drafts)) return all;
-  const left = { ...all.left };
-  if (hasTexts(drafts)) left[drafts.targetsKey] = drafts;
-  else delete left[drafts.targetsKey];
-  return { ...all, left };
+  if (all.current?.targetsKey === drafts.targetsKey) {
+    return hasTexts(all.current) || hasTexts(drafts) ? { ...all, current: drafts } : all;
+  }
+  if (all.left?.targetsKey !== drafts.targetsKey) return all;
+  return { ...all, left: hasTexts(drafts) ? drafts : null };
+}
+
+/**
+ * `sent` replaces the texts it was made from. Another selection's text for a target `sent` saves a
+ * different text to is dropped: its targets now differ, which would make it look unsaved and send
+ * it over the newer one.
+ */
+export function putSentSettingsTexts<Key extends string>(
+  all: SettingsTextDraftsBySelection<Key>,
+  sent: SettingsTextDrafts<Key>,
+  patch: Partial<Record<Key, string>>,
+): SettingsTextDraftsBySelection<Key> {
+  const older = (drafts: SettingsTextDrafts<Key> | null) => {
+    if (drafts === null || drafts.targetsKey === sent.targetsKey) return drafts;
+    const replaced = (Object.keys(patch) as Key[]).filter((key) => {
+      const text = drafts.texts[key]?.text.trim();
+      return text !== undefined && text !== patch[key];
+    });
+    const targets = sent.targetsKey.split(",");
+    if (
+      replaced.length === 0 ||
+      !drafts.targetsKey.split(",").some((target) => targets.includes(target))
+    ) {
+      return drafts;
+    }
+    const texts = { ...drafts.texts };
+    for (const key of replaced) delete texts[key];
+    return { ...drafts, texts };
+  };
+  const placed = putSettingsTextDrafts(all, sent);
+  const current = older(placed.current);
+  const left = older(placed.left);
+  if (current === placed.current && left === placed.left) return placed;
+  return { current, left: hasTexts(left) ? left : null };
 }
 
 /** `forgetSavedTextDrafts` for the selection `sent` was saved to, which may have been left since. */

@@ -1,5 +1,6 @@
 import {
   forgetSavedSelectionTexts,
+  putSentSettingsTexts,
   putSettingsTextDrafts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
@@ -24,7 +25,7 @@ export function useWorktreeTexts(props: {
   const { targetsKey, saved, write } = props;
   const [allDrafts, setAllDrafts] = useState<SettingsTextDraftsBySelection<WorktreeTextKey>>({
     current: null,
-    left: {},
+    left: null,
   });
   const drafts = settingsTextDraftsFor(allDrafts, targetsKey);
   const [discards, setDiscards] = useState(0);
@@ -53,9 +54,10 @@ export function useWorktreeTexts(props: {
       setDiscards((count) => count + 1);
     },
     save: () => {
-      if (!changed || drafts === null) return;
+      if (drafts === null) return;
       const sent = withSentTexts(drafts, patch);
-      setAllDrafts((all) => putSettingsTextDrafts(all, sent));
+      setAllDrafts((all) => putSentSettingsTexts(all, sent, patch));
+      if (!changed) return;
       void write(patch).then((done) => {
         if (done) setLanded({ drafts: sent, patch });
       });

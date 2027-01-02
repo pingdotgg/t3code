@@ -55,6 +55,7 @@ import { SettingsGroup } from "./SettingsGroup";
 import type { ScopedSettingsTarget } from "./scopedSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
+import { useFailedSettingText } from "./useFailedSettingText";
 import {
   useClearScopedSettings,
   useScopedSettings,
@@ -73,6 +74,10 @@ export function WorktreesDirectoryRow() {
   const mixed = useScopedSettingsMixed(["worktreesDirectory"]);
   const edited = useRef(false);
   const draft = useRef("");
+  const failed = useFailedSettingText(
+    "worktreesDirectory",
+    mixed ? null : settings.worktreesDirectory,
+  );
   if (
     connectedEnvironments.some(
       (environment) =>
@@ -92,19 +97,22 @@ export function WorktreesDirectoryRow() {
         mixed || settings.worktreesDirectory !== "" ? (
           <SettingResetButton
             ariaLabel={gt`Reset worktree location to default`}
-            onClick={() => updateSettings({ worktreesDirectory: "" })}
+            onClick={() => {
+              failed.forget();
+              updateSettings({ worktreesDirectory: "" });
+            }}
           />
         ) : null
       }
       control={
         <Input
-          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}`}
+          key={`${scopeKey}:${mixed}:${settings.worktreesDirectory}:${failed.text}`}
           aria-label={gt`Worktree location`}
           autoCapitalize="none"
           spellCheck={false}
           placeholder={mixed ? gt`Mixed` : gt`Default`}
           dir="ltr"
-          defaultValue={mixed ? "" : settings.worktreesDirectory}
+          defaultValue={failed.text ?? (mixed ? "" : settings.worktreesDirectory)}
           onFocus={(event) => {
             draft.current = event.target.value;
           }}
@@ -114,10 +122,12 @@ export function WorktreesDirectoryRow() {
             event.target.value = draft.current;
           }}
           onBlur={(event) => {
-            const value = event.target.value.trim();
-            if (edited.current && (mixed || value !== settings.worktreesDirectory))
-              updateSettings({ worktreesDirectory: value });
+            if (!edited.current) return;
             edited.current = false;
+            failed.forget();
+            const value = event.target.value.trim();
+            if (mixed || value !== settings.worktreesDirectory)
+              updateSettings({ worktreesDirectory: value }, { onFailed: () => failed.keep(value) });
           }}
         />
       }
