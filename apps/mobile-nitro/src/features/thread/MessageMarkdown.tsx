@@ -949,7 +949,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
-    if (!text.includes("![")) return EMPTY_MEDIA_STATE;
+    if (!text.includes("![") && !/<img\b/i.test(text)) return EMPTY_MEDIA_STATE;
     const parts = markdownParts(text);
     const images: MarkdownImage[] = [];
     const nestedAssets: InlineAssetEntry[] = [];
