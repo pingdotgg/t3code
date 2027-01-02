@@ -249,4 +249,10 @@ describe("searchSettings", () => {
       expect(isSettingsSearchScopeAvailable(scope, "checkout")).toBe(true);
     }
   });
+
+  it("opens Fast worktree checkout under All environments", () => {
+    const { scope } = getSettingsSearchTargetScope("worktree-fast-checkout")!;
+    expect(isSettingsSearchScopeAvailable(scope, "all")).toBe(true);
+    expect(isSettingsSearchScopeAvailable(scope, "environment")).toBe(true);
+  });
 });
