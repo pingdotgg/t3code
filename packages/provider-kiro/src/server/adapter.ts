@@ -2,6 +2,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import type { ThreadTokenUsageSnapshot } from "@t3tools/contracts/providerRuntime";
 import type { KiroSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -54,7 +55,149 @@ const KIRO_DEFAULT_MODEL = "default";
 const KIRO_COMPACT_METHOD = "_kiro/session/compact";
 const KIRO_STEER_METHOD = "_session/steer";
 const KIRO_FALLBACK_DEFAULT_MODEL = "auto";
+
+/**
+ * Kiro model ids and context windows documented at https://kiro.dev/docs/models/,
+ * for Kiro CLIs whose model list reports no windows. The docs round GPT-5.6 to 1M;
+ * `--list-models --format json` reports its exact window.
+ */
+const KIRO_MODEL_CONTEXT_WINDOWS: Readonly<Record<string, number>> = {
+  "gpt-5.6-sol": 986_000,
+  "gpt-5.6-terra": 986_000,
+  "gpt-5.6-luna": 986_000,
+  "claude-fable-5.1": 1_000_000,
+  "claude-opus-5.5": 1_000_000,
+  "claude-sonnet-5.5": 1_000_000,
+  "claude-haiku-5.5": 1_000_000,
+  "claude-opus-5": 1_000_000,
+  "claude-opus-4.8": 1_000_000,
+  "claude-opus-4.7": 1_000_000,
+  "claude-opus-4.6": 1_000_000,
+  "claude-opus-4.5": 200_000,
+  "claude-sonnet-5": 1_000_000,
+  "claude-sonnet-4.6": 1_000_000,
+  "claude-sonnet-4.5": 200_000,
+  "claude-sonnet-4.0": 200_000,
+  "claude-haiku-4.5": 200_000,
+  "kimi-k3": 1_000_000,
+  "deepseek-3.2": 128_000,
+  "minimax-m2.5": 200_000,
+  "glm-5": 200_000,
+  "minimax-m2.1": 200_000,
+  "qwen3-coder-next": 256_000,
+};
+
+/** Kiro's id for the selected model: "Kiro default" is the model Kiro's list named. */
+function kiroSelectedModelId(
+  selection: ModelSelection,
+  listed: KiroListedContextWindows | undefined,
+): string {
+  const model = selection.model.trim();
+  return model === KIRO_DEFAULT_MODEL && listed !== undefined ? listed.defaultModelId : model;
+}
+
+/** The window Kiro's model list reported, else the documented one. */
+export function kiroModelContextWindow(
+  selection: ModelSelection,
+  listed?: KiroListedContextWindows,
+): number | undefined {
+  const model = kiroSelectedModelId(selection, listed);
+  return (
+    listed?.byModelId.get(model) ??
+    (Object.hasOwn(KIRO_MODEL_CONTEXT_WINDOWS, model)
+      ? KIRO_MODEL_CONTEXT_WINDOWS[model]
+      : undefined)
+  );
+}
+
+const KiroContextPercentage = Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+const decodeKiroSessionContextUsage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    contextUsage: Schema.Struct({
+      usagePercentage: KiroContextPercentage,
+      summarizationThreshold: Schema.optional(KiroContextPercentage),
+      truncationThreshold: Schema.optional(KiroContextPercentage),
+    }),
+  }),
+);
+const decodeKiroLiveContextUsage = Schema.decodeUnknownOption(
+  Schema.Struct({
+    kiro: Schema.Struct({
+      contextUsage: Schema.Struct({ usagePercentage: KiroContextPercentage }),
+    }),
+  }),
+);
+
+function kiroContextUsageSnapshot(input: {
+  readonly selection: ModelSelection;
+  readonly session: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  readonly usagePercentage: number;
+  readonly listed: KiroListedContextWindows | undefined;
+}): ThreadTokenUsageSnapshot | null {
+  const maxTokens = kiroModelContextWindow(input.selection, input.listed);
+  if (maxTokens === undefined) return null;
+  const metadata = Option.getOrUndefined(
+    decodeKiroSessionContextUsage(input.session.sessionSetupResult._meta),
+  );
+  const threshold = metadata?.contextUsage.summarizationThreshold;
+  return {
+    usedTokens: Math.round((input.usagePercentage / 100) * maxTokens),
+    maxTokens,
+    ...(threshold === undefined || threshold <= 0
+      ? {}
+      : {
+          compactsAutomatically: true,
+          autoCompactThreshold: Math.round((threshold / 100) * maxTokens),
+        }),
+  };
+}
+
+export function kiroContextUsageFromSession(input: {
+  readonly selection: ModelSelection;
+  readonly session: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  readonly listed?: KiroListedContextWindows | undefined;
+}): ThreadTokenUsageSnapshot | null | undefined {
+  const modelOption = findKiroModelOption(input.session.sessionSetupResult.configOptions ?? []);
+  const loadedModel = (
+    modelOption?.type === "select"
+      ? modelOption.currentValue
+      : input.session.sessionSetupResult.models?.currentModelId
+  )?.trim();
+  // Kiro's load can name no model, which says nothing against the reading T3 already saved.
+  if (!loadedModel) return undefined;
+  const metadata = Option.getOrUndefined(
+    decodeKiroSessionContextUsage(input.session.sessionSetupResult._meta),
+  );
+  if (metadata === undefined || loadedModel !== kiroSelectedModelId(input.selection, input.listed))
+    return null;
+  return kiroContextUsageSnapshot({
+    ...input,
+    usagePercentage: metadata.contextUsage.usagePercentage,
+    listed: input.listed,
+  });
+}
+
+export function kiroContextUsageFromSessionUpdate(input: {
+  readonly selection: ModelSelection;
+  readonly session: AcpSessionRuntime.AcpSessionRuntimeStartResult;
+  readonly notification: EffectAcpSchema.SessionNotification;
+  readonly listed?: KiroListedContextWindows | undefined;
+}): ThreadTokenUsageSnapshot | null | undefined {
+  if (input.notification.update.sessionUpdate !== "session_info_update") return undefined;
+  const metadata = Option.getOrUndefined(
+    decodeKiroLiveContextUsage(input.notification.update._meta),
+  );
+  if (metadata === undefined) return undefined;
+  return kiroContextUsageSnapshot({
+    selection: input.selection,
+    session: input.session,
+    usagePercentage: metadata.kiro.contextUsage.usagePercentage,
+    listed: input.listed,
+  });
+}
+
 import { KiroProviderCapabilities } from "./constants.ts";
+import type { KiroListedContextWindows } from "./status.ts";
 
 const KiroCompactResult = Schema.Struct({ success: Schema.Boolean });
 const decodeKiroCompactResult = Schema.decodeUnknownOption(KiroCompactResult);
@@ -171,6 +314,8 @@ export interface KiroAdapterOptions {
    * default). Absent, it is `auto`.
    */
   readonly defaultModel?: Effect.Effect<string>;
+  /** The context windows the provider snapshot's latest `--list-models` reported. */
+  readonly listedContextWindows?: () => KiroListedContextWindows | undefined;
   /** Replaces the `kiro-cli` launch (replay tests). Kiro's session setup still applies. */
   readonly makeRuntime?: (
     input: AcpAdapterRuntimeInput,
@@ -517,6 +662,12 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
     driver: KIRO_PROVIDER,
     runtimeHarness: "Kiro",
     capabilities: KiroProviderCapabilities,
+    getModelContextWindow: (selection) =>
+      kiroModelContextWindow(selection, options.listedContextWindows?.()),
+    contextUsageFromSession: (input) =>
+      kiroContextUsageFromSession({ ...input, listed: options.listedContextWindows?.() }),
+    contextUsageFromSessionUpdate: (input) =>
+      kiroContextUsageFromSessionUpdate({ ...input, listed: options.listedContextWindows?.() }),
     deferMcpTools: "proxy",
     // Kiro V3 loads the user's hooks only when the client opts in. `v2` makes
     // Kiro run them itself; `enabled` alone hands them to the client as
@@ -579,9 +730,13 @@ export type KiroAdapterDriverEnv =
   | ProviderEventLoggers.ProviderEventLoggers
   | ProviderHost.ProviderHost;
 
-/** `defaultModel` reads Kiro's id for "Kiro default" from the provider snapshot. */
+/**
+ * `defaultModel` reads Kiro's id for "Kiro default" from the provider snapshot;
+ * `listedContextWindows` reads the windows its model list reported.
+ */
 export const makeKiroAdapterDriver = (
   defaultModel: Effect.Effect<string>,
+  listedContextWindows?: () => KiroListedContextWindows | undefined,
 ): ProviderAdapterDriver<KiroSettings, KiroAdapterDriverEnv> => ({
   create: Effect.fn("KiroAdapterDriver.create")(
     function* (input: ProviderAdapterDriverCreateInput<KiroSettings>) {
@@ -595,6 +750,7 @@ export const makeKiroAdapterDriver = (
         environment: yield* mergeProviderInstanceEnvironment(input.environment, hostEnvironment),
         selfInvocation,
         defaultModel,
+        ...(listedContextWindows === undefined ? {} : { listedContextWindows }),
         nativeLogging: (threadId) =>
           makeNativeLogger({
             nativeEventLogger: providerEventLoggers.native,
