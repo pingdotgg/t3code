@@ -287,6 +287,7 @@ import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
 import type { ThreadContentPresentation } from "./threadContentPresentation";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
+import { createThreadEndScroll } from "./threadEndScroll";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
 import { threadOpens } from "../../state/threadOpens";
@@ -806,6 +807,7 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  const [endScroll] = useState(createThreadEndScroll);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1874,9 +1876,12 @@ function ThreadDetailBody(
 
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();
-    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false }).catch(() => {
-      freeze.set(false);
-    });
+    const settleEndScroll = endScroll?.trackListScroll();
+    void scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false })
+      .catch(() => {
+        freeze.set(false);
+      })
+      .then(() => settleEndScroll?.(listRef.current));
   };
 
   const showScrollToEndButton = !props.draftMode && contentPresentationKind === "ready" && !isAtEnd;
@@ -1893,6 +1898,7 @@ function ThreadDetailBody(
   // in output; the held anchor keeps the row still until a scroll or scroll to end releases it.
   const releaseEndFollowForSelection = () => {
     clearFeedLongPress();
+    endScroll?.cancel();
     const list = listRef.current;
     list?.cancelScroll();
     list?.anchorVisibleContent();
@@ -1994,6 +2000,7 @@ function ThreadDetailBody(
     activeWorkStartedAt: props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
+    endScroll,
     freeze,
     anchorMessageId,
     openAtLastUserMessage,
