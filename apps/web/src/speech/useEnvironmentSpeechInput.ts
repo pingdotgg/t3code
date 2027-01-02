@@ -704,18 +704,22 @@ export function useEnvironmentSpeechInput(input: HookInput) {
       latestRef.current.destinationSession === destinationSession &&
       latestRef.current.input.ownerKey === owner &&
       !latestRef.current.input.disabled;
+    // At an error nothing of this press is running, and the failure may be another draft's.
+    const cancelTake = () => {
+      if (destinationSession.getSnapshot().state.phase !== "error") destinationSession.cancel();
+    };
     const handleStatus = async (latestStatus: EnvironmentSpeechStatus) => {
       if (!stillCurrent()) return;
       setStatus({ prepared, value: latestStatus });
       if (!latestStatus.supported) {
-        destinationSession.cancel();
+        cancelTake();
         toastManager.add({
           type: "error",
           title: m(msg("Voice input is not available")),
           description: latestStatus.reason,
         });
       } else if (latestStatus.state === "missing-model") {
-        destinationSession.cancel();
+        cancelTake();
         await loadSetupCatalog(prepared, latestStatus.modelId, latestStatus.benchmarkTier, request);
       }
     };

@@ -17,7 +17,8 @@ import { createVoiceInputTarget } from "../voice-input/voiceInputSession";
 
 const voice = vi.hoisted(() => ({
   attempt: Promise.withResolvers<PromiseWithResolvers<string>>(),
-  deleted: 0,
+  takes: 0,
+  deleted: [] as string[],
 }));
 
 vi.mock("../../native/voiceTranscription", () => ({ getLocalVoiceTranscriber: vi.fn() }));
@@ -60,9 +61,11 @@ vi.mock("../../lib/audioSession", () => ({
 vi.mock("expo-audio", () => ({
   AudioModule: {
     AudioRecorder: class {
-      uri = "file:///voice.m4a";
+      uri = "";
       addListener = () => ({ remove: () => {} });
-      prepareToRecordAsync = async () => {};
+      prepareToRecordAsync = async () => {
+        this.uri = `file:///voice-${++voice.takes}.m4a`;
+      };
       record = () => {};
       stop = async () => {};
       release = () => {};
@@ -75,8 +78,9 @@ vi.mock("expo-audio", () => ({
 }));
 vi.mock("expo-file-system", () => ({
   File: class {
+    constructor(readonly uri: string) {}
     delete() {
-      voice.deleted++;
+      voice.deleted.push(this.uri);
     }
   },
 }));
@@ -365,11 +369,12 @@ it("deletes every failed recording when dictation is turned off", async () => {
     await stopped;
   }
   expect(session.getSnapshot().state.phase).toBe("error");
-  voice.deleted = 0;
+  voice.deleted = [];
   appAtomRegistry.set(
     mobilePreferencesAtom as never,
     AsyncResult.success({ dictationEnabled: false }) as never,
   );
-  expect(voice.deleted).toBe(2);
+  const takes = [voice.takes - 1, voice.takes].map((take) => `file:///voice-${take}.m4a`);
+  expect(voice.deleted.toSorted()).toEqual(takes);
   expect(session.getSnapshot().state.phase).toBe("idle");
 });

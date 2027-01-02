@@ -249,7 +249,18 @@ describe("environment voice input", () => {
     for (const id of open.keys()) {
       harness.setDraft(open.get(id)!);
       recorder.uri = `${id}`;
-      await controller.start(() => harness.setDraft(open.get(id - 1) ?? null));
+      const start = () => controller.start(() => harness.setDraft(open.get(id - 1) ?? null));
+      if (id === 6) {
+        // A take at the limit that is cancelled deletes only itself.
+        recorder.uri = "cancelled";
+        await start();
+        controller.cancel();
+        await vi.waitFor(() => expect(controller.currentState.hasRetainedRetry).toBe(true));
+        expect(harness.deleted.splice(0)).toEqual(["cancelled"]);
+        harness.setDraft(open.get(id)!);
+        recorder.uri = "6";
+      }
+      await start();
       await controller.stop();
     }
     expect(harness.deleted).toEqual(["1"]);

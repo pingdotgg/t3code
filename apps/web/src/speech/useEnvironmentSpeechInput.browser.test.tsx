@@ -832,6 +832,29 @@ it("retries a failed dictation with its own cleanup after another draft dictated
   );
 });
 
+it("keeps a failed dictation when another draft finds the speech model missing", async () => {
+  setup({ destination: "env-a" });
+  mocks.transcripts = [new Error("server error"), "kept"];
+  await using screen = await render(<Probe ownerKey="thread-a" persistent />);
+  await act(() => mocks.voice.start());
+  await act(() => mocks.voice.stop());
+  const refreshStatus = async (modelState: typeof mocks.modelState) => {
+    mocks.modelState = modelState;
+    mocks.prepared.delete("env-a");
+    await act(() => [...mocks.refreshPresentations].forEach((refresh) => refresh()));
+    await screen.rerender(<Probe ownerKey="thread-b" persistent />);
+    await vi.waitFor(() => expect(mocks.voice.status).toMatchObject({ state: modelState }));
+  };
+  await refreshStatus("missing-model");
+  await act(() => mocks.voice.start());
+  expect(mocks.voice.setup.open).toBe(true);
+  await refreshStatus("ready");
+  await screen.rerender(<Probe ownerKey="thread-a" persistent />);
+  expect(mocks.voice.state.phase).toBe("error");
+  await act(() => mocks.voice.start());
+  expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("kept", expect.anything());
+});
+
 it("keeps a raw recording when the transcription connection changes", async () => {
   setup({ destination: "env-a" });
   const key = "t3code:voice-raw-audio:v1";

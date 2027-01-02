@@ -472,7 +472,6 @@ export class VoiceInputController {
     if (this.retryRecording && this.retryRecording.ownerKey !== initiatingDraft.ownerKey) {
       this.setAside.push({ kept: this.retryRecording, state: this.state, restoreTarget });
       this.retryRecording = null;
-      if (this.setAside.length > MAX_SET_ASIDE) this.deleteKept(this.setAside.shift()!.kept);
     }
     let sessionToken: VoiceInputSession | null = null;
     const operationToken = ++this.operationToken;
@@ -802,11 +801,11 @@ export class VoiceInputController {
             fromFile &&
             recordingUri
           ) {
-            this.retryRecording = {
+            this.keepForRetry({
               uri: recordingUri,
               ownerKey: capturedDraft.ownerKey,
               transcription,
-            };
+            });
           }
           this.setFailure(transcriptionFailure(error), "retry");
         }
@@ -860,12 +859,12 @@ export class VoiceInputController {
         transcription.locale,
       );
       if (result.kind === "stale") {
-        this.retryRecording = {
+        this.keepForRetry({
           uri: recordingUri,
           ownerKey: capturedDraft.ownerKey,
           transcription,
           transcript,
-        };
+        });
         this.setError(
           msg("The draft changed while voice input was running. The transcript was not added."),
           "retry",
@@ -949,6 +948,12 @@ export class VoiceInputController {
       this.rememberRecordingUri(next.kept.uri);
       this.setState(next.state);
     }
+  }
+
+  /** The limit applies here, not at a start: a take that succeeds or is cancelled costs no Retry. */
+  private keepForRetry(kept: KeptDictation): void {
+    this.retryRecording = kept;
+    if (this.setAside.length > MAX_SET_ASIDE) this.deleteKept(this.setAside.shift()!.kept);
   }
 
   private deleteKept({ uri }: KeptDictation): void {
