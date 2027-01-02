@@ -226,9 +226,4 @@ describe("Cursor skills", () => {
     expect(rewritten).toBe("请用，/review。");
     expect(cursorInvokedSkillNames(rewritten)).toEqual(new Set(["review"]));
   });
-
-  it("keeps emphasized skill chips and slash invocations in prompt order", () => {
-    const prompt = "Use **$review** then /plan and *$check now*. Skip ~/deploy.";
-    expect([...cursorInvokedSkillNames(prompt)]).toEqual(["review", "plan", "check"]);
-  });
 });

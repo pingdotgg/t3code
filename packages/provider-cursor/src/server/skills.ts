@@ -512,7 +512,7 @@ export async function loadCursorPluginSkillNamer() {
   };
 }
 
-/** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
+/** Skills the user named, as a `$name` chip or Cursor's own `/name`, in prompt order. */
 export function cursorInvokedSkillNames(prompt: string): ReadonlySet<string> {
   // Read chips before rewriting: **$review** becomes **/review**, where the slash
   // no longer follows whitespace. Don't relax slash matching and pick up ~/review.
@@ -525,6 +525,7 @@ export function cursorInvokedSkillNames(prompt: string): ReadonlySet<string> {
   return new Set(mentions.sort((a, b) => a.start - b.start).map(({ name }) => name));
 }
 
+/** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
 export function rewriteCursorSkillMentions(
   prompt: string,
   skillNames: ReadonlySet<string>,
