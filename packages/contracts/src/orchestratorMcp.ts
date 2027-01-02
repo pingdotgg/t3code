@@ -1059,6 +1059,10 @@ export const OrchestratorMcpCaptainClaimInput = Schema.Struct({
 export type OrchestratorMcpCaptainClaimInput = typeof OrchestratorMcpCaptainClaimInput.Type;
 
 export const OrchestratorMcpCaptainClaimResult = Schema.Struct({
+  /** When the thread's last run ended, by the clock here. Null: none did, or one runs. */
+  workedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** After a takeover: when a linked captain last lost the thread, by the same clock. */
+  releasedAt: Schema.optional(IsoDateTime),
   /** What the captain's side records of a thread it now runs. Absent after a release. */
   taken: Schema.optional(
     Schema.Struct({

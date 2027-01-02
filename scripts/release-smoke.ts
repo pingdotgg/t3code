@@ -19,6 +19,7 @@ const workspaceFiles = [
   "apps/mobile/package.json",
   "apps/mobile/modules/t3-highlights/package.json",
   "apps/mobile/modules/t3-source-text/package.json",
+  "apps/mobile/modules/t3-zstd/package.json",
   "apps/mobile/modules/t3-review-diff/package.json",
   "apps/mobile/modules/t3-terminal/package.json",
   "apps/mobile-nitro/package.json",

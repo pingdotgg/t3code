@@ -4,8 +4,12 @@ import {
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestFilesViewedResult, PullRequestRef } from "@t3tools/contracts/pullRequest";
-
+import {
+  MAX_FILES_VIEWED_PRESSES,
+  type PullRequestFilesViewedResult,
+  type PullRequestRef,
+} from "@t3tools/contracts/pullRequest";
+import * as Arr from "effect/Array";
 import { getMessages, msg } from "gt-react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -65,7 +69,7 @@ interface FilesViewedScope {
   readonly listeners: Set<() => void>;
   readonly unsubscribeAnswers: () => void;
   overlay: FileViewedOverlay;
-  queued: Map<string, FileViewedPress>;
+  readonly queued: Map<string, FileViewedPress>;
   readonly sentBy: Map<string, number>;
   requests: number;
   timer: ReturnType<typeof setTimeout> | null;
@@ -93,51 +97,60 @@ export function createFilesViewedStore(deps: FilesViewedStoreDeps) {
   const settle = (scope: FilesViewedScope, answer: PullRequestFilesViewedResult | null) => {
     if (answer === null) return;
     const pending = new Set([...scope.queued.keys(), ...scope.sentBy.keys()]);
+    const states = toFileViewedStates(answer);
     const answered = new Set<string>();
     for (const path of scope.answeredFrom) {
       if (pending.has(path)) continue;
+      // Reads stop at a row limit that writes do not have: a saved mark can be missing from one.
+      if (answer.truncated && scope.overlay.get(path) && !states?.has(path)) continue;
       answered.add(path);
       scope.answeredFrom.delete(path);
     }
-    publish(
-      scope,
-      settleFileViewedOverlay(scope.overlay, toFileViewedStates(answer), pending, answered),
-    );
+    publish(scope, settleFileViewedOverlay(scope.overlay, states, pending, answered));
   };
 
   const flush = (key: string, scope: FilesViewedScope) => {
     scope.timer = null;
-    const batch = toFileViewedBatch(scope.queued);
-    if (batch.length === 0) return;
-    scope.queued = new Map();
+    const files = toFileViewedBatch(scope.queued);
+    if (files.length === 0) return;
+    scope.queued.clear();
     const request = ++scope.requests;
-    for (const file of batch) scope.sentBy.set(file.path, request);
-    void deps.send(scope.target, batch).then((result) => {
-      const mine = batch
-        .map((file) => file.path)
-        .filter((path) => scope.sentBy.get(path) === request);
-      for (const path of mine) scope.sentBy.delete(path);
-      if (!isLive(key, scope)) {
-        // The overlay this press stood in is gone, but the cached answer still predates the
-        // write, and a reader coming back to this change request would be shown that.
-        if (result._tag === "Success" || !isAtomCommandInterrupted(result)) {
-          deps.refresh(scope.target);
-        }
+    for (const file of files) scope.sentBy.set(file.path, request);
+
+    let needsRefresh = false;
+    let reported = false;
+    const writes = Arr.chunksOf(files, MAX_FILES_VIEWED_PRESSES).map(async (batch) => {
+      const result = await deps.send(scope.target, batch);
+      // A returning reader still needs a fresh answer even after the overlay is gone.
+      if (result._tag === "Success" || !isLive(key, scope)) {
+        needsRefresh ||= !isAtomCommandInterrupted(result);
         return;
       }
-      if (result._tag === "Failure") {
-        const owned = new Set(mine.filter((path) => !scope.queued.has(path)));
-        publish(scope, revertFileViewedOverlay(scope.overlay, batch, owned));
-        if (owned.size > 0 && !isAtomCommandInterrupted(result)) {
-          deps.reportFailure();
-          deps.refresh(scope.target);
-        }
-        return;
+      const owned = new Set<string>();
+      for (const { path } of batch) {
+        if (scope.sentBy.get(path) !== request) continue;
+        scope.sentBy.delete(path);
+        if (!scope.queued.has(path)) owned.add(path);
       }
-      // Answered for from the next read on, whatever it says. A push landing between the write
-      // and that read comes back as `dismissed`, and the press must not stand over it.
-      for (const path of mine) scope.answeredFrom.add(path);
-      deps.refresh(scope.target);
+      if (owned.size === 0) return;
+      publish(scope, revertFileViewedOverlay(scope.overlay, batch, owned));
+      if (!reported && !isAtomCommandInterrupted(result)) {
+        reported = true;
+        needsRefresh = true;
+        deps.reportFailure();
+      }
+    });
+
+    // Keep successes pending through intervening reads until the whole range can be refreshed.
+    // The next read then wins whatever it says: a push landing before it comes back as
+    // `dismissed`, and the press must not stand over that.
+    void Promise.all(writes).then(() => {
+      for (const { path } of files) {
+        if (scope.sentBy.get(path) !== request) continue;
+        scope.sentBy.delete(path);
+        if (!scope.queued.has(path)) scope.answeredFrom.add(path);
+      }
+      if (needsRefresh) deps.refresh(scope.target);
     });
   };
 
