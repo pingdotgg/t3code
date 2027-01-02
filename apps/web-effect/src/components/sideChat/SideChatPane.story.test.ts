@@ -9,7 +9,7 @@ import * as Story from "effect/ui/testing/Story";
 
 import { snapshotFromDetail } from "../../domain/thread/timeline.ts";
 import { serverConfig } from "../../../testkit/fixtures/ServerConfig.ts";
-import { LOCAL_ENVIRONMENT_ID } from "../../../testkit/fixtures/ViewModels.ts";
+import { LOCAL_ENVIRONMENT_ID, SHELL_STATE } from "../../../testkit/fixtures/ViewModels.ts";
 import { Toast } from "../../ui/index.ts";
 import { ComposerAsk } from "../composer/composerState.ts";
 import {
@@ -95,6 +95,41 @@ it.effect("tells its tab what changed in the side chat, once per change", () =>
         }),
       );
   }),
+);
+
+it.effect(
+  "marks its tab running while background work outlasts the turn, as apps/web (#70623)",
+  () =>
+    Effect.gen(function* () {
+      const row = { ...SHELL_STATE.threads[0]!, id: threadId, title: "Side chat" };
+      const shells = (status: string) => ({
+        ...SHELL_STATE,
+        unlistedThreads: [{ ...row, status }],
+      });
+      const s = yield* Story.make(SideChatPane, props);
+      s.keepPending("config")
+        .keepPending("client")
+        .loaded("shells", shells("idle"))
+        .loaded("thread", snapshot("Side chat", []))
+        .emitted(
+          SideChatPaneEvents.ChangedTab({
+            title: "Side chat",
+            state: null,
+            used: false,
+            readOnly: false,
+          }),
+        )
+        // The turn ended, but a command it started still runs: the list's row waits on it.
+        .loaded("shells", shells("waiting"))
+        .emitted(
+          SideChatPaneEvents.ChangedTab({
+            title: "Side chat",
+            state: "running",
+            used: false,
+            readOnly: false,
+          }),
+        );
+    }),
 );
 
 it.effect("loads a queued message into its composer to edit, as the main thread does", () =>

@@ -608,14 +608,27 @@ const forkPropOf = (
           snapshot.meta.forkTarget !== null,
       };
 
-const tabState = (snapshot: ThreadSnapshot): SideChatTabState => {
+/** The side chat's row in the environment's thread list, where its background work shows. */
+const shellRowOf = (shells: AsyncResult.AsyncResult<ShellState, unknown>, threadId: ThreadId) =>
+  Option.match(AsyncResult.value(shells), {
+    onNone: () => undefined,
+    onSome: (shell) =>
+      shell.threads.find((thread) => thread.id === threadId) ??
+      shell.unlistedThreads?.find((thread) => thread.id === threadId),
+  });
+
+const tabState = (snapshot: ThreadSnapshot, shellStatus: string | undefined): SideChatTabState => {
   if (snapshot.rows.some((row) => row._tag === "ApprovalRequest" && row.status === "pending")) {
     return "needs approval";
   }
   if (snapshot.meta.pendingQuestions.length > 0) {
     return "needs input";
   }
-  return isThreadActiveStatus(snapshot.detail.status) ? "running" : null;
+  // The list's row also counts work still running after the turn ended, as apps/web's tab does.
+  return isThreadActiveStatus(snapshot.detail.status) ||
+    (shellStatus !== undefined && isThreadActiveStatus(shellStatus))
+    ? "running"
+    : null;
 };
 
 // A fork's detail carries its source's messages; only rows are the side chat's own.
@@ -716,10 +729,16 @@ const SideChatPaneBase = Html.component({
       askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
     FocusedPane: ($) => ($.model.paneFocused === true ? $.model : $.evolve({ paneFocused: true })),
     BlurredPane: ($) => ($.model.paneFocused === true ? $.evolve({ paneFocused: false }) : $.model),
-    ReceivedShells: ($) =>
-      !$.model.listed && listedIn($.queries.shells, $.props.threadId)
-        ? $.evolve({ listed: true })
-        : $.model,
+    ReceivedShells: ($) => {
+      const step =
+        !$.model.listed && listedIn($.queries.shells, $.props.threadId)
+          ? $.evolve({ listed: true })
+          : $;
+      const snapshot = snapshotOf($.queries.thread);
+      return snapshot === null
+        ? step
+        : reportTab(step, snapshot, shellRowOf($.queries.shells, $.props.threadId)?.status);
+    },
     ReceivedUnlistedThread: ($, { thread }) => {
       const previous = $.model.unlisted;
       // apps/web useThreadLoadFailure: a retry clears the error while it runs, so the failure
@@ -740,7 +759,11 @@ const SideChatPaneBase = Html.component({
       // The server's find match lands with its loaded turns; reveal it then.
       const landed = landedFindPatch($.model, snapshot);
       return resolveForkRequest(
-        reportTab(landed === null ? $ : $.evolve(landed), snapshot),
+        reportTab(
+          landed === null ? $ : $.evolve(landed),
+          snapshot,
+          shellRowOf($.queries.shells, $.props.threadId)?.status,
+        ),
         snapshot,
         $.props.threadId,
         messagesFor($.reads.i18n.locale),
@@ -1812,10 +1835,14 @@ function announceFind<R, L>(step: SideChatPaneStep<R, L>, context: FindContext) 
 }
 
 /** Tells the parent what the side chat's tab shows, when that changed. */
-function reportTab<R, L>(step: SideChatPaneStep<R, L>, snapshot: ThreadSnapshot) {
+function reportTab<R, L>(
+  step: SideChatPaneStep<R, L>,
+  snapshot: ThreadSnapshot,
+  shellStatus: string | undefined,
+) {
   const tab: TabReport = {
     title: snapshot.detail.title,
-    state: tabState(snapshot),
+    state: tabState(snapshot, shellStatus),
     used: hasMessages(snapshot),
     readOnly: snapshot.meta.providerSubagent !== null,
   };
