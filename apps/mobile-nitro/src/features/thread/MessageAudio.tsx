@@ -7,7 +7,7 @@ import { Text, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground } from "../../lib/screenState.ts";
 import { refreshAssetUrl } from "../../state/assets.ts";
-import { type AudioPlayerStatus, createAudioPlayer } from "../../ui/AudioPlayer.ts";
+import { type AudioPlayerStatus, createAudioPlayer, playAudio } from "../../ui/AudioPlayer.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -138,7 +138,7 @@ export function MessageAudio(props: {
       if (next.error) playRequested.current = false;
       if (next.isLoaded && playRequested.current) {
         playRequested.current = false;
-        player.play();
+        playAudio(player);
       }
       if (next.isLoaded || next.error) setLoading(false);
       setStatus(next);
@@ -162,7 +162,7 @@ export function MessageAudio(props: {
     if (status.didJustFinish || (status.duration > 0 && status.currentTime >= status.duration)) {
       player.seek(0);
     }
-    player.play();
+    playAudio(player);
   };
 
   const open = () => {
