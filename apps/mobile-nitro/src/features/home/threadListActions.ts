@@ -583,10 +583,12 @@ export async function pinThread(input: Thread, restoreOrderKey?: string | null) 
 export async function unpinThread(input: Thread) {
   const thread = liveThread(input);
   if (!checkPermission(thread, m(msg("Could not unpin thread")))) return false;
-  if (readPreferences().confirmThreadUnpin && !(await confirm(unpinConfirmation([thread], m))))
-    return false;
-  // Another client may have unpinned it while the question was open.
-  return liveThread(thread).pinnedAt != null && unpinNow(thread);
+  if (readPreferences().confirmThreadUnpin) {
+    if (!(await confirm(unpinConfirmation([thread], m)))) return false;
+    // Another client may have unpinned it while the question was open.
+    if (liveThread(thread).pinnedAt == null) return false;
+  }
+  return unpinNow(thread);
 }
 
 async function unpinNow(input: Thread) {

@@ -378,14 +378,12 @@ export function useThreadListActions(): {
   };
   const confirmUnpinThread = async (thread: EnvironmentThreadShell) => {
     if (!checkThreadOperationPermission(m, thread, m(msg("Could not unpin thread")))) return false;
-    if (
-      readMobilePreferences().confirmThreadUnpin === true &&
-      !(await confirmed(unpinConfirmation([thread], m)))
-    )
-      return false;
-    // Another client may have unpinned it while the question was open.
-    const live = liveThread(thread);
-    return live.pinnedAt != null && unpinThread(live);
+    if (readMobilePreferences().confirmThreadUnpin === true) {
+      if (!(await confirmed(unpinConfirmation([thread], m)))) return false;
+      // Another client may have unpinned it while the question was open.
+      if (liveThread(thread).pinnedAt == null) return false;
+    }
+    return unpinThread(liveThread(thread));
   };
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,
