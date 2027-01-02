@@ -157,9 +157,10 @@ function threadUndoNoticeSummary(
 /** Components pass `useMessages()` so the label follows a language switch. */
 export function threadUndoLabel(
   keybindings: Parameters<typeof shortcutLabelForCommand>[0],
+  isTouch: boolean,
   resolve: MessageResolver = mSource,
 ) {
-  const shortcut = shortcutLabelForCommand(keybindings, "thread.undo");
+  const shortcut = isTouch ? null : shortcutLabelForCommand(keybindings, "thread.undo");
   return shortcut ? resolve(msg`${{ shortcut }} to undo`) : resolve(msg("Undo"));
 }
 
@@ -180,7 +181,8 @@ function setNotice(notice: UndoNotice | null) {
     const summary = threadUndoNoticeSummary(notice, m);
     if (summary === announcedSummary) return;
     announcedSummary = summary;
-    const label = threadUndoLabel(appAtomRegistry.get(primaryServerKeybindingsAtom), m);
+    const isTouch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+    const label = threadUndoLabel(appAtomRegistry.get(primaryServerKeybindingsAtom), isTouch, m);
     announce(m(msg`${{ summary }}, ${{ label }}`), "thread-undo-notice");
   });
 }
