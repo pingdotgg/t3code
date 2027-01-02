@@ -829,6 +829,104 @@ describe("IdleCompactionService", () => {
     }),
   );
 
+  it.effect("keeps a scheduled run's warm cache while its delegated task is still running", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const taskId = ScheduledTaskId.make("task-1");
+      const base = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      const run = base.runs[0]!;
+      const data: IdleCompactionRecords = {
+        ...base,
+        messages: [{ ...base.messages[0]!, scheduledTaskId: taskId }],
+        turnItems: [
+          {
+            id: TurnItemId.make("delegated-task"),
+            type: "subagent",
+            threadId,
+            runId,
+            nodeId: run.rootNodeId,
+            providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "running",
+            title: "Delegated check",
+            startedAt: at(-MINUTE_MS),
+            completedAt: null,
+            updatedAt: at(-MINUTE_MS),
+            subagentId: NodeId.make("delegated-task"),
+            origin: "app_owned",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            providerInstanceId: instanceId,
+            childThreadId: ThreadId.make("delegated-thread"),
+            prompt: "Check the build",
+            result: null,
+          },
+        ],
+      };
+      const task: ScheduledTask = {
+        id: taskId,
+        title: "Two-hour check",
+        prompt: "Delegate the check",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 120 * MINUTE_MS },
+        projectId: data.thread.projectId,
+        threadId,
+        sendMode: "queue",
+        threadMode: "continue",
+        workspaceStrategy: { type: "root" },
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        createdBy: "user",
+        creationSource: "web",
+        createdAt: DateTime.formatIso(at(-MINUTE_MS)),
+        updatedAt: DateTime.formatIso(at()),
+        lastRunAt: DateTime.formatIso(at(-MINUTE_MS)),
+        nextRunAt: DateTime.formatIso(at(120 * MINUTE_MS)),
+        lastRunStatus: "succeeded",
+        lastRunError: null,
+        runCount: 1,
+      };
+      const dispatched: Array<string> = [];
+      const dispatchedSignal = yield* Deferred.make<void>();
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        tasks: new Map([[taskId, task]]),
+        onDispatch: (commandId) => {
+          dispatched.push(commandId);
+          Deferred.doneUnsafe(dispatchedSignal, Effect.void);
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "delegated") });
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("delegated-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: run,
+            },
+          ],
+        });
+        for (let index = 0; index < 50; index++) yield* Effect.yieldNow;
+        // The delegated report may still reuse the cache, so only the normal timer compacts.
+        expect(dispatched).toEqual([]);
+        yield* TestClock.adjust(58 * MINUTE_MS);
+        yield* Deferred.await(dispatchedSignal);
+      }).pipe(Effect.provide(runtimeLayer));
+      expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
+    }),
+  );
+
   it.effect("waits for the turn-end checkpoint before compacting inside the lead window", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
