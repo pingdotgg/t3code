@@ -2,6 +2,7 @@ import {
   SIDEBAR_ROW_ITEMS,
   findSidebarRowToken,
   moveSidebarRowToken,
+  sidebarRowDropIndex,
   type SidebarRowLayout,
   type SidebarRowLine,
   type SidebarRowToken,
@@ -111,14 +112,12 @@ export function ThreadRowLayoutLanes(props: {
     if (!nearest || nearest.distance > DROP_SLOP) return null;
     const line = nearest.line;
     if (line === "hidden" && found.token.id === "title") return null;
-    const others = shown(line).filter((token) => token.key !== key);
-    const index = others.filter((token) => {
-      const rect = measured.chips.get(token.key);
-      if (!rect) return false;
-      return (
-        rect.y + rect.height <= point.y || (point.y >= rect.y && rect.x + rect.width / 2 < point.x)
-      );
-    }).length;
+    const chips = shown(line).map((token) => ({
+      key: token.key,
+      rect: measured.chips.get(token.key),
+    }));
+    const index = sidebarRowDropIndex(chips, key, point);
+    const others = chips.filter((chip) => chip.key !== key);
     return { line, index, beforeKey: others[index]?.key ?? null };
   };
 
