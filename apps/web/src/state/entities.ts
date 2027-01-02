@@ -51,7 +51,7 @@ import {
   hasAnyThreadSubagents,
   hasSettledDelegatedChild,
 } from "@t3tools/client-runtime/state/thread-subagents";
-import { quietThreadShellList, threadFamilyRead } from "@t3tools/client-runtime/state/threads";
+import { quietThreadShellList } from "@t3tools/client-runtime/state/threads";
 
 const EMPTY_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
 const EMPTY_VISIBLE_TURN_ITEMS: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = Object.freeze([]);
@@ -396,6 +396,15 @@ export function useThreadStatus(ref: ScopedThreadRef | null): EnvironmentThreadS
   );
 }
 
+const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(Atom.withLabel("web:not-catching-up"));
+
+/** Whether a sync that can still add messages is under way, a copy reopened from memory included. */
+export function useThreadCatchingUp(ref: ScopedThreadRef | null): boolean {
+  return useAtomValue(
+    ref === null ? NOT_CATCHING_UP_ATOM : environmentThreadDetails.catchingUpAtom(ref),
+  );
+}
+
 export function useThreadError(ref: ScopedThreadRef | null): ThreadSyncError | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_ERROR_ATOM : environmentThreadDetails.errorAtom(ref),
@@ -729,6 +738,14 @@ export function useDescendantSubagentShells(
   );
 }
 
+const NO_WORKFLOW_AGENTS_ATOM = Atom.make(undefined);
+
+export function useWorkflowAgentCounts(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? NO_WORKFLOW_AGENTS_ATOM : environmentThreadDetails.workflowAgentCountsAtom(ref),
+  );
+}
+
 const NO_SUBAGENTS_ATOM = Atom.make(false);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 
@@ -739,21 +756,9 @@ const threadNeedsFamilyAtomFamily = Atom.family((key: string) => {
   ).pipe(Atom.withLabel(`web-thread-subagents-needs-family:${key}`));
 });
 
-const threadSubagentFamilySettledAtomFamily = Atom.family((key: string) => {
-  const ref = parseThreadKey(key);
-  return Atom.make(
-    (get) =>
-      get(threadNeedsFamilyAtomFamily(key)) &&
-      threadFamilyRead(get(threadFamilies.familyAtom(ref.environmentId, ref.threadId))) ===
-        "settled",
-  ).pipe(Atom.withLabel(`web-thread-subagents-family-settled:${key}`));
-});
+const NO_EXCLUDED_CHILDREN = Atom.make(null);
 
-/**
- * Whether `ref`'s descendant shells are backed by a settled family read, so a settled delegated
- * child missing from them was archived or deleted. Mounts the family only while such a child exists.
- */
-export function useSubagentChildShellsComplete(ref: ScopedThreadRef | null): boolean {
+export function useExcludedSubagentIds(ref: ScopedThreadRef | null) {
   const key = ref === null ? null : threadKey(ref);
   const needsFamily = useAtomValue(
     key === null ? NO_SUBAGENTS_ATOM : threadNeedsFamilyAtomFamily(key),
@@ -764,7 +769,9 @@ export function useSubagentChildShellsComplete(ref: ScopedThreadRef | null): boo
       : threadFamilies.mountAtom(ref.environmentId, ref.threadId, "subagents"),
   );
   return useAtomValue(
-    key === null ? NO_SUBAGENTS_ATOM : threadSubagentFamilySettledAtomFamily(key),
+    ref === null || !needsFamily
+      ? NO_EXCLUDED_CHILDREN
+      : environmentThreadShells.excludedSubagentIdsAtom(ref),
   );
 }
 
@@ -775,14 +782,16 @@ const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
       currentThreadId: ref.threadId,
       projection: get(environmentThreadDetails.threadOutlineAtom(ref))?.projection ?? null,
       shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
-      childShellsComplete: get(threadSubagentFamilySettledAtomFamily(key)),
+      excludedChildIds: get(threadNeedsFamilyAtomFamily(key))
+        ? get(environmentThreadShells.excludedSubagentIdsAtom(ref))
+        : null,
     }),
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
 });
 
 /** Whether the thread's projection or child shells show a subagent; holds while that answer does. */
 export function useThreadHasSubagents(ref: ScopedThreadRef | null): boolean {
-  useSubagentChildShellsComplete(ref);
+  useExcludedSubagentIds(ref);
   return useAtomValue(
     ref === null ? NO_SUBAGENTS_ATOM : threadHasSubagentsAtomFamily(threadKey(ref)),
   );

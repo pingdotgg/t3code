@@ -20,12 +20,14 @@ import {
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { isManagedDriverAllowed } from "@t3tools/contracts/managedPolicy";
 import {
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   ProviderDriverKind,
   withProviderUsageAccess,
 } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
 import { vendorCliInstallCommand } from "@t3tools/shared/vendorCliInstall";
+import { codexCliSwitch } from "@t3tools/client-runtime/codex-cli-switch";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveProviderInstanceDisplayName as agentName } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
@@ -79,11 +81,7 @@ import {
   welcomeAgentState,
   welcomeOffersPhone,
 } from "../../onboarding/welcomePage.logic";
-import {
-  openSetupAgent,
-  setUpInstance,
-  welcomeSetupStep,
-} from "../../onboarding/welcomeSetup.logic";
+import { openSetupAgent, welcomeSetupStep } from "../../onboarding/welcomeSetup.logic";
 import {
   StoredWelcomeImportSelection,
   type WelcomeImportSelection,
@@ -106,10 +104,7 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
-import {
-  managedInstanceLocks,
-  withProviderEnabled,
-} from "@t3tools/client-runtime/provider-instance-settings";
+import { withProviderEnabled } from "@t3tools/client-runtime/provider-instance-settings";
 import { getProviderSummary } from "@t3tools/client-runtime/provider-status";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -309,7 +304,9 @@ export function WelcomePage({
   };
   const cancelable = onCancel !== undefined;
   const cancel = useEffectEvent((event: KeyboardEvent) => {
-    if (event.key !== "Escape" || event.defaultPrevented || event.isComposing) return;
+    if (event.key !== "Escape" || event.defaultPrevented || event.repeat) return;
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     if (isImporting || holdPageRef.current) return;
     onCancel?.();
   });
@@ -591,7 +588,6 @@ function AgentsSection({
   const guided = [...firstClass, ...found.filter(welcomeGuidesSignIn)];
   const unguided = found.filter((provider) => !welcomeGuidesSignIn(provider));
   const gt = useGT();
-  const m = useMessages();
   const managedPolicy = useManagedPolicy(environmentId);
   const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, {
     reportFailure: false,
@@ -617,8 +613,20 @@ function AgentsSection({
   const acpAllowed = isManagedDriverAllowed(serverConfig?.managedPolicy, ACP_REGISTRY_DRIVER_KIND);
   const settings = serverConfig?.settings;
   const stateOf = (provider: ServerProvider) => welcomeAgentState(provider, settings);
+  /** A ChatGPT account instance on the CLI; null for the others, and where it has to stay. */
+  const onCodexCli = (provider: ServerProvider, instance: ProviderInstanceConfig | undefined) => {
+    const offer =
+      instance &&
+      codexCliSwitch({
+        instanceId: provider.instanceId,
+        instance,
+        provider,
+        policy: managedPolicy,
+      });
+    return offer?.kind === "ready" ? offer.next : null;
+  };
   const setupModeLocked = (provider: ServerProvider) =>
-    managedInstanceLocks(managedPolicy, provider.driver, m)?.configKeys.has("setupMode") ?? false;
+    onCodexCli(provider, settings?.providerInstances[provider.instanceId]) === null;
   const stepOf = (provider: ServerProvider) => {
     const step = welcomeSetupStep(provider, settings, setupModeLocked(provider));
     // With no sign-in command to type, such as Antigravity on an older server, Settings signs in.
@@ -669,9 +677,10 @@ function AgentsSection({
     const result = await persistProviderInstance({
       operation: "upsert",
       instanceId: provider.instanceId,
-      instance: setUp
-        ? setUpInstance(instance, setupModeLocked(provider))
-        : withProviderEnabled(instance, true),
+      instance: withProviderEnabled(
+        (setUp ? onCodexCli(provider, instance) : null) ?? instance,
+        true,
+      ),
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {

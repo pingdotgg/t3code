@@ -380,7 +380,7 @@ setInterval(() => {}, 1_000);
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-task-" });
       const unitPath = path.join(root, "t3code-task.xml");
       const unit = renderBootServiceTask(unitPlan(root, "1.1.0"), {
-        userId: "PC\\theo",
+        userId: "CÔTE\\theo",
         homeDir: "C:\\Users\\theo",
         conhostPath: "conhost.exe",
       });
@@ -388,7 +388,11 @@ setInterval(() => {}, 1_000);
       // Task Scheduler's copy: `t3 doctor` disabled it to keep the service stopped.
       let task = disabledServiceTask(unit.replace("1.1.0", "1.0.0"));
       const schtasks = async (...args: ReadonlyArray<string>) => {
-        if (args[0] === "/Create") task = decodeServiceUnit(await NodeFSP.readFile(args[2] ?? ""));
+        if (args[0] === "/Create") {
+          // schtasks reads a file without a BOM in the ANSI code page, not as UTF-8.
+          const bytes = await NodeFSP.readFile(args[2] ?? "");
+          task = bytes[0] === 0xff ? decodeServiceUnit(bytes) : bytes.toString("latin1");
+        }
         return { stdout: task };
       };
 
@@ -1853,13 +1857,13 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: paths.dat
       const statePath = path.join(root, "runtime", "service-state.json");
       const databasePath = path.join(root, "userdata", "state.sqlite");
       yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
+      const databaseBytes = 8 * 1024 ** 2;
       const childSource = `
 const { DatabaseSync } = require("node:sqlite");
 const databasePath = ${JSON.stringify(databasePath)};
 const db = new DatabaseSync(databasePath);
 db.exec("PRAGMA journal_mode = WAL; CREATE TABLE orchestration_events (sequence INTEGER PRIMARY KEY); PRAGMA wal_checkpoint(TRUNCATE); INSERT INTO orchestration_events DEFAULT VALUES;");
-// Sparse, so it is quick to make but still takes a while to copy.
-require("node:fs").truncateSync(databasePath, 512 * 1024 ** 2);
+require("node:fs").truncateSync(databasePath, ${databaseBytes});
 process.on("message", (message) => { if (message.type === "stop") process.exit(0); });
 process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databasePath });
 `;
@@ -1878,26 +1882,6 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
         }),
       );
       const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
-      const watchers: Array<NodeFS.FSWatcher> = [];
-      yield* Effect.addFinalizer(() =>
-        Effect.sync(() => {
-          Object.defineProperty(process, "platform", platform);
-          for (const watcher of watchers) watcher.close();
-        }),
-      );
-      const whenCreated = (directory: string, matches: (name: string) => boolean) =>
-        new Promise<string>((resolve) => {
-          const watcher = NodeFS.watch(directory, () => check());
-          watchers.push(watcher);
-          const check = () => {
-            const name = NodeFS.readdirSync(directory).find(matches);
-            if (name === undefined) return;
-            watcher.close();
-            resolve(path.join(directory, name));
-          };
-          check();
-        });
-      const copying = Promise.withResolvers<void>();
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
@@ -1907,24 +1891,43 @@ process.send({ type: "request-update", targetVersion: "1.1.0", dbPath: databaseP
             readFreeBytes: () => Promise.resolve(1024 ** 4),
             readCloneMetadataSpace: () => Promise.resolve(undefined),
             // Runs just before the copy; the fake runtimes only start on the real platform.
-            canClone: async (_source, backupRoot) => {
+            canClone: async () => {
               Object.defineProperty(process, "platform", { ...platform, value: "win32" });
-              void whenCreated(backupRoot, (name) => name.endsWith(".staging"))
-                .then((staging) => whenCreated(staging, (name) => name === "database"))
-                .then(() => copying.resolve());
               return false;
             },
           },
         },
       );
-      const running = launcher.run();
-      yield* Effect.promise(() => Promise.race([copying.promise, running]));
-      yield* Effect.promise(() => launcher.stop("SIGTERM"));
-      yield* Effect.promise(() => running);
+      // Stop after the first real write. A filesystem notification can arrive after the
+      // entire copy, even with a very large source file.
+      let copied = 0;
+      const open = NodeFSP.open;
+      const spy = vi.spyOn(NodeFS.promises, "open").mockImplementation(async (...args) => {
+        const handle = await open(...args);
+        if (args[1] === "w" && String(args[0]).endsWith(`.staging${path.sep}database`)) {
+          const write = handle.writeFile.bind(handle);
+          handle.writeFile = async (...chunk) => {
+            await write(...chunk);
+            if (copied === 0) void launcher.stop("SIGTERM");
+            copied = (await handle.stat()).size;
+          };
+        }
+        return handle;
+      });
+      NodeModule.syncBuiltinESMExports();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          Object.defineProperty(process, "platform", platform);
+          spy.mockRestore();
+          NodeModule.syncBuiltinESMExports();
+        }),
+      );
+      yield* Effect.promise(() => launcher.run());
 
+      assert.isAbove(copied, 0);
+      assert.isBelow(copied, databaseBytes);
       const state = yield* Effect.promise(() => readServiceState(statePath));
       assert.equal(state.update?.status, "pending");
-      // A copy that ran on to the end is published here before the launcher stops.
       assert.deepEqual(yield* fs.readDirectory(path.join(root, "runtime", "db-backup")), []);
     }),
   );
