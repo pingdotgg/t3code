@@ -921,8 +921,6 @@ interface AntigravityProvisionalResolution {
 
 export interface AntigravityUsageCache {
   readonly databases: Map<string, CachedDatabase>;
-  /** Canonical targets for symlinked `<dataRoot>/brain` folders so `fromMemory` reads match disk cache keys. */
-  readonly brainRoots: Map<string, string>;
   resolved: AntigravityResolvedSnapshot | undefined;
   /** Transient warm-restart resolution staged until the next exact scan; never persisted or treated as fresh. */
   provisional: AntigravityProvisionalResolution | undefined;
@@ -933,7 +931,6 @@ export interface AntigravityUsageCache {
 /** Fingerprint canonical DB/WAL paths by size, mtime and ctime; WAL holds new rows, and ctime catches restored mtimes. */
 export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
   databases: new Map(),
-  brainRoots: new Map(),
   resolved: undefined,
   provisional: undefined,
   lastScannedAtMs: 0,
@@ -1049,31 +1046,19 @@ export function encodeAntigravityUsageCache(cache: AntigravityUsageCache): strin
       ]),
     };
   }
-  const brainRoots =
-    cache.brainRoots.size > 0 ? Object.fromEntries(cache.brainRoots.entries()) : undefined;
-  return JSON.stringify({
-    version: ANTIGRAVITY_CACHE_VERSION,
-    strings,
-    databases,
-    ...(brainRoots === undefined ? {} : { brainRoots }),
-  });
+  return JSON.stringify({ version: ANTIGRAVITY_CACHE_VERSION, strings, databases });
 }
 
 const isFiniteNumber = (value: unknown): value is number =>
   typeof value === "number" && Number.isFinite(value);
 
-function decodeAntigravityUsageCacheDocument(document: unknown): {
-  readonly databases: Map<string, CachedDatabase>;
-  readonly brainRoots: Map<string, string>;
-} {
+export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
   const databases = new Map<string, CachedDatabase>();
-  const brainRoots = new Map<string, string>();
-  if (typeof document !== "object" || document === null) return { databases, brainRoots };
+  if (typeof document !== "object" || document === null) return databases;
   const root = document as {
     readonly version?: unknown;
     readonly strings?: unknown;
     readonly databases?: unknown;
-    readonly brainRoots?: unknown;
   };
   const strings = root.strings;
   if (
@@ -1085,19 +1070,7 @@ function decodeAntigravityUsageCacheDocument(document: unknown): {
     typeof root.databases !== "object" ||
     root.databases === null
   ) {
-    return { databases, brainRoots };
-  }
-  if (
-    root.version === ANTIGRAVITY_CACHE_VERSION &&
-    typeof root.brainRoots === "object" &&
-    root.brainRoots !== null &&
-    !Array.isArray(root.brainRoots)
-  ) {
-    for (const [alias, canonical] of Object.entries(root.brainRoots as Record<string, unknown>)) {
-      if (typeof canonical === "string" && canonical.length > 0 && alias !== canonical) {
-        brainRoots.set(alias, canonical);
-      }
-    }
+    return databases;
   }
   const stringAt = (index: unknown): string | undefined =>
     typeof index === "number" ? strings[index] : undefined;
@@ -1212,21 +1185,7 @@ function decodeAntigravityUsageCacheDocument(document: unknown): {
           : { candidates, models, latestTimestampMs },
     });
   }
-  return { databases, brainRoots };
-}
-
-export function decodeAntigravityUsageCache(document: unknown): Map<string, CachedDatabase> {
-  return decodeAntigravityUsageCacheDocument(document).databases;
-}
-
-export function loadAntigravityUsageCache(cache: AntigravityUsageCache, document: unknown): void {
-  const decoded = decodeAntigravityUsageCacheDocument(document);
-  for (const [canonical, entry] of decoded.databases) {
-    cache.databases.set(canonical, entry);
-  }
-  for (const [alias, canonical] of decoded.brainRoots) {
-    cache.brainRoots.set(alias, canonical);
-  }
+  return databases;
 }
 
 const tokenSignature = (totals: UsageTokenTotals) =>
@@ -1371,7 +1330,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
         readonly timestampMs: number;
         readonly hasTimestamp: boolean;
         readonly model: string | undefined;
-        used: boolean;
+        usedBy: "keyed" | "keyless" | undefined;
       }
       const dbBySig = new Map<string, UnmatchedDbGroup[]>();
       for (const rootIndex of availableRoots) {
@@ -1387,7 +1346,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
           timestampMs: group.record.timestampMs,
           hasTimestamp: group.timestampQuality > 0,
           model: matchBaseModel(group.record.model),
-          used: false,
+          usedBy: undefined,
         });
       }
 
@@ -1438,13 +1397,13 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
           b.candidateIndex - a.candidateIndex,
       );
       for (const pair of timedPairs) {
-        if (matched[pair.candidateIndex] === 1 || pair.dbEntry.used) continue;
+        if (matched[pair.candidateIndex] === 1 || pair.dbEntry.usedBy !== undefined) continue;
         const providerKeys = txProviderKeys[pair.candidateIndex]!;
         if (providerKeys.some((key) => matchedProviderKeys.has(key))) {
           matched[pair.candidateIndex] = 1;
           continue;
         }
-        pair.dbEntry.used = true;
+        pair.dbEntry.usedBy = providerKeys.length > 0 ? "keyed" : "keyless";
         matched[pair.candidateIndex] = 1;
         for (const key of providerKeys) matchedProviderKeys.add(key);
       }
@@ -1466,21 +1425,32 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
               matched[index] = 1;
               continue;
             }
-            const dbEntry = bucket.find(
-              (entry) => !entry.used && !entry.keyed && acceptsModel(entry),
+            let dbEntry = bucket.find(
+              (entry) => entry.usedBy === undefined && !entry.keyed && acceptsModel(entry),
             );
+            if (dbEntry === undefined && !requireCompatibleModel) {
+              // A keyless call may hold the keyless row only this call can use; move it to a spare
+              // keyed row so neither call is counted twice.
+              const spare = bucket.find((entry) => entry.usedBy === undefined && entry.keyed);
+              const held = bucket.find((entry) => entry.usedBy === "keyless" && !entry.keyed);
+              if (spare !== undefined && held !== undefined) {
+                spare.usedBy = "keyless";
+                dbEntry = held;
+              }
+            }
             if (dbEntry !== undefined) {
-              dbEntry.used = true;
+              dbEntry.usedBy = "keyed";
               matched[index] = 1;
               for (const key of providerKeys) matchedProviderKeys.add(key);
             }
             continue;
           }
           const dbEntry =
-            bucket.find((entry) => !entry.used && entry.keyed && acceptsModel(entry)) ??
-            bucket.find((entry) => !entry.used && !entry.keyed && acceptsModel(entry));
+            bucket.find(
+              (entry) => entry.usedBy === undefined && entry.keyed && acceptsModel(entry),
+            ) ?? bucket.find((entry) => entry.usedBy === undefined && acceptsModel(entry));
           if (dbEntry !== undefined) {
-            dbEntry.used = true;
+            dbEntry.usedBy = "keyless";
             matched[index] = 1;
           }
         }
@@ -1590,7 +1560,6 @@ async function statDatabases(discovered: readonly DiscoveredDb[]): Promise<reado
 interface DiscoveredTranscript {
   readonly root: string;
   readonly path: string;
-  readonly canonical: string;
   readonly sessionId: string;
   readonly fingerprint: string;
   readonly mtimeMs: number;
@@ -1600,7 +1569,6 @@ async function probeBrainSessions(
   pathService: Path.Path,
   root: string,
   brainDir: string,
-  canonicalBrainDir: string,
   sessionIds: readonly string[],
 ): Promise<{
   readonly found: readonly DiscoveredTranscript[];
@@ -1611,30 +1579,7 @@ async function probeBrainSessions(
   const queue = sessionIds.entries();
   const worker = async (): Promise<void> => {
     for (const [index, sessionId] of queue) {
-      const systemDir = pathService.join(brainDir, sessionId, ".system_generated");
-      try {
-        const systemStat = await lstatFile(systemDir);
-        if (systemStat.isSymbolicLink() || !systemStat.isDirectory()) continue;
-      } catch (cause) {
-        const code = errorCode(cause);
-        if (code !== "ENOENT" && code !== "ENOTDIR") errors.push(systemDir);
-        continue;
-      }
-      const logsDir = pathService.join(systemDir, "logs");
-      try {
-        const logsStat = await lstatFile(logsDir);
-        if (logsStat.isSymbolicLink() || !logsStat.isDirectory()) continue;
-      } catch (cause) {
-        const code = errorCode(cause);
-        if (code !== "ENOENT" && code !== "ENOTDIR") errors.push(logsDir);
-        continue;
-      }
-      const canonicalLogsDir = pathService.join(
-        canonicalBrainDir,
-        sessionId,
-        ".system_generated",
-        "logs",
-      );
+      const logsDir = pathService.join(brainDir, sessionId, ".system_generated", "logs");
       for (const fileName of TRANSCRIPT_FILE_NAMES) {
         const candidatePath = pathService.join(logsDir, fileName);
         try {
@@ -1644,7 +1589,6 @@ async function probeBrainSessions(
           picked[index] = {
             root,
             path: candidatePath,
-            canonical: pathService.join(canonicalLogsDir, fileName),
             sessionId,
             fingerprint: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`,
             mtimeMs: stat.mtimeMs,
@@ -1728,20 +1672,14 @@ export const readAntigravityUsageFromCache = Effect.fn("readAntigravityUsageFrom
     }
 
     const brainDir = antigravityBrainDirectoryFor(pathService, root);
-    const effectiveBrainDir = cache.brainRoots.get(brainDir) ?? brainDir;
     const withinBrain: Array<{ readonly canonical: string; readonly segments: readonly string[] }> =
       [];
     for (const [canonical, entry] of cache.databases) {
       if (!entry.data?.isTranscript || visited.has(canonical)) continue;
-      const base = isWithin(pathService, canonical, effectiveBrainDir)
-        ? effectiveBrainDir
-        : effectiveBrainDir !== brainDir && isWithin(pathService, canonical, brainDir)
-          ? brainDir
-          : undefined;
-      if (base === undefined) continue;
+      if (!isWithin(pathService, canonical, brainDir)) continue;
       withinBrain.push({
         canonical,
-        segments: pathService.relative(base, canonical).split(pathService.sep),
+        segments: pathService.relative(brainDir, canonical).split(pathService.sep),
       });
     }
     withinBrain.sort((a, b) => compareSegments(a.segments, b.segments));
@@ -1788,9 +1726,6 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   const visitedTranscriptLogDirs = new Set<string>();
   const discovered: DiscoveredDb[] = [];
   const discoveredTranscripts: DiscoveredTranscript[] = [];
-  const canonicalRootByRoot = new Map<string, string>();
-  const canonicalBrainByRoot = new Map<string, string>();
-  const liveBrainDirs = new Set<string>();
 
   interface ListedEntry {
     readonly name: string;
@@ -1892,21 +1827,6 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     const entries = yield* readDirEntries(brainDir, false);
     if (entries === null) return;
     existingDirs.add(root);
-    liveBrainDirs.add(brainDir);
-    const canonicalBrainDir = yield* fileSystem
-      .realPath(brainDir)
-      .pipe(Effect.orElseSucceed(() => brainDir));
-    canonicalBrainByRoot.set(root, canonicalBrainDir);
-    if (cache !== undefined) {
-      if (canonicalBrainDir !== brainDir) {
-        if (cache.brainRoots.get(brainDir) !== canonicalBrainDir) {
-          cache.brainRoots.set(brainDir, canonicalBrainDir);
-          cache.dirty = true;
-        }
-      } else if (cache.brainRoots.delete(brainDir)) {
-        cache.dirty = true;
-      }
-    }
     entries.sort((a, b) => a.name.localeCompare(b.name));
     const sessionIds: string[] = [];
     for (const entry of entries) {
@@ -1926,32 +1846,24 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     }
     if (sessionIds.length === 0) return;
     const probed = yield* Effect.promise(() =>
-      probeBrainSessions(pathService, root, brainDir, canonicalBrainDir, sessionIds),
+      probeBrainSessions(pathService, root, brainDir, sessionIds),
     );
     for (const error of probed.errors) errors.push(error);
     for (const item of probed.found) {
-      if (visited.has(item.canonical)) continue;
-      visited.add(item.canonical);
-      visitedTranscriptLogDirs.add(pathService.dirname(item.canonical));
+      if (visited.has(item.path)) continue;
+      visited.add(item.path);
+      visitedTranscriptLogDirs.add(pathService.dirname(item.path));
       discoveredTranscripts.push(item);
     }
   });
 
   for (const root of roots) {
     const canonicalRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-    canonicalRootByRoot.set(root, canonicalRoot);
     yield* walk(root, root, canonicalRoot);
     yield* probeBrain(root);
   }
 
   const statted = yield* Effect.promise(() => statDatabases(discovered));
-
-  const effectiveBrainDirFor = (root: string): string => {
-    const live = canonicalBrainByRoot.get(root);
-    if (live !== undefined) return live;
-    const brainDir = antigravityBrainDirectoryFor(pathService, root);
-    return cache?.brainRoots.get(brainDir) ?? brainDir;
-  };
 
   const retained: Array<{
     root: string;
@@ -1968,14 +1880,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           cache.dirty = true;
           continue;
         }
-        const root = roots.find((candidate) => {
-          const brainDir = antigravityBrainDirectoryFor(pathService, candidate);
-          const effective = effectiveBrainDirFor(candidate);
-          return (
-            isWithin(pathService, canonical, effective) ||
-            (effective !== brainDir && isWithin(pathService, canonical, brainDir))
-          );
-        });
+        const root = roots.find((candidate) =>
+          isWithin(pathService, canonical, antigravityBrainDirectoryFor(pathService, candidate)),
+        );
         if (
           root !== undefined &&
           entry.data.latestTimestampMs !== null &&
@@ -1990,13 +1897,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       }
       // Like a deleted Claude or Codex transcript, a deleted database keeps counting
       // until none of its usage is inside the retention window.
-      const root = roots.find((candidate) => {
-        const canonicalRoot = canonicalRootByRoot.get(candidate) ?? candidate;
-        return (
-          isWithin(pathService, canonical, canonicalRoot) ||
-          (canonicalRoot !== candidate && isWithin(pathService, canonical, candidate))
-        );
-      });
+      const root = roots.find((candidate) => isWithin(pathService, canonical, candidate));
       if (
         root !== undefined &&
         entry.data &&
@@ -2008,17 +1909,6 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       }
       cache.databases.delete(canonical);
       cache.dirty = true;
-    }
-    for (const [brainDir, canonicalBrainDir] of cache.brainRoots) {
-      if (liveBrainDirs.has(brainDir)) continue;
-      const stillReferenced = retained.some(
-        (item) =>
-          item.data.isTranscript && isWithin(pathService, item.canonical, canonicalBrainDir),
-      );
-      if (!stillReferenced) {
-        cache.brainRoots.delete(brainDir);
-        cache.dirty = true;
-      }
     }
   }
 
@@ -2077,7 +1967,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
   }
 
   for (const item of discoveredTranscripts) {
-    const cached = cache?.databases.get(item.canonical);
+    const cached = cache?.databases.get(item.path);
     let data: AntigravityDatabaseData;
     if (cached?.fingerprint === item.fingerprint && cached.data?.isTranscript) {
       data = cached.data;
@@ -2107,20 +1997,20 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
         }),
       );
       if (!read.ok) {
-        if (cache?.databases.delete(item.canonical)) cache.dirty = true;
+        if (cache?.databases.delete(item.path)) cache.dirty = true;
         continue;
       }
       data = read.value;
       if (cache !== undefined) {
-        cache.databases.set(item.canonical, { fingerprint: item.fingerprint, data });
+        cache.databases.set(item.path, { fingerprint: item.fingerprint, data });
         cache.dirty = true;
       }
     }
     if (signatureParts !== undefined) {
-      signatureParts.push(`${item.root}\0${item.canonical}\0${item.fingerprint}`);
+      signatureParts.push(`${item.root}\0${item.path}\0${item.fingerprint}`);
     }
     if (data !== null) {
-      pending.push({ root: item.root, path: item.path, canonical: item.canonical, data });
+      pending.push({ root: item.root, path: item.path, canonical: item.path, data });
     }
   }
 
@@ -2136,9 +2026,7 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
           ...statted
             .filter((item) => item.fingerprint !== null)
             .map((item) => `${item.root}\0${item.canonical}\0${item.fingerprint}`),
-          ...discoveredTranscripts.map(
-            (item) => `${item.root}\0${item.canonical}\0${item.fingerprint}`,
-          ),
+          ...discoveredTranscripts.map((item) => `${item.root}\0${item.path}\0${item.fingerprint}`),
         ].join("\u0002")}\u0003${retainedSignature}`;
 
   const provisional = cache?.provisional;
@@ -2161,16 +2049,9 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
     // so equal-quality dedupe tie-breaks and provisional resolution reuse agree.
     const rootIndexes = new Map(roots.map((root, index) => [root, index]));
     const keyed = pending.map((item) => {
-      let base: string;
-      if (item.data.isTranscript) {
-        const effective = effectiveBrainDirFor(item.root);
-        base = isWithin(pathService, item.canonical, effective)
-          ? effective
-          : antigravityBrainDirectoryFor(pathService, item.root);
-      } else {
-        const canonicalRoot = canonicalRootByRoot.get(item.root) ?? item.root;
-        base = isWithin(pathService, item.canonical, canonicalRoot) ? canonicalRoot : item.root;
-      }
+      const base = item.data.isTranscript
+        ? antigravityBrainDirectoryFor(pathService, item.root)
+        : item.root;
       return {
         item,
         rootIndex: rootIndexes.get(item.root) ?? -1,

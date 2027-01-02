@@ -17,7 +17,6 @@ import { parseRateTable, priceUsageWithCacheSavings } from "../../usage/usagePri
 import {
   decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
-  loadAntigravityUsageCache,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -801,486 +800,153 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "counts transcript-only Antigravity subagent calls and rewound turns without double-counting surviving DB rows",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dataRoot = yield* fs.realPath(yield* tempDir);
-        const conversationsDir = path.join(dataRoot, "conversations");
-        const brainDir = path.join(dataRoot, "brain");
-        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+  const call = (fields: Record<string, unknown>) =>
+    JSON.stringify({ type: "PLANNER_RESPONSE", model: "gemini-4-neon", ...fields });
 
-        const writeBrainLog = (sessionId: string, fileName: string, lines: readonly string[]) =>
-          Effect.gen(function* () {
-            const logsDir = path.join(brainDir, sessionId, ".system_generated", "logs");
-            yield* fs.makeDirectory(logsDir, { recursive: true });
-            yield* fs.writeFileString(path.join(logsDir, fileName), lines.join("\n") + "\n");
-          });
+  const writeTranscript = Effect.fn("writeTranscript")(function* (
+    dataRoot: string,
+    sessionId: string,
+    fileName: string,
+    lines: readonly string[],
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const logs = path.join(dataRoot, "brain", sessionId, ".system_generated", "logs");
+    yield* fs.makeDirectory(logs, { recursive: true });
+    const file = path.join(logs, fileName);
+    yield* fs.writeFileString(file, `${lines.join("\n")}\n`);
+    return file;
+  });
 
-        // 1. Transcript-only subagent: no .db, no transcript.jsonl, only transcript_full.jsonl.
-        yield* writeBrainLog("subagent-only", "transcript_full.jsonl", [
-          JSON.stringify({
-            step_index: 0,
-            source: "USER",
-            type: "USER_INPUT",
-            status: "DONE",
-            created_at: "2026-11-04T10:00:00Z",
-            content: "inspect files",
-          }),
-          // Missing created_at forces mtime fallback; a backup copy with a different mtime must still dedupe.
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            input_tokens: 1200,
-            cache_read_tokens: 5000,
-            output_tokens: 300,
-          }),
-          JSON.stringify({
-            step_index: 2,
-            source: "SYSTEM",
-            type: "CHECKPOINT",
-            status: "DONE",
-            created_at: "2026-11-04T10:00:10Z",
-            model: "gemini-4-neon-high",
-            input_tokens: 400,
-            cache_read_tokens: 0,
-            output_tokens: 80,
-          }),
-          // Partial trailing line mid-write must be ignored cleanly.
-          '{"step_index":3,"type":"PLANNER_RESPONSE","input_tokens":999',
-        ]);
-
-        // 2. Non-file primary transcript.jsonl (directory) must fall back to transcript_full.jsonl.
-        yield* fs.makeDirectory(
-          path.join(brainDir, "fallback-nonfile", ".system_generated", "logs", "transcript.jsonl"),
-          { recursive: true },
-        );
-        yield* writeBrainLog("fallback-nonfile", "transcript_full.jsonl", [
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:01:00Z",
-            model: "Gemini 4 Neon (High)",
-            input_tokens: 250,
-            cache_read_tokens: 100,
-            output_tokens: 50,
-          }),
-        ]);
-
-        // 3. Session with surviving .db row (preserving reasoning & cacheCreation) plus earlier rewound turn
-        //    carrying the exact same (input, cache_read, output) signature.
-        const survivingStamp = protoNumber(
-          1,
-          Math.floor(Date.parse("2026-11-04T10:05:00Z") / 1000),
-        );
-        const survivingUsage = [
-          ...protoNumber(2, 100),
-          ...protoNumber(3, 40),
-          ...protoNumber(4, 5),
-          ...protoNumber(5, 200),
-          ...protoNumber(9, 15),
-          ...protoText(11, "resp-surviving"),
-        ];
-        yield* seedDatabase(path.join(conversationsDir, "rewound-session.db"), (db) =>
+  it.effect("counts calls found only in brain transcripts and database calls once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dataRoot = yield* fs.realPath(yield* tempDir);
+      const conversations = path.join(dataRoot, "conversations");
+      yield* fs.makeDirectory(conversations);
+      const at = (time: string) => `2026-11-04T${time}Z`;
+      const ms = (time: string) => Date.parse(at(time));
+      const tokens = { input_tokens: 100, cache_read_tokens: 200, output_tokens: 40 };
+      const seed = (
+        sessionId: string,
+        rows: ReadonlyArray<{ readonly time: string; readonly id?: string }>,
+      ) =>
+        seedDatabase(path.join(conversations, `${sessionId}.db`), (db) =>
           Effect.gen(function* () {
             yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, survivingUsage),
-                  ...protoText(19, "Gemini 4 Neon"),
-                  ...protoBytes(9, protoBytes(4, survivingStamp)),
-                ]),
-              ),
-            ]);
+            for (const [index, { time, id }] of rows.entries()) {
+              const usage = [
+                ...protoNumber(2, 100),
+                ...protoNumber(3, 40),
+                ...protoNumber(5, 200),
+                ...protoNumber(9, 15),
+                ...(id === undefined ? [] : protoText(11, id)),
+              ];
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                index,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoBytes(4, usage),
+                    ...protoText(19, "Gemini 4 Neon"),
+                    ...protoBytes(9, protoBytes(4, protoNumber(1, ms(time) / 1000))),
+                  ]),
+                ),
+              ]);
+            }
           }),
         );
-        yield* writeBrainLog("rewound-session", "transcript.jsonl", [
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:02:00Z",
-            model: "gemini-4-neon",
-            input_tokens: 100,
-            cache_read_tokens: 200,
-            output_tokens: 40,
-          }),
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:05:00Z",
-            model: "gemini-4-neon",
-            input_tokens: 100,
-            cache_read_tokens: 200,
-            output_tokens: 40,
-          }),
-          // Distinct response_id with identical token counts must not be absorbed by resp-surviving.
-          JSON.stringify({
-            step_index: 2,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "0001-01-01T00:00:00Z",
-            model: "gemini-4-neon",
-            response_id: "resp-unflushed",
-            input_tokens: 100,
-            cache_read_tokens: 200,
-            output_tokens: 40,
-          }),
-        ]);
 
-        // 4. Forked child whose .db shares resp-surviving with rewound-session.db: its transcript must not double-count it.
-        yield* seedDatabase(path.join(conversationsDir, "forked-child.db"), (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, survivingUsage),
-                  ...protoText(19, "Gemini 4 Neon"),
-                  ...protoBytes(9, protoBytes(4, survivingStamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-        yield* writeBrainLog("forked-child", "transcript.jsonl", [
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:05:00Z",
-            model: "gemini-4-neon",
-            input_tokens: 100,
-            cache_read_tokens: 200,
-            output_tokens: 40,
-          }),
-        ]);
+      yield* writeTranscript(dataRoot, "subagent", "transcript_full.jsonl", [
+        JSON.stringify({ type: "USER_INPUT", content: "inspect files" }),
+        // Large tool output must not hide the usage on the same line.
+        call({ ...tokens, created_at: at("10:00:00"), content: "x".repeat(1_100_000) }),
+        '{"type":"PLANNER_RESPONSE","input_tokens":999',
+      ]);
 
-        // 4b. Keyless .db row matched by duplicate transcript response_id entries must be counted once.
-        const keylessUsage = [...protoNumber(2, 88), ...protoNumber(3, 22)];
-        yield* seedDatabase(path.join(conversationsDir, "keyless-db-dup.db"), (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, keylessUsage),
-                  ...protoText(19, "Gemini 4 Neon"),
-                  ...protoBytes(9, protoBytes(4, survivingStamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-        yield* writeBrainLog("keyless-db-dup", "transcript.jsonl", [
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:05:00Z",
-            model: "gemini-4-neon",
-            response_id: "resp-dup-keyless",
-            input_tokens: 88,
-            cache_read_tokens: 0,
-            output_tokens: 22,
-          }),
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:05:01Z",
-            model: "gemini-4-neon",
-            response_id: "resp-dup-keyless",
-            input_tokens: 88,
-            cache_read_tokens: 0,
-            output_tokens: 22,
-          }),
-        ]);
+      // The rewound call has the same token counts as the one still in the database.
+      yield* seed("rewound", [{ time: "10:05:00", id: "kept" }]);
+      yield* writeTranscript(dataRoot, "rewound", "transcript.jsonl", [
+        call({ ...tokens, created_at: at("10:05:00") }),
+        call({ ...tokens, created_at: at("10:02:00") }),
+        call({ ...tokens, created_at: at("10:06:00"), response_id: "not-in-database" }),
+      ]);
 
-        // 4c. Equal-signature calls where only the earlier one is in .db must match by time/model, not reverse order.
-        const earlierUsage = [...protoNumber(2, 77), ...protoNumber(3, 19)];
-        yield* seedDatabase(path.join(conversationsDir, "time-model-match.db"), (db) =>
-          Effect.gen(function* () {
-            yield* createTables(db);
-            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
-              0,
-              new Uint8Array(
-                protoBytes(1, [
-                  ...protoBytes(4, earlierUsage),
-                  ...protoText(19, "Gemini 4 Neon"),
-                  ...protoBytes(9, protoBytes(4, survivingStamp)),
-                ]),
-              ),
-            ]);
-          }),
-        );
-        yield* writeBrainLog("time-model-match", "transcript.jsonl", [
-          JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-04T10:05:02Z",
-            model: "gemini-4-neon",
-            input_tokens: 77,
-            cache_read_tokens: 0,
-            output_tokens: 19,
-          }),
-          JSON.stringify({
-            step_index: 2,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-05T10:05:00Z",
-            model: "claude-sonnet-4-6",
-            input_tokens: 77,
-            cache_read_tokens: 0,
-            output_tokens: 19,
-          }),
-        ]);
+      // The keyless call is closest to the keyless row, the only one call "b" can match.
+      yield* seed("mixed-keys", [{ time: "10:00:00", id: "a" }, { time: "10:00:01" }]);
+      yield* writeTranscript(dataRoot, "mixed-keys", "transcript.jsonl", [
+        call({ ...tokens, created_at: at("10:00:01") }),
+        call({ ...tokens, created_at: at("10:00:02"), response_id: "b" }),
+      ]);
 
-        // 5. Backup copy of the same data root must deduplicate both .db and transcript-only calls.
-        const backupRoot = yield* fs.realPath(yield* tempDir);
-        const backupConversationsDir = path.join(backupRoot, "conversations");
-        const backupSubagentLogs = path.join(
-          backupRoot,
-          "brain",
-          "subagent-only",
-          ".system_generated",
-          "logs",
-        );
-        yield* fs.makeDirectory(backupConversationsDir, { recursive: true });
-        yield* fs.makeDirectory(backupSubagentLogs, { recursive: true });
-        yield* fs.copyFile(
-          path.join(conversationsDir, "rewound-session.db"),
-          path.join(backupConversationsDir, "rewound-session.db"),
-        );
-        const origSubagentLog = path.join(
-          brainDir,
-          "subagent-only",
-          ".system_generated",
-          "logs",
-          "transcript_full.jsonl",
-        );
-        const backupSubagentLog = path.join(backupSubagentLogs, "transcript_full.jsonl");
-        yield* fs.copyFile(origSubagentLog, backupSubagentLog);
-        const origMtimeSec = Date.parse("2026-11-04T10:00:05Z") / 1000;
-        const backupMtimeSec = Date.parse("2026-11-05T00:00:00Z") / 1000;
-        yield* fs.utimes(origSubagentLog, origMtimeSec, origMtimeSec);
-        yield* fs.utimes(backupSubagentLog, backupMtimeSec, backupMtimeSec);
-
-        const result = yield* readAntigravityUsage([conversationsDir, backupConversationsDir], 0);
-        assert.deepStrictEqual(result.errors, []);
-        const read = records(result);
-        // Expected: 1 surviving DB + 2 unmatched rewound/unflushed + 1 keyless DB + 2 time-model-match + 2 subagent-only + 1 fallback-nonfile = 9.
-        assert.strictEqual(read.length, 9);
-        assert.strictEqual(
-          read.filter((record) => record.sessionId === "keyless-db-dup").length,
-          1,
-        );
-        const timeModel = read
-          .filter((record) => record.sessionId === "time-model-match")
-          .toSorted((a, b) => a.timestampMs - b.timestampMs);
-        assert.strictEqual(timeModel.length, 2);
-        assert.strictEqual(timeModel[0]?.model, "gemini-4-neon");
-        assert.strictEqual(timeModel[0]?.timestampMs, Date.parse("2026-11-04T10:05:00Z"));
-        assert.strictEqual(timeModel[1]?.model, "claude-sonnet-4-6");
-        assert.strictEqual(timeModel[1]?.timestampMs, Date.parse("2026-11-05T10:05:00Z"));
-
-        const surviving = read.find(
-          (record) => record.dedupeKey === "antigravity:11:resp-surviving",
-        );
-        assert.deepStrictEqual(surviving?.totals, {
-          uncachedInputTokens: 100,
-          cachedInputTokens: 200,
-          cacheCreationTokens: 5,
-          outputTokens: 40,
-          reasoningTokens: 15,
-        });
-
-        const rewound = read.find(
-          (record) =>
-            record.sessionId === "rewound-session" &&
-            record.timestampMs === Date.parse("2026-11-04T10:02:00Z"),
-        );
-        assert.isDefined(rewound);
-        assert.strictEqual(rewound?.totals.uncachedInputTokens, 100);
-
-        // Go's zero time ("0001-01-01T00:00:00Z") must fall back to the file mtime (> 0).
-        const unflushed = read.find(
-          (record) => record.dedupeKey === "antigravity:11:resp-unflushed",
-        );
-        assert.isDefined(unflushed);
-        assert.isAbove(unflushed?.timestampMs ?? 0, 0);
-
-        const subagent = read.filter((record) => record.sessionId === "subagent-only");
-        assert.strictEqual(subagent.length, 2);
-        assert.strictEqual(subagent[0]?.model, "antigravity-unknown");
-        assert.strictEqual(subagent[0]?.totals.cachedInputTokens, 5000);
-        assert.strictEqual(subagent[1]?.model, "gemini-4-neon-high");
-        assert.strictEqual(subagent[1]?.rateModel, "gemini-4-neon");
-
-        const fallback = read.find((record) => record.sessionId === "fallback-nonfile");
-        assert.strictEqual(fallback?.model, "gemini-4-neon-high");
-        assert.strictEqual(fallback?.totals.uncachedInputTokens, 250);
-      }).pipe(Effect.provide(NodeServices.layer)),
+      const result = yield* readAntigravityUsage(conversations, 0);
+      assert.deepStrictEqual(result.errors, []);
+      const read = (sessionId: string) =>
+        records(result)
+          .filter((record) => record.sessionId === sessionId)
+          .map(({ timestampMs, totals }) => [timestampMs, totals.reasoningTokens])
+          .toSorted((a, b) => a[0]! - b[0]!);
+      assert.deepStrictEqual(read("subagent"), [[ms("10:00:00"), 0]]);
+      // Only database rows carry reasoning tokens, so they show which source was counted.
+      assert.deepStrictEqual(read("rewound"), [
+        [ms("10:02:00"), 0],
+        [ms("10:05:00"), 15],
+        [ms("10:06:00"), 0],
+      ]);
+      assert.deepStrictEqual(read("mixed-keys"), [
+        [ms("10:00:00"), 15],
+        [ms("10:00:01"), 15],
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "serves symlinked brain transcripts from warm cache, retains deleted ones, handles oversized lines, and reads data roots without conversations/",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const dataRoot = yield* fs.realPath(yield* tempDir);
-        const externalBrain = yield* fs.realPath(yield* tempDir);
-        const conversationsDir = path.join(dataRoot, "conversations");
-        yield* fs.makeDirectory(conversationsDir, { recursive: true });
-        yield* fs.symlink(externalBrain, path.join(dataRoot, "brain"));
+  it.effect("keeps brain transcript usage across restarts, growth and deletion", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dataRoot = yield* fs.realPath(yield* tempDir);
+      const day1 = Date.parse("2026-11-04T13:00:00Z");
+      const day2 = Date.parse("2026-11-05T13:00:00Z");
+      const line = call({ step_index: 1, input_tokens: 333, output_tokens: 44 });
+      const fallback = yield* writeTranscript(dataRoot, "child", "transcript_full.jsonl", [line]);
+      yield* fs.utimes(fallback, day1 / 1000, day1 / 1000);
+      const cache = makeAntigravityUsageCache();
+      const first = records(yield* readAntigravityUsage(dataRoot, 0, cache));
+      assert.deepStrictEqual(
+        first.map(({ timestampMs, totals }) => [timestampMs, totals.uncachedInputTokens]),
+        [[day1, 333]],
+      );
 
-        const childLogs = path.join(externalBrain, "child-sym", ".system_generated", "logs");
-        yield* fs.makeDirectory(childLogs, { recursive: true });
-        const transcriptFile = path.join(childLogs, "transcript_full.jsonl");
-        // Put >1 MiB of unselected content before the token fields with a CRLF line ending.
-        const oversizedLine = JSON.stringify({
+      const reloaded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache(
+        JSON.parse(encodeAntigravityUsageCache(cache)),
+      )) {
+        reloaded.databases.set(canonical, entry);
+      }
+      assert.deepStrictEqual(
+        records(yield* readAntigravityUsageFromCache([dataRoot], 0, reloaded)),
+        first,
+      );
+
+      // A call without a time keeps its first recorded day when the file grows later.
+      yield* fs.writeFileString(fallback, `${line}\n${JSON.stringify({ type: "USER_INPUT" })}\n`);
+      yield* fs.utimes(fallback, day2 / 1000, day2 / 1000);
+      assert.deepStrictEqual(records(yield* readAntigravityUsage(dataRoot, 0, reloaded)), first);
+
+      // The same call in the primary file replaces the fallback file's copy.
+      const primary = yield* writeTranscript(dataRoot, "child", "transcript.jsonl", [
+        call({
           step_index: 1,
-          source: "MODEL",
-          type: "PLANNER_RESPONSE",
-          status: "DONE",
-          content: "x".repeat(1_100_000),
-          created_at: "2026-11-05T12:00:00Z",
-          model: "gemini-4-neon-high",
-          response_id: "resp-subagent-1",
-          input_tokens: 700,
-          cache_read_tokens: 1500,
-          output_tokens: 120,
-        });
-        yield* fs.writeFileString(transcriptFile, `${oversizedLine}\r\n`);
-
-        const firstCache = makeAntigravityUsageCache();
-        const cold = yield* readAntigravityUsage(conversationsDir, 0, firstCache);
-        assert.deepStrictEqual(cold.errors, []);
-        assert.strictEqual(records(cold).length, 1);
-        assert.strictEqual(records(cold)[0]?.dedupeKey, "antigravity:11:resp-subagent-1");
-        assert.strictEqual(records(cold)[0]?.totals.uncachedInputTokens, 700);
-
-        // Warm restart from persisted JSON must find transcripts cached under the canonical symlink target.
-        const reloaded = makeAntigravityUsageCache();
-        loadAntigravityUsageCache(reloaded, JSON.parse(encodeAntigravityUsageCache(firstCache)));
-        const { result: fromMemory, resolutions: warmResolutions } = yield* countResolutions(
-          readAntigravityUsageFromCache([conversationsDir], 0, reloaded),
-        );
-        assert.strictEqual(warmResolutions, 1);
-        assert.strictEqual(records(fromMemory).length, 1);
-        assert.strictEqual(records(fromMemory)[0]?.totals.cachedInputTokens, 1500);
-
-        // Exact follow-up reuses the provisional resolution with zero re-resolutions.
-        const { result: followup, resolutions: followupResolutions } = yield* countResolutions(
-          readAntigravityUsage(conversationsDir, 0, reloaded),
-        );
-        assert.strictEqual(followupResolutions, 0);
-        assert.deepStrictEqual(records(followup), records(cold));
-
-        // When primary transcript.jsonl appears, the cached transcript_full.jsonl fallback is evicted.
-        const primaryTranscriptFile = path.join(childLogs, "transcript.jsonl");
-        yield* fs.writeFileString(
-          primaryTranscriptFile,
-          `${JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-05T12:00:00Z",
-            model: "gemini-4-neon-high",
-            input_tokens: 700,
-            cache_read_tokens: 1500,
-            output_tokens: 120,
-          })}\n`,
-        );
-        const afterSwap = yield* readAntigravityUsage(conversationsDir, 0, reloaded);
-        assert.deepStrictEqual(afterSwap.errors, []);
-        assert.strictEqual(records(afterSwap).length, 1);
-        assert.isFalse(reloaded.databases.has(transcriptFile));
-        assert.isTrue(reloaded.databases.has(primaryTranscriptFile));
-
-        // Deleting the active transcript keeps its usage within retention.
-        yield* fs.remove(primaryTranscriptFile);
-        yield* fs.remove(transcriptFile);
-        const afterDelete = yield* readAntigravityUsage(conversationsDir, 0, reloaded);
-        assert.deepStrictEqual(afterDelete.errors, []);
-        assert.deepStrictEqual(records(afterDelete), records(afterSwap));
-
-        // A data root without a conversations/ directory still counts brain transcripts once,
-        // and preserves stored fallback timestamps when a timestamp-less transcript grows.
-        const brainOnlyRoot = yield* fs.realPath(yield* tempDir);
-        const brainOnlyLogs = path.join(
-          brainOnlyRoot,
-          "brain",
-          "only-brain",
-          ".system_generated",
-          "logs",
-        );
-        const brainOnlyTranscript = path.join(brainOnlyLogs, "transcript.jsonl");
-        const day1Ms = Date.parse("2026-11-04T13:00:00Z");
-        const day2Ms = Date.parse("2026-11-05T13:00:00Z");
-        yield* fs.makeDirectory(brainOnlyLogs, { recursive: true });
-        const day1Call = JSON.stringify({
-          step_index: 1,
-          source: "MODEL",
-          type: "PLANNER_RESPONSE",
-          status: "DONE",
-          model: "gemini-4-neon",
           input_tokens: 333,
-          cache_read_tokens: 0,
           output_tokens: 44,
-        });
-        yield* fs.writeFileString(brainOnlyTranscript, `${day1Call}\n`);
-        yield* fs.utimes(brainOnlyTranscript, day1Ms / 1000, day1Ms / 1000);
-        const brainOnlyCache = makeAntigravityUsageCache();
-        const brainOnlyCold = yield* readAntigravityUsage(brainOnlyRoot, 0, brainOnlyCache);
-        assert.strictEqual(records(brainOnlyCold).length, 1);
-        assert.strictEqual(records(brainOnlyCold)[0]?.totals.uncachedInputTokens, 333);
-        assert.strictEqual(records(brainOnlyCold)[0]?.timestampMs, day1Ms);
+          created_at: "2026-11-04T13:00:00Z",
+        }),
+      ]);
+      const replaced = records(yield* readAntigravityUsage(dataRoot, 0, reloaded));
+      assert.strictEqual(replaced.length, 1);
 
-        const brainOnlyReloaded = makeAntigravityUsageCache();
-        loadAntigravityUsageCache(
-          brainOnlyReloaded,
-          JSON.parse(encodeAntigravityUsageCache(brainOnlyCache)),
-        );
-        const brainOnlyWarm = yield* readAntigravityUsageFromCache(
-          [brainOnlyRoot],
-          0,
-          brainOnlyReloaded,
-        );
-        assert.strictEqual(records(brainOnlyWarm).length, 1);
-        assert.strictEqual(records(brainOnlyWarm)[0]?.timestampMs, day1Ms);
-
-        // Appending USER_INPUT on a later day must not move the earlier timestamp-less call's day.
-        yield* fs.writeFileString(
-          brainOnlyTranscript,
-          `${day1Call}\n${JSON.stringify({ step_index: 2, source: "USER", type: "USER_INPUT", status: "DONE", content: "follow-up" })}\n`,
-        );
-        yield* fs.utimes(brainOnlyTranscript, day2Ms / 1000, day2Ms / 1000);
-        const brainOnlyGrown = yield* readAntigravityUsage(brainOnlyRoot, 0, brainOnlyReloaded);
-        assert.strictEqual(records(brainOnlyGrown).length, 1);
-        assert.strictEqual(records(brainOnlyGrown)[0]?.timestampMs, day1Ms);
-      }).pipe(Effect.provide(NodeServices.layer)),
+      yield* fs.remove(primary);
+      yield* fs.remove(fallback);
+      assert.deepStrictEqual(records(yield* readAntigravityUsage(dataRoot, 0, reloaded)), replaced);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -2078,35 +2078,7 @@ describe("UsageService", () => {
         "antigravity-acp",
         "conversations",
       );
-      yield* Effect.promise(async () => {
-        await writeAntigravityStep(conversations);
-        const childLogs = NodePath.join(
-          stateDir,
-          "providers",
-          "antigravity",
-          "ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32",
-          "antigravity-acp",
-          "brain",
-          "subagent-child",
-          ".system_generated",
-          "logs",
-        );
-        await NodeFSP.mkdir(childLogs, { recursive: true });
-        await NodeFSP.writeFile(
-          NodePath.join(childLogs, "transcript_full.jsonl"),
-          `${JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-08-01T10:05:00Z",
-            model: "gemini-4-neon",
-            input_tokens: 40,
-            cache_read_tokens: 0,
-            output_tokens: 13,
-          })}\n`,
-        );
-      });
+      yield* Effect.promise(() => writeAntigravityStep(conversations));
       yield* Effect.gen(function* () {
         assert.strictEqual((yield* ServerConfig.ServerConfig).stateDir, stateDir);
         const service = yield* UsageService.make;
@@ -2122,7 +2094,7 @@ describe("UsageService", () => {
           summary.buckets
             .filter((bucket) => bucket.provider === "antigravity" && bucket.sourcePath === root)
             .reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0),
-          20,
+          7,
         );
       }).pipe(
         Effect.provide(

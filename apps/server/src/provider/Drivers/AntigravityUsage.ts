@@ -28,8 +28,8 @@ import {
   ANTIGRAVITY_CACHE_FILE_NAME,
   antigravityBrainDirectoryFor,
   antigravityRateModel,
+  decodeAntigravityUsageCache,
   encodeAntigravityUsageCache,
-  loadAntigravityUsageCache,
   makeAntigravityUsageCache,
   readAntigravityUsage,
   readAntigravityUsageFromCache,
@@ -71,7 +71,9 @@ const make = Effect.gen(function* () {
       Effect.flatMap((raw) => decodeCacheFile(raw)),
       Effect.catchCause(() => Effect.succeed(null)),
       Effect.map((document) => {
-        loadAntigravityUsageCache(cache, document);
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          cache.databases.set(canonical, entry);
+        }
       }),
     ),
   );
