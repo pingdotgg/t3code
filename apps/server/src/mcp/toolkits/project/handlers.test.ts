@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
+  OrchestrationV2DelegatedFrom,
   OrchestrationV2DomainEvent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -67,6 +68,8 @@ const clientLaunchHarness = (input: {
   readonly overrideThreadEnvMode?: "local" | "worktree";
   /** The environment's default model, for a project without its own, turned off in the model list. */
   readonly hiddenEnvironmentModel?: ModelSelection;
+  /** Neither the project nor the environment has a saved default model. */
+  readonly noDefaultModel?: true;
   readonly defaultAutoPull?: boolean;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
@@ -86,7 +89,9 @@ const clientLaunchHarness = (input: {
     model: "claude-opus",
   };
   const projectDefaultModel =
-    input.overrideModel === undefined && input.hiddenEnvironmentModel === undefined
+    input.overrideModel === undefined &&
+    input.hiddenEnvironmentModel === undefined &&
+    input.noDefaultModel === undefined
       ? modelSelection
       : null;
   const workspaceRoot = input.workspaceRoot ?? "/projects/client-target";
@@ -376,9 +381,12 @@ it.effect(
           readonly overrideModel?: ModelSelection;
           readonly hostedAppUrl?: string;
           readonly refusedByCeiling?: true;
+          readonly linked?: true;
+          readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
         },
       ) {
-        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, ...input } = params;
+        const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, linked, ...input } =
+          params;
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         return yield* Effect.scoped(
           Effect.gen(function* () {
@@ -389,6 +397,7 @@ it.effect(
               ...(overrideModel === undefined ? {} : { overrideModel }),
               ...(hostedAppUrl === undefined ? {} : { hostedAppUrl }),
               ...(refusedByCeiling === undefined ? {} : { refusedByCeiling }),
+              ...(linked === undefined ? {} : { linked }),
             });
             const result = yield* call(
               "t3_thread_launch",
@@ -459,6 +468,20 @@ it.effect(
         runtimeMode: "auto",
       });
       expect(requested.launched[0]?.runtimeMode).toBe("auto");
+
+      // Over a link, only a delegated task has a parent whose mode it takes instead of the default.
+      const linked = yield* launchWith("full-access", "auto", { title: "Fix", linked: true });
+      expect(linked.launched[0]?.runtimeMode).toBe("auto");
+      const delegated = yield* launchWith("full-access", "auto", {
+        title: "Fix",
+        linked: true,
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("elsewhere"),
+          threadId: ThreadId.make("thread:parent"),
+          title: "Parent",
+        },
+      });
+      expect(delegated.launched[0]?.runtimeMode).toBe("full-access");
 
       const escalated = yield* launchWith("auto-accept-edits", "auto-accept-edits", {
         title: "Fix",
@@ -1252,6 +1275,43 @@ it.effect("a client's launch passes over a hidden environment default", () =>
         ],
       });
       yield* call("t3_thread_launch", { projectId, title: "Hidden default" });
+      expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
+    }),
+  ),
+);
+
+it.effect("a client's launch without a saved default starts on the provider's default model", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const launched: ThreadLaunch.ThreadLaunchInput[] = [];
+      const instanceId = ProviderInstanceId.make("claudeAgent");
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "full-access",
+        launched,
+        noDefaultModel: true,
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            installed: true,
+            status: "ready",
+            version: null,
+            auth: { status: "authenticated" },
+            checkedAt: "2026-01-01T00:00:00Z",
+            models: ["claude-opus", "claude-sonnet"].map((slug) => ({
+              slug,
+              name: slug,
+              isCustom: false,
+              isDefault: slug === "claude-sonnet",
+              capabilities: null,
+            })),
+            slashCommands: [],
+            skills: [],
+          },
+        ],
+      });
+      yield* call("t3_thread_launch", { projectId, title: "No saved default" });
       expect(launched[0]?.modelSelection).toEqual({ instanceId, model: "claude-sonnet" });
     }),
   ),
