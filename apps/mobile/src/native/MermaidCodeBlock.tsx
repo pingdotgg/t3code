@@ -10,7 +10,7 @@ import { parse, Svg, SvgXml } from "react-native-svg";
 import { FilePreviewModal } from "../components/ui/FilePreviewModal";
 import { copyTextWithHaptic } from "../lib/copyTextWithHaptic";
 import { mermaidSvgForNative, withDiagramBackground } from "../lib/mermaidSvg";
-import { themeColorWithAlpha } from "../lib/mobileTheme";
+import { flattenThemeColor, themeColorWithAlpha } from "../lib/mobileTheme";
 import { CodeBlockFrame, CodeBlockHeaderButton } from "./CodeBlockFrame";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
@@ -144,15 +144,19 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
       : diagram.reason === "load"
         ? gt`The diagram renderer failed to load.`
         : (diagram.message ?? gt`The diagram could not be rendered.`);
+  // Pele draws lines first and covers them with its surfaces, so those have to be opaque.
+  const background = flattenThemeColor(textStyle.codeBlockBackgroundColor, textStyle.surfaceColor);
+  const surface = (alpha: number) =>
+    flattenThemeColor(themeColorWithAlpha(textStyle.color, alpha), background);
   const svg =
     diagram?.status === "ready"
       ? mermaidSvgForNative(diagram.svg, {
-          "--pele-bg": textStyle.codeBlockBackgroundColor,
+          "--pele-bg": background,
           "--pele-fg": textStyle.color,
           "--pele-muted": themeColorWithAlpha(textStyle.color, 0.65),
           "--pele-line": themeColorWithAlpha(textStyle.color, 0.55),
-          "--pele-surface": themeColorWithAlpha(textStyle.color, 0.06),
-          "--pele-surface-alt": themeColorWithAlpha(textStyle.color, 0.12),
+          "--pele-surface": surface(0.06),
+          "--pele-surface-alt": surface(0.12),
           "--pele-border": themeColorWithAlpha(textStyle.color, 0.28),
           "--pele-accent": textStyle.linkColor,
           "--pele-font": DIAGRAM_FONT,
@@ -160,9 +164,7 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
         })
       : null;
   const exportXml =
-    expansion?.status === "exporting" && svg
-      ? withDiagramBackground(svg, textStyle.codeBlockBackgroundColor)
-      : null;
+    expansion?.status === "exporting" && svg ? withDiagramBackground(svg, background) : null;
   const exportTree = exportXml ? parse(exportXml) : null;
   const exportScale =
     diagram?.status === "ready" ? EXPORT_LONGEST_SIDE / Math.max(diagram.width, diagram.height) : 0;
@@ -203,7 +205,7 @@ function MermaidBlock(props: MermaidCodeBlockProps & { readonly diagram: Diagram
   return (
     <CodeBlockFrame
       label="Mermaid"
-      textStyle={textStyle}
+      textStyle={{ ...textStyle, codeBlockBackgroundColor: background }}
       actions={
         <>
           {svg ? (

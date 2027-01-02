@@ -292,8 +292,8 @@ catalogs:
       specifier: 2.0.2
       version: 2.0.2
     pele:
-      specifier: ^1.8.0
-      version: 1.8.0
+      specifier: 1.12.0
+      version: 1.12.0
     pg:
       specifier: 8.23.1
       version: 8.23.1
@@ -895,7 +895,7 @@ importers:
         version: 12.0.0(@types/react@19.3.0)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
       pele:
         specifier: 'catalog:'
-        version: 1.8.0
+        version: 1.12.0
       react:
         specifier: 'catalog:'
         version: 19.3.0
@@ -1567,7 +1567,7 @@ importers:
         version: 6.4.299
       pele:
         specifier: 'catalog:'
-        version: 1.8.0
+        version: 1.12.0
       property-information:
         specifier: ^7.2.0
         version: 7.2.0
@@ -14035,8 +14035,8 @@ packages:
     resolution: {integrity: sha512-eRWB5LBz7PpDu4PUlwT0PhnQfTQJlDDdPa35urV4Osrm0t0AqQFGn+UIkU3klZvwJ8KPO3VbBFsXquA6p6kqZw==}
     engines: {node: '>=12', npm: '>=6'}
 
-  pele@1.8.0:
-    resolution: {integrity: sha512-AYmHttE70cwNJVXdfPMCANGivFlmc3bGGpMG0GqH5S5vE3RgtEuLlkqbhRfe94Csv/ZEd1TUbv2dMUHpw4p1Bg==}
+  pele@1.12.0:
+    resolution: {integrity: sha512-3OdOK6rvkaTB569R4/I8U0H82MqPRxj7vfkbowa2rRhgSBPFhvWlfFy5eae0jP+2A6hE8abE17nsdyxJz2VBiQ==}
     engines: {node: '>=20'}
 
   pend@1.2.0:
@@ -27976,7 +27976,7 @@ snapshots:
 
   pe-library@0.4.1: {}
 
-  pele@1.8.0: {}
+  pele@1.12.0: {}
 
   pend@1.2.0: {}
 
