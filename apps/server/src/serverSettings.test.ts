@@ -2768,6 +2768,43 @@ it.effect("publishes edits made before the restored settings watch is registered
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("keeps settings only a newer build knows when an older build saves", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const service = yield* ServerSettingsModule.ServerSettingsService;
+    const readFile = fs
+      .readFileString(config.settingsPath)
+      .pipe(Effect.map((raw) => JSON.parse(raw)));
+    const newer = { fromNewerBuild: { mode: "on", limit: 3 }, anotherNewSwitch: false };
+    yield* fs.writeFileString(
+      config.settingsPath,
+      JSON.stringify({ ...newer, providers: { codex: { enabled: false } } }),
+    );
+
+    yield* service.updateSettings({ defaultAutoPull: true });
+    const saved = yield* readFile;
+    assert.deepEqual(saved.fromNewerBuild, newer.fromNewerBuild);
+    assert.isFalse(saved.anotherNewSwitch);
+    assert.isTrue(saved.defaultAutoPull);
+    // Retired keys already moved into current settings must not come back.
+    assert.notProperty(saved, "providers");
+
+    yield* fs.writeFileString(
+      config.settingsPath,
+      JSON.stringify({ ...saved, fromNewerBuild: undefined }),
+    );
+    yield* service.updateSettings({ defaultAutoPull: false });
+    assert.notProperty(yield* readFile, "fromNewerBuild");
+  }).pipe(
+    Effect.provide(
+      layerServerSettings().pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "skips invalid provider instance keys on load and preserves their raw entries across migrations and saves",
   () =>

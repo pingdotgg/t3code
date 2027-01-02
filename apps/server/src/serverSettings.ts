@@ -798,6 +798,19 @@ function mergeSkippedEntries(
   ]);
 }
 
+/** Retired keys whose values loading moves elsewhere; a write must drop them, not keep them. */
+const MIGRATED_SETTINGS_KEYS: ReadonlySet<string> = new Set(["providers", "bitbucket", "github"]);
+
+/** Top-level settings only a newer build knows. Writes keep them, so a downgrade loses nothing. */
+function unknownSettings(stored: unknown): Record<string, unknown> {
+  if (!isPlainRecord(stored)) return {};
+  return Object.fromEntries(
+    Object.entries(stored).filter(
+      ([key]) => !Object.hasOwn(ServerSettings.fields, key) && !MIGRATED_SETTINGS_KEYS.has(key),
+    ),
+  );
+}
+
 /** Re-attaches skipped raw entries on write so migrations and saves do not erase them. */
 function restoreSkippedProviderInstances(
   encoded: unknown,
@@ -1240,7 +1253,7 @@ const make = Effect.gen(function* () {
     ),
   );
 
-  // The file before this write, parsed; only read when policy defaults need it.
+  // The file before this write, parsed.
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
     const parsed = decodeSettingsFileJsonExit(yield* readRawConfig);
@@ -1253,21 +1266,22 @@ const make = Effect.gen(function* () {
       skippedProviderInstances: SkippedProviderInstances = EMPTY_SKIPPED_PROVIDER_INSTANCES,
     ) {
       const stripped = stripDefaultServerSettings(settings, managed.defaults) ?? {};
+      const stored = yield* readStoredSettings;
       const sparseSettings =
         managed.keepStored === undefined
           ? stripped
-          : managed.keepStored(stripped, settings, yield* readStoredSettings, (key) =>
-              ATOMIC_SETTINGS_KEYS.has(key),
-            );
+          : managed.keepStored(stripped, settings, stored, (key) => ATOMIC_SETTINGS_KEYS.has(key));
+      const unknown = unknownSettings(stored);
       const sparseSettingsJson =
-        skippedProviderInstances.ids.length === 0
+        skippedProviderInstances.ids.length === 0 && Object.keys(unknown).length === 0
           ? yield* encodeServerSettingsJson(sparseSettings)
-          : yield* encodeUnknownJson(
-              restoreSkippedProviderInstances(
+          : yield* encodeUnknownJson({
+              ...(restoreSkippedProviderInstances(
                 yield* encodeSparseServerSettings(sparseSettings),
                 skippedProviderInstances,
-              ),
-            );
+              ) as Record<string, unknown>),
+              ...unknown,
+            });
 
       return yield* writeFileStringAtomically({
         filePath: settingsPath,
