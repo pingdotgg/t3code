@@ -201,6 +201,46 @@ describe("buildThreadActionItems", () => {
     expect(found("go-a.")).toEqual(["go-api"]);
   });
 
+  it("lists a dictated name next to the messages that hold the period", () => {
+    const project = {
+      kind: "action" as const,
+      value: "acme-os",
+      searchTerms: ["acme-os"],
+      title: "acme-os",
+      icon: null,
+      run: async () => undefined,
+    };
+    const threadSearchItems = buildThreadActionItems({
+      threads: [makeThread({ title: "Acme OS" })],
+      projectByKey: new Map(),
+      icon: null,
+      runThread: async () => undefined,
+    });
+    const messageRow = {
+      ...threadSearchItems[0]!,
+      threadContentMatch: {
+        source: "user" as const,
+        snippet: "We deployed Acme OS. Next steps",
+        query: "Acme OS.",
+        quality: 1.25,
+      },
+    };
+    const groups = filterCommandPaletteGroups({
+      activeGroups: [],
+      query: "Acme OS.",
+      isInSubmenu: false,
+      projectSearchItems: [project],
+      threadSearchItems,
+      threadMessageItems: [messageRow],
+    });
+
+    // The thread's title matches only without the period, so its message row stays.
+    expect(groups.map((group) => [group.value, group.items])).toEqual([
+      ["threads-message-phrases", [messageRow]],
+      ["projects-search", [project]],
+    ]);
+  });
+
   it("labels a thread by its latest run, not only its last message", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-03-04T00:01:00.000Z"));

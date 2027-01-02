@@ -68,8 +68,12 @@ export function filterCommandPaletteItems(
     group: kind,
     items: candidates.filter((item) => item.kind === kind),
   }));
-  const groups = searchAsTypedOrSpoken(normalizedQuery, (nameQuery) =>
-    rankSearchGroups(
+  // A thread whose message holds the query as typed keeps its message row: its title matching
+  // only without the period would take the row's place, snippet and jump to the message.
+  const groups = searchAsTypedOrSpoken(normalizedQuery, (nameQuery) => {
+    const typedMessageKeys =
+      nameQuery === normalizedQuery || actionsOnly ? undefined : new Set(messageMatchKeys);
+    return rankSearchGroups(
       kindGroups,
       (
         item,
@@ -80,14 +84,15 @@ export function filterCommandPaletteItems(
             contextOnly?: boolean;
           })
         | null => {
+        if (typedMessageKeys?.has(item.key)) return null;
         const match = item.threadSearch
           ? scoreThreadSearch(nameQuery, item.threadSearch, now, options)
           : scoreSearchTerms(nameQuery, [item.title, ...item.searchTerms], options);
         // The open thread, listed last, does not decide where its group sits.
         return match && item.secondary ? { ...match, groupQuality: 0 } : match;
       },
-    ),
-  );
+    );
+  });
   const threadsMatch = groups.some(({ group }) => group === "thread");
   const phraseKeys = new Set(
     currentMessageMatches

@@ -642,25 +642,81 @@ export function filterCommandPaletteGroups(
   input: CommandPaletteFilterInput,
   resolve: MessageResolver = mSource,
 ): CommandPaletteGroup[] {
-  // Around the whole search, the fallback from a submenu to the root included: a name that
-  // matches only without its period never replaces one that holds the query as typed.
-  return searchAsTypedOrSpoken(paletteNameQuery(input.query), (nameQuery) =>
-    filterGroupsByName(input, nameQuery, resolve),
+  // Around the whole name search, the fallback from a submenu to the root included: a name that
+  // matches only without its period never replaces one that holds the query as typed. Message
+  // rows join afterwards, so a message that holds the query does not hide the dictated name.
+  const typedQuery = paletteNameQuery(input.query);
+  const names = searchAsTypedOrSpoken(typedQuery, (nameQuery) =>
+    matchPaletteNames(input, nameQuery, nameQuery !== typedQuery, resolve),
   );
+  const { namePhrases, groups, contextOnly, phraseItems, phraseValues, messageItems } = names;
+  if (messageItems.length === 0) return groups;
+  const listed = new Set(
+    [...namePhrases, ...groups].flatMap((group) => group.items.map((item) => item.value)),
+  );
+  const phrases = phraseItems.filter((item) => !listed.has(item.value));
+  const unlistedMessages = messageItems.filter(
+    (item) => !listed.has(item.value) && !phraseValues.has(item.value),
+  );
+  const lead =
+    contextOnly.size === 0
+      ? undefined
+      : unlistedMessages.find((item) => item.value === input.leadingMessageValue);
+  const otherMessages = unlistedMessages.filter((item) => item !== lead);
+  const label = resolve(msg("In messages"));
+  return [
+    ...namePhrases,
+    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
+    ...groups.map((group) =>
+      lead === undefined || group.value !== "threads-search"
+        ? group
+        : { ...group, items: insertLead(group.items, lead, (item) => contextOnly.has(item.value)) },
+    ),
+    ...(otherMessages.length > 0
+      ? [{ value: "threads-messages", label, items: otherMessages }]
+      : []),
+  ];
 }
 
-function filterGroupsByName(
+interface PaletteNameMatches {
+  /** How many groups matched by name; none asks `searchAsTypedOrSpoken` for the spoken query. */
+  readonly length: number;
+  readonly namePhrases: ReadonlyArray<CommandPaletteGroup>;
+  readonly groups: CommandPaletteGroup[];
+  readonly contextOnly: ReadonlySet<string>;
+  readonly phraseItems: ReadonlyArray<CommandPaletteActionItem>;
+  readonly phraseValues: ReadonlySet<string>;
+  readonly messageItems: ReadonlyArray<CommandPaletteActionItem>;
+}
+
+const NO_VALUES: ReadonlySet<string> = new Set();
+
+function unfilteredPaletteGroups(groups: CommandPaletteGroup[]): PaletteNameMatches {
+  return {
+    length: groups.length,
+    namePhrases: [],
+    groups,
+    contextOnly: NO_VALUES,
+    phraseItems: [],
+    phraseValues: NO_VALUES,
+    messageItems: [],
+  };
+}
+
+function matchPaletteNames(
   input: CommandPaletteFilterInput,
   normalizedQuery: string,
+  spoken: boolean,
   resolve: MessageResolver,
-): CommandPaletteGroup[] {
+): PaletteNameMatches {
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
-    const scoped = filterGroupsByName(submenuInput, normalizedQuery, resolve);
+    const scoped = matchPaletteNames(submenuInput, normalizedQuery, spoken, resolve);
     if (scoped.length > 0 || input.query.trim().length === 0) return scoped;
-    return filterGroupsByName(
+    return matchPaletteNames(
       { ...input, activeGroups: allOptions.rootGroups, isInSubmenu: false },
       normalizedQuery,
+      spoken,
       resolve,
     );
   }
@@ -669,10 +725,11 @@ function filterGroupsByName(
   const searchQuery = isActionsFilter ? input.query.slice(1) : input.query;
 
   if (normalizedQuery.length === 0) {
-    if (isActionsFilter) {
-      return input.activeGroups.filter((group) => group.value === "actions");
-    }
-    return [...input.activeGroups];
+    return unfilteredPaletteGroups(
+      isActionsFilter
+        ? input.activeGroups.filter((group) => group.value === "actions")
+        : [...input.activeGroups],
+    );
   }
 
   let baseGroups = [...input.activeGroups];
@@ -739,8 +796,13 @@ function filterGroupsByName(
       limit: PALETTE_THREAD_LIMIT + secondaryCount + phraseValues.size,
     };
   });
+  // A thread whose message holds the query as typed keeps its message row: its title matching
+  // only without the period would take the row's place, snippet and jump to the message.
+  const typedMessageValues = spoken ? new Set(messageItems.map((item) => item.value)) : NO_VALUES;
   const ranked = rankSearchGroups(rankedGroups, (item, options) =>
-    rankPaletteItem(item, normalizedQuery, now, options),
+    typedMessageValues.has(item.value)
+      ? null
+      : rankPaletteItem(item, normalizedQuery, now, options),
   );
   const threadsMatch = ranked.some(({ group }) => group.value === "threads-search");
   const namePhrases: CommandPaletteGroup[] = [];
@@ -775,32 +837,15 @@ function filterGroupsByName(
     if (items.length > 0) groups.push({ ...group, items });
   }
 
-  if (messageItems.length === 0) return groups;
-  const listed = new Set(
-    [...namePhrases, ...groups].flatMap((group) => group.items.map((item) => item.value)),
-  );
-  const phrases = phraseItems.filter((item) => !listed.has(item.value));
-  const unlistedMessages = messageItems.filter(
-    (item) => !listed.has(item.value) && !phraseValues.has(item.value),
-  );
-  const lead =
-    contextOnly.size === 0
-      ? undefined
-      : unlistedMessages.find((item) => item.value === input.leadingMessageValue);
-  const otherMessages = unlistedMessages.filter((item) => item !== lead);
-  const label = resolve(msg("In messages"));
-  return [
-    ...namePhrases,
-    ...(phrases.length > 0 ? [{ value: "threads-message-phrases", label, items: phrases }] : []),
-    ...groups.map((group) =>
-      lead === undefined || group.value !== "threads-search"
-        ? group
-        : { ...group, items: insertLead(group.items, lead, (item) => contextOnly.has(item.value)) },
-    ),
-    ...(otherMessages.length > 0
-      ? [{ value: "threads-messages", label, items: otherMessages }]
-      : []),
-  ];
+  return {
+    length: namePhrases.length + groups.length,
+    namePhrases,
+    groups,
+    contextOnly,
+    phraseItems,
+    phraseValues,
+    messageItems,
+  };
 }
 
 /** Every option inside a submenu as one row, e.g. "New thread in t3code" or "Change theme: Dracula". */

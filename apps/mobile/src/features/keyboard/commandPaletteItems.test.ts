@@ -56,5 +56,19 @@ describe("filterCommandPaletteItems", () => {
     const dotted = ["node.js", "node.dev", "node.app", "node.io"];
     expect(found("node.", [...dotted, "node-api"])).toEqual(dotted);
     expect(found("node", dotted)).toContain("upgrade");
+
+    // A message holds the period: the thread stays a message row and the project still shows.
+    const titled = item("acme-thread", "Acme OS", "thread");
+    const withMessage = filterCommandPaletteItems(
+      [project("acme-os"), titled],
+      "Acme OS.",
+      ["acme-thread"],
+      NOW,
+      new Map([["acme-thread", { quality: 1.25 }]]),
+    );
+    expect(withMessage.map((entry) => [entry.key, entry.fromMessages ?? false])).toEqual([
+      ["acme-thread", true],
+      ["acme-os", false],
+    ]);
   });
 });

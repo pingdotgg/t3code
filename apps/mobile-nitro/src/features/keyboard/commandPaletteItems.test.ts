@@ -55,6 +55,25 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
     const dotted = ["node.js", "node.dev", "node.app", "node.io"];
     expect(found("node.", [...dotted, "node-api"])).toEqual(dotted);
     expect(found("node", dotted)).toContain("upgrade");
+
+    // A message holds the period: the thread stays a message row and the project still shows.
+    const titled: CommandPaletteItem = {
+      ...thread,
+      key: "acme-thread",
+      title: "Acme OS",
+      threadSearch: { title: "Acme OS", activityAt: 0 },
+    };
+    const withMessage = filterCommandPaletteItems(
+      [project("acme-os"), titled],
+      "Acme OS.",
+      ["acme-thread"],
+      0,
+      new Map([["acme-thread", { quality: 1.25 }]]),
+    );
+    expect(withMessage.map((entry) => [entry.key, entry.fromMessages ?? false])).toEqual([
+      ["acme-thread", true],
+      ["acme-os", false],
+    ]);
   });
 
   it("cycles hosts and picks triage environments", () => {
