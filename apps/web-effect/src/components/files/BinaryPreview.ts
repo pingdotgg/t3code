@@ -863,7 +863,7 @@ export const BinaryPreviewNoDeps = Html.component({
         )
         .attr("tabindex", "-1")
         .attr("aria-keyshortcuts", "Space Shift+Space")
-        .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none")
+        .class("scrollbar-gutter-both min-h-0 flex-1 scroll-pt-8 overflow-auto outline-none")
         .children(
           h.table
             .attr("aria-label", m(msg("Archive entries")))
