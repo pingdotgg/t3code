@@ -543,3 +543,22 @@ it.effect(
       ),
     ),
 );
+
+it.effect(
+  "keys pressed as Settings opens over a thread stay out of its side chat's draft, as apps/web (#69879)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const inertPrompt = Locator.inside(
+        Locator.attr("data-side-chat-pane"),
+        Locator.inside(Locator.attr("inert"), Locator.attr("data-composer-prompt", "true")),
+      );
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.expect(inertPrompt).toBeAbsent();
+      yield* (yield* Router.Router).push(
+        AppRoute.SettingsSection({ params: { section: "general" } }),
+      );
+      yield* play.expect(inertPrompt).toExist();
+    }).pipe(Effect.provide(openSideChatApp)),
+);

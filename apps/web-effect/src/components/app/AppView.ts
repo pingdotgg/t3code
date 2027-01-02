@@ -676,8 +676,10 @@ export function AppView(
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),
       scripts: project?.scripts,
       modelOptions: modelOptionsFor(ref.environmentId),
-      diffPanelOpen: activeThread !== null && rightPanelOpenIn(model.panels, key),
-      diffPanelMounted: activeThread !== null && rightPanelOpenedIn(model.panels, key),
+      // apps/web's Settings and Usage are dialogs over the thread, which keeps its right panel.
+      diffPanelOpen: (activeThread !== null || overlaid) && rightPanelOpenIn(model.panels, key),
+      diffPanelMounted:
+        (activeThread !== null || overlaid) && rightPanelOpenedIn(model.panels, key),
       terminalOpen: terminalOpenIn(model.panels, key),
       terminalMounted: terminalOpenedIn(model.panels, key),
       theme: model.theme,

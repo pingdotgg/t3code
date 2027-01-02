@@ -5735,6 +5735,7 @@ const ThreadViewBase = Html.component({
                 key: `diff:${h.props.threadId}`,
                 props: {
                   ...(hidden || !h.props.diffPanelOpen ? { onScreen: false } : {}),
+                  ...(h.props.overlaid === true ? { overlaid: true } : {}),
                   ...(h.props.diffPanelOpen ? {} : { open: false }),
                   ...(Option.exists(
                     AsyncResult.value(h.queries.settings),

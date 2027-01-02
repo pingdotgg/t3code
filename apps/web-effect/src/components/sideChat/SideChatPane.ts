@@ -137,6 +137,8 @@ export const SideChatPaneProps = Schema.Struct({
   subagentsTab: Schema.optional(Schema.Boolean),
   /** The thread is open in its own window, so this pane says so instead of drawing it. */
   poppedOut: Schema.optional(Schema.Boolean),
+  /** True while Settings or Usage is open over the thread; its prompt is inert. */
+  overlaid: Schema.optional(Schema.Boolean),
 });
 
 /** What the pane last told its parent the tab shows, so it reports only a change. */
@@ -1670,6 +1672,7 @@ const SideChatPaneBase = Html.component({
                 threadId: props.threadId,
                 environmentId: props.environmentId,
                 sideChat: true,
+                ...(props.overlaid === true ? { overlaid: true } : {}),
                 takesSnapShots: model.focusWithin === true,
                 parentTakesFileDrops: true,
                 // apps/web's canAttachPreviewFile, as the side chat's own ChatView reads it.

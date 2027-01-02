@@ -202,6 +202,8 @@ export const DiffViewProps = Schema.Struct({
    * browser streams stop until it shows again.
    */
   onScreen: Schema.optional(Schema.Boolean),
+  /** True while Settings or Usage is open over the thread; a side chat's prompt is inert. */
+  overlaid: Schema.optional(Schema.Boolean),
   /**
    * False while closed but kept mounted, as apps/web's collapsible panel: it shrinks to no width
    * (animated with panel animations), takes no input, and its streams stop as when off screen.
@@ -3428,6 +3430,7 @@ export const DiffViewNoDeps = Html.component({
               theme: props.theme,
               subagentsTab: offersSubagents(props),
               poppedOut: props.poppedOutThreads?.includes(surface.path) === true,
+              ...(props.overlaid === true ? { overlaid: true } : {}),
             },
             onEmit: (event) => {
               switch (event._tag) {
