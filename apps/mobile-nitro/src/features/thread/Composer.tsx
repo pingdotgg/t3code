@@ -242,6 +242,10 @@ const TEXT_INSET = (BUTTON - LINE_HEIGHT) / 2;
 const MIN_MEASURABLE_WIDTH = 3 * FONT_SIZE;
 // An expanded draft's text clears the pill's rounded edge.
 const EXPANDED_TEXT_INSET = 14;
+// A collapsed field narrower than the buttons beside it is too small to read or tap.
+const COLLAPSED_FIELD_MIN_WIDTH = BUTTON;
+// A 30 pt thumbnail and the 4 pt before it.
+const COMPACT_THUMBNAIL_SLOT = 34;
 const EDITOR_FILL_LAYOUT = { flex: 1 } as const;
 const ANDROID_EXPANDED_LAYOUT = { flex: 1, paddingTop: TEXT_INSET } as const;
 
@@ -1815,9 +1819,17 @@ export const Composer = memo(function Composer(props: {
         );
     setSuggestionSize({ runId: offerId, height: measured.height, expanded: !fitsInline });
   }, [offeredPromptSuggestion, offerId, suggestionHint, textSize.inlineWidth]);
+  // The collapsed field's width if no thumbnails shared its row; null until it is laid out.
+  const [fieldRoom, setFieldRoom] = useState<number | null>(null);
+  const compactAttachmentLimit = splitExpanded ? 3 : 1;
+  // The row also puts a 2 pt gap before the thumbnails.
+  const compactThumbnailsWidth =
+    Math.min(attachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT + 2;
+  const thumbnailsCrowdField =
+    fieldRoom !== null && fieldRoom - compactThumbnailsWidth < COLLAPSED_FIELD_MIN_WIDTH;
   const showAttachmentStrip =
     keptAttachments.length > 0 ||
-    (expanded && attachments.length > 0) ||
+    ((expanded || thumbnailsCrowdField) && attachments.length > 0) ||
     attachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const editorHeight = Math.min(MAX_INPUT_HEIGHT, Math.max(BUTTON, textHeight + 2 * TEXT_INSET));
   const editorScrolls = textHeight + 2 * TEXT_INSET > MAX_INPUT_HEIGHT;
@@ -2358,6 +2370,13 @@ export const Composer = memo(function Composer(props: {
                 onPasteText={(text, state) => void pasteText(text, state)}
                 onChipPress={openChip}
                 onContentSizeChange={(width, height, viewWidth) => {
+                  if (!expanded) {
+                    const thumbnailsInline = attachments.length > 0 && !showAttachmentStrip;
+                    // The extra point keeps pixel rounding from flipping the photos back and forth.
+                    setFieldRoom(
+                      thumbnailsInline ? viewWidth + compactThumbnailsWidth + 1 : viewWidth,
+                    );
+                  }
                   // The editor changes width when it expands. Only a resize of the whole row
                   // invalidates both the suggestion and the saved inline width.
                   const rowWidth = pillRow.current?.getFrame().width ?? 0;
@@ -2391,7 +2410,7 @@ export const Composer = memo(function Composer(props: {
                   <CompactAttachments
                     attachments={attachments}
                     environmentId={environmentId}
-                    limit={splitExpanded ? 3 : 1}
+                    limit={compactAttachmentLimit}
                     {...(editable
                       ? {
                           onRemove: (id) => removeDraftAttachment(draftKey, environmentId, id),

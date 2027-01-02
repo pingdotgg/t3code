@@ -241,6 +241,10 @@ export interface ThreadComposerProps {
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
+// A collapsed field narrower than the buttons beside it is too small to read or tap.
+const COLLAPSED_FIELD_MIN_WIDTH = 44;
+// A 30 pt thumbnail and the 4 pt before it.
+const COMPACT_THUMBNAIL_SLOT = 34;
 const COMPOSER_ATTACHMENT_ENTERING =
   Platform.OS === "android"
     ? FadeIn.duration(160)
@@ -656,10 +660,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
-  const showAttachmentStrip =
-    isExpanded ||
-    stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
-    queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const [replacedSuggestion, setReplacedSuggestion] = useState<{
     runId: RunId | undefined;
     height: number;
@@ -700,6 +700,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       ? replacedSuggestion.height
       : 0,
   );
+  // The collapsed field's width if no thumbnails shared its row; null until it is laid out.
+  const [fieldRoom, setFieldRoom] = useState<number | null>(null);
+  const compactThumbnailsWidth =
+    Math.min(stripAttachments.length, compactAttachmentLimit + 1) * COMPACT_THUMBNAIL_SLOT;
+  const thumbnailsCrowdField =
+    stripAttachments.length > 0 &&
+    !compactEditor.isExpanded &&
+    fieldRoom !== null &&
+    fieldRoom - compactThumbnailsWidth < COLLAPSED_FIELD_MIN_WIDTH;
+  const showAttachmentStrip =
+    isExpanded ||
+    thumbnailsCrowdField ||
+    stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
+    queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
     (height) => rowHeight?.set(height),
@@ -1170,7 +1184,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               <Animated.View
                 ref={rowRef}
                 className="min-w-0 flex-1"
-                onLayout={compactEditor.onEditorLayout}
+                onLayout={(event) => {
+                  compactEditor.onEditorLayout(event);
+                  if (compactEditor.isExpanded) return;
+                  const { width } = event.nativeEvent.layout;
+                  // The extra point keeps pixel rounding from flipping the photos back and forth.
+                  setFieldRoom(showAttachmentStrip ? width : width + compactThumbnailsWidth + 1);
+                }}
                 style={[
                   {
                     minWidth:
