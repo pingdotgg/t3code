@@ -56,6 +56,10 @@ export const SECRET_REQUEST_UNSAVED_NOTE = {
     "No answer in time. Don't ask in chat; ask again with a new clientRequestId only if it is still needed.",
 } as const;
 
+/** What the agent reads when its MCP client can't hold the call until the card ends. */
+export const SECRET_REQUEST_WAITING_NOTE =
+  "The card is still open. Call request_secret again now with the same clientRequestId to keep waiting; don't end the turn or ask in chat.";
+
 /**
  * What the agent reads with a saved file. `sudo -S` reads the file only after pam_fprintd gives up,
  * and its prompt stays in the command's output.
