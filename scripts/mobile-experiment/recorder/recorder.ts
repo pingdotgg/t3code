@@ -128,17 +128,6 @@ const onCatalog = (catalog: Atom.Type<typeof environmentCatalog.catalogValueAtom
   }
 };
 
-const settleRows = require("../features/home/home-launch-splash") as {
-  settleLaunchSplashHomeRows: () => void;
-};
-// Home's list and a split layout's sidebar both call this once their rows are laid out.
-const { settleLaunchSplashHomeRows } = settleRows;
-settleRows.settleLaunchSplashHomeRows = () => {
-  record("rows");
-  settleRows.settleLaunchSplashHomeRows = settleLaunchSplashHomeRows;
-  return settleLaunchSplashHomeRows();
-};
-
 let readVersions = () => {};
 type Connected = Atom.Success<ReturnType<typeof environmentCatalog.stateAtom>>;
 /** Connections and the open thread, once App has loaded their modules itself. */

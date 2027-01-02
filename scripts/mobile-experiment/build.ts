@@ -148,6 +148,16 @@ function addRecorder(root: string, bundle: string) {
       (line) => `import "./src/recorder/recorder";\n${line}`,
     ),
   );
+  // Home's list and a split layout's sidebar both call this once their rows are laid out.
+  edit(NodePath.join(app, "src/features/home/home-launch-splash.ts"), "__t3Experiment", (text) =>
+    text.replace(
+      "export const settleLaunchSplashHomeRows = homeRows.settle;",
+      `export const settleLaunchSplashHomeRows = () => {
+  globalThis.__t3Experiment.record("rows");
+  homeRows.settle();
+};`,
+    ),
+  );
 }
 
 function envFile(): string {
@@ -243,7 +253,17 @@ async function buildBundle(arm: Arm, platform: "ios" | "android", root: string) 
       const bytecode = NodePath.join(out, "bundle.hbc");
       await exec(
         hermesc,
-        ["-emit-binary", "-max-diagnostic-width=80", "-O", "-w", "-out", bytecode, source],
+        [
+          "-emit-binary",
+          "-max-diagnostic-width=80",
+          "-O",
+          "-w",
+          // Android's default, which moves debug data out of the bytecode.
+          ...(platform === "android" ? ["-output-source-map"] : []),
+          "-out",
+          bytecode,
+          source,
+        ],
         // Over a minute on a fast machine.
         { timeoutMs: 900_000 },
       );
