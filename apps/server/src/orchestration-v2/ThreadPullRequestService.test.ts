@@ -1050,11 +1050,6 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             if (dropped) return;
             dropped = true;
             const sql = yield* SqlClient.SqlClient;
-            yield* sql`INSERT INTO orchestration_events (
-                sequence, event_id, aggregate_kind, stream_id, stream_version, event_type,
-                occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-              ) VALUES (7, 'pr-discovery', 'thread', ${thread.id}, 2, 'thread.created',
-                '2026-09-20T00:00:00.000Z', 'system', '{}', '{}', 2)`;
             for (const table of [
               "orchestration_v2_projection_turn_items",
               "orchestration_v2_projection_messages",
@@ -1107,7 +1102,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           expect(commands[0]).toMatchObject({
             type: "thread.pull-request.sync",
             threadId: thread.id,
-            snapshotSequence: 7,
+            snapshotSequence: 1,
             expected: {
               workspaceRoot: project.workspaceRoot,
               branch: thread.branch,

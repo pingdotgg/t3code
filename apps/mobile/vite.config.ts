@@ -8,6 +8,7 @@ import { testWorkerLimit } from "../../packages/shared/src/testing/workerLimit.t
 const compilerCheck = "src/reactCompilerCoverage.test.ts";
 const unitSetup = [
   "./src/i18n/testing.ts",
+  "./src/testing/nativeRuntimeScheduler.ts",
   "../../packages/shared/src/testing/longTempDir.ts",
   "../../packages/shared/src/testing/providerEnv.ts",
   "../../packages/shared/src/testing/gitEnv.ts",
@@ -42,6 +43,7 @@ const reactTests = [
   "src/features/pull-requests/PullRequestInlineCommentScreen.test.tsx",
   "src/components/ui/AppBar.android.test.tsx",
   "src/components/ui/AppBar.test.tsx",
+  "src/components/ui/ownedMenu.test.tsx",
   "src/components/ui/SearchField.test.tsx",
   "src/features/files/ZipArchiveView.test.tsx",
   "src/features/files/WorkspaceFileWebPreview.test.tsx",
@@ -183,6 +185,7 @@ export default defineConfig({
           environment: "jsdom",
           setupFiles: [
             "./src/i18n/testing.ts",
+            "./src/testing/nativeRuntimeScheduler.ts",
             "../../packages/shared/src/testing/providerEnv.ts",
             "../../packages/shared/src/testing/gitEnv.ts",
           ],
