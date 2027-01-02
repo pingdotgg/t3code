@@ -159,6 +159,63 @@ describe("Spec: Checkpoint Rollback & Conversation Rewind", () => {
     );
   });
 
+  it.effect("keeps earlier turns when rewinding past the loss of the session they ran in", () => {
+    const t1 = Thread.ref("rollback-lost-session");
+    const recovered = "native:codex:thread:rollback-lost-session:fresh-1";
+    return Story.make({
+      name: "rollback-lost-session",
+      providers: { codex: { scriptResumeThread: true } },
+    })(
+      Story.runningTurn(t1, "remember apple"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.send(t1, "remember plum")),
+      Story.turnStarts(t1, "remember plum"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.emit(Provider.streamEnded(t1)),
+
+      Story.when(Thread.send(t1, "remember pear")),
+      Story.call(Provider.resumeThread, { threadId: t1 }),
+      Story.fail(
+        Provider.resumeThread,
+        ({ driver, providerThreadId }) =>
+          new ProviderAdapter.ProviderAdapterResumeThreadError({
+            driver,
+            providerSessionId: ProviderSessionId.make("story-session"),
+            providerThreadId,
+          }),
+      ),
+      Story.turnStarts(t1, /remember apple[\s\S]*remember plum[\s\S]*remember pear/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.projection(t1, (p) => {
+        assert.equal(p.providerThreads[0]?.nativeThreadRef?.nativeId, recovered);
+      }),
+
+      // The recovered session only ran turn 3, so it rewinds to its own start.
+      Story.when(Thread.rollback(t1, 2, { restoreFiles: false })),
+      Story.call(Provider.rollbackThread, {
+        threadId: t1,
+        target: { type: "thread_start" },
+        turnCount: 1,
+      }),
+      Story.succeed(Provider.rollbackThread),
+      Story.runs(t1, ["completed", "completed", "rolled_back"]),
+
+      // No session is left, so rewinding again before the next prompt asks the provider nothing.
+      Story.when(Thread.rollback(t1, 1, { restoreFiles: false })),
+      Story.runs(t1, ["completed", "rolled_back", "rolled_back"]),
+
+      Story.when(Thread.send(t1, "list them")),
+      Story.turnStarts(
+        t1,
+        /^(?![\s\S]*remember (?:plum|pear))[\s\S]*remember apple[\s\S]*list them/,
+      ),
+      Story.projection(t1, (p) => {
+        assert.notEqual(p.providerThreads[0]?.nativeThreadRef?.nativeId, recovered);
+      }),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect(
     "rewinds repeatedly across completed and interrupted runs without double-counting discarded turns",
     () => {
