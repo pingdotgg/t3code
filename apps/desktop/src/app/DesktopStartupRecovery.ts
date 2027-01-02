@@ -238,7 +238,8 @@ export const listen: Effect.Effect<
         backendHasStarted &&
         !Option.exists(
           yield* Ref.get(failureRef),
-          (failure) => failure.kind === "incompatible-database",
+          (failure) =>
+            failure.kind === "incompatible-database" || failure.kind === "managed-policy",
         ) &&
         Option.isSome(main) &&
         !main.value.isDestroyed() &&

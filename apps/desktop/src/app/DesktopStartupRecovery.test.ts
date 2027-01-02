@@ -116,6 +116,86 @@ it.effect.each([false, true])("shows a refusal after a crash (started: %s)", (st
   ).pipe(Effect.provide(DesktopState.layer)),
 );
 
+it.effect("shows the managed-policy recovery window after the backend has started", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const checked = yield* Deferred.make<void>();
+      const mainSeen = yield* Deferred.make<void>();
+      const closed = yield* Deferred.make<void>();
+      const loaded = yield* Queue.unbounded<string>();
+      let createCount = 0;
+      const main = {
+        isDestroyed: () => false,
+        isVisible: () => true,
+      } as unknown as Electron.BrowserWindow;
+      const recovery = {
+        isDestroyed: () => false,
+        close: () => Deferred.doneUnsafe(closed, Effect.void),
+        loadURL: (url: string) => {
+          Queue.offerUnsafe(loaded, decodeURIComponent(url));
+          return Promise.resolve();
+        },
+        once: () => {},
+        webContents: { setWindowOpenHandler: () => {}, on: () => {} },
+      } as unknown as Electron.BrowserWindow;
+      const state = yield* DesktopState.DesktopState;
+      yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+      yield* listen.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+              appVersion: "0.1.3",
+              logDir: "/task/logs",
+            } as DesktopEnvironment.DesktopEnvironment["Service"]),
+            Layer.succeed(ElectronApp.ElectronApp, {
+              on: () => Effect.void,
+            } as unknown as ElectronApp.ElectronApp["Service"]),
+            Layer.succeed(
+              ElectronShell.ElectronShell,
+              {} as ElectronShell.ElectronShell["Service"],
+            ),
+            Layer.succeed(ElectronTheme.ElectronTheme, {
+              shouldUseDarkColors: Effect.succeed(false),
+            } as ElectronTheme.ElectronTheme["Service"]),
+            Layer.succeed(ElectronWindow.ElectronWindow, {
+              main: Deferred.succeed(mainSeen, undefined).pipe(Effect.as(Option.some(main))),
+              create: () => {
+                createCount += 1;
+                return Effect.succeed(recovery);
+              },
+              reveal: () => Effect.void,
+            } as unknown as ElectronWindow.ElectronWindow["Service"]),
+            Layer.succeed(DesktopUpdates.DesktopUpdates, {
+              subscribe: Effect.succeed({
+                latest: updateState({ status: "up-to-date" }),
+                changes: Stream.empty,
+              }),
+              check: () => Deferred.succeed(checked, undefined),
+            } as unknown as DesktopUpdates.DesktopUpdates["Service"]),
+          ),
+        ),
+      );
+      yield* Deferred.await(mainSeen);
+      yield* SubscriptionRef.set(state.primaryBackendStartup, {
+        _tag: "Failing",
+        reason: "The server could not start (exited with code 77).",
+        kind: "managed-policy",
+        output: "Managed policy refused startup",
+      });
+      yield* Deferred.await(checked);
+      expect(createCount).toBe(1);
+      const html = yield* Queue.take(loaded);
+      expect(html).toContain(
+        "Your organization&#39;s managed policy stopped T3 Code from starting.",
+      );
+      expect(html).toContain("Managed policy refused startup");
+      expect(html).toContain("tries again");
+      yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+      yield* Deferred.await(closed);
+    }),
+  ).pipe(Effect.provide(DesktopState.layer)),
+);
+
 it.effect("installs the build the update action downloaded, not the one it offered", () =>
   Effect.scoped(
     Effect.gen(function* () {
