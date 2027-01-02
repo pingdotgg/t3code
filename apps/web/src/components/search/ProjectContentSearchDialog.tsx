@@ -12,6 +12,7 @@ import { useActiveProjectTarget, type ActiveProjectTarget } from "~/hooks/useAct
 import { useRenderedAppearance, useTheme } from "~/hooks/useTheme";
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
+import { closeMobileSidebar } from "~/mobileSidebar";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjectContentSearch } from "~/state/queries";
 import {
@@ -364,6 +365,7 @@ function OpenContentSearchDialog(props: {
       return;
     }
     props.onOpenChange(false);
+    closeMobileSidebar();
     useRightPanelStore
       .getState()
       .openFile(target.threadRef, projectPanelPath(match.path), match.lineNumber);

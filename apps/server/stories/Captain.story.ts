@@ -909,6 +909,36 @@ describe("Spec: Captains", () => {
       ),
     );
 
+    it.effect("a settled captain that hit a usage limit still hears its other threads", () => {
+      const login = Thread.ref("captain-login");
+      const logout = Thread.ref("captain-logout");
+      return story(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "fix both crashes")),
+        Story.turnStarts(captain),
+        Story.when(Thread.delegate(captain, "fix the login", { as: login })),
+        Story.turnStarts(login),
+        Story.when(Thread.delegate(captain, "fix the logout", { as: logout })),
+        Story.turnStarts(logout),
+        Story.emit(sent("started", "On it.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+        Story.call(Provider.unloadThread, { threadId: captain }),
+        Story.succeed(Provider.unloadThread),
+        Story.emit(Provider.assistantMessage(login, "Login fixed.")),
+        Story.emit(Provider.turnCompleted(login)),
+        Story.turnStarts(captain, /Login fixed/),
+        Story.emit(
+          Provider.turnFailed(captain, { class: "usage_limit", message: "Usage limit reached" }),
+        ),
+        Story.advance("6 hours"),
+        Story.emit(Provider.assistantMessage(logout, "Logout fixed.")),
+        Story.emit(Provider.turnCompleted(logout)),
+        Story.turnStarts(captain, /Logout fixed/),
+      );
+    });
+
     for (const [name, leave] of [
       ["archived", Thread.archive],
       ["settled", Thread.settle],
