@@ -70,6 +70,7 @@ export async function resolveMarkdownMediaPreview(input: {
   environmentId?: EnvironmentId | undefined;
   sourceControlMedia?: boolean | undefined;
   sourceControlMediaRepository?: string | undefined;
+  sourceControlMediaHost?: string | undefined;
   httpBaseUrl?: string | undefined;
   onOpenFile?: ((relativePath: string) => void) | undefined;
   createAssetUrl: (input: {
@@ -93,7 +94,12 @@ export async function resolveMarkdownMediaPreview(input: {
     media.access === "environment"
       ? media.resource
       : media.access === "direct" && input.sourceControlMedia && input.cwd
-        ? pullRequestMediaResource(media.uri, input.cwd, input.sourceControlMediaRepository)
+        ? pullRequestMediaResource(
+            media.uri,
+            input.cwd,
+            input.sourceControlMediaRepository,
+            input.sourceControlMediaHost,
+          )
         : null;
   const environmentId = input.threadRef?.environmentId ?? input.environmentId;
   if (media.access === "direct" && resource === null) {

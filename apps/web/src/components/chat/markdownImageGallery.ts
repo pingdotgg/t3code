@@ -19,7 +19,15 @@ export async function resolveMarkdownImageGallery(
     gallery.images.map(async (item) => {
       if (item.actionsSource?.asset || !item.originalUrl || !input.sourceControlMedia || !input.cwd)
         return item;
-      if (!pullRequestMediaResource(item.originalUrl, input.cwd)) return item;
+      if (
+        !pullRequestMediaResource(
+          item.originalUrl,
+          input.cwd,
+          input.sourceControlMediaRepository,
+          input.sourceControlMediaHost,
+        )
+      )
+        return item;
       try {
         const resolved = await resolveMarkdownMediaPreview({ ...input, source: item.originalUrl });
         return resolved?.images[0] ?? item;

@@ -273,11 +273,21 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "snoozedUntil"
   | "lineage"
 > & {
-  /** Set when the latest run is a continuation the provider refused with no later reset. */
+  /**
+   * Set when the latest run is a continuation refused with no later reset, or sent early and
+   * refused with its source's reset. One that reports another reset worked and met a new limit.
+   */
   readonly refusedContinuationOfRunId?: RunId;
 };
 
-type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
+// Providers report the same reset a second or so apart.
+export const SAME_RESET_MS = 60_000;
+
+export type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & {
+  readonly latestRunModel: string;
+  /** The latest run is a refused continuation that reported no later reset. */
+  readonly refusedWithoutReset?: true;
+};
 
 export type ProjectionThreadPullRequests = Pick<
   OrchestrationV2AppThread,
@@ -5631,12 +5641,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // For a few runs, the unary + keeps SQLite on the run index. It rates the type index as good,
     // and that one visits every item of the type in the thread.
-    const turnItemMatch = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => {
+    const turnItemWhere = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => {
       const runIds = filter?.turnItemRunIds;
       const fewRuns =
         runIds !== undefined && runIds.length <= MAX_RUN_INDEX_RUNS && !runIds.includes(null);
+      if (
+        fewRuns &&
+        filter?.turnItemTypes?.length === 1 &&
+        filter.turnItemTypes[0] === "run_interrupt_request"
+      ) {
+        // The literal matches the partial index, so checking Stop skips even a single run's tools.
+        const { turnItemTypes: _, ...rest } = filter;
+        return sql`
+          INDEXED BY orchestration_v2_projection_turn_items_stop_request_idx
+          WHERE thread_id = ${threadId} AND type = 'run_interrupt_request'
+            ${turnItemPredicates(threadId, rest)}
+        `;
+      }
       return sql`
-        ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
+        WHERE ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
           ${turnItemPredicates(threadId, filter, fewRuns ? "+type" : "type")}
       `;
     };
@@ -6201,11 +6224,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         filter?.turnItemStatuses === undefined &&
                         filter?.turnItemRunId === undefined &&
                         filter?.turnItemRunIds === undefined
-                      ? sql`WHERE ${turnItemMatch(threadId, filter)}`
+                      ? turnItemWhere(threadId, filter)
                       : // Matches on the type/status or run index and fetches only those payloads. Sorted, SQLite would walk the thread by ordinal instead.
                         sql`WHERE rowid IN (
                     SELECT rowid FROM orchestration_v2_projection_turn_items
-                    WHERE ${turnItemMatch(threadId, filter)}
+                    ${turnItemWhere(threadId, filter)}
                   )`
                 }
                 ORDER BY ordinal ASC, turn_item_id ASC
@@ -7886,11 +7909,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
+    // A refusal that still waits for its source's reset, or for a retry after a backoff.
     const carriesRecovery = sql`(
-      ${refusedContinuation}
+      (${refusedContinuation}
+        OR ABS(julianday(json_extract(item.payload_json, '$.failure.resetAt'))
+          - julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))) * 86400000 < ${SAME_RESET_MS})
       AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
       AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
     )`;
+    // The reset a continuation was sent ahead of: its source's, when still ahead as it ended.
+    const standingResetOf = (alias: string) => {
+      const run = sql.literal(alias);
+      // A damaged row must not abort the statement and lose every other thread's limit.
+      const payload = (row: string) =>
+        sql.literal(`CASE WHEN json_valid(${row}.payload_json) THEN ${row}.payload_json END`);
+      return sql`(
+        SELECT CASE WHEN julianday(json_extract(${payload("error")}, '$.failure.resetAt'))
+          > julianday(COALESCE(${run}.completed_at, ${run}.requested_at))
+          THEN json_extract(${payload("error")}, '$.failure.resetAt') END
+        FROM orchestration_v2_projection_runs source
+        CROSS JOIN orchestration_v2_projection_turn_items error
+          ON error.thread_id = source.thread_id AND error.run_id = source.run_id
+          AND error.type = 'error' AND error.status = 'failed'
+          AND error.node_id IS json_extract(${payload("source")}, '$.rootNodeId')
+        WHERE source.run_id = json_extract(${payload(alias)}, '$.usageLimitContinuationOfRunId')
+          AND source.thread_id = t.thread_id
+        ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+        LIMIT 1
+      )`;
+    };
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
     const refusedSourceOf = (alias: string, from: string) => {
       const run = sql.literal(alias);
@@ -7919,6 +7966,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const damagedHistoryLogged = new Set<string>();
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        // Startup waits for the active limits and does not retry them, so it skips this lookup.
+        const standingReset = (alias: string) =>
+          options.activeLimitsOnly ? sql`NULL` : standingResetOf(alias);
         const rows = yield* sql<{
           readonly thread_id: string;
           readonly payload_json: string;
@@ -7929,6 +7979,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
           readonly refusals: number;
+          readonly standing_reset_at: string | null;
           readonly damaged_history: number;
           readonly run_model: string;
           readonly last_error: string | null;
@@ -7947,6 +7998,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
             END AS refusals,
+            ${standingReset("r")} AS standing_reset_at,
             -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
             (
               EXISTS (
@@ -7991,9 +8043,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
             LIMIT 1
           )
-          ${refusedSourceOf("c1", "r")}
-          ${refusedSourceOf("c2", "c1")}
-          ${refusedSourceOf("c3", "c2")}
+          ${refusedSourceOf("c1", "r")} AND ${standingReset("c1")} IS NULL
+          ${refusedSourceOf("c2", "c1")} AND ${standingReset("c2")} IS NULL
+          ${refusedSourceOf("c3", "c2")} AND ${standingReset("c3")} IS NULL
           WHERE t.deleted_at IS NULL
             AND ${options.threadId === undefined ? sql`1` : sql`t.thread_id = ${options.threadId}`}
             AND t.provider_instance_id = r.provider_instance_id
@@ -8114,6 +8166,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (summary.lastErrorClass !== "usage_limit") continue;
           const refusedSource =
             !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
+          const repeatsSourceReset =
+            row.standing_reset_at !== null &&
+            summary.usageLimitResetAt != null &&
+            Math.abs(Date.parse(summary.usageLimitResetAt) - Date.parse(row.standing_reset_at)) <
+              SAME_RESET_MS;
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
@@ -8121,19 +8178,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             lastErrorClass: summary.lastErrorClass,
             usageLimitResetAt:
               refusedSource !== null
-                ? refusedContinuationRetryAt(
+                ? (row.standing_reset_at ??
+                  refusedContinuationRetryAt(
                     DateTime.makeUnsafe(row.completed_at ?? row.requested_at),
                     row.refusals,
-                  )
+                  ))
                 : summary.usageLimitResetAt,
-            ...(refusedSource === null
+            ...(row.continuation_of_run_id === null ||
+            (refusedSource === null && !repeatsSourceReset)
               ? {}
-              : { refusedContinuationOfRunId: RunId.make(refusedSource) }),
+              : { refusedContinuationOfRunId: RunId.make(row.continuation_of_run_id) }),
             latestRunId: RunId.make(row.run_id),
             ...(row.completed_at === null
               ? { latestRunRequestedAt: DateTime.makeUnsafe(row.requested_at) }
               : {}),
             latestRunModel: row.run_model,
+            ...(refusedSource === null ? {} : { refusedWithoutReset: true }),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
             updatedAt: thread.updatedAt,
