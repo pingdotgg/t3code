@@ -413,10 +413,30 @@ export function applyAcpRegistryLiveConfiguration(
     probedModels.some((model) => model.slug === configuration.currentModelId)
       ? configuration.currentModelId
       : (probedModels.find((model) => model.isDefault)?.slug ?? null);
+  // A session's mode is its own: a new session starts at the agent's mode, so the catalog keeps
+  // the mode it already shows instead of the one this session was put in.
+  const shownOptions = (
+    provider.models.find((model) => model.slug === configuration.currentModelId) ??
+    probedModels.find((model) => model.isDefault)
+  )?.capabilities?.optionDescriptors;
+  const configOptions = configuration.configOptions.map((descriptor) => {
+    if (descriptor.role !== "mode") return descriptor;
+    const shown = shownOptions?.find((candidate) => candidate.id === descriptor.id);
+    if (shown === undefined || shown.type !== descriptor.type) return descriptor;
+    const value = shown.currentValue;
+    if (value === undefined || value === descriptor.currentValue) return descriptor;
+    if (descriptor.type === "select") {
+      return typeof value === "string" && descriptor.options.some(({ id }) => id === value)
+        ? { ...descriptor, currentValue: value }
+        : descriptor;
+    }
+    return typeof value === "boolean" ? { ...descriptor, currentValue: value } : descriptor;
+  });
   const discovery = useLiveCatalog
-    ? configuration
+    ? { ...configuration, configOptions }
     : {
         ...configuration,
+        configOptions,
         models: probedModels.map((model) => ({
           id: model.slug,
           name: model.name,

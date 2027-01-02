@@ -386,28 +386,21 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
                   ),
               }
             : {}),
-          // A new Copilot session starts at its own effort, not the one the composer shows.
-          ...(isCopilot
-            ? {
-                unsetOptionDefaults: runtimeCoordinator
-                  .getLiveConfiguration(options.instanceId)
-                  .pipe(
-                    Effect.map(
-                      Option.match({
-                        onNone: () => [],
-                        onSome: ({ configOptions }) =>
-                          configOptions.flatMap((descriptor) =>
-                            descriptor.type === "select" &&
-                            descriptor.role === "reasoning" &&
-                            descriptor.currentValue !== undefined
-                              ? [{ id: descriptor.id, value: descriptor.currentValue }]
-                              : [],
-                          ),
-                      }),
-                    ),
+          // The composer of a new thread shows the last session's values, and a new session
+          // starts at the agent's own. Modes are left to the agent: one may skip approvals.
+          unsetOptionDefaults: runtimeCoordinator.getLiveConfiguration(options.instanceId).pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => [],
+                onSome: ({ configOptions }) =>
+                  configOptions.flatMap((descriptor) =>
+                    descriptor.role !== "mode" && descriptor.currentValue !== undefined
+                      ? [{ id: descriptor.id, value: descriptor.currentValue }]
+                      : [],
                   ),
-              }
-            : {}),
+              }),
+            ),
+          ),
           onSessionConfigurationUpdate: (configOptions, modeState, modelState, updateOptions) => {
             const normalized = normalizeAcpRegistryLiveConfiguration(
               configOptions,

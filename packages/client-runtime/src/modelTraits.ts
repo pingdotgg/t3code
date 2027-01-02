@@ -1,7 +1,7 @@
 import type { ProviderOptionDescriptor, ProviderOptionSelection } from "@t3tools/contracts/model";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  buildExplicitProviderOptionSelectionsFromDescriptors,
+  buildProviderOptionSelectionsFromDescriptors,
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   isClaudeUltrathinkPrompt,
@@ -52,26 +52,26 @@ function replaceDescriptorCurrentValue(
 }
 
 /**
- * The thread's own picks with one option set, plus any option that pick moved. An option the
- * thread never picked stays unsaved: the catalog shows whichever session reported last for it.
+ * The options to save after one is picked: every option at the value shown. `sessionOptionIds`
+ * (`unpickedReportedOptionIds`) are shown at the session's own value, which the descriptors do
+ * not hold, so they stay unsaved unless this pick is theirs or moved them.
  */
 export function pickProviderOption(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  sessionOptionIds: ReadonlyArray<string>,
   descriptorId: string,
   value: string | boolean,
 ): Array<ProviderOptionSelection> | undefined {
   const next = replaceDescriptorCurrentValue(descriptors, descriptorId, value);
-  return buildExplicitProviderOptionSelectionsFromDescriptors(next, [
-    ...(selections ?? []),
-    { id: descriptorId, value },
-    ...next.flatMap((descriptor, index) => {
-      const moved = getProviderOptionCurrentValue(descriptor);
-      return descriptor === descriptors[index] || moved === undefined
-        ? []
-        : [{ id: descriptor.id, value: moved }];
-    }),
-  ]);
+  const saved = buildProviderOptionSelectionsFromDescriptors(
+    next.filter(
+      (descriptor, index) =>
+        descriptor.id === descriptorId ||
+        descriptor !== descriptors[index] ||
+        !sessionOptionIds.includes(descriptor.id),
+    ),
+  );
+  return saved;
 }
 
 export function getDescriptorStringValue(
@@ -105,8 +105,7 @@ export function getPromptControlledTraits(
 export function getTraitSelectChange(
   selected: ReturnType<typeof getPromptControlledTraits> & {
     descriptors: ReadonlyArray<ProviderOptionDescriptor>;
-    /** The thread's own picks the descriptors were built from. */
-    selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+    sessionOptionIds: ReadonlyArray<string>;
   },
   descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
   prompt: string,
@@ -122,7 +121,7 @@ export function getTraitSelectChange(
         : prompt,
     modelOptions: pickProviderOption(
       selected.descriptors,
-      selected.selections,
+      selected.sessionOptionIds,
       descriptor.id,
       value,
     ),

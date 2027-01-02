@@ -138,6 +138,78 @@ describe("acpRegistrySnapshotReadiness", () => {
     ).toBe("unknown");
   });
 
+  // regression: #71137 one session's mode became the mode every other thread showed
+  it("keeps the mode the catalog shows when a session reports its own", () => {
+    const options = (mode: string, effort: string) => [
+      {
+        id: "permissions",
+        label: "Permissions",
+        type: "select" as const,
+        role: "mode" as const,
+        currentValue: mode,
+        options: [
+          { id: "ask", label: "Ask" },
+          { id: "bypass", label: "Bypass" },
+        ],
+      },
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        role: "reasoning" as const,
+        currentValue: effort,
+        options: [
+          { id: "low", label: "Low" },
+          { id: "high", label: "High" },
+        ],
+      },
+    ];
+    const provider = buildCheckedAcpRegistrySnapshot({
+      ...identity,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      checkedAt: "2026-08-13T10:00:00.000Z",
+      inspection: {
+        status: "ready",
+        agentId: "test-agent",
+        version: "1.0.0",
+        distribution: "binary",
+      },
+      probe: {
+        probe: {
+          instanceId: identity.instanceId,
+          ready: true,
+          icon: null,
+          authMethods: [],
+          models: [{ id: "m", name: "M", description: null }],
+          currentModelId: "m",
+          configOptions: options("ask", "low"),
+          sessionManagement: noSessionManagement,
+        },
+        slashCommands: [],
+        skills: [],
+      },
+    });
+    const live = applyAcpRegistryLiveConfiguration(
+      provider,
+      {
+        models: [],
+        currentModelId: "m",
+        configOptions: options("bypass", "high"),
+        modelsFromModelSelect: false,
+      },
+      [],
+    );
+    expect(
+      live.models[0]?.capabilities?.optionDescriptors?.map(({ id, currentValue }) => ({
+        id,
+        currentValue,
+      })),
+    ).toEqual([
+      { id: "permissions", currentValue: "ask" },
+      { id: "effort", currentValue: "high" },
+    ]);
+  });
+
   it("overlays live configuration without dropping probe-owned session capabilities", () => {
     const provider = buildCheckedAcpRegistrySnapshot({
       ...identity,

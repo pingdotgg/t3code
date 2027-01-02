@@ -828,6 +828,40 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
+    // regression: #71137 a new thread showed another session's options and ran the agent's own
+    it.effect("starts a new session at the options the composer shows, except its mode", () =>
+      Effect.gen(function* () {
+        const shown = (id: string, role?: "mode") =>
+          ({
+            id,
+            label: id,
+            type: "select",
+            ...(role === undefined ? {} : { role }),
+            currentValue: "low",
+            options: [
+              { id: "low", label: "low" },
+              { id: "high", label: "high" },
+            ],
+          }) as const;
+        const { controller } = yield* openPicks({
+          storedModel: "alpha",
+          liveConfiguration: {
+            models: [],
+            currentModelId: null,
+            configOptions: [shown("autonomy"), shown("permissions", "mode")],
+          },
+          runtime: {
+            configOptions: [
+              selectOpt("model", "model", "alpha", ["alpha"]),
+              selectOpt("autonomy", "other", "high", ["low", "high"]),
+              selectOpt("permissions", "mode", "high", ["low", "high"]),
+            ],
+          },
+        });
+        assert.deepEqual(controller.configWrites(), [{ configId: "autonomy", value: "low" }]);
+      }).pipe(Effect.provide(layerTest)),
+    );
+
     it.effect.each(["config", "legacy"] as const)(
       "keeps the current model when a %s catalog omits it",
       (catalog) =>

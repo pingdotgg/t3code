@@ -27,6 +27,7 @@ import {
   getProviderOptionCurrentLabel,
   getProviderOptionCurrentValue,
   normalizeSelectionOptions,
+  unpickedReportedOptionIds,
 } from "@t3tools/shared/model";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { type NativeStackNavigationProp } from "@react-navigation/native-stack";
@@ -73,10 +74,7 @@ import { withStoredModelOptions } from "@t3tools/client-runtime/model-option-mem
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
 import { groupModelsBySubProvider } from "@t3tools/client-runtime/providerSubProviders";
 import { applyProviderOptionSelection } from "../../lib/providerOptions";
-import {
-  resolveProviderOptionDescriptors,
-  resolveProviderOptionSelections,
-} from "../../lib/providerOptions";
+import { resolveProviderOptionDescriptors } from "../../lib/providerOptions";
 import {
   rememberModelOptions,
   withRememberedModelOptions,
@@ -524,12 +522,14 @@ function ThreadSettingsSessionProvider(
   );
   const appliedModel =
     providerGroups.flatMap((group) => group.models).find((option) => isApplied(option)) ?? null;
-  const displayedOptions = {
+  const displayedDescriptors = resolveProviderOptionDescriptors({
     capabilities: appliedModel?.capabilities,
     selections: props.selectedModel?.options,
-  };
-  const displayedDescriptors = resolveProviderOptionDescriptors(displayedOptions);
-  const displayedSelections = resolveProviderOptionSelections(displayedOptions);
+  });
+  const sessionOptionIds = unpickedReportedOptionIds(
+    props.selectedModel,
+    props.reportedModelSelection,
+  );
   const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimitsFor = (model: ModelOption | null) =>
@@ -561,7 +561,7 @@ function ThreadSettingsSessionProvider(
             {
               ...promptTraits,
               descriptors: displayedDescriptors,
-              selections: displayedSelections,
+              sessionOptionIds,
             },
             descriptor,
             props.prompt,
@@ -574,7 +574,7 @@ function ThreadSettingsSessionProvider(
     }
     const next = change
       ? (change.modelOptions ?? [])
-      : applyProviderOptionSelection(displayedDescriptors, displayedSelections, { id, value });
+      : applyProviderOptionSelection(displayedDescriptors, sessionOptionIds, { id, value });
     if (next) props.onUpdateOptionSelections(next);
   };
 

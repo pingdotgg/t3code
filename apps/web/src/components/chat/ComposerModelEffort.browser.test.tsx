@@ -142,7 +142,47 @@ it("shows an unpicked switch at its session's value and saves only the option th
     .toHaveAttribute("aria-checked", "true");
 
   await userEvent.click(screen.getByRole("radio", { name: "High" }));
-  expect(saved).toEqual([[{ id: "thought_level", value: "high" }]]);
+  expect(saved).toEqual([
+    [
+      { id: "mode", value: "bypass" },
+      { id: "thought_level", value: "high" },
+      { id: "speed", value: "standard" },
+    ],
+  ]);
+});
+
+it("shows a thinking switch that is the only reasoning control at its session's value", async () => {
+  const thinkingOnly: TraitsSelectionInput = {
+    ...traitsInput([], () => {}),
+    models: [
+      {
+        slug: "fusion",
+        name: "Fusion",
+        isCustom: false,
+        capabilities: createModelCapabilities({
+          optionDescriptors: [
+            { id: "thinking", label: "Thinking", type: "boolean", currentValue: false },
+          ],
+        }),
+      },
+    ],
+    reportedModelSelection: {
+      instanceId: ProviderInstanceId.make("devin"),
+      model: "fusion",
+      options: [{ id: "thinking", value: true }],
+    },
+  };
+  await using screen = await render(
+    <>
+      <ComposerEffortColumn traits={thinkingOnly} />
+      <p role="status">{describeComposerEffort(thinkingOnly, "label", "sm").suffix}</p>
+    </>,
+    { router: false }, // no routes involved
+  );
+  await expect
+    .element(screen.getByRole("radio", { name: "On" }))
+    .toHaveAttribute("aria-checked", "true");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Thinking On");
 });
 
 it("moves between effort and option rows with arrow keys in a thread pop-out", async () => {

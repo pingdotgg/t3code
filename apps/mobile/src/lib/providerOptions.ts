@@ -18,18 +18,8 @@ export function resolveProviderOptionDescriptors(input: {
   }
   return getProviderOptionDescriptors({
     caps: input.capabilities,
-    selections: resolveProviderOptionSelections(input),
+    selections: withImplicitFastModeDefault(input.capabilities, input.selections),
   });
-}
-
-/** The thread's picks as the option controls show them, with an unset Fast spelled out as off. */
-export function resolveProviderOptionSelections(input: {
-  readonly capabilities: ModelCapabilities | null | undefined;
-  readonly selections: ReadonlyArray<ProviderOptionSelection> | null | undefined;
-}): ReadonlyArray<ProviderOptionSelection> | undefined {
-  return input.capabilities
-    ? withImplicitFastModeDefault(input.capabilities, input.selections)
-    : (input.selections ?? undefined);
 }
 
 /** Spells out the Fast off the picker shows, or a provider such as Cursor applies its own default. */
@@ -51,7 +41,7 @@ export function withImplicitFastModeSelection(
 
 export function applyProviderOptionSelection(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  sessionOptionIds: ReadonlyArray<string>,
   change: ProviderOptionSelection,
 ): ReadonlyArray<ProviderOptionSelection> | null {
   const descriptor = descriptors.find((candidate) => candidate.id === change.id);
@@ -67,5 +57,5 @@ export function applyProviderOptionSelection(
     return null;
   }
 
-  return pickProviderOption(descriptors, selections, change.id, change.value) ?? [];
+  return pickProviderOption(descriptors, sessionOptionIds, change.id, change.value) ?? [];
 }

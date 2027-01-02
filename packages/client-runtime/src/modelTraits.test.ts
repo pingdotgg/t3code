@@ -1,6 +1,6 @@
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import { getProviderOptionCurrentValue, unpickedReportedOptionIds } from "@t3tools/shared/model";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -36,24 +36,38 @@ describe("options another session on the provider last reported", () => {
   };
   const descriptors = [effort, autonomy, web];
 
-  it("saves the picked option and the thread's earlier picks, not the catalog's other values", () => {
+  it("leaves an option the session reports unsaved, and saves the rest as shown", () => {
+    const selection = { instanceId, model: "m", options: [{ id: "effort", value: "high" }] };
+    const reported = {
+      instanceId,
+      model: "m",
+      options: [
+        { id: "effort", value: "low" },
+        { id: "autonomy", value: "low" },
+      ],
+    };
+    const sessionOptionIds = unpickedReportedOptionIds(selection, reported);
+    expect(sessionOptionIds).toEqual(["autonomy"]);
     expect(
       getTraitSelectChange(
-        { ...getPromptControlledTraits(descriptors, ""), descriptors, selections: undefined },
+        { ...getPromptControlledTraits(descriptors, ""), descriptors, sessionOptionIds },
         effort,
         "",
         "low",
       )?.modelOptions,
-    ).toEqual([{ id: "effort", value: "low" }]);
-    expect(
-      pickProviderOption(descriptors, [{ id: "effort", value: "high" }], "web", false),
     ).toEqual([
+      { id: "effort", value: "low" },
+      { id: "web", value: true },
+    ]);
+    // A draft has no session: what it shows is what it saves.
+    expect(pickProviderOption(descriptors, [], "web", false)).toEqual([
       { id: "effort", value: "high" },
+      { id: "autonomy", value: "high" },
       { id: "web", value: false },
     ]);
   });
 
-  it("saves an option the pick had to move", () => {
+  it("saves a session-reported option the pick had to move", () => {
     const conflicting: ReadonlyArray<ProviderOptionDescriptor> = [
       {
         ...effort,
@@ -65,7 +79,7 @@ describe("options another session on the provider last reported", () => {
       },
       web,
     ];
-    expect(pickProviderOption(conflicting, undefined, "effort", "high")).toEqual([
+    expect(pickProviderOption(conflicting, ["web"], "effort", "high")).toEqual([
       { id: "effort", value: "high" },
       { id: "web", value: false },
     ]);

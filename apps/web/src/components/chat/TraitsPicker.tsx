@@ -16,6 +16,7 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  unpickedReportedOptionIds,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { type M, mSource, msg, T, useMessages, type Msg } from "gt-react";
@@ -174,7 +175,6 @@ function getSelectedTraits(
   return {
     caps,
     descriptors,
-    selections: modelOptions,
     selectDescriptors,
     booleanDescriptors,
     primarySelectDescriptor,
@@ -288,7 +288,20 @@ export function getReasoningTraitStep(
   const next = [...ordered.slice(position + 1), ...ordered.slice(0, Math.max(position, 0))].find(
     (option) => choices.includes(option),
   );
-  const change = next && getTraitSelectChange(selected, descriptor, input.prompt, next.id);
+  const change =
+    next &&
+    getTraitSelectChange(
+      {
+        ...selected,
+        sessionOptionIds: unpickedReportedOptionIds(
+          { instanceId: input.instanceId, model: input.model, options: input.modelOptions ?? [] },
+          input.reportedModelSelection,
+        ),
+      },
+      descriptor,
+      input.prompt,
+      next.id,
+    );
   return change?.modelOptions ? { prompt: change.prompt, modelOptions: change.modelOptions } : null;
 }
 
@@ -354,6 +367,8 @@ export function useTraitsSelection({
     includePlanAgent,
     resolve,
   });
+  const sessionOptionIds = unpickedReportedOptionIds(modelSelection, reportedModelSelection);
+  const picking = { ...selected, sessionOptionIds };
   return {
     ...selected,
     /** The option a select shows, where an Ultrathink prompt owns the primary select. */
@@ -370,16 +385,16 @@ export function useTraitsSelection({
       value: string,
     ) => {
       // Whether a pick applies, and the options it writes, do not depend on the prompt text.
-      const change = getTraitSelectChange(selected, descriptor, "", value);
+      const change = getTraitSelectChange(picking, descriptor, "", value);
       if (!change) return;
       onPromptEdit?.(
-        (prompt) => getTraitSelectChange(selected, descriptor, prompt, value)?.prompt ?? prompt,
+        (prompt) => getTraitSelectChange(picking, descriptor, prompt, value)?.prompt ?? prompt,
       );
       updateModelOptions(change.modelOptions);
     },
     changeBoolean: (descriptorId: string, value: boolean) => {
       updateModelOptions(
-        pickProviderOption(selected.descriptors, selected.selections, descriptorId, value),
+        pickProviderOption(selected.descriptors, sessionOptionIds, descriptorId, value),
       );
     },
   };

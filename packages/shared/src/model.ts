@@ -398,6 +398,16 @@ function getReportedOptionValue(
   return getRawSelectionValueById(reportedSelection.options, id);
 }
 
+/** Options the thread never picked whose value its own agent session reports. */
+export function unpickedReportedOptionIds(
+  selection?: ModelSelection | null,
+  reportedSelection?: ModelSelection | null,
+): ReadonlyArray<string> {
+  return (reportedSelection?.options ?? []).flatMap(({ id }) =>
+    getReportedOptionValue(id, selection, reportedSelection) === undefined ? [] : [id],
+  );
+}
+
 export function getProviderOptionStatedValue(
   id: string,
   selection?: ModelSelection | null,
@@ -477,7 +487,7 @@ export function serviceTierSpeed(
   return option.label === "Fast" ? "fast" : option.label === "Ultrafast" ? "ultrafast" : null;
 }
 
-function buildProviderOptionSelectionsFromDescriptors(
+export function buildProviderOptionSelectionsFromDescriptors(
   descriptors: ReadonlyArray<ProviderOptionDescriptor> | null | undefined,
 ): Array<ProviderOptionSelection> | undefined {
   if (!descriptors || descriptors.length === 0) {

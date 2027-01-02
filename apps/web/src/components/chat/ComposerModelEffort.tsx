@@ -8,7 +8,10 @@ import {
 import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { EffortDisplay } from "@t3tools/contracts/settings";
-import { getProviderOptionCurrentLabel } from "@t3tools/shared/model";
+import {
+  getProviderOptionCurrentLabel,
+  getProviderOptionCurrentValue,
+} from "@t3tools/shared/model";
 import { mSource, msg, T, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronRightIcon, ChevronUpIcon, WorkflowIcon } from "lucide-react";
 import { type KeyboardEvent, type ReactNode, use, useRef, useState } from "react";
@@ -130,7 +133,11 @@ export function describeComposerEffort(
     : !reasoning
       ? null
       : reasoning.type === "boolean"
-        ? reasoning.currentValue === true
+        ? getProviderOptionCurrentValue(
+            reasoning,
+            modelSelection,
+            traits.reportedModelSelection,
+          ) === true
           ? resolve(msg`${{ option: reasoning.label }} On`)
           : resolve(msg`${{ option: reasoning.label }} Off`)
         : ultrathink
@@ -346,8 +353,8 @@ function EffortRows(props: { control: ColumnControl; traits: TraitsSelection; lo
             label={
               value ? gt({ context: "option state" })`On` : gt({ context: "option state" })`Off`
             }
-            selected={(control.descriptor.currentValue === true) === value}
-            tabStop={(control.descriptor.currentValue === true) === value}
+            selected={traits.booleanValue(control.descriptor) === value}
+            tabStop={traits.booleanValue(control.descriptor) === value}
             onPick={() => traits.changeBoolean(descriptor.id, value)}
           />
         ))}

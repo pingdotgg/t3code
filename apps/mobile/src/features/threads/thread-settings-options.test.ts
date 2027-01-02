@@ -98,7 +98,7 @@ describe("fast mode switch", () => {
       saved: withImplicitFastModeSelection(selection, [
         { instanceId: selection.instanceId, models: [{ slug: selection.model, capabilities }] },
       ]).options,
-      afterToggle: applyProviderOptionSelection(descriptors, undefined, {
+      afterToggle: applyProviderOptionSelection(descriptors, [], {
         id: "fastMode",
         value: !shown,
       }),
@@ -116,7 +116,7 @@ describe("prompt-controlled reasoning", () => {
     const prompt = "Ultrathink:\nsolve it";
     expect(
       getTraitSelectChange(
-        { ...getPromptControlledTraits(descriptors, prompt), descriptors, selections: undefined },
+        { ...getPromptControlledTraits(descriptors, prompt), descriptors, sessionOptionIds: [] },
         effortDescriptor,
         prompt,
         "ultracode",
