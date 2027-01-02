@@ -13952,7 +13952,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
     const readableRuns = sql`(
       SELECT stored.rowid AS rowid, stored.run_id, stored.thread_id, stored.ordinal, stored.status,
-        stored.requested_at, stored.completed_at, ${readableRunPayload("stored")} AS payload_json
+        stored.provider_instance_id, stored.requested_at, stored.completed_at,
+        ${readableRunPayload("stored")} AS payload_json
       FROM orchestration_v2_projection_runs stored
     )`;
     // Mirrors isSilentRunForShell.
@@ -14664,6 +14665,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql
         .withTransaction(
           Effect.gen(function* () {
+            const now = yield* DateTime.now;
             const rows = yield* sql<SettlementThreadRow>`
             SELECT t.thread_id, json_remove(t.payload_json, ${unusedSweepPaths}) AS payload_json,
               t.updated_at,
@@ -14721,6 +14723,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               AND ${indexedField("$.pinnedAt")} IS NULL
               AND json_extract(t.payload_json, '$.autoSettleDisabledAt') IS NULL
+              -- Skip repeated refusals while waiting. At reset, let the orchestrator recheck
+              -- recovery under the thread lock so a stale request cannot block settlement forever.
+              AND NOT (
+                r.status IS 'failed'
+                AND r.provider_instance_id IS NOT NULL AND r.provider_instance_id IS t.provider_instance_id
+                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') IS 1
+                AND json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
+                AND COALESCE(julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt'))
+                  > julianday(${DateTime.formatIso(now)}), 0)
+                AND NOT (
+                  json_extract(t.payload_json, '$.lineage.workflowStep') IS 1
+                  AND json_extract(t.payload_json, '$.limitRecovery.explicitResume') IS NULL
+                )
+              )
               AND (
                 ${indexedField("$.lineage.relationshipToParent")} IS NOT 'subagent'
                 OR json_type(t.payload_json, '$.takenOver') = 'object'
