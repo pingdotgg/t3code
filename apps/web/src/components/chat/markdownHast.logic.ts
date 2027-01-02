@@ -20,13 +20,14 @@ export function plainHastText(node: unknown): string | null {
   return parts.every((part) => part !== null) ? parts.join("") : null;
 }
 
-export function hastPlainTextDeep(node: unknown): string {
+export function hastPlainTextDeep(node: unknown, brText = ""): string {
   if (!node || typeof node !== "object") return "";
+  if ("tagName" in node && node.tagName === "br") return brText;
   if ("type" in node && node.type === "text" && "value" in node && typeof node.value === "string") {
     return node.value;
   }
   if (!("children" in node) || !Array.isArray(node.children)) return "";
-  return node.children.map(hastPlainTextDeep).join("");
+  return node.children.map((child) => hastPlainTextDeep(child, brText)).join("");
 }
 
 export function hastHasText(node: unknown): boolean {
