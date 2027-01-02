@@ -82,9 +82,10 @@ import {
   PullRequestActionStateEnterprise,
   type PullRequestActionStateLegacy,
   PullRequestCore,
-  type PullRequestCoreLegacy,
+  PullRequestCoreLegacy,
   PullRequestChecks,
   PullRequestCheckContexts,
+  PullRequestCheckContextsLegacy,
   PullRequestCoreEnterprise,
   PullRequestOverview,
   PullRequestReadsGraphQLGroup,
@@ -444,9 +445,12 @@ const isRefusedRequestedReviewersOnly = (error: unknown): boolean =>
   isGraphQlClientError(error) &&
   error.reason._tag === "ResponseError" &&
   error.reason.status === 200 &&
-  // A missing pull ref can come along; the retried read tolerates it.
+  // A missing pull ref or refused workflow runs can come along; the retried read tolerates them.
   error.reason.errors.every(
-    (graphQlError) => isMissingPullRef(graphQlError) || isRefusedRequestedReviewer(graphQlError),
+    (graphQlError) =>
+      isMissingPullRef(graphQlError) ||
+      isRefusedRequestedReviewer(graphQlError) ||
+      isRefusedCheckWorkflowRun(graphQlError),
   );
 
 // Check suites need access to checks, which a pull request with only commit statuses does not.
@@ -456,6 +460,30 @@ const isRefusedCheckSuites = ({ path, type }: GraphQLClientError.GraphQLError) =
   path[1] === "pullRequest" &&
   path[2] === "commits" &&
   path[6] === "checkSuites";
+
+// A check run's workflow run needs access to Actions, which a token that reads checks can lack.
+const isRefusedCheckWorkflowRun = ({ path, type }: GraphQLClientError.GraphQLError) => {
+  if (type !== "FORBIDDEN" || path?.[0] !== "repository" || path[1] !== "pullRequest") return false;
+  // The checks sit on the head commit, and on the test merge commit when GitHub has one.
+  const onHead = path[2] === "commits" && path[3] === "nodes" && isIndex(path[4]);
+  const rollup = onHead && path[5] === "commit" ? 6 : path[2] === "potentialMergeCommit" ? 3 : -1;
+  return (
+    rollup > 0 &&
+    path.length === rollup + 6 &&
+    path[rollup] === "statusCheckRollup" &&
+    path[rollup + 1] === "contexts" &&
+    path[rollup + 2] === "nodes" &&
+    isIndex(path[rollup + 3]) &&
+    path[rollup + 4] === "checkSuite" &&
+    path[rollup + 5] === "workflowRun"
+  );
+};
+
+const isRefusedWorkflowRun = (error: GraphQLClientError.GraphQLError) =>
+  isRefusedCheckSuites(error) || isRefusedCheckWorkflowRun(error);
+
+const isMissingPullRefOrRefusedWorkflowRun = (error: GraphQLClientError.GraphQLError) =>
+  isMissingPullRef(error) || isRefusedCheckWorkflowRun(error);
 
 const isRefusedCheckContexts = <E>(
   error: E,
@@ -468,7 +496,7 @@ const isRefusedCheckContexts = <E>(
   error.reason.errors.every(
     (entry) =>
       isRefusedCheckContext(entry) ||
-      isRefusedCheckSuites(entry) ||
+      isRefusedWorkflowRun(entry) ||
       isRefusedRequestedReviewer(entry) ||
       isMissingPullRef(entry),
   );
@@ -499,11 +527,17 @@ const tolerating =
  * fails only the comparison against it. The rest of that answer stands, its comparison unknown.
  */
 const toleratingMissingPullRef = tolerating(isMissingPullRef);
-const toleratingRefusedCheckSuites = tolerating(isRefusedCheckSuites);
+const toleratingRefusedWorkflowRuns = tolerating(isRefusedWorkflowRun);
+const toleratingRefusedCheckWorkflowRuns = tolerating(isRefusedCheckWorkflowRun);
+const toleratingCoreGaps = tolerating(isMissingPullRefOrRefusedWorkflowRun);
 const decodePullRequestCore = Schema.decodeUnknownEffect(PullRequestCore.result);
 const decodePullRequestOverview = Schema.decodeUnknownEffect(PullRequestOverview.result);
 const decodePullRequestChecks = Schema.decodeUnknownEffect(PullRequestChecks.result);
 const decodePullRequestCheckContexts = Schema.decodeUnknownEffect(PullRequestCheckContexts.result);
+const decodePullRequestCheckContextsLegacy = Schema.decodeUnknownEffect(
+  PullRequestCheckContextsLegacy.result,
+);
+const decodePullRequestCoreLegacy = Schema.decodeUnknownEffect(PullRequestCoreLegacy.result);
 const decodePullRequestCoreEnterprise = Schema.decodeUnknownEffect(
   PullRequestCoreEnterprise.result,
 );
@@ -2020,13 +2054,17 @@ export const make = Effect.gen(function* () {
         after,
       };
       const result = yield* legacy
-        ? client.PullRequestCheckContextsLegacy(variables)
-        : client.PullRequestCheckContexts({
-            ...variables,
-            workflowRuns: false,
-            mergeChecks: first.mergeSha !== null,
-            ...(first.mergeSha === null ? {} : { after: null, mergeAfter: after }),
-          });
+        ? client
+            .PullRequestCheckContextsLegacy(variables)
+            .pipe(toleratingRefusedCheckWorkflowRuns(decodePullRequestCheckContextsLegacy))
+        : client
+            .PullRequestCheckContexts({
+              ...variables,
+              workflowRuns: false,
+              mergeChecks: first.mergeSha !== null,
+              ...(first.mergeSha === null ? {} : { after: null, mergeAfter: after }),
+            })
+            .pipe(toleratingRefusedCheckWorkflowRuns(decodePullRequestCheckContexts));
       const next = toPullRequestCheckContextsPage(result);
       if (
         next === null ||
@@ -2177,7 +2215,7 @@ export const make = Effect.gen(function* () {
         workflowRuns: true,
         mergeChecks: true,
       })
-      .pipe(toleratingRefusedCheckSuites(decodePullRequestCheckContexts));
+      .pipe(toleratingRefusedWorkflowRuns(decodePullRequestCheckContexts));
 
   const getPullRequestChecks: GitHubPullRequestApi["Service"]["getPullRequestChecks"] = Effect.fn(
     "GitHubPullRequestApi.getPullRequestChecks",
@@ -2196,7 +2234,7 @@ export const make = Effect.gen(function* () {
         mergeChecks: true,
       })
       .pipe(
-        toleratingRefusedCheckSuites(decodePullRequestChecks),
+        toleratingRefusedWorkflowRuns(decodePullRequestChecks),
         Effect.map(toPullRequestChecksRead),
         // The detail read knows what to show, and remembers the refusal.
         Effect.catchIf(isRefusedCheckContexts, () => Effect.succeed(null)),
@@ -2226,7 +2264,11 @@ export const make = Effect.gen(function* () {
       requestedReviewers: number,
     ) {
       const common = { owner, name, number: input.number, requestedReviewers, detailedChecks };
-      if (legacy) return yield* client.PullRequestCoreLegacy(common);
+      if (legacy) {
+        return yield* client
+          .PullRequestCoreLegacy(common)
+          .pipe(toleratingRefusedCheckWorkflowRuns(decodePullRequestCoreLegacy));
+      }
       const cloud = isCloud(input.host);
       const variables = {
         ...common,
@@ -2237,10 +2279,10 @@ export const make = Effect.gen(function* () {
       return yield* githubDotCom
         ? client
             .PullRequestCore({ ...variables, branchRules: true })
-            .pipe(toleratingMissingPullRef(decodePullRequestCore))
+            .pipe(toleratingCoreGaps(decodePullRequestCore))
         : client
             .PullRequestCoreEnterprise(variables)
-            .pipe(toleratingMissingPullRef(decodePullRequestCoreEnterprise));
+            .pipe(toleratingCoreGaps(decodePullRequestCoreEnterprise));
     });
     // A retarget can change the required checks without changing the head commit.
     const readCoreParts = Effect.fn("GitHubPullRequestApi.readCoreParts")(function* () {

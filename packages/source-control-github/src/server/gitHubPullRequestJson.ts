@@ -759,6 +759,7 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
   readonly check: PullRequestCheck;
   readonly workflowName: string | null;
+  readonly workflowRunId: string | null;
   readonly at: string | null;
 }> {
   const lineageOf = (run: WorkflowRunFields) => `${run.workflow.id} ${run.event}`;
@@ -800,6 +801,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           ...(check.unreported ? { unreported: true } : {}),
         },
         workflowName: trimmed(check.workflowName),
+        workflowRunId: workflowRunIdOf(trimmed(check.detailsUrl)),
         at:
           status === "pending"
             ? STILL_RUNNING
