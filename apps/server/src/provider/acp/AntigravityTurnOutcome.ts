@@ -440,6 +440,7 @@ function turnFailure(
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly rateLimited?: true;
     }
   | undefined {
   const errorText =
@@ -454,8 +455,8 @@ function turnFailure(
     ({ failure, threadDisposition: "reusable" }) as const;
   const explicitRateLimit = RATE_LIMIT_EXCEEDED.test(text);
   if (explicitRateLimit && apiError === null) {
-    return reusable(
-      withFailureContext(
+    return {
+      failure: withFailureContext(
         makeProviderFailure({
           class: "provider_error",
           message: "Antigravity rate limit reached. Try again shortly.",
@@ -465,7 +466,9 @@ function turnFailure(
         }),
         { httpStatus: 429, reason: "RATE_LIMIT_EXCEEDED" },
       ),
-    );
+      threadDisposition: "reusable",
+      rateLimited: true,
+    } as const;
   }
   if (!explicitRateLimit && (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text))) {
     return reusable(

@@ -480,6 +480,8 @@ interface AcpPromptOutcomeFailure {
   readonly threadDisposition: "reusable" | "broken";
   /** The native session can carry on: the turn resends this prompt once before failing. */
   readonly resumeWith?: string;
+  /** The provider reported a short rate limit rather than exhausted period quota. */
+  readonly rateLimited?: true;
 }
 
 type AcpPromptOutcomeCheck = (
@@ -11477,6 +11479,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             readonly childTurnsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
             readonly keepsBackgroundWork?: boolean;
+            readonly rateLimited?: boolean;
           },
         ): Effect.fn.Return<void> {
           if (context.finalized) return;
@@ -11761,6 +11764,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   status: settledStatus,
                   ...(childTurnsContinue ? { childTurnsContinue: true } : {}),
                   failure: failure ?? makeProviderFailure({ class: "provider_error" }),
+                  ...(options?.rateLimited === true ? { rateLimited: true } : {}),
                   ...(context.providerRetry === undefined
                     ? {}
                     : {
@@ -12054,7 +12058,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 const finalize = (keepsBackgroundWork: boolean) =>
                   recorded === "completed"
                     ? finalizeTurn(context, "completed")
-                    : finalizeTurn(context, "failed", recorded.failure, { keepsBackgroundWork });
+                    : finalizeTurn(context, "failed", recorded.failure, {
+                        keepsBackgroundWork,
+                        ...(recorded.rateLimited ? { rateLimited: true } : {}),
+                      });
                 // Bounded: Stop waits on this permit. A slow probe keeps the turn open.
                 const pendingReply =
                   flavor.hasPendingReply === undefined
@@ -12318,7 +12325,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     class: "provider_error",
                     message: `${flavor.runtimeHarness ?? driver} sent nothing for ${minutes} ${minutes === 1 ? "minute" : "minutes"}, so T3 Code stopped the turn and restarted the agent. Send a message to continue.`,
                   }),
-                failed === undefined ? undefined : { threadDisposition: failed.threadDisposition },
+                failed === undefined
+                  ? undefined
+                  : {
+                      threadDisposition: failed.threadDisposition,
+                      ...(failed.rateLimited ? { rateLimited: true } : {}),
+                    },
               );
               return "retired" as const;
             }),
@@ -12913,6 +12925,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             yield* finalizeTurn(context, "failed", hiddenFailure.failure, {
                               childTurnsContinue: hasSurvivingBackgroundWork(context),
                               threadDisposition: hiddenFailure.threadDisposition,
+                              ...(hiddenFailure.rateLimited ? { rateLimited: true } : {}),
                             });
                           }),
                         ),
@@ -12966,7 +12979,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       keepsBackgroundWork: keepsRunningCommands,
                       ...(hiddenFailure === undefined
                         ? {}
-                        : { threadDisposition: hiddenFailure.threadDisposition }),
+                        : {
+                            threadDisposition: hiddenFailure.threadDisposition,
+                            ...(hiddenFailure.rateLimited ? { rateLimited: true } : {}),
+                          }),
                     });
                     return;
                   }

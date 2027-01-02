@@ -631,6 +631,24 @@ describe("watchAntigravityPromptOutcome", () => {
           retryable: true,
         }),
       );
+      assert.deepEqual(
+        yield* turn(
+          [
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, errorPayload("reason:RATE_LIMIT_EXCEEDED")],
+          ],
+          { stopReason: "refusal" },
+        ),
+        {
+          ...reusable({
+            class: "provider_error",
+            message: "Antigravity rate limit reached. Try again shortly.",
+            code: "RATE_LIMIT_EXCEEDED",
+            retryable: true,
+          }),
+          rateLimited: true,
+        },
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
