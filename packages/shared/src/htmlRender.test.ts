@@ -70,6 +70,86 @@ describe("htmlRenderHeightFollower", () => {
     }
     expect(applied).toEqual([120, 100, 120, 100, 120, 100, 120, 100]);
   });
+
+  it("resumes resizing at the same width once rapid direction changes stop", () => {
+    let now = 0;
+    using _now = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const follow = htmlRenderHeightFollower();
+    const applied: number[] = [];
+    const report = (at: number, height: number) => {
+      now = at;
+      follow(height, 728, (next) => applied.push(next));
+    };
+
+    for (const [index, height] of [150, 250, 185, 330, 155, 230].entries()) {
+      report(index * 100, height);
+    }
+    expect(applied.splice(0)).toEqual([150, 250, 185, 330, 155, 230]);
+
+    report(600, 400);
+    expect(applied.splice(0)).toEqual([230]);
+
+    report(1600, 830);
+    report(2100, 120);
+    expect(applied).toEqual([830, 120]);
+  });
+
+  it("stays held during a continuous loop and backs off when a loop immediately resumes", () => {
+    let now = 0;
+    using _now = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const follow = htmlRenderHeightFollower();
+    const applied: number[] = [];
+    const report = (at: number, height: number) => {
+      now = at;
+      follow(height, 500, (next) => applied.push(next));
+    };
+
+    // Continuous oscillation (even with drifting heights) never goes quiet long enough to release.
+    for (let step = 0; step < 30; step++) {
+      report(step * 100, step % 2 === 0 ? 150 + step : 250 + step);
+    }
+    expect(applied.slice(0, 6)).toEqual([150, 251, 152, 253, 154, 255]);
+    expect(applied.slice(6).every((height) => height === 255)).toBe(true);
+
+    // Wait past the initial 1 s cooldown: the next report probes from 255 -> 100 (direction -1),
+    // so the fourth flip re-holds at 200 and doubles the cooldown to 2 s.
+    applied.length = 0;
+    report(4000, 100);
+    for (let step = 1; step <= 5; step++) {
+      report(4000 + step * 50, step % 2 === 0 ? 100 : 200);
+    }
+    expect(applied.splice(0)).toEqual([100, 200, 100, 200, 200, 200]);
+
+    // Still held at 1.5 s after the second hold (2 s cooldown), then released after 2 s.
+    report(5750, 320);
+    expect(applied.splice(0)).toEqual([200]);
+    report(6300, 320);
+    expect(applied).toEqual([320]);
+  });
+
+  it("refreshes the hold on flips against the last reported height even when matching the shown height", () => {
+    let now = 0;
+    using _now = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const follow = htmlRenderHeightFollower();
+    const applied: number[] = [];
+    const report = (at: number, height: number) => {
+      now = at;
+      follow(height, 500, (next) => applied.push(next));
+    };
+
+    for (const [index, height] of [250, 150, 330, 185, 230, 155].entries()) {
+      report(index * 100, height);
+    }
+    expect(applied.splice(0)).toEqual([250, 150, 330, 185, 230, 230]);
+
+    // Opposite of the last reported 155 refreshes the hold even though 230 equals the shown height.
+    report(900, 230);
+    report(1600, 400);
+    expect(applied.splice(0)).toEqual([230, 230]);
+
+    report(1950, 400);
+    expect(applied).toEqual([400]);
+  });
 });
 
 describe("injectHtmlRenderBootstrap", () => {

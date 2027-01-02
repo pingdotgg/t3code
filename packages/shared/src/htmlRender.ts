@@ -327,11 +327,14 @@ export function readHtmlRenderContentHeight(data: unknown) {
 }
 
 const GROWTH_PAUSE_MS = 300;
+const FLIP_WINDOW_MS = 1000;
+const FLIP_MAX_HOLD_MS = 30_000;
 
 /**
- * Holds the frame of a page that chases its height until its width changes: once it keeps changing
- * direction, or until it shrinks once it keeps growing. A chasing page is quiet while the frame
- * pauses and grows right after; the second pause is longer, so steady growth cannot match both.
+ * Holds the frame of a page that chases its height until its width changes or it stops flipping:
+ * once it keeps changing direction, or until it shrinks once it keeps growing. A chasing page is
+ * quiet while the frame pauses and grows right after; the second pause is longer, so steady growth
+ * cannot match both.
  */
 export function htmlRenderHeightFollower() {
   let previous: number | undefined;
@@ -339,6 +342,10 @@ export function htmlRenderHeightFollower() {
   let direction = 0;
   let flips: number[] = [];
   let flipHeld = false;
+  let flipCooldownMs = FLIP_WINDOW_MS;
+  let lastFlipAt = -Infinity;
+  let lastReported: number | undefined;
+  let flipReleasedAt = -Infinity;
   let grows: number[] = [];
   let chases = 0;
   let resumedAt = -Infinity;
@@ -355,21 +362,47 @@ export function htmlRenderHeightFollower() {
       direction = 0;
       flips = [];
       flipHeld = false;
+      flipCooldownMs = FLIP_WINDOW_MS;
+      lastFlipAt = -Infinity;
+      lastReported = undefined;
+      flipReleasedAt = -Infinity;
       grows = [];
       chases = 0;
       resumedAt = -Infinity;
       previous = height;
       return apply(height);
     }
-    if (flipHeld) return apply(previous!);
+    if (flipHeld) {
+      if (now - lastFlipAt < flipCooldownMs) {
+        const nextReported = Math.sign(height - (lastReported ?? height));
+        if (nextReported !== 0 && nextReported === -direction) lastFlipAt = now;
+        if (nextReported !== 0) direction = nextReported;
+        lastReported = height;
+        return apply(previous!);
+      }
+      flipHeld = false;
+      flipReleasedAt = now;
+      flips = [];
+      direction = 0;
+      lastReported = undefined;
+    }
     const shown = previous ?? height;
     const next = Math.sign(height - shown);
     if (next !== 0 && next === -direction) {
-      flips = [...flips.filter((at) => now - at < 1000), now];
+      flips = [...flips.filter((at) => now - at < FLIP_WINDOW_MS), now];
       flipHeld = flips.length >= 4;
     }
     if (next !== 0) direction = next;
     if (flipHeld) {
+      flipCooldownMs =
+        now - flipReleasedAt < FLIP_WINDOW_MS
+          ? Math.min(FLIP_MAX_HOLD_MS, flipCooldownMs * 2)
+          : FLIP_WINDOW_MS;
+      lastFlipAt = now;
+      lastReported = height;
+      grows = [];
+      chases = 0;
+      resumedAt = -Infinity;
       previous = Math.max(height, shown);
       return apply(previous);
     }
