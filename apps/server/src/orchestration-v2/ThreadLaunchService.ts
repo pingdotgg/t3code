@@ -377,11 +377,13 @@ export class ThreadLaunchService extends Context.Service<
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
     /**
      * Why an agent's worktree launch leaves out the setup script its project has. `askedBy` is
-     * the thread the agent asked from, or undefined when it named none.
+     * the thread the agent asked from, or undefined when it named none. `acceptedWorkspace` is
+     * the accepted launch's workspace when the caller knows it before the thread records it.
      */
     readonly setupScriptSkipNote: (input: {
       readonly threadId: ThreadId;
       readonly askedBy: ThreadId | undefined;
+      readonly acceptedWorkspace?: ThreadLaunchWorkspaceStrategy["type"];
     }) => Effect.Effect<string | undefined>;
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
@@ -1426,6 +1428,24 @@ const make = Effect.gen(function* () {
             yield* awaitCompletion;
           }
         } else {
+          // The runner still reports when the command is written; without a completion
+          // observer, watch that in the background so a late refusal still records its reason.
+          if (runId !== null && setup.commandWritten !== undefined) {
+            const observeWrite = setup.commandWritten.pipe(
+              Effect.flatMap((written) =>
+                written || setupPolicy === "permitted" ? Effect.void : skipSetupScript,
+              ),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Setup script command write check failed", {
+                  commandId: input.commandId,
+                  threadId,
+                  cause,
+                }),
+              ),
+            );
+            const observed = yield* observeWrite.pipe(Effect.forkChild);
+            awaitAsyncSetup = Fiber.join(observed);
+          }
           yield* setupTracker.stageStatus(threadId, "setup-script", "done");
         }
       } else {
@@ -2120,9 +2140,18 @@ const make = Effect.gen(function* () {
   const setupScriptSkipNote: ThreadLaunchService["Service"]["setupScriptSkipNote"] = Effect.fn(
     "ThreadLaunchService.setupScriptSkipNote",
   )(
-    function* ({ threadId, askedBy }) {
+    function* ({ threadId, askedBy, acceptedWorkspace }) {
+      if (acceptedWorkspace === "root") return undefined;
       const thread = yield* threads.getThreadShell(threadId);
       if (thread === null) return undefined;
+      // On a replay the caller may know neither the strategy nor the run: use what the
+      // accepted thread or its preparation recorded as the workspace.
+      if (
+        acceptedWorkspace === undefined &&
+        thread.worktreePath === null &&
+        (yield* setupTracker.get(threadId)) === null
+      )
+        return undefined;
       const project = yield* projects.getById(thread.projectId);
       if (Option.isNone(project)) return undefined;
       const policy = yield* projectCommandsFor(

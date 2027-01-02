@@ -768,6 +768,118 @@ it.live.each([
   ),
 );
 
+const setupScript = {
+  id: "install",
+  name: "Install",
+  command: "npm install",
+  icon: "configure",
+  runOnWorktreeCreate: true,
+} as const;
+
+it.live(
+  "a fresh existing worktree launch records why setup was skipped when its asker loses Full access",
+  () =>
+    withGitRepo("launch-existing-setup-skip-", ({ tmp, repo, git }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const existing = path.join(tmp, "existing");
+        yield* git.execute({
+          operation: "launch-test",
+          cwd: repo,
+          args: ["worktree", "add", "-b", "feature/existing", existing],
+        });
+        const setupStarted = yield* Deferred.make<void>();
+        const shellReady = yield* Deferred.make<void>();
+        const written: Array<boolean> = [];
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          serverSettings: { defaultProjectScripts: [setupScript] },
+          runSetup: ({ worktreePath, canWriteCommand }) =>
+            Deferred.succeed(setupStarted, undefined).pipe(
+              Effect.as({
+                status: "started" as const,
+                scriptId: setupScript.id,
+                scriptName: setupScript.name,
+                scriptCommand: setupScript.command,
+                terminalId: "setup-install",
+                cwd: worktreePath,
+                async: false,
+                // A fresh existing worktree has no completion observer, as the real runner omits it.
+                commandWritten: Effect.gen(function* () {
+                  yield* Deferred.await(shellReady);
+                  const allowed = yield* canWriteCommand!;
+                  written.push(allowed);
+                  return allowed;
+                }),
+              }),
+            ),
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const askerId = ThreadId.make("thread:existing-asker");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("existing-asker:create"),
+            threadId: askerId,
+            projectId,
+            title: "Asker",
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const input = launchInput({
+            command: "launch:existing-setup-skip",
+            thread: "thread:existing-setup-skip",
+            message: "Start",
+            workspace: {
+              type: "existing_worktree",
+              worktreePath: existing,
+              branch: "feature/existing",
+            },
+          });
+          const { threadId } = yield* launches.launch({
+            ...input,
+            initialMessage: { ...input.initialMessage!, senderThreadId: askerId },
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* Deferred.await(setupStarted);
+          assert.isUndefined(fixture.setupCalls[0]?.observeCompletion);
+          yield* threads.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("existing-asker:lower"),
+            threadId: askerId,
+            runtimeMode: "auto",
+          });
+          yield* Deferred.succeed(shellReady, undefined);
+          const { runs } = yield* preparationSettled(threadId);
+          assert.equal(runs[0]?.status, "starting");
+          const notice = yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+            Stream.filterMap((stored) =>
+              stored.event.type === "turn-item.updated" &&
+              stored.event.payload.runId === runs[0]!.id &&
+              stored.event.payload.type === "system_notice" &&
+              stored.event.payload.title === "Setup script skipped"
+                ? Result.succeed(stored.event.payload.message)
+                : Result.failVoid,
+            ),
+            Stream.runHead,
+            Effect.timeoutOption("3 seconds"),
+          );
+          assert.deepEqual(written, [false]);
+          const message = Option.flatten(notice);
+          assert.isTrue(Option.isSome(message));
+          assert.match(Option.getOrThrow(message), /thread below Full access/);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+);
+
 it.live.each([
   { name: "with a message", message: "Start" },
   { name: "without a message" },

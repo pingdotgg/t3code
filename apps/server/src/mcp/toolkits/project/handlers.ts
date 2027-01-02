@@ -714,12 +714,18 @@ const launchesThread = McpToolAccess.startsThreads(
       const thread = result.projection.thread;
       const run = ThreadLaunch.initialRun(result, messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
+      // A retry can replay the accepted launch without resolving its strategy again; the
+      // service falls back to the thread's recorded workspace and preparation outcome.
+      const acceptedWorkspace = run?.workspacePreparation ?? strategy;
       const note =
-        (run?.workspacePreparation ?? strategy ?? { type: "root" }).type === "root"
+        acceptedWorkspace?.type === "root"
           ? undefined
           : yield* (yield* ThreadLaunch.ThreadLaunchService).setupScriptSkipNote({
               threadId: thread.id,
               askedBy: run === undefined ? undefined : caller?.id,
+              ...(acceptedWorkspace === undefined
+                ? {}
+                : { acceptedWorkspace: acceptedWorkspace.type }),
             });
       if (input.notifyOnCompletion === true && caller !== undefined && run !== undefined)
         yield* (yield* LaunchNotices.LaunchNotices).watch({

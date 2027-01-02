@@ -4063,6 +4063,7 @@ const make = Effect.gen(function* () {
               note = yield* threadLaunch.setupScriptSkipNote({
                 threadId: childThreadId,
                 askedBy: scope.thread.threadId,
+                acceptedWorkspace: childRunEvent.event.payload.workspacePreparation.type,
               });
           }
           const delegated = yield* input.mode === "wait"
