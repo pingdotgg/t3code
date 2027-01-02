@@ -58,6 +58,8 @@ export const TrackHoverIntent = Mount.makeStream(
       submenu: Schema.Boolean,
       /** The popup's id in the app's HoverGroup, which holds the others while it is on its way. */
       hoverId: Schema.NullOr(Schema.String),
+      /** The popup lets pointer events through, so the pointer is on it by position, never by target. */
+      clickThrough: Schema.optional(Schema.Boolean),
     },
   },
   (node: HTMLElement, args, changes) =>
@@ -140,6 +142,7 @@ export const TrackHoverIntent = Mount.makeStream(
             reference,
             floating: node,
             side: sideOf(node, reference),
+            clickThrough: current.clickThrough === true,
             origin: { x: event.clientX, y: event.clientY },
             leaveEvent: {
               type: event.type,

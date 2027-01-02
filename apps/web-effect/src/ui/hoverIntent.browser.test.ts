@@ -211,3 +211,79 @@ it.live(
       });
     }),
 );
+
+const StackMessage = UiSchema.TaggedEnum({ PickedRow: { name: Schema.String } });
+
+// apps/web's project picker: each row's machine badge has a tooltip that covers the row above.
+const Stack = Html.component({
+  name: "Stack",
+  model: Schema.Struct({ picked: Schema.Array(Schema.String) }),
+  message: StackMessage,
+}).make({
+  init: () => ({ picked: [] }),
+  update: {
+    PickedRow: ($, { name }) => $.evolve({ picked: (picked) => [...picked, name] }),
+  },
+  view: (h, model) =>
+    h.div.class("w-64 p-10").children(
+      ["docs-site", "web-shop"].map((name) =>
+        h.div
+          .key(name)
+          .class("flex h-8 items-center")
+          .children(
+            Tooltip.Trigger(h, {
+              key: name,
+              label: `On ${name} machine`,
+              clickThrough: true,
+              render: (trigger) =>
+                trigger(h.button.attr("type", "button"))
+                  .attr("aria-label", `${name} badge`)
+                  .class("size-6 shrink-0")
+                  .children("•"),
+            }),
+            h.button
+              .attr("type", "button")
+              .attr("data-testid", name)
+              .class("h-8 flex-1 text-start")
+              .on("click", StackMessage.PickedRow({ name }))
+              .children(name),
+          ),
+      ),
+      h.output.attr("data-testid", "picked").children(model.picked.join(",")),
+    ),
+});
+
+it.live(
+  "a click-through tooltip stays open under the pointer and lets the row it covers take the click, as apps/web (#71022)",
+  () =>
+    Effect.gen(function* () {
+      yield* mount((container) => BrowserHost.mount(Stack, {}, container));
+      yield* step(async () => {
+        await page.getByRole("button", { name: "web-shop badge" }).hover();
+        const label = page.getByText("On web-shop machine");
+        await expect.element(label).toBeVisible();
+        await vi.waitFor(() => expect(document.getAnimations()).toEqual([]));
+        const tip = label.element().getBoundingClientRect();
+        const above = page.getByTestId("docs-site").element().getBoundingClientRect();
+        // The tooltip sits over the row above.
+        expect(tip.top).toBeLessThan(above.bottom);
+        const at = { x: tip.right - 4, y: Math.max(tip.top, above.top) + 2 };
+        // Resting there well past the close grace keeps it open.
+        const badge = page
+          .getByRole("button", { name: "web-shop badge" })
+          .element()
+          .getBoundingClientRect();
+        const from = { x: badge.left + badge.width / 2, y: badge.top + badge.height / 2 };
+        await travel(from, at, async () => {
+          expect(page.getByTestId("docs-site").element().matches(":hover")).toBe(true);
+          vi.advanceTimersByTime(1_000);
+        });
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        expect(openPopupWith("On web-shop machine")).toBe(true);
+        await commands.pressPointer();
+        await expect.element(page.getByTestId("picked")).toHaveTextContent("docs-site");
+        expect(page.getByTestId("picked").element().textContent).toBe("docs-site");
+      });
+    }),
+);

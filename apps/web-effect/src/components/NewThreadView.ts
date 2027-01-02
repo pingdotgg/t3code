@@ -3900,6 +3900,7 @@ export const NewThreadViewNoDeps = Html.component({
       return Tooltip.Trigger(h, {
         key: `environments:${row.key}`,
         label: description,
+        clickThrough: true,
         render: (trigger) =>
           trigger(h.button.attr("type", "button"))
             .attr("tabindex", "-1")

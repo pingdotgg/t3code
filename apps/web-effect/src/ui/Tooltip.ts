@@ -160,6 +160,8 @@ export const Content = <M, C extends View.Children<M>>(
     readonly popupClass?: string | undefined;
     /** Keep the popup drawn while closed, for its fade-out or a `describesTrigger` id. */
     readonly keep?: boolean | undefined;
+    /** Clicks reach what the popup covers, such as the row above. Resting on it keeps it open. */
+    readonly clickThrough?: boolean | undefined;
     readonly children: C;
   },
 ) =>
@@ -176,10 +178,15 @@ export const Content = <M, C extends View.Children<M>>(
         .children(
           tooltip
             .popup(
-              // Only an open popup can be under the pointer.
-              tooltip.open
-                ? popupOf(h, options).onMount(PassWheelThrough({}))
-                : popupOf(h, options),
+              options.clickThrough === true
+                ? popupOf(h, {
+                    ...options,
+                    popupClass: mergeClasses(options.popupClass ?? "", "pointer-events-none"),
+                  })
+                : // Only an open popup can be under the pointer.
+                  tooltip.open
+                  ? popupOf(h, options).onMount(PassWheelThrough({}))
+                  : popupOf(h, options),
             )
             .children(
               h.div
@@ -206,6 +213,8 @@ const SelfProps = Schema.Struct({
    * it, for a trigger that moves when its row loses hover.
    */
   holdPositionOnExit: Schema.optional(Schema.Boolean),
+  /** Clicks reach what the popup covers, such as the row above. Resting on it keeps it open. */
+  clickThrough: Schema.optional(Schema.Boolean),
 });
 
 const RootMessage = UiSchema.TaggedEnum({
@@ -449,6 +458,7 @@ const TrackSelfTooltip = Mount.makeStream(
     args: Schema.Struct({
       position: Positioning.TrackPositionArgs,
       trigger: Schema.String,
+      clickThrough: Schema.Boolean,
     }),
   },
   (node: HTMLElement, initial, changes) =>
@@ -474,23 +484,44 @@ const TrackSelfTooltip = Mount.makeStream(
             const onKeyDown = (event: KeyboardEvent) => {
               if (event.key === "Escape") Queue.offerUnsafe(queue, SelfMessage.Dismissed());
             };
+            const setInside = (nowInside: boolean) => {
+              if (nowInside === inside) return;
+              inside = nowInside;
+              Queue.offerUnsafe(
+                queue,
+                nowInside ? SelfMessage.ReturnedToHoverArea() : SelfMessage.LeftHoverArea(),
+              );
+            };
+            // A click-through popup is never the target, so the pointer is on it by position.
+            const overPopup = (event: PointerEvent) => {
+              if (!initial.clickThrough) return false;
+              const box = node.getBoundingClientRect();
+              return (
+                event.clientX >= box.left &&
+                event.clientX <= box.right &&
+                event.clientY >= box.top &&
+                event.clientY <= box.bottom
+              );
+            };
             const onPointerMove = (event: PointerEvent) => {
               if (event.pointerType === "touch") return;
               const target = event.target instanceof Element ? event.target : null;
-              const nowInside =
-                target !== null &&
-                (node.contains(target) || target.closest(triggerSelector) !== null);
-              if (nowInside !== inside) {
-                inside = nowInside;
-                Queue.offerUnsafe(
-                  queue,
-                  nowInside ? SelfMessage.ReturnedToHoverArea() : SelfMessage.LeftHoverArea(),
-                );
-              }
+              setInside(
+                (target !== null &&
+                  (node.contains(target) || target.closest(triggerSelector) !== null)) ||
+                  overPopup(event),
+              );
+            };
+            // Leaving the page from a click-through popup sends no further move.
+            const onPointerOut = (event: PointerEvent) => {
+              if (event.relatedTarget === null) setInside(false);
             };
             doc.addEventListener("mousedown", onMouseDown, { capture: true, signal });
             doc.addEventListener("keydown", onKeyDown, { capture: true, signal });
             win.addEventListener("pointermove", onPointerMove, { passive: true, signal });
+            if (initial.clickThrough) {
+              doc.addEventListener("pointerout", onPointerOut, { passive: true, signal });
+            }
             return {
               controller,
               updateTrigger: (next: string) => {
@@ -748,7 +779,13 @@ export const Self = Html.component({
         .forward((node) => node.attr("style", withStyle(node.elementAttrs.style, style)))
         .popover("manual", shown);
       return shown
-        ? decorated.onMount(TrackSelfTooltip({ position: tracked, trigger: triggerSelector }))
+        ? decorated.onMount(
+            TrackSelfTooltip({
+              position: tracked,
+              trigger: triggerSelector,
+              clickThrough: p.props.clickThrough === true,
+            }),
+          )
         : decorated;
     });
 
@@ -768,6 +805,7 @@ export const Self = Html.component({
             group: null,
             submenu: false,
             hoverId: tripId,
+            clickThrough: p.props.clickThrough === true,
           }).pipe(Mount.map(selfFromHoverIntent)),
         );
       }
@@ -846,6 +884,8 @@ type TriggerOptions<M> = {
   /** For text that adds to the control's own name, such as a shortcut. */
   readonly describesTrigger?: boolean | undefined;
   readonly holdPositionOnExit?: boolean | undefined;
+  /** Clicks reach what the popup covers, such as the row above. Resting on it keeps it open. */
+  readonly clickThrough?: boolean | undefined;
 };
 
 const withTooltip = <M, R>(
@@ -862,6 +902,7 @@ const withTooltip = <M, R>(
       disabled: options.disabled,
       describesTrigger: options.describesTrigger,
       holdPositionOnExit: options.holdPositionOnExit,
+      clickThrough: options.clickThrough,
     },
     view: (tooltip) => {
       const trigger: TriggerPart = (builder) => tooltip.trigger(builder);
@@ -876,6 +917,7 @@ const withTooltip = <M, R>(
                 variant: options.variant,
                 popupClass: options.popupClass,
                 keep: tooltip.kept,
+                clickThrough: options.clickThrough,
                 children: [label],
               }),
         );
