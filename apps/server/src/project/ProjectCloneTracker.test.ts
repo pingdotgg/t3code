@@ -48,6 +48,7 @@ function makeRepositoryService(
           repository: null,
         }),
       discardClone: () => Effect.void,
+      fingerprintLeftover: () => Effect.succeed(null),
       publishRepository: () => Effect.die("unused in ProjectCloneTracker tests"),
       publishHost: () => Effect.die("unused in ProjectCloneTracker tests"),
       ...overrides,
@@ -58,6 +59,7 @@ function makeRepositoryService(
 function makeHarness(options?: {
   readonly prepare?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["prepareClone"];
   readonly clone?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["cloneRepository"];
+  readonly fingerprint?: SourceControlRepositoryService.SourceControlRepositoryService["Service"]["fingerprintLeftover"];
 }) {
   const created: Array<{ projectId: ProjectId; workspaceRoot: string }> = [];
   const cloned: Array<ProjectId> = [];
@@ -73,6 +75,7 @@ function makeHarness(options?: {
     Layer.provide(
       makeRepositoryService({
         ...(options?.prepare === undefined ? {} : { prepareClone: options.prepare }),
+        ...(options?.fingerprint === undefined ? {} : { fingerprintLeftover: options.fingerprint }),
         ...(options?.clone === undefined ? {} : { cloneRepository: options.clone }),
         discardClone: (destination) => Effect.sync(() => void discarded.push(destination)),
       }),
@@ -172,9 +175,75 @@ describe("ProjectCloneTracker", () => {
       expect(failed).toMatchObject({ phase: "failed", error: "fatal: repository not found" });
 
       expect(yield* tracker.retry(projectId)).toBe(true);
-      expect(harness.discarded).toEqual(["/workspace/t3code"]);
       expect((yield* awaitPhase(tracker, projectId, "done")).phase).toBe("done");
       expect(protocols).toEqual(["ssh", "ssh"]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect("keeps a repository the user put in a failed clone's folder", () => {
+    const occupied = new SourceControlRepositoryError({
+      operation: "cloneRepository",
+      provider: SourceControlProviderKind.make("unknown"),
+      detail: "Destination path already exists and is not empty.",
+    });
+    let userCloned = false;
+    const harness = makeHarness({
+      prepare: (input) =>
+        Effect.suspend(() =>
+          userCloned
+            ? Effect.fail(occupied)
+            : Effect.succeed({
+                destinationPath: input.destinationPath,
+                remoteUrl: "",
+                cloneUrl: "",
+                repository: null,
+              }),
+        ),
+      clone: () => Effect.fail(occupied),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* awaitPhase(tracker, projectId, "failed");
+      userCloned = true;
+
+      expect(yield* Effect.flip(tracker.retry(projectId))).toBe(occupied);
+      expect((yield* tracker.get(projectId))?.phase).toBe("failed");
+      yield* tracker.discard(projectId);
+      expect(yield* tracker.get(projectId)).toBeNull();
+      expect(harness.discarded).toEqual([]);
+    }).pipe(Effect.provide(harness.layer));
+  });
+
+  it.effect.each([
+    ["clears", "untouched", ["/workspace/t3code"]],
+    ["keeps", "edited", []],
+  ] as const)("%s a failed checkout that is %s", ([, current, discarded]) => {
+    const harness = makeHarness({
+      fingerprint: () => Effect.succeed(current),
+      clone: (_input, options) =>
+        (options?.onLeftover?.("untouched") ?? Effect.void).pipe(
+          Effect.andThen(
+            Effect.fail(
+              new SourceControlRepositoryError({
+                operation: "cloneRepository",
+                provider: SourceControlProviderKind.make("unknown"),
+                detail: "warning: Clone succeeded, but checkout failed.",
+              }),
+            ),
+          ),
+        ),
+    });
+    return Effect.gen(function* () {
+      const tracker = yield* ProjectCloneTracker.ProjectCloneTracker;
+      yield* tracker.start(startInput, harness.hooks);
+      yield* awaitPhase(tracker, projectId, "failed");
+      yield* tracker.retry(projectId);
+      expect(harness.discarded).toEqual(discarded);
+
+      yield* awaitPhase(tracker, projectId, "failed");
+      yield* tracker.discard(projectId);
+      expect(harness.discarded).toEqual([...discarded, ...discarded]);
     }).pipe(Effect.provide(harness.layer));
   });
 

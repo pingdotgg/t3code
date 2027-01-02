@@ -47,7 +47,7 @@ export class ProjectCloneTracker extends Context.Service<
     /** Interrupts a running clone and deletes the partial checkout. */
     readonly cancel: (projectId: ProjectId) => Effect.Effect<boolean>;
     readonly retry: (projectId: ProjectId) => Effect.Effect<boolean, SourceControlRepositoryError>;
-    /** Stops tracking, interrupts any running clone and removes unfinished checkouts. */
+    /** Stops tracking, interrupts any running clone and removes what git left unfinished. */
     readonly discard: (projectId: ProjectId) => Effect.Effect<void>;
     readonly get: (projectId: ProjectId) => Effect.Effect<ProjectCloneSnapshot | null>;
     readonly stream: Stream.Stream<ReadonlyArray<ProjectCloneSnapshot>>;
@@ -86,6 +86,8 @@ interface TrackedClone {
   readonly snapshot: ProjectCloneSnapshot;
   readonly fiber: Fiber.Fiber<unknown, unknown> | null;
   readonly hooks: ProjectCloneHooks;
+  /** Fingerprint of the files git left when this clone failed, if any. */
+  readonly leftover: string | null;
   readonly input: {
     /** What git is given; may carry credentials and never leaves the server. */
     readonly cloneUrl: string;
@@ -233,6 +235,8 @@ export const make = Effect.gen(function* () {
         onProgress: (update) =>
           Queue.offer(pulses, undefined).pipe(Effect.andThen(progress(projectId, update))),
         timeoutMs: null,
+        onLeftover: (leftover) =>
+          modify(projectId, (entry) => ({ ...entry, leftover })).pipe(Effect.asVoid),
       },
     );
   }, Effect.scoped);
@@ -326,6 +330,7 @@ export const make = Effect.gen(function* () {
           snapshot,
           fiber: null,
           hooks,
+          leftover: null,
           input: {
             cloneUrl: prepared.cloneUrl,
             destinationPath: prepared.destinationPath,
@@ -405,6 +410,17 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  /** Once a clone ends its folder may hold the user's work, so delete only what git left, untouched. */
+  const discardLeftover = Effect.fn("ProjectCloneTracker.discardLeftover")(function* (
+    tracked: TrackedClone,
+  ) {
+    if (tracked.leftover === null) return;
+    const current = yield* repositories.fingerprintLeftover(tracked.input.destinationPath);
+    if (current === tracked.leftover) {
+      yield* repositories.discardClone(tracked.input.destinationPath);
+    }
+  });
+
   const retry: ProjectCloneTracker["Service"]["retry"] = Effect.fn("ProjectCloneTracker.retry")(
     function* (projectId) {
       const current = yield* Ref.get(clones);
@@ -415,10 +431,15 @@ export const make = Effect.gen(function* () {
       ) {
         return false;
       }
-      yield* repositories.discardClone(tracked.input.destinationPath);
+      yield* discardLeftover(tracked);
+      yield* repositories.prepareClone({
+        remoteUrl: tracked.input.cloneUrl,
+        destinationPath: tracked.input.destinationPath,
+      });
       const startedAt = yield* nowIso;
       yield* modify(projectId, (entry) => ({
         ...entry,
+        leftover: null,
         snapshot: {
           ...entry.snapshot,
           phase: "running",
@@ -446,7 +467,9 @@ export const make = Effect.gen(function* () {
     // Git may have finished while the interrupt was landing; the project
     // is going away either way, but a complete checkout is the user's.
     const after = yield* get(projectId);
-    if (after?.phase !== "done") {
+    if (tracked.snapshot.phase !== "running") {
+      yield* discardLeftover(tracked).pipe(Effect.ignore);
+    } else if (after?.phase !== "done") {
       yield* repositories.discardClone(tracked.input.destinationPath).pipe(Effect.ignore);
     }
     yield* clearRetention(projectId);

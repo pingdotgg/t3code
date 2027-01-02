@@ -3,6 +3,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -59,6 +60,11 @@ export class SourceControlRepositoryService extends Context.Service<
     readonly discardClone: (
       destinationPath: string,
     ) => Effect.Effect<void, SourceControlRepositoryError>;
+    /**
+     * Identifies what a failed clone left in its folder; `null` when there is no repository.
+     * Any later change outside `.git` gives another value, so an equal one means the user added nothing.
+     */
+    readonly fingerprintLeftover: (destinationPath: string) => Effect.Effect<string | null>;
     readonly publishRepository: (
       input: SourceControlPublishRepositoryInput,
     ) => Effect.Effect<SourceControlPublishRepositoryResult, SourceControlRepositoryError>;
@@ -79,6 +85,8 @@ export interface SourceControlCloneOptions {
   readonly onProgress?: (line: GitCloneProgressLine) => Effect.Effect<void>;
   /** Overrides the default clone budget; `null` disables the deadline. */
   readonly timeoutMs?: number | null;
+  /** Called when git itself fails and leaves files behind, as after a failed checkout or hook. */
+  readonly onLeftover?: (fingerprint: string) => Effect.Effect<void>;
 }
 
 // Older/mobile synchronous RPCs need deadlines; tracked clones use progress and Cancel instead.
@@ -422,6 +430,36 @@ export const make = Effect.gen(function* () {
     });
   };
 
+  const fingerprintLeftover = Effect.fn("SourceControlRepositoryService.fingerprintLeftover")(
+    function* (destinationPath: string) {
+      const topLevel = yield* fileSystem.readDirectory(destinationPath);
+      if (!topLevel.includes(".git")) return null;
+      const entries = yield* fileSystem.readDirectory(destinationPath, { recursive: true });
+      // Our own status polling rewrites the index, so `.git` changes without the user.
+      const files = entries.filter(
+        (entry) => entry !== ".git" && !entry.startsWith(`.git${path.sep}`),
+      );
+      const modifiedAt = (file: string) =>
+        fileSystem.stat(file).pipe(
+          Effect.map((info) =>
+            Option.match(info.mtime, { onNone: () => 0, onSome: (time) => time.getTime() }),
+          ),
+          // A symlink may dangle; adding or replacing one still changes its directory.
+          Effect.orElseSucceed(() => 0),
+        );
+      const root = yield* modifiedAt(destinationPath);
+      const times = yield* Effect.forEach(
+        files,
+        (file) => modifiedAt(path.join(destinationPath, file)),
+        { concurrency: 16 },
+      );
+      const newest = times.reduce((latest, time) => Math.max(latest, time), root);
+      return `${files.length}:${root}:${newest}`;
+    },
+    // Unreadable means unproven, and callers delete only what is proven to be git's.
+    Effect.orElseSucceed(() => null),
+  );
+
   const runClone = Effect.fn("SourceControlRepositoryService.runClone")(function* (
     input: SourceControlCloneRepositoryInput,
     destinationPath: string,
@@ -476,6 +514,13 @@ export const make = Effect.gen(function* () {
               cause,
             }),
         ),
+        Effect.tapError(() => {
+          const onLeftover = options?.onLeftover;
+          if (!onLeftover) return Effect.void;
+          return fingerprintLeftover(destinationPath).pipe(
+            Effect.flatMap((leftover) => (leftover === null ? Effect.void : onLeftover(leftover))),
+          );
+        }),
       );
     const watchedClone = onProgress
       ? clone.pipe(
@@ -518,22 +563,27 @@ export const make = Effect.gen(function* () {
           Effect.catchIf(
             (error) => isRetryableFallbackError(fallback, error),
             (primaryError) =>
-              runClone(
-                input,
-                prepared.destinationPath,
-                fallback.url,
-                options,
-                fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
-              ).pipe(
-                Effect.as(redactRemoteUrl(fallback.url)),
-                Effect.mapError(
-                  (fallbackError) =>
-                    new SourceControlRepositoryError({
-                      operation: "cloneRepository",
-                      provider: primaryError.provider,
-                      detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
-                      cause: fallbackError.cause,
-                    }),
+              // The first attempt may have run for long enough for the user to fill the folder.
+              prepareDestination(prepared.destinationPath).pipe(
+                Effect.andThen(
+                  runClone(
+                    input,
+                    prepared.destinationPath,
+                    fallback.url,
+                    options,
+                    fallback.protocol === "ssh" ? SSH_FALLBACK_ENV : CLONE_ENV,
+                  ).pipe(
+                    Effect.as(redactRemoteUrl(fallback.url)),
+                    Effect.mapError(
+                      (fallbackError) =>
+                        new SourceControlRepositoryError({
+                          operation: "cloneRepository",
+                          provider: primaryError.provider,
+                          detail: fallbackFailureDetail(fallback, primaryError, fallbackError),
+                          cause: fallbackError.cause,
+                        }),
+                    ),
+                  ),
                 ),
               ),
           ),
@@ -718,6 +768,7 @@ export const make = Effect.gen(function* () {
         mapRepositoryError("discardClone", SourceControlProviderKind.make("unknown")),
       );
     }),
+    fingerprintLeftover,
     publishRepository: Effect.fnUntraced(function* (input) {
       return yield* publishRepository(input).pipe(
         mapRepositoryError("publishRepository", input.provider),
