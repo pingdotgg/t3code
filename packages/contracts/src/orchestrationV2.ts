@@ -3163,25 +3163,38 @@ export function isLiveSubagentShell(
   );
 }
 
+type OlderSettledCandidate = Pick<
+  OrchestrationV2ThreadShell,
+  "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
+>;
+
+const settledBefore = (thread: OlderSettledCandidate, beforeMs: number): boolean =>
+  isListedThreadLineage(thread.lineage) &&
+  thread.settledOverride === "settled" &&
+  thread.settledAt !== null &&
+  DateTime.toEpochMillis(thread.settledAt) < beforeMs;
+
 /**
  * A settled top-level thread settled before `beforeMs`. Shells that omit older settled threads
  * count every such thread, so the server and clients share this one rule. A task delegated from a
  * linked environment never is: only the client knows whether it lists it under its parent.
  */
 export function isOlderSettledThreadShell(
-  thread: Pick<
-    OrchestrationV2ThreadShell,
-    "lineage" | "delegatedFrom" | "settledOverride" | "settledAt"
-  >,
+  thread: OlderSettledCandidate,
   beforeMs: number,
 ): boolean {
-  return (
-    isListedThreadLineage(thread.lineage) &&
-    thread.delegatedFrom == null &&
-    thread.settledOverride === "settled" &&
-    thread.settledAt !== null &&
-    DateTime.toEpochMillis(thread.settledAt) < beforeMs
-  );
+  return thread.delegatedFrom == null && settledBefore(thread, beforeMs);
+}
+
+/**
+ * A task delegated from a linked environment, settled before `beforeMs`. Shells with
+ * `omitOlderDelegatedTasks` leave these out and count them apart, in `delegatedCounts`.
+ */
+export function isOlderSettledDelegatedShell(
+  thread: OlderSettledCandidate,
+  beforeMs: number,
+): boolean {
+  return thread.delegatedFrom != null && settledBefore(thread, beforeMs);
 }
 
 export const OrchestrationV2OlderSettledCount = Schema.Struct({
@@ -3199,6 +3212,16 @@ export const OrchestrationV2OlderSettledThreads = Schema.Struct({
   before: IsoDateTime,
   asOfSequence: NonNegativeInt,
   counts: Schema.Array(OrchestrationV2OlderSettledCount),
+  /**
+   * Every task `isOlderSettledDelegatedShell` matches, sent or not, by the environment that
+   * delegated it. Present only when the snapshot trims such tasks and has some, so the server
+   * also takes `delegatedFromEnvironmentIds`.
+   */
+  delegatedCounts: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({ environmentId: EnvironmentId, ...OrchestrationV2OlderSettledCount.fields }),
+    ),
+  ),
 });
 export type OrchestrationV2OlderSettledThreads = typeof OrchestrationV2OlderSettledThreads.Type;
 
@@ -4960,6 +4983,11 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
    */
   omitOlderSettled: Schema.optionalKey(Schema.Boolean),
+  /**
+   * With `omitOlderSettled`, snapshots also leave out delegated tasks settled before the same cut
+   * and count them in `olderSettled.delegatedCounts`. Older servers ignore it.
+   */
+  omitOlderDelegatedTasks: Schema.optionalKey(Schema.Boolean),
   /** Encodes shell rows without default/derived fields on snapshots and thread/project updates. */
   compactShell: Schema.optionalKey(Schema.Boolean),
   /** Interns repeated shell IDs, paths, and model identifiers in snapshot responses. */
@@ -5050,6 +5078,11 @@ export const OrchestrationV2GetOlderSettledThreadsInput = Schema.Struct({
   before: OrchestrationV2OlderSettledCursor,
   /** Every project when absent. */
   projectIds: Schema.optionalKey(Schema.Array(ProjectId)),
+  /**
+   * Also lists and counts tasks these environments delegated here. Send only after a snapshot
+   * with `olderSettled.delegatedCounts`.
+   */
+  delegatedFromEnvironmentIds: Schema.optionalKey(Schema.Array(EnvironmentId)),
   /** 0 reads only the counts. */
   limit: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 50 })),
   compactShell: Schema.optionalKey(Schema.Boolean),
