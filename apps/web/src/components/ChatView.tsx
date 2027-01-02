@@ -4635,34 +4635,42 @@ export default function ChatView(props: ChatViewProps) {
               className={cn(
                 TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
-                  ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
+                  ? "pointer-events-none absolute inset-0 z-20 [@media(max-height:34rem)]:**:data-[testid=composer-editor]:max-h-[clamp(4rem,calc(100dvh-15.5rem-var(--draft-hero-image-row,0rem)),13rem)] has-data-chat-composer-expanded-image:[--draft-hero-image-row:4.75rem]"
                   : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
               )}
             >
-              <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
+              <div
+                ref={draftHeroTransitionGroupRef}
+                className={cn(
+                  "group/composer-lane chat-composer-lane w-full",
+                  isDraftHeroState && "flex h-full flex-col",
+                )}
+              >
+                {isDraftHeroState ? (
+                  // The space above the composer. It never shrinks below the headline, so a composer
+                  // too tall for the pane runs off the bottom, where the column scrolls to it.
+                  <div className="mx-auto flex w-full max-w-(--chat-content-max-width) basis-[max(0px,calc(50%-5rem))] flex-col justify-end [@media(max-height:34rem)]:basis-[max(0px,calc(100%-12rem))]">
+                    <div
+                      // The dictation level pill floats in the same spot, so the headline steps up for it.
+                      className="pointer-events-auto pb-4 group-has-data-[composer-shoulder-tab]/composer-lane:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-lane:pb-14"
+                      style={
+                        forceExpandedMobileComposer
+                          ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
+                          : undefined
+                      }
+                    >
+                      <DraftHeroHeadline
+                        draftId={draftId}
+                        activeProjectRef={activeProjectRef}
+                        activeProjectTitle={activeProject?.title ?? null}
+                      />
+                    </div>
+                  </div>
+                ) : null}
                 <div
                   data-chat-composer-stack="true"
-                  className="group/composer-stack pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width)"
+                  className="pointer-events-auto relative z-10 mx-auto w-full max-w-(--chat-content-max-width) shrink-0"
                 >
-                  {isDraftHeroState ? (
-                    <div className="absolute inset-x-0 bottom-full">
-                      <div
-                        // The dictation level pill floats in the same spot, so the headline steps up for it.
-                        className="pb-4 group-has-data-[composer-shoulder-tab]/composer-stack:pb-0 group-has-data-[chat-composer-dictation-pill]/composer-stack:pb-14"
-                        style={
-                          forceExpandedMobileComposer
-                            ? { viewTransitionName: MOBILE_DRAFT_HEADLINE_VIEW_TRANSITION_NAME }
-                            : undefined
-                        }
-                      >
-                        <DraftHeroHeadline
-                          draftId={draftId}
-                          activeProjectRef={activeProjectRef}
-                          activeProjectTitle={activeProject?.title ?? null}
-                        />
-                      </div>
-                    </div>
-                  ) : null}
                   <div
                     ref={draftHeroComposerAnchorRef}
                     className={cn(

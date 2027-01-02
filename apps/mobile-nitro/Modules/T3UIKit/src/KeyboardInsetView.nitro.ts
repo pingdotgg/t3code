@@ -22,4 +22,6 @@ export declare class KeyboardInsetView extends View {
    * content placed part-way down the full height keeps that place in the space left. 0 leaves them.
    */
   contentRise: number;
+  /** Raised content stops this far from the top. What then does not fit is cut off at the last child. */
+  contentRiseTop: number;
 }
