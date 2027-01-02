@@ -1,8 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  hiddenSettingsVisible,
-  isHiddenSettingsPhrase,
-} from "@t3tools/client-runtime/hidden-settings";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
@@ -16,10 +12,7 @@ import {
   overflowNavigationTabs,
   type NavigationTab,
 } from "../../navigation/navigationTabs.ts";
-import {
-  type SelectedSplitDetail,
-  useSelectedSplitDetail,
-} from "../../navigation/rootNavigation.ts";
+import { useSelectedSplitDetail } from "../../navigation/rootNavigation.ts";
 import {
   selectSplitDetail,
   type SplitRole,
@@ -29,7 +22,7 @@ import {
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
 import { environmentCatalog } from "../../state/environments.ts";
-import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
 import { rem } from "../../ui/typography.ts";
@@ -37,10 +30,10 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { NavigationBar, useSearchField } from "../../ui/NavigationBar.tsx";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { dismissKeyboard } from "../../ui/uikit.ts";
 import { NOT_AVAILABLE_YET } from "./controls.tsx";
 import { useSettingsEnvironmentMenu } from "./EnvironmentPicker.tsx";
 import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
+import { selectedSettingsRowId } from "./selectedSettingsRow.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
 
@@ -82,109 +75,6 @@ const openPage =
 const serverPage = (page: SettingsRoutes["ServerSettings"]["page"]) =>
   openPage("ServerSettings", { page });
 
-function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | null {
-  if (detail === null) return null;
-  switch (detail.name) {
-    case "Environments":
-    case "Environment":
-    case "AddEnvironment":
-    case "LinkEnvironment":
-    case "LinkedEnvironments":
-    case "EnvironmentRoute":
-    case "EnvironmentDiagnosis":
-    case "PullRequestRouting":
-      return "environments";
-    case "Access":
-    case "AccessPermissions":
-    case "AccessClient":
-    case "PairingLink":
-      return "access";
-    case "Notifications":
-      return "notifications";
-    case "General":
-    case "Language":
-      return "general";
-    case "Appearance":
-      return "appearance";
-    case "ThreadRows":
-      return "thread-rows";
-    case "NavigationTabs":
-      return "navigation-tabs";
-    case "Chat":
-      return "chat";
-    case "Keyboard":
-      return "keyboard";
-    case "Voice":
-    case "VoiceModels":
-    case "CloudVoice":
-      return "voice";
-    case "Providers":
-    case "ProviderEnvironments":
-    case "Provider":
-    case "ProviderModels":
-    case "CustomModel":
-    case "CustomModelOption":
-    case "CustomModelChoice":
-    case "CustomModelCopy":
-    case "ProviderSecret":
-    case "ProviderSessions":
-    case "ProviderVariable":
-    case "UsageSource":
-    case "UsageSourceForm":
-    case "TextGenerator":
-    case "TextGeneratorForm":
-    case "TextGeneratorModels":
-    case "AddProvider":
-    case "AddProviderEnvironments":
-    case "AddProviderAgent":
-    case "AddProviderDetails":
-    case "AddProviderVariable":
-    case "AddProviderSecret":
-    case "AddProviderSignIn":
-      return "providers";
-    case "TextSetting":
-      return "threads";
-    case "ServerSettings":
-      return typeof detail.params.page === "string" ? detail.params.page : null;
-    case "ScheduledTasks":
-    case "ScheduledTask":
-      return "scheduled-tasks";
-    case "Tools":
-    case "ToolsServer":
-    case "McpServer":
-    case "McpServerVariable":
-      return "tools";
-    case "HomeWidgets":
-      return "home-widgets";
-    case "Projects":
-    case "Project":
-      return "projects";
-    case "Diffs":
-      return "diffs";
-    case "Labs":
-      return "labs";
-    case "About":
-    case "ClientStorage":
-    case "Diagnostics":
-    case "Licenses":
-    case "LicenseDetail":
-    case "Legal":
-      return "about";
-    case "Archive":
-      return "archive";
-    case "OverflowChats":
-      return "overflow-threads";
-    case "OverflowPullRequests":
-      return "overflow-pullRequests";
-    case "OverflowIssues":
-      return "overflow-issues";
-    case "OverflowUsage":
-      return "overflow-usage";
-    default:
-      return null;
-  }
-}
-
 const OVERFLOW_ROUTE: Readonly<
   Record<
     NavigationTab,
@@ -205,7 +95,6 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
-  readonly hiddenSettings: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -501,7 +390,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`fallback model`,
             msg({ context: "settings search keyword" })`thread titles`,
             msg({ context: "settings search keyword" })`new projects`,
-            msg("Base folder"),
+            msg("Projects folder"),
           ],
           open: serverPage("threads"),
         },
@@ -605,6 +494,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`submodules`,
             msg({ context: "settings search keyword" })`start from remote`,
             msg({ context: "settings search keyword" })`fast worktree checkout`,
+            msg({ context: "settings search keyword" })`clone cache`,
           ],
           open: serverPage("worktrees"),
         },
@@ -651,7 +541,7 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`beta`,
             msg({ context: "settings search keyword" })`linked environments`,
             msg({ context: "settings search keyword" })`background compaction`,
-            ...(input.hiddenSettings ? [msg("Fold background updates")] : []),
+            msg("Fold background updates"),
             msg("Delete old tool calls"),
           ],
           open: openPage("Labs"),
@@ -709,14 +599,6 @@ export function SettingsScreen() {
   const m = useMessages();
   const [query, setQuery] = useState("");
   const searchField = useSearchField();
-  const search = (text: string) => {
-    if (!isHiddenSettingsPhrase(text)) return setQuery(text);
-    setQuery("");
-    searchField.setText("");
-    dismissKeyboard();
-    void savePreferences({ hiddenSettingsUnlocked: true });
-    openPage("Labs")(navigation, splitRole);
-  };
   const overflowTabs = overflowNavigationTabs(
     preferences.navigationTabOrder,
     preferences.hiddenNavigationTabs,
@@ -728,7 +610,6 @@ export function SettingsScreen() {
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
-  const hiddenSettings = hiddenSettingsVisible(preferences);
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -738,7 +619,6 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
-        hiddenSettings,
         m,
       }),
     [
@@ -748,7 +628,6 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
-      hiddenSettings,
       m,
     ],
   );
@@ -764,7 +643,7 @@ export function SettingsScreen() {
         railCompose
         search={{
           placeholder: m(msg("Search settings")),
-          onChange: search,
+          onChange: setQuery,
           field: searchField,
         }}
         {...(environmentMenu.filters === null ? {} : { filters: environmentMenu.filters })}

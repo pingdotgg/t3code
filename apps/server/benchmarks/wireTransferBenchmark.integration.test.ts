@@ -166,6 +166,7 @@ const CLIENT_HISTORY_OPT_INS = {
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  omitOlderDelegatedTasks: "1",
   compactShell: "1",
   compactIds: "1",
 } satisfies Required<
@@ -184,12 +185,16 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
 } satisfies Required<
-  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
+  Omit<
+    OrchestrationV2SubscribeThreadInput,
+    "threadId" | "afterSequence" | "eventLogId" | "background"
+  >
 >;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  omitOlderDelegatedTasks: true,
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,

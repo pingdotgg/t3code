@@ -20,6 +20,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { imageMimeType } from "@t3tools/shared/image";
+import { markdownImageStarts } from "@t3tools/shared/markdownLinks";
 import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
@@ -67,6 +68,28 @@ export function withoutVoiceReferences(
     if (cursor === text.length && result.endsWith(" ")) result = result.slice(0, -1);
   }
   return result + text.slice(cursor);
+}
+
+// Only a list, heading or quote marker on every line. A marker with text after it is real Markdown.
+const BARE_MARKERS = /^(?:(?: {0,3}(?:[-+*]|>+|#{1,6}|\d{1,9}[.)]))?[ \t]*(?:\r?\n|$))+$/;
+
+const MARK_BEFORE_CONTEXT_LINK = /!(?=\[[^[\]\n]*\]\(t3-context:\/\/v1\/(?!image\/))/g;
+const MARK_BEFORE_ANY_CONTEXT_LINK = /!(?=\[[^[\]\n]*\]\(t3-context:\/\/v1\/)/g;
+
+/**
+ * Markdown draws a message like "1." or "#" as an empty block, and "!" before a context link as
+ * an image, so both are escaped. Pass `imageChipsAreLinks` when image chips were rewritten to
+ * plain links, so a "!" before one is typed text too.
+ */
+export function withLiteralBareMarkers(text: string, imageChipsAreLinks = false): string {
+  if (BARE_MARKERS.test(text)) return text.replace(/[-+*>#.)]+/g, "\\$&");
+  if (!text.includes("](t3-context:")) return text;
+  let images: ReadonlySet<number> | undefined;
+  return text.replace(
+    imageChipsAreLinks ? MARK_BEFORE_ANY_CONTEXT_LINK : MARK_BEFORE_CONTEXT_LINK,
+    (mark, index: number) =>
+      (images ??= markdownImageStarts(text)).has(index) ? `\\${mark}` : mark,
+  );
 }
 
 export function fileQuotePreview(record: ReviewCommentContextRecord) {
@@ -202,11 +225,27 @@ export function resolveUserMessagePresentation(message: {
 }
 
 type GroupableUserMessage = Parameters<typeof resolveUserMessagePresentation>[0] & {
-  readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
+  readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
+  readonly projectedItem?:
+    | { readonly item: { readonly status: OrchestrationV2TurnItem["status"] } }
+    | undefined;
 };
 
 function isSteerIntent(intent: OrchestrationV2UserMessageInputIntent | undefined) {
   return intent === "steer" || intent === "promoted_queued_to_steer";
+}
+
+/** Whether the label on the steer above also holds for this one: a read steer's does not cover an unread one. */
+export function continuesSteerLabel(
+  message: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
+  previous: Pick<GroupableUserMessage, "inputIntent" | "projectedItem">,
+) {
+  return (
+    isSteerIntent(message.inputIntent) &&
+    isSteerIntent(previous.inputIntent) &&
+    (message.projectedItem?.item.status !== "pending" ||
+      previous.projectedItem?.item.status === "pending")
+  );
 }
 
 /** What the label on a user message says about its delivery, or null for no label. */
@@ -234,11 +273,14 @@ export function resolveUserMessageGrouping(
 ) {
   const isOwnMessage = (value: GroupableUserMessage | undefined) =>
     value?.role === "user" && resolveUserMessagePresentation(value).attribution === null;
-  const isSteer = (value: GroupableUserMessage | undefined) => isSteerIntent(value?.inputIntent);
   const groupedWithPrevious = isOwnMessage(message) && isOwnMessage(previous);
   return {
     groupedWithPrevious,
     groupedWithNext: isOwnMessage(message) && isOwnMessage(next),
-    continuesSteer: groupedWithPrevious && isSteer(message) && isSteer(previous),
+    continuesSteer:
+      groupedWithPrevious &&
+      message !== undefined &&
+      previous !== undefined &&
+      continuesSteerLabel(message, previous),
   };
 }

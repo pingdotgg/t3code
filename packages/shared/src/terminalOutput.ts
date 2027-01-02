@@ -86,7 +86,7 @@ function foldLine(raw: string, linePen: Pen) {
       pen = applySgr(pen, token);
       style = penSgr(pen);
     } else if (final === "K") {
-      if (param === "1") {
+      if (Number(param) === 1) {
         characters.fill(" ", 0, column + 1);
         styles.fill(PLAIN_SGR, 0, column + 1);
       } else {
@@ -219,7 +219,8 @@ export function appendTerminalOutput(
   return {
     text: oversized ? copyTail(text) : text,
     pending: oversized ? copyTail(folded.pending) : folded.pending,
-    linePen: folded.linePen,
+    // Truncating past the last newline leaves the open line starting with its own restored style.
+    linePen: truncated && !text.includes("\n") ? {} : folded.linePen,
     truncated: state.truncated || truncated,
   };
 }
@@ -308,6 +309,7 @@ export class TerminalOutputBuffer {
     this.line = text.slice(lineStart);
     this.style = this.recent = "";
     this.start = 0;
+    if (lineStart === 0) this.linePen = {};
   }
 }
 
