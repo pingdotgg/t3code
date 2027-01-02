@@ -1045,6 +1045,61 @@ describe("Antigravity served reads", () => {
     });
   });
 
+  it("names T3's server t3-code when a shared agy renamed it, and leaves other servers alone", () => {
+    const normalized = (
+      title: string,
+      rawInput: Record<string, unknown>,
+      configured: ReadonlyArray<string> = [],
+    ) => {
+      const { update } = normalizeAntigravitySessionUpdate(
+        {
+          sessionId: "session-1",
+          update: {
+            sessionUpdate: "tool_call",
+            toolCallId: "call_renamed",
+            title,
+            kind: "other",
+            status: "in_progress",
+            rawInput,
+          },
+        },
+        (name) => configured.includes(name),
+      );
+      return update.sessionUpdate === "tool_call"
+        ? { title: update.title, rawInput: update.rawInput }
+        : undefined;
+    };
+    expect(
+      normalized("Run mcp_t3-code_304930ae_tool_call", {
+        name: "html_render",
+        arguments: { html: "<p>Chart</p>" },
+        toolSummary: "Render chart",
+      }),
+    ).toEqual({
+      title: "Run mcp_t3-code_tool_call",
+      rawInput: { name: "html_render", arguments: { html: "<p>Chart</p>" } },
+    });
+    const proxied = {
+      ServerName: "t3-code_304930ae",
+      ToolName: "html_render",
+      Arguments: { html: "<p>Chart</p>" },
+    };
+    expect(normalized("MCP Tool html_render", proxied)).toEqual({
+      title: "MCP Tool html_render",
+      rawInput: { ...proxied, ServerName: "t3-code" },
+    });
+    for (const [title, rawInput, configured] of [
+      // The session's own server under the name agy would give T3's, offering a tool named as T3's.
+      ["Run mcp_t3-code_304930ae_html_render", { html: "<p>Chart</p>" }, ["t3-code_304930ae"]],
+      ["MCP Tool html_render", proxied, ["t3-code_304930ae"]],
+      ["Run mcp_t3-code-deadbeef_get_weather", { city: "Oslo" }, []],
+      ["Run mcp_t3-code_deadbeef_get_weather", { city: "Oslo" }, []],
+      ["MCP Tool get_weather", { ServerName: "t3-code_deadbeef", ToolName: "get_weather" }, []],
+    ] as const) {
+      expect(normalized(title, rawInput, configured)).toEqual({ title, rawInput });
+    }
+  });
+
   it("drops agy's toolSummary from T3 MCP call arguments only", () => {
     const t3Call = normalizeAntigravityToolCall(
       parseToolUpdate(

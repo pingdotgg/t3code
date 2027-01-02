@@ -64,7 +64,10 @@ export {
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 };
-import { normalizeAntigravitySessionUpdate } from "./AntigravityProtocol.ts";
+import {
+  normalizeAntigravitySessionUpdate,
+  withAntigravityT3McpServerName,
+} from "./AntigravityProtocol.ts";
 
 export interface AntigravityAcpRuntimeInput extends Omit<
   AcpSessionRuntime.AcpSessionRuntimeOptions,
@@ -179,6 +182,38 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
         : { httpMcpServers: filter(options.httpMcpServers) }),
     };
   };
+  // A shared agy renames T3's server to a name one of the session's own servers may already
+  // have, so each renamed name is looked up once among the servers the session was opened with.
+  let opened: AcpSessionRuntime.AcpSessionActivationOptions | undefined;
+  let renamed: { readonly name: string; readonly configured: boolean } | undefined;
+  const isConfiguredMcpServer = (name: string) => {
+    if (renamed?.name !== name) {
+      const names = (servers: ReadonlyArray<EffectAcpSchema.McpServer> | undefined) =>
+        servers?.some((server) => "name" in server && server.name === name) === true;
+      renamed = {
+        name,
+        configured:
+          profileMcpNames.has(name) ||
+          [input, opened].some(
+            (session) =>
+              session !== undefined &&
+              (names(session.mcpServers) ||
+                names(session.acpMcpServers) ||
+                names(session.httpMcpServers)),
+          ),
+      };
+    }
+    return renamed.configured;
+  };
+  const filtersSessionMcp = profileMcpNames.size > 0 || threadEnvironment.length > 0;
+  const openedWith = <Options extends AcpSessionRuntime.AcpSessionActivationOptions>(
+    options: Options | undefined,
+  ) => {
+    if (options === undefined) return options;
+    opened = options;
+    renamed = undefined;
+    return filtersSessionMcp ? withSessionMcp(options) : options;
+  };
   const context = yield* Layer.build(
     AcpSessionRuntime.layer({
       ...withSessionMcp(input),
@@ -211,7 +246,8 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       onStderr: makeAntigravityStderrHandler(
         input.onAuthorizationUrl ? { onAuthorizationUrl: input.onAuthorizationUrl } : {},
       ),
-      transformSessionUpdate: normalizeAntigravitySessionUpdate,
+      transformSessionUpdate: (notification) =>
+        normalizeAntigravitySessionUpdate(notification, isConfiguredMcpServer),
     }).pipe(
       Layer.provide(
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, input.childProcessSpawner),
@@ -221,16 +257,22 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
   const runtime = yield* Effect.service(AcpSessionRuntime.AcpSessionRuntime).pipe(
     Effect.provide(context),
   );
-  if (profileMcpNames.size === 0 && threadEnvironment.length === 0) return runtime;
   return {
     ...runtime,
-    newSession: (options) => runtime.newSession(options && withSessionMcp(options)),
-    loadSession: (sessionId, options) =>
-      runtime.loadSession(sessionId, options && withSessionMcp(options)),
-    resumeSession: (sessionId, options) =>
-      runtime.resumeSession(sessionId, options && withSessionMcp(options)),
+    // The permission check and the approval card read the request, which no update transform sees.
+    handleRequestPermission: (handler) =>
+      runtime.handleRequestPermission((request, requestContext) => {
+        const toolCall = withAntigravityT3McpServerName(request.toolCall, isConfiguredMcpServer);
+        return handler(
+          toolCall === request.toolCall ? request : { ...request, toolCall },
+          requestContext,
+        );
+      }),
+    newSession: (options) => runtime.newSession(openedWith(options)),
+    loadSession: (sessionId, options) => runtime.loadSession(sessionId, openedWith(options)),
+    resumeSession: (sessionId, options) => runtime.resumeSession(sessionId, openedWith(options)),
     forkSession: (sessionId, options, meta) =>
-      runtime.forkSession(sessionId, options && withSessionMcp(options), meta),
+      runtime.forkSession(sessionId, openedWith(options), meta),
   };
 });
 

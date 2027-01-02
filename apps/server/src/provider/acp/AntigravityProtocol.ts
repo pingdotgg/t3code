@@ -4,7 +4,7 @@ import type {
 } from "@t3tools/contracts/providerPolicy";
 import type { UserInputQuestion } from "@t3tools/contracts/providerRuntime";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
-import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
+import { resolveT3McpToolId, T3_MCP_TOOL_NAMES } from "@t3tools/shared/t3McpToolPresentation";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -32,6 +32,7 @@ import {
   type AcpToolCallState,
 } from "@t3tools/provider-acp/server/runtimeModel";
 
+import { TOOL_CALL } from "../../mcp/McpToolExposure.ts";
 import {
   ANTIGRAVITY_EDIT_DIFF_OMITTED,
   antigravityEditPatch,
@@ -716,17 +717,53 @@ function stripAntigravityToolSummary(value: unknown): unknown {
   return next;
 }
 
+const isT3McpTool = (tool: string) => T3_MCP_TOOL_NAMES.has(tool) || tool === TOOL_CALL;
+
+const RENAMED_T3_MCP_SERVER = /^t3-code_[0-9a-f]{8}$/;
+const RENAMED_T3_MCP_TITLE =
+  /^Run mcp_(?<server>t3-code_[0-9a-f]{8})_(?<tool>[A-Za-z0-9_]+)(?<ask>\??)$/;
+
+/**
+ * Sessions of one agy register T3's server under one name with their own credentials, and agy
+ * calls every one after the first `t3-code_<8 hex>`. This names it `t3-code` again in the title
+ * of a call and in what call_mcp_tool is given. A server the session configured under such a
+ * name is the user's own and keeps it, as does any call to a tool that is not T3's.
+ */
+export function withAntigravityT3McpServerName<
+  Call extends { readonly title?: string | null | undefined; readonly rawInput?: unknown },
+>(call: Call, isConfiguredMcpServer: (name: string) => boolean): Call {
+  const renamed =
+    typeof call.title === "string" ? RENAMED_T3_MCP_TITLE.exec(call.title)?.groups : undefined;
+  if (
+    renamed?.server !== undefined &&
+    renamed.tool !== undefined &&
+    isT3McpTool(renamed.tool) &&
+    !isConfiguredMcpServer(renamed.server)
+  ) {
+    return { ...call, title: `Run mcp_t3-code_${renamed.tool}${renamed.ask ?? ""}` };
+  }
+  const rawInput = call.rawInput;
+  return Predicate.isObject(rawInput) &&
+    typeof rawInput.ServerName === "string" &&
+    typeof rawInput.ToolName === "string" &&
+    RENAMED_T3_MCP_SERVER.test(rawInput.ServerName) &&
+    isT3McpTool(rawInput.ToolName) &&
+    !isConfiguredMcpServer(rawInput.ServerName)
+    ? { ...call, rawInput: { ...rawInput, ServerName: "t3-code" } }
+    : call;
+}
+
+type AntigravityToolUpdate = Extract<
+  EffectAcpSchema.SessionNotification["update"],
+  { readonly sessionUpdate: "tool_call" | "tool_call_update" }
+>;
+
 /**
  * agy adds its own `toolSummary` to MCP call arguments. T3 records its MCP results under the
  * arguments it received, so the summary is dropped before the shared adapter matches them.
  * Untitled updates cannot be identified and are stripped too; titled non-T3 calls keep it.
  */
-function withoutT3McpToolSummary(
-  update: Extract<
-    EffectAcpSchema.SessionNotification["update"],
-    { readonly sessionUpdate: "tool_call" | "tool_call_update" }
-  >,
-): unknown {
+function withoutT3McpToolSummary(update: AntigravityToolUpdate): unknown {
   const rawInput = update.rawInput;
   if (!Predicate.isObject(rawInput) || Array.isArray(rawInput)) return rawInput;
   if (typeof update.title === "string") {
@@ -803,11 +840,13 @@ function withSentPendingCommand(
 
 export function normalizeAntigravitySessionUpdate(
   notification: EffectAcpSchema.SessionNotification,
+  isConfiguredMcpServer: (name: string) => boolean = () => false,
 ): EffectAcpSchema.SessionNotification {
-  const update = notification.update;
-  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+  const sent = notification.update;
+  if (sent.sessionUpdate !== "tool_call" && sent.sessionUpdate !== "tool_call_update") {
     return notification;
   }
+  const update = withAntigravityT3McpServerName(sent, isConfiguredMcpServer);
   const contentBudget = { nodes: 512, text: 32_000, images: MAX_TOOL_OUTPUT_IMAGES };
   const content = update.content?.flatMap((entry) => {
     const decoded = Option.getOrUndefined(
