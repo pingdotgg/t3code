@@ -363,7 +363,10 @@ export function startThreadNotifications(
     },
   });
   const stopNativeEvents = nativeNotifications?.onEvent((event) => {
-    if (event.type === "failed") return fallback(event.notification);
+    if (event.type === "failed") {
+      if ("threadId" in event.notification) fallback(event.notification);
+      return;
+    }
     if (event.type === "restore") {
       const hydrated = isClientSettingsHydrated();
       const disabled = hydrated && !hasDesktopNotifications(getClientSettings().notificationMode);
@@ -385,6 +388,7 @@ export function startThreadNotifications(
       setNotificationBadge(badged.size);
       return;
     }
+    if (!("threadId" in event.target)) return;
     const { id, environmentId, threadId } = event.target;
     const tag = threadNotificationTag(environmentId, threadId);
     const entry = pending.get(tag);
