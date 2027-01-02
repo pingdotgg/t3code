@@ -66,7 +66,11 @@ import {
   threadCanChangeProject,
   threadCanStartHandoff,
 } from "@t3tools/client-runtime/state/peerLinks";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentProject,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -257,6 +261,7 @@ export function CommandPalette(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const m = useMessages();
   const selectTab = useSelectWorkspaceTab();
   const { themeVariables } = useAppearancePreferences();
   const selectDetail = useSelectWorkspaceDetail();
@@ -465,6 +470,8 @@ export function CommandPalette(props: {
         run: () => void startTriage(triageEnvironmentId),
       });
     }
+    const projectTitle = (project: EnvironmentProject) =>
+      scratchProjectDefaultLabel(project, m) ?? project.title;
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
@@ -476,7 +483,7 @@ export function CommandPalette(props: {
         key: "newThread",
         kind: "action",
         offline: activeProject.offline,
-        title: gt`New thread in ${{ project: activeProject.title }}`,
+        title: gt`New thread in ${{ project: projectTitle(activeProject) }}`,
         searchTerms: ["new task", "chat", "create"],
         run: () => {
           const project = readNewThreadProject(activeProject);
@@ -559,7 +566,7 @@ export function CommandPalette(props: {
           kind: "project",
           project,
           offline: project.offline,
-          title: project.title,
+          title: projectTitle(project),
           detail: gt`New thread · ${{ environment: savedConnectionsById[project.environmentId]?.environmentLabel ?? project.environmentId }}`,
           searchTerms: [...(pathTerm ? [pathTerm] : []), "new thread", "project"],
           run: () =>
@@ -585,7 +592,7 @@ export function CommandPalette(props: {
         kind: "thread",
         title: thread.title || gt`Untitled thread`,
         // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
+        detail: [project && projectTitle(project), environment]
           .filter(Boolean)
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
@@ -634,6 +641,7 @@ export function CommandPalette(props: {
     threads,
     triageEnvironmentId,
     gt,
+    m,
   ]);
   const rankedMessageKeys = useMemo(() => {
     const subjectByKey = new Map(

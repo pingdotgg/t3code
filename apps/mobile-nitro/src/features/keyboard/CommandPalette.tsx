@@ -1,5 +1,9 @@
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
-import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import {
+  type EnvironmentProject,
+  threadRuntimeCanArchive,
+} from "@t3tools/client-runtime/state/models";
+import { scratchProjectDefaultLabel } from "@t3tools/client-runtime/state/scratch-project-title";
 import { threadCanChangeProject } from "@t3tools/client-runtime/state/peerLinks";
 import { homeProjectGroupOrder } from "@t3tools/client-runtime/state/home-project-scopes";
 import {
@@ -560,6 +564,8 @@ function OpenCommandPaletteContent() {
       });
     }
 
+    const projectTitle = (project: EnvironmentProject) =>
+      scratchProjectDefaultLabel(project, m) ?? project.title;
     const projectByKey = new Map(
       projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),
     );
@@ -572,7 +578,7 @@ function OpenCommandPaletteContent() {
         key: "newThread",
         kind: "action",
         offline: activeProject.offline,
-        title: m(msg`New thread in ${{ project: activeProject.title }}`),
+        title: m(msg`New thread in ${{ project: projectTitle(activeProject) }}`),
         searchTerms: ["new task", "chat", "create"],
         run: () => {
           const project = readNewThreadProject(activeProject);
@@ -635,7 +641,7 @@ function OpenCommandPaletteContent() {
           kind: "project",
           project,
           offline: project.offline,
-          title: project.title,
+          title: projectTitle(project),
           detail: m(
             msg`New thread · ${{ environment: labelByEnvironmentId.get(project.environmentId) ?? project.environmentId }}`,
           ),
@@ -657,7 +663,7 @@ function OpenCommandPaletteContent() {
         kind: "thread",
         title: thread.title || m(msg("Untitled thread")),
         // First-strong isolates keep right-to-left names from reordering across the dot.
-        detail: [project?.title, environment]
+        detail: [project && projectTitle(project), environment]
           .filter(Boolean)
           .map((label) => `\u2068${label}\u2069`)
           .join(" · "),
