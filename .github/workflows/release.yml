@@ -1097,17 +1097,18 @@ jobs:
       - name: Wait for nightly Android APK
         wait: android_apk
 
-      # Lets servers update by downloading only what changed. Without a patch they
-      # download the full archive, so a failure here never stops the release.
+      # Lets servers update from the previous release by downloading only what changed.
+      # Without a patch they download the full archive, so a failure here never stops
+      # the release.
       - name: Build CLI update patches
-        if: needs.preflight.outputs.release_channel != 'preview'
+        if: needs.preflight.outputs.release_channel != 'preview' && startsWith(needs.preflight.outputs.previous_tag, 'v')
         continue-on-error: true
-        timeout-minutes: 3
+        timeout-minutes: 2
         env:
-          RELEASE_CHANNEL: ${{ needs.preflight.outputs.release_channel }}
+          PREVIOUS_TAG: ${{ needs.preflight.outputs.previous_tag }}
           RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
         run: |
-          node .github/scripts/cli-patches.mjs "$RELEASE_CHANNEL" "$RELEASE_VERSION" \
+          node .github/scripts/cli-patches.mjs "$PREVIOUS_TAG" "$RELEASE_VERSION" \
             release-assets "$RUNNER_TEMP/cli-patches"
 
       # The desktop build omits the publish config for preview versions, so

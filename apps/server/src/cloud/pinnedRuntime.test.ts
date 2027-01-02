@@ -434,89 +434,104 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     }),
   );
 
-  it.effect("installs from a patch, or from the full archive when the patch cannot apply", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-patch-" });
-      const previous = pinnedRuntimePaths(path, baseDir, "1.2.2", "linux");
-      yield* fs.makeDirectory(previous.versionDir, { recursive: true });
-      yield* fs.writeFileString(previous.sentinelPath, "1.2.2\n");
+  it.effect(
+    "installs from a patch, or from the full archive when patching or unpacking fails",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-patch-" });
+        const previous = pinnedRuntimePaths(path, baseDir, "1.2.2", "linux");
+        yield* fs.makeDirectory(previous.versionDir, { recursive: true });
+        yield* fs.writeFileString(previous.sentinelPath, "1.2.2\n");
 
-      const dictionary = Buffer.from("installed runtime");
-      const halves = ["installed runtime, ", "now updated"];
-      const tar = Buffer.from(halves.join(""));
-      // Without zstd's own checksum, only the SHA-256 of the rebuilt tar catches a mismatch.
-      const frames = halves.map((half) => ({
-        size: half.length,
-        bytes: NodeZlib.zstdCompressSync(half, {
-          dictionary,
-          params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 0 },
-        }),
-      }));
-      const manifest = NodeZlib.zstdCompressSync(
-        JSON.stringify({
-          sha256: yield* archiveHex(tar),
-          files: [["t3", dictionary.length]],
-          frames: frames.map(({ bytes, size }) => [0, dictionary.length, bytes.length, size]),
-        } satisfies ReleasePatchManifest),
-      );
-      const length = Buffer.alloc(4);
-      length.writeUInt32LE(manifest.length);
-      const patch = Buffer.concat([length, manifest, ...frames.map(({ bytes }) => bytes)]);
-      const patchName = `t3-${version}-linux-x64.from-1.2.2.patch`;
-      const assets = new Map<string, string | Uint8Array<ArrayBuffer>>([
-        ["SHA256SUMS", `${yield* validChecksums}${yield* archiveHex(patch)}  ${patchName}\n`],
-        [patchName, new Uint8Array(patch)],
-        [archiveName, archiveBytes],
-      ]);
-
-      const install = Effect.fn(function* (installed: string) {
-        yield* fs.writeFileString(previous.entryPath, installed);
-        const requests: string[] = [];
-        const extracted: string[] = [];
-        const runner = extractingRunner(fs, path);
-        const paths = yield* ensurePinnedRuntimeInstalled({
-          baseDir,
-          version,
-          fs,
-          path,
-          platform: "linux",
-          arch: "x64",
-          httpClient: HttpClient.make((request) => {
-            const name = path.basename(new URL(request.url).pathname);
-            requests.push(name);
-            return Effect.succeed(
-              HttpClientResponse.fromWeb(request, new Response(assets.get(name) ?? null)),
-            );
+        const dictionary = Buffer.from("installed runtime");
+        const halves = ["installed runtime, ", "now updated"];
+        const tar = Buffer.from(halves.join(""));
+        // Without zstd's own checksum, only the SHA-256 of the rebuilt tar catches a mismatch.
+        const frames = halves.map((half) => ({
+          size: half.length,
+          bytes: NodeZlib.zstdCompressSync(half, {
+            dictionary,
+            params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 0 },
           }),
-          runner: ProcessRunner.ProcessRunner.of({
-            run: (input) =>
-              fs.readFileString(input.args[1] ?? "").pipe(
-                Effect.orDie,
-                Effect.tap((contents) => Effect.sync(() => extracted.push(contents))),
-                Effect.andThen(runner.run(input)),
-              ),
-          }),
-          validate: () => Effect.void,
-        });
-        assert.deepEqual((yield* fs.readDirectory(path.dirname(paths.versionDir))).toSorted(), [
-          "1.2.2",
-          version,
+        }));
+        const manifest = NodeZlib.zstdCompressSync(
+          JSON.stringify({
+            sha256: yield* archiveHex(tar),
+            files: [["t3", dictionary.length]],
+            frames: frames.map(({ bytes, size }) => [0, dictionary.length, bytes.length, size]),
+          } satisfies ReleasePatchManifest),
+        );
+        const length = Buffer.alloc(4);
+        length.writeUInt32LE(manifest.length);
+        const patch = Buffer.concat([length, manifest, ...frames.map(({ bytes }) => bytes)]);
+        const patchName = `t3-${version}-linux-x64.from-1.2.2.patch`;
+        const assets = new Map<string, string | Uint8Array<ArrayBuffer>>([
+          ["SHA256SUMS", `${yield* validChecksums}${yield* archiveHex(patch)}  ${patchName}\n`],
+          [patchName, new Uint8Array(patch)],
+          [archiveName, archiveBytes],
         ]);
-        yield* fs.remove(paths.versionDir, { recursive: true });
-        return { requests, extracted };
-      });
 
-      assert.deepEqual(yield* install("installed runtime"), {
-        requests: ["SHA256SUMS", patchName],
-        extracted: [tar.toString()],
-      });
-      assert.deepEqual(yield* install("damaged!! runtime"), {
-        requests: ["SHA256SUMS", patchName, archiveName],
-        extracted: [new TextDecoder().decode(archiveBytes)],
-      });
-    }),
+        const full = new TextDecoder().decode(archiveBytes);
+        const install = Effect.fn(function* (installed: string, unpackable = true) {
+          yield* fs.writeFileString(previous.entryPath, installed);
+          const requests: string[] = [];
+          const extracted: string[] = [];
+          const runner = extractingRunner(fs, path);
+          const paths = yield* ensurePinnedRuntimeInstalled({
+            baseDir,
+            version,
+            fs,
+            path,
+            platform: "linux",
+            arch: "x64",
+            httpClient: HttpClient.make((request) => {
+              const name = path.basename(new URL(request.url).pathname);
+              requests.push(name);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(assets.get(name) ?? null)),
+              );
+            }),
+            runner: ProcessRunner.ProcessRunner.of({
+              run: (input) =>
+                fs.readFileString(input.args[1] ?? "").pipe(
+                  Effect.orDie,
+                  Effect.flatMap((contents) => {
+                    extracted.push(contents);
+                    const result = runner.run(input);
+                    return unpackable || contents === full
+                      ? result
+                      : Effect.map(result, (done) => ({
+                          ...done,
+                          code: ChildProcessSpawner.ExitCode(2),
+                        }));
+                  }),
+                ),
+            }),
+            validate: () => Effect.void,
+          });
+          assert.deepEqual((yield* fs.readDirectory(path.dirname(paths.versionDir))).toSorted(), [
+            "1.2.2",
+            version,
+          ]);
+          yield* fs.remove(paths.versionDir, { recursive: true });
+          return { requests, extracted };
+        });
+
+        assert.deepEqual(yield* install("installed runtime"), {
+          requests: ["SHA256SUMS", patchName],
+          extracted: [tar.toString()],
+        });
+        assert.deepEqual(yield* install("damaged!! runtime"), {
+          requests: ["SHA256SUMS", patchName, archiveName],
+          extracted: [full],
+        });
+        assert.deepEqual(yield* install("installed runtime", false), {
+          requests: ["SHA256SUMS", patchName, "SHA256SUMS", archiveName],
+          extracted: [tar.toString(), full],
+        });
+      }),
   );
 
   it.effect("validates a staging tree before atomically publishing it", () =>

@@ -1,6 +1,6 @@
-// Writes a patch from each recent release to this one, so servers update by downloading only
-// what changed. apps/server/src/cloud/releasePatch.ts applies them.
-//   node cli-patches.mjs <channel> <version> <archives dir> <output dir>
+// Writes a patch from the previous release to this one for each platform, so servers update by
+// downloading only what changed. apps/server/src/cloud/releasePatch.ts applies them.
+//   node cli-patches.mjs <previous tag> <version> <archives dir> <output dir>
 // Patches are optional. One that fails or runs out of time is left out.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
@@ -14,34 +14,18 @@ import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
 import { rebuildReleaseTar } from "../../apps/server/src/cloud/releasePatch.ts";
-import { previousReleaseTag } from "./release-version.cjs";
 
 const sha256 = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
-const run = NodeUtil.promisify(NodeChildProcess.execFile);
 const gunzip = NodeUtil.promisify(NodeZlib.gunzip);
 
 const BASE_URL =
   process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download";
-// Servers on an older release download the full archive.
-const BASES = { nightly: 3, stable: 2 };
 // Publishing waits for this script, so it starts no patch after this long.
-const BUDGET_MS = 90_000;
+const BUDGET_MS = 60_000;
 // Bounds the memory a server needs to apply a patch.
 const FRAME_SIZE = 16 * 1024 * 1024;
 // Covers content that moved within a file.
 const MARGIN = 1024 * 1024;
-
-/** The releases of `channel` before `version` that get a patch, newest first. */
-function recentVersions(channel, version, tags) {
-  const versions = [];
-  let tag = `v${version}`;
-  while (versions.length < (BASES[channel] ?? 0)) {
-    tag = previousReleaseTag({ channel, tag, tags });
-    if (!tag.startsWith("v")) break;
-    versions.push(tag.slice(1));
-  }
-  return versions;
-}
 
 /** Each regular file in a tar, by its path without the top directory. */
 function tarFiles(tar) {
@@ -214,44 +198,32 @@ async function verify(patch, before, scratch) {
   }
 }
 
-async function main([channel, version, archivesDir, outputDir]) {
+async function main([previousTag, version, archivesDir, outputDir]) {
   const deadline = Date.now() + BUDGET_MS;
-  const { stdout } = await run("git", ["ls-remote", "--tags", "--refs", "origin", "v*"], {
-    maxBuffer: 16 * 1024 * 1024,
-  });
-  const tags = stdout.split("\n").flatMap((line) => line.split("refs/tags/")[1] ?? []);
-  // Windows archives are zip files, which hold no tar to rebuild.
-  const archives = NodeFS.readdirSync(archivesDir).filter((name) => name.endsWith(".tar.gz"));
-  // Newest base first, so running out of time costs only the oldest.
-  const jobs = recentVersions(channel, version, tags).flatMap((base) =>
-    archives.map((archive) => ({
-      archive,
-      name: archive.replace(/\.tar\.gz$/, `.from-${base}.patch`),
-      url: `${BASE_URL}/v${base}/${archive.replace(`t3-${version}-`, `t3-${base}-`)}`,
-    })),
-  );
-
+  const base = previousTag.slice(1);
   NodeFS.mkdirSync(outputDir, { recursive: true });
   const scratch = NodeFS.mkdtempSync(`${outputDir}-scratch-`);
   const compressors = startCompressors(scratch);
-  const targets = new Map(
-    archives.map((archive) => [
-      archive,
-      settle(NodeFSP.readFile(NodePath.join(archivesDir, archive)).then(unpack)),
-    ]),
-  );
+  // Windows archives are zip files, which hold no tar to rebuild.
+  const jobs = NodeFS.readdirSync(archivesDir)
+    .filter((archive) => archive.endsWith(".tar.gz"))
+    .map((archive) => ({
+      file: NodePath.join(archivesDir, archive),
+      name: archive.replace(/\.tar\.gz$/, `.from-${base}.patch`),
+      before: settle(
+        download(`${BASE_URL}/${previousTag}/${archive.replace(`t3-${version}-`, `t3-${base}-`)}`),
+      ),
+      after: settle(NodeFSP.readFile(NodePath.join(archivesDir, archive)).then(unpack)),
+    }));
   try {
-    for (const [index, job] of jobs.entries()) {
+    for (const job of jobs) {
       try {
         if (Date.now() > deadline) throw new Error("Out of time.");
-        for (const next of jobs.slice(index, index + 3)) {
-          next.before ??= settle(download(next.url));
-        }
-        const after = await unwrap(targets.get(job.archive));
+        const after = await unwrap(job.after);
         const before = await unwrap(job.before);
-        job.before = undefined;
+        job.after = job.before = undefined;
         const patch = await createPatch(before, after, compressors);
-        if (patch.length > NodeFS.statSync(NodePath.join(archivesDir, job.archive)).size / 2) {
+        if (patch.length > NodeFS.statSync(job.file).size / 2) {
           throw new Error(`${patch.length} bytes is too close to the full archive.`);
         }
         await verify(patch, before, scratch);
