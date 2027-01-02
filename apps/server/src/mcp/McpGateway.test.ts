@@ -769,6 +769,29 @@ it.live("ends open streams when the credential is revoked or settings change", (
   }).pipe(Effect.scoped),
 );
 
+it.live("routes a server signed in mid-session without ending the session's other relays", () =>
+  Effect.gen(function* () {
+    const { route, services, gateway, servers } = yield* setup;
+    yield* route();
+    const { handler } = yield* handlerFor(services, { servers });
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    const held = yield* openHeldStream(handler);
+    const relay = yield* gateway.upstream(scopeOf(threadA, "credential-a"), "logs");
+    assert.isFalse(yield* gateway.routes(threadA, "docs"));
+
+    const docs = servers.find((server) => server.name === "docs")!;
+    yield* signIn(docs).pipe(Effect.provide(services));
+    const rerouted = yield* route();
+
+    assert.deepInclude(rerouted.servers.find((server) => server.name === "docs")?.transport, {
+      url: "http://127.0.0.1:3773/mcp/up/docs",
+    });
+    assert.strictEqual((yield* call(handler, "/mcp/up/docs", { bearer: "session-a" })).status, 200);
+    assert.isTrue(yield* relay!.active);
+    yield* Effect.promise(() => held.reader.cancel());
+  }).pipe(Effect.scoped),
+);
+
 it.live("cancels the upstream call when the agent hangs up", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers } = yield* setup;

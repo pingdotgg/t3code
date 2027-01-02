@@ -2255,6 +2255,8 @@ export const makeClaudeQueryRunner = (
             )
           : [];
       const closeStdio = Effect.sync(() => stdio?.close());
+      /** What `setMcpServers` last set: each call replaces the whole set. */
+      let registeredServers: typeof mcpServers;
       const spawnClaudeCodeProcess = (spawnOptions: ClaudeSpawnOptions) => {
         const child = spawnProcess(spawnOptions);
         spawnedProcess = child;
@@ -2360,7 +2362,10 @@ export const makeClaudeQueryRunner = (
                     try: () => queryRuntime.setMcpServers(foreground),
                     catch: (cause) => queryRunnerError(cause, "setMcpServers"),
                   }).pipe(
-                    Effect.map((result) => Object.keys(result.errors)),
+                    Effect.map((result) => {
+                      registeredServers = foreground;
+                      return Object.keys(result.errors);
+                    }),
                     Effect.orElseSucceed(() => Object.keys(foreground)),
                     Effect.timeoutOrElse({
                       duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
@@ -2707,6 +2712,22 @@ export const makeClaudeQueryRunner = (
             try: () => queryRuntime.reconnectMcpServer(server),
             catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
           });
+        }),
+        repointMcpServer: Effect.fn("ClaudeAdapter.repointMcpServer")(function* (server, config) {
+          const registered = registeredServers;
+          if (registered === undefined || !Object.hasOwn(registered, server)) {
+            return yield* queryRunnerError(
+              new Error("The server is not one this process registered."),
+              "repointMcpServer",
+            );
+          }
+          const next = { ...registered, [server]: config };
+          // A server that then fails to connect is still replaced; only a refused request is not.
+          yield* Effect.tryPromise({
+            try: () => queryRuntime.setMcpServers(next),
+            catch: (cause) => queryRunnerError(cause, "repointMcpServer"),
+          });
+          registeredServers = next;
         }),
         callMcpTool: (call) =>
           Effect.tryPromise({
@@ -3614,6 +3635,23 @@ function claudeMcpToolsKey(
   return (
     tools && JSON.stringify([claudeUserMcpServers(tools.servers), claudeToolSwitchSettings(tools)])
   );
+}
+
+/**
+ * A query policy key (`"mcpServers"`) or tools key (`0`) as it would be had the process opened
+ * with `config` for the server.
+ */
+function claudeKeyWithMcpServer(
+  key: string,
+  at: "mcpServers" | 0,
+  name: string,
+  config: ClaudeHttpMcpServer,
+): string {
+  const parsed: unknown = JSON.parse(key);
+  const servers: unknown = Predicate.isObject(parsed) ? Reflect.get(parsed, at) : undefined;
+  if (!Predicate.isObject(servers) || !Object.hasOwn(servers, name)) return key;
+  Reflect.set(servers, name, config);
+  return JSON.stringify(parsed);
 }
 
 type ClaudeHttpMcpServer = Extract<
@@ -6833,10 +6871,10 @@ interface ClaudeLiveQueryContext {
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
-  readonly queryPolicyKey: string;
+  queryPolicyKey: string;
   /** Leaves out what may change without ending background work: folders and renewed tokens. */
-  readonly backgroundWorkPolicyKey: string;
-  readonly mcpToolsKey: string | undefined;
+  backgroundWorkPolicyKey: string;
+  mcpToolsKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -20458,6 +20496,33 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     }),
                 ),
               );
+            }),
+            repoint: Effect.fn("ClaudeAdapter.mcpSignIn.repoint")(function* ({
+              providerThread,
+              server,
+            }) {
+              const liveQuery = yield* liveQueryForThread(providerThread);
+              const repointMcpServer = liveQuery.query.repointMcpServer;
+              const failed = () =>
+                new ProviderMcpSignInError({
+                  server: server.name,
+                  detail: `Signed in, but ${server.name} didn't reconnect. Restart the agent session to use it.`,
+                });
+              if (repointMcpServer === undefined || server.transport.type !== "http") {
+                return yield* failed();
+              }
+              const config = claudeHttpMcpServer(server.transport);
+              yield* repointMcpServer(server.name, config).pipe(Effect.mapError(failed));
+              // The next turn compares these with the session's routed tools; a mismatch would
+              // replace the process this kept.
+              const repointed = (key: string, at: "mcpServers" | 0) =>
+                claudeKeyWithMcpServer(key, at, server.name, config);
+              liveQuery.queryPolicyKey = repointed(liveQuery.queryPolicyKey, "mcpServers");
+              liveQuery.backgroundWorkPolicyKey = repointed(
+                liveQuery.backgroundWorkPolicyKey,
+                "mcpServers",
+              );
+              liveQuery.mcpToolsKey &&= repointed(liveQuery.mcpToolsKey, 0);
             }),
             complete: Effect.fn("ClaudeAdapter.mcpSignIn.complete")(function* ({
               providerThread,

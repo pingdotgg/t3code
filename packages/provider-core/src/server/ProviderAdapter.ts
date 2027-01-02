@@ -15,6 +15,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -918,6 +919,15 @@ export interface ProviderAdapterMcpSignIn {
   readonly reconnect?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly server: string;
+  }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
+  /**
+   * Replaces a server's config in the live session and connects it, after T3 signed in a server
+   * the session reaches directly. A provider without it takes the gateway route when its session
+   * next opens, which a session with unfinished work puts off.
+   */
+  readonly repoint?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly server: ResolvedMcpServer;
   }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterError>;
 }
 

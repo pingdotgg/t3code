@@ -18,9 +18,11 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
@@ -278,6 +280,8 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
+    /** The provider can replace a server's config in its live session; `"fails"` refuses it. */
+    readonly repoint?: true | "fails";
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
     /** The thread has a finished subagent whose provider thread can't be decoded. */
@@ -292,6 +296,9 @@ const withHarness = <A, E>(
       readonly native: Array<string>;
       readonly released: () => number;
       readonly reconnected: Array<string>;
+      readonly repointed: Array<string>;
+      /** The server's address in the thread's MCP session. */
+      readonly sessionUrl: Effect.Effect<string | undefined>;
     };
   }) => Effect.Effect<A, E>,
 ) => {
@@ -303,6 +310,8 @@ const withHarness = <A, E>(
     native: [] as Array<string>,
     released: () => releasedCount,
     reconnected: [] as Array<string>,
+    repointed: [] as Array<string>,
+    sessionUrl: Effect.undefined as Effect.Effect<string | undefined>,
   };
   const mcpSignIn: ProviderAdapter.ProviderAdapterMcpSignIn = {
     start: () =>
@@ -316,6 +325,19 @@ const withHarness = <A, E>(
       : {
           reconnect: ({ server }: { readonly server: string }) =>
             Effect.sync(() => void calls.reconnected.push(server)),
+        }),
+    ...(options.repoint === undefined
+      ? {}
+      : {
+          repoint: ({ server }: { readonly server: ResolvedMcpServer }) =>
+            options.repoint === "fails"
+              ? Effect.fail(new ProviderMcpSignInError({ server: server.name, detail: "refused" }))
+              : Effect.sync(
+                  () =>
+                    void calls.repointed.push(
+                      server.transport.type === "http" ? server.transport.url : "",
+                    ),
+                ),
         }),
   };
   const layerDb = SqlitePersistence.layerMemory;
@@ -400,7 +422,13 @@ const withHarness = <A, E>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerDb, layerCore, layerGateway, layerSignIn);
+  const layerAll = Layer.mergeAll(
+    layerDb,
+    layerCore,
+    layerGateway,
+    layerSignIn,
+    McpProviderSessions.layer,
+  );
   return Effect.gen(function* () {
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const gateway = yield* McpGateway.McpGateway;
@@ -433,25 +461,51 @@ const withHarness = <A, E>(
         },
       });
     }
+    const route = gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId,
+      credentialId: "cred-a",
+      endpoint: "http://127.0.0.1/mcp",
+      authorizationHeader: "Bearer test",
+      tools: agentTools(
+        [
+          {
+            name: McpServerName.make("logs"),
+            transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
+          },
+        ],
+        [],
+        [],
+      ),
+    });
     if (options.unrouted !== true) {
-      yield* gateway.route({
-        enabled: true,
-        providerInstanceId: claude,
+      // As the session manager keeps it: the tools as routed when the session was prepared, and
+      // a refresh that routes them again.
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const session: McpProviderSessionConfig = {
+        environmentId: EnvironmentId.make("environment-a"),
         threadId,
-        credentialId: "cred-a",
+        providerSessionId: "cred-a",
+        providerInstanceId: claude,
         endpoint: "http://127.0.0.1/mcp",
         authorizationHeader: "Bearer test",
-        tools: agentTools(
-          [
-            {
-              name: McpServerName.make("logs"),
-              transport: { type: "http", url: "https://logs.example/mcp", headers: [] },
-            },
-          ],
-          [],
-          [],
-        ),
-      });
+        browserToolsAvailable: false,
+        tools: yield* route,
+        refreshGatewayTools: () =>
+          Effect.gen(function* () {
+            const updated = { ...session, tools: yield* route };
+            yield* mcpSessions.set(updated);
+            return updated;
+          }),
+      };
+      yield* mcpSessions.set(session);
+      calls.sessionUrl = mcpSessions.read(threadId).pipe(
+        Effect.map((current) => {
+          const transport = current?.tools?.servers[0]?.transport;
+          return transport?.type === "http" ? transport.url : undefined;
+        }),
+      );
     }
     if (options.unreadableSubagent) yield* seedUnreadableSubagent();
     const service = yield* McpSignIn.McpSignIn;
@@ -560,6 +614,42 @@ it.effect("checks the server against current settings, and spares a session alre
         yield* service.start(input);
         yield* service.complete({ ...input, callbackUrl });
         assert.strictEqual(calls.released(), 1);
+      }),
+    );
+  }),
+);
+
+it.effect("points a busy session at the gateway when its provider can, without reopening it", () =>
+  Effect.gen(function* () {
+    // Opened while T3 held no sign-in, so the agent reaches the server directly.
+    yield* withHarness({ enabled: true, turnStarting: true, repoint: true }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.repointed, ["http://127.0.0.1/mcp/up/logs"]);
+        assert.strictEqual(yield* calls.sessionUrl, "http://127.0.0.1/mcp/up/logs");
+        assert.strictEqual(calls.released(), 0);
+      }),
+    );
+
+    // A refused replacement leaves the session direct, and an idle one reopens as before.
+    yield* withHarness({ enabled: true, repoint: "fails" }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.strictEqual(yield* calls.sessionUrl, "https://logs.example/mcp");
+        assert.strictEqual(calls.released(), 1);
+      }),
+    );
+
+    // T3 can't sign it in: the agent's own sign-in still works against the server's address.
+    yield* withHarness({ enabled: true, t3CantSignIn: true, repoint: true }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.native, ["start", "complete"]);
+        assert.deepStrictEqual(calls.repointed, []);
+        assert.strictEqual(yield* calls.sessionUrl, "https://logs.example/mcp");
       }),
     );
   }),

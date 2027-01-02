@@ -11256,6 +11256,44 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps a process with scheduled work once a sign-in points its server at T3", () =>
+    Effect.gen(function* () {
+      const repointed: Array<unknown> = [];
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            repointMcpServer: (name, config) =>
+              Effect.sync(() => void repointed.push([name, config])),
+          },
+        },
+      });
+      const direct = { type: "http", url: "https://notes.example/mcp", headers: [] } as const;
+      const routed = {
+        type: "http",
+        url: "http://127.0.0.1:43123/mcp/up/notes",
+        headers: [{ name: "Authorization", value: "Bearer session", sensitive: true }],
+      } as const;
+      const session = makeMcpSession(h.threadId, {
+        tools: agentTools([{ name: "notes", transport: direct }], []),
+      });
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      yield* mcpSessions.set(session);
+      yield* startScheduleWakeupTurn(h);
+
+      const server = { name: "notes", transport: routed };
+      yield* h.runtime.mcpSignIn!.repoint!({ providerThread: h.lastProviderThread(), server });
+      yield* mcpSessions.set({ ...session, tools: agentTools([server], []) });
+      assert.deepStrictEqual(repointed, [
+        ["notes", { type: "http", url: routed.url, headers: { Authorization: "Bearer session" } }],
+      ]);
+
+      // The session's routed tools now match what the process holds, so it serves the next turn.
+      yield* h.startTurn("Read my notes.", { providerTurnOrdinal: 2 });
+      assert.equal(h.claude.closeCount(), 0);
+      assert.equal(h.claude.processCount(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { change: "shutdown", rescheduled: false, firedAfter: "60 seconds" },
     { change: "shutdown", rescheduled: true, firedAfter: "60 seconds" },

@@ -232,8 +232,9 @@ const make = Effect.gen(function* () {
   });
 
   /**
-   * A live process keeps the config it opened with, so an idle one closes and the next message
-   * reopens it through the gateway. A busy one picks the sign-in up when it next reopens.
+   * A live process keeps the config it opened with, so where the provider can't replace it, an
+   * idle one closes and the next message reopens it through the gateway. A busy one picks the
+   * sign-in up when it next reopens.
    */
   const reopenThroughGateway = Effect.fn("McpSignIn.reopenThroughGateway")(
     function* (input: ProviderMcpSignInStartInput) {
@@ -377,11 +378,6 @@ const make = Effect.gen(function* () {
         .pipe(Effect.catch(toSignInError(input, `Couldn't start the sign-in to ${input.server}.`))),
   );
 
-  /**
-   * After T3 signs a server in: a server already routed takes the new grant on its next request,
-   * but a provider that failed it at startup has to connect it again, in the same session. One the
-   * agent still holds natively needs its session reopened through the gateway.
-   */
   /** Whether the thread's recorded route to the server still matches its current config. */
   const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
     function* (input: ProviderMcpSignInStartInput) {
@@ -410,6 +406,46 @@ const make = Effect.gen(function* () {
     (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
   );
 
+  /**
+   * Points the live process at the gateway for a server it reaches directly, so a session with
+   * unfinished work takes the sign-in without closing. False leaves the session as it was.
+   */
+  const repointThroughGateway = Effect.fn("McpSignIn.repointThroughGateway")(
+    function* (input: ProviderMcpSignInStartInput) {
+      if (Option.isNone(gateway)) return false;
+      const live = yield* resolve(input);
+      const repoint = live.mcpSignIn.repoint;
+      const session = yield* mcpSessions.read(input.threadId);
+      if (repoint === undefined || session?.refreshGatewayTools === undefined) return false;
+      const thread = yield* projections.getThread(input.threadId);
+      const rerouted = yield* session.refreshGatewayTools(thread, true);
+      const server = rerouted?.tools?.servers.find((candidate) => candidate.name === input.server);
+      // The process holds the other servers as it opened with them: only this one may differ.
+      const others = (tools: typeof session.tools) =>
+        JSON.stringify([
+          tools?.servers.filter((candidate) => candidate.name !== input.server),
+          tools?.disabledSkills,
+          tools?.disabledAgentMcpServers,
+        ]);
+      const repointed =
+        server !== undefined &&
+        others(rerouted?.tools) === others(session.tools) &&
+        (yield* gateway.value.routes(input.threadId, input.server)) &&
+        (yield* repoint({ providerThread: live.providerThread, server }).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ));
+      if (!repointed) yield* mcpSessions.set(session);
+      return repointed;
+    },
+    (effect) => effect.pipe(Effect.orElseSucceed(() => false)),
+  );
+
+  /**
+   * After T3 signs a server in: a server already routed takes the new grant on its next request,
+   * but a provider that failed it at startup has to connect it again, in the same session. One the
+   * agent still holds natively is pointed at the gateway, or its session reopened through it.
+   */
   const connectSignedIn = Effect.fn("McpSignIn.connectSignedIn")(function* (
     input: ProviderMcpSignInStartInput,
   ) {
@@ -417,7 +453,9 @@ const make = Effect.gen(function* () {
       ? yield* gateway.value.routes(input.threadId, input.server)
       : false;
     // A route recorded for the server as it was configured then would reach the old address.
-    if (!routed || !(yield* routeCurrent(input))) return yield* reopenThroughGateway(input);
+    const current = yield* routeCurrent(input);
+    if (!routed && current && (yield* repointThroughGateway(input))) return;
+    if (!routed || !current) return yield* reopenThroughGateway(input);
     const live = yield* resolve(input).pipe(Effect.option);
     if (Option.isNone(live)) return;
     const reconnect = live.value.mcpSignIn.reconnect;

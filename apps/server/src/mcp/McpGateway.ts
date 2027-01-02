@@ -200,8 +200,15 @@ const make = Effect.gen(function* () {
       const sameSession =
         previous?.credentialId === input.credentialId &&
         previous.providerInstanceId === input.providerInstanceId;
-      if (sameSession && sameUpstreams(previous, candidates, routed))
-        return [undefined, map] as const;
+      if (
+        sameSession &&
+        sameCandidates(previous, candidates) &&
+        [...previous.routed].every((name) => routed.has(name))
+      ) {
+        if (previous.routed.size === routed.size) return [undefined, map] as const;
+        // A sign-in only added routes: the relays and sessions of the others carry on.
+        return [undefined, new Map(map).set(input.threadId, { ...previous, routed })] as const;
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
@@ -333,15 +340,11 @@ const make = Effect.gen(function* () {
   });
 });
 
-function sameUpstreams(
+function sameCandidates(
   binding: ThreadBinding,
   candidates: ReadonlyMap<string, McpGatewayUpstream>,
-  routed: ReadonlySet<string>,
 ) {
-  if (binding.routed.size !== routed.size || binding.candidates.size !== candidates.size) {
-    return false;
-  }
-  for (const name of routed) if (!binding.routed.has(name)) return false;
+  if (binding.candidates.size !== candidates.size) return false;
   for (const [name, upstream] of candidates) {
     const known = binding.candidates.get(name);
     if (known === undefined || JSON.stringify(known) !== JSON.stringify(upstream)) return false;

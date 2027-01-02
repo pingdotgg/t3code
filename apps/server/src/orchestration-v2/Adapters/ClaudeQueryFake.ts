@@ -537,6 +537,7 @@ export interface FakeClaudeQueryOptions {
       | "callMcpTool"
       | "listPermissionRules"
       | "unavailableMcpServers"
+      | "repointMcpServer"
     >
   >;
   readonly subagentLaunchToolUseId?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["subagentLaunchToolUseId"];
@@ -959,6 +960,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         mcpAuthenticate: () => Effect.succeed(null),
         mcpSubmitOAuthCallbackUrl: () => Effect.void,
         reconnectMcpServer: () => Effect.void,
+        ...(options.mcp?.repointMcpServer && { repointMcpServer: options.mcp.repointMcpServer }),
         callMcpTool:
           options.mcp?.callMcpTool ?? (() => Effect.die("ClaudeQueryFake: unexpected callMcpTool")),
         listPermissionRules: options.mcp?.listPermissionRules ?? Effect.succeed([]),

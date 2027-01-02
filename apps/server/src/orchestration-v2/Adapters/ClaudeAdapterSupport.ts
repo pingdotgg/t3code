@@ -238,6 +238,14 @@ export interface ClaudeAgentSdkQuerySession {
   readonly reconnectMcpServer: (
     server: string,
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  /**
+   * Replaces the config of a server this process was given and connects it. Fails, changing
+   * nothing, for a server the process got another way.
+   */
+  readonly repointMcpServer?: (
+    server: string,
+    config: NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
+  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   /** Runs an MCP tool without a model turn and returns the server's raw `CallToolResult`. */
   readonly callMcpTool: (input: {
     readonly tool: string;
