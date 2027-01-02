@@ -80,7 +80,7 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
   },
 });
 
-// Only the iOS renderer parses with md4c; Android's links bare URLs itself.
+// Only the iOS renderer parses with md4c; Android's links most bare URLs itself.
 function preparedForRenderer(
   source: string,
   theme: Theme,

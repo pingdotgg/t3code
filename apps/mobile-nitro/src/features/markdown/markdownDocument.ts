@@ -24,6 +24,7 @@ import {
   markdownWithInertLinkLabels,
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
+  needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import {
   linkProseFilePaths,
@@ -1571,11 +1572,18 @@ const wholeWithInertLinkLabels = cached(withInertLinkLabels);
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
+/**
+ * Android's own bare URL pattern runs on through Chinese, Japanese and Arabic punctuation, so text
+ * that has any gets `<url>` there too.
+ */
+const writesAutolinks = (text: string, nativeAutolinks: boolean): boolean =>
+  nativeAutolinks || needsOwnAutolinkParse(text);
+
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = wholeWithInertLinkLabels(
     markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text)),
   );
-  return nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown;
+  return writesAutolinks(text, nativeAutolinks) ? markdownWithNativeAutolinks(markdown) : markdown;
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1641,10 +1649,11 @@ export function preparedMarkdown(
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ): string {
-  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
+  const autolinks = writesAutolinks(text, nativeAutolinks);
+  const key = `${autolinks}:${windowsDrivePaths !== false}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(autolinks, windowsDrivePaths);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);
