@@ -120,6 +120,7 @@ import * as ProjectFavicons from "../services/ProjectFavicons.ts";
 import { faviconTargetsKey } from "./settings/DataProjectFavicon.ts";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { resolveAccessEnvironmentId } from "@t3tools/client-runtime/environment-access";
+import { phoneAlertHoldTargets } from "@t3tools/client-runtime/phone-alert-hold";
 import {
   hiddenSettingsVisible,
   isHiddenSettingsPhrase,
@@ -859,6 +860,7 @@ function availabilityOf(
     readonly tunnel: AsyncResult.AsyncResult<EnvironmentCloudLinkStateResult | null, unknown>;
     readonly connectedConfigs: Component.KeyedResults<typeof LiveServerConfig>;
   },
+  props: SettingsProps,
 ) {
   const state = loaded(queries.tunnel);
   const configs = queries.connectedConfigs.flatMap((entry) => {
@@ -875,6 +877,24 @@ function availabilityOf(
     wsl: model.wslVisible,
     managedTunnel:
       state !== null && state.linkRevoked !== true && (state.managedTunnelActive ?? state.linked),
+    phoneAlertHold:
+      phoneAlertHoldTargets(
+        queries.connectedConfigs.flatMap((entry) => {
+          const serverConfig = loaded(entry.result);
+          return serverConfig === null
+            ? []
+            : [
+                {
+                  environmentId: entry.args.environmentId,
+                  label: serverConfig.environment.label,
+                  connection: { phase: "connected" as const },
+                  serverConfig,
+                },
+              ];
+        }),
+        () => true,
+        state?.publishAgentActivity === true ? primaryEnvironmentOf(props) : null,
+      ).length > 0,
   };
 }
 
@@ -901,6 +921,7 @@ const NavAvailability = Schema.Struct({
   managedTunnel: Schema.optional(Schema.Boolean),
   wsl: Schema.optional(Schema.Boolean),
   hiddenSettings: Schema.optional(Schema.Boolean),
+  phoneAlertHold: Schema.optional(Schema.Boolean),
 });
 
 const NavMessage = UiSchema.TaggedEnum({
@@ -1569,7 +1590,7 @@ const SettingsViewBase = SettingsDef.make({
       return availability.hasEnvironment &&
         resolveActiveSection($.props.section) === "secrets" &&
         allReported &&
-        !availabilityOf({ ...$.model, availability }, $.queries).secretProviders
+        !availabilityOf({ ...$.model, availability }, $.queries, $.props).secretProviders
         ? next.run(
             Router.replace(
               AppRoute,
@@ -1699,7 +1720,7 @@ const SettingsViewBase = SettingsDef.make({
       (entry) => loaded(entry.result)?.settings.captainsEnabled === true,
     );
     const availability = {
-      ...availabilityOf(model, h.queries),
+      ...availabilityOf(model, h.queries, h.props),
       desktop: h.reads.desktop,
       hiddenSettings: client !== null && hiddenSettingsVisible({ ...client, captainsEnabled }),
     };

@@ -29,6 +29,7 @@ import { isElectron } from "../../lib/desktop.ts";
 import { settingTitle } from "./CoreSettingsSearch.ts";
 import { lastEnabledGroupingMode } from "./projectGroupingMemory.ts";
 import { SettingsSelect } from "./DataSelect.ts";
+import { PhoneAlertHoldSetting } from "./PhoneAlertHoldSetting.ts";
 import { TelemetrySettings } from "./TelemetrySettings.ts";
 import { Button, LucideIcon, Menu, Settings, Switch } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -249,6 +250,7 @@ function GeneralSettingsView(h: CoreFormH, { m, client, device, model, desktop }
             onToggle: CoreFormMessage.PressedNotificationsOnlyWhenNeeded(),
           }),
         }),
+        PhoneAlertHoldSetting(h, { key: "phone-alert-hold" }),
         Settings.Row(h, {
           id: "in-app-notifications",
           title: settingTitle("in-app-notifications", m),
