@@ -25,6 +25,11 @@ on:
         description: Build record tag, without refs/tags/
         required: true
         type: string
+      submit_profile:
+        description: eas.json submit profile for Android (store-release sends it to Play production review)
+        required: false
+        type: string
+        default: production
     secrets:
       EXPO_PRODUCTION_TOKEN:
         required: true
@@ -51,6 +56,7 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=8192
       EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
       BUILD_TAG: ${{ inputs.tag }}
+      SUBMIT_PROFILE: ${{ inputs.submit_profile }}
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -108,7 +114,9 @@ jobs:
         name: Submit to Google Play
         if: steps.record.outputs.built != 'true'
         working-directory: apps/mobile
-        run: eas submit --platform android --profile production --path "$RUNNER_TEMP/t3code.aab" --non-interactive
+        run: |
+          eas submit --platform android --profile "$SUBMIT_PROFILE" --path "$RUNNER_TEMP/t3code.aab" --non-interactive
+          echo ":outbox_tray: android: submitted with the \`$SUBMIT_PROFILE\` submit profile" >> "$GITHUB_STEP_SUMMARY"
 
   # No sticky disk: it mounts ext4 and only works on Linux runners.
   ios:

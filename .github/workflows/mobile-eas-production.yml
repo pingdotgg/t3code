@@ -14,6 +14,8 @@ name: Mobile EAS Production
 # iOS prereleases use the testflight profile (3.0.0); App Store binaries use
 # production and the committed app version, built manually. Both receive OTAs
 # for their own major version. Android continues using production automatically.
+# Merge-triggered Android builds go to Play internal testing; manual production
+# builds go to the Play production track and Google's review (play_review).
 # TestFlight beta review may still be required for subsequent builds.
 # Hold native-change PRs (the "📱 Native Change" label) and merge them as a
 # batch to avoid a store build per PR.
@@ -55,6 +57,11 @@ on:
         description: "OTA update message (mode=update only)"
         required: false
         type: string
+      play_review:
+        description: "Android production builds: send to Google Play production review instead of internal testing"
+        required: false
+        type: boolean
+        default: true
   push:
     branches: [main]
     paths:
@@ -492,6 +499,8 @@ jobs:
       profile: production
       sha: ${{ needs.version.outputs.sha || needs.production.outputs.android_sha }}
       tag: mobile-android-build/${{ needs.production.outputs.android_version }}/${{ needs.production.outputs.android_fingerprint }}
+      # Merges keep feeding internal testing; manual store builds go straight to review.
+      submit_profile: ${{ github.event_name == 'workflow_dispatch' && inputs.profile == 'production' && inputs.play_review && 'store-release' || 'production' }}
     secrets:
       EXPO_PRODUCTION_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
       MOBILE_SOURCEMAPS_R2: ${{ secrets.MOBILE_SOURCEMAPS_R2 }}

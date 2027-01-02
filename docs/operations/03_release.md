@@ -41,6 +41,7 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 ## Mobile releases
 
 - **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
+- **Google Play:** Merges to `main` submit Android builds to internal testing. A manual **Mobile EAS Production** build (`mode=build`, `profile=production`, `platform=android` or `all`) submits with the `store-release` profile, which sends it to the production track for Google's review and rolls out to everyone once approved. Uncheck `play_review` to keep a manual build on internal testing. Play's managed publishing, if turned on, still holds an approved release until someone publishes it.
 - **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
 
 ## Windows payload topology and update validation

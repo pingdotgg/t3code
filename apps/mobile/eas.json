@@ -92,6 +92,13 @@
       "android": {
         "track": "internal"
       }
+    },
+    "store-release": {
+      "extends": "production",
+      "android": {
+        "track": "production",
+        "releaseStatus": "completed"
+      }
     }
   }
 }
