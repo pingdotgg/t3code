@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { deriveLayout, deriveWorkspacePaneLayout, nativeInspectorColumnWidth } from "./layout";
+import {
+  deriveFileInspectorPaneLayout,
+  deriveLayout,
+  deriveWorkspacePaneLayout,
+  nativeInspectorColumnWidth,
+} from "./layout";
 
 describe("native workspace sizing", () => {
   it.each([
@@ -96,4 +101,76 @@ describe("deriveWorkspacePaneLayout", () => {
       }
     },
   );
+});
+
+describe("deriveFileInspectorPaneLayout on Android", () => {
+  it("clamps a 680dp split window with a 72dp rail to preserve the 280dp main minimum", () => {
+    const layout = deriveLayout({ width: 680, height: 800 });
+    const androidWindow = { width: 680, leadingWidth: 72, hinge: null };
+
+    expect(deriveFileInspectorPaneLayout({ layout, viewportWidth: 608, androidWindow })).toEqual({
+      supported: true,
+      width: 328,
+    });
+    expect(
+      deriveFileInspectorPaneLayout({
+        layout,
+        viewportWidth: 608,
+        preferredWidth: 360,
+        androidWindow,
+      }),
+    ).toEqual({ supported: true, width: 328 });
+    expect(
+      deriveFileInspectorPaneLayout({
+        layout,
+        viewportWidth: 608,
+        preferredWidth: 320,
+        androidWindow,
+      }),
+    ).toEqual({ supported: true, width: 320 });
+    expect(
+      deriveFileInspectorPaneLayout({
+        layout,
+        viewportWidth: 608,
+        preferredWidth: 400,
+        androidWindow,
+      }),
+    ).toEqual({ supported: true, width: 328 });
+  });
+
+  it("preserves narrow fallback, midpoint reach, fixed hinge gaps, and iOS sizing", () => {
+    const narrowLayout = deriveLayout({ width: 660, height: 800 });
+    expect(
+      deriveFileInspectorPaneLayout({
+        layout: narrowLayout,
+        viewportWidth: 588,
+        androidWindow: { width: 660, leadingWidth: 72, hinge: null },
+      }),
+    ).toEqual({ supported: false, width: null });
+
+    const foldLayout = deriveLayout({ width: 744, height: 800 });
+    expect(
+      deriveFileInspectorPaneLayout({
+        layout: foldLayout,
+        viewportWidth: 672,
+        androidWindow: { width: 744, leadingWidth: 72, hinge: null },
+      }),
+    ).toEqual({ supported: true, width: 372 });
+
+    const hingeLayout = deriveLayout({ width: 840, height: 800 });
+    expect(
+      deriveFileInspectorPaneLayout({
+        layout: hingeLayout,
+        viewportWidth: 768,
+        preferredWidth: 320,
+        androidWindow: { width: 840, leadingWidth: 72, hinge: { x: 410, width: 20 } },
+      }),
+    ).toEqual({ supported: true, width: 410, gap: 20 });
+
+    const iosLayout = deriveLayout({ width: 680, height: 800 });
+    expect(deriveFileInspectorPaneLayout({ layout: iosLayout, viewportWidth: 680 })).toEqual({
+      supported: false,
+      width: null,
+    });
+  });
 });
