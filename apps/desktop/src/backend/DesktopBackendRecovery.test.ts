@@ -39,6 +39,7 @@ const launcherCode = `
     appDataDirectory,
     stateDir,
     launcherPid: process.pid,
+    launcherExecutable: process.execPath,
     onRecovery: () => {},
     onError: (operation, error) => { throw new Error(operation, { cause: error }); },
   });
@@ -154,6 +155,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
         appDataDirectory,
         stateDir,
         launcherPid: NodeProcess.pid,
+        launcherExecutable: NodeProcess.execPath,
         onRecovery: (pid) => recovered.push(pid),
         onError: (_, error) => errors.push(error),
       });
@@ -171,6 +173,7 @@ describe.runIf(NodeProcess.platform === "darwin" || NodeProcess.platform === "li
         appDataDirectory,
         stateDir: NodePath.join(stateDir, "other"),
         launcherPid: NodeProcess.pid,
+        launcherExecutable: NodeProcess.execPath,
         onRecovery: (pid) => recovered.push(pid),
         onError: (_, error) => errors.push(error),
       });

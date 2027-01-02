@@ -4,6 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
+import { backendExecutable } from "./backendExecutable.ts";
 import { recoveryDirectory } from "./DesktopBackendRecoveryDirectory.ts";
 
 export type RecoveryWorkerMessage =
@@ -20,6 +21,7 @@ const fastCheckDeadlineMs = 100;
 export function make(input: {
   readonly appDataDirectory: string;
   readonly stateDir: string;
+  readonly platform: NodeJS.Platform;
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string) => void;
 }) {
@@ -40,11 +42,11 @@ export function make(input: {
             input.appDataDirectory,
             input.stateDir,
             String(process.pid),
+            process.execPath,
             ...(options.backendPid === undefined ? [] : [String(options.backendPid)]),
           ],
           {
-            // The default macOS Helper executable would not match the backend's recorded executable.
-            execPath: process.execPath,
+            execPath: backendExecutable(input.platform),
             env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
             execArgv: [],
             stdio: ["ignore", "ignore", "inherit", "ipc"],

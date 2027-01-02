@@ -188,6 +188,8 @@ export function make(input: {
   readonly stateDir: string;
   /** The desktop main process; this module runs in a helper so native calls stay off main. */
   readonly launcherPid: number;
+  /** Names the installation in record scopes, which must keep matching across app versions. */
+  readonly launcherExecutable: string;
   readonly onRecovery: (pid: number) => void;
   readonly onError: (operation: string, error: unknown) => void;
 }) {
@@ -198,10 +200,10 @@ export function make(input: {
       canonicalHome(input.stateDir),
       NodeFSP.realpath(NodeProcess.execPath),
       // An AppImage runs from a new mount path each launch; its file path is the stable install.
-      appImage ? NodeFSP.realpath(appImage) : undefined,
+      NodeFSP.realpath(appImage || input.launcherExecutable),
     ]);
     const prefix = NodeCrypto.createHash("sha256")
-      .update(JSON.stringify([home, installation ?? executable]))
+      .update(JSON.stringify([home, installation]))
       .digest("hex");
     return { prefix, executable };
   };
