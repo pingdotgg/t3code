@@ -302,7 +302,7 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
     case "ssh": {
       const profile = Option.getOrNull(route.profile);
       return profile?._tag === "SshConnectionProfile"
-        ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
+        ? `SSH ${sshTargetAddress(profile.target)}`
         : "SSH";
     }
     default:
@@ -641,6 +641,11 @@ export function pendingRouteOrder(
 /** Whether a T3 Connect sign-out removes the whole environment. */
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
   return routesAfterSignOut(connectionRoutes(entry)).length === 0;
+}
+
+/** Without a saved username, ssh takes it from the ssh config on each connect. */
+export function sshTargetAddress(target: DesktopSshEnvironmentTarget): string {
+  return target.username ? `${target.username}@${target.hostname}` : target.hostname;
 }
 
 export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {

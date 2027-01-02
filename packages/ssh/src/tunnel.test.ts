@@ -1086,6 +1086,57 @@ describe("ssh tunnel scripts", () => {
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
+
+  it.effect("stops the server it started when the ssh config User changed while connected", () =>
+    Effect.gen(function* () {
+      let configUser = "alice";
+      const stoppedHosts: Array<string | undefined> = [];
+      let tunnelRunning = false;
+      const spawner = ChildProcessSpawner.make((command) => {
+        const args = commandArgs(command);
+        if (args.includes("-G")) {
+          return Effect.succeed(
+            makeSuccessfulProcess(`hostname 127.0.0.1\nuser ${configUser}\nport 22\n`),
+          );
+        }
+        if (args.includes("-N")) {
+          tunnelRunning = true;
+          return Effect.succeed(
+            makeRunningProcess(() => {
+              tunnelRunning = false;
+            }),
+          );
+        }
+        if (args.includes("-c")) {
+          return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+        }
+        stoppedHosts.push(args.find((arg) => arg.endsWith("@devbox")));
+        return Effect.succeed(makeSuccessfulProcess('{"stopped":true}\n'));
+      });
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        const added = yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: null,
+          port: null,
+        });
+        configUser = "bob";
+        yield* manager.disconnectEnvironment(added.target);
+        assert.isFalse(tunnelRunning);
+        assert.deepStrictEqual(stoppedHosts, ["alice@devbox"]);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
 });
 
 // On Linux kill -0 accepts a thread ID and kill <tid> signals its whole process,

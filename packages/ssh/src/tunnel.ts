@@ -135,6 +135,8 @@ export interface SshEnvironmentManagerOptions {
 interface SshTunnelEntry {
   readonly key: string;
   readonly target: DesktopSshEnvironmentTarget;
+  /** `requestKey` of each target this tunnel was opened or reused for. */
+  readonly requests: Set<string>;
   readonly remotePort: number;
   readonly remoteServerKind: "external" | "managed" | null;
   readonly localPort: number;
@@ -143,6 +145,10 @@ interface SshTunnelEntry {
   readonly process: ChildProcessSpawner.ChildProcessHandle;
   readonly scope: Scope.Closeable;
 }
+
+/** What the caller asked for, which stays the same when the ssh config behind the alias changes. */
+const requestKey = (target: DesktopSshEnvironmentTarget): string =>
+  JSON.stringify([target.alias || target.hostname, target.username, target.port]);
 
 type SshEnvironmentEffectContext =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -1946,6 +1952,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const tunnelEntry: SshTunnelEntry = {
     key: input.key,
     target: input.resolvedTarget,
+    requests: new Set(),
     remotePort: input.remotePort,
     remoteServerKind: input.remoteServerKind,
     localPort: input.localPort,
@@ -2549,6 +2556,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             : undefined;
         const previous = tunnels.get(key);
         const entry = yield* ensureTunnelEntry(key, resolvedTarget, runner);
+        entry.requests.add(requestKey(target));
         let pending = pendingClaims.get(entry);
         if (claim !== undefined) {
           if (pending === undefined) {
@@ -2586,8 +2594,9 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
           issuedPairingToken: pairingToken !== null,
         });
         return {
-          // Callers save this target; a port ssh -G resolved would pin the alias's current Port.
-          target: { ...entry.target, port: target.port },
+          // Callers save this target; a value ssh -G resolved would pin the alias's current
+          // User or Port.
+          target: { ...entry.target, username: target.username, port: target.port },
           httpBaseUrl: entry.httpBaseUrl,
           wsBaseUrl: entry.wsBaseUrl,
           pairingToken,
@@ -2610,10 +2619,29 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       ...(target.port !== null ? { port: target.port } : {}),
     };
     const key = targetConnectionKey(resolvedTarget);
+    // The ssh config can change while connected, so the alias may now resolve to an account or
+    // port other than the one its tunnel and server were started on.
+    const request = requestKey(target);
+    const superseded = [...tunnels.values()].filter(
+      (entry) => entry.key !== key && entry.requests.has(request),
+    );
+    for (const entry of superseded) {
+      yield* withTargetLock(
+        entry.key,
+        Effect.suspend(() => {
+          if (tunnels.get(entry.key) !== entry) return Effect.void;
+          preferredPorts.delete(entry.key);
+          // Still registered, so its finalizer also stops the remote server, without prompting.
+          return closeTunnelEntry(entry);
+        }).pipe(Effect.uninterruptible),
+      );
+    }
     yield* withTargetLock(
       key,
       Effect.gen(function* () {
         const entry = tunnels.get(key) ?? null;
+        // Nothing was started where the alias points now, so there is no reason to sign in there.
+        if (entry === null && superseded.length > 0) return;
         yield* Effect.logDebug("ssh.environment.disconnect.targetResolved", {
           ...sshTargetLogFields(resolvedTarget),
           key,

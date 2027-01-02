@@ -314,7 +314,8 @@ export function AddEnvironmentDialog({
       setIsAddingSavedBackend(false);
       return;
     }
-    if (target.port !== null) resolved = { ...resolved, port: target.port };
+    // The SSH config supplies the rest on every connect; a value passed here would be saved as typed.
+    resolved = { ...resolved, username: target.username, port: target.port };
     setSavedBackendSshUsername(resolved.username ?? "");
     setSavedBackendSshPort(resolved.port === null ? "" : String(resolved.port));
     await connectSavedBackendSshTarget(resolved);
