@@ -83,9 +83,8 @@ import {
 } from "./sdkModel.ts";
 import {
   appendCursorInvokedSkills,
-  cursorSlashSkillNames,
+  cursorInvokedSkillNames,
   discoverCursorSkills,
-  hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { CursorGeneratedImages, cursorGeneratedImagePath } from "./generatedImages.ts";
@@ -303,6 +302,7 @@ export function makeCursorAgentOptions(input: {
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly threadId: ThreadId;
   readonly platform: NodeJS.Platform;
+  readonly captain?: boolean;
 }): CursorAgentSdk.CursorAgentSdkOpenInput["options"] {
   const policy = cursorRuntimeAgentPolicy(input.runtimePolicy, input.platform);
   return {
@@ -312,6 +312,8 @@ export function makeCursorAgentOptions(input: {
     // The SDK approves the agent's own mode switches and reports none of them, so only T3 sets
     // the mode. The SDK keeps this per open agent, while T3 can change the mode on any turn.
     disallowedTools: ["switchMode"],
+    // A captain only coordinates through T3's MCP tools. The SDK does not save this limit.
+    ...(input.captain === true ? { tools: ["mcp"] } : {}),
     ...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
     local: {
       ...(input.runtimePolicy.cwd === null ? {} : { cwd: input.runtimePolicy.cwd }),
@@ -319,9 +321,14 @@ export function makeCursorAgentOptions(input: {
         ? {}
         : { dirs: [...input.runtimePolicy.workspace.extraRoots] }),
       autoReview: policy.autoReview,
-      settingSources: cursorLoadsProjectConfig(input.runtimePolicy, input.platform)
-        ? [...CURSOR_AGENT_SETTING_SOURCES]
-        : CURSOR_AGENT_SETTING_SOURCES.filter((source) => source !== "project"),
+      // A captain loads only enterprise hooks. Other sources add MCP servers, hooks and skills.
+      // The user's own rules come through the request context.
+      settingSources:
+        input.captain === true
+          ? ["mdm"]
+          : cursorLoadsProjectConfig(input.runtimePolicy, input.platform)
+            ? [...CURSOR_AGENT_SETTING_SOURCES]
+            : CURSOR_AGENT_SETTING_SOURCES.filter((source) => source !== "project"),
       sandboxOptions: {
         enabled: policy.sandboxEnabled,
       },
@@ -386,12 +393,24 @@ class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnav
   }
 }
 
+class CursorSignInRejectedError extends Schema.TaggedError<CursorSignInRejectedError>()(
+  "CursorSignInRejectedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Grok Build rejected your sign-in or API key. Sign in again or update CURSOR_API_KEY in provider settings, then retry the turn.";
+  }
+}
+
 // Uncoded SDK rejections are identifiable only by message text.
 const classifyCursorRejection =
   (modelSelection: ModelSelection, platform: NodeJS.Platform) =>
   (error: CursorAgentSdk.CursorAgentSdkRunnerError) => {
     if (CursorAgentSdk.cursorSandboxUnsupported(error.cause)) {
       return new CursorSandboxUnavailableError({ platform, cause: error.cause });
+    }
+    if (isCursorSdkError(error.cause, "AuthenticationError")) {
+      return new CursorSignInRejectedError({ cause: error.cause });
     }
     return isCursorSdkError(error.cause, "ConfigurationError") &&
       error.cause.message.startsWith("Cannot use this model:")
@@ -1166,6 +1185,8 @@ interface CursorLiveAgent {
   /** The workspace variables its worker started with. */
   readonly environment: NonNullable<ProviderAdapter.ProviderAdapterRuntimePolicy["environment"]>;
   readonly policy: CursorRuntimeAgentPolicy;
+  /** Whether the SDK opened it with only a captain's tools. */
+  readonly captain: boolean;
   /** The SDK's own model for this agent: from opening it, then from each send. */
   readonly modelSelection: ModelSelection;
 }
@@ -1258,6 +1279,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly stop: () => void;
             awaited: boolean;
             needsUserAction: boolean;
+            stopping: boolean;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1383,15 +1405,43 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const providerThreadId = turnInput.providerThread.id;
           if (shell.type === "started") {
             if (stoppedRuns.has(turnInput.runId)) return shell.stop();
-            backgroundShells.set(shell.id, {
+            const started = {
               providerThreadId,
               runId: turnInput.runId,
               pid: shell.pid,
               command: shell.command,
-              stop: shell.stop,
+              stop: () => {
+                started.stopping = true;
+                shell.stop();
+              },
               awaited: false,
               needsUserAction: false,
+              stopping: false,
+            };
+            backgroundShells.set(shell.id, started);
+            return yield* publishBackgroundShells(providerThreadId);
+          }
+          if (shell.type === "lost") {
+            const lostIds = new Set(shell.ids);
+            const tasks = (
+              withBackgroundShells(turnInput.providerThread).pendingBackgroundTasks ?? []
+            ).flatMap((task) => {
+              const started = backgroundShells.get(task.taskId);
+              return lostIds.has(task.taskId) && started !== undefined && !started.stopping
+                ? [{ ...task, runId: started.runId }]
+                : [];
             });
+            for (const id of lostIds) backgroundShells.delete(id);
+            // The server wakes the thread for awaited work and notes the rest for its next turn.
+            if (tasks.length > 0) {
+              yield* emitProviderEvent({
+                type: "background_work.lost",
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                threadId: turnInput.threadId,
+                providerThreadId,
+                tasks,
+              });
+            }
             return yield* publishBackgroundShells(providerThreadId);
           }
           const started = backgroundShells.get(shell.id);
@@ -3343,6 +3393,9 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           readonly summarize?: boolean;
         }) {
           const existing = yield* Ref.get(liveAgent);
+          const captain = McpProviderSession.isCaptainSession(
+            yield* mcpSessions.read(openInput.threadId),
+          );
           const cwd = openInput.runtimePolicy.cwd ?? process.cwd();
           const storeCwd =
             openInput.storeCwd ??
@@ -3358,12 +3411,13 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             existing.nativeThreadId === openInput.agentId &&
             existing.session.isAlive?.() !== false &&
             (openInput.forTurn !== true ||
-              (yield* canReuseWorkspaceEnvironment(
-                existing,
-                openInput.runtimePolicy,
-                backgroundShells.size > 0,
-                openInput.isShellWake === true,
-              ))) &&
+              (existing.captain === captain &&
+                (yield* canReuseWorkspaceEnvironment(
+                  existing,
+                  openInput.runtimePolicy,
+                  backgroundShells.size > 0,
+                  openInput.isShellWake === true,
+                )))) &&
             // agent.summarize() takes no model and runs on the agent's own, so a switched model
             // needs a reopened agent. Closing one stops its background shells, so those keep it.
             (openInput.summarize !== true ||
@@ -3373,6 +3427,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             return existing;
           }
           const options = makeCursorAgentOptions({
+            captain,
             ...(apiKey === undefined ? {} : { apiKey }),
             modelSelection: openInput.modelSelection,
             models: adapterOptions.getModels?.() ?? [],
@@ -3426,6 +3481,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 session: sdkSession,
                 environment,
                 policy,
+                captain,
                 modelSelection: openInput.modelSelection,
               } satisfies CursorLiveAgent;
               yield* Ref.set(liveAgent, next);
@@ -3474,15 +3530,15 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         ) {
           // Mentions in inline handoff history are history, not this turn's skill.
           const ownText = rawText.slice(inlineContextLength);
-          if (!hasCursorSkillMention(ownText) && cursorSlashSkillNames(ownText).size === 0)
-            return rawText;
+          const skillNames = cursorInvokedSkillNames(ownText);
+          if (skillNames.size === 0) return rawText;
           const known = yield* Cache.get(cursorSkills, cwd);
           const skillsByName =
             disabledSkills.length === 0
               ? known
               : new Map([...known].filter(([name]) => !isSkillDisabled(disabledSkills, name)));
           const text = rewriteCursorSkillMentions(ownText, new Set(skillsByName.keys()));
-          const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
+          const invoked = yield* Effect.forEach(skillNames, (name) => {
             const skill = skillsByName.get(name);
             return skill?.userInvocationOnly === true
               ? fileSystem.readFileString(skill.path).pipe(
@@ -3752,7 +3808,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 ? undefined
                 : cursorMcpServers(mcpSession);
               // A captain gets its own instructions and only T3's tools.
-              const captain = McpProviderSession.isCaptainSession(mcpSession);
+              const { captain } = agent;
               const access =
                 mcpServers === undefined || captain
                   ? undefined
@@ -3763,9 +3819,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               // Cursor's request context keeps T3's instructions through compaction. Without
               // that hook they ride on the prompt.
               const durable = agent.session.editsRequestContext === true;
-              const durableInstructions = durable ? told.durable(access) : undefined;
+              const durableInstructions = durable ? told.durable(access, captain) : undefined;
               // Restricted agents open without project settings, so their rules come separately.
-              const projectRules = !cursorLoadsProjectConfig(turnInput.runtimePolicy, platform);
+              const projectRules = captain
+                ? ("user" as const)
+                : !cursorLoadsProjectConfig(turnInput.runtimePolicy, platform);
               // A replay resends the stopped request as written, with any instructions it carried.
               const { message, prompt, instructions, runtimeInstructions } =
                 resume === "native"
@@ -3844,7 +3902,8 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     return handleInteractionUpdate(context, update);
                   },
                   ...(agent.policy.asksApproval ? { onToolApproval: turnApprovals.decide } : {}),
-                  onQuestion: turnApprovals.askQuestions,
+                  // A captain asks through `message_user` and never holds its turn open.
+                  ...(captain ? {} : { onQuestion: turnApprovals.askQuestions }),
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onGoal,
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),

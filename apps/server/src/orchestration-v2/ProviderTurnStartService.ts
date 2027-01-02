@@ -61,7 +61,6 @@ import {
   CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL,
 } from "./Adapters/ClaudeAdapterSupport.ts";
 import { withTurnStartLeases, withTurnStartReservation } from "../workspace/workspaceLease.ts";
-import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -2062,6 +2061,10 @@ export const layer: Layer.Layer<
               run,
               checkpointScope,
               sourceOrdinalWithinScope,
+              // A task folder needs the original repository paths, which the adapter omits.
+              ...(projection.thread.worktreePath === null
+                ? { folders: resolvedRuntimePolicy.workspace?.folders ?? [] }
+                : {}),
             });
       const brokenNativeThread = providerThread.status === "error";
       const initialNativeThreadId = brokenNativeThread
@@ -4803,15 +4806,12 @@ export const layer: Layer.Layer<
 
     const sharedCheckoutRoots = Effect.fn("ProviderTurnStartService.sharedCheckoutRoots")(
       function* (project: ProjectStore.ProjectRow, policyPaths: ReadonlyArray<string>) {
-        const folders = yield* projectFolders(project).pipe(
-          Effect.provideService(FileSystem.FileSystem, fileSystem),
-          Effect.provideService(Path.Path, path),
-        );
-        const paths = new Set([
-          project.workspaceRoot,
-          ...folders.map((folder) => folder.path),
-          ...policyPaths,
-        ]);
+        // The stored list only predicts which leases to take. Under them, start resolves
+        // the live workspace and retries with any new paths before it writes anything.
+        const paths = new Set([project.workspaceRoot, ...policyPaths]);
+        for (const folder of project.trackedFolders) {
+          if (!folder.discovered) paths.add(folder.path);
+        }
         const roots = yield* Effect.forEach(
           paths,
           (folder) => {
@@ -4823,6 +4823,12 @@ export const layer: Layer.Layer<
           },
           { concurrency: 8 },
         );
+        // Discovered folders are repository roots. Don't run Git in a possibly stale path.
+        for (const folder of project.trackedFolders) {
+          if (paths.has(folder.path)) continue;
+          paths.add(folder.path);
+          roots.push(folder.path);
+        }
         return { paths, roots };
       },
     );

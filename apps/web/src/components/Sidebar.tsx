@@ -51,6 +51,7 @@ import {
   resolveOlderSettledScopes,
   canLeadThreadList,
   searchThreadList,
+  threadGroupSnoozeTargets,
   THREAD_LIST_SETTLED_INITIAL_COUNT,
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
@@ -150,8 +151,11 @@ import {
   captainMenuState,
   captainOfMenu,
   groupThreadsFor,
+  linkedCaptainOf,
 } from "@t3tools/client-runtime/state/captain";
 import {
+  captainRefOf,
+  readCaptainClaims,
   readCaptains,
   readCaptainsFor,
   threadRefsOf,
@@ -845,7 +849,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
                 ? "pinned"
                 : optimisticDrop.section === "settled"
                   ? "settled"
-                  : workingShelfEnabled && !grouped.group && isThreadWorking(projected)
+                  : workingShelfEnabled &&
+                      !grouped.group &&
+                      !grouped.captain &&
+                      isThreadWorking(projected)
                     ? "working"
                     : "active";
             return {
@@ -1179,7 +1186,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const threadSearchInputRef = useRef<HTMLInputElement>(null);
   const clearSearchHistoryRef = useRef<HTMLButtonElement>(null);
   const projectScopeTriggerRef = useRef<HTMLButtonElement>(null);
-  const [searchFocused, setSearchFocused] = useState(false);
+  // Recent searches cover the threads, so only a click or ArrowDown opens them. Focus alone,
+  // as when tabbing through the header or clearing the field, leaves the threads showing.
+  const [recentSearchesOpen, setRecentSearchesOpen] = useState(false);
   const [threadSearchQuery, setThreadSearchQuery] = useState("");
   const recentSearches = useSearchQueryHistoryStore((state) => state.queries);
   const [searchHighlight] = useState(createSearchHighlight);
@@ -1276,7 +1285,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     });
   const chosenProjectScope = resolveProjectScope(persistedProjectScopeKeys);
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
-  const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
+  const showRecentSearches = recentSearchesOpen && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
   const allThreads = useQuietThreadShells(isSearchingThreads);
   const threads =
@@ -1826,6 +1835,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const changeThreadSearch = (query: string) => {
     setThreadSearchQuery(query);
+    if (query.trim().length > 0) setRecentSearchesOpen(false);
     searchHighlight.setState({ key: null, isKeyboard: false, scrollIntoView: true });
   };
   const clearThreadSearch = () => {
@@ -1865,6 +1875,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     if (count === 0) {
       if (event.key === "Enter" && isSearchingThreads)
         useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+      const [firstRecent] = recentSearches;
+      if (event.key === "ArrowDown" && showThreadList && firstRecent !== undefined) {
+        event.preventDefault();
+        setRecentSearchesOpen(true);
+        searchHighlight.setState({ key: firstRecent, isKeyboard: true, scrollIntoView: true });
+      }
       return;
     }
     const activeIndex = readActiveSearchResultIndex();
@@ -2305,7 +2321,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         viewport?.bottom ?? Number.POSITIVE_INFINITY,
       );
       if (isOverMoveTarget(point.y, { top, height: bottom - top }, from)) {
-        const moving = groupSection === undefined ? threads : groupThreadsFor(dragged, captain);
+        const moving =
+          groupSection === undefined
+            ? threads
+            : groupThreadsFor(dragged, captain, readCaptainClaims());
         return moving.length > 0 && canOperateThreads(moving)
           ? { captain, threads: moving, row: target.row }
           : null;
@@ -2396,7 +2415,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const captainMove = resolveCaptainMove(point);
     if (captainMove) {
       clearSelection();
-      moveToCaptain(threadRefsOf(captainMove.threads), { to: captainMove.captain.id });
+      void moveToCaptain(threadRefsOf(captainMove.threads), {
+        to: captainRefOf(captainMove.captain),
+      });
       return true;
     }
     const folderMove = resolveFolderMove(point);
@@ -2699,7 +2720,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       list.flatMap((thread): SidebarListItem[] => {
         const key = scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
         const outline = outlines.get(key);
-        if (!outline) return [{ kind: "thread", key, section }];
+        const captain = thread.captain ? { captain: true as const } : {};
+        if (!outline) return [{ kind: "thread", key, section, ...captain }];
         const group = outline.group.id;
         return [
           ...(outline.members[0] === thread
@@ -2720,6 +2742,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             group,
             // A collapsed group keeps the open thread's row, so the user can see where they are.
             ...(outline.collapsed && key !== routeRowThreadKey ? { hidden: true } : {}),
+            ...captain,
           },
         ];
       });
@@ -2768,7 +2791,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? ":" + item.group + (item.hidden ? ":hidden" : "")
             : item.kind === "group" && item.collapsed
               ? ":collapsed"
-              : ""),
+              : "") +
+          (item.kind === "thread" && item.captain ? ":captain" : ""),
     )
     .join("\n");
   const [sidebarListItemsState, setSidebarListItems] = useState(sidebarListItemsFresh);
@@ -3386,7 +3410,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const captain = captainOfMenu(clicked.value, readCaptainsFor(selectedThreads));
       if (captain) {
         clearSelection();
-        moveToCaptain(threadRefsOf(selectedThreads), { to: captain.id });
+        void moveToCaptain(threadRefsOf(selectedThreads), { to: captainRefOf(captain) });
         return;
       }
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
@@ -3639,6 +3663,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   readEnvironmentCaptainsEnabled(thread.environmentId),
                 ),
                 captains: readCaptainsFor([thread]),
+                // Listed here only when its captain on another machine is gone.
+                canLeaveCaptain: linkedCaptainOf(thread) !== null,
                 branch: thread.branch ?? null,
                 isPinned,
                 isSettled,
@@ -3701,7 +3727,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         const captain = captainOfMenu(clicked.value, readCaptainsFor([thread]));
         if (captain) {
-          moveToCaptain([threadRef], { to: captain.id });
+          void moveToCaptain([threadRef], { to: captainRefOf(captain) });
           return;
         }
         switch (clicked.value) {
@@ -3714,6 +3740,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
             return;
+          case "leave-captain": {
+            const captain = linkedCaptainOf(thread);
+            if (captain) void moveToCaptain([threadRef], { from: captain });
+            return;
+          }
           case "make-captain":
           case "end-captain":
             void setThreadCaptain(threadRef, clicked.value === "make-captain");
@@ -4025,7 +4056,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               ) {
                 return;
               }
-              setSearchFocused(false);
+              setRecentSearchesOpen(false);
               if (showRecentSearches) clearSearchHighlight();
             }}
           >
@@ -4058,7 +4089,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               searchInputRef={threadSearchInputRef}
               searchQuery={threadSearchQuery}
               onSearchQueryChange={changeThreadSearch}
-              onSearchFocus={() => setSearchFocused(true)}
+              onSearchClick={() => {
+                if (!isSearchingThreads && recentSearches.length > 0) setRecentSearchesOpen(true);
+              }}
               onSearchKeyDown={handleThreadSearchKeyDown}
               isSearching={isSearchingThreads}
               searchResultKeys={searchResultKeys}
@@ -4115,7 +4148,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   variant="ghost-muted"
                   onPointerDown={(event) => event.preventDefault()}
                   onBlur={() => {
-                    setSearchFocused(false);
+                    setRecentSearchesOpen(false);
                     clearSearchHighlight();
                   }}
                   onClick={() => {
@@ -4459,11 +4492,22 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 readCaptains().some(
                                   (captain) =>
                                     canOperateThreads([captain]) &&
-                                    groupThreadsFor(outline.members, captain).length > 0,
+                                    groupThreadsFor(outline.members, captain, readCaptainClaims())
+                                      .length > 0,
                                 ))
                             }
                             timestampFormat={timestampFormat}
-                            onSnooze={(choice) => void snoozeThreads(outline.members, choice)}
+                            onSnooze={(choice) => {
+                              const members = outline.members.flatMap(({ environmentId, id }) => {
+                                const live = readThreadShell(scopeThreadRef(environmentId, id));
+                                return live?.group?.id === outline.group.id ? [live] : [];
+                              });
+                              const targets = threadGroupSnoozeTargets(
+                                members,
+                                new Date().toISOString(),
+                              );
+                              if (targets.length > 0) void snoozeThreads(targets, choice);
+                            }}
                             onWake={() => {
                               if (!checkThreadOperations(outline.members, true, messages)) return;
                               for (const member of outline.members)
