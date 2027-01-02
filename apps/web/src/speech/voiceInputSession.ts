@@ -32,6 +32,7 @@ import * as Schema from "effect/Schema";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
+import { announce } from "../lib/announce";
 import { readPreparedConnection } from "../state/session";
 import { chooseRecordingMicrophone } from "./browserMicrophones";
 import {
@@ -330,6 +331,9 @@ export class VoiceInputSession {
         if (ownerKey !== null && this.pendingSubmission?.ownerKey === ownerKey) {
           this.pendingSubmission.text = text;
         }
+      },
+      onDraftCommitted: () => {
+        void getMessages().then((m) => announce(m(msg("Voice input finished")), "voice-input"));
       },
       onStateChange: (state) => {
         if (this.disposed) return;

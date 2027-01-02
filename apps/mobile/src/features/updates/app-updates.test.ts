@@ -93,6 +93,7 @@ vi.mock("expo-updates", () => ({
 }));
 
 vi.mock("react-native", () => ({
+  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
   AppState: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: vi.fn() })),

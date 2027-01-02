@@ -65,6 +65,8 @@ export type VoiceInputSessionDependencies = Omit<
   readonly publishAudioLevels: (levels: ReadonlyArray<number>) => void;
   /** Holds the screen awake while recording; returns the release. */
   readonly keepAwake: () => () => void;
+  /** Tells screen readers the transcript or recording is in the draft. */
+  readonly announceFinished: () => void;
 };
 
 export function createVoiceInputTarget(
@@ -147,6 +149,7 @@ export class VoiceInputSession {
       },
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
+        dependencies.announceFinished();
       },
     });
   }

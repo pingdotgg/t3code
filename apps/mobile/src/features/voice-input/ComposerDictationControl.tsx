@@ -209,7 +209,7 @@ function VoiceActionButton(props: {
       style={{ opacity: props.disabled && !props.loading ? 0.4 : 1 }}
     >
       {props.loading ? (
-        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+        <AppActivityIndicator accessible={false} size="small" colorClassName="accent-icon-muted" />
       ) : (
         <View
           style={{ width: circleSize, height: circleSize }}
