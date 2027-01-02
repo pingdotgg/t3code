@@ -3524,6 +3524,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : null,
           );
         });
+        const acceptsUnlistedModel = (model: string) =>
+          flavor.applyModelSelection !== undefined ||
+          model.length === 0 ||
+          model === "default" ||
+          model === "auto" ||
+          flavor.customModels?.includes(model) === true;
         const reportedSelections = new Map<string, ModelSelection>();
         const recordReportedSelection = Effect.fnUntraced(function* (
           sessionId: string,
@@ -3538,9 +3544,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // An agent that moved to another model reports that model's options.
             model:
               modelOption?.type === "select" &&
-              flattenSelectChoices(modelOption.options).some(
-                (choice) => choice.value === selection.model,
-              )
+              (!acceptsUnlistedModel(selection.model) ||
+                flattenSelectChoices(modelOption.options).some(
+                  (choice) => choice.value === selection.model,
+                ))
                 ? modelOption.currentValue
                 : selection.model,
             options: acpProviderOptionDescriptors({
@@ -10868,14 +10875,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           modelSelection: ModelSelection,
         ) {
           const { model } = modelSelection;
-          if (
-            flavor.applyModelSelection !== undefined ||
-            model.length === 0 ||
-            model === "default" ||
-            model === "auto" ||
-            flavor.customModels?.includes(model) === true
-          )
-            return;
+          if (acceptsUnlistedModel(model)) return;
           const option = findModelConfigOption(yield* runtime.getConfigOptions);
           const models = (yield* Ref.get(activeSessionSetup))?.sessionSetupResult.models;
           // A picker can omit the model the session is already running.
