@@ -896,6 +896,44 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect.each([{ stopped: "parent" }, { stopped: "child, then parent" }] as const)(
+    "stopping the $stopped ends a delegated task whose child holds a queued message",
+    ({ stopped }) => {
+      const parent = Thread.ref("stop-held-parent");
+      const child = Thread.ref("stop-held-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.when(Thread.queue(child, "Actually, do it this way")),
+        ...(stopped === "parent"
+          ? [
+              Story.when(Thread.stop(parent)),
+              Story.turnInterrupts(parent),
+              Story.turnInterrupts(child),
+            ]
+          : [
+              Story.when(Thread.stop(child)),
+              Story.turnInterrupts(child),
+              Story.when(Thread.stop(parent)),
+              Story.turnInterrupts(parent),
+            ]),
+        // The user's message stays for them to send; only the parent stops waiting for it.
+        Story.runs(child, ["interrupted", "queued:held"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+          assert.lengthOf(p.runs, 1);
+        }),
+        Story.when(Thread.archive(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.projection(parent, (p) => {
+          assert.isNotNull(p.thread.archivedAt);
+        }),
+      );
+    },
+  );
+
   it.effect(
     "a usage-limited delegated child with automatic work queued settles the parent task once",
     () => {

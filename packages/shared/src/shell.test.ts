@@ -458,8 +458,52 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
   );
 });
 
-// Drive letters would split a Windows host's directories at the POSIX PATH delimiter.
 effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
+  it.effect("shares Windows PATH listings and sees a mid-scan install on the next scan", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const first = yield* fs.makeTempDirectoryScoped();
+      const second = yield* fs.makeTempDirectoryScoped();
+      const env = { PATH: `${first};${second}`, PATHEXT: ".EXE;.CMD" };
+      const code = path.join(second, "code.CMD");
+      const cursor = path.join(first, "cursor.EXE");
+      yield* fs.writeFileString(code, "");
+
+      const lookUp = Effect.forEach(["code", "zed"], (name) => resolveCommandPath(name, { env }), {
+        concurrency: "unbounded",
+      });
+      const direct = yield* lookUp.pipe(
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+      );
+      expect(direct).toEqual([code, null]);
+
+      const listed: Array<string> = [];
+      const scan = Effect.gen(function* () {
+        expect(yield* lookUp).toEqual(direct);
+        yield* fs.writeFileString(cursor, "");
+        expect(yield* resolveCommandPath("cursor", { env })).toBeNull();
+      });
+      yield* withPathScanIndex(scan, env).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (directory, options) => {
+            listed.push(directory);
+            return fs.readDirectory(directory, options);
+          },
+        }),
+      );
+      expect(listed).toEqual([first, second]);
+      expect(yield* withPathScanIndex(resolveCommandPath("cursor", { env }), env)).toBe(cursor);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.provideService(CommandResolutionCache, new Map()),
+      Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+    ),
+  );
+
+  // Drive letters would split a Windows host's directories at the POSIX PATH delimiter.
   it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32")(
     "finds the same commands as probing every PATH directory",
     () =>
