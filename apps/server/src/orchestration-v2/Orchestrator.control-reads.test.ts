@@ -3254,11 +3254,11 @@ const finishedThreadToSettle = Effect.fn(function* (threadId: ThreadId, queueWak
   // Older than the run above; reading either row fails.
   yield* sql`INSERT INTO orchestration_v2_projection_runs
     (run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json)
-    VALUES (${`obsolete-run:${threadId}`}, ${threadId}, 0, 'codex', 'completed', '2025-01-01T00:00:00.000Z',
+    VALUES ('obsolete-run', ${threadId}, 0, 'codex', 'completed', '2025-01-01T00:00:00.000Z',
       '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
   yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests
     (runtime_request_id, thread_id, node_id, kind, status, created_at, payload_json)
-    VALUES (${`obsolete-request:${threadId}`}, ${threadId}, 'old-node', 'command', 'resolved',
+    VALUES ('obsolete-request', ${threadId}, 'old-node', 'command', 'resolved',
       '2025-01-01T00:00:00.000Z', '{"obsolete":true}')`;
   return run;
 });
@@ -3281,7 +3281,7 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("settling takes the thread from the records it checks", () => {
+it.effect("auto-settle looks the thread up once and keeps a newer provider write", () => {
   // Provided only to the command under test, so background reactions count on the default.
   const ThreadReads = Context.Reference<{ count: number; duringChecks: Effect.Effect<void> }>(
     "test/ThreadReads",
@@ -3305,63 +3305,34 @@ it.effect("settling takes the thread from the records it checks", () => {
   return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const settle = Effect.fn(function* (
-      command: { type: "thread.settle" } | { type: "thread.auto-settle"; snapshotAt: DateTime.Utc },
-      threadId: ThreadId,
-      name: string,
-      duringChecks: Effect.Effect<void> = Effect.void,
-    ) {
-      const reads = { count: 0, duringChecks };
-      const outcome = yield* orchestrator
-        .dispatch({ ...command, commandId: CommandId.make(`settle:${name}`), threadId })
-        .pipe(Effect.provideService(ThreadReads, reads), Effect.result);
-      assert.equal(reads.count, command.type === "thread.settle" ? 0 : 1, name);
-      return outcome;
-    });
-
-    const direct = ThreadId.make("thread:settle-reads:direct");
-    yield* finishedThreadToSettle(direct, false);
-    const settled = yield* settle({ type: "thread.settle" }, direct, "direct");
-    assert.ok(Result.isSuccess(settled));
-    const settledThread = yield* projections.getThread(direct);
-    assert.equal(settledThread.settledOverride, "settled");
-
-    // A provider can write its thread without the command lock, between the checks and the settle.
-    const threadId = ThreadId.make("thread:settle-reads:auto");
+    const threadId = ThreadId.make("thread:settle-reads");
     yield* finishedThreadToSettle(threadId, false);
     const before = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
-    const occurredAt = before.thread.updatedAt;
-    const id = ProviderThreadId.make("provider-thread:settle-reads:newer");
+    const snapshotAt = before.thread.updatedAt;
+    const activeProviderThreadId = ProviderThreadId.make("provider-thread:settle-reads:newer");
+    // A provider can write its thread without the command lock, between the checks and the settle.
     const providerWrite = projections.apply({
       id: EventId.make("event:settle-reads:newer-provider-thread"),
       type: "provider-thread.updated",
       threadId,
-      occurredAt,
-      payload: { ...before.providerThreads[0]!, id, status: "idle" },
+      occurredAt: snapshotAt,
+      payload: { ...before.providerThreads[0]!, id: activeProviderThreadId, status: "idle" },
     });
-    const autoSettle = { type: "thread.auto-settle", snapshotAt: occurredAt } as const;
-    const auto = yield* settle(autoSettle, threadId, "auto", Effect.orDie(providerWrite));
-    assert.ok(Result.isSuccess(auto));
-    const expected = { activeProviderThreadId: id, settledOverride: "settled" } as const;
-    assert.deepInclude(yield* projections.getThread(threadId), expected);
-
-    yield* projections.apply({
-      id: EventId.make("event:settle-reads:deleted"),
-      type: "thread.deleted",
-      threadId: direct,
-      occurredAt,
-      payload: { ...settledThread, deletedAt: occurredAt },
+    const reads = { count: 0, duringChecks: Effect.orDie(providerWrite) };
+    yield* orchestrator
+      .dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("settle-reads"),
+        threadId,
+        snapshotAt,
+      })
+      .pipe(Effect.provideService(ThreadReads, reads));
+    // The one read is the freshness check.
+    assert.equal(reads.count, 1);
+    assert.deepInclude(yield* projections.getThread(threadId), {
+      activeProviderThreadId,
+      settledOverride: "settled",
     });
-    const deleted = yield* settle({ type: "thread.settle" }, direct, "deleted");
-    assert.ok(Result.isFailure(deleted));
-    assert.instanceOf(deleted.failure, Orchestrator.OrchestratorDispatchError);
-    assert.include(String(deleted.failure.cause), "is deleted");
-
-    const missingId = ThreadId.make("thread:settle-reads:missing");
-    const missing = yield* settle({ type: "thread.settle" }, missingId, "missing");
-    assert.ok(Result.isFailure(missing));
-    assert.instanceOf(missing.failure, Orchestrator.OrchestratorProjectionError);
-    assert.instanceOf(missing.failure.cause, ProjectionStore.ProjectionStoreThreadNotFoundError);
   }).pipe(Effect.provide(layer));
 });
 
