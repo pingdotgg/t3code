@@ -7,7 +7,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainRowRemoval,
-  captainRowProjects,
+  captainRowProjectTitles,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -62,6 +62,7 @@ import {
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { useEnvironmentServerConfig, useProjects, useQuietThreadShell } from "../../state/entities";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
   captainRequestsAtom,
   captainRequestThreadsAtom,
@@ -415,6 +416,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   >({});
 
   const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
+  const projectGroupingSettings = useMobileProjectGroupingSettings();
   const linkedThreads = useAtomValue(linkedRowThreadsAtom(captain ? overview.rows : []));
   const sharedModel = captain
     ? sharedCaptainModel(
@@ -438,8 +440,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     requestByThread,
     canMoveThreads,
     modelNamedOnce: sharedModel !== null,
-    rowProjects: captain
-      ? captainRowProjects({ rows: overview.rows, captain, linkedThreads, projects: allProjects })
+    rowProjectTitles: captain
+      ? captainRowProjectTitles(
+          { rows: overview.rows, captain, linkedThreads, projects: allProjects },
+          projectGroupingSettings,
+        )
       : null,
     onOpen: openChildThread,
     onOpenPullRequest: (url, projectId) => {
@@ -584,8 +589,8 @@ type AgentTreeContext = {
   readonly onOpenPullRequest: (url: string, projectId: ProjectId) => void;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
-  /** The project each row names. Null outside a captain's list. */
-  readonly rowProjects: ReadonlyMap<string, OrchestrationProjectShell> | null;
+  /** The name of the project each row names. Null outside a captain's list. */
+  readonly rowProjectTitles: ReadonlyMap<string, string> | null;
   readonly onDelete: (child: OrchestrationV2ThreadShell) => void;
 };
 
@@ -723,7 +728,7 @@ function AgentRowBody(props: {
   const pr = tree.parentShell?.captain
     ? presentThreadLinkedPullRequests(row.childShell?.pullRequests ?? [], messages)
     : null;
-  const projectTitle = tree.rowProjects?.get(row.key)?.title;
+  const projectTitle = tree.rowProjectTitles?.get(row.key);
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, messages);
   const presentation =
     request === undefined
@@ -779,7 +784,7 @@ function AgentRowBody(props: {
               childShell: row.childShell,
               projectsById: tree.projectsById,
               modelNamedOnce: tree.modelNamedOnce,
-              omitsProject: tree.rowProjects !== null,
+              omitsProject: tree.rowProjectTitles !== null,
             }}
           />
         </>

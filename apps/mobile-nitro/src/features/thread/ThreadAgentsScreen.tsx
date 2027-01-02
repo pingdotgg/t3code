@@ -5,7 +5,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainRowRemoval,
-  captainRowProjects,
+  captainRowProjectTitles,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -45,6 +45,7 @@ import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { preferencesAtom } from "../../state/preferences.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -252,8 +253,8 @@ type AgentTreeContext = {
   readonly requestByThread: ReadonlyMap<string, CaptainRequest>;
   readonly canMoveThreads: boolean;
   readonly modelNamedOnce: boolean;
-  /** The project each row names. Null outside a captain's list. */
-  readonly rowProjects: ReadonlyMap<string, OrchestrationProjectShell> | null;
+  /** The name of the project each row names. Null outside a captain's list. */
+  readonly rowProjectTitles: ReadonlyMap<string, string> | null;
   readonly onOpen: (target: SubagentThreadTarget, title: string) => void;
   readonly onShowRequest: (request: CaptainRequest) => void;
   readonly onOpenPullRequest: (
@@ -389,7 +390,7 @@ function AgentRowBody(props: {
     tree.parentShell?.captain && row.childShell !== null
       ? threadPrBadge({ environmentId, pullRequests: row.childShell.pullRequests ?? [] })
       : null;
-  const projectTitle = tree.rowProjects?.get(row.key)?.title;
+  const projectTitle = tree.rowProjectTitles?.get(row.key);
   const own = resolveSubagentRowPresentation(displaySubagent, target !== null, m);
   const presentation =
     request === undefined
@@ -440,7 +441,7 @@ function AgentRowBody(props: {
               childShell: row.childShell,
               projectsById: tree.projectsById,
               modelNamedOnce: tree.modelNamedOnce,
-              omitsProject: tree.rowProjects !== null,
+              omitsProject: tree.rowProjectTitles !== null,
             }}
           />
         </>
@@ -680,6 +681,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   };
 
   const canMoveThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const linkedThreads = useAtomValue(linkedRowThreadsAtom(isCaptain ? overview.rows : []));
   const sharedModel = isCaptain
     ? sharedCaptainModel(
@@ -702,13 +704,14 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     requestByThread,
     canMoveThreads,
     modelNamedOnce: sharedModel !== null,
-    rowProjects: parent?.captain
-      ? captainRowProjects({
-          rows: overview.rows,
-          captain: parent,
-          linkedThreads,
-          projects: allProjects,
-        })
+    rowProjectTitles: parent?.captain
+      ? captainRowProjectTitles(
+          { rows: overview.rows, captain: parent, linkedThreads, projects: allProjects },
+          {
+            sidebarProjectGroupingMode: projectGroupingMode,
+            sidebarProjectGroupingOverrides: {},
+          },
+        )
       : null,
     onOpen: open,
     onOpenPullRequest: (pr, projectId) => {

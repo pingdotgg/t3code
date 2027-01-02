@@ -33,7 +33,11 @@ import type {
   ThreadPendingUserInput,
 } from "./threadRequests.ts";
 import { type CaptainMove, type CaptainMoveClient, sendCaptainMoves } from "./captainMoves.ts";
-import { findSameRepositoryFolderProject } from "./projectGrouping.ts";
+import {
+  findSameRepositoryFolderProject,
+  resolveProjectDisplayTitle,
+  type ProjectGroupingSettings,
+} from "./projectGrouping.ts";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./runtime.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
@@ -1134,6 +1138,18 @@ export function captainRowProjects<P extends EnvironmentProject>(input: {
   }
   return spans ? named : new Map();
 }
+
+/** The same rows with the name each project has in the thread list. */
+export const captainRowProjectTitles = (
+  input: Parameters<typeof captainRowProjects>[0],
+  settings: ProjectGroupingSettings,
+): ReadonlyMap<string, string> =>
+  new Map(
+    Array.from(captainRowProjects(input), ([key, project]) => [
+      key,
+      resolveProjectDisplayTitle(project, input.projects, settings),
+    ]),
+  );
 
 /** The model a captain's thread runs on, by the name its picker has. */
 export function captainThreadModel(
