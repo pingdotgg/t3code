@@ -26,6 +26,7 @@ import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import { makeFirstFiberScheduler } from "../lib/fiberScheduling";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -223,7 +224,7 @@ export async function startOpeningLaunchThread(
 ): Promise<void> {
   // Queued creations are still on disk this early.
   await threadOutboxManager.load();
-  EnvironmentThreads.syncThreadFirst(ref);
+  EnvironmentThreads.syncThreadFirst(ref, makeFirstFiberScheduler);
   const release = holdEnvironmentThread(ref.environmentId, ref.threadId);
   if (release === undefined) return;
   await screenCanOpen;
