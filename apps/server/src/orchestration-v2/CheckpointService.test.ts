@@ -818,6 +818,138 @@ it.effect(
     }),
 );
 
+it.effect("pauses a discovered repository whose captures keep timing out", () =>
+  Effect.gen(function* () {
+    const cwd = "/wrapper/huge";
+    const thread = { projectId: ProjectId.make("project:huge"), worktreePath: null };
+    const root = scopeFor("huge", "/wrapper");
+    const timeout = new VcsProcessTimeoutError({
+      operation: "test.capture",
+      command: "git",
+      cwd,
+      timeoutMs: 30_000,
+    });
+    const captures = yield* Ref.make(0);
+    let canStage = false;
+    let tooLarge: VcsCheckpointSizeLimitError | undefined;
+    let cleanHead: string | null = null;
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          Layer.merge(
+            NodeServices.layer,
+            workspaceFoldersTestLayer({
+              forThread: () =>
+                Effect.succeed({
+                  folders: [{ name: "huge", path: cwd, isGitRepository: true }],
+                  extraRoots: [],
+                }),
+            }),
+          ),
+          checkpointStoreTestLayer({
+            isGitRepository: (path) => Effect.succeed(path === cwd),
+            resolveCleanHead: () => Effect.sync(() => cleanHead),
+            captureHeadCheckpoint: () => Effect.void,
+            hasCheckpointRef: () => Effect.succeed(false),
+            copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
+            captureCheckpoint: ({ onStagingTimeout }) =>
+              Ref.update(captures, (count) => count + 1).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    if (canStage) return Effect.succeed(null);
+                    if (tooLarge) onStagingTimeout?.(Effect.fail(tooLarge));
+                    return Effect.fail(timeout);
+                  }),
+                ),
+              ),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const [repository] = yield* checkpoints.repositoryScopes({ rootScope: root, ...thread });
+      assert.isDefined(repository);
+      const start = (ordinalWithinScope: number) =>
+        checkpoints.captureBaseline({ scope: root, ordinalWithinScope, thread });
+      const capture = (ordinalWithinScope: number) =>
+        checkpoints.captureRepository({
+          scope: repository!,
+          runId: root.runId!,
+          nodeId: root.nodeId!,
+          ordinalWithinScope,
+          capturedAt: root.createdAt,
+          baselineCapturedAt: root.createdAt,
+          baselineRecorded: false,
+        });
+      const end = (ordinalWithinScope: number) =>
+        capture(ordinalWithinScope).pipe(
+          Effect.map(Option.map(({ checkpoint }) => checkpoint.status)),
+        );
+      const read = Ref.getAndSet(captures, 0);
+
+      assert.deepEqual(yield* end(1), Option.some("error"));
+      assert.deepEqual(yield* end(2), Option.some("error"));
+      assert.strictEqual(yield* read, 2);
+
+      yield* start(2);
+      assert.deepEqual(yield* end(3), Option.some("error"));
+      assert.strictEqual(yield* read, 0);
+
+      yield* TestClock.adjust("5 minutes");
+      yield* end(4);
+      assert.strictEqual(yield* read, 1);
+      yield* TestClock.adjust("5 minutes");
+      yield* end(5);
+      assert.strictEqual(yield* read, 0);
+
+      // A turn that commits everything is still recorded, as its start was never seen.
+      yield* start(5);
+      cleanHead = "committed";
+      for (const _attempt of ["first", "again"]) {
+        assert.deepEqual(yield* end(6), Option.some("ready"));
+      }
+      cleanHead = null;
+      yield* end(7);
+      assert.strictEqual(yield* read, 1);
+      // Having been clean, it starts over at the shortest pause.
+      yield* TestClock.adjust("5 minutes");
+      yield* end(7);
+      assert.strictEqual(yield* read, 1);
+      // Cleaned up between turns, it is read again at the end of the next one.
+      cleanHead = "committed";
+      yield* start(7);
+      cleanHead = null;
+      canStage = true;
+      yield* end(8);
+      assert.strictEqual(yield* read, 1);
+
+      // A paused turn keeps the reason the timed-out one before it gave.
+      canStage = false;
+      tooLarge = new VcsCheckpointSizeLimitError({
+        operation: "test.capture",
+        cwd,
+        limit: 1,
+        observed: 2,
+      });
+      yield* end(9);
+      yield* TestClock.adjust(0);
+      for (const [ordinal, reads] of [
+        [10, 2],
+        [11, 0],
+        [12, 0],
+      ] as const) {
+        const { checkpoint } = Option.getOrThrow(yield* capture(ordinal));
+        assert.isTrue(yield* checkpoints.hitSizeLimit(checkpoint));
+        assert.strictEqual(yield* read, reads);
+      }
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 // A project can hold dozens of repositories with work in progress that a turn never touches.
 it.effect("copies the baseline of a repository whose uncommitted work a turn left alone", () =>
   Effect.gen(function* () {
