@@ -178,6 +178,49 @@ it.effect.each(["notes", "web"] as const)(
     }),
 );
 
+it.effect("reuses a fresh watch detail for link sync only with a complete summary", () =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.succeed({
+              ...hostedChangeRequest("Body"),
+              reviewDecision: "approved" as const,
+              checksState: "pending" as const,
+              summaryStack: null,
+            }),
+          getChangeRequestSummary: () =>
+            Effect.sync(() => {
+              reads++;
+              return changeRequest(1, "2026-07-03T00:00:00Z");
+            }),
+        }),
+      ],
+    });
+    const ref = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+    };
+    const sync = () => service.summary(ref, { recoverTransientFailure: false });
+    yield* service.detail({ ...ref, allowStale: false });
+    const summary = yield* sync();
+    assert.strictEqual(reads, 0);
+    assert.strictEqual(summary.reviewDecision, "approved");
+    assert.strictEqual(summary.checksState, "pending");
+    assert.strictEqual(summary.stack, null);
+    yield* TestClock.adjust("61 seconds");
+    yield* sync();
+    assert.strictEqual(reads, 1);
+  }),
+);
+
 it.effect("asks the host, not the provider's own copy, once a cached detail has expired", () =>
   Effect.gen(function* () {
     let body = "Old description";

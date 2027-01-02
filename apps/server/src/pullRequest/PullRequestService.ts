@@ -2496,33 +2496,43 @@ const make = Effect.gen(function* () {
     return stack;
   });
 
-  const detailUncached: PullRequestService["Service"]["detail"] = (input) =>
-    requireProject(input).pipe(
-      // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
-      // own copy can be nearly as old again, kept warm by the checks reads that share it.
-      Effect.tap(
-        (project) =>
-          project.api.forgetChangeRequestReads?.({
+  const detailUncached = Effect.fnUntraced(function* (input: PullRequestRef) {
+    const project = yield* requireProject(input);
+    // This read's answer is held for the detail TTL, so it has to be the host's: a provider's
+    // own copy can be nearly as old again, kept warm by the checks reads that share it.
+    yield* (
+      project.api.forgetChangeRequestReads?.({
+        repository: project.repository,
+        number: input.number,
+      }) ?? Effect.void
+    );
+    return yield* Effect.all(
+      [
+        project.api
+          .getChangeRequest({
+            cwd: project.project.workspaceRoot,
             repository: project.repository,
+            host: project.host,
             number: input.number,
-          }) ?? Effect.void,
-      ),
-      Effect.flatMap((project) =>
-        Effect.all(
-          [
-            project.api
-              .getChangeRequest({
-                cwd: project.project.workspaceRoot,
-                repository: project.repository,
-                host: project.host,
-                number: input.number,
-              })
-              .pipe(Effect.mapError(toPullRequestError("detail")), observeRead),
-            viewerOf(project),
-          ],
-          { concurrency: 2 },
-        ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          })
+          .pipe(Effect.mapError(toPullRequestError("detail")), observeRead),
+        viewerOf(project),
+      ],
+      { concurrency: 2 },
+    ).pipe(
+      Effect.map(
+        ([{ value: changeRequest, observedAt }, viewer]): {
+          readonly summary: PullRequestSummary | undefined;
+          readonly detail: PullRequestDetail;
+        } => ({
+          summary:
+            changeRequest.summaryStack === undefined
+              ? undefined
+              : {
+                  ...toSummary(project, changeRequest, observedAt),
+                  stack: changeRequest.summaryStack,
+                },
+          detail: {
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -2595,10 +2605,11 @@ const make = Effect.gen(function* () {
             ...(changeRequest.visibility === undefined
               ? {}
               : { visibility: changeRequest.visibility }),
-          })),
-        ),
+          },
+        }),
       ),
     );
+  });
 
   const previewFields = (value: PullRequestPreview): PullRequestPreview => ({
     projectId: value.projectId,
@@ -3935,24 +3946,32 @@ const make = Effect.gen(function* () {
   const summaryCodec = Schema.fromJsonString(PullRequestSummary);
   const stackCodec = Schema.fromJsonString(Schema.NullOr(PullRequestStack));
 
-  const summary: PullRequestService["Service"]["summary"] = (input, options) => {
-    const key = refCacheKey(input);
-    const read =
-      options?.bypassCache === true
-        ? summaryUncached(input)
-        : persistedRead(input, "summary", summaryCodec, summaryUncached(input));
-    const held = lastGoodSummary.peek(key);
-    return options?.bypassCache !== true &&
-      held !== undefined &&
-      input.allowStale !== false &&
-      (options?.recoverTransientFailure !== false || held.state === "merged")
-      ? Effect.succeed(held)
-      : read.pipe(
-          Effect.tap((value) =>
-            shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
-          ),
-        );
-  };
+  const summary: PullRequestService["Service"]["summary"] = Effect.fnUntraced(
+    function* (input, options) {
+      const key = refCacheKey(input);
+      const read =
+        options?.bypassCache === true
+          ? summaryUncached(input)
+          : persistedRead(input, "summary", summaryCodec, summaryUncached(input));
+      const held = lastGoodSummary.peek(key);
+      const readAndRecord = read.pipe(
+        Effect.tap((value) =>
+          shouldReplaceHeldSummary(key, value) ? lastGoodSummary.record(key, value) : Effect.void,
+        ),
+      );
+      if (options?.bypassCache || input.allowStale === false) return yield* readAndRecord;
+      if (
+        held !== undefined &&
+        (options?.recoverTransientFailure !== false || held.state === "merged")
+      ) {
+        return held;
+      }
+      const cached = yield* Cache.getSuccess(detailCache, key);
+      const fresh = Option.getOrUndefined(cached)?.summary;
+      if (fresh !== undefined && shouldReplaceHeldSummary(key, fresh)) return fresh;
+      return yield* readAndRecord;
+    },
+  );
 
   const batchesReads: PullRequestService["Service"]["batchesReads"] = Effect.fn(
     "PullRequestService.batchesReads",
@@ -4095,7 +4114,12 @@ const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
-      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      const {
+        state,
+        checks,
+        observedAt = askedAt,
+        workflowApprovalsRequired,
+      } = detail.value.value.detail;
       return {
         state,
         checks,
@@ -4185,7 +4209,7 @@ const make = Effect.gen(function* () {
       const ref = refOfCacheKey(key);
       return detailUncached(ref).pipe(
         Effect.tap(
-          Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
+          Effect.fn("PullRequestService.recordDetailStats")(function* ({ detail: value }) {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
             if (
@@ -4222,7 +4246,7 @@ const make = Effect.gen(function* () {
     {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.detail.state) : Duration.zero,
     },
   );
   const summaryFromDetail = (
@@ -4326,9 +4350,9 @@ const make = Effect.gen(function* () {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
-      Effect.tap((value) => {
+      Effect.tap(({ detail: value, summary: complete }) => {
         if (value.state === "merged") noteMerged(input);
-        const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
+        const summary = complete ?? summaryFromDetail(value, lastGoodSummary.peek(key));
         return noteDetailReading(input, summary).pipe(
           Effect.andThen(
             shouldReplaceHeldSummary(key, summary)
@@ -4337,6 +4361,7 @@ const make = Effect.gen(function* () {
           ),
         );
       }),
+      Effect.map(({ detail }) => detail),
     );
     return input.allowStale === false
       ? read.pipe(Effect.tap((value) => lastGoodDetail.record(key, value)))
@@ -4425,7 +4450,7 @@ const make = Effect.gen(function* () {
       Effect.flatMap(
         Option.match({
           onNone: () => Cache.get(previewCache, key),
-          onSome: (detail) => Effect.succeed(previewFields(detail)),
+          onSome: ({ detail }) => Effect.succeed(previewFields(detail)),
         }),
       ),
     );

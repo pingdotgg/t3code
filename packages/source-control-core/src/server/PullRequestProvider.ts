@@ -279,6 +279,8 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  /** Present only when this detail also answers the link summary, including stack membership. */
+  readonly summaryStack?: PullRequestStackMembership | null;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;

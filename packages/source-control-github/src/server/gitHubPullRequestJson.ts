@@ -1293,6 +1293,7 @@ export function toPullRequestWatchFingerprint(
 }
 
 export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
+  readonly summaryStack?: null;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
   readonly maintainerCanModify: boolean;
   readonly canEditMaintainerEdits: boolean;
@@ -1446,6 +1447,16 @@ export function toPullRequestCore(
             behindBy: pr.baseRef.compare.behindBy,
             viewerCanUpdate: pr.viewerCanUpdateBranch,
           },
+    // Detail only asks for a stack's base. Without a decisive verdict the summary also
+    // consults individual reviews, which can change the answer.
+    ...("stack" in pr &&
+    pr.stack === null &&
+    pr.state === "OPEN" &&
+    (pr.reviewDecision === "APPROVED" || pr.reviewDecision === "CHANGES_REQUESTED") &&
+    !checksTruncated &&
+    (rollup == null || contexts != null)
+      ? { summaryStack: null }
+      : {}),
     checksTruncated,
     ...(merge == null ? {} : { checksMergeSha: merge.oid }),
   };

@@ -3704,6 +3704,25 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("shares detail with link sync only when review and stack are conclusive", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      for (const [reviewDecision, stack, expected] of [
+        ["APPROVED", null, null],
+        ["CHANGES_REQUESTED", null, null],
+        ["REVIEW_REQUIRED", null, undefined],
+        [null, null, undefined],
+        ["APPROVED", { baseRefName: "main" }, undefined],
+      ] as const) {
+        mockedExecute.mockReturnValue(
+          Effect.succeed(output(encodeJson(coreResponse({ reviewDecision, stack })))),
+        );
+        const detail = yield* cli.getPullRequestDetail(pullRequestInput);
+        expect(detail.summaryStack).toBe(expected);
+      }
+    }),
+  );
+
   it.effect("keeps missing required matrix jobs pending across detail and checks refreshes", () =>
     Effect.gen(function* () {
       const shards = ["Test Server 1", "Test Server 2", "Test Server 3"];
