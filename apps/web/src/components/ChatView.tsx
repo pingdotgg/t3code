@@ -3087,10 +3087,9 @@ export default function ChatView(props: ChatViewProps) {
     const isSource = origin.kind === "fork" || origin.kind === "launched";
     const title =
       originTitle || origin.title?.trim() || (isSource ? gt`Source thread` : gt`Parent thread`);
-    // Embedded, the parent is the view around it.
+    // The panel can belong to a thread other than the origin, which then still needs its link.
     const showsOrigin =
-      (embedded && origin.kind === "side-chat") ||
-      (parentPanel !== undefined && scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(ref));
+      parentPanel !== undefined && scopedThreadKey(parentPanel.hostRef) === scopedThreadKey(ref);
     return {
       kind: origin.kind,
       title,
