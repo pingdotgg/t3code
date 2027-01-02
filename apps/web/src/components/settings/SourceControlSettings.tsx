@@ -18,7 +18,6 @@ import { cn } from "../../lib/utils";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsibleContent } from "../ui/collapsible";
@@ -59,6 +58,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { sourceControlIcon } from "~/sourceControlPresentation";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const EMPTY_DISCOVERY_RESULT: SourceControlDiscoveryResult = {
   versionControlSystems: [],
@@ -478,6 +478,7 @@ function EmptySourceControlDiscovery({
 export function SourceControlSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const m = useMessages();
   const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
 
   const environmentId =
@@ -519,9 +520,6 @@ export function SourceControlSettingsPanel() {
     },
   );
   const offeredProviders = environment?.serverConfig?.settings.offeredSourceControlProviders;
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "save source control providers",
-  });
   const canUpdateSettings = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(environmentId),
   );
@@ -675,12 +673,11 @@ export function SourceControlSettingsPanel() {
                     checked: isSourceControlProviderOffered(offeredProviders, item.kind),
                     disabled: !canUpdateSettings,
                     onChange: (checked) =>
-                      void updateSettings({
+                      void saveEnvironmentSettings(
                         environmentId,
-                        input: {
-                          patch: { offeredSourceControlProviders: { [item.kind]: checked } },
-                        },
-                      }),
+                        { offeredSourceControlProviders: { [item.kind]: checked } },
+                        m,
+                      ),
                   }}
                   renderDetails={(accountReveal) => hostSettingsPanel(item, accountReveal)}
                 />

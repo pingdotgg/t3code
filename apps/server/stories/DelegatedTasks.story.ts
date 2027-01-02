@@ -896,6 +896,44 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
+  it.effect.each([{ stopped: "parent" }, { stopped: "child, then parent" }] as const)(
+    "stopping the $stopped ends a delegated task whose child holds a queued message",
+    ({ stopped }) => {
+      const parent = Thread.ref("stop-held-parent");
+      const child = Thread.ref("stop-held-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do the work", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.when(Thread.queue(child, "Actually, do it this way")),
+        ...(stopped === "parent"
+          ? [
+              Story.when(Thread.stop(parent)),
+              Story.turnInterrupts(parent),
+              Story.turnInterrupts(child),
+            ]
+          : [
+              Story.when(Thread.stop(child)),
+              Story.turnInterrupts(child),
+              Story.when(Thread.stop(parent)),
+              Story.turnInterrupts(parent),
+            ]),
+        // The user's message stays for them to send; only the parent stops waiting for it.
+        Story.runs(child, ["interrupted", "queued:held"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.status, "interrupted");
+          assert.lengthOf(p.runs, 1);
+        }),
+        Story.when(Thread.archive(parent)),
+        Story.call(Provider.unloadThread, { threadId: parent }),
+        Story.succeed(Provider.unloadThread),
+        Story.projection(parent, (p) => {
+          assert.isNotNull(p.thread.archivedAt);
+        }),
+      );
+    },
+  );
+
   it.effect(
     "a usage-limited delegated child with automatic work queued settles the parent task once",
     () => {
@@ -1722,6 +1760,51 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           );
           if (!joined) assert.equal(p.runs[0]?.delegatedCompletion?.disposition, "stopped");
         }),
+      );
+    },
+  );
+
+  it.effect(
+    "[#71848] a parent hears once that its follow-up was refused for background work",
+    () => {
+      const parent = Thread.ref("refused-followup-parent");
+      const child = Thread.ref("refused-followup-child");
+      return Story.make({
+        name: "delegated-followup-background-refusal",
+        providers: { codex: { hasPendingBackgroundWork: Effect.succeed(true) } },
+      })(
+        Story.runningTurn(parent, "delegate a build"),
+        Story.when(Thread.delegate(parent, "build it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child, /build it/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.emit(Provider.assistantMessage(child, "BUILT")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /BUILT/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.when(
+          Thread.send(child, "add a login page", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: parent,
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.call(Provider.startTurn, { threadId: child, text: /add a login page/ }),
+        Story.fail(
+          Provider.startTurn,
+          Provider.startError(new ClaudeBackgroundWorkBlocksQueryReplacementError()),
+        ),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[1]?.status, "failed");
+          assert.deepEqual(
+            p.messages.filter((m) => m.text.includes("was not delivered")).map((m) => m.text),
+            [],
+            "the failed task result already tells the parent",
+          );
+        }),
+        Story.turnStarts(parent, /\[failed\]/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed", "completed"]),
       );
     },
   );

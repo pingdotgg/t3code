@@ -3176,10 +3176,10 @@ index 00e7b1a433b80bb968d4a06f94c48466a3f9d0bc..0ec49201c51df79bef968f8e6c0409a7
    }
  }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b50014dc577a 100644
+index 945081000bda76cb86de3c93b04c544d1a8550e6..7002c82bdb7f568ca3a0e6c6fb2ad73b687a5427 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/HybridListView.kt
-@@ -1,24 +1,64 @@
+@@ -1,24 +1,66 @@
  package com.margelo.nitro.renderer
  
 +import android.animation.ValueAnimator
@@ -3190,6 +3190,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
  import android.view.View
  import android.view.ViewGroup
 +import android.view.ViewOutlineProvider
++import androidx.coordinatorlayout.widget.CoordinatorLayout
  import androidx.recyclerview.widget.DefaultItemAnimator
  import androidx.recyclerview.widget.DiffUtil
 +import androidx.recyclerview.widget.ItemTouchHelper
@@ -3198,6 +3199,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
 -import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
  import androidx.recyclerview.widget.RecyclerView
 +import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
++import com.google.android.material.bottomsheet.BottomSheetBehavior
  import com.margelo.nitro.core.Callback
  import com.margelo.nitro.core.RuntimeResources
  import com.margelo.nitro.core.callSync
@@ -3247,7 +3249,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private val recyclerView = RecyclerView(shell.context)
    private val layoutManager = LinearLayoutManager(shell.context)
    private val horizontal: Boolean get() = layoutManager.orientation == RecyclerView.HORIZONTAL
-@@ -42,6 +82,8 @@ class HybridListView private constructor(
+@@ -42,6 +84,8 @@ class HybridListView private constructor(
    private var snapshotCompletion: Callback<() -> Unit>? = null
    private var snapshotGeneration = 0L
    private var appliedFrame: Frame? = null
@@ -3256,7 +3258,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private var contentPadding: EdgeInsets? = null
    private var appliedPaddingDensity: Double? = null
    private var appliedCrossAxisSize = 0.0
-@@ -52,21 +94,172 @@ class HybridListView private constructor(
+@@ -52,21 +96,172 @@ class HybridListView private constructor(
    private var nextCellId = 0
    private var nextItemId = 0L
    private val viewTypes = mutableMapOf<String, Int>()
@@ -3432,7 +3434,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      })
      recyclerView.clipToPadding = false
-@@ -94,6 +287,122 @@ class HybridListView private constructor(
+@@ -94,6 +289,122 @@ class HybridListView private constructor(
      onScroll = callback
    }
  
@@ -3555,7 +3557,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    /** How far the row's leading edge sits before the padded leading edge of the viewport, in pixels. */
    private fun startDistance(cell: View): Long {
      if (horizontal == false) return recyclerView.paddingTop.toLong() - cell.top
-@@ -173,7 +482,9 @@ class HybridListView private constructor(
+@@ -173,7 +484,9 @@ class HybridListView private constructor(
  
    override fun setHorizontal(horizontal: Boolean) {
      val orientation = if (horizontal) RecyclerView.HORIZONTAL else RecyclerView.VERTICAL
@@ -3566,7 +3568,23 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    }
  
    override fun setRefreshControl(onRefresh: Callback<() -> Unit>, refreshing: Boolean, offset: Double, tint: Double?) {
-@@ -200,6 +511,8 @@ class HybridListView private constructor(
+@@ -195,11 +508,23 @@ class HybridListView private constructor(
+   }
+ 
+   private fun attachRefreshLayout(): SwipeRefreshLayout {
+-    val control = SwipeRefreshLayout(shell.context)
++    val control = object : SwipeRefreshLayout(shell.context) {
++      override fun onAttachedToWindow() {
++        super.onAttachedToWindow()
++        // BottomSheetBehavior takes its first nested-scrolling child as the sheet's list. This wrapper
++        // always reads as scrolled to the top, so the sheet would close instead of scrolling back up.
++        val inSheet = generateSequence(parent as? View) { it.parent as? View }
++          .any { (it.layoutParams as? CoordinatorLayout.LayoutParams)?.behavior is BottomSheetBehavior<*> }
++        isEnabled = !inSheet
++        isNestedScrollingEnabled = !inSheet
++      }
++    }
+     shell.removeView(recyclerView)
      control.addView(recyclerView)
      shell.addView(control)
      refreshLayout = control
@@ -3575,7 +3593,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      scheduleApply()
      return control
    }
-@@ -213,6 +526,8 @@ class HybridListView private constructor(
+@@ -213,6 +538,8 @@ class HybridListView private constructor(
      shell.addView(recyclerView)
      refreshLayout = null
      refreshOffset = null
@@ -3584,7 +3602,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      scheduleApply()
    }
  
-@@ -260,6 +575,7 @@ class HybridListView private constructor(
+@@ -260,6 +587,7 @@ class HybridListView private constructor(
      require(validTop && validRight && validBottom && validLeft) {
        "List contentPadding edges must be finite and non-negative."
      }
@@ -3592,7 +3610,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      contentPadding = padding
      appliedPaddingDensity = null
      scheduleApply()
-@@ -282,6 +598,7 @@ class HybridListView private constructor(
+@@ -282,6 +610,7 @@ class HybridListView private constructor(
      snapshotGeneration += 1
      pendingSnapshot = null
      snapshotCompletion = null
@@ -3600,7 +3618,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      cellRenderer = null
      anchorId = null
      anchorPosition = RecyclerView.NO_POSITION
-@@ -308,25 +625,32 @@ class HybridListView private constructor(
+@@ -308,25 +637,32 @@ class HybridListView private constructor(
      isApplyScheduled = false
      isApplying = true
      try {
@@ -3642,7 +3660,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        val crossAxisPixels = if (horizontal) {
          height.toDouble() - recyclerView.paddingTop - recyclerView.paddingBottom
        } else {
-@@ -335,24 +659,69 @@ class HybridListView private constructor(
+@@ -335,24 +671,69 @@ class HybridListView private constructor(
        val crossAxisSize = crossAxisPixels.coerceAtLeast(0.0) / density
        val crossAxisChanged = appliedCrossAxisSize != crossAxisSize
        appliedCrossAxisSize = crossAxisSize
@@ -3719,7 +3737,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        if (snapshot != null) {
          val animator = recyclerView.itemAnimator
          if (animator == null) {
-@@ -360,6 +729,7 @@ class HybridListView private constructor(
+@@ -360,6 +741,7 @@ class HybridListView private constructor(
          } else {
            animator.isRunning { completeSnapshot(generation) }
          }
@@ -3727,7 +3745,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      } finally {
        isApplying = false
-@@ -369,6 +739,7 @@ class HybridListView private constructor(
+@@ -369,6 +751,7 @@ class HybridListView private constructor(
  
    private fun clearNativeDataSource() {
      needsClearDataSource = false
@@ -3735,7 +3753,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      recyclerView.stopScroll()
      recyclerView.itemAnimator?.endAnimations()
      val previousCount = items.size
-@@ -380,14 +751,46 @@ class HybridListView private constructor(
+@@ -380,14 +763,46 @@ class HybridListView private constructor(
      }
    }
  
@@ -3783,7 +3801,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        CellItem(descriptor, stableId, viewType)
      }
      val difference = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
-@@ -401,7 +804,8 @@ class HybridListView private constructor(
+@@ -401,7 +816,8 @@ class HybridListView private constructor(
        override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
          val oldItem = previous[oldItemPosition].descriptor
          val newItem = next[newItemPosition].descriptor
@@ -3793,7 +3811,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
        }
      })
      recyclerView.itemAnimator?.endAnimations()
-@@ -428,9 +832,13 @@ class HybridListView private constructor(
+@@ -428,9 +844,13 @@ class HybridListView private constructor(
      if (isClosed) return
      isClosed = true
      onScroll = null
@@ -3807,7 +3825,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
      clearRefreshControl()
      clearDataSource()
      RuntimeResources.unregister(this)
-@@ -496,6 +904,52 @@ class HybridListView private constructor(
+@@ -496,6 +916,52 @@ class HybridListView private constructor(
      val viewType: Int,
    )
  
@@ -3860,7 +3878,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
    private class TrackedRow {
      var holder: RecyclerView.ViewHolder? = null
      var itemId = RecyclerView.NO_ID
-@@ -543,9 +997,12 @@ class HybridListView private constructor(
+@@ -543,9 +1009,12 @@ class HybridListView private constructor(
      }
    }
  
@@ -3874,7 +3892,7 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..83cf7446f48468b39a7da4e5aad0b500
  
      override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
        val width = MeasureSpec.getSize(widthMeasureSpec)
-@@ -554,12 +1011,23 @@ class HybridListView private constructor(
+@@ -554,12 +1023,23 @@ class HybridListView private constructor(
      }
  
      override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -4552,10 +4570,18 @@ index 9c19fa457adbb6ff2e27626e3dcfc452bde84bb6..eb36ea5a4e8f1a9e860a1c57d4c539ee
      pixels = integer.coerceAtLeast(0)
    }
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f5995450e31e 100644
+index dc7cb0589e6839b4f343074cdb282bd672c90cf4..c02f5053425cf02133ca6bac8a02095e61049e13 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
 +++ b/android/src/main/java/com/margelo/nitro/renderer/ViewState.kt
-@@ -26,7 +26,7 @@ class ViewState(
+@@ -9,6 +9,7 @@ import android.view.Choreographer
+ import android.view.TextureView
+ import android.view.View
+ import android.view.ViewGroup
++import android.widget.EditText
+ import android.widget.TextView
+ import androidx.annotation.Keep
+ import androidx.core.view.ViewCompat
+@@ -26,7 +27,7 @@ class ViewState(
    internal lateinit var owner: HybridViewSpec
      private set
    var parentReference: HybridViewSpec? = null
@@ -4564,7 +4590,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      private set
    val layoutNode = LayoutNode(density, measure, this)
  
-@@ -35,8 +35,10 @@ class ViewState(
+@@ -35,8 +36,10 @@ class ViewState(
    internal var borderPixels = 0
      private set
    internal val clipsContent: Boolean get() = clipsToBounds
@@ -4576,7 +4602,32 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    private val textInsets = if (view is TextView) FloatArray(4) else null
    var layoutFrame = Frame(0.0, 0.0, 0.0, 0.0)
  
-@@ -52,7 +54,14 @@ class ViewState(
+@@ -48,11 +51,39 @@ class ViewState(
+   private var hasPostedLayoutPass = false
+   private var gestures: GestureDispatcher? = null
+ 
++  init {
++    if (view is EditText) enableTextMenuOnAttach(view)
++  }
++
++  // `setFrame` can lay a field out before it has a window. TextView then leaves long-press selection and
++  // paste off until it builds another layout, which a short text never causes. Changing the cursor's
++  // visibility makes it check again.
++  private fun enableTextMenuOnAttach(field: EditText) {
++    field.addOnAttachStateChangeListener(
++      object : View.OnAttachStateChangeListener {
++        override fun onViewAttachedToWindow(view: View) {
++          if (!field.isCursorVisible) return
++          field.isCursorVisible = false
++          field.isCursorVisible = true
++        }
++
++        override fun onViewDetachedFromWindow(view: View) {}
++      }
++    )
++  }
++
+   fun bind(owner: HybridViewSpec) {
      AndroidHost.register(this)
      this.owner = owner
      view.tag = this
@@ -4592,7 +4643,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    }
  
    /**
-@@ -124,11 +133,22 @@ class ViewState(
+@@ -124,11 +155,22 @@ class ViewState(
        val location = IntArray(2)
        view.getLocationInWindow(location)
        val root = view.rootView
@@ -4617,7 +4668,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        val right = maxOf(0, x + view.width - root.width + insets.right)
        val scale = density.toDouble()
        shownSafeAreaInsets = EdgeInsets(top / scale, right / scale, bottom / scale, left / scale)
-@@ -140,14 +160,22 @@ class ViewState(
+@@ -140,14 +182,22 @@ class ViewState(
      get() = backgroundColorValue
  
    override fun setBackgroundColor(color: Double?) {
@@ -4642,7 +4693,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      }
    }
  
-@@ -171,18 +199,24 @@ class ViewState(
+@@ -171,18 +221,24 @@ class ViewState(
    override var opacity: Double
      get() = view.alpha.toDouble()
      set(value) {
@@ -4671,7 +4722,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
        updateBorder()
      }
  
-@@ -191,6 +225,7 @@ class ViewState(
+@@ -191,6 +247,7 @@ class ViewState(
      get() = borderColorValue
  
    override fun setBorderColor(color: Double?) {
@@ -4679,7 +4730,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      HybridAnimator.record(this)
      if (color != null) colorToArgb(color)
      borderColorValue = color
-@@ -203,41 +238,66 @@ class ViewState(
+@@ -203,41 +260,66 @@ class ViewState(
      applyAnimatedBorder(color, width)
    }
  
@@ -4761,7 +4812,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      view.invalidateOutline()
    }
  
-@@ -390,7 +450,11 @@ class ViewState(
+@@ -390,7 +472,11 @@ class ViewState(
      val state = of(child)
      val previous = state.view.parent as? ViewGroup
      previous?.removeView(state.view)
@@ -4774,7 +4825,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      state.parentReference = owner
    }
  
-@@ -415,15 +479,19 @@ class ViewState(
+@@ -415,15 +501,19 @@ class ViewState(
      state.parentReference = null
    }
  
@@ -4798,7 +4849,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
  
    internal fun updateClipping() {
      val paintsOutside = when (view) {
-@@ -434,17 +502,79 @@ class ViewState(
+@@ -434,17 +524,79 @@ class ViewState(
      val clipToOutline = clipsToBounds && cornerRadius > 0 && !paintsOutside
      if (view.clipToOutline != clipToOutline) view.clipToOutline = clipToOutline
      // Both containers clip at their own edge in dispatchDraw.
@@ -4881,7 +4932,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    override fun setGestureRecognizers(gestureRecognizers: Array<HybridGestureRecognizerSpec>?) {
      gestures?.detach()
      // A dispatcher consumes every touch, so with no recognizers the touch must reach the parent.
-@@ -465,15 +595,26 @@ class ViewState(
+@@ -465,15 +617,26 @@ class ViewState(
    }
  
    private fun updateSolidColor(color: Int?) {
@@ -4914,7 +4965,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
    }
  
    internal fun applyAnimatedRadius(radius: Double) {
-@@ -482,6 +623,8 @@ class ViewState(
+@@ -482,6 +645,8 @@ class ViewState(
  
    companion object {
      private val squareCorners = FloatArray(8)
@@ -4923,7 +4974,7 @@ index dc7cb0589e6839b4f343074cdb282bd672c90cf4..0a780e2dc9fb7603a17306b2cd74f599
      // Scratch space for getFrameInWindow. Views are only measured on the main thread, one at a time.
      private val windowMatrix = Matrix()
      private val windowRect = RectF()
-@@ -492,6 +635,31 @@ class ViewState(
+@@ -492,6 +657,31 @@ class ViewState(
          else -> error("View does not expose an Android native view.")
        }
  

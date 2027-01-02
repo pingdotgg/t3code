@@ -85,6 +85,11 @@ const INSTALL_APPLY_GRACE_MS = 5 * 60_000;
 
 type UpdateAction = "check" | "download" | "install" | "install-recovery" | "channel";
 
+interface FeedRefreshResult {
+  /** The refresh ran but could not read the feed, so the state's offer is from an earlier one. */
+  readonly feedFailed: boolean;
+}
+
 interface DesktopPreparedUpdateInstallResult extends DesktopUpdateActionResult {
   readonly failed: boolean;
 }
@@ -250,8 +255,12 @@ export class DesktopUpdates extends Context.Service<
     readonly check: (
       reason: string,
       options?: { readonly allowDowngrade?: boolean },
-    ) => Effect.Effect<DesktopUpdateCheckResult>;
+    ) => Effect.Effect<DesktopUpdateCheckResult & FeedRefreshResult>;
     readonly download: Effect.Effect<DesktopUpdateActionResult>;
+    /** Judges the offer its own feed refresh leaves, and transfers nothing when that is refused. */
+    readonly downloadAccepted: (
+      accepts: (version: string) => boolean,
+    ) => Effect.Effect<DesktopUpdateActionResult & FeedRefreshResult>;
     readonly install: Effect.Effect<DesktopUpdateActionResult>;
     readonly installPrepared: (
       expectedVersion: string,
@@ -823,6 +832,7 @@ export const make = Effect.gen(function* () {
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     source: "background" | "explicit",
     minimumVersion?: string,
+    accepts?: (version: string) => boolean,
   ) {
     const admission = yield* Effect.scoped(
       admitAfterCheck(
@@ -848,11 +858,12 @@ export const make = Effect.gen(function* () {
       ),
     );
     if (admission === "refused") {
-      return { accepted: false, completed: false };
+      return { accepted: false, completed: false, feedFailed: false };
     }
 
     const offered = yield* Ref.get(updateStateRef);
     let state = offered;
+    let feedFailed = false;
     return yield* Effect.gen(function* () {
       if (source === "explicit") {
         // electron-updater downloads what its last check found, which can be hours old.
@@ -870,6 +881,7 @@ export const make = Effect.gen(function* () {
               }).pipe(Effect.as(false)),
           }),
         );
+        feedFailed = !checked;
         // That earlier result can be older than the version a recovery must restore.
         if (!checked && minimumVersion !== undefined) {
           yield* failDownload(`Could not check for ${minimumVersion} again.`);
@@ -887,6 +899,9 @@ export const make = Effect.gen(function* () {
         return { accepted: true, completed: false };
       }
       if (state.status !== "available" || state.availableVersion === null) {
+        return { accepted: true, completed: false };
+      }
+      if (accepts !== undefined && !accepts(state.availableVersion)) {
         return { accepted: true, completed: false };
       }
       const attemptPath = environment.path.join(
@@ -947,6 +962,7 @@ export const make = Effect.gen(function* () {
         });
       }),
       Effect.ensuring(finishUpdateAction("download")),
+      Effect.map((result) => ({ ...result, feedFailed })),
     );
   });
 
@@ -1643,6 +1659,18 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const downloadExplicitly = Effect.fn("desktop.updates.download")(function* (
+    accepts?: (version: string) => boolean,
+  ) {
+    const result = yield* downloadAvailableUpdate("explicit", undefined, accepts);
+    return {
+      accepted: result.accepted,
+      completed: result.completed,
+      feedFailed: result.feedFailed,
+      state: yield* Ref.get(updateStateRef),
+    };
+  });
+
   return DesktopUpdates.of({
     getState: Ref.get(updateStateRef),
     isActionActive: activeUpdateAction.pipe(Effect.map(Option.isSome)),
@@ -1849,23 +1877,19 @@ export const make = Effect.gen(function* () {
       if (!(yield* Ref.get(updaterConfiguredRef))) {
         return {
           checked: false,
+          feedFailed: false,
           state: yield* Ref.get(updateStateRef),
         };
       }
       const checked = yield* checkForUpdates(reason, "acquire", options?.allowDowngrade === true);
       return {
         checked,
+        feedFailed: checked && (yield* Ref.get(lastCheckFailedRef)),
         state: yield* Ref.get(updateStateRef),
       };
     }),
-    download: Effect.gen(function* () {
-      const result = yield* downloadAvailableUpdate("explicit");
-      return {
-        accepted: result.accepted,
-        completed: result.completed,
-        state: yield* Ref.get(updateStateRef),
-      };
-    }).pipe(Effect.withSpan("desktop.updates.download")),
+    download: downloadExplicitly(),
+    downloadAccepted: downloadExplicitly,
     install: installWithExpectedVersion().pipe(
       Effect.map(({ accepted, completed, state }) => ({ accepted, completed, state })),
     ),

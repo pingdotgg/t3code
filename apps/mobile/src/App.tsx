@@ -1,3 +1,5 @@
+import { setClockFormat } from "@t3tools/client-runtime/clock-format";
+import { mobilePreferencesAtom, readMobilePreferences } from "./state/preferences";
 import { installPermissionUpdateNotice } from "./features/connection/permissionUpdateNotice";
 import { installComposerAttachmentUploads } from "./state/composer-attachment-uploads";
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
@@ -20,7 +22,6 @@ import {
   type NavigationState,
 } from "@react-navigation/native";
 import * as Function from "effect/Function";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
@@ -42,6 +43,7 @@ import {
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
+  setInAppNotifications,
 } from "./features/agent-awareness/notificationNavigation";
 import {
   installAppShortcuts,
@@ -74,7 +76,9 @@ import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import {
+  APP_LINK_PREFIXES,
   consumeInitialAppURL,
+  preserveAbsoluteFileLinkPath,
   restoreDraftLinkState,
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
@@ -169,7 +173,7 @@ const linkingConfig = {
 
 function getAppStateFromPath(path: string, options: Parameters<typeof getStateFromPath>[1]) {
   return Function.pipe(
-    getStateFromPath(path, options),
+    getStateFromPath(preserveAbsoluteFileLinkPath(path), options),
     (state) => restoreDraftLinkState(state, path),
     (state) => restoreSettingsLinkState(state, settingsLinkPage()),
     takeThreadPromptLink,
@@ -192,28 +196,22 @@ async function readInitialURL(): Promise<string | null> {
     cloudConfigured: hasCloudPublicConfig(),
     isAndroid: Platform.OS === "android",
   });
-  return url ?? (await launchWorkspaceURL());
+  return url === null ? launchWorkspaceURL() : preserveAbsoluteFileLinkPath(url);
 }
 
 const appLinking = {
-  prefixes: [
-    Linking.createURL("/"),
-    "t3code://",
-    "t3code-dev://",
-    "t3code-preview://",
-    DEFAULT_HOSTED_APP_URL,
-  ],
+  prefixes: [Linking.createURL("/"), ...APP_LINK_PREFIXES],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
-  ...(Platform.OS === "android" && {
-    subscribe(listener: (url: string) => void) {
-      const subscription = Linking.addEventListener("url", ({ url }) => {
-        if (rootNavigationRef.isReady()) takeCachedAndroidNotificationPath(Linking, url);
-        listener(url);
-      });
-      return () => subscription.remove();
-    },
-  }),
+  subscribe(listener: (url: string) => void) {
+    const subscription = Linking.addEventListener("url", ({ url }) => {
+      if (Platform.OS === "android" && rootNavigationRef.isReady()) {
+        takeCachedAndroidNotificationPath(Linking, url);
+      }
+      listener(preserveAbsoluteFileLinkPath(url));
+    });
+    return () => subscription.remove();
+  },
   // Not async: React Navigation renders nothing until a promise resolves.
   getInitialURL: () => {
     const launch = knownLaunchURL();
@@ -328,6 +326,15 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  appAtomRegistry.subscribe(
+    mobilePreferencesAtom,
+    () => {
+      const preferences = readMobilePreferences();
+      setClockFormat(preferences.timestampFormat ?? "locale");
+      setInAppNotifications(preferences.inAppNotificationsEnabled !== false);
+    },
+    { immediate: true },
+  ),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installStoreUpdateChecks(),

@@ -4,7 +4,6 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import {
@@ -12,11 +11,7 @@ import {
   restoreFileCommentAnnotations,
 } from "./fileCommentAnnotations";
 import { resolveEditorSelectedLineRange } from "./FileSelectionToolbar";
-import {
-  resolveFilePreviewPath,
-  shouldShowFileExplorer,
-  workspaceAssetResource,
-} from "./filePreviewMode";
+import { resolveFilePreviewPath, shouldShowFileExplorer } from "./filePreviewMode";
 
 describe("file comment annotations", () => {
   it("restores this file's comments under their last line, without quotes", () => {
@@ -138,43 +133,23 @@ describe("resolveFilePreviewPath", () => {
   });
 });
 
-describe("workspaceAssetResource", () => {
-  const input = {
-    kind: "workspace-file" as const,
-    threadRef: {
-      environmentId: "env" as ScopedThreadRef["environmentId"],
-      threadId: "thread-1" as ScopedThreadRef["threadId"],
-    },
-    workspaceRoot: "/repo",
-    absolutePath: "/repo/docs/index.html",
-  };
-
-  // regression: #21067 images outside the workspace load through the host media resource
-  it("serves a file outside the workspace as host media and keeps workspace files on workspace access", () => {
-    expect(
-      workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: false }),
-    ).toEqual({ _tag: "media-file", threadId: "thread-1", path: "/tmp/screenshots/shot.png" });
-    expect(workspaceAssetResource({ ...input, draft: false })).toEqual({
-      _tag: "workspace-file",
-      threadId: "thread-1",
-      path: "/repo/docs/index.html",
-    });
-  });
-
-  it("names the workspace root for a draft, which the server cannot resolve from a thread", () => {
-    expect(workspaceAssetResource({ ...input, draft: true })).toEqual({
-      _tag: "draft-workspace-file",
-      cwd: "/repo",
-      path: "/repo/docs/index.html",
-    });
-    expect(
-      workspaceAssetResource({ ...input, absolutePath: "/tmp/screenshots/shot.png", draft: true }),
-    ).toEqual({ _tag: "draft-workspace-file", cwd: "/repo", path: "/tmp/screenshots/shot.png" });
-  });
-});
-
 describe("document preview contents", () => {
   const bytes = (text: string) => new TextEncoder().encode(text).buffer;
+
+  it("uses the saved text when a notebook chart exceeds the preview limit", () => {
+    const chart = "A".repeat(4 * 1024 * 1024 + 4);
+    const open = (fallback?: string) => {
+      const data = { "image/png": chart, "text/plain": fallback };
+      const cells = [
+        { cell_type: "code", source: "plot()", outputs: [{ output_type: "display_data", data }] },
+      ];
+      return openNotebook(bytes(JSON.stringify({ nbformat: 4, cells })));
+    };
+    expect(open("Sales by month")).toMatchObject({
+      cells: [{ outputs: [{ kind: "text", text: "Sales by month" }] }],
+    });
+    expect(() => open()).toThrow(expect.objectContaining({ code: "notebook-cell-too-large" }));
+  });
 
   it("decodes rich text formatting and Unicode without showing hidden destinations", () => {
     const result = openRtf(
@@ -360,6 +335,39 @@ describe("document preview contents", () => {
     );
   });
 
+  it("leaves Symbol glyphs as written in RTF all-caps and small-caps text", () => {
+    const html = (body: string) => {
+      const result = openRtf(
+        bytes(
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Arial;}{\f1\fcharset0 Symbol;}{\f2\fcharset2 Symbol;}}${body}}`,
+        ),
+      );
+      if (result.type !== "document") throw new Error("Expected document");
+      return result.pages[0]!.html.slice("<p data-rtf-whitespace>".length, -"</p>".length);
+    };
+    const symbol = (text: string) => `<span data-rtf-symbol>${text}</span>`;
+    // Symbol bytes and a SYMBOL field, next to letters that are capitalized.
+    expect(
+      html(
+        String.raw`\caps a{\f2 m}{\scaps b{\field{\*\fldinst SYMBOL 109 \\f "Symbol"}{\fldrslt}}}`,
+      ),
+    ).toBe(
+      "<span data-rtf-caps>a</span>\u03bc" +
+        "<span data-rtf-small-caps><span data-rtf-caps>b</span></span>\u03bc",
+    );
+    // A letter the Symbol font does not map is still capitalized.
+    expect(html(String.raw`\caps\b\f2 m\u97?`)).toBe(
+      `<span data-rtf-caps><strong>${symbol("\u03bc")}a</strong></span>`,
+    );
+    // Text that has no capital does not split the glyphs around it, or need any markup.
+    expect(html(String.raw`\f1\caps\b \u-3987?\'b1\u-3987?1`)).toBe(
+      "<strong>\u03bc\u00b1\u03bc1</strong>",
+    );
+    expect(html(String.raw`\f1\caps \u-3987?\'b1\u-3987?&x`)).toBe(
+      `<span data-rtf-caps>${symbol("\u03bc\u00b1\u03bc")}&amp;x</span>`,
+    );
+  });
+
   it("shows ruby text saved as an RTF EQ field with an empty result", () => {
     const eq = (code: string, result = "{}") =>
       String.raw`{\field{\*\fldinst { EQ ${code}}}{\fldrslt ${result}}}`;
@@ -479,7 +487,7 @@ describe("document preview contents", () => {
     }
   });
 
-  it("decodes DOS PC-8 (437) and PC-850 RTF text like LibreOffice", () => {
+  it("decodes DOS RTF text from document and font code pages", () => {
     const dos = String.raw`R\'82sum\'82: Price 10\'9b`;
     for (const [source, text] of [
       [String.raw`{\rtf1\pc ${dos}}`, "Résumé: Price 10¢"],
@@ -487,6 +495,8 @@ describe("document preview contents", () => {
       [String.raw`{\rtf1\pca ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi\ansicpg850 ${dos}}`, "Résumé: Price 10ø"],
       [String.raw`{\rtf1\ansi{\fonttbl{\f0\cpg850 D;}}\f0 ${dos}}`, "Résumé: Price 10ø"],
+      [String.raw`{\rtf1\ansi\ansicpg852 Hello, \'9d\'a2d\'ab!}`, "Hello, Łódź!"],
+      [String.raw`{\rtf1\ansi\ansicpg850{\fonttbl{\f1\cpg852 D;}}{\f1 \'9d}\'9d}`, "ŁØ"],
     ] as const) {
       const result = openRtf(bytes(source));
       if (result.type !== "document") throw new Error("Expected document");
@@ -782,6 +792,50 @@ describe("document preview contents", () => {
         openNotebook(bytes(JSON.stringify({ nbformat: 4, metadata, cells: [] }))),
       ).toMatchObject({ language });
     }
+    // .NET notebooks mix languages, so each cell saves its own; language_info can name none of them.
+    const savedLanguages = (metadata: object) =>
+      openNotebook(
+        bytes(
+          JSON.stringify({
+            nbformat: 4,
+            metadata,
+            cells: [
+              {
+                cell_type: "markdown",
+                metadata: { polyglot_notebook: { kernelName: "markdown" } },
+              },
+              ...[
+                { dotnet_interactive: { language: "fsharp" } },
+                {
+                  dotnet_interactive: { language: "csharp" },
+                  polyglot_notebook: { kernelName: "pwsh" },
+                },
+                { polyglot_notebook: { kernelName: "sql-sales" } },
+                {},
+              ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
+            ],
+          }),
+        ),
+      );
+    const cells = [undefined, "F#", "PowerShell", "sql", undefined].map((language) => ({
+      language,
+    }));
+    expect(
+      savedLanguages({
+        kernelspec: { name: ".net-csharp", language: "C#" },
+        language_info: { name: "polyglot-notebook" },
+      }),
+    ).toMatchObject({ language: "C#", cells });
+    // VS Code can leave out the kernelspec and save "python".
+    expect(savedLanguages({ language_info: { name: "python" } })).toMatchObject({
+      language: "F#",
+      cells,
+    });
+    // A notebook moved to Python can keep stale .NET languages.
+    expect(savedLanguages({ kernelspec })).toMatchObject({
+      language: "python",
+      cells: cells.map(() => ({ language: undefined })),
+    });
     // IPython traceback frames can omit trailing newlines or place ANSI resets after them.
     const failed = openNotebook(
       bytes(

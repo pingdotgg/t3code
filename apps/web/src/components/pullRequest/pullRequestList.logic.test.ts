@@ -31,6 +31,7 @@ import {
   applyPullRequestOverrides,
   settlePullRequestOverrides,
   isPullRequestSearchShortcut,
+  withDiffStat,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
@@ -95,6 +96,32 @@ describe("visible pull request line-count targets", () => {
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
       { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
+  });
+});
+
+describe("rows with separately loaded line counts", () => {
+  it("keeps a measured row until its own counts change", () => {
+    const row = entry({ number: 1, additions: 0, deletions: 0 });
+    const count = (number: number, additions: number, deletions: number) => ({
+      environmentId: ENV_1,
+      projectId: "project-1",
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number,
+      additions,
+      deletions,
+    });
+    const first = mergePullRequestDiffStats(new Map(), [count(1, 5, 2)]);
+    const measured = withDiffStat(row, first);
+    expect(measured).toEqual({ ...row, additions: 5, deletions: 2 });
+
+    const unrelated = mergePullRequestDiffStats(first, [count(1, 5, 2), count(2, 1, 1)]);
+    expect(withDiffStat(row, unrelated)).toBe(measured);
+
+    const moreDeletions = mergePullRequestDiffStats(unrelated, [count(1, 5, 3)]);
+    expect(withDiffStat(row, moreDeletions)).toEqual({ ...row, additions: 5, deletions: 3 });
+    const moreAdditions = mergePullRequestDiffStats(moreDeletions, [count(1, 6, 3)]);
+    expect(withDiffStat(row, moreAdditions)).toEqual({ ...row, additions: 6, deletions: 3 });
   });
 });
 
@@ -329,7 +356,15 @@ describe("partitioning with the hosts' own priority reads", () => {
       viewerReviewRequested: true,
       updatedAt: "2026-06-02T00:00:00Z",
     });
-    const groups = partitionPullRequestsWithPriority([], [both], [both, requestedOlder, requested]);
+    const respelled = (row: typeof both) => ({
+      ...row,
+      url: row.url.replace("pingdotgg", "PingDotGG"),
+    });
+    const groups = partitionPullRequestsWithPriority(
+      [respelled(requested), respelled(both)],
+      [both],
+      [respelled(both), requestedOlder, requested],
+    );
     expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested"]);
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
     expect(groups[1]!.entries.map((item) => item.number)).toEqual([2, 3]);
@@ -405,7 +440,10 @@ describe("merging the environments' own listings", () => {
     const rows = reverse ? [newer, older] : [older, newer];
     const merged = mergePullRequestLists([
       ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
-      [ENV_2, answer({ entries: [older] })],
+      [
+        ENV_2,
+        answer({ entries: [{ ...older, url: older.url.replace("pingdotgg", "PingDotGG") }] }),
+      ],
     ]);
     expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
   });

@@ -2,6 +2,7 @@ import {
   createPreviewFramePainter,
   createPreviewStreamClient,
   previewStreamControlLabel,
+  previewStreamKey,
   previewStreamModifiers,
   previewStreamShortcutEditsInput,
   type PreviewStreamClient,
@@ -43,6 +44,8 @@ import { toastManager } from "~/components/ui/toast";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { isWindowInView, subscribeWindowInView } from "~/lib/documentActivity";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
@@ -79,12 +82,6 @@ const WHEEL_LINE_PX = 16;
 // The server answers a new viewer with a still within seconds, so silence means Chromium is not painting.
 const NO_FRAME_TIMEOUT_MS = 10_000;
 
-const subscribeDocumentVisibility = (onStoreChange: () => void) => {
-  if (typeof document === "undefined") return () => {};
-  document.addEventListener("visibilitychange", onStoreChange);
-  return () => document.removeEventListener("visibilitychange", onStoreChange);
-};
-const getDocumentHidden = () => typeof document !== "undefined" && document.hidden;
 const getServerDocumentHidden = () => false;
 
 type MouseInput = Extract<PreviewStreamInput, { type: "mouse" }>;
@@ -271,9 +268,10 @@ export function ServerBrowserSurface(props: {
   const [accessDenied, setAccessDenied] = useState(false);
   const connectedRef = useRef(false);
   const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const view = useOwnerWindow();
   const documentHidden = useSyncExternalStore(
-    subscribeDocumentVisibility,
-    getDocumentHidden,
+    (onStoreChange) => subscribeWindowInView(onStoreChange, view),
+    () => !isWindowInView(view),
     getServerDocumentHidden,
   );
   const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
@@ -327,9 +325,13 @@ export function ServerBrowserSurface(props: {
     clientRef.current?.send(input);
   };
 
-  const clearInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
+  const cancelInputFrame = () => {
+    if (inputFrameRef.current !== null) view.cancelAnimationFrame(inputFrameRef.current);
     inputFrameRef.current = null;
+  };
+
+  const clearInput = () => {
+    cancelInputFrame();
     pendingMoveRef.current = pendingWheelRef.current = null;
     mouseButtonsRef.current = 0;
     mouseClicksRef.current = { left: 1, middle: 1, right: 1, none: 1 };
@@ -343,8 +345,7 @@ export function ServerBrowserSurface(props: {
   };
 
   const flushInput = () => {
-    if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    inputFrameRef.current = null;
+    cancelInputFrame();
     const move = pendingMoveRef.current;
     const wheel = pendingWheelRef.current;
     pendingMoveRef.current = null;
@@ -391,7 +392,8 @@ export function ServerBrowserSurface(props: {
   };
 
   const scheduleFlush = () => {
-    if (inputFrameRef.current === null) inputFrameRef.current = requestAnimationFrame(flushInput);
+    if (inputFrameRef.current === null)
+      inputFrameRef.current = view.requestAnimationFrame(flushInput);
   };
 
   const queueWheel = (point: PagePoint, deltaX: number, deltaY: number, modifiers: number) => {
@@ -444,7 +446,7 @@ export function ServerBrowserSurface(props: {
 
   const focusInput = () => inputRef.current?.focus({ preventScroll: true });
   const focusAuthUsername = useStableCallback((field: HTMLInputElement | null) => {
-    if (field && document.activeElement === inputRef.current) {
+    if (field && view.document.activeElement === inputRef.current) {
       field.focus({ preventScroll: true });
     }
   });
@@ -562,7 +564,7 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
-        paused: getDocumentHidden(),
+        paused: !isWindowInView(view),
       },
       {
         onFrame: (jpeg) => {
@@ -631,7 +633,7 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
-            syncNoFrameTimer(getDocumentHidden());
+            syncNoFrameTimer(!isWindowInView(view));
             return;
           }
           syncNoFrameTimer(true);
@@ -681,6 +683,7 @@ export function ServerBrowserSurface(props: {
     tabId,
     threadId,
     unavailable,
+    view,
     visible,
   ]);
 
@@ -714,14 +717,6 @@ export function ServerBrowserSurface(props: {
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
   }, [pagePoint, queueWheel]);
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending input animation frame when the component unmounts
-  useEffect(
-    () => () => {
-      if (inputFrameRef.current !== null) cancelAnimationFrame(inputFrameRef.current);
-    },
-    [],
-  );
 
   const handlePointer = (event: PointerEvent<HTMLCanvasElement>) => {
     if (controlRef.current?.controller !== "you") return;
@@ -913,7 +908,8 @@ export function ServerBrowserSurface(props: {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
+    const key = previewStreamKey(event);
+    if (shortcut && key.toLowerCase() === "v") return;
     if (event.shiftKey && event.key === "Insert") return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
@@ -926,11 +922,7 @@ export function ServerBrowserSurface(props: {
     const keyId = event.code || event.key;
     if (keyId) {
       if (action === "down") {
-        pressedKeysRef.current.set(keyId, {
-          key: event.key,
-          code: event.code,
-          keyCode: event.keyCode,
-        });
+        pressedKeysRef.current.set(keyId, { key, code: event.code, keyCode: event.keyCode });
       } else {
         pressedKeysRef.current.delete(keyId);
       }
@@ -938,7 +930,7 @@ export function ServerBrowserSurface(props: {
     send({
       type: "key",
       action,
-      key: event.key,
+      key,
       code: event.code,
       keyCode: event.keyCode,
       ...(action === "down" && text !== undefined ? { text } : {}),
@@ -954,7 +946,7 @@ export function ServerBrowserSurface(props: {
       event.ctrlKey !== event.metaKey &&
       !event.altKey &&
       !event.shiftKey &&
-      ["c", "x"].includes(event.key.toLowerCase());
+      ["c", "x"].includes(key.toLowerCase());
     // The app skips its own shortcuts for a cancelled key, so leave a bound one alone.
     if (
       copiesOrCuts ||
@@ -968,10 +960,10 @@ export function ServerBrowserSurface(props: {
   };
 
   const handleInput = (event: FormEvent<HTMLTextAreaElement>) => {
-    const native = event.nativeEvent;
-    if (native instanceof InputEvent && native.isComposing) return;
+    const native = event.nativeEvent as InputEvent;
+    if (native.isComposing) return;
     const textarea = event.currentTarget;
-    const inputType = native instanceof InputEvent ? native.inputType : "";
+    const inputType = native.inputType;
     if (keySentRef.current) keySentRef.current = false;
     else if (inputType === "deleteContentBackward") sendKeyPress(BACKSPACE);
     else if (inputType === "deleteContentForward") sendKeyPress(DELETE);

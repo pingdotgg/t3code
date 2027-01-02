@@ -50,6 +50,7 @@ vi.mock("../../components/EnvironmentMachineSymbol", () => ({
   EnvironmentMachineSymbol: () => null,
   ENVIRONMENT_MACHINE_SYMBOLS: {},
 }));
+vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
 vi.mock("../../components/ui/Menu", () => ({
   Menu: ({
     actions,
@@ -75,6 +76,8 @@ vi.mock("../layout/workspace/useSelectWorkspaceDetail", () => ({
   useSelectWorkspaceDetail: () => vi.fn(),
 }));
 vi.mock("../../state/threads", () => ({ threadFamilies: {} }));
+vi.mock("../../state/cloudLink", () => ({ cloudLinkStateAtom: () => null }));
+vi.mock("./settings-navigation", () => ({ pushSettingsPage: () => {} }));
 vi.mock("../../lib/copyTextWithHaptic", () => ({ tryCopyTextWithHaptic: vi.fn() }));
 vi.mock("../voice-input/useVoiceInputController", () => ({
   useVoiceInputController: () => ({ blocksSubmission: false }),
@@ -134,6 +137,7 @@ vi.mock("../../lib/modelOptions", () => ({
 }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: () => true,
+  useEnvironmentScope: () => true,
   usePreparedConnection: () => ({ _tag: "None" }),
 }));
 vi.mock("../../state/server", () => ({
@@ -256,6 +260,34 @@ describe("scheduled task batched edits", () => {
     expect({ ...live, ...mocks.upsert.mock.lastCall?.[0].input }).toMatchObject({
       schedule: { type: "interval", everyMs: 3_600_000 },
       prompt: live.prompt,
+      enabled: false,
+    });
+  });
+  it.each([
+    { weekdays: [1, 2], restore: "Mon" },
+    { weekdays: [0, 1, 2, 3, 4, 5, 6], restore: "Every day" },
+  ])("keeps a later schedule change after restoring $restore", async ({ weekdays, restore }) => {
+    const task = mocks.tasks[0]!;
+    const schedule = { type: "fixed_time", timeOfDay: "05:00", weekdays } as const;
+    const initial = { ...task, schedule };
+    mocks.tasks = [initial];
+    act(() =>
+      startScheduledTaskEditor({
+        environmentId: EnvironmentId.make("environment"),
+        environmentLabel: "Environment",
+        draft: editDraft(initial),
+      }),
+    );
+    await act(async () => button("Select Mon").click());
+    await act(async () => button(`Select ${restore}`).click());
+
+    const friday = { ...schedule, weekdays: [5] };
+    mocks.tasks = [{ ...task, schedule: friday, prompt: "Updated prompt" }];
+    await act(async () => button("Toggle enabled").click());
+    await act(async () => button("Save changes").click());
+    expect(mocks.upsert.mock.lastCall?.[0].input).toMatchObject({
+      schedule: friday,
+      prompt: "Updated prompt",
       enabled: false,
     });
   });

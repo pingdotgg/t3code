@@ -1,4 +1,16 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
+
+/** The URL prefixes of app links, besides the one this build's own scheme gives. */
+export const APP_LINK_PREFIXES = [
+  "t3code://",
+  "t3code-dev://",
+  "t3code-preview://",
+  DEFAULT_HOSTED_APP_URL,
+];
+
+/** The path of a link to the thread screen. */
+export const THREAD_LINK_PATH = "threads/:environmentId?/:threadId?";
 
 /**
  * The Expo dev client launches the app via
@@ -81,6 +93,17 @@ export function takeCachedAndroidNotificationPath(
  * wildcard; it reads that as a one-segment param named `path*`.
  */
 export const FILE_PATH_LINK_PARAM = ":path(.+)";
+
+const ABSOLUTE_FILE_LINK =
+  /^((?:[a-z][\w+.-]*:)?\/*(?:[^/?#]+\/+(?:--\/+)?)?(?:threads\/[^/?#]+\/[^/?#]+|new\/draft)\/files)\/\/(?=[^/?#])/i;
+
+/**
+ * Encodes the leading slash of an absolute path in a file link (`files//home/a.ts`), because React
+ * Navigation collapses `//` both when it strips the URL prefix and when it parses the path.
+ */
+export function preserveAbsoluteFileLinkPath(pathOrUrl: string): string {
+  return pathOrUrl.replace(ABSOLUTE_FILE_LINK, "$1/%2F");
+}
 
 /** Keep the published draft URLs while using the root thread screen. */
 export function restoreDraftLinkState(

@@ -26,7 +26,12 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
+import {
+  type NewChatDraft,
+  newChatDraftAtom,
+  selectNewChatProject,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { readNewThreadProject } from "../../state/newThreadProject.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
@@ -75,6 +80,7 @@ function PickerRow(props: {
   readonly leading: React.ReactNode;
   readonly title: string;
   readonly subtitle: string;
+  readonly detail?: string | undefined;
   readonly disabled?: boolean;
   readonly onPress: () => void;
 }) {
@@ -115,6 +121,11 @@ function PickerRow(props: {
           {middleEllipsis(props.subtitle, SUBTITLE_MAX_CHARS)}
         </Text>
       </View>
+      {props.detail === undefined ? null : (
+        <Text fontSize={12} color={theme.muted}>
+          {props.detail}
+        </Text>
+      )}
       <Icon name="chevron.right" size={12} color={theme.chevron} />
     </View>
   );
@@ -130,6 +141,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const projectSortOrder = useAtomValue(preferencesAtom, (p) => p.projectSortOrder);
   const [query, setQuery] = useState("");
   // A scratch folder still being created must not land after another choice or after leaving.
   const pendingScratchRef = useRef<AbortController | null>(null);
@@ -155,10 +167,10 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
           ),
           threads,
           pendingTasks: [],
-          projectSortOrder: "updated_at",
+          projectSortOrder,
         }),
       ),
-    [allProjects, projectGroupingMode, threads, m],
+    [allProjects, projectGroupingMode, projectSortOrder, threads, m],
   );
   // The scratch folder has its own row above the list.
   const listed = scopes.filter(
@@ -197,12 +209,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
     dismissKeyboard();
-    updateNewChat({
-      environmentId: project.environmentId,
-      projectId: project.id,
-      baseBranch: null,
-      repositories: null,
-    });
+    selectNewChatProject(project.environmentId, project.id);
     navigation.goBack();
   };
   const startScratch = async () => {
@@ -334,6 +341,9 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
                           )}`,
                         )
                       : project.workspaceRoot
+                  }
+                  detail={
+                    scope.offline ? m(msg({ context: "connection status" })`Offline`) : undefined
                   }
                   onPress={() => choose(project)}
                 />

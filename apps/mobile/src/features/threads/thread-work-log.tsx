@@ -1,3 +1,5 @@
+import { useTimestampFormat } from "./useMessageTimeFormatter";
+import { formatDateAndTime, formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -475,6 +477,12 @@ function workLogRowsHeight(
   return activities.length * rowHeight + Math.max(0, activities.length - 1) * WORK_ROW_GAP;
 }
 
+/** A finished agent's notice shows its whole label, so its row is as tall as its text. */
+export function workRowWraps(row: ThreadFeedActivity): boolean {
+  const { item } = row.projectedItem;
+  return item.type === "notification" && notificationChildThreadId(item.source) !== undefined;
+}
+
 export function collapsedWorkLogHeight(
   activities: ReadonlyArray<ThreadFeedActivity>,
   continues = false,
@@ -913,7 +921,7 @@ function ThreadWorkGroupList(props: {
     };
   }, [handleMetricsChange]);
   const getFixedItemSize = (row: ThreadFeedActivity, index: number) =>
-    props.expandedRows[row.id] || props.rowSizing.fixedRowHeight === undefined
+    props.expandedRows[row.id] || workRowWraps(row) || props.rowSizing.fixedRowHeight === undefined
       ? heightsFixed
         ? initialHeights.get(row.id)
         : undefined
@@ -943,7 +951,10 @@ function ThreadWorkGroupList(props: {
         showImmediately={
           initialScrollIndex === undefined &&
           props.rowSizing.fixedRowHeight !== undefined &&
-          !props.activities.some((row) => props.expandedRows[row.id] && !initialHeights.has(row.id))
+          !props.activities.some(
+            (row) =>
+              (props.expandedRows[row.id] || workRowWraps(row)) && !initialHeights.has(row.id),
+          )
         }
         getFixedItemSize={getFixedItemSize}
         initialScrollIndex={initialScrollIndex}
@@ -1227,6 +1238,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+  const timeFormat = useTimestampFormat();
   const noticeSettings = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? serverEnvironment.settingsValueAtom(props.environmentId)
@@ -1254,16 +1266,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
-    const timestamp = new Date(row.createdAt);
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
+      ? `${formatShortDateAndTime(resetAt, timeFormat)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
       ? resetTime
@@ -1304,15 +1310,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={formatDateAndTime(row.createdAt, timeFormat)}
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {timestamp.toLocaleString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
+              {formatShortDateAndTime(row.createdAt, timeFormat)}
             </Text>
           </View>
           {!warning ? (

@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ServerConfig from "../config.ts";
+import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
@@ -57,6 +58,8 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly folderForThread?: ManagedProjectFolders.ManagedProjectFolders["Service"]["folderForThread"];
+  readonly onBranchProbe?: (cwd: string) => void;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -130,8 +133,21 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
           scratchRoot: Effect.succeedNone,
           settledScratchRoot: Effect.succeedNone,
           isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
+          folderForThread: options.folderForThread ?? (() => Effect.succeedNone),
           namedProjectsRoot: "/projects",
+        }),
+      ),
+    ),
+    Layer.effect(
+      GitWorkflow.GitWorkflowService,
+      Effect.map(GitWorkflow.GitWorkflowService, (service) =>
+        GitWorkflow.GitWorkflowService.of({
+          ...service,
+          currentBranch: (cwd) =>
+            Effect.suspend(() => {
+              options.onBranchProbe?.(cwd);
+              return service.currentBranch(cwd);
+            }),
         }),
       ),
     ),
@@ -910,6 +926,69 @@ it.live("a chosen thread or task title names the branch without asking a model",
   ),
 );
 
+it.live("a task delegated into No project does not ask Git for its new folder's branch", () =>
+  withGitRepo("launch-scratch-child-", ({ tmp, repo }) => {
+    const probed: string[] = [];
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folders = ["launched", "delegated"].map((name) => path.join(tmp, name));
+      for (const folder of folders) yield* fs.makeDirectory(folder);
+      const remaining = [...folders];
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        folderForThread: () => Effect.sync(() => Option.fromNullishOr(remaining.shift())),
+        onBranchProbe: (cwd) => probed.push(cwd),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "command:launch:scratch",
+            thread: "thread:scratch",
+            message: "Start",
+          }),
+        );
+        const parent = yield* preparationSettled(launched.threadId);
+        assert.equal(parent.thread.worktreePath, folders[0]);
+
+        // As delegate_task does for a child in No project.
+        const commandId = CommandId.make("command:delegate:scratch");
+        const worktreePath = yield* launches.admitChild({ commandId, projectId, text: "Look" });
+        assert(worktreePath !== undefined);
+        const run = parent.runs[0]!;
+        const { storedEvents } = yield* threads.dispatch({
+          type: "delegated_task.request",
+          commandId,
+          parentThreadId: parent.thread.id,
+          parentRunId: run.id,
+          parentNodeId: run.rootNodeId!,
+          projectId,
+          task: "Look",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          workspaceStrategy: { type: "existing_worktree", worktreePath },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const child = storedEvents.flatMap(({ event }) =>
+          event.type === "run.created" ? [event.payload] : [],
+        )[0]!;
+        yield* launches.prepareRun({ commandId, threadId: child.threadId, runId: child.id });
+        const settled = yield* preparationSettled(child.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        assert.equal(settled.thread.worktreePath, folders[1]);
+        assert.deepEqual(
+          probed.filter((cwd) => folders.includes(cwd)),
+          [],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    });
+  }),
+);
+
 it.live("a custom generated branch name that is taken gets a free suffix", () =>
   withGitRepo("launch-custom-taken-", ({ repo, git }) =>
     Effect.gen(function* () {
@@ -946,6 +1025,8 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
       const command = (args: ReadonlyArray<string>) =>
         git.execute({ operation: "launch-test", cwd: repo, args });
       yield* command(["branch", "feature/idle"]);
+      yield* command(["remote", "add", "origin", repo]);
+      yield* command(["update-ref", "refs/remotes/origin/feature/idle", "HEAD"]);
       yield* command(["branch", temporaryBranch]);
       yield* command(["tag", "refs/heads/feature/tagged"]);
       yield* command(["worktree", "add", "-b", "feature/taken", `${tmp}/taken`]);
@@ -978,9 +1059,33 @@ it.live("refuses a new worktree whose explicit branch already exists", () =>
             ["feature/tagged", "accepted"],
           ],
         );
+        assert.deepEqual(yield* check("review-idle", "idle"), [
+          "review-idle",
+          "ThreadLaunchBaseRefError",
+        ]);
+        assert.deepEqual(yield* check("review-tag", "tagged"), [
+          "review-tag",
+          "ThreadLaunchBaseRefError",
+        ]);
+        yield* command(["remote", "add", "team/fork", repo]);
+        yield* command(["update-ref", "refs/remotes/team/fork/idle", "HEAD"]);
+        assert.deepEqual(yield* check("review-idle", "idle"), ["review-idle", "accepted"]);
         assert.deepEqual(yield* check("feature/taken", ":/initial"), [
           "feature/taken",
           "ThreadLaunchBranchExistsError",
+        ]);
+        const otherCase = Effect.forEach(["Feature/Idle", "Feature/Idle/topic"], (branch) =>
+          check(branch),
+        );
+        yield* command(["config", "core.ignoreCase", "false"]);
+        assert.deepEqual(yield* otherCase, [
+          ["Feature/Idle", "accepted"],
+          ["Feature/Idle/topic", "accepted"],
+        ]);
+        yield* command(["config", "core.ignoreCase", "true"]);
+        assert.deepEqual(yield* otherCase, [
+          ["Feature/Idle", "ThreadLaunchBranchExistsError"],
+          ["Feature/Idle/topic", "ThreadLaunchBranchConflictError"],
         ]);
       }).pipe(Effect.provide(fixture.layer));
     }),

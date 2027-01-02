@@ -163,10 +163,18 @@ describe("decodePreferences", () => {
       rawAudioEnabled: true,
       liveActivitiesEnabled: false,
       notificationsOnlyWhenNeeded: true,
+      inAppNotificationsEnabled: false,
+      timestampFormat: "24-hour",
+      projectSortOrder: "created_at",
+      confirmThreadUnpin: true,
+      confirmThreadArchive: true,
+      confirmThreadDelete: false,
+      confirmTerminalClose: false,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
+      usageLimitsShowOtherModels: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

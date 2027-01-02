@@ -9,6 +9,7 @@ export type VoiceTranscriptionOptions = {
 
 export type VoiceStreamingSession = {
   readonly finish: (options: VoiceTranscriptionOptions) => Promise<string>;
+  readonly cancel?: () => void;
 };
 
 export type PreparedVoiceTranscription = {
@@ -46,6 +47,22 @@ export class VoiceTranscriptionError extends Schema.TaggedError<VoiceTranscripti
     cause: Schema.optional(Schema.Defect()),
   },
 ) {}
+
+const isVoiceTranscriptionError = Schema.is(VoiceTranscriptionError);
+
+export const voiceConnectionLost = () =>
+  new VoiceTranscriptionError({
+    code: "transcription-failed",
+    ...translatableMessage(
+      msg("Connection lost. Your recording is saved; retry once reconnected."),
+    ),
+  });
+
+/** For a failed check before sending: only an answer from the host may end the recording. */
+export const keepUnlessRefused = (error: unknown): null => {
+  if (isVoiceTranscriptionError(error) && error.code !== "transcription-failed") throw error;
+  return null;
+};
 
 export function throwIfVoiceTranscriptionAborted(signal: AbortSignal): void {
   if (signal.aborted) {

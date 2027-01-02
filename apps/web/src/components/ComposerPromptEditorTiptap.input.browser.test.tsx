@@ -687,6 +687,20 @@ async function focusAt(editor: Editor, position: number | "end") {
   vi.runOnlyPendingTimers();
 }
 
+// A screen reader's Enter in browse mode clicks the placeholder element itself, which a mouse cannot reach.
+it("focuses the editor when a screen reader activates the placeholder text", async () => {
+  await using screen = await render(
+    <Composer value="" richTextEnabled skills={[]} placeholder="Ask anything" />,
+  );
+  screen
+    .getByText("Ask anything", { exact: true })
+    .element()
+    .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+  await expect.element(screen.getByRole("textbox")).toHaveFocus();
+  await userEvent.keyboard("hi");
+  await expect.element(screen.getByRole("textbox")).toHaveTextContent("hi");
+});
+
 describe("Markdown markers around styled text", () => {
   it.each([
     {
@@ -1232,12 +1246,17 @@ it.each([
 });
 
 it.each([
+  ["- [x] shipped", "shipped", "Ready\n", "- [ ] Ready\n- [x] shipped"],
+  ["- [x] done", "done", "Ready\n", "- [x] Ready\n- [ ] ", "replace"],
+  ["- [x] ", "", "Ready\n", "- [x] Ready\n- [ ] "],
+  ["- [ ] later", "later", "- [x] done\n- [ ] do ", "- [x] done\n- [ ] do later"],
   ["- [x] built", "built", "- [ ] test\n", "- [ ] test\n- [x] built"],
+  ["- [ ] next", "next", "- [x] built\n", "- [x] built\n- [ ] next"],
   ["- verbose\n- -help\n- version", "-help", "-", "- verbose\n- --help\n- version"],
   ["1. Intro\n2. May", "May", "2026. ", "1. Intro\n2. 2026. May"],
 ])(
   "keeps list markers when pasting at the start of an item in %j",
-  async (initial, target, pasted, result) => {
+  async (initial, target, pasted, result, mode = "insert") => {
     await using screen = await mountEditor(initial);
     const { editor } = screen;
     let at = -1;
@@ -1246,7 +1265,9 @@ it.each([
     });
     expect(at).toBeGreaterThan(0);
     await act(async () => {
-      editor.commands.setTextSelection(at);
+      editor.commands.setTextSelection(
+        mode === "replace" ? { from: at, to: at + target.length } : at,
+      );
       const clipboardData = new DataTransfer();
       clipboardData.setData("text/plain", pasted);
       editor.view.dom.dispatchEvent(

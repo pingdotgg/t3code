@@ -1,3 +1,8 @@
+import { ScheduledTaskSignatureRouteScreen } from "./features/settings/ScheduledTaskSignatureRouteScreen";
+import {
+  ScheduledTaskDeliveriesRouteScreen,
+  ScheduledTaskDeliveryRouteScreen,
+} from "./features/settings/ScheduledTaskDeliveriesRouteScreens";
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
@@ -20,7 +25,7 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
-import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
+import { FILE_PATH_LINK_PARAM, THREAD_LINK_PATH } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
 import { WorkspaceRootScreen } from "./features/layout/workspace/WorkspaceRootScreen";
@@ -185,7 +190,7 @@ import { WorkflowStepSheet } from "./features/workflows/WorkflowStepSheet";
 import { SettingsAboutRouteScreen } from "./features/settings/SettingsAboutRouteScreen";
 import { SettingsNotificationsRouteScreen } from "./features/settings/SettingsNotificationsRouteScreen";
 import { SettingsRouteScreen } from "./features/settings/SettingsRouteScreen";
-import { SettingsLabsRouteScreen } from "./features/settings/ThreadSettingsSections";
+import { SettingsLabsRouteScreen } from "./features/settings/SettingsLabsRouteScreen";
 import { SettingsEnvironmentFilterProvider } from "./features/settings/settings-environment-filter";
 import { openSettings, settingsOpenIn } from "./features/settings/settings-navigation";
 import { DEFAULT_SETTINGS_PAGE } from "./features/layout/workspace/workspace-tab-navigation";
@@ -264,6 +269,9 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsScheduledTaskEdit: msg("Edit scheduled task"),
   SettingsScheduledTaskBranch: msg("Base branch"),
   SettingsScheduledTaskThread: msg("Destination"),
+  SettingsScheduledTaskSignature: msg("Signature"),
+  SettingsScheduledTaskDeliveries: msg("Deliveries"),
+  SettingsScheduledTaskDelivery: msg({ context: "one webhook request" })`Delivery`,
   SettingsClientStorage: msg("Client Storage"),
   SettingsDiagnostics: msg("Diagnostics"),
   SettingsUsageAccount: msg("Account"),
@@ -560,6 +568,18 @@ const SETTINGS_SCREENS = {
     screen: ScheduledTaskThreadPickerRouteScreen,
     options: settingsPage(),
   }),
+  SettingsScheduledTaskSignature: createNativeStackScreen({
+    screen: ScheduledTaskSignatureRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsScheduledTaskDeliveries: createNativeStackScreen({
+    screen: ScheduledTaskDeliveriesRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsScheduledTaskDelivery: createNativeStackScreen({
+    screen: ScheduledTaskDeliveryRouteScreen,
+    options: settingsPage(),
+  }),
   SettingsModelPicker: createNativeStackScreen({
     screen: SettingsModelPickerRouteScreen,
     options: THREAD_SETTINGS_ROUTE,
@@ -830,7 +850,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     Thread: createNativeStackScreen({
       screen: ThreadRouteScreen,
-      linking: { path: "threads/:environmentId?/:threadId?", alias: ["new/draft"] },
+      linking: { path: THREAD_LINK_PATH, alias: ["new/draft"] },
       options: pageRoute({ duoMinimize: "onScrollUp" }),
     }),
     NewTaskProject: createNativeStackScreen({

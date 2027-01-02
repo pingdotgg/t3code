@@ -9,7 +9,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useSlow } from "../../lib/useSlow.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
+import { DisabledButtonOverlay, MenuChevron, MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { SecureTextField } from "../../ui/SecureTextField.tsx";
@@ -418,12 +418,16 @@ export function ActionRow(props: {
  */
 export function FieldRow(props: {
   readonly label?: string;
+  /** One line under the row, such as which environment can't change. */
+  readonly line?: string;
   readonly placeholder?: string;
   readonly defaultValue: string;
   readonly multiline?: boolean;
   readonly disabled?: boolean;
   /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
+  /** With `verbatim`, for the name of something that exists: its own dashes and quotes stay. */
+  readonly keepPunctuation?: boolean;
   /** Lines a row with a label up with `GroupedRow`s in the same card. */
   readonly grouped?: boolean;
   /** Masks the text, with an eye to show it. */
@@ -474,7 +478,7 @@ export function FieldRow(props: {
         verbatim={props.verbatim}
         {...(props.grouped === true ? { fontSize: body } : {})}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(disabled || props.verbatim === true
+        {...(disabled || (props.verbatim === true && props.keepPunctuation !== true)
           ? {
               onBeforeTextChange: (edit) =>
                 disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
@@ -486,8 +490,25 @@ export function FieldRow(props: {
         style={{ opacity: disabled ? 0.5 : 1 }}
       />
     );
+  const withLine = (row: ReactNode) =>
+    props.line === undefined ? (
+      row
+    ) : (
+      <View>
+        {row}
+        <Text
+          fontSize={14}
+          color={theme.muted}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={{ paddingLeft: side, paddingRight: side, paddingBottom: 10 }}
+        >
+          {props.line}
+        </Text>
+      </View>
+    );
   if (label === undefined) {
-    return (
+    return withLine(
       <View
         layout={{
           flexDirection: "row",
@@ -508,10 +529,10 @@ export function FieldRow(props: {
             <Icon name="xmark" size={15} color={theme.muted} />
           </Pressable>
         )}
-      </View>
+      </View>,
     );
   }
-  return (
+  return withLine(
     <View
       layout={{
         flexDirection: "row",
@@ -542,7 +563,7 @@ export function FieldRow(props: {
         </Text>
       </Pressable>
       <View layout={{ flex: 1 }}>{input}</View>
-    </View>
+    </View>,
   );
 }
 
@@ -691,6 +712,8 @@ export function ValueRow(props: {
   readonly value: string;
   /** One line under the label, such as why the value has no effect. */
   readonly line?: string;
+  /** Lines the label up with the rows above that have an icon. */
+  readonly indented?: boolean;
   /** Left out for a row that acts in place. */
   readonly chevron?: "menu" | "right";
   readonly onPress?: () => void;
@@ -706,7 +729,7 @@ export function ValueRow(props: {
         alignItems: "center",
         gap: props.icon === undefined ? 12 : 14,
         minHeight: 52,
-        paddingLeft: 18,
+        paddingLeft: props.indented === true ? 54 : 18,
         paddingRight: 18,
       }}
       style={{ opacity: disabled ? 0.5 : 1 }}
@@ -743,7 +766,13 @@ export function ValueRow(props: {
       ) : props.chevron === undefined ? null : (
         <Icon name="chevron.right" size={14} color={theme.chevron} />
       )}
-      {disabled ? null : props.menu}
+      {disabled ? (
+        <DisabledButtonOverlay
+          accessibilityTitle={[props.label, props.line, props.value].filter(Boolean).join(", ")}
+        />
+      ) : (
+        props.menu
+      )}
     </View>
   );
   return props.onPress === undefined || disabled ? (
@@ -764,6 +793,9 @@ export function ChoiceMenuRow<Id extends string>(props: {
     /** Why it cannot be picked, in place of its description. */
     readonly denied?: string | undefined;
   }>;
+  /** One line under the label, such as which environment can't change. */
+  readonly line?: string;
+  readonly indented?: boolean;
   /** `null` when no option applies; the row then shows `unselected`. */
   readonly selected: Id | null;
   readonly unselected?: string;
@@ -778,6 +810,8 @@ export function ChoiceMenuRow<Id extends string>(props: {
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       label={props.label}
       value={value === undefined ? (props.unselected ?? "") : m(value.title)}
+      {...(props.line === undefined ? {} : { line: props.line })}
+      indented={props.indented === true}
       chevron="menu"
       disabled={props.disabled === true}
       menu={
