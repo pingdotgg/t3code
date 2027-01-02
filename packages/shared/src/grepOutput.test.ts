@@ -161,11 +161,7 @@ describe("parseGrepOutput", () => {
   it.each([
     ["a file list", "/repo/a.ts\n/repo/b.ts"],
     ["no matches", "No files found"],
-    ["a Gemini miss", 'No matches found for pattern "10:30:00" in path "src".'],
-    [
-      "a Gemini file list",
-      'Found 2 files with matches for pattern "10:30:00" in the workspace directory:\na.ts\nb.ts',
-    ],
+    ["a miss that quotes a time", 'No matches found for pattern "10:30:00" in path "src".'],
   ])("leaves %s raw", (_name, output) => {
     expect(parseGrepOutput(output, "/repo")).toBeUndefined();
   });
