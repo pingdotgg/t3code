@@ -1,3 +1,28 @@
+import {
+  isAutomaticCompletionRun,
+  queuedRunCancellationEvents,
+  queuedRunEditEvents,
+  queuedRunReorderEvents,
+  queuedRunsInDeliveryOrder,
+  queueReleaseEvents,
+  lastQueuePosition,
+  moveQueuedRun,
+  steerQueuePosition,
+  nextRunOrdinal as nextRunOrdinalOf,
+} from "@t3tools/shared/orchestrationV2QueuedRuns";
+import {
+  archivedThreadRecord,
+  issueLinkedThreadRecord,
+  settledThreadRecord,
+  snoozedThreadRecord,
+  unarchivedThreadRecord,
+  unsettledThreadRecord,
+  unsnoozedThreadRecord,
+  withPullRequestWatch,
+  deletionCascadeIds,
+  keptByOnlyIfUnused,
+  runForSourcePoint,
+} from "@t3tools/shared/orchestrationV2ThreadRecord";
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import {
@@ -21,7 +46,6 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts/chatAttachment";
 import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
-import { threadIssueKeysEqual } from "@t3tools/contracts/issue";
 import { managedRuntimeModeCeilingMessage } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -150,7 +174,7 @@ import {
 } from "./UserFacingErrors.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { ServerActivation, withoutParentSpan } from "../serverActivation.ts";
-import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
+import { threadVisitRecord } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   collectComposerContextReferences,
@@ -255,7 +279,7 @@ import {
   withoutGuestAttribution,
   decideGuestShareCommand,
   type GuestShareCommand,
-} from "./GuestShareDecider.ts";
+} from "@t3tools/shared/guestShareDecider";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
@@ -290,10 +314,12 @@ import {
   type ActiveThreadPageQuery,
   type OlderSettledThreadsQuery,
   type ShellSnapshotOptions,
-  isQuietRunForShell,
-  isSilentRunForShell,
   SAME_RESET_MS,
 } from "./ProjectionStore.ts";
+import {
+  isQuietRunForShell,
+  isSilentRunForShell,
+} from "@t3tools/shared/orchestrationV2ThreadShell";
 import {
   ProviderAdapterRegistryLookupError,
   ProviderAdapterRegistryV2,
@@ -305,13 +331,6 @@ import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import {
-  isAutomaticCompletionRun,
-  lastQueuePosition,
-  moveQueuedRun,
-  queuedRunsInDeliveryOrder,
-  steerQueuePosition,
-} from "./QueuedRunOrder.ts";
 import {
   isRuntimePolicyAboveCeilingError,
   RuntimePolicyResolveError,
@@ -350,11 +369,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import {
-  explicitLimitResume,
-  limitRecoveryCommand,
-  MAX_OVERDUE_ARM_MS,
-} from "./usageLimitRecovery.ts";
+import { explicitLimitResume, limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -944,9 +959,8 @@ export class OrchestratorV2 extends Context.Service<OrchestratorV2, Orchestrator
 ) {}
 
 /** Run ordinals can skip values: a queued run moves past newer runs when it starts. */
-function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs">): number {
-  return projection.runs.reduce((max, run) => Math.max(max, run.ordinal), 0) + 1;
-}
+const nextRunOrdinal = (projection: Pick<OrchestrationV2ThreadProjection, "runs">) =>
+  nextRunOrdinalOf(projection.runs);
 
 /**
  * Stamp at wake start; queued prompts lack start times and delegated results jump the queue.
@@ -1288,16 +1302,6 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
 
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
-}
-
-function withPullRequestWatch(
-  link: ThreadPullRequestLink,
-  watch: ThreadPullRequestWatch | undefined,
-): ThreadPullRequestLink {
-  const { watch: previous, endedWatch, ...rest } = link;
-  if (watch !== undefined) return { ...rest, watch };
-  const ended = previous ?? endedWatch;
-  return ended === undefined ? rest : { ...rest, endedWatch: ended };
 }
 
 function syncedPullRequestWatch(
@@ -1781,51 +1785,6 @@ function resumedPullRequestWatchWake(
   };
 }
 
-function queuedRunCancellationEvents(
-  projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
-  run: OrchestrationV2Run,
-  now: DateTime.Utc,
-  // A run dropped on an idle thread never ran: given the previous turn's end, that turn stays latest.
-  endedAt?: DateTime.Utc | null,
-): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
-  const rootNode = projection.nodes.find((node) => node.id === run.rootNodeId);
-  const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
-  const events: Array<Omit<OrchestrationV2DomainEvent, "id">> = [
-    {
-      type: "run.updated",
-      threadId: run.threadId,
-      runId: run.id,
-      ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-      providerInstanceId: run.providerInstanceId,
-      occurredAt: now,
-      payload: { ...run, status: "cancelled", queuePosition: null, completedAt: endedAt ?? now },
-    },
-  ];
-  if (attempt !== undefined && rootNode !== undefined) {
-    events.push({
-      type: "run-attempt.updated",
-      threadId: run.threadId,
-      runId: run.id,
-      nodeId: rootNode.id,
-      providerInstanceId: run.providerInstanceId,
-      occurredAt: now,
-      payload: { ...attempt, status: "cancelled", completedAt: now },
-    });
-  }
-  if (rootNode !== undefined) {
-    events.push({
-      type: "node.updated",
-      threadId: run.threadId,
-      runId: run.id,
-      nodeId: rootNode.id,
-      providerInstanceId: run.providerInstanceId,
-      occurredAt: now,
-      payload: { ...rootNode, status: "cancelled", completedAt: now },
-    });
-  }
-  return events;
-}
-
 function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | undefined {
   return runs
     .filter((run) => run.status !== "queued" && !cancelledBeforeStart(run))
@@ -1833,39 +1792,6 @@ function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): Orchestratio
       (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
       undefined,
     );
-}
-
-function latestStableRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs">,
-): OrchestrationV2Run | null {
-  return (
-    projection.runs
-      .filter((run) => run.status === "completed" && run.checkpointId !== null)
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null
-  );
-}
-
-function runForSourcePoint(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "checkpoints">,
-  sourcePoint: Extract<
-    OrchestrationV2Command,
-    { readonly type: "thread.fork" | "thread.merge_back" }
-  >["sourcePoint"],
-): OrchestrationV2Run | null {
-  switch (sourcePoint.type) {
-    case "latest_stable":
-      return latestStableRun(projection);
-    case "run":
-      return projection.runs.find((run) => run.id === sourcePoint.runId) ?? null;
-    case "checkpoint": {
-      const checkpoint = projection.checkpoints.find(
-        (candidate) => candidate.id === sourcePoint.checkpointId,
-      );
-      return checkpoint?.runId === null || checkpoint === undefined
-        ? null
-        : (projection.runs.find((run) => run.id === checkpoint.runId) ?? null);
-    }
-  }
 }
 
 export const DELEGATED_CHILD_RUN_WINDOW = 20;
@@ -2739,16 +2665,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const nested = yield* projectionStore
       .listLiveNestedThreads(threadId)
       .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    const visited = new Set([threadId, ...sideChatIds]);
-    const queue = [threadId, ...sideChatIds];
-    for (let index = 0; index < queue.length; index += 1) {
-      for (const child of nested) {
-        if (child.parentThreadId !== queue[index] || visited.has(child.threadId)) continue;
-        visited.add(child.threadId);
-        queue.push(child.threadId);
-      }
-    }
-    return queue.slice(1);
+    return deletionCascadeIds(threadId, sideChatIds, nested);
   });
 
   /** What a move to another project cascades to. The threads a captain runs are on their own. */
@@ -5937,19 +5854,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} visit time ${command.visitedAt} is not a valid timestamp.`,
       });
     }
-    const movesForward =
-      thread.lastVisitedAt === null ||
-      DateTime.toEpochMillis(visitedAt.value) > DateTime.toEpochMillis(thread.lastVisitedAt);
     const occurredAt = yield* DateTime.now;
     // Opens are timed by the server clock so devices with skewed clocks agree.
-    const opens = command.opened
-      ? recordThreadOpen(
-          thread.opens ?? null,
-          DateTime.toEpochMillis(occurredAt),
-          command.searchQuery,
-        )
-      : null;
-    if (!movesForward && opens === null) return;
+    const visit = threadVisitRecord(
+      thread,
+      { visitedAt: visitedAt.value, opened: command.opened, searchQuery: command.searchQuery },
+      DateTime.toEpochMillis(occurredAt),
+      DateTime.toEpochMillis,
+    );
+    if (visit === null) return;
     // Viewing a thread changes read state only. Loading its transcript, bumping
     // updatedAt, or copying the thread into the event makes a read receipt scale with it.
     yield* emit(
@@ -5960,10 +5873,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       providerInstanceId: thread.providerInstanceId,
       occurredAt,
-      payload: {
-        lastVisitedAt: movesForward ? visitedAt.value : thread.lastVisitedAt,
-        ...(opens ? { opens } : {}),
-      },
+      payload: visit,
     });
   });
 
@@ -7152,96 +7062,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
-          return {
-            ...thread,
-            archivedAt: now,
-            titleRegeneration: null,
-            guestShare: null,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            updatedAt: now,
-          };
-        case "thread.unarchive": {
-          const recovery = thread.limitRecovery;
-          // Reopening a thread long after its resume was due must not start the agent. A snooze
-          // that outlasts the reset delays the resume until it ends.
-          const stale =
-            recovery?.autoResume === true &&
-            DateTime.toEpochMillis(now) -
-              Math.max(
-                Date.parse(recovery.resetAt),
-                thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
-              ) >
-              MAX_OVERDUE_ARM_MS;
-          return {
-            ...thread,
-            archivedAt: null,
-            ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
-            updatedAt: now,
-          };
-        }
-        case "thread.settle": {
-          const wasPinned = thread.pinnedAt != null;
-          const alreadySettled =
-            thread.settledOverride === "settled" && thread.settledAt !== null && !wasPinned;
-          return {
-            ...thread,
-            settledOverride: "settled",
-            settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
-            lastResultAt: null,
-            // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
-            limitRecovery: thread.limitRecovery
-              ? { ...thread.limitRecovery, autoResume: false, snooze: false }
-              : thread.limitRecovery,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            // A settled group origin keeps anchoring its group by its reopen time, unless a later
-            // drag placed it instead: then the reopen time would lift the group above that drop.
-            unsettledAt: thread.activeOrderKey == null ? (thread.unsettledAt ?? null) : null,
-            pinnedAt: null,
-            pinOrderKey: null,
-            activeOrderKey: null,
-            activeOrderAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
-            updatedAt:
-              alreadySettled && thread.snoozedUntil == null && thread.snoozedAt == null
-                ? thread.updatedAt
-                : now,
-          };
-        }
-        case "thread.unsettle": {
-          const alreadyPinnedActive = thread.settledOverride === "active";
-          return {
-            ...thread,
-            settledOverride: "active",
-            settledAt: null,
-            unsettledAt: alreadyPinnedActive
-              ? (thread.unsettledAt ?? null)
-              : restoredUnsettledAt === undefined
-                ? now
-                : restoredUnsettledAt,
-            updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
-          };
-        }
-        case "thread.snooze": {
-          // Re-snoozing acknowledges the latest wake even at the same time; commandId deduplicates retries.
-          return {
-            ...thread,
-            snoozedUntil,
-            limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
-            snoozedAt: now,
-            updatedAt: now,
-          };
-        }
-        case "thread.unsnooze": {
-          const alreadyAwake = thread.snoozedUntil == null;
-          return {
-            ...thread,
-            snoozedUntil: null,
-            snoozedAt: null,
-            lastSnoozeWakeAt: alreadyAwake ? thread.lastSnoozeWakeAt : now,
-            updatedAt: alreadyAwake ? thread.updatedAt : now,
-          };
-        }
+          return archivedThreadRecord(thread, now);
+        case "thread.unarchive":
+          return unarchivedThreadRecord(thread, now);
+        case "thread.settle":
+          return settledThreadRecord(thread, command.settledAt, now);
+        case "thread.unsettle":
+          return unsettledThreadRecord(thread, restoredUnsettledAt, now);
+        // The commandId deduplicates retries.
+        case "thread.snooze":
+          return snoozedThreadRecord(thread, snoozedUntil, now);
+        case "thread.unsnooze":
+          return unsnoozedThreadRecord(thread, now);
         case "thread.auto-settle.set": {
           const unchanged = command.enabled === (thread.autoSettleDisabledAt == null);
           return {
@@ -7571,38 +7403,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.issue.link":
-        case "thread.issue.unlink": {
-          const links = thread.issues ?? [];
-          const existing = links.find((link) => threadIssueKeysEqual(link, command));
-          if (command.type === "thread.issue.unlink") {
-            if (!existing) return thread;
-            return {
-              ...thread,
-              issues: links.filter((link) => !threadIssueKeysEqual(link, command)),
-              updatedAt: now,
-            };
-          }
-          if (existing) return thread;
-          return {
-            ...thread,
-            issues: [
-              ...links,
-              {
-                tracker: command.tracker,
-                host: command.host.trim().toLowerCase(),
-                scope: command.scope.trim(),
-                key: command.key.trim(),
-                projectId: command.projectId,
-                url: command.url,
-                displayKey: command.displayKey,
-                title: command.title,
-                source: command.source,
-                linkedAt: DateTime.formatIso(now),
-              },
-            ],
-            updatedAt: now,
-          };
-        }
+        case "thread.issue.unlink":
+          return issueLinkedThreadRecord(thread, command, now);
         case "thread.pull-request-watch.checks-reopen": {
           const linked = threadPullRequestsOf(thread);
           const pushedAt = command.afterPush ? DateTime.formatIso(now) : undefined;
@@ -17129,68 +16931,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageRoles: ["user"],
     });
     const projection = { runs, messages };
-    const queuedRuns = queuedRunsInDeliveryOrder(projection);
-    const moving = queuedRuns.find((run) => run.id === command.runId);
-    if (moving === undefined) {
+    const reordered = queuedRunReorderEvents(projection, command, yield* DateTime.now);
+    if (Result.isFailure(reordered)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
-        cause: `Run ${command.runId} is not queued.`,
+        cause: reordered.failure,
       });
     }
-    const movingMessage = projection.messages.find(
-      (candidate) => candidate.id === moving.userMessageId,
-    );
-    if (
-      movingMessage?.delegatedCompletion !== undefined ||
-      movingMessage?.notification !== undefined
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "Automatic completion deliveries cannot be reordered.",
-      });
-    }
-    const automaticRuns = queuedRuns.filter((run) => isAutomaticCompletionRun(projection, run));
-    if (
-      command.beforeRunId !== null &&
-      automaticRuns.some((run) => run.id === command.beforeRunId)
-    ) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: "Queued messages cannot be reordered ahead of automatic completion delivery.",
-      });
-    }
-    const reorderableRuns = queuedRuns.filter((run) => !isAutomaticCompletionRun(projection, run));
-    const withoutMoving = reorderableRuns.filter((run) => run.id !== command.runId);
-    const beforeIndex =
-      command.beforeRunId === null
-        ? withoutMoving.length
-        : withoutMoving.findIndex((run) => run.id === command.beforeRunId);
-    if (beforeIndex === -1) {
-      return yield* new OrchestratorDispatchError({
-        commandId: command.commandId,
-        commandType: command.type,
-        cause: `Queue target ${command.beforeRunId} is not queued.`,
-      });
-    }
-    if (reorderableRuns.indexOf(moving) === beforeIndex) {
-      return;
-    }
-    const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
-    for (const run of moveQueuedRun(runs, moving, withoutMoving[beforeIndex])) {
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: run.id,
-        ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-        providerInstanceId: run.providerInstanceId,
-        occurredAt: now,
-        payload: run,
-      });
-    }
+    yield* Effect.forEach(reordered.success, (event) => emitEvent(event), { discard: true });
   });
 
   const checkExpectedParent = (
@@ -17464,52 +17214,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const { steerWhenReadyRunId: _, ...queued } = updatedRun;
       updatedRun = queued;
     }
-    if (updatedRun !== queuedRun) {
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
-        providerInstanceId: updatedRun.providerInstanceId,
-        occurredAt: now,
-        payload: updatedRun,
-      });
-    }
-    const editedAttachments =
-      command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
-    yield* emitEvent({
-      type: "message.updated",
-      threadId: command.threadId,
-      runId: queuedRun.id,
-      ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
-      providerInstanceId: queuedRun.providerInstanceId,
-      occurredAt: now,
-      payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
-        text,
-        ...editedAttachments,
-        ...(command.context ? { context: command.context } : {}),
-        updatedAt: now,
-      }),
-    });
-    if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
-      yield* emitEvent({
-        type: "turn-item.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
-        providerInstanceId: queuedRun.providerInstanceId,
-        occurredAt: now,
-        payload: withoutGuestAttribution({
-          ...queuedTurnItem,
+    yield* Effect.forEach(
+      queuedRunEditEvents({
+        queuedRun,
+        updatedRun,
+        queuedMessage,
+        queuedTurnItem,
+        edit: {
           text,
-          ...editedAttachments,
-          ...(command.context ? { context: command.context } : {}),
-          updatedAt: now,
-        }),
-      });
-    }
+          attachments: command.attachments,
+          context: command.context,
+          pinsModel: command.modelSelection !== undefined,
+        },
+        now,
+      }),
+      (event) => emitEvent(event),
+      { discard: true },
+    );
     // Thread deletion only cleans files the thread still references.
     const keptAttachmentIds = new Set(
       (command.attachments ?? queuedMessage.attachments).map((attachment) => attachment.id),
@@ -22225,9 +21946,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
             ),
           );
-          if (runs > 0 || messages > 0) {
-            return { events: [], effects: [] };
-          }
+          if (keptByOnlyIfUnused({ runs, messages })) return { events: [], effects: [] };
         }
         // The dispatch wrapper holds each cascaded thread's lock, so none can commit after this plan.
         const plans = [
@@ -22623,33 +22342,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "Retry worktree setup or choose a workspace before resuming the queue.",
           });
         }
-        const now = yield* DateTime.now;
-        // A turn-end capture can defer the start; the selected message stays next in line.
-        const moved = selectedRun === undefined ? [] : moveQueuedRun(runs, selectedRun, "first");
-        for (const run of queued) {
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "run.updated",
-            threadId: command.threadId,
-            runId: run.id,
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...(moved.find(({ id }) => id === run.id) ?? run), queueHeld: false },
-          });
-        }
-        if (queued.length === 0) {
-          yield* emit(
-            events,
-            command,
-          )({
-            type: "thread.metadata-updated",
-            threadId: command.threadId,
-            occurredAt: now,
-            payload: projection.thread,
-          });
-        }
+        const release = queueReleaseEvents({
+          threadId: command.threadId,
+          projection,
+          selectedRun,
+          now: yield* DateTime.now,
+        });
+        yield* Effect.forEach(release, (event) => emit(events, command)(event), {
+          discard: true,
+        });
         break;
       }
       case "queued-run.reorder":

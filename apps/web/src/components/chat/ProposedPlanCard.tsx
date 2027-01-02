@@ -1,5 +1,9 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
+import {
+  proposedPlanFileName,
+  proposedPlanTitle,
+  stripDisplayedPlanMarkdown,
+} from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
 import { AssistantCitationSource } from "./AssistantCitationSource";
@@ -13,7 +17,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   buildCollapsedProposedPlanPreviewMarkdown,
-  buildProposedPlanMarkdownFilename,
   downloadPlanAsTextFile,
   normalizePlanMarkdownForExport,
 } from "../../proposedPlan";
@@ -108,7 +111,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   // Mount clipped plans during find to count hidden matches without revealing them.
   const showPreview = isCollapsed && !findActive;
   const revealRef = findRevealRef(() => setExpanded(true));
-  const downloadFilename = buildProposedPlanMarkdownFilename(planMarkdown);
+  const downloadFilename = proposedPlanFileName(planMarkdown);
   const saveContents = normalizePlanMarkdownForExport(planMarkdown);
 
   const handleDownload = () => {

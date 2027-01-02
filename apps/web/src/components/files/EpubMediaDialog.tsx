@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { Dialog, DialogHeader, DialogPopup, DialogTitle } from "~/components/ui/dialog";
-import { focusFullscreenVideo } from "~/lib/videoFullscreenFocus";
+import { focusFullscreenVideo } from "@t3tools/shared/videoFullscreenFocus";
 
 const localBlob = (src: string | null) => (src?.startsWith("blob:") ? src : undefined);
 

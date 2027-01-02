@@ -66,7 +66,7 @@ export function alternateComposerDispatchAction(
   }) as ActiveTurnComposerAction;
 }
 
-const SEND_REPEAT_STOP_GUARD_MS = 500;
+export const SEND_REPEAT_STOP_GUARD_MS = 500;
 // Wider than the jitter of a double click or double tap, narrower than the button Stop appears in.
 const SEND_REPEAT_STOP_GUARD_DISTANCE = 10;
 

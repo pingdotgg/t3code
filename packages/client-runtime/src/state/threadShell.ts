@@ -7,7 +7,6 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadShell,
   isListedThreadLineage,
-  isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
 } from "@t3tools/contracts/orchestrationV2";
 import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
@@ -30,6 +29,7 @@ import {
 } from "./models.ts";
 import type { CaptainWorker, ListedCaptain } from "./captain.ts";
 import { threadFamilyRead } from "./threadFamilies.ts";
+import { excludedSubagentChildIds } from "./threadSubagents.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
@@ -274,6 +274,58 @@ const asksParent = (thread: OrchestrationV2ThreadShell) =>
   subagentRequest(thread) !== null || sideChatRequest(thread) !== null;
 
 /**
+ * The subagents and side chats under the thread at `parentKey`, at any depth and across
+ * environments (a delegated task is a child too), that ask the user something. Reads only shell
+ * summaries, so no child transcript is needed.
+ */
+export function collectChildThreadInputs(
+  threadsByEnvironment: Iterable<
+    readonly [EnvironmentId, ReadonlyArray<OrchestrationV2ThreadShell>]
+  >,
+  parentKey: string,
+): Array<{ readonly environmentId: EnvironmentId; readonly thread: OrchestrationV2ThreadShell }> {
+  const children = new Map<
+    string,
+    Array<{ environmentId: EnvironmentId; thread: OrchestrationV2ThreadShell }>
+  >();
+  const addChild = (
+    parent: ScopedThreadRef,
+    environmentId: EnvironmentId,
+    thread: OrchestrationV2ThreadShell,
+  ) => {
+    const siblings = children.get(threadKey(parent));
+    if (siblings) siblings.push({ environmentId, thread });
+    else children.set(threadKey(parent), [{ environmentId, thread }]);
+  };
+  for (const [environmentId, threads] of threadsByEnvironment) {
+    for (const thread of threads) {
+      const parent = thread.lineage.parentThreadId;
+      if (
+        parent !== null &&
+        (thread.lineage.relationshipToParent === "subagent" || thread.lineage.sideChat === true)
+      ) {
+        addChild({ environmentId, threadId: parent }, environmentId, thread);
+      } else if (thread.delegatedFrom !== undefined) {
+        addChild(thread.delegatedFrom, environmentId, thread);
+      }
+    }
+  }
+  const seen = new Set<string>([parentKey]);
+  const pending = [parentKey];
+  const asking: Array<{ environmentId: EnvironmentId; thread: OrchestrationV2ThreadShell }> = [];
+  for (const parent of pending) {
+    for (const { environmentId, thread } of children.get(parent) ?? []) {
+      const childKey = threadKey({ environmentId, threadId: thread.id });
+      if (seen.has(childKey)) continue;
+      seen.add(childKey);
+      pending.push(childKey);
+      if (asksParent(thread)) asking.push({ environmentId, thread });
+    }
+  }
+  return asking;
+}
+
+/**
  * The threads to flag for a subagent's live approval, up its
  * subagent chain and through a side chat to its parent. `delegated` are tasks this
  * environment's threads delegated to linked environments, with what each one, or its
@@ -346,7 +398,11 @@ const sameRequests = (
 };
 
 export function childThreadInputsTitle(
-  children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
+  children: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "hasPendingApprovals"> & {
+      readonly lineage: { readonly sideChat?: boolean | undefined };
+    }
+  >,
   resolve: M = mSource,
 ): string {
   const approvals = children.filter((child) => child.hasPendingApprovals).length;
@@ -1737,34 +1793,26 @@ export function createEnvironmentThreadShellAtoms(input: {
     );
   });
 
+  const NO_REMOVALS: ReadonlyMap<ThreadId, number> = new Map();
   const removalsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(input.shellStateAtom(environmentId)).removedAt),
   );
 
-  // A replacement family can lag parent detail. Remember only children already known to be
-  // missing, so new children that finished offline can show before the family catches up.
+  // Remembers the children it excluded, so a replacement session's pending family keeps them out.
   const excludedSubagentIds = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
     return Atom.make((get): ReadonlySet<ThreadId> | null => {
       if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
       const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
       const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
-      const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
-      const source = get(input.subagentsSourceAtom(ref));
-      if (!source?.subagents.length) return read === "settled" ? null : previous;
-      const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
-      const excluded = new Set<ThreadId>();
-      for (const { childThreadId, status } of source.subagents) {
-        if (
-          childThreadId !== null &&
-          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
-          !present.has(childThreadId) &&
-          !isOrchestrationV2WorkActive(status)
-        ) {
-          excluded.add(childThreadId);
-        }
-      }
-      return excluded.size > 0 ? excluded : null;
+      const familySettled = read === "settled";
+      return excludedSubagentChildIds({
+        subagents: get(input.subagentsSourceAtom(ref))?.subagents,
+        presentIds: new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id)),
+        familySettled,
+        removals: familySettled ? NO_REMOVALS : get(removalsAtom(ref.environmentId)),
+        previous,
+      });
     }).pipe(Atom.setIdleTTL(0));
   });
 

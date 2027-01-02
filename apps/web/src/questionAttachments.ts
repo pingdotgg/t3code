@@ -7,6 +7,8 @@ import {
 import {
   onThreadRequestsResolved,
   pruneResolvedUserInputDrafts,
+  questionAttachmentDraftKey,
+  questionAttachmentDraftPrefix,
   resolvedQuestionDraftKeys,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
@@ -20,7 +22,6 @@ import {
   type ComposerThreadTarget,
   composerTargetKey,
   DraftId,
-  questionAttachmentDraftEnvironmentPrefix,
   useComposerDraftStore,
 } from "./composerDraftStore";
 import {
@@ -169,19 +170,13 @@ export function createPendingUserInputVoicePersistentDraft(input: {
   };
 }
 
-function questionAttachmentDraftPrefix(environmentId: EnvironmentId, threadId: ThreadId): string {
-  return `${questionAttachmentDraftEnvironmentPrefix(environmentId)}${encodeURIComponent(JSON.stringify(threadId))}-`;
-}
-
 export function questionAttachmentDraftId(
   environmentId: EnvironmentId,
   threadId: ThreadId,
   requestId: string,
   questionId: string,
 ): DraftId {
-  return DraftId.make(
-    `${questionAttachmentDraftPrefix(environmentId, threadId)}${encodeURIComponent(JSON.stringify([requestId, questionId]))}`,
-  );
+  return DraftId.make(questionAttachmentDraftKey(environmentId, threadId, requestId, questionId));
 }
 
 type OpenQuestionAttachmentDraft = {

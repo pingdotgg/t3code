@@ -21,6 +21,11 @@ export const isProviderSignedIn = (
   provider.auth.status === "authenticated" ||
   (provider.auth.status === "unknown" && auth?.phase === "succeeded");
 
+/** What account wording reads of a sign-in flow: its phase, and whether and how many methods it lists. */
+export type SignInFlow = Pick<ProviderAuthState, "phase"> & {
+  readonly methods?: ReadonlyArray<unknown> | undefined;
+};
+
 /** The name of the instance, and of the program it runs, which an ACP agent only has once. */
 export function providerNames(provider: Pick<ServerProvider, "driver" | "displayName">): {
   readonly name: string;
@@ -34,7 +39,7 @@ export function providerNames(provider: Pick<ServerProvider, "driver" | "display
 /** An ACP agent lists its sign-in methods only once it was asked. */
 export const isDiscoveringSignInMethods = (
   provider: Pick<ServerProvider, "driver" | "auth">,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: SignInFlow | null,
 ): boolean =>
   provider.driver === "acpRegistry" &&
   auth?.methods === undefined &&
@@ -44,7 +49,7 @@ export const isDiscoveringSignInMethods = (
 /** Whether T3 Code has no way to sign this provider in, so that takes the provider's own tools. */
 export const signsInOutsideApp = (
   provider: Pick<ServerProvider, "driver" | "auth" | "setup">,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: SignInFlow | null,
 ): boolean =>
   !isProviderSignInActive(auth) &&
   !isProviderSignedIn(provider, auth) &&
@@ -57,7 +62,7 @@ export const signsInOutsideApp = (
  */
 export const providerAccountHasContent = (
   provider: ServerProvider,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: SignInFlow | null,
 ): boolean =>
   (!signsInOutsideApp(provider, auth) && !isDiscoveringSignInMethods(provider, auth)) ||
   (provider.enabled &&
@@ -72,8 +77,11 @@ export const providerUsesCredentials = ({
 
 /** What an account row says while no sign-in runs. */
 export function providerAccountStatus(
-  provider: ServerProvider,
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  provider: Pick<
+    ServerProvider,
+    "driver" | "displayName" | "enabled" | "installed" | "status" | "auth" | "setup"
+  >,
+  auth: SignInFlow | null,
   {
     discovering,
     checking = false,

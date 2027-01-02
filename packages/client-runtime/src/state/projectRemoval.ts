@@ -5,6 +5,30 @@ import type { EnvironmentProject, EnvironmentThreadShell } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+type ProjectCheckout = Pick<EnvironmentProject, "id" | "environmentId">;
+
+/**
+ * Where each removed checkout's unsent work goes, `to` being undefined when none of `checkouts` is
+ * left. Call once every delete has settled: a draft moved to a checkout that goes next would
+ * upload its files there, and one dropped before a later delete fails would be lost for nothing.
+ */
+export const projectDraftMoves = <Checkout extends ProjectCheckout, Left extends ProjectCheckout>(
+  checkouts: ReadonlyArray<Left>,
+  removed: ReadonlyArray<Checkout>,
+) => {
+  const left = checkouts.filter(
+    (checkout) =>
+      !removed.some(
+        (gone) => gone.environmentId === checkout.environmentId && gone.id === checkout.id,
+      ),
+  );
+  return removed.map((from) => ({
+    from,
+    // Uploads stay usable only on their own machine, so prefer another checkout there.
+    to: left.find((checkout) => checkout.environmentId === from.environmentId) ?? left[0],
+  }));
+};
+
 export function planProjectRemoval<
   Thread extends Pick<EnvironmentThreadShell, "id" | "environmentId" | "projectId" | "lineage">,
 >(
@@ -17,7 +41,7 @@ export function planProjectRemoval<
     readonly groupMemberCount: number;
     readonly hasOtherMembers: boolean;
     /** Every checkout of the project, `members` included; only `draftMoves` reads it. */
-    readonly checkouts: ReadonlyArray<Pick<EnvironmentProject, "id" | "environmentId">>;
+    readonly checkouts: ReadonlyArray<ProjectCheckout>;
     readonly displayName: string;
     readonly threads: ReadonlyArray<Thread>;
     /** The members' threads this client does not hold: older settled threads its shell left out. */
@@ -113,26 +137,9 @@ export function planProjectRemoval<
         };
   };
 
-  /**
-   * Where each removed checkout's unsent work goes, `to` being undefined when none is left. Call
-   * once every delete has settled: a draft moved to a checkout that goes next would upload its
-   * files there, and one dropped before a later delete fails would be lost for nothing.
-   */
-  const draftMoves = <Checkout extends Pick<EnvironmentProject, "id" | "environmentId">>(
-    removed: ReadonlyArray<Checkout>,
-  ) => {
-    const left = options.checkouts.filter(
-      (checkout) =>
-        !removed.some(
-          (gone) => gone.environmentId === checkout.environmentId && gone.id === checkout.id,
-        ),
-    );
-    return removed.map((from) => ({
-      from,
-      // Uploads stay usable only on their own machine, so prefer another checkout there.
-      to: left.find((checkout) => checkout.environmentId === from.environmentId) ?? left[0],
-    }));
-  };
+  /** `projectDraftMoves` over this project's checkouts. */
+  const draftMoves = <Checkout extends ProjectCheckout>(removed: ReadonlyArray<Checkout>) =>
+    projectDraftMoves(options.checkouts, removed);
 
   return {
     projectThreads,

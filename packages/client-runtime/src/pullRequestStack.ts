@@ -1,3 +1,4 @@
+import type { VcsRef } from "@t3tools/contracts/git";
 import type { PullRequestRef, PullRequestStack } from "@t3tools/contracts/pullRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { mSource, msg, part, plural, type M } from "gt-i18n";
@@ -107,4 +108,19 @@ export function pullRequestStackMergeLabel(
       },
     )}`,
   );
+}
+
+/** Whether a pull request targets a branch other than its repository's default, as a stack layer does. */
+export function isStackedPullRequestBase(
+  baseBranch: string,
+  refs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault" | "isRemote" | "remoteName">>,
+): boolean {
+  const defaultRef = refs.find((refName) => refName.isDefault);
+  if (!defaultRef) return false;
+  if (defaultRef.isRemote !== true) return defaultRef.name !== baseBranch;
+  const remotePrefix = `${defaultRef.remoteName ?? defaultRef.name.split("/")[0]}/`;
+  const defaultBranch = defaultRef.name.startsWith(remotePrefix)
+    ? defaultRef.name.slice(remotePrefix.length)
+    : defaultRef.name;
+  return defaultBranch !== baseBranch;
 }

@@ -33,7 +33,12 @@ export function signInChoices(
 
 /** Whose sign-in OpenAI's page expects, when the chosen account is known. */
 export function chatGptSignInHint(
-  auth: Pick<ProviderAuthState, "phase" | "methods"> | null,
+  auth: {
+    readonly phase: ProviderAuthState["phase"];
+    readonly methods?:
+      | ReadonlyArray<{ readonly id: string; readonly accountEmail?: string | null | undefined }>
+      | undefined;
+  } | null,
   methodId: string | null,
 ): string | Msg | null {
   const email = auth?.methods?.find(({ id }) => id === methodId)?.accountEmail;

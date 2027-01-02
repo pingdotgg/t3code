@@ -84,6 +84,7 @@ import {
 } from "@t3tools/client-runtime/state/attachments";
 import { createDraftSaveReporter } from "@t3tools/client-runtime/state/saved-drafts";
 import { subscribeMovedThreadDrafts } from "@t3tools/client-runtime/state/peerLinks";
+import { questionAttachmentDraftEnvironmentPrefix } from "@t3tools/client-runtime/state/thread-requests";
 import { waitForDraftHeroTransition } from "./components/chat/draftHeroTransition";
 import { readThreadPreviewState } from "./previewStateStore";
 import {
@@ -125,8 +126,10 @@ import { persist, type PersistStorage, type StorageValue } from "zustand/middlew
 import { useShallow } from "zustand/react/shallow";
 import { getMessages, msg } from "gt-react";
 import { draftModelSelectionApplies } from "./lib/chatThreadActions";
-import { createComposerDraftImageStorage } from "./lib/composerDraftImageStorage";
-import { createDeferredStorage, createMemoryStorage, mergeTabRecord } from "./lib/storage";
+import { createComposerDraftImageStorage } from "@t3tools/client-runtime/composer-draft-image-storage";
+import { createDeferredStorage, createMemoryStorage } from "./lib/storage";
+import { randomUUID } from "./lib/utils";
+import { mergeTabRecord } from "@t3tools/shared/tabRecordMerge";
 import { getDefaultServerModel } from "./providerModels";
 import {
   replaceComposerContextReferences,
@@ -162,7 +165,15 @@ type ComposerPersistState =
 
 const composerDraftBaseStorage =
   typeof localStorage !== "undefined" ? localStorage : createMemoryStorage();
-const composerDraftImages = createComposerDraftImageStorage(composerDraftBaseStorage);
+const composerDraftImages = createComposerDraftImageStorage(
+  {
+    getItem: (key) => composerDraftBaseStorage.getItem(key),
+    setItem: (key, value) => composerDraftBaseStorage.setItem(key, value),
+    removeItem: (key) => composerDraftBaseStorage.removeItem(key),
+    keys: () => Object.keys(composerDraftBaseStorage),
+  },
+  randomUUID,
+);
 
 interface ComposerDraftWrite {
   readonly text: string;
@@ -380,6 +391,12 @@ export const PersistedComposerImageAttachment = Schema.Struct({
   sizeBytes: Schema.Number,
   source: Schema.optional(SnapShotSource),
   dataUrl: Schema.String,
+  /**
+   * Another client (web-effect) uploaded this image already and keeps it by its upload; this app
+   * uploads the bytes again at send and only carries these through.
+   */
+  attachmentId: Schema.optionalKey(Schema.String),
+  environmentId: Schema.optionalKey(EnvironmentId),
 });
 export type PersistedComposerImageAttachment = typeof PersistedComposerImageAttachment.Type;
 
@@ -458,7 +475,48 @@ const PersistedTerminalContextDraft = Schema.Struct({
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
 
+/**
+ * An image another client (web-effect) uploaded whose bytes it did not keep: this app has no
+ * image without bytes, so it only carries the entry through.
+ */
+export const PersistedUploadedComposerImage = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
+  source: Schema.optional(SnapShotSource),
+  environmentId: Schema.optionalKey(EnvironmentId),
+});
+
+/**
+ * Fields another client (web-effect) keeps beside a draft that this app has no concept for. This
+ * app never reads them; it keeps them as they were so a draft it edits loses nothing.
+ */
+const PersistedComposerDraftSlots = {
+  uploadedImages: Schema.optionalKey(Schema.Array(PersistedUploadedComposerImage)),
+  /** Thumbnails by attachment id, as data URLs. */
+  previews: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  /** The draft's context exactly as the other client holds it, as context records. */
+  contextRecords: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+};
+type PersistedComposerDraftSlotsState = Schema.Struct<typeof PersistedComposerDraftSlots>["Type"];
+
+const isUploadedComposerImage = Schema.is(PersistedUploadedComposerImage);
+const isStringRecord = Schema.is(Schema.Record(Schema.String, Schema.String));
+
+/** The slots of a saved draft, as they were; malformed ones are dropped. */
+function retainedDraftSlots(value: Record<string, unknown>): PersistedComposerDraftSlotsState {
+  return {
+    ...(Array.isArray(value.uploadedImages)
+      ? { uploadedImages: value.uploadedImages.filter(isUploadedComposerImage) }
+      : {}),
+    ...(isStringRecord(value.previews) ? { previews: value.previews } : {}),
+    ...(Array.isArray(value.contextRecords) ? { contextRecords: value.contextRecords } : {}),
+  };
+}
+
 const PersistedComposerThreadDraftState = Schema.Struct({
+  ...PersistedComposerDraftSlots,
   prompt: Schema.String,
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerDraftFileAttachment)),
@@ -526,6 +584,11 @@ type LegacyPersistedComposerDraftStoreState = PersistedComposerDraftStoreState &
   LegacyV2StoreFields;
 
 const PersistedDraftThreadState = Schema.Struct({
+  /**
+   * Further models another client (web-effect) starts the thread with beside the draft's own;
+   * this app has no multi-model draft and only carries them through.
+   */
+  extraModels: Schema.optionalKey(Schema.Array(ModelSelection)),
   threadId: ThreadId,
   environmentId: Schema.String,
   projectId: ProjectId,
@@ -571,6 +634,11 @@ const PersistedComposerDraftStoreState = Schema.Struct({
 });
 type PersistedComposerDraftStoreState = typeof PersistedComposerDraftStoreState.Type;
 
+export const PersistedComposerDraftStoreStorage = Schema.Struct({
+  version: Schema.Number,
+  state: PersistedComposerDraftStoreState,
+});
+
 export interface ComposerContextAddOptions {
   appendReference?: boolean;
   allowDuplicateReference?: boolean;
@@ -584,6 +652,11 @@ export type ComposerContextInsertionHandler = (
 const contextInsertionHandlers = new Map<string, ComposerContextInsertionHandler>();
 
 export interface ComposerThreadDraftState {
+  /**
+   * Slots another client keeps beside the draft, carried through as they were saved. They belong
+   * to the draft's content, so clearing or moving the content clears or moves them too.
+   */
+  retained?: PersistedComposerDraftSlotsState | undefined;
   prompt: string;
   images: ComposerImageAttachment[];
   files: ComposerFileAttachment[];
@@ -663,6 +736,8 @@ export interface DraftSessionState {
   /** The thread starts as a captain when this draft is sent. */
   captain?: true;
   promotedTo?: ScopedThreadRef | null;
+  /** Another client's further models for the draft, carried through as they were saved. */
+  extraModels?: ReadonlyArray<ModelSelection>;
 }
 
 export type DraftThreadState = DraftSessionState;
@@ -1110,7 +1185,7 @@ function composerDraftContent({
   interactionMode: _interactionMode,
   ...content
 }: ComposerThreadDraftState) {
-  return content;
+  return { ...content, retained: content.retained };
 }
 
 export function composerFileDedupKey(
@@ -1642,6 +1717,12 @@ function normalizePersistedAttachment(value: unknown): PersistedComposerImageAtt
     sizeBytes,
     dataUrl,
     ...(isSnapShotSource(candidate.source) ? { source: candidate.source } : {}),
+    ...(typeof candidate.attachmentId === "string" && candidate.attachmentId.length > 0
+      ? { attachmentId: candidate.attachmentId }
+      : {}),
+    ...(typeof candidate.environmentId === "string" && candidate.environmentId.length > 0
+      ? { environmentId: candidate.environmentId as EnvironmentId }
+      : {}),
   };
 }
 
@@ -1804,10 +1885,6 @@ function queuedRunEditThreadRef(draftId: string): ScopedThreadRef | null {
   if (!draftId.startsWith(QUEUED_RUN_EDIT_DRAFT_PREFIX)) return null;
   const rest = draftId.slice(QUEUED_RUN_EDIT_DRAFT_PREFIX.length);
   return parseScopedThreadKey(rest.slice(0, rest.lastIndexOf(":")));
-}
-
-export function questionAttachmentDraftEnvironmentPrefix(environmentId: EnvironmentId): string {
-  return `${encodeURIComponent(JSON.stringify(environmentId))}:question-`;
 }
 
 function draftKeyBelongsToEnvironment(draftKey: string, environmentId: EnvironmentId): boolean {
@@ -2229,6 +2306,13 @@ function normalizePersistedDraftThreads(
             }
           : {}),
         ...(isThreadGroup(candidateDraftThread.group) ? { group: candidateDraftThread.group } : {}),
+        ...(Array.isArray(candidateDraftThread.extraModels)
+          ? {
+              extraModels: candidateDraftThread.extraModels.flatMap((selection) =>
+                Option.toArray(decodePersistedModelSelection(selection)),
+              ),
+            }
+          : {}),
         ...(candidateDraftThread.captain === true ? { captain: true } : {}),
         promotedTo,
       };
@@ -2517,6 +2601,9 @@ function normalizePersistedDraftsByThreadId(
                 : threadKeyOrId;
             })();
     nextDraftsByThreadKey[normalizedThreadKey] = {
+      ...(retainedDraftSlots(
+        draftValue as Record<string, unknown>,
+      ) as Types.DeepMutable<PersistedComposerDraftSlotsState>),
       prompt,
       attachments,
       ...(files.length > 0 ? { files } : {}),
@@ -2673,6 +2760,7 @@ export function partializeComposerDraftStoreState(
       continue;
     }
     const persistedDraft: Types.DeepMutable<PersistedComposerThreadDraftState> = {
+      ...(draft.retained as Types.DeepMutable<PersistedComposerDraftSlotsState> | undefined),
       prompt: draft.prompt,
       attachments,
       ...(draft.files.length > 0
@@ -2748,9 +2836,17 @@ export function partializeComposerDraftStoreState(
     if (!keptSessionKeys.has(threadKey)) {
       continue;
     }
-    const { worktreeRepositories, ...persistedDraftThread } = draftThread;
+    const { worktreeRepositories, extraModels, ...persistedDraftThread } = draftThread;
     persistedDraftThreadsByThreadKey[threadKey] = {
       ...persistedDraftThread,
+      ...(extraModels
+        ? {
+            extraModels: extraModels.map((selection) => ({
+              ...selection,
+              ...(selection.options ? { options: [...selection.options] } : {}),
+            })) as Types.DeepMutable<ReadonlyArray<ModelSelection>>,
+          }
+        : {}),
       // The turn is dispatched only after its uploads finish, so a reload restores an unsent draft.
       ...(state.sendingDraftsByThreadKey[threadKey] !== undefined && { promotedTo: null }),
       ...(worktreeRepositories ? { worktreeRepositories: [...worktreeRepositories] } : {}),
@@ -3014,7 +3110,9 @@ function toHydratedThreadDraft(
   const images = hydrateImagesFromPersisted(persistedDraft.attachments);
   const hydratedImageIds = new Set(images.map((image) => image.id));
 
+  const retained = retainedDraftSlots(persistedDraft as Record<string, unknown>);
   return {
+    ...(Object.keys(retained).length === 0 ? {} : { retained }),
     prompt: ensureInlineContextReferences(persistedDraft.prompt, [
       ...(persistedDraft.reviewComments ?? []).map(reviewCommentContextReference),
       ...(persistedDraft.previewAnnotations ?? []).map(previewAnnotationContextReference),
@@ -3086,6 +3184,7 @@ function toHydratedDraftThreadState(
       ? { worktreeRepositories: persistedDraftThread.worktreeRepositories }
       : {}),
     ...(persistedDraftThread.group ? { group: persistedDraftThread.group } : {}),
+    ...(persistedDraftThread.extraModels ? { extraModels: persistedDraftThread.extraModels } : {}),
     ...(persistedDraftThread.captain ? { captain: true } : {}),
     promotedTo: persistedDraftThread.promotedTo
       ? scopeThreadRef(

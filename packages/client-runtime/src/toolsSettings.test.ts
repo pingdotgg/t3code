@@ -68,4 +68,16 @@ describe("isAgentMcpServerInT3", () => {
       ).toBe(expected);
     }
   });
+
+  it("compares arguments one by one", () => {
+    const stdio = (args: ReadonlyArray<string>) => ({
+      type: "stdio" as const,
+      command: "tracker-mcp",
+      args,
+      env: [],
+    });
+    const configs = { s: { enabled: true, transport: stdio(["a b"]) } };
+    expect(isAgentMcpServerInT3(agentServer("s", stdio(["a b"])), configs)).toBe(true);
+    expect(isAgentMcpServerInT3(agentServer("s", stdio(["a", "b"])), configs)).toBe(false);
+  });
 });

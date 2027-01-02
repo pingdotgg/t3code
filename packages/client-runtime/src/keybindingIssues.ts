@@ -32,3 +32,39 @@ export function removableKeybindingIssueTarget(
   if (issue.invalidField === "when" && when === undefined) return null;
   return { key, command, ...(when === undefined ? {} : { when }) };
 }
+
+/** The section of Settings → Keybindings that lists rejected entries. */
+export const KEYBINDING_ISSUES_ANCHOR_ID = "keybindings-issues";
+
+/** How many issues the warning toast lists before "N more". */
+export const KEYBINDING_ISSUES_TOAST_LIMIT = 3;
+
+export type KeybindingIssuesToastDecision =
+  /** Problems went away, so a toast that lists them is out of date. */
+  | { readonly _tag: "Close" }
+  | { readonly _tag: "Warn"; readonly issues: ReadonlyArray<ServerConfigIssue> };
+
+/** What identifies each issue across reloads: not its index, which shifts when one is removed. */
+export function keybindingIssueKeys(
+  issues: ReadonlyArray<ServerConfigIssue>,
+): ReadonlyArray<string> {
+  return issues.map((issue) =>
+    JSON.stringify([issue.message, "entry" in issue ? issue.entry : null]),
+  );
+}
+
+/**
+ * Whether the warning toast shows or closes for `issues`, given the keys of the issues the last
+ * config carried. Reconnects, saves and the file watcher all resend the same issues, and removing
+ * one of several leaves the rest, so only a problem not seen in the last config warns.
+ */
+export function keybindingIssuesToastDecision(
+  previous: ReadonlyArray<string>,
+  issues: ReadonlyArray<ServerConfigIssue>,
+): KeybindingIssuesToastDecision | null {
+  const known = keybindingIssueKeys(issues);
+  if (known.length > previous.length || known.some((key) => !previous.includes(key))) {
+    return { _tag: "Warn", issues };
+  }
+  return known.length === previous.length ? null : { _tag: "Close" };
+}

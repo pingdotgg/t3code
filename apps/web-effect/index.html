@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#000000" />
+    <script>
+      // Replays the root classes and variables lib/theme.ts last painted, before the first paint,
+      // so a reload never shows another theme first. Keep the key in step with
+      // PAINTED_THEME_STORAGE_KEY there.
+      (() => {
+        try {
+          const painted = JSON.parse(localStorage.getItem("t3code.effect.paintedTheme") ?? "null");
+          if (!painted || (painted.appearance !== "light" && painted.appearance !== "dark")) return;
+          const root = document.documentElement;
+          const system = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+          const appearance = painted.followsSystem ? system : painted.appearance;
+          root.classList.toggle("dark", appearance === "dark");
+          root.classList.toggle("light", appearance === "light");
+          root.style.colorScheme = appearance;
+          // The system flipped while the app was closed: the app paints that half on load.
+          if (appearance !== painted.appearance) return;
+          if (typeof painted.themeId === "string") root.dataset.themeId = painted.themeId;
+          for (const [name, value] of Object.entries(painted.variables ?? {})) {
+            if (typeof value === "string") root.style.setProperty(name, value);
+          }
+        } catch {}
+      })();
+    </script>
+    <style>
+      /* apps/web's boot shell, over the app until its first real content is up (lib/bootShell.ts). */
+      #boot-shell {
+        --boot-background: #ffffff;
+        --boot-foreground: #262626;
+        position: fixed;
+        inset: 0;
+        z-index: 2147483647;
+        overflow: hidden;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: var(--background, var(--boot-background));
+        color: var(--foreground, var(--boot-foreground));
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+      }
+
+      html.dark #boot-shell {
+        --boot-background: #000000;
+        --boot-foreground: #f5f5f5;
+      }
+
+      #boot-shell-card {
+        position: relative;
+        z-index: 1;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 96px;
+        height: 96px;
+      }
+
+      #boot-shell-logo {
+        width: 64px;
+        height: 64px;
+        object-fit: contain;
+      }
+
+      #boot-shell-progress {
+        position: absolute;
+        top: calc(100% + 8px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+        width: min(280px, 80vw);
+        text-align: center;
+        font: 13px system-ui;
+      }
+
+      #boot-shell-progress[hidden] {
+        display: none;
+      }
+
+      #boot-shell-progress-title {
+        margin: 0;
+        font-weight: 500;
+      }
+
+      #boot-shell-progress-track {
+        position: relative;
+        width: 100%;
+        height: 4px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: color-mix(in srgb, currentColor 12%, transparent);
+      }
+
+      #boot-shell-progress-track > div {
+        position: absolute;
+        inset: 0 auto 0 0;
+        border-radius: inherit;
+        background: currentColor;
+        transition: width 400ms ease-out;
+      }
+
+      #boot-shell-progress-step {
+        opacity: 0.3;
+      }
+
+      #boot-shell-progress-meta,
+      #boot-shell-progress-hint {
+        margin: 0;
+        opacity: 0.6;
+        font-variant-numeric: tabular-nums;
+      }
+
+      #boot-shell-progress-hint {
+        font-size: 12px;
+        line-height: 1.4;
+      }
+    </style>
+    <title>T3 Code (Effect UI)</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <div id="boot-shell">
+      <div id="boot-shell-card" aria-label="T3 Code splash screen">
+        <img id="boot-shell-logo" src="../web/public/apple-touch-icon.png" alt="T3 Code" />
+        <div id="boot-shell-progress" hidden>
+          <p id="boot-shell-progress-title">Finishing update</p>
+          <div id="boot-shell-progress-track" aria-hidden="true">
+            <div id="boot-shell-progress-step"></div>
+            <div id="boot-shell-progress-done"></div>
+          </div>
+          <p id="boot-shell-progress-meta">
+            <span id="boot-shell-progress-count" role="status"></span
+            ><span id="boot-shell-progress-elapsed" aria-hidden="true"></span>
+          </p>
+          <p id="boot-shell-progress-hint" hidden>
+            This step can take a while with a lot of chat history. T3 Code opens when it's done.
+          </p>
+        </div>
+      </div>
+    </div>
+    <script>
+      const migrationPanel = document.getElementById("boot-shell-progress");
+      const readMigrationProgress = window.desktopBridge?.getDatabaseMigrationProgress;
+      if (readMigrationProgress && migrationPanel) {
+        const byId = (id) => document.getElementById(`boot-shell-progress-${id}`);
+        const [done, step, count, elapsedLabel, hint] = [
+          "done",
+          "step",
+          "count",
+          "elapsed",
+          "hint",
+        ].map(byId);
+        // The step clock shows a long migration is still working, not stuck.
+        let stepKey = "";
+        let stepStartedAt = 0;
+        const formatElapsed = (ms) => {
+          const seconds = Math.floor(ms / 1000);
+          return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+        };
+        const render = (progress) => {
+          if (!migrationPanel.isConnected) return;
+          const connecting = migrationPanel.dataset.connecting;
+          const waiting = performance.now();
+          migrationPanel.hidden = !progress && (!connecting || waiting < 5000);
+          if (migrationPanel.hidden) return;
+          byId("title").hidden = !progress;
+          byId("track").hidden = !progress;
+          if (!progress) {
+            if (count.textContent !== connecting) count.textContent = connecting;
+            elapsedLabel.textContent = ` · ${formatElapsed(waiting)}`;
+            hint.hidden = true;
+            return;
+          }
+          const key = `${progress.current}/${progress.total}`;
+          if (key !== stepKey) {
+            stepKey = key;
+            stepStartedAt = Date.now();
+          }
+          const elapsed = Date.now() - stepStartedAt;
+          done.style.width = `${((progress.current - 1) / progress.total) * 100}%`;
+          step.style.width = `${(progress.current / progress.total) * 100}%`;
+          // Only the step count is live; announcing the clock would interrupt every second.
+          const countText = `Step ${progress.current} of ${progress.total}`;
+          if (count.textContent !== countText) count.textContent = countText;
+          elapsedLabel.textContent = elapsed >= 3000 ? ` · ${formatElapsed(elapsed)}` : "";
+          hint.hidden = !progress.long && elapsed < 15000;
+        };
+        const updateMigrationProgress = async () => {
+          if (!migrationPanel.isConnected) return;
+          try {
+            render(await readMigrationProgress());
+          } catch {
+            render(null);
+          }
+          if (migrationPanel.isConnected) setTimeout(updateMigrationProgress, 1000);
+        };
+        void updateMigrationProgress();
+      }
+    </script>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -8,7 +8,7 @@ import {
   codeLanguageEntry,
   codeLanguageLabel,
   filterCodeLanguages,
-} from "~/composer-code-languages";
+} from "@t3tools/client-runtime/composer-editor/code-languages";
 import { syntheticFileNameForLanguageId } from "~/pierre-icons";
 
 import { Button } from "../ui/button";

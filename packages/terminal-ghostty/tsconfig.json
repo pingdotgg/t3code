@@ -1,7 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    // Bundled source, checked as the apps that import it (apps/web) check it.
+    // Bundled source, checked as the apps that import it (apps/web, apps/web-effect) check it.
     "module": "Preserve",
     "moduleResolution": "Bundler",
     "erasableSyntaxOnly": false,

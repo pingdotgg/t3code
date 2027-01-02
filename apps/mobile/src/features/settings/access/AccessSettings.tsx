@@ -23,7 +23,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
 import * as Effect from "effect/Effect";
-import { getMessages, msg, useGT, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Linking } from "react-native";
 
@@ -65,14 +65,10 @@ const {
   commands: createCloudLinkCommands(
     connectionAtomRuntime,
     "mobile",
-    Effect.map(
-      Effect.promise(() => getMessages()),
-      (m) => ({
-        relayUrl: resolveCloudPublicConfig().relay.url,
-        m,
-        prepareTunnel: requireRelayClient(m),
-      }),
-    ),
+    Effect.sync(() => ({
+      relayUrl: resolveCloudPublicConfig().relay.url,
+      prepareTunnel: requireRelayClient,
+    })),
   ),
   updateSettings: serverEnvironment.updateSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,

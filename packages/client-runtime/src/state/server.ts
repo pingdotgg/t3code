@@ -72,7 +72,11 @@ import * as Persistence from "../platform/persistence.ts";
 import { groupUpdates, publishWaitingUpdates } from "./groupedUpdates.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import { sameData } from "./sameData.ts";
-import { readWrappedThreadHistory } from "./wrappedThreadHistory.ts";
+import {
+  isFinalWrappedHistory,
+  readWrappedThreadHistory,
+  WRAPPED_HISTORY_QUERY_LABEL,
+} from "./wrappedThreadHistory.ts";
 import {
   allWorkflowRunNodes,
   groupWorkflowRuns,
@@ -579,7 +583,7 @@ function serverUpdateStateForProgressEvent(
   };
 }
 
-function serverUpdateStateForServerVersion(
+export function serverUpdateStateForServerVersion(
   state: ServerUpdateState,
   serverVersion: string | null,
 ): ServerUpdateState {
@@ -744,7 +748,9 @@ export interface ServerUpdateRunOptions {
  * reconnect, and validates the resumed process. apps/web wraps it in an atom command; clients
  * without atoms call it directly.
  */
-const runServerUpdate = Effect.fn("ServerUpdate.run")(function (options: ServerUpdateRunOptions) {
+export const runServerUpdate = Effect.fn("ServerUpdate.run")(function (
+  options: ServerUpdateRunOptions,
+) {
   const { target, setState } = options;
   let targetVersion = target.input.targetVersion;
   let fromVersion = options.currentConfig()?.environment.serverVersion ?? targetVersion;
@@ -1017,7 +1023,11 @@ const USAGE_MAX_STALE_MS = 60_000;
 
 const baseUsageSummaryPersistence = persistQuery(UsageSummary);
 const isHourlyUsagePersistenceKey = (key: string) => key.includes('"resolution":"hour"');
-const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
+/** The label `serverEnvironment.usageSummary` saves its answers under on this device. */
+export const USAGE_SUMMARY_QUERY_LABEL = "environment-data:server:usage-summary";
+
+/** Saved summaries in this contract, whole scans only, and never the hourly ones. */
+export const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
   load: (environmentId, key) =>
     isHourlyUsagePersistenceKey(key)
       ? Effect.succeedNone
@@ -1889,7 +1899,7 @@ export function createServerEnvironmentAtoms<R, E>(
     // locally and keep results warm across window switches and revisits. Automatic reads
     // allow the server to reuse a recent superset scan; explicit Refresh forces a fresh scan.
     usageSummary: createEnvironmentQueryAtomFamily(runtime, {
-      label: "environment-data:server:usage-summary",
+      label: USAGE_SUMMARY_QUERY_LABEL,
       persistence: usageSummaryPersistence,
       staleTimeMs: USAGE_STALE_TIME_MS,
       idleTtlMs: USAGE_IDLE_TTL_MS,
@@ -1957,19 +1967,11 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     /** A finished year, so a saved answer is never read again. */
     wrappedHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
-      label: "environment-data:server:wrapped-history",
+      label: WRAPPED_HISTORY_QUERY_LABEL,
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
       execute: (input, _emit, saved) => {
-        const complete = Option.filter(
-          saved,
-          ({ fromThreads, namesRetired, countsPaths, spend }) =>
-            fromThreads !== 1 &&
-            namesRetired === 1 &&
-            countsPaths === 1 &&
-            spend?.byDay !== undefined &&
-            spend.items.every(({ d }) => d !== undefined),
-        );
+        const complete = Option.filter(saved, isFinalWrappedHistory);
         return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
           ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(

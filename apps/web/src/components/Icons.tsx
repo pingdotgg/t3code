@@ -1,7 +1,7 @@
 import React, { type ReactNode, type SVGProps, useId } from "react";
 import { cn } from "~/lib/utils";
 
-import { CLAUDE_LOGO_PATH, OPENAI_LOGO_PATH } from "./logoPaths";
+import { CLAUDE_LOGO_PATH, OPENAI_LOGO_PATH } from "@t3tools/client-runtime/logo-paths";
 
 export type Icon = React.FC<SVGProps<SVGSVGElement>>;
 

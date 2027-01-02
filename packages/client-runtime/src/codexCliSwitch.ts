@@ -127,6 +127,14 @@ export const hideCodexCliNotice = (
   [noticeKey(environmentId, instanceId)]: now + NOTICE_HIDE_MS,
 });
 
+/** Whether this device closed the connection's notice in threads, and it is still closed at `now`. */
+export const codexCliNoticeHidden = (
+  dismissals: CodexCliNoticeDismissals,
+  environmentId: EnvironmentId,
+  instanceId: ProviderInstanceId,
+  now: number,
+): boolean => now < (dismissals[noticeKey(environmentId, instanceId)] ?? 0);
+
 /** Whether a thread on `provider` should point out that its connection can be switched. */
 export function showsCodexCliNotice({
   environmentId,
@@ -152,7 +160,7 @@ export function showsCodexCliNotice({
   const instance = config.settings.providerInstances[instanceId];
   return (
     instance !== undefined &&
-    now >= (dismissals[noticeKey(environmentId, instanceId)] ?? 0) &&
+    !codexCliNoticeHidden(dismissals, environmentId, instanceId, now) &&
     codexCliSwitch({ instanceId, instance, provider, policy: config.managedPolicy })?.kind ===
       "ready"
   );

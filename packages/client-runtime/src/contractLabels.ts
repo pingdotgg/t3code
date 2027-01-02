@@ -3,6 +3,7 @@
  * English; apps call these instead of the contracts helpers so the text follows the UI language.
  */
 import type { BrowserImportFailureReason } from "@t3tools/contracts/browserImport";
+import { EDITORS, type EditorId } from "@t3tools/contracts/editor";
 import {
   managedCapabilityDenial as contractsManagedCapabilityDenial,
   managedUpdatesDenial as contractsManagedUpdatesDenial,
@@ -35,6 +36,19 @@ const WORKTREE_SETUP_STAGE_LABELS: Readonly<Record<string, string>> = {
 };
 
 /** @public */
+const EDITOR_LABELS = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
+
+/**
+ * An editor's name in the UI. Cursor shows as Grok Build unless Shift is held; desktop still
+ * finds Cursor.app and its Windows folder by the contract label.
+ */
+export function editorDisplayName(editorId: EditorId, resolve: M = mSource, shiftHeld = false) {
+  if (editorId === "cursor" && !shiftHeld) return "Grok Build";
+  return (
+    EDITOR_LABELS.get(editorId) ?? resolve(msg({ context: "noun, a code editor app" })`Editor`)
+  );
+}
+
 export function worktreeSetupStageLabel(id: WorktreeSetupStageId, resolve: M = mSource): string {
   const english = contractsWorktreeSetupStageLabel(id);
   return resolve(WORKTREE_SETUP_STAGE_LABELS[english] ?? english);
@@ -280,4 +294,14 @@ const INSTALL_HINTS = [
 export function sourceControlInstallHintText(hint: string, resolve: M = mSource): string {
   const known = INSTALL_HINTS.find((entry) => mSource(entry) === hint);
   return known === undefined ? hint : resolve(known);
+}
+
+/** What usage-data notices say when the policy turns product analytics off. */
+export function managedTelemetryOffMessage(
+  policy: Pick<ManagedPolicySummary, "organization" | "limits"> | undefined,
+  resolve: M = mSource,
+): string | undefined {
+  return policy?.limits?.telemetry === false
+    ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
+    : undefined;
 }

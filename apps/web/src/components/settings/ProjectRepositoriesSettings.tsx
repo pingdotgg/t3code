@@ -29,7 +29,10 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { textDirection } from "../../textDirection";
 import { getEnvironmentBrowsePlatform } from "../CommandPalette.logic";
-import { resolveTrackedFolderInput, trackedFolderDisplayPath } from "./trackedFolders.logic";
+import {
+  resolveTrackedFolderInput,
+  trackedFolderDisplayPath,
+} from "@t3tools/client-runtime/tracked-folders";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {

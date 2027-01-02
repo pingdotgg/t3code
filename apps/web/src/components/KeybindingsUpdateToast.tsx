@@ -1,3 +1,4 @@
+import { KEYBINDING_ISSUES_ANCHOR_ID } from "@t3tools/client-runtime/keybinding-issues";
 import type { ServerConfigIssue } from "@t3tools/contracts/server";
 import { getMessages, msg } from "gt-react";
 
@@ -6,10 +7,7 @@ import { appAtomRegistry, subscribeAtomChanges } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerConfigAtom, primaryServerConfigEventAtom } from "../state/server";
 import { KeybindingsConfigWarning } from "./KeybindingsConfigWarning";
-import {
-  createKeybindingsUpdateToastController,
-  KEYBINDING_ISSUES_ANCHOR_ID,
-} from "./KeybindingsUpdateToast.logic";
+import { createKeybindingsUpdateToastController } from "./KeybindingsUpdateToast.logic";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
 export function startKeybindingsUpdateToasts(router: AppRouter): () => void {

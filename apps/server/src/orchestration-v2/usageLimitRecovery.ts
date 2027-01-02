@@ -14,6 +14,7 @@ import {
   isRefusedContinuationRetry,
   REFUSED_CONTINUATION_BACKOFF_MINUTES,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { MAX_OVERDUE_ARM_MS } from "@t3tools/shared/orchestrationV2ThreadRecord";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import {
@@ -22,8 +23,6 @@ import {
   LIMIT_RECOVERY_RESUME_ID_PREFIX,
 } from "./LimitRecoveryRequest.ts";
 import type * as ProjectionStore from "./ProjectionStore.ts";
-
-export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;

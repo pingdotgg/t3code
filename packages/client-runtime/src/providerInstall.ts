@@ -247,7 +247,12 @@ export const managedCodexUpdateAvailable = (installation: ProviderInstallState |
 
 /** The Codex behind a ChatGPT account. */
 export function managedCodexStatus(
-  installation: ProviderInstallState | null,
+  installation:
+    | (Pick<
+        ProviderInstallState,
+        "phase" | "downloadedBytes" | "totalBytes" | "installedVersion" | "message"
+      > & { readonly source?: ProviderInstallState["source"] })
+    | null,
   format: Intl.NumberFormat,
   resolve: M = mSource,
 ): string {

@@ -26,8 +26,15 @@ import { type M, msg, type Msg } from "gt-i18n";
 
 import * as EnvironmentRegistry from "./connection/registry.ts";
 import * as EnvironmentSupervisor from "./connection/supervisor.ts";
-import { MarkedText, thrownErrorMessage, translatableMessage } from "./errors/index.ts";
-import { ManagedRelay, relayFailureReason, relayRequestFailureDetail } from "./relay/index.ts";
+import {
+  errorI18nMessage,
+  type Marked,
+  MarkedText,
+  thrownErrorMessage,
+  translatableError,
+  translatableMessage,
+} from "./errors/index.ts";
+import { ManagedRelay, relayFailureReason, relayRequestFailureText } from "./relay/index.ts";
 import { request } from "./rpc/index.ts";
 import { executeConnectedEnvironmentHttpRequest } from "./state/environmentHttpAuth.ts";
 import {
@@ -40,15 +47,24 @@ import {
 } from "./state/runtime.ts";
 import { cloudChangeReplacesLink } from "./t3ConnectState.ts";
 
+/** Carries its text untranslated (`i18nMessage`), so each client shows it in the reader's language. */
 export class CloudEnvironmentLinkError extends Schema.TaggedError<CloudEnvironmentLinkError>()(
   "CloudEnvironmentLinkError",
   {
     message: Schema.String,
-    i18nMessage: Schema.optionalKey(MarkedText),
+    i18nMessage: MarkedText,
     cause: Schema.optional(Schema.Defect()),
     traceId: Schema.optional(Schema.String),
   },
-) {}
+) {
+  static of(text: MarkedText, extra: { readonly cause?: unknown; readonly traceId?: string } = {}) {
+    return new CloudEnvironmentLinkError({
+      ...translatableMessage(...text),
+      ...(extra.cause === undefined ? {} : { cause: extra.cause }),
+      ...(extra.traceId === undefined ? {} : { traceId: extra.traceId }),
+    });
+  }
+}
 
 const isEnvironmentCloudApiError = Schema.is(
   Schema.Union([
@@ -79,12 +95,10 @@ interface EnvironmentFailureCopy {
 
 const environmentApiError = (copy: EnvironmentFailureCopy) => (cause: unknown) => {
   const environmentError = findEnvironmentCloudApiError(cause);
-  return new CloudEnvironmentLinkError({
-    ...translatableMessage(
-      environmentError ? copy.withDetail({ detail: environmentError.message }) : copy.message,
-    ),
-    cause,
-  });
+  return CloudEnvironmentLinkError.of(
+    [environmentError ? copy.withDetail({ detail: environmentError.message }) : copy.message],
+    { cause },
+  );
 };
 
 export interface CloudLinkTarget {
@@ -138,23 +152,28 @@ export const readCloudLinkState = Effect.fn("cloudLink.readCloudLinkState")(func
 /** What each app brings to linking. */
 export interface CloudLinkHost {
   readonly relayUrl: string | null;
-  readonly m: M;
   /** Makes sure the environment can run a tunnel, before one is made for it. */
   readonly prepareTunnel: (
     environmentId: EnvironmentId,
   ) => Effect.Effect<void, CloudEnvironmentLinkError, EnvironmentRegistry.EnvironmentRegistry>;
 }
 
-function decodedRelayClientError(message: string, m: M) {
+/**
+ * `copy.withDetail` ends in a colon, so it reads "message: detail" with the detail's own sentences
+ * after it, each still untranslated.
+ */
+function decodedRelayClientError(copy: { readonly message: Marked; readonly withDetail: Marked }) {
   return (cause: ManagedRelay.ManagedRelayClientError) => {
     const failed = cause._tag === "ManagedRelayRequestFailedError" ? cause : undefined;
     const traceId = "traceId" in cause ? cause.traceId : undefined;
-    const detail = (failed && relayRequestFailureDetail(failed, m)) ?? cause.message;
-    return new CloudEnvironmentLinkError({
-      message: detail ? m(msg`${{ message }}: ${{ detail }}`) : message,
-      cause,
-      ...(traceId ? { traceId } : {}),
-    });
+    const detail =
+      (failed && relayRequestFailureText(failed)) ??
+      errorI18nMessage(cause) ??
+      (cause.message ? [cause.message] : null);
+    return CloudEnvironmentLinkError.of(
+      detail === null ? [copy.message] : [copy.withDetail, ...detail],
+      { cause, ...(traceId ? { traceId } : {}) },
+    );
   };
 }
 
@@ -169,28 +188,25 @@ function endpointOrigin(httpBaseUrl: string) {
 const MANAGED_ENDPOINT_PROVIDER_KIND =
   "cloudflare_tunnel" satisfies RelayManagedEndpointProviderKind;
 
-function ensureLinkedEnvironmentMatches(
-  input: {
-    readonly expectedEnvironmentId: string;
-    readonly expectedProviderKind: RelayManagedEndpointProviderKind;
-    readonly link: RelayEnvironmentLinkResponse;
-  },
-  m: M,
-): Effect.Effect<void, CloudEnvironmentLinkError> {
+function ensureLinkedEnvironmentMatches(input: {
+  readonly expectedEnvironmentId: string;
+  readonly expectedProviderKind: RelayManagedEndpointProviderKind;
+  readonly link: RelayEnvironmentLinkResponse;
+}): Effect.Effect<void, CloudEnvironmentLinkError> {
   if (input.link.environmentId !== input.expectedEnvironmentId) {
-    return new CloudEnvironmentLinkError({
-      message: m(msg("Relay returned credentials for a different environment.")),
-    });
+    return CloudEnvironmentLinkError.of([
+      msg("Relay returned credentials for a different environment."),
+    ]);
   }
   if (input.link.endpoint.providerKind !== input.expectedProviderKind) {
-    return new CloudEnvironmentLinkError({
-      message: m(msg("Relay returned credentials for a different endpoint provider.")),
-    });
+    return CloudEnvironmentLinkError.of([
+      msg("Relay returned credentials for a different endpoint provider."),
+    ]);
   }
   return Effect.void;
 }
 
-const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
+const preparedEndpoint = (target: CloudLinkTarget) =>
   Effect.flatMap(EnvironmentRegistry.EnvironmentRegistry, (registry) =>
     registry.run(
       target.environmentId,
@@ -209,9 +225,7 @@ const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
     Effect.flatMap(
       Option.match({
         onNone: () =>
-          Effect.fail(
-            new CloudEnvironmentLinkError({ message: m(msg("The environment is not connected.")) }),
-          ),
+          Effect.fail(CloudEnvironmentLinkError.of([msg("The environment is not connected.")])),
         onSome: ({ httpBaseUrl, target }) =>
           Effect.succeed({
             httpBaseUrl,
@@ -225,7 +239,7 @@ const preparedEndpoint = (target: CloudLinkTarget, m: M) =>
   );
 
 /** Runs the environment's T3 Connect reachability check now; the link state then reports it. */
-const checkCloudReachability = Effect.fn("linkEnvironment.checkCloudReachability")(
+export const checkCloudReachability = Effect.fn("linkEnvironment.checkCloudReachability")(
   function* (input: { readonly target: CloudLinkTarget }) {
     return yield* connectRequest(
       input.target,
@@ -243,7 +257,7 @@ const checkCloudReachability = Effect.fn("linkEnvironment.checkCloudReachability
   },
 );
 
-const updateCloudPreferences = Effect.fn("linkEnvironment.updateCloudPreferences")(
+export const updateCloudPreferences = Effect.fn("linkEnvironment.updateCloudPreferences")(
   function* (input: {
     readonly target: CloudLinkTarget;
     readonly publishAgentActivity: boolean;
@@ -276,7 +290,7 @@ export const unlinkEnvironmentFromCloud = Effect.fn("linkEnvironment.unlinkEnvir
       readonly throughTunnel?: boolean;
     },
   ) {
-    const { relayUrl, m } = host;
+    const { relayUrl } = host;
     const local = connectRequest(
       input.target,
       {
@@ -311,14 +325,14 @@ export const unlinkEnvironmentFromCloud = Effect.fn("linkEnvironment.unlinkEnvir
         })
         .pipe(
           Effect.mapError(
-            decodedRelayClientError(
-              m(
-                msg(
-                  "Disconnected locally, but T3 Connect did not confirm it removed this environment",
-                ),
+            decodedRelayClientError({
+              message: msg(
+                "Disconnected locally, but T3 Connect did not confirm it removed this environment",
               ),
-              m,
-            ),
+              withDetail: msg(
+                "Disconnected locally, but T3 Connect did not confirm it removed this environment:",
+              ),
+            }),
           ),
         );
     }
@@ -329,122 +343,121 @@ export type CloudLinkMode = "managed" | "publish_only";
 
 const PUBLISH_ONLY_PROVIDER_KIND = "manual" satisfies RelayManagedEndpointProviderKind;
 
-const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(function* (
-  host: CloudLinkHost,
-  input: {
-    readonly target: CloudLinkTarget;
-    readonly clerkToken: string;
-    readonly mode?: CloudLinkMode;
-  },
-) {
-  const { relayUrl, m } = host;
-  if (!relayUrl) {
-    return yield* new CloudEnvironmentLinkError({
-      message: m(msg`${{ name: "T3CODE_RELAY_URL" }} is not configured.`),
-    });
-  }
-  const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
-  const providerKind = managedTunnelsEnabled
-    ? MANAGED_ENDPOINT_PROVIDER_KIND
-    : PUBLISH_ONLY_PROVIDER_KIND;
-  const relayClient = yield* ManagedRelay.ManagedRelayClient;
-  // The environment only signs a proof for the loopback origin this request reaches it on.
-  const endpoint = yield* preparedEndpoint(input.target, m);
-  if (managedTunnelsEnabled) {
-    yield* host.prepareTunnel(input.target.environmentId);
-  }
+export const linkEnvironmentToCloud = Effect.fn("linkEnvironment.linkEnvironmentToCloud")(
+  function* (
+    host: CloudLinkHost,
+    input: {
+      readonly target: CloudLinkTarget;
+      readonly clerkToken: string;
+      readonly mode?: CloudLinkMode;
+    },
+  ) {
+    const { relayUrl } = host;
+    if (!relayUrl) {
+      return yield* CloudEnvironmentLinkError.of([
+        msg`${{ name: "T3CODE_RELAY_URL" }} is not configured.`,
+      ]);
+    }
+    const managedTunnelsEnabled = (input.mode ?? "managed") === "managed";
+    const providerKind = managedTunnelsEnabled
+      ? MANAGED_ENDPOINT_PROVIDER_KIND
+      : PUBLISH_ONLY_PROVIDER_KIND;
+    const relayClient = yield* ManagedRelay.ManagedRelayClient;
+    // The environment only signs a proof for the loopback origin this request reaches it on.
+    const endpoint = yield* preparedEndpoint(input.target);
+    if (managedTunnelsEnabled) {
+      yield* host.prepareTunnel(input.target.environmentId);
+    }
 
-  const challenge = yield* relayClient
-    .createEnvironmentLinkChallenge({
-      clerkToken: input.clerkToken,
-      payload: {
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled,
-      },
-    })
-    .pipe(
-      Effect.mapError(
-        decodedRelayClientError(
-          m(msg`${{ url: `${relayUrl}/v1/client/environment-link-challenges` }} failed`),
-          m,
+    const challenge = yield* relayClient
+      .createEnvironmentLinkChallenge({
+        clerkToken: input.clerkToken,
+        payload: {
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled,
+        },
+      })
+      .pipe(
+        Effect.mapError(
+          decodedRelayClientError({
+            message: msg`${{ url: `${relayUrl}/v1/client/environment-link-challenges` }} failed`,
+            withDetail: msg`${{ url: `${relayUrl}/v1/client/environment-link-challenges` }} failed:`,
+          }),
         ),
-      ),
-    );
-  const proof = yield* connectRequest(
-    input.target,
-    {
-      method: "POST",
-      url: (urls) => urls.linkProof(),
-      request: ({ client, headers }) =>
-        client.linkProof({
-          headers,
-          payload: {
-            challenge: challenge.challenge,
-            relayIssuer: relayUrl,
-            endpoint: { ...endpoint, providerKind },
-            origin: endpointOrigin(endpoint.httpBaseUrl),
-          },
-        }),
-    },
-    {
-      message: msg("Could not obtain environment link proof."),
-      withDetail: ({ detail }: { detail: string }) =>
-        msg`Could not obtain environment link proof: ${{ detail }}`,
-    },
-  );
-  const link = yield* relayClient
-    .linkEnvironment({
-      clerkToken: input.clerkToken,
-      payload: {
-        proof,
-        notificationsEnabled: true,
-        liveActivitiesEnabled: true,
-        managedTunnelsEnabled,
+      );
+    const proof = yield* connectRequest(
+      input.target,
+      {
+        method: "POST",
+        url: (urls) => urls.linkProof(),
+        request: ({ client, headers }) =>
+          client.linkProof({
+            headers,
+            payload: {
+              challenge: challenge.challenge,
+              relayIssuer: relayUrl,
+              endpoint: { ...endpoint, providerKind },
+              origin: endpointOrigin(endpoint.httpBaseUrl),
+            },
+          }),
       },
-    })
-    .pipe(
-      Effect.mapError(
-        decodedRelayClientError(
-          m(msg`${{ url: `${relayUrl}/v1/client/environment-links` }} failed`),
-          m,
-        ),
-      ),
+      {
+        message: msg("Could not obtain environment link proof."),
+        withDetail: ({ detail }: { detail: string }) =>
+          msg`Could not obtain environment link proof: ${{ detail }}`,
+      },
     );
-  yield* ensureLinkedEnvironmentMatches(
-    {
+    const link = yield* relayClient
+      .linkEnvironment({
+        clerkToken: input.clerkToken,
+        payload: {
+          proof,
+          notificationsEnabled: true,
+          liveActivitiesEnabled: true,
+          managedTunnelsEnabled,
+        },
+      })
+      .pipe(
+        Effect.mapError(
+          decodedRelayClientError({
+            message: msg`${{ url: `${relayUrl}/v1/client/environment-links` }} failed`,
+            withDetail: msg`${{ url: `${relayUrl}/v1/client/environment-links` }} failed:`,
+          }),
+        ),
+      );
+    yield* ensureLinkedEnvironmentMatches({
       expectedEnvironmentId: input.target.environmentId,
       expectedProviderKind: providerKind,
       link,
-    },
-    m,
-  );
+    });
 
-  yield* connectRequest(
-    input.target,
-    {
-      method: "POST",
-      url: (urls) => urls.relayConfig(),
-      request: ({ client, headers }) =>
-        client.relayConfig({
-          headers,
-          payload: {
-            relayUrl,
-            relayIssuer: link.relayIssuer,
-            cloudUserId: link.cloudUserId,
-            environmentCredential: link.environmentCredential,
-            cloudMintPublicKey: link.cloudMintPublicKey,
-            endpointRuntime: link.endpointRuntime,
-          },
-        }),
-    },
-    {
-      message: msg("Could not configure environment relay access."),
-      withDetail: ({ detail }: { detail: string }) =>
-        msg`Could not configure environment relay access: ${{ detail }}`,
-    },
-  );
-});
+    yield* connectRequest(
+      input.target,
+      {
+        method: "POST",
+        url: (urls) => urls.relayConfig(),
+        request: ({ client, headers }) =>
+          client.relayConfig({
+            headers,
+            payload: {
+              relayUrl,
+              relayIssuer: link.relayIssuer,
+              cloudUserId: link.cloudUserId,
+              environmentCredential: link.environmentCredential,
+              cloudMintPublicKey: link.cloudMintPublicKey,
+              endpointRuntime: link.endpointRuntime,
+            },
+          }),
+      },
+      {
+        message: msg("Could not configure environment relay access."),
+        withDetail: ({ detail }: { detail: string }) =>
+          msg`Could not configure environment relay access: ${{ detail }}`,
+      },
+    );
+  },
+);
 
 type CloudLinkRuntime<R, E> = Atom.AtomRuntime<
   | EnvironmentRegistry.EnvironmentRegistry
@@ -558,7 +571,6 @@ export async function reconcileCloudLink(
     readonly throughTunnel?: boolean;
   },
   client: {
-    readonly resolve: M;
     readonly hasScope: (scope: typeof AuthRelayReadScope | typeof AuthRelayWriteScope) => boolean;
     readonly canConfigureRelay: () => boolean;
     /** Null until the environment has answered. */
@@ -577,7 +589,7 @@ export async function reconcileCloudLink(
   const target = { environmentId };
   const refused = (message: string | Msg): CloudLinkChange => ({
     kind: "failed",
-    cause: new Error(client.resolve(message)),
+    cause: translatableError(message),
   });
   const failure = (
     result: AtomCommandResult<unknown, unknown>,
@@ -692,28 +704,22 @@ export function cloudLinkChangeFailure(change: CloudLinkChange, resolve: M): str
 }
 
 /** Lets a client turn a tunnel on only where the environment is ready to run one. */
-export const requireRelayClient =
-  (m: M): CloudLinkHost["prepareTunnel"] =>
-  (environmentId) =>
-    Effect.flatMap(EnvironmentRegistry.EnvironmentRegistry, (registry) =>
-      registry.run(environmentId, request(WS_METHODS.cloudGetRelayClientStatus, {})),
-    ).pipe(
-      Effect.mapError(
-        (cause) =>
-          new CloudEnvironmentLinkError({
-            message: m(msg("Could not check relay client availability.")),
-            cause,
-          }),
-      ),
-      Effect.flatMap(({ status }) =>
-        status === "available"
-          ? Effect.void
-          : Effect.fail(
-              new CloudEnvironmentLinkError({
-                message: m(
-                  msg("Turn the tunnel on once on that computer, so it can install what it needs."),
-                ),
-              }),
-            ),
-      ),
-    );
+export const requireRelayClient: CloudLinkHost["prepareTunnel"] = (environmentId) =>
+  Effect.flatMap(EnvironmentRegistry.EnvironmentRegistry, (registry) =>
+    registry.run(environmentId, request(WS_METHODS.cloudGetRelayClientStatus, {})),
+  ).pipe(
+    Effect.mapError((cause) =>
+      CloudEnvironmentLinkError.of([msg("Could not check relay client availability.")], {
+        cause,
+      }),
+    ),
+    Effect.flatMap(({ status }) =>
+      status === "available"
+        ? Effect.void
+        : Effect.fail(
+            CloudEnvironmentLinkError.of([
+              msg("Turn the tunnel on once on that computer, so it can install what it needs."),
+            ]),
+          ),
+    ),
+  );

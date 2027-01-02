@@ -55,9 +55,9 @@ import {
   resolveInitialThreadSidebarWidth,
   resolveThreadSidebarMaximumWidth,
   resolveThreadSidebarMinimumWidth,
-  THREAD_MAIN_CONTENT_MIN_WIDTH,
   THREAD_SIDEBAR_WIDTH_STORAGE_KEY,
 } from "./threadSidebarWidth";
+import { THREAD_MAIN_CONTENT_MIN_WIDTH } from "@t3tools/client-runtime/panel-width";
 import {
   Sidebar,
   SidebarProvider,

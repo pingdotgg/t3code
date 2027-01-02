@@ -106,7 +106,6 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     const change = await reconcileCloudLink(
       { environmentId: target.environmentId, desired, relayProviderKind, throughTunnel },
       {
-        resolve: m,
         hasScope: (scope) => readEnvironmentScope(target.environmentId, scope),
         canConfigureRelay: () => readEnvironmentCanConfigureRelay(target.environmentId),
         readState: () => readCachedCloudLinkState(target),

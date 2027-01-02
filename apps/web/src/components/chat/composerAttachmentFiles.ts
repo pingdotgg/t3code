@@ -12,6 +12,8 @@ import {
 } from "@t3tools/client-runtime/connection";
 import {
   directFileAttachmentUploadBytes,
+  fileFitsUploadLimit,
+  isFileUploadedTo,
   uploadTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
 import { mSource, msg } from "gt-react";
@@ -209,13 +211,6 @@ export function classifyComposerAttachmentFile(
   return isWorkspaceImagePreviewPath(file.name) ? "file" : "unsupported-image";
 }
 
-function isFileUploadedTo(
-  file: Pick<ComposerFileAttachment, "uploadedAttachmentId" | "uploadEnvironmentId">,
-  environmentId: EnvironmentId,
-): boolean {
-  return file.uploadedAttachmentId !== undefined && file.uploadEnvironmentId === environmentId;
-}
-
 export function isPreviewableComposerVideo(
   file: ComposerFileAttachment,
   environmentId: EnvironmentId,
@@ -230,18 +225,6 @@ export function composerOtherFilesForPresentation(
 ): ComposerFileAttachment[] {
   return files.filter(
     (file) => !isPreviewableComposerVideo(file, environmentId) && !inlineFileIds.has(file.id),
-  );
-}
-
-/** A file the environment already stores does not upload again, so a smaller route limit skips it. */
-export function fileFitsUploadLimit(
-  file: Pick<ComposerFileAttachment, "sizeBytes" | "uploadedAttachmentId" | "uploadEnvironmentId">,
-  maxFileAttachmentBytes: number | null,
-  environmentId: EnvironmentId,
-): boolean {
-  return (
-    maxFileAttachmentBytes !== null &&
-    (file.sizeBytes <= maxFileAttachmentBytes || isFileUploadedTo(file, environmentId))
   );
 }
 
@@ -292,15 +275,6 @@ export function fileAttachmentCapabilityBlockReason(
     );
   }
   return null;
-}
-
-/** Release only unpersisted uploads; hydrated files still need their server copies. */
-export function attachmentsToReleaseOnUploadCapabilityLoss(
-  attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
-): Array<ComposerImageAttachment | ComposerFileAttachment> {
-  return attachments.filter(
-    (attachment) => !(attachment.type === "file" && attachment.uploadedAttachmentId !== undefined),
-  );
 }
 
 /**

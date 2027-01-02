@@ -2,14 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2SearchThreadResult } from "@t3tools/contracts/orchestrationV2";
 import type { OrchestrationThreadSearchMatch } from "@t3tools/contracts/threadSearch";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
-import {
-  findMessagePhrase,
-  findSearchTokenRanges,
-  isMessagePhraseMatch,
-  isMessageWordAt,
-  isMessageWordStartAt,
-  messageSearchTokens,
-} from "@t3tools/shared/paletteSearch";
+import { messageFindRange } from "@t3tools/shared/paletteSearch";
 import { create, useStore } from "zustand";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import type { ThemeAppearance } from "~/themePalette";
@@ -236,39 +229,15 @@ export function useThreadFindOpen(thread: ScopedThreadRef | null, enabled: boole
 }
 
 /**
- * The find a message search result opens, on the snippet's hit: the whole query
- * when the snippet holds it as typed ("vp run dev"), else its longest word in the snippet
- * ("sidebar" in "fix sidebar"), written as the snippet writes it ("Café"). Find reads the
- * rendered text, so a phrase the snippet shows with Markdown marks opens on a word too.
+ * The find a message search result opens, on the snippet's hit (`messageFindRange`), written as
+ * the snippet writes it ("Café").
  */
 export function findForMessageMatch(
   match: Pick<OrchestrationThreadSearchMatch, "snippet" | "messageId" | "quality">,
   query: string,
 ): PendingThreadFind {
   const { snippet, messageId, quality } = match;
-  // The snippet collapses paragraph breaks, which find does not search across.
-  const together = quality === undefined || isMessagePhraseMatch(quality);
-  const tokens = messageSearchTokens(query);
-  const long = tokens.long.toSorted((a, b) => b.length - a.length);
-  const word = long.find((token) => findSearchTokenRanges(snippet, token)[0]) ?? long[0] ?? query;
-  const words = findSearchTokenRanges(snippet, word, true);
-  const exactRange = tokens.exact ? findSearchTokenRanges(snippet, query)[0] : undefined;
-  // An unquoted query's words have only whitespace between them.
-  const formatted =
-    exactRange !== undefined &&
-    tokens.words.length > 1 &&
-    findMessagePhrase(snippet.slice(exactRange.start, exactRange.end), tokens.words.join(" ")) ===
-      null;
-  const shown =
-    (formatted
-      ? words.find((range) => range.start >= exactRange.start && range.end <= exactRange.end)
-      : undefined) ??
-    exactRange ??
-    (together ? findMessagePhrase(snippet, query) : null) ??
-    // As search ranked it: a whole word ("Café"), then a word start ("Cafeteria"), then "decafe".
-    words.find((range) => isMessageWordAt(snippet, range)) ??
-    words.find((range) => isMessageWordStartAt(snippet, range)) ??
-    words[0];
+  const { word, range: shown } = messageFindRange(snippet, query, quality);
   if (!shown)
     return { query: word, ...(messageId ? { start: { entryId: messageId, occurrence: 0 } } : {}) };
   return {

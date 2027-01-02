@@ -2,6 +2,8 @@ import type { Nodes, PhrasingContent } from "mdast";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
+import { foldLatinLowercase } from "./path.ts";
+
 const planParser = unified().use(remarkParse).freeze();
 
 function headingText(line: string): string | null {
@@ -78,6 +80,33 @@ export function proposedPlanTitle(planMarkdown: string): string | null {
       .replace(/\s*\n\s*/g, " ")
       .trim() || null
   );
+}
+
+// Leaves room for ".md" and a browser's " (1)" within a 255-byte file name limit.
+const MAX_PLAN_FILE_SEGMENT_BYTES = 240;
+
+function truncateUtf8(input: string, maxBytes: number): string {
+  let bytes = 0;
+  let end = 0;
+  for (const char of input) {
+    const codePoint = char.codePointAt(0) ?? 0;
+    bytes += codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
+    if (bytes > maxBytes) break;
+    end += char.length;
+  }
+  return input.slice(0, end);
+}
+
+/** The file name a plan downloads or saves as: its title, readable in its own script. */
+export function proposedPlanFileName(planMarkdown: string): string {
+  const slug = foldLatinLowercase(proposedPlanTitle(planMarkdown) ?? "plan")
+    .replace(/[`'‘’".,!?()[\]{}\p{Cf}\p{Me}\p{Variation_Selector}]+/gu, "")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/^-+/, "");
+  const sanitized = truncateUtf8(slug, MAX_PLAN_FILE_SEGMENT_BYTES).replace(/-+$/, "");
+  // Windows reserves device names even when followed by .md.
+  if (/^(?:con|prn|aux|nul|(?:com|lpt)[1-9¹²³])$/.test(sanitized)) return `${sanitized}-plan.md`;
+  return `${sanitized || "plan"}.md`;
 }
 
 /** The title as authored, for rendering as Markdown. */

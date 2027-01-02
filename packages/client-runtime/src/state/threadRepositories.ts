@@ -487,10 +487,12 @@ export function threadGitRepositories(input: {
 
 /** Git previews use the selected checkout, while turn diffs always belong to the thread. */
 export function resolveThreadGitCheckout(input: {
-  readonly projection: Pick<
+  readonly projection?: Pick<
     OrchestrationV2ThreadProjection,
     "checkpoints" | "checkpointScopes"
   > | null;
+  /** The repositories the thread changed, for a client that derived them from the projection. */
+  readonly changed?: ReadonlyArray<ThreadGitRepository>;
   readonly taskFolder: TaskFolder | null;
   readonly folders: ReadonlyArray<WorkspaceFolder> | null;
   readonly threadCwd: string | null;
@@ -500,7 +502,7 @@ export function resolveThreadGitCheckout(input: {
   readonly discoveryError: string | null;
 }) {
   const gitRepositories = threadGitRepositories({
-    changed: input.projection ? threadChangedRepositories(input.projection) : [],
+    changed: input.changed ?? (input.projection ? threadChangedRepositories(input.projection) : []),
     taskFolder: input.taskFolder,
     folders: input.folders,
     threadCwd: input.threadCwd,

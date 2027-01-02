@@ -32,6 +32,7 @@ it.effect("shows placeholder rows only until the environment's own shell is read
     const runtime = Atom.runtime(
       Layer.succeed(EnvironmentShells.EnvironmentShells, {
         changes: () => SubscriptionRef.changes(live),
+        quietChanges: () => SubscriptionRef.changes(live),
       }),
     );
     const placeholders = Atom.make(new Map<EnvironmentId, EnvironmentShellState>());

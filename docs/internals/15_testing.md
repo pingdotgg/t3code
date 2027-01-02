@@ -43,6 +43,18 @@ boundary tests. Use PascalCase for shared fixtures and suites.
   [Thread Transfer Report](../../.github/workflows/thread-transfer-report.yml) posts results on PRs.
   Run `vp run report:wire run --out /tmp/wire.json` for local wire checks.
 
+## Web-effect test layout
+
+`apps/web-effect` tests run the real app. Only the server is fake, at the wire: client-runtime's `FakeHost` answers RPCs and HTTP the way a T3 server would. A story fails on anything it did not account for: a request nothing answered, a fake reply that died, or a default that refused for data the story never gave (`FakeServer.misses`, which a story that means one drains and asserts). The list names each host and request and is printed with the story's own failure.
+
+- **User behavior & regressions (`apps/web-effect/stories/<Area>.story.ts`):** `HtmlPlay`s over `makePlayApp` (`testkit/PlayApp.ts`), which builds the app's real services over fake servers, a memory router and the test host. Stories act as a user does and check what the user or the server sees. `[#NNNN]` regressions live in the area's file. `stories/` holds only `*.story.ts`; split a large area into several files so they run in parallel.
+- **Colocated tests (`apps/web-effect/src/**/<SourceFile>.test.ts`):** pure tables over a large input space, `Story.explore` invariants, and message-ordering races a Play can't order deterministically. Anything a story can reach belongs in a story.
+- **Test infrastructure (`apps/web-effect/testkit/`):** the app composition (`PlayApp`), the domain fake server (`FakeServer`), fakes for platform services (microphone, upload transport, desktop bridge, the page's window), and hosts and helpers that several story files share (`ComposerHost`). Fake-host behavior that isn't web-specific belongs in `packages/client-runtime/testkit`, as do the typed wire helpers (`Wire`).
+- **The fake server is built area by area** (`testkit/server/<Area>.ts`, data in `testkit/fixtures/`), so areas move onto it without editing each other's files. An area serves only what boot and existing stories request, and grows when a story needs more, reusing the server's shared helpers over reimplementing its logic. Collections such as files and pull requests default to empty: a story passes the data it depends on.
+- A story says what a server holds through that area's options, typed by the contracts. It replaces a reply only through `answers` (RPCs, typed by the RPC contract). HTTP routes are served by contract endpoint (`serve`), so a reply's shape fails to compile when it drifts from the contract. A server applies commands the way its projection does and streams the change only to the subscriptions it concerns; a command it does not apply yet is a miss. A story checks what the server holds and what the page shows, not which calls were made.
+- Platform access goes through injected services (`Microphone`, `UploadTransport`, `PageLocation`, `DesktopBridgeRef`), so a Play replaces them without patching globals. The one global a Play installs is its page's `window` (storage, address and page events such as `pagehide` and `storage`), because the app reads storage synchronously everywhere; the layer is scoped and refuses to install over another Play's.
+- Colocated tests run over `makePlayApp` too. A reply the fake server doesn't give comes from `answers` at the wire, typed by the contract, never from replacing an app service above the wire. The one exception is a browser test whose real iframe loads a minted asset (`McpAppFrame.browser.test.ts`): the frame can't reach the fake origin, so `mintedAsset` hands it a data URL.
+
 ## Waiting for work
 
 Commands commit before side effects finish. Drain [the effect worker](../../apps/server/src/orchestration-v2/EffectWorker.ts)

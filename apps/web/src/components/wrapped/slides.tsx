@@ -1,8 +1,34 @@
 /* oxlint-disable shadcn/no-unknown-classes -- The chapters own their palette */
 
+import {
+  FAMILIES,
+  familyColor,
+  familyName,
+  shownFamilies,
+} from "@t3tools/client-runtime/state/wrapped-families";
+import {
+  AWAY_THREAD_COLORS,
+  awayLanes,
+  awayMoment,
+  type AwayRun,
+} from "@t3tools/client-runtime/state/wrapped-away";
+import { formatHourLabel } from "@t3tools/client-runtime/state/wrapped-scene";
 import type { WrappedFamily } from "@t3tools/contracts/wrapped";
+import {
+  bestRanking,
+  familyStory,
+  leadingFamily,
+  machinesStory,
+  type SlideLook,
+} from "@t3tools/client-runtime/state/wrapped-slides";
 import type { WrappedMachine } from "@t3tools/shared/wrappedMachines";
-import { startedCurve, type WrappedReport, type WrappedTrend } from "@t3tools/shared/wrappedReport";
+import type { WrappedReport, WrappedTrend } from "@t3tools/shared/wrappedReport";
+import {
+  handoffFlow,
+  JOINED_MILESTONES,
+  joinedHeight,
+  joinedShares,
+} from "@t3tools/client-runtime/state/wrapped-charts";
 import { Num, part, Plural, plural, T, useGT, useLocale, Var } from "gt-react";
 import {
   type CSSProperties,
@@ -16,232 +42,33 @@ import {
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 
-import { FAMILIES, familyColor, familyName, leadingFamily, Logo, shownFamilies } from "./families";
-import { CITY_DONE, type City, layCity, paintCity, RECORD_AT, towerAt } from "./city";
+import { Logo } from "./families";
+import {
+  CITY_DONE,
+  type City,
+  layCity,
+  paintCity,
+  RECORD_AT,
+  towerAt,
+} from "@t3tools/client-runtime/state/wrapped-city";
 import { MachineArt, machineAspect } from "./machineArt";
-import { layLaps, middleOf, paintLaps, partAt } from "./laps";
-import { formatHourLabel } from "./scene";
-import { clamp, d, prefersReducedMotion, smoothPath, transportBottom, type Vp } from "./stage";
+import { layLaps, middleOf, paintLaps, partAt } from "@t3tools/client-runtime/state/wrapped-laps";
+import {
+  clamp,
+  prefersReducedMotion,
+  smoothPath,
+  transportBottom,
+  type Vp,
+} from "@t3tools/client-runtime/state/wrapped-stage";
+import { d } from "./stage";
 import * as format from "./format";
-import { blockAt, layThread, paintThread, type Thread } from "./thread";
+import {
+  blockAt,
+  layThread,
+  paintThread,
+  type Thread,
+} from "@t3tools/client-runtime/state/wrapped-thread";
 import { useWrappedTitle } from "./titles";
-
-export type SlideId =
-  | "start"
-  | "families"
-  | "mainModel"
-  | "spend"
-  | "machines"
-  | "launches"
-  | "handoffs"
-  | "hours"
-  | "promptsPerDay"
-  | "ranking"
-  | "agents"
-  | "away"
-  | "longestThread"
-  | "workday"
-  | "title"
-  | "finale";
-
-export interface SlideLook {
-  readonly id: SlideId;
-  readonly dur: number;
-  readonly bg: string;
-  readonly ink: string;
-  readonly dim: string;
-  readonly accent: string;
-  readonly dark: boolean;
-}
-
-export const LOOKS: Record<Exclude<SlideId, "finale">, SlideLook> = {
-  start: {
-    id: "start",
-    dur: 7000,
-    bg: "#F3F0E8",
-    ink: "#0E1015",
-    dim: "rgba(14,16,21,.66)",
-    accent: "#153CC6",
-    dark: false,
-  },
-  families: {
-    id: "families",
-    dur: 8000,
-    bg: "#0F1117",
-    ink: "#FFFFFF",
-    dim: "rgba(255,255,255,.7)",
-    accent: "#F08A5D",
-    dark: true,
-  },
-  mainModel: {
-    id: "mainModel",
-    dur: 8000,
-    bg: "#E4E9F7",
-    ink: "#10142A",
-    dim: "rgba(16,20,42,.68)",
-    accent: "#B4461F",
-    dark: false,
-  },
-  spend: {
-    id: "spend",
-    dur: 9000,
-    bg: "#082A20",
-    ink: "#F7F3E8",
-    dim: "rgba(247,243,232,.72)",
-    accent: "#6EE7B7",
-    dark: true,
-  },
-  machines: {
-    id: "machines",
-    dur: 9000,
-    bg: "#FFD02E",
-    ink: "#1A1300",
-    dim: "rgba(26,19,0,.74)",
-    accent: "#1B33D1",
-    dark: false,
-  },
-  launches: {
-    id: "launches",
-    dur: 8500,
-    bg: "#8FD3FF",
-    ink: "#05203A",
-    dim: "rgba(5,32,58,.76)",
-    accent: "#1B33D1",
-    dark: false,
-  },
-  handoffs: {
-    id: "handoffs",
-    dur: 9000,
-    bg: "#04392C",
-    ink: "#F6F1E1",
-    dim: "rgba(246,241,225,.76)",
-    accent: "#7CF3C2",
-    dark: true,
-  },
-  hours: {
-    id: "hours",
-    dur: 8000,
-    bg: "#FFF3E2",
-    ink: "#191412",
-    dim: "rgba(25,20,18,.68)",
-    accent: "#C2410C",
-    dark: false,
-  },
-  promptsPerDay: {
-    id: "promptsPerDay",
-    dur: 7500,
-    bg: "#B81D0C",
-    ink: "#FFF6EC",
-    dim: "rgba(255,246,236,.84)",
-    accent: "#FFD9A0",
-    dark: true,
-  },
-  ranking: {
-    id: "ranking",
-    dur: 8000,
-    bg: "#2B1166",
-    ink: "#F7F2FF",
-    dim: "rgba(247,242,255,.76)",
-    accent: "#F5C2FF",
-    dark: true,
-  },
-  agents: {
-    id: "agents",
-    dur: 8500,
-    bg: "#153CC6",
-    ink: "#FFFFFF",
-    dim: "rgba(255,255,255,.82)",
-    accent: "#7DE3FF",
-    dark: true,
-  },
-  away: {
-    id: "away",
-    dur: 9000,
-    bg: "#BDF5D6",
-    ink: "#06281D",
-    dim: "rgba(6,40,29,.76)",
-    accent: "#0A7A52",
-    dark: false,
-  },
-  longestThread: {
-    id: "longestThread",
-    dur: 8000,
-    bg: "#F2541B",
-    ink: "#2A0B02",
-    dim: "rgba(42,11,2,.8)",
-    accent: "#FFF3E2",
-    dark: false,
-  },
-  workday: {
-    id: "workday",
-    dur: 8500,
-    bg: "#FFB8DA",
-    ink: "#2B0A1E",
-    dim: "rgba(43,10,30,.74)",
-    accent: "#C4005F",
-    dark: false,
-  },
-  title: {
-    id: "title",
-    dur: 7500,
-    bg: "#3D1BA8",
-    ink: "#F6F1FF",
-    dim: "rgba(246,241,255,.8)",
-    accent: "#DDFB4B",
-    dark: true,
-  },
-};
-
-/** The start page and the card. */
-export const ENDING: SlideLook = {
-  id: "finale",
-  dur: 5000,
-  bg: "#D5C4FF",
-  ink: "#1C1036",
-  dim: "rgba(28,16,54,.72)",
-  accent: "#3B1A9E",
-  dark: false,
-};
-
-/**
- * What the machines slide can say: how much of all spend was in T3 Code, or the least it was when
- * other tools could not be counted everywhere. Without them it is the person's place among others,
- * else which machine spent the most, as the spend slide has already told T3 Code's total.
- */
-function machinesStory({
-  machines,
-  spend,
-}: WrappedReport): "share" | "atLeast" | "place" | "most" | null {
-  if (!machines || !spend) return null;
-  if (machines.isComplete) return "share";
-  if (machines.countsOtherTools) return "atLeast";
-  if (spend.topPercent !== undefined) return "place";
-  return machines.list.length > 1 ? "most" : null;
-}
-
-/** Which slides a year has enough history for, in order. */
-export function slidesOf(report: WrappedReport): ReadonlyArray<SlideId> {
-  const story = report.families ? familyStory(report.families) : null;
-  const showAgents = report.peakAgents >= 2 && report.peak && !report.away && !report.workday;
-  return [
-    "start",
-    ...(story ? (["families"] as const) : []),
-    ...(report.mainModel ? (["mainModel"] as const) : []),
-    ...(report.spend ? (["spend"] as const) : []),
-    ...(machinesStory(report) ? (["machines"] as const) : []),
-    ...(report.launches ? (["launches"] as const) : []),
-    ...(report.handoffs?.length ? (["handoffs"] as const) : []),
-    ...(report.hours ? (["hours"] as const) : []),
-    ...(report.promptsPerDay ? (["promptsPerDay"] as const) : []),
-    ...(bestRanking(report) ? (["ranking"] as const) : []),
-    ...(showAgents ? (["agents"] as const) : []),
-    ...(report.away ? (["away"] as const) : []),
-    ...(report.longestThread ? (["longestThread"] as const) : []),
-    ...(report.workday ? (["workday"] as const) : []),
-    ...(report.prompts > 0 ? (["title"] as const) : []),
-    "finale",
-  ];
-}
 
 export interface SlideProps {
   readonly report: WrappedReport;
@@ -704,32 +531,7 @@ function FirstPromptsSlide({ report, vp }: SlideProps) {
   );
 }
 
-/** The share of people who had started by each day of the year, eased over a week. */
-const JOINED = (() => {
-  const curve = startedCurve();
-  const at = (day: number) => {
-    const next = Math.max(
-      1,
-      curve.findIndex((point) => point.day >= day),
-    );
-    const [from, to] = [curve[next - 1]!, curve[next]!];
-    return from.share + ((to.share - from.share) * (day - from.day)) / (to.day - from.day);
-  };
-  const last = curve.at(-1)!.day;
-  return Array.from({ length: last + 1 }, (_, day) => {
-    const reach = Math.min(4, day, last - day);
-    let sum = 0;
-    for (let near = day - reach; near <= day + reach; near += 1) sum += at(near);
-    return sum / (reach * 2 + 1);
-  });
-})();
-const MILESTONES = [0.01, 0.1, 0.25, 0.5];
-
-/**
- * Bars are the square root of the share, or ten quiet months would lie flat beside the last two.
- * The milestones say the real shares.
- */
-const joinedHeight = (share: number) => Math.sqrt(share) * 86;
+const JOINED = joinedShares();
 
 function StartedSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
@@ -743,7 +545,7 @@ function StartedSlide({ report, vp }: SlideProps) {
   const big = vp.portrait ? 24 : clamp(24, vp.w * 0.024, 40);
   // Labels stand to the left of their point, so one near the viewer's own mark would cover it.
   const gap = vp.portrait ? 34 : 16;
-  const milestones = MILESTONES.map((share) => ({
+  const milestones = JOINED_MILESTONES.map((share) => ({
     share,
     day: JOINED.findIndex((value) => value >= share),
   })).filter(({ day, share }) => x(day) - x(mine) > gap && (!vp.portrait || share !== 0.25));
@@ -896,23 +698,6 @@ export function StartSlide(props: SlideProps) {
 }
 
 /* ───────────────────────── Families ───────────────────────── */
-
-/** Who led each period, and how often that changed. Null when an unnamed lab led. */
-function familyStory(families: NonNullable<WrappedReport["families"]>) {
-  const led = families.flatMap(({ start, shares }) =>
-    shares ? [{ start, family: leadingFamily(shares) }] : [],
-  );
-  if (led.length === 0 || led.some(({ family }) => family === "other")) return null;
-  const switches = led.filter(
-    (entry, index) => index > 0 && entry.family !== led[index - 1]!.family,
-  );
-  const leaders = FAMILIES.filter((family) => led.some((entry) => entry.family === family)).sort(
-    (a, b) =>
-      led.filter((entry) => entry.family === b).length -
-      led.filter((entry) => entry.family === a).length,
-  );
-  return { first: led[0]!.family, switches, leaders };
-}
 
 export function FamiliesSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
@@ -2232,12 +2017,6 @@ export function LaunchesSlide({ report, vp }: SlideProps) {
 
 const hovers = () => window.matchMedia("(hover: hover)").matches;
 
-interface FlowNode {
-  readonly name: string;
-  readonly family: WrappedFamily;
-  readonly tasks: number;
-}
-
 export function HandoffsSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const gt = useGT();
@@ -2259,57 +2038,12 @@ export function HandoffsSlide({ report, vp }: SlideProps) {
     </Named>
   );
 
-  const nodes = (side: "from" | "to"): ReadonlyArray<FlowNode> => {
-    const byName = new Map<string, FlowNode>();
-    for (const pair of pairs) {
-      const { name, family } = pair[side];
-      byName.set(name, { name, family, tasks: (byName.get(name)?.tasks ?? 0) + pair.tasks });
-    }
-    // The busiest pair goes on top of both sides, so its band runs straight across.
-    const first = most![side].name;
-    return [...byName.values()].sort(
-      (a, b) => Number(b.name === first) - Number(a.name === first) || b.tasks - a.tasks,
-    );
-  };
-  // Both sides are drawn 1000 tall. A small model still needs room for its name.
-  const place = (list: ReadonlyArray<FlowNode>) => {
-    const total = list.reduce((sum, node) => sum + node.tasks, 0);
-    const gap = 26;
-    const least = vp.portrait ? 62 : 74;
-    const raw = list.map((node) => Math.max(least, (node.tasks / total) * 1000));
-    const scale = (1000 - gap * (list.length - 1)) / raw.reduce((sum, height) => sum + height, 0);
-    let y = 0;
-    return new Map(
-      list.map((node, index) => {
-        const height = raw[index]! * scale;
-        const entry = { ...node, y, height, used: 0 };
-        y += height + gap;
-        return [node.name, entry] as const;
-      }),
-    );
-  };
-  const left = place(nodes("from"));
-  const right = place(nodes("to"));
-  const ribbons = pairs.map((pair, index) => {
-    const a = left.get(pair.from.name)!;
-    const b = right.get(pair.to.name)!;
-    const [ah, bh] = [(pair.tasks / a.tasks) * a.height, (pair.tasks / b.tasks) * b.height];
-    const [ay, by] = [a.y + a.used, b.y + b.used];
-    a.used += ah;
-    b.used += bh;
-    return {
-      key: `${pair.from.name}>${pair.to.name}`,
-      path: `M0,${ay} C500,${ay} 500,${by} 1000,${by} V${by + bh} C500,${by + bh} 500,${ay + ah} 0,${ay + ah} Z`,
-      pair,
-      main: index === 0,
-      color: familyColor(pair.from.family, true),
-    };
-  });
+  const { left, right, ribbons } = handoffFlow(pairs, vp.portrait);
   const shown = ribbons.find(({ key }) => key === pointed);
   const topLit = shown === undefined || shown.main;
   const spoken = (name: string) => (vp.portrait ? format.nickname(name) : name);
   const names = (side: typeof left, align: "left" | "right") =>
-    [...side.values()].map((node, index) => (
+    side.map((node, index) => (
       <div
         key={node.name}
         className="hz-lit"
@@ -2785,10 +2519,6 @@ const periodName = (start: string, report: WrappedReport, locale: string) =>
 
 /* ───────────────────────── Ranking ───────────────────────── */
 
-/** The rarest place without a slide yet: the very rarest is the title's, and agents have theirs. */
-const bestRanking = (report: WrappedReport) =>
-  report.rankings.slice(1).find(({ stat }) => stat !== "agentsAtOnce");
-
 export function RankingSlide({ report, vp }: SlideProps) {
   const locale = useLocale();
   const gt = useGT();
@@ -3153,22 +2883,6 @@ const RISE = 2200;
 
 const AWAY_TIME = 2600;
 
-type Run = NonNullable<WrappedReport["away"]>["spans"][number];
-
-/** Every run in a lane that is free when it starts: its thread's last one, or else the first. */
-function lanesOf(spans: ReadonlyArray<Run>): ReadonlyArray<ReadonlyArray<Run>> {
-  const lanes: Run[][] = [];
-  for (const span of spans) {
-    const free = lanes.filter((lane) => lane.at(-1)!.endedAt <= span.startedAt);
-    const lane = free.find((entry) => entry.at(-1)!.threadId === span.threadId) ?? free[0];
-    if (lane) lane.push(span);
-    else lanes.push([span]);
-  }
-  return lanes;
-}
-
-const THREAD_COLORS = ["#06281D", "#0B6B4B", "#12A572", "#57D3A0"] as const;
-
 /** The break in which agents worked the most. A pointer reads any moment of it. */
 export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const locale = useLocale();
@@ -3176,18 +2890,17 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
   const [thread, setThread] = useState<string | undefined>();
   const { startedAt, endedAt, agentHours, spans } = report.away!;
   const threads = Array.from(new Set(spans.map(({ threadId }) => threadId)));
-  const lanes = lanesOf(spans);
+  const lanes = awayLanes(spans);
   const length = endedAt - startedAt;
   const place = (time: number) => ((time - startedAt) / length) * 100;
   const clock = (time: number) =>
     new Intl.DateTimeFormat(locale, { hour: "numeric", minute: "2-digit" }).format(time);
-  const runs = (span: Run, time: number) => span.startedAt <= time && span.endedAt > time;
+  const runs = (span: AwayRun, time: number) => span.startedAt <= time && span.endedAt > time;
   const read = (event: { clientX: number; target: EventTarget; currentTarget: Element }) => {
     const box = event.currentTarget.getBoundingClientRect();
     const share = clamp(0, (event.clientX - box.left) / box.width, 0.9999);
     setThread(event.target instanceof HTMLElement ? event.target.dataset.thread : undefined);
-    // Steps of a two-hundredth keep a moving pointer from drawing the same picture again.
-    setPointed(startedAt + (Math.floor(share * 200) / 200) * length);
+    setPointed(awayMoment(report.away!, share));
   };
   const title = pointed === null || thread === undefined ? undefined : threadTitle(thread);
   const half = vp.portrait ? 84 : title === undefined ? 130 : 220;
@@ -3313,7 +3026,9 @@ export function AwaySlide({ report, vp, threadTitle }: SlideProps) {
                     width: `max(3px, calc(${place(span.endedAt) - place(span.startedAt)}% - 2px))`,
                     borderRadius: 4,
                     background:
-                      THREAD_COLORS[threads.indexOf(span.threadId) % THREAD_COLORS.length],
+                      AWAY_THREAD_COLORS[
+                        threads.indexOf(span.threadId) % AWAY_THREAD_COLORS.length
+                      ],
                     opacity:
                       pointed === null ||
                       (title === undefined ? runs(span, pointed) : span.threadId === thread)

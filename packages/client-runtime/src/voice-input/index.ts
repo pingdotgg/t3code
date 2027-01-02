@@ -1,5 +1,6 @@
 export {
   VoiceInputController,
+  resolveTranscriptCommit,
   resolveVoiceInputState,
   retriesKeptDictation,
   MICROPHONE_PERMISSION_ERROR,

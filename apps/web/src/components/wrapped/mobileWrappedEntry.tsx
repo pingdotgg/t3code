@@ -2,7 +2,7 @@ import type { WrappedReport } from "@t3tools/shared/wrappedReport";
 import { GTProvider, initializeGT, setLocale } from "gt-react";
 import { createRoot } from "react-dom/client";
 
-import type { CardFrame } from "./scene";
+import type { CardFrame } from "@t3tools/client-runtime/state/wrapped-scene";
 import type { ShareCardImage } from "./stage";
 import { WrappedStory } from "./WrappedStory";
 

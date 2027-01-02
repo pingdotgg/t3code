@@ -1,7 +1,7 @@
 import { msg, T, useMessages } from "gt-react";
 import { useState } from "react";
 
-import { ipcErrorMessage } from "~/lib/ipcError";
+import { ipcErrorMessage } from "@t3tools/shared/ipcError";
 import {
   desktopCliCommandStateAtom,
   getDesktopCliCommandBridge,
