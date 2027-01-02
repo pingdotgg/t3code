@@ -48,6 +48,19 @@ const releaseHttpClient = (checksums: string, requests: string[] = []) =>
     const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
   });
+// Disk writes settle outside the test clock, so downloads it drives skip them.
+const withoutArchiveWrites = (fs: FileSystem.FileSystem): FileSystem.FileSystem => ({
+  ...fs,
+  open: (path, options) =>
+    fs.open(path, options).pipe(
+      Effect.map((file) =>
+        Object.create(file, {
+          writeAll: { value: () => Effect.void },
+          truncate: { value: () => Effect.void },
+        }),
+      ),
+    ),
+});
 const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
   ProcessRunner.ProcessRunner.of({
     run: (input) =>
@@ -104,7 +117,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       ]);
       assert.deepEqual(commands, ["tar"]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
-      assert.isFalse(yield* fs.exists(path.join(paths.versionDir, "t3-runtime-archive")));
+      assert.deepEqual(yield* fs.readDirectory(path.dirname(paths.versionDir)), [version]);
     }),
   );
 
@@ -144,7 +157,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: withoutArchiveWrites(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -283,7 +296,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: withoutArchiveWrites(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -373,7 +386,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       const install = yield* ensurePinnedRuntimeInstalled({
         baseDir,
         version,
-        fs,
+        fs: withoutArchiveWrites(fs),
         path,
         platform: "linux",
         arch: "x64",
@@ -606,6 +619,12 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
       yield* install("0.5.0", "just now");
       yield* install("1.0.1", "never");
       yield* install(".staging-abc", "never");
+      // Paused for hours: one download's process still runs, the other's is gone.
+      const liveDownload = `.download-${process.ppid}-abc`;
+      for (const download of [liveDownload, `.download-${2 ** 31 - 1}-abc`]) {
+        yield* fs.writeFileString(path.join(versionsDir, download), "");
+        yield* fs.utimes(path.join(versionsDir, download), 0, 0);
+      }
       yield* install(".pruned-0.8.0");
       yield* install("other", "never");
       yield* fs.symlink(path.join(versionsDir, "other"), path.join(versionsDir, "0.9.0"));
@@ -653,6 +672,7 @@ it.layer(NodeServices.layer)("prunePinnedRuntimes", (it) => {
         `${path.join(customBinDir, "t3")}\n\n${path.join(binDir, "t3")}\n`,
       );
       assert.deepEqual((yield* fs.readDirectory(versionsDir)).toSorted(), [
+        liveDownload,
         ".staging-abc",
         "0.5.0",
         "0.9.0",
