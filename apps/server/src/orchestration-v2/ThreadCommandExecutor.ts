@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -14,11 +14,17 @@ export class ThreadCommandExecutor extends Context.Service<
      * Take it before any thread lock.
      */
     readonly withDeletionLock: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
+    /**
+     * Removing a project and delegating into it from another project exclude each other, so no
+     * child lands between removal's snapshot and its commit. Take it before any other lock here.
+     */
+    readonly withProjectLock: KeyedLock.KeyedLock<ProjectId>["withLock"];
   }
 >()("t3/orchestration-v2/ThreadCommandExecutor") {}
 
 export const make = Effect.gen(function* () {
   const deletion = yield* Semaphore.make(1);
+  const projects = yield* KeyedLock.make<ProjectId>();
   return ThreadCommandExecutor.of({
     ...(yield* KeyedLock.make<ThreadId>()),
     withDeletionLock: Effect.fn("ThreadCommandExecutor.withDeletionLock")(function* <A, E, R>(
@@ -26,6 +32,7 @@ export const make = Effect.gen(function* () {
     ) {
       return yield* deletion.withPermit(effect);
     }),
+    withProjectLock: projects.withLock,
   });
 });
 

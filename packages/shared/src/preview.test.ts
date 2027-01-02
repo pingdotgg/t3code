@@ -77,7 +77,16 @@ describe("resolveAddressBarInput", () => {
     expect(resolveAddressBarInput("localhost?q=a b")).toBe("http://localhost/?q=a%20b");
     expect(resolveAddressBarInput("localhost./health")).toBe("http://localhost./health");
     expect(resolveAddressBarInput("localhost.?debug=1")).toBe("http://localhost./?debug=1");
+    expect(resolveAddressBarInput("192.168.1.5")).toBe("https://192.168.1.5/");
     expect(resolveAddressBarInput("192.168.1.5:3000")).toBe("https://192.168.1.5:3000/");
+    expect(resolveAddressBarInput("127.1")).toBe("http://127.0.0.1/");
+    expect(resolveAddressBarInput("10.0.1")).toBe("https://10.0.0.1/");
+    expect(resolveAddressBarInput("v1.2.3-beta.dev")).toBe("https://v1.2.3-beta.dev/");
+    expect(resolveAddressBarInput("0.1.2+build.local")).toBe("https://0.1.2+build.local/");
+    expect(resolveAddressBarInput("127.1:3000")).toBe("http://127.0.0.1:3000/");
+    expect(resolveAddressBarInput("127.1/reset?token=secret")).toBe(
+      "http://127.0.0.1/reset?token=secret",
+    );
     expect(resolveAddressBarInput("intranet\\report.pdf")).toBe("https://intranet/report.pdf");
   });
 
@@ -111,6 +120,15 @@ describe("resolveAddressBarInput", () => {
 
   it.each(["alice@example.com", "first.last+tag@mail.example.co.uk", "alice@127.1.example.com"])(
     "searches for a bare email address: %s",
+    (input) => {
+      expect(resolveAddressBarInput(input)).toBe(
+        `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,
+      );
+    },
+  );
+
+  it.each(["3.14", "1.2.3", "1.2.3-beta", "v1.2.3-beta", "v3.13.0rc1", "0.1.2+build.abc"])(
+    "searches for a bare decimal or version number: %s",
     (input) => {
       expect(resolveAddressBarInput(input)).toBe(
         `https://duckduckgo.com/?q=${encodeURIComponent(input)}`,

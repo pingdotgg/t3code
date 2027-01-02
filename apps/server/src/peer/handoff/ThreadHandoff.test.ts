@@ -39,6 +39,7 @@ import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
@@ -482,6 +483,7 @@ const makeLaptop = (
       sink: Context.get(core, EventSink.EventSinkV2),
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
+      sql: Context.get(core, SqlClient.SqlClient),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
     };
   });
@@ -985,6 +987,40 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
       });
       yield* rewind(yield* send(forkId, "REWOUND_IN_FORK"));
 
+      const asked = yield* send(threadId, "TO_CAPTAIN");
+      const source = yield* a.orchestrator.getThreadProjection(threadId);
+      const hidden = source.turnItems.findLast((item) => item.type === "assistant_message")!;
+      const promoted = {
+        ...source.thread,
+        captain: { promotedAt: DateTime.formatIso(asked.requestedAt) },
+      };
+      yield* a.sink.write({
+        events: [
+          {
+            type: "thread.metadata-updated",
+            id: EventId.make("event:captain"),
+            threadId,
+            occurredAt: asked.requestedAt,
+            payload: promoted,
+          },
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:sent"),
+            threadId,
+            occurredAt: hidden.updatedAt,
+            payload: {
+              ...hidden,
+              id: TurnItemId.make("turn-item:sent"),
+              ordinal: hidden.ordinal + 1,
+              type: "dynamic_tool",
+              toolName: "mcp__t3-code__message_user",
+              input: { message: "SENT_BY_CAPTAIN" },
+              output: { sentMessage: "SENT_BY_CAPTAIN" },
+            },
+          },
+        ],
+      });
+
       const reply = "assistant: laptop replied.";
       // A fork keeps showing a turn its source rewound later, so that turn moves too.
       expect(yield* moved(forkId)).toEqual([
@@ -995,7 +1031,13 @@ it.live("a thread moves with the conversation it shows, across forks and rewinds
         "user: IN_FORK",
         reply,
       ]);
-      expect(yield* moved(threadId)).toEqual(["user: BEFORE_FORK", reply]);
+      // A captain's own text stays hidden. What it sent the user moves.
+      expect(yield* moved(threadId)).toEqual([
+        "user: BEFORE_FORK",
+        reply,
+        "user: TO_CAPTAIN",
+        "assistant: SENT_BY_CAPTAIN",
+      ]);
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1062,6 +1104,44 @@ it.live.each([
       expect(firstTurn?.text).toContain(
         'the agent in T3 thread "thread:laptop-reviewer" on another environment "environment-laptop" sent this message, not the user. You are running on "Box"',
       );
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a user move checks for unfinished work without reading finished runs", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), turns);
+      const a = yield* makeLaptop(laptopRepo, turns);
+      yield* linkTo(a.links, b, "full-access");
+      yield* createThread(a, laptopRepo);
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:prepare"),
+        threadId,
+        messageId: MessageId.make("message:prepare"),
+        text: "Prepare the workspace.",
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+      });
+      // Decoding this finished run would report the whole thread as missing.
+      yield* a.sql`INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+        VALUES ('run:finished', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00Z', '{}')`;
+
+      const refused = yield* a.handoff
+        .start({
+          threadId,
+          environmentId: box.environmentId,
+          projectId: ProjectId.make("project:box"),
+        })
+        .pipe(Effect.flip);
+      expect(refused.message).toContain("The thread is running a turn");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );
@@ -1235,6 +1315,61 @@ it.live("a thread whose subagents were stopped moves with their task and their w
       expect((yield* git(boxRepo, ["show", `${branch}:bisect.md`])).trim()).toBe(
         "# first bad commit",
       );
+
+      // A result still owed to the copy left behind follows the thread after a restart, archived or not.
+      const left = yield* a.orchestrator.getThreadProjection(threadId);
+      const owed = left.subagents.find((subagent) => subagent.id === task!.id)!;
+      yield* a.sink.write({
+        events: [
+          {
+            type: "subagent.updated",
+            threadId,
+            id: EventId.make("event:late:task"),
+            occurredAt: owed.updatedAt,
+            payload: {
+              ...owed,
+              status: "completed",
+              result: "LATE_RESULT",
+              completedAt: yield* DateTime.now,
+              completionDelivery: { state: "claimed", observedByRunId: null },
+            },
+          },
+          {
+            type: "run.updated",
+            threadId,
+            runId: asked.id,
+            id: EventId.make("event:late:delivery"),
+            occurredAt: owed.updatedAt,
+            payload: {
+              ...left.runs.find((run) => run.id === asked.id)!,
+              delegatedCompletion: {
+                disposition: "open",
+                nextGeneration: 2,
+                delivery: {
+                  generation: 1,
+                  messageId: MessageId.make("message:late:delivery"),
+                  taskIds: [owed.id],
+                },
+              },
+            },
+          },
+        ],
+      });
+      yield* a.orchestrator.dispatch({
+        type: "thread.archive",
+        commandId: CommandId.make("command:late:archive"),
+        threadId,
+      });
+      yield* a.handoff.start_();
+      yield* until(b.orchestrator, moved.threadId, (projection) =>
+        projection.messages.some((message) => message.text.includes("LATE_RESULT")),
+      );
+      const closed = yield* until(a.orchestrator, threadId, (projection) =>
+        projection.runs.every((run) => run.delegatedCompletion?.delivery == null),
+      );
+      expect(
+        closed.subagents.find((subagent) => subagent.id === owed.id)?.completionDelivery?.state,
+      ).toBe("acknowledged");
     }),
   ).pipe(Effect.provide(layerTestHost)),
 );

@@ -16,6 +16,7 @@
     "typecheck": "effect-tsgo tsrs --noEmit"
   },
   "dependencies": {
+    "@t3tools/contracts": "workspace:*",
     "@t3tools/shared": "workspace:*"
   }
 }
