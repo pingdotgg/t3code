@@ -3346,6 +3346,7 @@ export const layer: Layer.Layer<
         const { providerEventFiber, appContext, providerThread, shouldStart } = prepared;
         const turnInput = {
           appThread: input.appThread,
+          responseStreamingMode,
           threadId: input.run.threadId,
           runId: input.run.id,
           runOrdinal: input.run.ordinal,
