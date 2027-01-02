@@ -1,3 +1,4 @@
+import * as Component from "effect/ui/Component";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
@@ -19,6 +20,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { isElectron } from "../../lib/desktop.ts";
+import { selectAllWithin } from "./openXml/workerClient.ts";
 
 // apps/web's table, notebook and font previews, for the file kinds their shared parsers cover.
 
@@ -212,6 +214,18 @@ export const FontPreview = Html.component({
 const UNSAFE_MERMAID =
   /%%\s*\{|^\s*---|<\/?[A-Za-z]|<[!?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|blob|file):/im;
 
+/** apps/web's selectRenderedContentOnSelectAll: Cmd/Ctrl+A selects the diagram, not the page. */
+const SelectAllInside = Mount.make("MermaidSelectAll", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const onKeyDown = (event: KeyboardEvent) => selectAllWithin(node, event);
+      node.addEventListener("keydown", onKeyDown);
+      return onKeyDown;
+    }),
+    (onKeyDown) => Effect.sync(() => node.removeEventListener("keydown", onKeyDown)),
+  ).pipe(Effect.as(Component.noop)),
+);
+
 type MermaidOutcome = "drawn" | "unloaded" | { readonly failed: string | null };
 
 /** Draws the diagram into the element; a new source remounts it. */
@@ -269,7 +283,9 @@ export const MermaidFilePreview = Html.component({
     if (UNSAFE_MERMAID.test(text)) {
       return h.div
         .attr("role", "alert")
-        .class("p-6 text-xs text-muted-foreground")
+        .attr("tabindex", "-1")
+        .class("min-h-0 flex-1 overflow-auto p-6 text-xs text-muted-foreground outline-none")
+        .onMount(SelectAllInside({}))
         .children(
           m(
             msg(
@@ -291,6 +307,7 @@ export const MermaidFilePreview = Html.component({
       .attr("tabindex", "-1")
       .attr("aria-keyshortcuts", "Space Shift+Space")
       .class("min-h-0 flex-1 overflow-auto p-6 outline-none [&_*]:animate-none!")
+      .onMount(SelectAllInside({}))
       .children(
         failure === null
           ? null
