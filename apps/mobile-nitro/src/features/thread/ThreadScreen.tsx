@@ -2,6 +2,7 @@ import {
   type CaptainStatus,
   canRemoveFromCaptain,
   captainCounts,
+  captainCountsBesideRequests,
   composerQuestions,
   captainStatus,
   captainStatusText,
@@ -150,6 +151,7 @@ import {
   environmentThreadShells,
   projectAtomOrNone,
   runningCaptainAtom,
+  shownCaptainRequestAtom,
   threadActiveAgentCountAtom,
   threadEnvironment,
   threadSendsInFlightAtom,
@@ -412,6 +414,7 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   left === right ||
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
+const NO_CAPTAIN_REQUEST_ATOM = Atom.make({ index: 0, request: undefined, folded: false });
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 const NO_APPROVALS: ReadonlyArray<never> = [];
@@ -678,10 +681,20 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const captainRequestThreads = useAtomValue(
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
+  // The card waits while the captain's own question has the composer's place.
+  const captainRequestShown =
+    useAtomValue(
+      isCaptain && userInput === null
+        ? shownCaptainRequestAtom(threadRef)
+        : NO_CAPTAIN_REQUEST_ATOM,
+    ).request !== undefined;
   const counts =
     shell === null
       ? { asks: false, needsYou: 0, working: 0 }
-      : captainCounts(shell, captainRequestThreads);
+      : captainCountsBesideRequests(
+          captainCounts(shell, captainRequestThreads),
+          captainRequestShown,
+        );
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =

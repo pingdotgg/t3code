@@ -888,6 +888,15 @@ export function captainCounts(
   };
 }
 
+/**
+ * What the line under a captain's chat still has to say: while the request card shows what needs
+ * the user, only the threads at work.
+ */
+export const captainCountsBesideRequests = (
+  counts: CaptainCounts,
+  requestShown: boolean,
+): CaptainCounts => (requestShown ? { ...counts, asks: false, needsYou: 0 } : counts);
+
 /** The same words in the sidebar and the chat: "Needs your answer · 1 thread needs you · 2 working". */
 export function captainCountsText(counts: CaptainCounts, resolve: M): string | null {
   const needs: string[] = [];
