@@ -3126,6 +3126,35 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "submits a blank Pi text dialog without cancelling the questionnaire",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* thread.startTurn("Collect the deployment settings");
+      yield* fake.takeRequest("prompt");
+      for (const [dialog, response, expected] of [
+        [pi.input("region", "Region"), { answers: { region: "west" } }, { value: "west" }],
+        [pi.input("service", "Service"), { answers: { service: "web" } }, { value: "web" }],
+        [pi.input("notes", "Notes"), { answers: {} }, { value: "" }],
+        [pi.input("tags", "Tags"), { answers: { tags: [] } }, { value: "" }],
+        [pi.input("cancel", "More?"), { decision: "cancel", answers: {} }, { cancelled: true }],
+        [pi.select("select", "Deploy?", ["Yes", "No"]), { answers: {} }, { cancelled: true }],
+      ] as const) {
+        const fresh = afterEvents(harness);
+        yield* fake.emit(dialog);
+        const item = yield* awaitItem(
+          harness,
+          "user_input_request",
+          (i) => i.status === "waiting",
+          fresh,
+        );
+        yield* turn.respond({ requestId: item.requestId, ...response });
+        const reply = yield* fake.takeRequest("extension_ui_response");
+        assert.deepEqual(reply, { type: "extension_ui_response", id: dialog.id, ...expected });
+      }
+    }),
+  );
+
+  piTest(
     "renders an ask_user_question select from the tool call's structured question",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
