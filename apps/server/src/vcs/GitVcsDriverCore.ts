@@ -68,6 +68,7 @@ import { collapseBinaryFormatPatches, isBinaryFormat } from "./binaryFormatDiff.
 import { gitBool } from "./checkpointCaptureIndex.ts";
 import { indexLockIdentity, releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCopyPath, removeIndexRefreshCopy } from "./gitIndexRefreshCopy.ts";
+import { IN_PROCESS_INDEX_MAX_BYTES, inspectIndex } from "./gitIndexStat.ts";
 import { EXCLUDE_NUL_FILES, isNulFile, isNulFileFailure } from "./gitNulFiles.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
@@ -182,7 +183,7 @@ const REVIEW_TRACKED_PREVIEW_CAPACITY = 16;
 const REVIEW_INDEX_COPY_CAPACITY = 8;
 // Linux statfs magic numbers for ext, XFS, Btrfs and tmpfs. The refresh guard needs
 // local ctime. FAT derives it from mtime and a network server can have a different clock.
-const REVIEW_LOCAL_FILESYSTEMS = new Set([0xef53, 0x58465342, 0x9123683e, 0x01021994]);
+export const REVIEW_LOCAL_FILESYSTEMS = new Set([0xef53, 0x58465342, 0x9123683e, 0x01021994]);
 const REVIEW_TRACKED_PREVIEW_TTL_MS = 30_000;
 // git diff reads every untracked byte (~5 ms/MB), so larger untracked input stays out of the review index.
 const REVIEW_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
@@ -915,6 +916,12 @@ const GIT_FAILURE_REASON_PATTERNS: ReadonlyArray<readonly [RegExp, GitCommandFai
 
 // Reasons the user can act on get a sentence in place of the generic detail.
 const GIT_FAILURE_REASON_DETAILS: Partial<Record<GitCommandFailureReason, string>> = {
+  authentication_failed:
+    "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry.",
+  host_key_unverified:
+    "Git could not verify the remote host's SSH key. Connect with ssh on the server to check the key, then retry.",
+  remote_unreachable:
+    "Git could not access the remote repository. Check the remote URL, network connection and repository permissions on the server, then retry.",
   push_rejected_by_remote:
     "The remote rejected the push. Push this branch from a terminal to see the server's message.",
   push_rejected_non_fast_forward:
@@ -5085,6 +5092,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const indexStampOf = ({ dev, ino, size, mtimeNs, ctimeNs }: NodeFS.BigIntStats) => ({
     size,
     mtimeNs,
+    ctimeNs,
     key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`,
   });
   // Every status read stats the index, and a slow or network disk can take seconds to answer.
@@ -5244,9 +5252,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             [fileSystem.readFile(copyPath), fileSystem.readFile(indexPath)],
             { concurrency: 2 },
           );
-          if (Buffer.from(refreshedBytes).equals(currentBytes)) {
-            recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
-            return;
+          if (Buffer.compare(refreshedBytes, currentBytes) === 0) {
+            // Git re-reads files stamped in the index's own second on every status and diff.
+            // Only a rewrite past that second helps. A repeat would wake our own watcher.
+            const second = original.mtimeNs / 1_000_000_000n;
+            if (
+              !mayReuse ||
+              currentBytes.length > IN_PROCESS_INDEX_MAX_BYTES ||
+              inspectIndex(currentBytes)?.newestMtimeSeconds !== Number(second)
+            ) {
+              recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
+              return;
+            }
+            // The copy's ctime precedes Git's reads. If Git started in the index's second,
+            // an edit after it read a file can still match all the stats it saves.
+            if (copied.ctimeNs / 1_000_000_000n <= second) return;
           }
           const key = yield* replaceIndex(copyPath, indexPath, original.key, saveFailed);
           if (key !== undefined) recordRefreshedIndexKey(indexPath, key, recordedAtSec);
@@ -7870,6 +7890,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     string,
     { readonly directory: string; readonly stamp: string }
   >();
+  // Indexes, with their stamp, in which a review's diff found stale entries. Looking for them walks
+  // the whole worktree and takes every edited file for one, so reviews do it only for these.
+  const staleReviewIndexes = new Map<string, string>();
   const removeReviewCopy = (directory: string) =>
     fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore);
   yield* Effect.addFinalizer(() =>
@@ -8175,6 +8198,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     knownIndexPath: string | undefined,
     isolated: boolean,
     gitConfigArgs: ReadonlyArray<string>,
+    forReview: boolean,
   ) {
     const [stagedDeletionsStdout, indexValue] = yield* Effect.all(
       [
@@ -8264,12 +8288,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "core.splitIndex=false",
       "-c",
       "splitIndex.sharedIndexExpire=never",
+      // Hashing a large index takes over a third of this add, and nothing verifies this one.
+      "-c",
+      "index.skipHash=true",
     ];
-    let refresh: Fiber.Fiber<void> | undefined;
+    let finish: Effect.Effect<unknown> = Effect.void;
+    let unchecked: { readonly indexPath: string; readonly indexStamp: string } | undefined;
     if (!isolated) {
       const indexPath = knownIndexPath ?? path.resolve(cwd, indexValue.replace(/\n$/, ""));
       const exists = yield* fileSystem.exists(indexPath);
-      const stamp = exists ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null) : null;
+      if (exists && forReview && hostPlatform === "linux") {
+        const indexStamp = yield* readIndexStamp(cwd, indexPath).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        // Finding stale entries below lets `git diff` take optional locks. It runs `git status` in
+        // submodules and nested repositories, which would then lock and write their own indexes.
+        if (
+          indexStamp !== null &&
+          staleReviewIndexes.get(indexPath) !== indexStamp &&
+          !pathsToAdd.some((relativePath) => relativePath.endsWith("/")) &&
+          (yield* Cache.get(indexWithoutGitlinks, {
+            root: cwd,
+            stamp: indexStamp,
+            modesOnly: yield* gitAtLeast(cwd, 38),
+          }).pipe(Effect.orElseSucceed(() => false)))
+        ) {
+          unchecked = { indexPath, indexStamp };
+        }
+      }
+      const stamp =
+        exists && unchecked === undefined
+          ? ((yield* readReviewIndexStamp(cwd, indexPath))?.key ?? null)
+          : null;
       const copy = reviewIndexCopies.get(indexPath);
       const copiedRefreshed =
         copy !== undefined &&
@@ -8289,7 +8339,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (!copiedRefreshed && stamp !== null) {
         // Runs beside the rest of this read for the reads after it, and ends with this read.
-        refresh = yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped);
+        finish = Fiber.await(
+          yield* refreshReviewIndexCopy(cwd, indexPath, stamp).pipe(Effect.forkScoped),
+        );
       }
     }
     const addSparse = yield* gitAtLeast(cwd, 34);
@@ -8318,7 +8370,25 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (added.exitCode !== 0) {
       return { unavailable: "Untracked files changed while they were being counted." };
     }
-    return { env, omitted, refresh };
+    // An index that changed since may have gained a submodule.
+    if (
+      unchecked !== undefined &&
+      (yield* readIndexStamp(cwd, unchecked.indexPath).pipe(Effect.orElseSucceed(() => null))) ===
+        unchecked.indexStamp
+    ) {
+      const { indexPath, indexStamp } = unchecked;
+      const readTempStamp = readIndexStamp(cwd, tempIndexPath).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      const beforeDiff = yield* readTempStamp;
+      // `git diff` rewrites its index only when it found unchanged files with stale entries.
+      finish = Effect.map(readTempStamp, (afterDiff) => {
+        if (afterDiff !== beforeDiff) staleReviewIndexes.set(indexPath, indexStamp);
+      });
+      // Newer Git skips that rewrite without optional locks.
+      return { env: { ...env, GIT_OPTIONAL_LOCKS: "1" }, omitted, finish };
+    }
+    return { env, omitted, finish };
   });
 
   const readEmptyTreeHash = Effect.fn("readEmptyTreeHash")(function* (cwd: string) {
@@ -8377,6 +8447,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     gitConfigArgs: ReadonlyArray<string> = [],
     /** What `pathArgs` name, when all of it is already listed as untracked. */
     listed?: ReadonlyArray<string>,
+    forReview = false,
   ) {
     // Only the untracked path itself in the pathspec: a rename's tracked previous path needs its
     // real index entry.
@@ -8406,6 +8477,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       knownIndexPath,
       isolated,
       gitConfigArgs,
+      forReview,
     ).pipe(
       Effect.catchTags({
         PlatformError: (cause) =>
@@ -8439,6 +8511,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       undefined,
       undefined,
       listed,
+      true,
     ).pipe(Effect.map((result) => ("unavailable" in result ? null : result)));
 
   const resolveReviewMergeBase = Effect.fn("resolveReviewMergeBase")(function* (
@@ -8669,7 +8742,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       insertions += file.additions;
       deletions += file.deletions;
     }
-    if ("refresh" in untracked && untracked.refresh) yield* Fiber.await(untracked.refresh);
+    if ("finish" in untracked) yield* untracked.finish;
     return { baseRef, insertions, deletions };
   }, Effect.scoped);
 
@@ -10016,7 +10089,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       env?: NodeJS.ProcessEnv,
       probeEol = true,
     ) {
-      const args = [...diffArgs, "--raw", "--no-abbrev", "--numstat", "-z"];
+      const args = [
+        // The rewrite that reveals stale entries, which a user can turn off for their own index.
+        ...(env ? ["-c", "diff.autoRefreshIndex=true"] : []),
+        ...diffArgs,
+        "--raw",
+        "--no-abbrev",
+        "--numstat",
+        "-z",
+      ];
       const result = yield* executeGit(
         "GitVcsDriver.getReviewDiffPreview.stat",
         cwd,
@@ -10167,7 +10248,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               ],
               { concurrency: 2 },
             );
-      if (index && "refresh" in index && index.refresh) yield* Fiber.await(index.refresh);
+      if (index && "finish" in index) yield* index.finish;
       if (complete) return [dirty, base, false] as const;
       const incomplete = (ref: string | null, result: typeof dirty) =>
         ref === null ? result : { ...result, files: undefined, stdoutTruncated: true };
