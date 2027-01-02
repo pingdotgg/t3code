@@ -15,6 +15,7 @@ import {
   FILE_TEXT_PREVIEW_MAX_BYTES,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
+import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -408,7 +409,7 @@ function AttachmentText(props: {
               paddingRight: insets.right + 16,
             }}
           >
-            <Markdown text={content.text} />
+            <Markdown text={maskMarkdownFrontmatter(content.text)} />
           </ScrollViewContent>
         </ScrollView>
       ) : (
