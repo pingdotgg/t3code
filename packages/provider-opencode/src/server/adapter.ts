@@ -99,6 +99,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  appNoteDigests,
   appNotesText,
   recordAppNotes,
   unseenAppNotes,
@@ -605,6 +606,9 @@ interface OpenCodeThreadState {
   /** Parent rules last written into this child's `permission`; empty for root sessions. */
   inheritedPermission: PermissionRuleset;
   readonly deliveredAppNotes: DeliveredAppNotes;
+  /** Prompts sent with notes that OpenCode has not reported as saved. */
+  readonly unsavedNotePrompts: Set<string>;
+  newestMessageId: string | undefined;
 }
 
 interface OpenCodeRequestOwner {
@@ -1603,6 +1607,38 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             });
           });
 
+        const withDeliveredAppNotes = (
+          state: OpenCodeThreadState,
+        ): OrchestrationV2ProviderThread => {
+          const { openCode1DeliveredAppContext: recorded, ...nativeMetadata } =
+            state.providerThread.nativeMetadata ?? {};
+          if (
+            state.deliveredAppNotes.size === 0 ||
+            state.unsavedNotePrompts.size > 0 ||
+            state.newestMessageId === undefined
+          ) {
+            return recorded === undefined
+              ? state.providerThread
+              : { ...state.providerThread, nativeMetadata };
+          }
+          return {
+            ...state.providerThread,
+            nativeMetadata: {
+              ...nativeMetadata,
+              openCode1DeliveredAppContext: {
+                nativeThreadId: state.nativeSessionId,
+                notes: appNoteDigests(state.deliveredAppNotes),
+                newestMessageId: state.newestMessageId,
+              },
+            },
+          };
+        };
+
+        const forgetAppNotes = (state: OpenCodeThreadState) => {
+          state.deliveredAppNotes.clear();
+          state.unsavedNotePrompts.clear();
+        };
+
         const updateProviderThread =
           /* Provider events include streaming deltas; avoid a span for each update. */
           Effect.fnUntraced(function* (
@@ -1614,7 +1650,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             yield* emitProviderEvent({
               type: "provider_thread.updated",
               driver: OPENCODE_PROVIDER,
-              providerThread: state.providerThread,
+              providerThread: withDeliveredAppNotes(state),
             });
           });
 
@@ -2109,6 +2145,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               permission: childPermission,
               inheritedPermission: parentRules,
               deliveredAppNotes: new Map(),
+              unsavedNotePrompts: new Set(),
+              newestMessageId: undefined,
             });
             yield* emitProviderEvent({
               type: "app_thread.created",
@@ -3257,6 +3295,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           if (state === undefined) return;
           const message = event.properties.info;
           state.messageRoles.set(message.id, message.role);
+          // IDs ascend, and older messages are updated too.
+          if (state.newestMessageId === undefined || message.id > state.newestMessageId) {
+            state.newestMessageId = message.id;
+          }
           if (message.role === "assistant") {
             const activeTurn = state.activeTurn;
             if (activeTurn === null) return;
@@ -3290,6 +3332,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           }
           const commandReceipt = commandReceipts.get(message.id);
           if (commandReceipt) yield* Deferred.succeed(commandReceipt, undefined);
+          state.unsavedNotePrompts.delete(message.id);
           const isNewUserMessage = !state.userMessageIds.includes(message.id);
           if (isNewUserMessage) state.userMessageIds.push(message.id);
           let turn = state.activeTurn;
@@ -3646,7 +3689,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (hasConnected) {
                 for (const state of threads.values()) {
                   // The gap may have hidden a compaction.
-                  state.deliveredAppNotes.clear();
+                  forgetAppNotes(state);
                   if (state.activeTurn !== null) state.activeTurn.usage.complete = false;
                 }
               }
@@ -3658,7 +3701,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               return;
             case "session.compacted": {
               const state = threads.get(event.properties.sessionID);
-              state?.deliveredAppNotes.clear();
+              if (state !== undefined) forgetAppNotes(state);
               if (state?.activeTurn !== undefined && state.activeTurn !== null) {
                 state.activeTurn.contextOverflow = null;
                 yield* emitCompactionItem(state, state.activeTurn);
@@ -4006,6 +4049,8 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             permission: nativeSession.permission ?? [],
             inheritedPermission: parentSubagent?.parentState.permission ?? [],
             deliveredAppNotes: new Map(),
+            unsavedNotePrompts: new Set(),
+            newestMessageId: undefined,
           };
           threads.set(nativeSession.id, state);
           return state;
@@ -4232,7 +4277,12 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 return client.session.promptAsync(prompt, { signal });
               }),
             );
-            if (sent) recordAppNotes(state.deliveredAppNotes, appNotes);
+            if (sent && appNotes.length > 0) {
+              recordAppNotes(state.deliveredAppNotes, appNotes);
+              if (!state.userMessageIds.includes(inputPayload.messageID)) {
+                state.unsavedNotePrompts.add(inputPayload.messageID);
+              }
+            }
             return;
           }
           if (bareCommand === undefined) {
@@ -4982,8 +5032,34 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           resumeThread: Effect.fn("OpencodeAdapter.resumeThread")(
             function* (threadInput) {
               const sessionId = nativeThreadId(threadInput.providerThread);
-              const response = yield* sdkCall("session.get", { sessionID: sessionId }, () =>
-                client.session.get({ sessionID: sessionId }),
+              const saved = threadInput.providerThread.nativeMetadata?.openCode1DeliveredAppContext;
+              const recorded =
+                saved?.nativeThreadId === sessionId && !threads.has(sessionId) ? saved : undefined;
+              // A compaction or an undone message leaves another newest message. Read beside the
+              // session, so a thread with notes does not wait for it separately.
+              const [response, newestMessageId] = yield* Effect.all(
+                [
+                  sdkCall("session.get", { sessionID: sessionId }, () =>
+                    client.session.get({ sessionID: sessionId }),
+                  ),
+                  recorded === undefined
+                    ? Effect.undefined
+                    : sdkCall("session.messages", { sessionID: sessionId, limit: 1 }, (signal) =>
+                        client.session.messages({ sessionID: sessionId, limit: 1 }, { signal }),
+                      ).pipe(
+                        Effect.map(
+                          (newest) => unwrapData("session.messages", newest).at(-1)?.info.id,
+                        ),
+                        Effect.timeout("5 seconds"),
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning(
+                            "Could not confirm OpenCode still holds its app notes.",
+                            cause,
+                          ).pipe(Effect.as(undefined)),
+                        ),
+                      ),
+                ],
+                { concurrency: 2 },
               );
               const nativeSession = unwrapData("session.get", response);
               // OpenCode 1.x runs a session, and publishes its events, in the directory it lives
@@ -5010,10 +5086,20 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 updatedAt: dateTimeFromEpoch(nativeSession.time.updated, resumedAt),
               };
               const state = registerThread(nativeSession, providerThread, null);
+              if (
+                recorded !== undefined &&
+                recorded.newestMessageId === newestMessageId &&
+                nativeSession.revert === undefined
+              ) {
+                for (const [key, digest] of Object.entries(recorded.notes)) {
+                  state.deliveredAppNotes.set(key, { digest });
+                }
+                state.newestMessageId = recorded.newestMessageId;
+              }
               if (threadInput.runtimePolicy !== undefined) {
                 yield* applyPermissionRules(state, threadInput.runtimePolicy);
               }
-              return providerThread;
+              return withDeliveredAppNotes(state);
             },
             (effect, threadInput) =>
               effect.pipe(

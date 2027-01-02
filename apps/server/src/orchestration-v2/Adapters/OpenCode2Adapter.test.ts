@@ -81,7 +81,7 @@ const threadId = ThreadId.make("thread:opencode2-adapter");
 const providerSessionId = ProviderSessionId.make("provider-session:opencode2-adapter");
 const STEER_MSG_ID = MessageId.make(`message:${threadId}:steer:1`);
 const STEER_ID = `msg_t3_steer_${SESSION}:${STEER_MSG_ID}`;
-const turnNativeId = (n: number, sentAt: DateTime.Utc) =>
+const turnNativeId = (n: number | string, sentAt: DateTime.Utc) =>
   `msg_t3_turn_${SESSION}:attempt:${threadId}:${n}:${DateTime.toEpochMillis(sentAt)}`;
 const bigPickle: ModelSelection = { instanceId, model: "opencode/big-pickle" };
 const defaultModel = { id: "big-pickle", providerID: "opencode", variant: "default" };
@@ -2267,13 +2267,60 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   // regression: #65644
-  it.effect("sends MCP app notes once with a turn or steer, and again after a compaction", () =>
+  it.effect("sends MCP app notes once, across an idle unload, and again after a compaction", () =>
     Effect.gen(function* () {
       const prompts: Array<unknown> = [];
-      const { thread } = yield* openResumed(
+      const now = yield* DateTime.now;
+      const compactedAt = (created: number) =>
+        msgList(
+          [
+            {
+              id: "msg_compaction",
+              type: "compaction",
+              status: "completed",
+              reason: "manual",
+              summary: "",
+              recent: "",
+              time: { created },
+            },
+          ],
+          { type: "compaction" },
+        );
+      const reload = (
+        message: ReadonlyArray<ProviderReplayEntry>,
+        compactions: ReadonlyArray<ProviderReplayEntry>,
+        inbox: ReadonlyArray<ProviderReplayEntry> = [],
+      ) => [
+        ...reqData("session.get", { sessionID: SESSION }, sessionInfo()),
+        ...openRequests(),
+        ...activeSeq(),
+        ...(inbox.length > 0 ? inbox : message),
+        ...compactions,
+        ...(inbox.length > 0 ? message : []),
+      ];
+      const failedAt = (created: number): ProviderReplayEntry => ({
+        type: "emit_inbound",
+        frame: {
+          type: "sdk.event",
+          event: {
+            id: "evt_compactionfailed0000",
+            created,
+            type: "session.compaction.failed",
+            data: {
+              sessionID: SESSION,
+              reason: "manual",
+              error: { type: "compaction.failed", message: "failed" },
+            },
+            durable: { aggregateID: SESSION, seq: 1, version: 1 },
+          },
+        },
+      });
+      const emptyInbox = reqData("session.inbox.list", { sessionID: SESSION }, []);
+      const { harness, thread } = yield* openResumed(
         [
           ...promptSeq(),
           execStart(),
+          delivered(turnNativeId(1, now)),
           ...steerSeq(STEER_ID, "follow up"),
           delivered(STEER_ID),
           execOk(),
@@ -2286,6 +2333,36 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             recent: "",
           }),
           execOk(),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...reload(messageGet(turnNativeId(3, now)), compactedAt(0), emptyInbox),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          ...reload(messageGet(turnNativeId("2:5", now), "missing"), compactedAt(0), emptyInbox),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          delivered(turnNativeId("3:6", now)),
+          execOk(),
+          // Another client's compaction fails during the check, after one that succeeded.
+          ...reload(messageGet(turnNativeId("3:6", now)), [
+            compactedAt(2)[0]!,
+            failedAt(3),
+            compactedAt(2)[1]!,
+          ]),
+          ...instructionsPut(SESSION),
+          ...promptSeq(),
+          execStart(),
+          delivered(turnNativeId("4:7", now)),
+          execOk(),
+          ...reload(messageGet(turnNativeId("4:7", now), "missing"), compactedAt(0)),
+          ...instructionsPut(SESSION),
           ...promptSeq(),
           execStart(),
           execOk(),
@@ -2306,6 +2383,25 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const next = yield* thread.startTurn(text, { appContext });
         assert.equal((yield* next.awaitTerminal()).status, "completed");
       }
+      const reloadThread = Effect.gen(function* () {
+        const existingProviderThread = thread.currentProviderThread();
+        yield* harness.session.unloadThread!({ providerThread: existingProviderThread });
+        return yield* harness.ensureThread({ existingProviderThread });
+      });
+      const reloaded = yield* reloadThread;
+      yield* reloaded.turn("reloaded", { appContext, runOrdinal: 4 });
+      const changed = [
+        appContext[0]!,
+        { key: "mcp_app_item-2", text: "The user picked RED twice" },
+      ];
+      yield* reloaded.turn("changed", { appContext: changed, runOrdinal: 5 });
+      // While the thread was unloaded, another client cancelled that prompt, then compacted, then undid.
+      const cancelled = yield* reloadThread;
+      yield* cancelled.turn("cancelled", { appContext: changed, runOrdinal: 6 });
+      const compacted = yield* reloadThread;
+      yield* compacted.turn("compacted", { appContext: changed, runOrdinal: 7 });
+      const undone = yield* reloadThread;
+      yield* undone.turn("undone", { appContext: changed, runOrdinal: 8 });
       const sent = prompts.map((prompt) => JSON.stringify(prompt));
       assert.deepEqual(
         sent.map((prompt) => [prompt.includes("picked BLUE"), prompt.includes("picked RED")]),
@@ -2313,6 +2409,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           [true, false],
           [false, true],
           [false, false],
+          [true, true],
+          [false, false],
+          [false, true],
+          [true, true],
+          [true, true],
           [true, true],
         ],
       );

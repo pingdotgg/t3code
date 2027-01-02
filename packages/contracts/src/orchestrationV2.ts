@@ -1532,6 +1532,27 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The same record for an OpenCode 1.x session, void once its newest message is another one. */
+  openCode1DeliveredAppContext: Schema.optional(
+    Schema.Struct({
+      nativeThreadId: TrimmedNonEmptyString,
+      notes: Schema.Record(Schema.String, Schema.String),
+      newestMessageId: Schema.String,
+    }),
+  ),
+  /** The same record for an OpenCode 2 session. Another native session must not trust it. */
+  openCodeDeliveredAppContext: Schema.optional(
+    Schema.Struct({
+      nativeThreadId: TrimmedNonEmptyString,
+      notes: Schema.Record(Schema.String, Schema.String),
+      /** The last message that carried notes; an undo that removed any of them removed it too. */
+      newestPromptId: Schema.String,
+      /** Prompts still queued when this was saved; one cancelled since never delivered its notes. */
+      unreadPromptIds: Schema.Array(Schema.String),
+      /** OpenCode's epoch milliseconds up to which T3 saw every compaction; a later one voids this. */
+      checkedAt: Schema.Number,
+    }),
+  ),
   /** Digests of the T3 instructions already in this native conversation's history. */
   deliveredInstructions: Schema.optional(
     Schema.Struct({

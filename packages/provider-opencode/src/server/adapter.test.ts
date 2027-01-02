@@ -3056,6 +3056,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.equal(snap.providerThread.nativeConversationHeadRef?.nativeId, "user-kept");
 
       interface PromptInput {
+        messageID?: string;
         agent?: string;
         variant?: string;
         system?: string;
@@ -3072,10 +3073,8 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       });
       const blue = { key: "mcp_app_item-1", text: "The user picked BLUE" };
       const red = { key: "mcp_app_item-2", text: "The user picked RED" };
-      yield* (yield* b.thread.startTurn("hello", { appContext: [blue] })).steer(
-        "also cover README",
-        { appContext: [blue, red] },
-      );
+      const turn = yield* b.thread.startTurn("hello", { appContext: [blue] });
+      yield* turn.steer("also cover README", { appContext: [blue, red] });
       const [start, steer] = promptInputs;
       assert.deepEqual(
         promptInputs.map((prompt) => prompt.parts?.map((part) => part.text)),
@@ -3092,6 +3091,42 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       assert.deepEqual(
         { agent: steer?.agent, variant: steer?.variant, system: steer?.system },
         { agent: start?.agent, variant: start?.variant, system: start?.system },
+      );
+
+      yield* b.push(
+        ...promptInputs.map((prompt) => ev.user(prompt.messageID!)),
+        ev.status("busy"),
+        ev.asst("msg_z_answer", "root", steer!.messageID, 2),
+        ev.status("idle"),
+      );
+      yield* turn.awaitTerminal();
+      const restarted = Effect.fnUntraced(function* (
+        suffix: string,
+        newest: string,
+        revert?: { messageID: string },
+      ) {
+        const sent: Array<PromptInput> = [];
+        const { harness } = yield* openHarness({
+          suffix,
+          skipEnsure: true,
+          session: {
+            get: async () => ok(sess("root", { directory: "/workspace", revert })),
+            messages: async () => ok([msg(newest, "assistant", "answer", 2)]),
+            promptAsync: async (i: PromptInput) => (sent.push(i), ok(true)),
+          },
+        });
+        const thread = yield* harness.ensureThread({
+          existingProviderThread: b.thread.currentProviderThread(),
+        });
+        yield* thread.startTurn("next", { appContext: [blue, red] });
+        return sent.map((prompt) => prompt.parts?.length);
+      });
+      assert.deepEqual(yield* restarted("notes-restart", "msg_z_answer"), [1]);
+      // Another client compacted the session, or undid the last prompt, while T3 Code was away.
+      assert.deepEqual(yield* restarted("notes-compacted", "msg_zz_summary"), [2]);
+      assert.deepEqual(
+        yield* restarted("notes-undone", "msg_z_answer", { messageID: steer!.messageID! }),
+        [2],
       );
     }),
   );
