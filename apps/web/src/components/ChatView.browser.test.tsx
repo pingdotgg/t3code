@@ -43,6 +43,7 @@ import {
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -1646,6 +1647,45 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-quoted", 1);
+  const history = threadWithHistory("side-quoted", 2);
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: ENVIRONMENT_ID,
+    threadId: history.id,
+    messageId: MessageId.make("side-quoted-assistant-0"),
+    text: "Answer 0",
+    start: 0,
+    end: 8,
+    prefix: "",
+    suffix: " for side-quoted.",
+  });
+  const sideChat = {
+    ...history,
+    sideChatOf: parent.id,
+    items: history.items.map((item) =>
+      item.id === "side-quoted-user-1" && item.type === "user_message"
+        ? { ...item, text: `${quote} Explain this part` }
+        : item,
+    ),
+  };
+  const fork = { ...threadWithHistory("fork-quoted", 0), items: sideChat.items };
+  using _environment = installFakeEnvironment([parent, sideChat, fork]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${fork.id}`);
+
+  await userEvent.click(page.getByRole("link", { name: "Go to quoted response: Answer 0" }));
+
+  await vi.waitFor(() => expect(app.router.state.location.hash).toContain("assistant-citation="));
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fork.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+      "Answer 0 for side-quoted.",
+    ),
+  );
 });
 
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {

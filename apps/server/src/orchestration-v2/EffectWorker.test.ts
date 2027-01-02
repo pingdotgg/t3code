@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -19,6 +20,7 @@ import * as PubSub from "effect/PubSub";
 import * as Stream from "effect/Stream";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import { applyUsageLimitsUpdate } from "@t3tools/provider-core/server/usageLimits";
 import { VcsProcessExitError } from "@t3tools/contracts/vcs";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -33,6 +35,7 @@ import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -98,6 +101,8 @@ function makeExecutorLayer(input: {
       Layer.provide(ProviderTurnControlService.layer),
       Layer.provide(McpAppModelContext.layer.pipe(Layer.provide(layerDatabase))),
       Layer.provide(baseRuntime),
+      Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-effect-worker-" })),
+      Layer.provide(NodeServices.layer),
     ),
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
@@ -1009,5 +1014,124 @@ it.effect("a hub refill releases a held model before the reset it reported", () 
       assert.isDefined(delegate.pollUnsafe());
       assert.isTrue(yield* Fiber.join(delegate));
     }).pipe(Effect.provide(layer));
+  }),
+);
+
+it.effect("a delegate rereads an old confirmed limit before it is refused", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("codex");
+    const failedAt = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(failedAt, { days: 3 }));
+    const window = (usedPercent: number) =>
+      ({ id: "primary", kind: "weekly", label: "Weekly", usedPercent, resetsAt: resetAt }) as const;
+    const snapshot = (usedPercent: number) =>
+      Effect.map(DateTime.now, (now): ServerProvider => ({
+        instanceId,
+        driver: ProviderDriverKind.make("codex"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: DateTime.formatIso(now),
+        models: [],
+        slashCommands: [],
+        skills: [],
+        usageLimits: { checkedAt: DateTime.formatIso(now), windows: [window(usedPercent)] },
+      }));
+    const current = yield* Ref.make(yield* snapshot(90));
+    const changes = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
+    const publish = (provider: ServerProvider) =>
+      Ref.set(current, provider).pipe(
+        Effect.andThen(PubSub.publish(changes, [provider])),
+        Effect.andThen(TestClock.adjust(1)),
+      );
+    let used = 100;
+    let reads = 0;
+    const layer = DelegateLaunches.layer.pipe(
+      Layer.provide(
+        Layer.merge(
+          ProviderInstanceRegistry.layerEmpty,
+          Layer.effect(
+            ProviderRegistry.ProviderRegistry,
+            Effect.map(ProviderRegistry.ProviderRegistry, (empty) =>
+              ProviderRegistry.ProviderRegistry.of({
+                ...empty,
+                getProviders: Effect.map(Ref.get(current), (provider) => [provider]),
+                streamChanges: Stream.fromPubSub(changes),
+                refreshUsageLimits: () =>
+                  Effect.suspend(() => {
+                    reads++;
+                    return Effect.flatMap(snapshot(used), (provider) =>
+                      Ref.set(current, provider).pipe(
+                        Effect.andThen(PubSub.publish(changes, [provider])),
+                      ),
+                    );
+                  }),
+              }),
+            ),
+          ).pipe(Layer.provide(ProviderRegistry.layerEmpty)),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make("weekly"),
+          providerThreadId,
+          startedAt: failedAt,
+          updatedAt: failedAt,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "Limit reached",
+            retryable: null,
+            resetAt,
+          },
+        },
+        { timedRetries: new Map(), model: "gpt-test" },
+      );
+      yield* TestClock.adjust(1);
+      yield* publish(yield* snapshot(100));
+      const acquire = (id: string) =>
+        launches.acquire(
+          instanceId,
+          threadId,
+          RunAttemptId.make(id),
+          { capacity: 4, release: Effect.void },
+          "gpt-test",
+        );
+      const refused = (id: string) =>
+        Effect.map(Effect.flip(acquire(id)), (error) =>
+          assert.deepInclude(error, { _tag: "DelegateQuotaExceeded", resetAt }),
+        );
+      yield* refused("fresh");
+      assert.equal(reads, 0);
+
+      // A limit that still stands costs one read for all the delegates that arrive.
+      yield* TestClock.adjust("5 minutes");
+      yield* Effect.all([refused("a"), refused("b")], { concurrency: "unbounded" });
+      yield* refused("c");
+      assert.equal(reads, 1);
+
+      // A streamed refill asks for a full read sooner.
+      used = 0;
+      yield* TestClock.adjust("1 minute");
+      const before = yield* Ref.get(current);
+      yield* publish({
+        ...before,
+        usageLimits: applyUsageLimitsUpdate({
+          previous: before.usageLimits,
+          update: { windows: [window(0)] },
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
+        })!,
+      });
+      const grant = yield* acquire("refilled");
+      assert.isTrue(yield* grant.valid);
+      assert.equal(reads, 2);
+    }).pipe(Effect.scoped, Effect.provide(layer));
   }),
 );
