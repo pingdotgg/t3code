@@ -1047,6 +1047,44 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
   ).pipe(Effect.provide(layerTest)),
 );
 
+it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "shows an edit in a new worktree's first second without Git re-reading its files",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "same-size.txt", "before\n");
+        yield* fileSystem.symlink("same-size.txt", path.join(cwd, "link"));
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "files"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "new");
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "new",
+        });
+
+        // Git re-reads every file stamped in its index's own second or later.
+        const index = yield* git(worktreePath, ["rev-parse", "--git-path", "index"]);
+        const indexSecond = Math.floor(NodeFS.statSync(index).mtimeMs / 1000);
+        const entries = yield* git(worktreePath, ["ls-files", "--debug"]);
+        const seconds = [...entries.matchAll(/mtime: (\d+):/g)].map((match) => Number(match[1]));
+        assert.lengthOf(seconds, 3);
+        assert.isBelow(Math.max(...seconds), indexSecond);
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+
+        yield* writeTextFile(worktreePath, "same-size.txt", "edited\n");
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "M same-size.txt");
+      }),
+    ).pipe(Effect.provide(layerTest)),
+);
+
 it.effect(
   "follows a checkout of an existing branch made outside the driver after refs were cached",
   () =>
