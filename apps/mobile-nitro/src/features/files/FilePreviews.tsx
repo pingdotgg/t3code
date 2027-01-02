@@ -516,7 +516,10 @@ export function urlMenuItems(
  * Full-screen pinch-to-zoom image viewer and multi-image swipe gallery, matching RN's FilePreviewGallery.
  */
 export function ImagePreviewScreen() {
-  const params = useRoute().params as DetailRoutes["ImagePreview"];
+  const route = useRoute().params as DetailRoutes["ImagePreview"];
+  // A gallery of one, such as a message's only image, is that image, which can say it is missing.
+  const only = "items" in route && route.items.length === 1 ? route.items[0] : undefined;
+  const params = only === undefined ? route : { environmentId: route.environmentId, ...only };
   if ("items" in params) {
     if (params.items.length === 0) {
       return <ImagePreview title={params.title} url={null} />;
