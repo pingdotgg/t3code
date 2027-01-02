@@ -929,7 +929,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
       Effect.flatMap(filterRelayResponse),
       Effect.flatMap(HttpClientResponse.schemaBodyJson(input.schema)),
       Effect.timeout(input.timeout ?? "10 seconds"),
-      Effect.mapError(relayRequestError),
+      Effect.mapError((cause) => relayRequestError(cause, config.mode)),
       withRelayClientTracing,
     );
 

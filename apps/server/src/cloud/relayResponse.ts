@@ -7,6 +7,8 @@ import * as Schema from "effect/Schema";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpClientError from "effect/http/HttpClientError";
 
+import type { RuntimeMode } from "../config.ts";
+
 /** Only unavailable is retryable. Descriptions expose relay explanations and trace IDs, never request details. */
 export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
   "RelayRequestError",
@@ -30,13 +32,15 @@ export class RelayRequestError extends Schema.TaggedError<RelayRequestError>()(
 
 const isRelayRequestError = Schema.is(RelayRequestError);
 
-export function relayRequestError(cause: unknown): RelayRequestError {
-  return isRelayRequestError(cause)
-    ? cause
-    : new RelayRequestError({
-        rejection: "unavailable",
-        description: `Could not complete the T3 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`,
-      });
+export function relayRequestError(cause: unknown, mode?: RuntimeMode): RelayRequestError {
+  if (isRelayRequestError(cause)) return cause;
+  const description =
+    mode === "desktop" &&
+    HttpClientError.isHttpClientError(cause) &&
+    cause.reason._tag === "TransportError"
+      ? "The desktop server could not reach T3 Connect (TransportError). Check the server's network connection. If sign-in uses a system proxy, make sure it also routes the server's traffic."
+      : `Could not complete the T3 Connect relay request. ${relayFailureReason(cause)} Check this machine's network connection and relay availability, then retry.`;
+  return new RelayRequestError({ rejection: "unavailable", description });
 }
 
 function relayFailureReason(cause: unknown): string {
