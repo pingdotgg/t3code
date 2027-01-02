@@ -1,5 +1,10 @@
 import { LISTENER_OWNER_ENV, listenerOwner } from "@t3tools/provider-core/server/listenerOwner";
 import * as Layer from "effect/Layer";
+import * as AgentAlerts from "../../notifications/AgentAlerts.ts";
+import {
+  CLAUDE_PUSH_NOTIFICATION_TOOL,
+  makeClaudePushNotificationHook,
+} from "./claudePushNotification.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -3223,6 +3228,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly onPushNotification?: HookCallback;
   readonly onPreToolUse?: HookCallback;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
@@ -3419,6 +3425,7 @@ export function makeClaudeQueryOptions(input: {
     ...(deviceInstructions ||
     browserInstructions ||
     input.onStop !== undefined ||
+    input.onPushNotification !== undefined ||
     input.onPreToolUse !== undefined
       ? {
           hooks: {
@@ -3440,6 +3447,16 @@ export function makeClaudeQueryOptions(input: {
                   ],
                 }
               : {}),
+            ...(input.onPushNotification === undefined
+              ? {}
+              : {
+                  PostToolUse: [
+                    {
+                      matcher: "^" + CLAUDE_PUSH_NOTIFICATION_TOOL + "$",
+                      hooks: [input.onPushNotification],
+                    },
+                  ],
+                }),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
             ...(input.onPreToolUse === undefined
               ? {}
@@ -7524,6 +7541,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
   // `onElicitation` shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const agentAlerts = yield* Effect.serviceOption(AgentAlerts.AgentAlerts);
   const { attachmentsDir, fileSystem, path, random, idAllocator, queryRunner } = adapterOptions;
   const loadModelCatalog = (
     adapterOptions.modelCatalog ?? Effect.succeed(BUNDLED_CLAUDE_MODEL_CATALOG)
@@ -17722,6 +17740,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
               }),
             );
+          const onPushNotification = makeClaudePushNotificationHook((alert) =>
+            runPromise(
+              Option.match(agentAlerts, {
+                onNone: () => Effect.succeed(false),
+                onSome: (alerts) => alerts.offer({ ...alert, threadId: turnInput.threadId }),
+              }),
+            ),
+          );
           const onPreToolUse: HookCallback = (hookInput) =>
             runPromise(
               Effect.gen(function* () {
@@ -18128,6 +18154,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            onPushNotification,
             onPreToolUse,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),

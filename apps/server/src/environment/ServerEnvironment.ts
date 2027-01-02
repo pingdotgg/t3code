@@ -286,6 +286,7 @@ export const make = Effect.gen(function* () {
       threadProjectFromScratch: true,
       threadTitleRegeneration: true,
       commandOutputStreaming: true,
+      agentAlerts: true,
       threadVisitedTracking: true,
       phoneAlertHold: true,
       threadPullRequests: true,

@@ -38,6 +38,7 @@ import {
   pruneIncomingShareImports,
   startIncomingShareInbox,
 } from "./features/sharing/IncomingShareProvider";
+import { installForegroundAgentAlerts } from "./features/agent-awareness/foregroundAgentAlerts";
 import {
   installAgentNotificationNavigation,
   setAgentNotificationPathname,
@@ -322,6 +323,7 @@ const appServiceDisposers = [
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),
+  installForegroundAgentAlerts(),
   installAppShortcuts(linkToAppPath),
   installAppUpdateChecks(),
   installStoreUpdateChecks(),
