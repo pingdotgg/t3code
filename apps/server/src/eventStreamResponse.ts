@@ -1,12 +1,12 @@
-import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Headers from "effect/http/Headers";
 import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import type * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { Gunzip, Gzip, constants } from "minizlib";
@@ -87,14 +87,28 @@ export const eventStreamResponse = Effect.fn("Http.eventStreamResponse")(functio
 
 // Fetch would send gzip decoding back to the filesystem worker pool. Request
 // the raw stream through the same global dispatcher and decode it here.
-export const eventStreamClient = Effect.gen(function* () {
-  const client = yield* NodeHttpClient.makeUndici.pipe(
-    Effect.provideService(NodeHttpClient.Dispatcher, loadUndici().getGlobalDispatcher()),
-  );
-  return client.pipe(
-    HttpClient.mapRequest(HttpClientRequest.setHeader("accept-encoding", "gzip")),
-    HttpClient.followRedirects(20),
-  );
+export const eventStreamClient = Effect.sync(() => {
+  const undici = loadUndici();
+  return HttpClient.make((request, url, signal) =>
+    Effect.tryPromise({
+      try: async () => {
+        const { body, headers, statusCode } = await undici.request(url, {
+          method: "GET",
+          headers: { ...request.headers, "accept-encoding": "gzip" },
+          signal,
+          bodyTimeout: 0,
+        });
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response(body, { status: statusCode, headers: Headers.fromInput(headers) }),
+        );
+      },
+      catch: (cause) =>
+        new HttpClientError.HttpClientError({
+          reason: new HttpClientError.TransportError({ request, cause }),
+        }),
+    }),
+  ).pipe(HttpClient.followRedirects(20));
 });
 
 export const readEventStream = (response: HttpClientResponse.HttpClientResponse) =>
