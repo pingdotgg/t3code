@@ -744,6 +744,15 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       AndroidStartupPrefetch.start(appContext.applicationContext)
     }
 
+    /** Later links, notification taps, shares, shortcuts and widget actions wait for the next JS runtime. */
+    fun clearAppEventListeners() {
+      AndroidAppEvents.setOpenURLListener(null)
+      AndroidAppEvents.setNotificationResponseListener(null)
+      T3AndroidIncomingShareStore.setListener(null)
+      T3AndroidAppShortcutsStore.setListener(null)
+      T3AndroidIntentStore.setListener(null)
+    }
+
     fun handleOpenURL(url: String) {
       AndroidAppEvents.emitURL(url)
     }

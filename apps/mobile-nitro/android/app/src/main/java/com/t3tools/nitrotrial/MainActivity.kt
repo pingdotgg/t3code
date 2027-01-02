@@ -44,6 +44,12 @@ class MainActivity : NitroActivity() {
     forwardIntent(intent)
   }
 
+  override fun onPause() {
+    super.onPause()
+    // Back ends this JS runtime but not the process, and the next Activity can start before this one is destroyed.
+    if (isFinishing) HybridT3Platform.clearAppEventListeners()
+  }
+
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
     if (HybridT3UIKit.handleHardwareKeyEvent(event)) return true
     return super.dispatchKeyEvent(event)
