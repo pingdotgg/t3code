@@ -18,20 +18,23 @@ it.effect("reports activity as rate limited when only the reactions endpoint is"
           Layer.provide(GitLabCli.layer),
           Layer.provide(
             TestSourceControlHost.layer({
+              git: { remotes: TestSourceControlHost.gitRemotes([]) },
               process: {
                 run: (input) =>
-                  input.args[1] === "graphql"
-                    ? Effect.fail(
-                        new VcsProcessExitError({
-                          operation: input.operation,
-                          command: input.command,
-                          cwd: input.cwd,
-                          exitCode: 1,
-                          detail: "API rate limit exceeded.",
-                          failureKind: "rate-limited",
-                        }),
-                      )
-                    : Effect.succeed(TestSourceControlHost.processOutput("[]")),
+                  input.args[0] === "config"
+                    ? Effect.succeed(TestSourceControlHost.processOutput(""))
+                    : input.args[1] === "graphql"
+                      ? Effect.fail(
+                          new VcsProcessExitError({
+                            operation: input.operation,
+                            command: input.command,
+                            cwd: input.cwd,
+                            exitCode: 1,
+                            detail: "API rate limit exceeded.",
+                            failureKind: "rate-limited",
+                          }),
+                        )
+                      : Effect.succeed(TestSourceControlHost.processOutput("[]")),
               },
             }),
           ),
@@ -80,9 +83,13 @@ it.effect("tells a refused search from a host-wide limit during one", () =>
             Layer.provide(GitLabCli.layer),
             Layer.provide(
               TestSourceControlHost.layer({
+                git: { remotes: TestSourceControlHost.gitRemotes([]) },
                 process: {
-                  run: (input) =>
-                    Effect.failSync(
+                  run: (input) => {
+                    if (input.args[0] === "config") {
+                      return Effect.succeed(TestSourceControlHost.processOutput(""));
+                    }
+                    return Effect.failSync(
                       () =>
                         new VcsProcessExitError({
                           operation: input.operation,
@@ -93,7 +100,8 @@ it.effect("tells a refused search from a host-wide limit during one", () =>
                           // The server's own rules recognise HTTP 429 when glab's do not.
                           failureKind: input.classifyFailure?.(stderr) ?? "rate-limited",
                         }),
-                    ),
+                    );
+                  },
                 },
               }),
             ),
