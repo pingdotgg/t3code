@@ -23,6 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import type { OpenCodeSettings } from "../settings.ts";
+import { resolveOpenCodeHome } from "./home.ts";
 
 function object(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -924,7 +925,7 @@ const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const homeDirectory = yield* HostProcess.HomeDirectory;
+  const hostHome = yield* HostProcess.HomeDirectory;
   const roots = environment["OPENCODE_DATA_DIR"]
     ?.split(",")
     .map((value) => value.trim())
@@ -934,13 +935,14 @@ const resolveOpenCodeDataDirs = Effect.fn("resolveOpenCodeDataDirs")(function* (
     path.join(
       dataHome && path.isAbsolute(dataHome)
         ? dataHome
-        : path.join(homeDirectory, ".local", "share"),
+        : path.join(yield* resolveOpenCodeHome(environment), ".local", "share"),
       "opencode",
     ),
   ];
   const canonical = new Set<string>();
   for (const root of roots?.length ? roots : defaults) {
-    const resolved = path.resolve(expandHomePath(root, homeDirectory));
+    // `~` in OPENCODE_DATA_DIR is the host's home, whatever HOME the instance sets.
+    const resolved = path.resolve(expandHomePath(root, hostHome));
     canonical.add(yield* fileSystem.realPath(resolved).pipe(Effect.orElseSucceed(() => resolved)));
   }
   return [...canonical];
