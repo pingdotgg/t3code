@@ -49,7 +49,11 @@ import * as Analytics from "../telemetry/AnalyticsService.ts";
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
-import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
+import {
+  FEEDBACK_AWAITING_APPROVAL_NOTE,
+  FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
+  FeedbackInput,
+} from "./FeedbackReport.ts";
 import * as Feedback from "./FeedbackService.ts";
 import * as Store from "./FeedbackStore.ts";
 
@@ -348,10 +352,8 @@ const withHarness = <A, E>(
       Analytics.AnalyticsService.of({
         ...analytics,
         status: Ref.get(telemetry).pipe(
-          Effect.map((on) => ({
-            effectiveTier: on ? ("minimal" as const) : ("off" as const),
-            configuredTier: on ? ("minimal" as const) : ("off" as const),
-          })),
+          Effect.map((on) => (on ? ("minimal" as const) : ("off" as const))),
+          Effect.map((tier) => ({ effectiveTier: tier, configuredTier: tier })),
         ),
       }),
     );
@@ -536,13 +538,18 @@ const withHarness = <A, E>(
     }).pipe(Effect.provide(layerFeedback));
   });
 
-const awaiting = { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE };
-
 /** Shows a requested report's card, which the call returns from at once. */
-const show = (cards: Queue.Queue<CardRecord>, report: FeedbackInput, expected = awaiting) =>
+const show = (
+  cards: Queue.Queue<CardRecord>,
+  report: FeedbackInput,
+  note = FEEDBACK_AWAITING_APPROVAL_NOTE,
+) =>
   Effect.gen(function* () {
     const feedback = yield* Feedback.FeedbackService;
-    expect(yield* feedback.submit(report, fromThread)).toEqual(expected);
+    expect(yield* feedback.submit(report, fromThread)).toEqual({
+      status: "awaiting_approval",
+      note,
+    });
     const card = yield* Queue.take(cards);
     expect(card.feedbackStatus).toBe("pending");
     return card;
@@ -564,10 +571,10 @@ const approved = (
   cards: Queue.Queue<CardRecord>,
   report: FeedbackInput,
   includeConversation = false,
-  expected = awaiting,
+  note = FEEDBACK_AWAITING_APPROVAL_NOTE,
 ) =>
   Effect.gen(function* () {
-    const card = yield* show(cards, report, expected);
+    const card = yield* show(cards, report, note);
     yield* answer(card, "send", includeConversation);
     const closed = yield* Queue.take(cards);
     const [stored] = yield* listFeedbackReports;
@@ -623,10 +630,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           turns: 1,
         },
         true,
-        {
-          status: "awaiting_approval",
-          note: "Sending feedback is currently unavailable. If it is still unavailable when the user chooses Send in the card, the report stays on this machine. Do not wait for their choice or send it another way.",
-        },
+        FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
       );
       expect(local).toMatchObject({
         kind: "other",

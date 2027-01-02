@@ -18,7 +18,8 @@ import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
 import { providerDimensions } from "../telemetry/ProviderDimensions.ts";
 import {
-  feedbackAwaitingApprovalNote,
+  FEEDBACK_AWAITING_APPROVAL_NOTE,
+  FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
   type FeedbackAwaitingApproval,
   type FeedbackInput,
   type FeedbackLimitError,
@@ -57,8 +58,7 @@ export class FeedbackService extends Context.Service<
   {
     /**
      * Sends an unprompted report at once. A requested one is shown to the user in a card and
-     * returns at once; it is stored and sent only if they choose Send. If telemetry is off when
-     * they answer, the store keeps the report local.
+     * returns at once; it is stored and sent only if they choose Send.
      */
     readonly submit: (
       input: FeedbackInput,
@@ -213,7 +213,9 @@ const make = Effect.fn("FeedbackService.make")(function* (
     const telemetryOff = sendingTelemetryTier(yield* analytics.status) === "off";
     return {
       status: "awaiting_approval",
-      note: feedbackAwaitingApprovalNote(telemetryOff),
+      note: telemetryOff
+        ? FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE
+        : FEEDBACK_AWAITING_APPROVAL_NOTE,
     } as const;
   });
 
