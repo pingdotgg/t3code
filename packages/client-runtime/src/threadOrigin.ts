@@ -29,6 +29,21 @@ export function threadReferenceRef(
   };
 }
 
+/**
+ * Whether `target` is the thread whose agent launched the one `launchedFrom` is read from, which is
+ * in `environmentId`. A link there is the way back, so it opens in this thread's place, as a link
+ * to its own parent does.
+ */
+export function isLaunchingThread(
+  launchedFrom: OrchestrationV2ThreadReference | null | undefined,
+  environmentId: EnvironmentId,
+  target: { readonly environmentId: string; readonly threadId: string },
+): boolean {
+  if (launchedFrom == null) return false;
+  const launcher = threadReferenceRef(launchedFrom, environmentId);
+  return launcher.environmentId === target.environmentId && launcher.threadId === target.threadId;
+}
+
 /** The thread whose agent sent `message`, here or in a linked environment. */
 export function messageSenderReference(
   message: Pick<OrchestrationV2ConversationMessage, "senderThreadId" | "linkedSender">,
