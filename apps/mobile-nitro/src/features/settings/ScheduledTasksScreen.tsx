@@ -582,6 +582,8 @@ function ScheduledTaskEditor(props: {
   // read and update the same draft across navigation pushes. A live update of the task is merged
   // into the open draft instead of replacing it.
   const session = useAtomValue(scheduledTaskEditorAtom);
+  // Inputs take their text as they mount, before the effect below has started the session.
+  const [held] = useState(() => heldSessions.get(sessionKey));
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
     if (existing !== null && existing.key === sessionKey) {
@@ -590,7 +592,6 @@ function ScheduledTaskEditor(props: {
       }
       return;
     }
-    const held = heldSessions.get(sessionKey);
     if (held !== undefined) {
       heldSessions.delete(sessionKey);
       setScheduledTaskEditorSession(
@@ -619,7 +620,7 @@ function ScheduledTaskEditor(props: {
       draft: initialDraft,
       base: initialDraft,
     });
-  }, [props.initialEnvironmentId, props.task, props.template, sessionKey]);
+  }, [held, props.initialEnvironmentId, props.task, props.template, sessionKey]);
   useEffect(
     () => () => {
       if (readScheduledTaskEditorSession()?.key === sessionKey) {
@@ -629,7 +630,12 @@ function ScheduledTaskEditor(props: {
     [sessionKey],
   );
 
-  const activeSession = session !== null && session.key === sessionKey ? session : null;
+  const activeSession =
+    session !== null && session.key === sessionKey
+      ? session
+      : held?.key === sessionKey
+        ? held
+        : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
