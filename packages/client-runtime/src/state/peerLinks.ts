@@ -305,6 +305,14 @@ export const threadCanChangeProject = (
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 
+/** Whether a thread with a missing workspace folder can continue without a project on its host. */
+export const threadCanContinueWithoutProject = (
+  thread: { readonly lineage: Pick<EnvironmentThreadShell["lineage"], "sideChat"> },
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): boolean =>
+  thread.lineage.sideChat !== true ||
+  config?.environment.capabilities.sideChatScratchRecovery === true;
+
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,

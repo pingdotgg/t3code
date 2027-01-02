@@ -27,7 +27,11 @@ import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  threadCanContinueWithoutProject,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -200,5 +204,38 @@ describe("linkThroughRoutes", () => {
         urls: ["https://open.example"],
       },
     ]);
+  });
+});
+
+describe("threadCanContinueWithoutProject", () => {
+  const regularThread = { lineage: { sideChat: false } };
+  const sideChatThread = { lineage: { sideChat: true } };
+
+  it("allows regular threads regardless of sideChatScratchRecovery", () => {
+    expect(
+      threadCanContinueWithoutProject(regularThread, {
+        environment: { capabilities: { threadWorkspaceMoves: true } },
+      } as never),
+    ).toBe(true);
+    expect(threadCanContinueWithoutProject(regularThread, undefined)).toBe(true);
+  });
+
+  it("hides Continue without project for side chats on older servers without sideChatScratchRecovery", () => {
+    expect(
+      threadCanContinueWithoutProject(sideChatThread, {
+        environment: { capabilities: { threadWorkspaceMoves: true } },
+      } as never),
+    ).toBe(false);
+    expect(threadCanContinueWithoutProject(sideChatThread, undefined)).toBe(false);
+  });
+
+  it("allows side chats to continue without a project when the server advertises sideChatScratchRecovery", () => {
+    expect(
+      threadCanContinueWithoutProject(sideChatThread, {
+        environment: {
+          capabilities: { threadWorkspaceMoves: true, sideChatScratchRecovery: true },
+        },
+      } as never),
+    ).toBe(true);
   });
 });
