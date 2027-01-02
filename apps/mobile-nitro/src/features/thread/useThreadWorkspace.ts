@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { scratchRecoverySupport } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { missingWorkspacePath } from "@t3tools/contracts/orchestrationV2";
@@ -25,6 +26,18 @@ export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null): 
     (config) => config?.environment.capabilities.threadWorkspaceMoves === true,
   );
   return permitted && environmentId !== null && capable;
+}
+
+/** Reads both of the missing-folder card's server limits in one subscription. */
+export function useScratchRecoverySupport(environmentId: EnvironmentId) {
+  const permitted = useAtomValue(
+    projectEnvironment.moveThreadWorkspace.permissionAtom(environmentId),
+  );
+  const support = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    scratchRecoverySupport,
+  );
+  return permitted ? support : "none";
 }
 
 export interface MissingWorkspaceState {

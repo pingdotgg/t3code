@@ -124,6 +124,12 @@ it("does not drop LAN onto the route that replaces its target under a stationary
   await expect.element(handle).not.toHaveAttribute("aria-pressed", "true");
   expect(command).not.toHaveBeenCalled();
   await expect.element(handle).toBeVisible();
+  // The rows slide back after the cancelled drop, and the next drag measures where they are.
+  await vi.waitFor(() => {
+    for (const row of screen.getByRole("listitem").elements()) {
+      expect(getComputedStyle(row).transform).toBe("none");
+    }
+  });
 
   const retry = await startDrag();
   await expect.element(page.getByText(/moved over droppable area other/)).toBeInTheDocument();

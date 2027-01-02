@@ -2,6 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
   isModifierPairShortcut,
+  type SnapShotKeyChord,
   type SnapShotModifier,
   type SnapShotShortcut,
 } from "@t3tools/contracts/settings";
@@ -38,6 +39,7 @@ export function useSnapShotShortcutRecorder({
   shortcutLabel,
   disabled = false,
   allowModifierPairs = true,
+  validate,
   onRecord,
   onStart,
   onError,
@@ -46,6 +48,7 @@ export function useSnapShotShortcutRecorder({
   shortcutLabel?: string | undefined;
   disabled?: boolean;
   allowModifierPairs?: boolean;
+  validate?: (shortcut: SnapShotKeyChord) => string | null;
   onRecord: (shortcut: SnapShotShortcut) => void;
   onStart?: () => void;
   onError: (message: string) => void;
@@ -98,10 +101,12 @@ export function useSnapShotShortcutRecorder({
     [bridge, requests],
   );
   const recordShortcut = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (!recording || event.key === "Tab" || event.repeat) return;
+    if (!recording || event.key === "Tab") return;
     event.preventDefault();
     event.stopPropagation();
-    if (event.key === "Escape") {
+    if (event.repeat) return;
+    const hasModifier = event.metaKey || event.ctrlKey || event.altKey || event.shiftKey;
+    if (event.key === "Escape" && !hasModifier) {
       stopRecording();
       return;
     }
@@ -123,7 +128,7 @@ export function useSnapShotShortcutRecorder({
       return;
     }
     // A global shortcut without a modifier would take that key from every app.
-    if (!event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) {
+    if (!hasModifier) {
       setHint(gt`Try a shortcut such as Ctrl+Shift+2.`);
       return;
     }
@@ -131,6 +136,11 @@ export function useSnapShotShortcutRecorder({
     if (!input) return;
     const next = parseKeybindingShortcut(input);
     if (!next) return;
+    const validationHint = validate?.(next);
+    if (validationHint) {
+      setHint(validationHint);
+      return;
+    }
     stopRecording();
     onRecord(next);
   };

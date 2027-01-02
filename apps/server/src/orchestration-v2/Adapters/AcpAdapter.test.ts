@@ -1742,6 +1742,72 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #71137 the thread kept showing an effort the session never ran.
+  it.effect("reports the live value of an option the agent rejected or no longer lists", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acp-test-refused-option");
+      const configOptions = (model: string, efforts: ReadonlyArray<string>) => [
+        selectOpt("model", "Model", "model", model, [
+          ["model-a", "Model A"],
+          ["model-b", "Model B"],
+        ]),
+        selectOpt(
+          "effort",
+          "Effort",
+          "thought_level",
+          "high",
+          efforts.map((effort) => [effort, effort] as const),
+        ),
+      ];
+      const pick = (model: string): ModelSelection => ({
+        instanceId,
+        model,
+        options: [{ id: "effort", value: "max" }],
+      });
+      const acp = yield* openAcpHarness({
+        instanceId,
+        modelSelection: pick("model-a"),
+        runtime: {
+          configOptions: configOptions("model-a", ["high", "max"]),
+          onSetConfigOption: (configId, value) =>
+            configId === "effort"
+              ? Effect.fail(
+                  acpRequestError({
+                    code: -32602,
+                    message: "effort max is unsupported on this route",
+                    method: "session/set_config_option",
+                  }),
+                )
+              : Effect.succeed({
+                  configOptions: configOptions(
+                    String(value),
+                    value === "model-a" ? ["high", "max"] : ["low", "high"],
+                  ),
+                }),
+        },
+      });
+      yield* acp.thread.turn("rejected", { modelSelection: pick("model-a") });
+      yield* acp.thread.turn("unlisted", { modelSelection: pick("model-b") });
+      const changes = [{ id: "effort", from: "max", to: "high" }];
+      assert.deepStrictEqual(
+        acp
+          .eventsOf("thread_model_selection.updated")
+          .map((e) => ({ onlyForModel: e.onlyForModel, changes: e.changes })),
+        [
+          { onlyForModel: "model-a", changes },
+          { onlyForModel: "model-b", changes },
+        ],
+      );
+      assert.deepStrictEqual(
+        acp
+          .controller()
+          .configWrites()
+          .filter((w) => w.configId === "effort"),
+        [{ configId: "effort", value: "max" }],
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>

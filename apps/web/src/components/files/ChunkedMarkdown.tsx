@@ -197,7 +197,7 @@ function copyEnclosedMarkdown(event: ClipboardEvent, container: HTMLElement, mar
 
 // LegendList unmounts rows that leave its draw distance, which moves the start of a selection
 // dragged past them. Keep the selected rows, and every row between them, mounted.
-function useSelectedRowIndices(container: HTMLElement | null) {
+function useSelectedRowSpan(container: HTMLElement | null) {
   const [span, setSpan] = useState<readonly [number, number] | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to document selectionchange to track which rows a native selection covers
   useEffect(() => {
@@ -233,7 +233,7 @@ function useSelectedRowIndices(container: HTMLElement | null) {
       setSpan(null);
     };
   }, [container]);
-  return span ? Array.from({ length: span[1] - span[0] + 1 }, (_, i) => span[0] + i) : undefined;
+  return span;
 }
 
 /** Renders a Markdown file's pieces in a virtualized list; task offsets are file offsets. */
@@ -254,7 +254,7 @@ export function ChunkedMarkdown(props: {
   const { text, pieces } = props;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
-  const selectedRows = useSelectedRowIndices(container);
+  const selectedSpan = useSelectedRowSpan(container);
   const listRef = useRef<LegendListRef | null>(null);
   const configAtom = serverEnvironment.configValueAtom(props.threadRef.environmentId);
   const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
@@ -286,6 +286,18 @@ export function ChunkedMarkdown(props: {
     props.relativePath,
   );
   const saved = savedPositions.get(positionKey);
+  const [restored, setRestored] = useState({ key: positionKey, index: saved?.index });
+  if (restored.key !== positionKey) {
+    setRestored({ key: positionKey, index: saved?.index });
+  }
+  const clampRow = (index: number) => Math.min(index, Math.max(pieces.length - 1, 0));
+  const pinnedRows = selectedSpan
+    ? Array.from({ length: selectedSpan[1] - selectedSpan[0] + 1 }, (_, i) => selectedSpan[0] + i)
+    : [];
+  // The saved offset can lie past the saved row's estimated height, which would leave the row
+  // unmounted until a later measurement moves the restored position. Keep it pinned while the file
+  // is open: the list reports ready before it has measured the rows above.
+  if (restored.index !== undefined) pinnedRows.push(clampRow(restored.index));
   // The list applies its initial index once, so wait for the saved piece to stream in.
   const awaitingSaved = props.loading && saved !== undefined && saved.index >= pieces.length;
   const spinner = (
@@ -369,7 +381,7 @@ export function ChunkedMarkdown(props: {
         data={pieces}
         {...(saved && {
           initialScrollIndex: {
-            index: Math.min(saved.index, Math.max(pieces.length - 1, 0)),
+            index: clampRow(saved.index),
             viewOffset: saved.viewOffset,
           },
         })}
@@ -383,7 +395,7 @@ export function ChunkedMarkdown(props: {
         }}
         // Rows re-render only when this changes; a new workspace revision re-mints their images.
         extraData={props.workspaceMutationId}
-        {...(selectedRows && { alwaysRender: { indices: selectedRows } })}
+        alwaysRender={{ indices: pinnedRows }}
         keyExtractor={(_piece, index) => String(index)}
         estimatedItemSize={
           ((countLineBreaks(text) + 1) / Math.max(pieces.length, 1)) * ESTIMATED_LINE_PX
