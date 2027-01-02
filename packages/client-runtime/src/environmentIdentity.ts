@@ -44,6 +44,15 @@ export function environmentIconLock(
   return canWriteSettings ? null : resolve(NO_PERMISSION);
 }
 
+type NameSelection = { start: number; end: number; collapsedFrom?: number };
+
+/** Android's Paste action moves the caret to the end of the selection before replacing it. */
+export function trackNameSelection(prev: NameSelection | null, next: NameSelection): NameSelection {
+  return next.start === next.end && prev?.end === next.end
+    ? { ...next, collapsedFrom: prev.collapsedFrom ?? prev.start }
+    : next;
+}
+
 /**
  * The text a name field accepts for an edit. An edit past the limit keeps the text around it and as
  * much of what it inserts as fits in whole graphemes. The platforms' own length limits cut flags,
@@ -55,13 +64,16 @@ export function resolveEnvironmentNameEdit({
   proposedText,
   replacement,
   afterCaret,
+  selectionBefore,
 }: {
   readonly text: string;
   readonly proposedText: string;
   /** What the edit inserts, where the platform reports it. */
-  readonly replacement?: string;
-  /** How much of `proposedText` follows the caret, where the platform reports that instead. */
+  readonly replacement?: string | null;
+  /** How much of `proposedText` follows the caret. */
   readonly afterCaret?: number;
+  /** Last reported selection in `text`, before the change event. */
+  readonly selectionBefore?: NameSelection | null;
 }): string {
   const proposedLength = proposedText.trim().length;
   if (proposedLength <= ENVIRONMENT_NAME_MAX_LENGTH || proposedLength <= text.trim().length) {
@@ -69,19 +81,34 @@ export function resolveEnvironmentNameEdit({
   }
   const added = proposedText.length - text.length;
   let end = text.length;
-  while (end > 0 && text[end - 1] === proposedText[end - 1 + added]) end -= 1;
-  // An insert can end like the text before it. Without a hint, all the text that can follow the edit
-  // is kept, so none of the name is lost.
-  if (afterCaret !== undefined) {
-    end = Math.max(end, text.length - afterCaret);
-  } else if (replacement !== undefined) {
-    while (end < text.length && !proposedText.slice(0, end + added).endsWith(replacement)) end += 1;
+  const earliest = Math.max(0, text.length - (afterCaret ?? text.length));
+  while (end > earliest && text[end - 1] === proposedText[end - 1 + added]) end -= 1;
+  const atBoundary = (offset: number) => sliceCodeUnits(text, offset).length === offset;
+  while (!atBoundary(end)) end += 1;
+
+  // A paste can repeat part of the name. Only match ranges that leave whole characters on both sides.
+  let start = selectionBefore?.end === end ? selectionBefore.start : undefined;
+  if (replacement && replacement.length >= added) {
+    const removed = replacement.length - added;
+    const last = afterCaret === undefined ? text.length : end;
+    for (let to = Math.max(end, removed); to <= last; to += 1) {
+      const from = to - removed;
+      if (proposedText.startsWith(replacement, from) && atBoundary(from) && atBoundary(to)) {
+        start = from;
+        end = to;
+        break;
+      }
+    }
   }
-  // Different emoji can share a surrogate, so both ends of the edit move out to whole graphemes.
-  while (sliceCodeUnits(text, end).length !== end) end += 1;
-  let start = 0;
-  while (start < end && text[start] === proposedText[start]) start += 1;
-  start = sliceCodeUnits(text, start).length;
+  // A keyboard may collapse the selection before reporting a replacement behind the caret.
+  let commonPrefix = 0;
+  while (commonPrefix < end && text[commonPrefix] === proposedText[commonPrefix]) commonPrefix += 1;
+  if (start === end && start > commonPrefix) start = selectionBefore?.collapsedFrom;
+  if (start === undefined || start > commonPrefix || !atBoundary(start)) {
+    start = sliceCodeUnits(text, commonPrefix).length;
+    // Without a range, only protect whole shared graphemes unless this was a pure insertion.
+    if (start < end) start = sliceCodeUnits(proposedText, start).length;
+  }
 
   const suffix = text.slice(end);
   const leadingSpace = proposedText.length - proposedText.trimStart().length;
