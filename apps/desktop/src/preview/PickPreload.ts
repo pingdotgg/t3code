@@ -1246,6 +1246,27 @@ function startAnnotation(
   });
   textSection.appendChild(createField("Line height", lineHeight));
 
+  // Chromium converts computed colors to the #rrggbb a swatch holds but drops alpha, so
+  // "no color" would read as black.
+  const showSwatch = (swatch: HTMLInputElement, computedColor: string): void => {
+    swatch.value = /^rgba\(.*, 0\)$|\/ 0\)$/.test(computedColor) ? "#ffffff" : computedColor;
+  };
+
+  // Typed values like `currentColor` only resolve on the element, and borders can follow its text
+  // color, so an edit reads every color back.
+  const applyColor = (property: string, value: string, text: HTMLInputElement): void => {
+    setStyleForSelected(property, value);
+    const element = selected.values().next().value?.element;
+    if (!element) return;
+    // Mid-transition, the computed color is still the old one.
+    for (const animation of element.getAnimations()) {
+      if (animation instanceof CSSTransition && animation.transitionProperty.endsWith("color"))
+        animation.finish();
+    }
+    syncColorControls(getComputedStyle(element));
+    text.value = value;
+  };
+
   const createColorRow = (
     labelText: string,
     property: string,
@@ -1270,14 +1291,12 @@ function startAnnotation(
     text.className =
       "min-w-0 w-full border-0 bg-transparent font-mono text-xs text-foreground outline-none";
     color.addEventListener("input", () => {
-      text.value = color.value;
-      setStyleForSelected(property, color.value);
+      applyColor(property, color.value, text);
     });
     text.addEventListener("change", () => {
       const value = text.value.trim();
       if (!value) return;
-      setStyleForSelected(property, value);
-      if (/^#[0-9a-f]{6}$/i.test(value)) color.value = value;
+      applyColor(property, value, text);
     });
     control.append(color, text);
     row.append(label, control);
@@ -1421,6 +1440,16 @@ function startAnnotation(
   const margin = addSpacingField("Margin", "margin", "0 0 0 0");
   const gap = addSpacingField("Gap", "gap", "0px");
 
+  const syncColorControls = (computed: CSSStyleDeclaration): void => {
+    textColor.text.value = computed.color;
+    backgroundColor.text.value = computed.backgroundColor;
+    borderColor.text.value = computed.borderColor;
+    showSwatch(textColor.color, computed.color);
+    showSwatch(backgroundColor.color, computed.backgroundColor);
+    // borderColor lists every side when they differ, and a swatch holds one color.
+    showSwatch(borderColor.color, computed.borderTopColor);
+  };
+
   const syncStyleControls = (): void => {
     const first = selected.values().next().value as SelectedElement | undefined;
     if (!first) return;
@@ -1437,9 +1466,7 @@ function startAnnotation(
     )
       ? computed.fontFamily
       : "inherit";
-    textColor.text.value = computed.color;
-    backgroundColor.text.value = computed.backgroundColor;
-    borderColor.text.value = computed.borderColor;
+    syncColorControls(computed);
     opacity.value = computed.opacity;
     radius.value = String(Math.round(Number.parseFloat(computed.borderRadius) || 0));
     borderWidth.value = String(Math.round(Number.parseFloat(computed.borderWidth) || 0));
