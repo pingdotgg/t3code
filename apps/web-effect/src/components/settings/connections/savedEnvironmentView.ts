@@ -370,57 +370,14 @@ export const SavedRow = <M>(
               onCheckedChange: actions.onSetEnabled,
             }),
           ),
-        Menu.Root(h, {
-          key: `environment-menu-${env.environmentId}`,
-          props: { open: state.menuOpen, items: menuItems, side: "bottom", align: "end" },
-          onEmit: Menu.events(h, {
-            onOpen: () => actions.onOpenMenu,
-            onClose: () => actions.onCloseMenu,
-            onPick: (value) =>
-              value === "icon"
-                ? undefined
-                : value === "pin"
-                  ? actions.onSetPinned(!pinned)
-                  : actions.onPick(value),
-          }),
-          view: (menu) =>
-            h.div.class("contents").children(
-              Button(h, {
-                variant: "ghost-muted",
-                size: "icon-xs",
-                disabled: state.busy,
-                element: menu.trigger({ element: h.button }),
-              })
-                .attr("aria-label", m(msg`More actions for ${{ label: env.label }}`))
-                .children(LucideIcon(h, Ellipsis, { size: 14 })),
-              Menu.Popup(h, menu).children(
-                Menu.Item(h, menu, { value: "pin" })
-                  .key("pin")
-                  .children(LucideIcon(h, pinned ? PinOff : Pin, { size: 16 }), pinLabel),
-                IconSubmenu(h, menu, state, actions, m),
-                menuItems.flatMap((item) =>
-                  item.value === "icon" || item.value === "pin"
-                    ? []
-                    : [
-                        item.value === "remove" ? Menu.Separator(h, menu).key("separator") : null,
-                        Menu.Item(h, menu, {
-                          value: item.value,
-                          variant: item.value === "remove" ? "destructive" : "default",
-                        })
-                          .key(item.value)
-                          .children(
-                            item.value === "routes"
-                              ? LucideIcon(h, Route, { size: 16 })
-                              : item.value === "rename"
-                                ? LucideIcon(h, Pencil, { size: 16 })
-                                : null,
-                            item.label,
-                          ),
-                      ],
-                ),
-              ),
-            ),
-        }),
+        EnvironmentActionsMenu(
+          h,
+          state,
+          actions,
+          menuItems,
+          m(msg`More actions for ${{ label: env.label }}`),
+          m,
+        ),
       ),
       diagnosis !== null && state.diagnosisOpen
         ? DiagnosisPanel(
@@ -435,6 +392,125 @@ export const SavedRow = <M>(
         : null,
       state.routesOpen ? RoutesPanel(h, env, actions, state.pairingRouteId ?? null, m) : null,
       state.permissionsOpen ? PermissionsPanel(h, env, state.grants, m) : null,
+    );
+};
+
+/** apps/web's EnvironmentActionsMenu: Pin, Icon, Rename, then what `items` add. */
+const EnvironmentActionsMenu = <M>(
+  h: Html.H<M>,
+  state: SavedRowState,
+  actions: SavedRowActions<M>,
+  menuItems: ReadonlyArray<{ readonly value: string; readonly label: string }>,
+  ariaLabel: string,
+  m: Messages,
+) => {
+  const { env } = state;
+  const pinned = env.pinned === true;
+  const pinLabel = menuItems.find((item) => item.value === "pin")?.label ?? "";
+  return Menu.Root(h, {
+    key: `environment-menu-${env.environmentId}`,
+    props: { open: state.menuOpen, items: menuItems, side: "bottom", align: "end" },
+    onEmit: Menu.events(h, {
+      onOpen: () => actions.onOpenMenu,
+      onClose: () => actions.onCloseMenu,
+      onPick: (value) =>
+        value === "icon"
+          ? undefined
+          : value === "pin"
+            ? actions.onSetPinned(!pinned)
+            : actions.onPick(value),
+    }),
+    view: (menu) =>
+      h.div.class("contents").children(
+        Button(h, {
+          variant: "ghost-muted",
+          size: "icon-xs",
+          disabled: state.busy,
+          element: menu.trigger({ element: h.button }),
+        })
+          .attr("aria-label", ariaLabel)
+          .children(LucideIcon(h, Ellipsis, { size: 14 })),
+        Menu.Popup(h, menu).children(
+          Menu.Item(h, menu, { value: "pin" })
+            .key("pin")
+            .children(LucideIcon(h, pinned ? PinOff : Pin, { size: 16 }), pinLabel),
+          IconSubmenu(h, menu, state, actions, m),
+          menuItems.flatMap((item) =>
+            item.value === "icon" || item.value === "pin"
+              ? []
+              : [
+                  item.value === "remove" ? Menu.Separator(h, menu).key("separator") : null,
+                  Menu.Item(h, menu, {
+                    value: item.value,
+                    variant: item.value === "remove" ? "destructive" : "default",
+                  })
+                    .key(item.value)
+                    .children(
+                      item.value === "routes"
+                        ? LucideIcon(h, Route, { size: 16 })
+                        : item.value === "rename"
+                          ? LucideIcon(h, Pencil, { size: 16 })
+                          : null,
+                      item.label,
+                    ),
+                ],
+          ),
+        ),
+      ),
+  });
+};
+
+/** apps/web's LocalEnvironmentRow: this machine, which is pinned, named and drawn as a saved one. */
+export const LocalRow = <M>(
+  h: Html.H<M>,
+  state: SavedRowState,
+  actions: SavedRowActions<M>,
+  m: Messages,
+) => {
+  const { env } = state;
+  const pinLabel =
+    env.pinned === true
+      ? m(msg({ context: "verb, unpin an environment" })`Unpin`)
+      : m(msg({ context: "verb, pin an environment" })`Pin`);
+  const subtitle = [
+    transportText(env, m),
+    savedStatus(env, m).text,
+    shownHostVersion(env, state.machine?.version ?? null, m),
+  ]
+    .filter((part) => part !== null && part !== "")
+    .join(" · ");
+  return h.div
+    .key(env.environmentId)
+    .class(ITEM_ROW)
+    .children(
+      h.div.class("flex min-w-0 items-center gap-3").children(
+        h.span
+          .class(
+            "relative flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-foreground/80",
+          )
+          .children(MachineIcon(h, state.machine?.machine ?? "server")),
+        h.div
+          .class("min-w-0 flex-1")
+          .children(
+            h.h3
+              .class("truncate text-sm font-medium text-foreground")
+              .attr("dir", textDirection(env.label))
+              .children(env.label),
+            h.p.class("truncate text-xs text-muted-foreground").children(subtitle),
+          ),
+        EnvironmentActionsMenu(
+          h,
+          state,
+          actions,
+          [
+            { value: "pin", label: pinLabel },
+            { value: "icon", label: m(msg("Icon")) },
+            { value: "rename", label: m(msg("Rename…")) },
+          ],
+          m(msg("More actions for this machine")),
+          m,
+        ),
+      ),
     );
 };
 

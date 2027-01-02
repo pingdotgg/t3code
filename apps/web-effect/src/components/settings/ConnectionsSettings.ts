@@ -91,6 +91,7 @@ import {
   ITEM_ROW,
   LoadBalancingSection,
   PullRequestSharingSection,
+  LocalRow,
   SavedRow,
   savedHeading,
 } from "./connections/savedEnvironmentView.ts";
@@ -1887,20 +1888,18 @@ export const ConnectionsSettings = Html.component({
           ]
         : []),
       // Offline ones too: apps/web shows a saved machine's icon from the config it cached.
-      ...model.environments
-        .filter((env) => !env.primary)
-        .map((env) =>
-          Subscription.make(`machine:${env.environmentId}`, env.environmentId, (environmentId) =>
-            savedMachine(environmentId).pipe(
-              Stream.map(({ machine, detected, version, renamable }) =>
-                ConnectionsSettingsMessage.ReceivedMachine({
-                  environmentId,
-                  machine: { machine, detected, version, renamable },
-                }),
-              ),
+      ...model.environments.map((env) =>
+        Subscription.make(`machine:${env.environmentId}`, env.environmentId, (environmentId) =>
+          savedMachine(environmentId).pipe(
+            Stream.map(({ machine, detected, version, renamable }) =>
+              ConnectionsSettingsMessage.ReceivedMachine({
+                environmentId,
+                machine: { machine, detected, version, renamable },
+              }),
             ),
           ),
         ),
+      ),
       // Ticks only while a retry is scheduled and a row shows its countdown.
       model.environments.some((env) => !env.primary && (env.retryAt ?? null) !== null) &&
         Subscription.make(
@@ -2897,15 +2896,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       // The map is the page's main view where there is room; the list is its equivalent everywhere.
       const model = rawModel.roomForMap ? rawModel : { ...rawModel, view: "list" as const };
       const m = messagesFor(h.reads.i18n.locale);
-      // apps/web's listedEnvironments: the desktop's own WSL backends are not saved machines.
-      const saved = model.environments.filter(
+      // apps/web's listedEnvironments: this machine and the saved ones, but not the desktop's own
+      // WSL backends.
+      const listed = model.environments.filter(
         (env) =>
-          !env.primary &&
+          env.primary ||
           !(
             env.address !== null &&
             model.desktopLocalAddresses.some((address) => sameAddress(address, env.address!))
           ),
       );
+      const saved = listed.filter((env) => !env.primary);
       const peerLinks = h.queries.peerLinks;
       const cloud = hasCloudPublicConfig();
       const otherMachines = model.environments.filter((entry) => !entry.primary).length;
@@ -3068,7 +3069,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       const linkedSections = hosts.map(linkedSection);
       const savedRow = (env: Environments.EnvironmentEntry) => {
         const environmentId = env.environmentId;
-        return SavedRow(
+        return (env.primary ? LocalRow : SavedRow)(
           h,
           {
             env,
@@ -3300,9 +3301,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                       ? model.primaryVersion
                       : (model.machines[environmentId]?.version ?? null),
                   renderSaved: (environmentId) => {
-                    const env = model.environments.find(
-                      (entry) => entry.environmentId === environmentId && !entry.primary,
-                    );
+                    const env = listed.find((entry) => entry.environmentId === environmentId);
                     return env === undefined ? null : savedRow(env);
                   },
                   renderConnect: (environmentId) =>
@@ -3316,11 +3315,12 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 })
               : cloud
                 ? [
-                    ...savedRows(saved),
+                    ...savedRows(listed),
                     CloudEnvironmentConnectRows(h, { props: { empty: "remote-environments" } }),
                   ]
                 : saved.length === 0
                   ? [
+                      ...savedRows(listed),
                       Empty(h, {
                         title: m(msg("No saved remote environments")),
                         description: m(msg("Click “Add environment” to pair another environment.")),
@@ -3328,7 +3328,7 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                         size: "list",
                       }),
                     ]
-                  : savedRows(saved),
+                  : savedRows(listed),
         }),
         ...(model.view === "list" ? linkedSections : []),
         LoadBalancingSection(h, {

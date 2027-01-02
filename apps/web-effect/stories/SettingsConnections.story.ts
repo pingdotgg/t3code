@@ -54,6 +54,24 @@ it.effect(
     }).pipe(Effect.provide(connectionsApp)),
 );
 
+it.effect(
+  "this machine lists with the saved ones and renames from its row, as apps/web (#70959)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "List" }));
+      const rows = () =>
+        play.root
+          .all(Locator.tag("h3"))
+          .map(Locator.textOf)
+          .filter((text) => ["Local", "Alpha box", "Zeta box"].includes(text));
+      assert.deepStrictEqual(rows(), ["Local", "Alpha box", "Zeta box"]);
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for this machine" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Rename…" }));
+      yield* play.expect(Locator.text("Rename environment")).toExist();
+    }).pipe(Effect.provide(connectionsApp)),
+);
+
 it.effect("a machine is linked by address and pairing code, then forgotten", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
