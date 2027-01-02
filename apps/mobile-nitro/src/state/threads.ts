@@ -1,5 +1,6 @@
 import {
   type ActiveTurnComposerAction,
+  composerDropsModelPick,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -42,7 +43,7 @@ import type { OrchestrationMessageContext } from "@t3tools/contracts/composerCon
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
-import { draftModelPickMatchesThread, modelSelectionsEqual } from "@t3tools/shared/model";
+import { modelSelectionsEqual } from "@t3tools/shared/model";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -355,13 +356,18 @@ export function selectThreadModel(ref: ThreadRef, modelSelection: ModelSelection
   const pick = { ...modelSelection };
   updateComposerSettings(ref, (current) => ({ ...current, modelSelection: pick }));
   const thread = appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
-  if (thread?.modelSelection.instanceId !== pick.instanceId) return;
+  if (thread?.modelSelection.instanceId !== pick.instanceId) {
+    // Another client can move the thread to this pick first.
+    if (thread) reconcileModelPick(ref, pick);
+    return;
+  }
   void runAtomCommand(appAtomRegistry, threadEnvironment.setModelSelection, {
     environmentId: ref.environmentId,
     input: { threadId: ref.threadId, modelSelection: pick },
   }).then((result) => {
+    // Not saved, so the pick waits in the composer like one on another instance.
+    if (result._tag !== "Success") return reconcileModelPick(ref, pick);
     // Released on the reply, so a later pick from another client shows.
-    if (result._tag !== "Success") return;
     updateComposerSettings(ref, ({ modelSelection: current, ...rest }) =>
       current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
     );
@@ -377,9 +383,11 @@ export function releaseSavedModelPick(ref: ThreadRef, saved: ModelSelection) {
   );
 }
 
-// A successful answer may have steered a running turn instead of consuming the pick.
-// Wait for its commit in the live shell, even if the user has left the thread.
-export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, sequence: number) {
+/**
+ * Drops the composer's pick once the live shell allows it, even if the user has left the thread.
+ * `sentSequence` is the commit of the message that carried the pick.
+ */
+export function reconcileModelPick(ref: ThreadRef, pick: ModelSelection, sentSequence?: number) {
   const outcome = Atom.make((get) => {
     if (get(composerSettingsAtom(ref)).modelSelection !== pick) return "superseded";
     const shell = get(environmentShell.stateValueAtom(ref.environmentId));
@@ -387,12 +395,14 @@ export function reconcileAnswerModel(ref: ThreadRef, pick: ModelSelection, seque
     if (
       shell.status !== "live" ||
       !snapshot ||
-      snapshot.snapshotSequence < sequence ||
+      snapshot.snapshotSequence < (sentSequence ?? 0) ||
       get(threadEnvironment.pendingThreadIdsAtom(ref.environmentId)).has(ref.threadId)
     )
       return "pending";
-    const saved = snapshot.threads.find((thread) => thread.id === ref.threadId)?.modelSelection;
-    return saved && draftModelPickMatchesThread(pick, saved) ? "saved" : "unused";
+    const thread = snapshot.threads.find((candidate) => candidate.id === ref.threadId);
+    return thread && composerDropsModelPick({ pick, sent: sentSequence !== undefined, thread })
+      ? "saved"
+      : "pending";
   });
   const reconcile = () => {
     const state = appAtomRegistry.get(outcome);
@@ -423,8 +433,7 @@ export const threadSendsInFlightAtom = Atom.family((_key: string) =>
 );
 
 /**
- * Sends `text` into an existing thread with the composer's picks, else the thread's own; a busy
- * thread gets the follow-up setting (queue or steer).
+ * Sends `text` into an existing thread. A busy thread gets the follow-up setting (queue or steer).
  */
 export function sendMessage(
   input: ThreadRef & {
@@ -440,7 +449,7 @@ export function sendMessage(
     readonly freshContext?: boolean;
     /** apps/mobile's compact-before-send: `/compact` the idle thread's history, then send. */
     readonly compactFirst?: boolean;
-    /** The model the composer shows; without it, the composer's pick. */
+    /** The model the composer shows. Siri and MCP apps leave it to the server. */
     readonly modelSelection?: ModelSelection | null;
     /** For a sender that keeps the text until then: the message may wait for a reconnect. */
     readonly onSent?: () => void;
@@ -449,9 +458,8 @@ export function sendMessage(
   const thread = appAtomRegistry.get(environmentThreadDetails.threadAtom(input));
   if (thread === null) return Promise.resolve(null);
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
-  const pick = input.modelSelection ?? settings.modelSelection;
-  const modelSelection =
-    pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
+  // Sent even when the thread is on it: without one, the server uses the last queued message's.
+  const { modelSelection } = input;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.
   const dispatchMode = input.compactFirst
@@ -517,10 +525,8 @@ export function sendMessage(
       : compaction.then((result) => (result._tag === "Success" ? send() : result))
   )
     .then((result) => {
-      if (result._tag === "Success" && pick !== undefined) {
-        updateComposerSettings(input, ({ modelSelection: current, ...rest }) =>
-          current === pick ? rest : { ...rest, ...(current ? { modelSelection: current } : {}) },
-        );
+      if (result._tag === "Success" && modelSelection) {
+        reconcileModelPick(input, modelSelection, result.value.sequence ?? 0);
       }
       return result;
     })

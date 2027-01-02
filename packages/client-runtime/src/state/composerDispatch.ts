@@ -1,9 +1,12 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 
@@ -87,6 +90,31 @@ export function stopPressRepeatsSend(send: ComposerPress, stop: ComposerPress): 
     stop.at - send.at < SEND_REPEAT_STOP_GUARD_MS &&
     stop.source === send.source &&
     Math.hypot(stop.x - send.x, stop.y - send.y) <= SEND_REPEAT_STOP_GUARD_DISTANCE
+  );
+}
+
+const WORKING_THREAD_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
+  "preparing",
+  "queued",
+  "starting",
+  "running",
+  "waiting",
+]);
+
+/**
+ * Whether the composer drops its model pick and shows the thread's own model again. A pick stays
+ * until the thread is on it, which for a queued message is when its run starts. Once no run is
+ * left, a sent pick was used or its message cancelled, even if this client slept through it.
+ */
+export function composerDropsModelPick(input: {
+  readonly pick: ModelSelection;
+  readonly sent: boolean;
+  readonly thread: Pick<OrchestrationV2ThreadShell, "modelSelection" | "status" | "handoffBlocked">;
+}): boolean {
+  const { pick, sent, thread } = input;
+  return (
+    draftModelPickMatchesThread(pick, thread.modelSelection) ||
+    (sent && !thread.handoffBlocked && !WORKING_THREAD_STATUSES.has(thread.status))
   );
 }
 
