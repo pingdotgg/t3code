@@ -9,6 +9,7 @@ import {
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
+  searchAsTypedOrSpoken,
   type SearchMatchHint,
   type SearchRange,
   type SearchTermsMatch,
@@ -62,22 +63,27 @@ export function filterCommandPaletteItems(
   if (!normalizedQuery) return candidates.filter((item) => item.kind !== "project");
 
   const kinds = ["action", "thread", "project"] as const;
-  const groups = rankSearchGroups(
-    kinds.map((kind) => ({ group: kind, items: candidates.filter((item) => item.kind === kind) })),
-    (
-      item,
-      options,
-    ):
-      | (SearchTermsMatch & {
-          explain?: () => SearchMatchHint | undefined;
-          contextOnly?: boolean;
-        })
-      | null => {
-      const match = item.threadSearch
-        ? scoreThreadSearch(normalizedQuery, item.threadSearch, now, options)
-        : scoreSearchTerms(normalizedQuery, [item.title, ...item.searchTerms], options);
-      return match && item.secondary ? { ...match, groupQuality: 0 } : match;
-    },
+  const groups = searchAsTypedOrSpoken(normalizedQuery, (nameQuery) =>
+    rankSearchGroups(
+      kinds.map((kind) => ({
+        group: kind,
+        items: candidates.filter((item) => item.kind === kind),
+      })),
+      (
+        item,
+        options,
+      ):
+        | (SearchTermsMatch & {
+            explain?: () => SearchMatchHint | undefined;
+            contextOnly?: boolean;
+          })
+        | null => {
+        const match = item.threadSearch
+          ? scoreThreadSearch(nameQuery, item.threadSearch, now, options)
+          : scoreSearchTerms(nameQuery, [item.title, ...item.searchTerms], options);
+        return match && item.secondary ? { ...match, groupQuality: 0 } : match;
+      },
+    ),
   );
   const threadsMatch = groups.some(({ group }) => group === "thread");
   const phraseKeys = new Set(

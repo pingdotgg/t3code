@@ -18,6 +18,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { searchAsTypedOrSpoken } from "@t3tools/shared/paletteSearch";
 import { foldLatinDiacritics } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -186,14 +187,16 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const visible =
     needle === ""
       ? listed
-      : listed.filter(
-          (scope) =>
-            fold(scope.title).includes(needle) ||
-            scope.projects.some(
-              (project) =>
-                fold(project.title).includes(needle) ||
-                fold(project.workspaceRoot).includes(needle),
-            ),
+      : searchAsTypedOrSpoken(needle, (search) =>
+          listed.filter(
+            (scope) =>
+              fold(scope.title).includes(search) ||
+              scope.projects.some(
+                (project) =>
+                  fold(project.title).includes(search) ||
+                  fold(project.workspaceRoot).includes(search),
+              ),
+          ),
         );
   const connected = new Set(
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),

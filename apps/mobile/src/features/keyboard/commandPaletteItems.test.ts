@@ -44,4 +44,17 @@ describe("filterCommandPaletteItems", () => {
     ]);
     expect(keys(filterCommandPaletteItems(items, "keyboard short", [], NOW))).toEqual(["siva:one"]);
   });
+
+  it("finds a dictated name by dropping its period only when nothing holds it", () => {
+    const project = (name: string) => item(name, name, "project", [`/work/${name}`]);
+    const thread = item("upgrade", "Node upgrade", "thread");
+    const found = (query: string, names: ReadonlyArray<string>) =>
+      keys(filterCommandPaletteItems([...names.map(project), thread], query, [], NOW));
+
+    expect(found("Acme OS.", ["acme-os"])).toEqual(["acme-os"]);
+    // The thread matches only without the period, so it takes no project's place.
+    const dotted = ["node.js", "node.dev", "node.app", "node.io"];
+    expect(found("node.", [...dotted, "node-api"])).toEqual(dotted);
+    expect(found("node", dotted)).toContain("upgrade");
+  });
 });

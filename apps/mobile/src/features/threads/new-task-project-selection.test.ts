@@ -89,6 +89,14 @@ describe("filterProjectScopes", () => {
     expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
     expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
   });
+
+  it("finds a dictated name by dropping its period only when nothing holds it", () => {
+    const acme = makeScope([makeProject("acme-os")]);
+    const node = makeScope([makeProject("node-api")]);
+    const nodeJs = makeScope([makeProject("node.js")]);
+    expect(filterProjectScopes([acme, node], "Acme. ")).toEqual([acme]);
+    expect(filterProjectScopes([node, nodeJs], "node.")).toEqual([nodeJs]);
+  });
 });
 
 describe("newTaskListEnvironmentId", () => {

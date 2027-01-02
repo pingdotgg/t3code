@@ -138,6 +138,41 @@ describe("buildThreadActionItems", () => {
     expect(labels("pnpm up")).toEqual(["Threads"]);
   });
 
+  it("finds a dictated name by dropping its period only when nothing holds it", () => {
+    const project = (name: string) => ({
+      kind: "action" as const,
+      value: name,
+      searchTerms: [name],
+      title: name,
+      icon: null,
+      run: async () => undefined,
+    });
+    const found = (query: string, names: ReadonlyArray<string>, isInSubmenu = false) => {
+      const projects = names.map(project);
+      return filterCommandPaletteGroups({
+        activeGroups: isInSubmenu
+          ? [{ value: "projects", label: "Projects", items: projects }]
+          : [],
+        query,
+        isInSubmenu,
+        projectSearchItems: isInSubmenu ? [] : projects,
+        threadSearchItems: buildThreadActionItems({
+          threads: [makeThread({ title: "Node upgrade" })],
+          projectByKey: new Map(),
+          icon: null,
+          runThread: async () => undefined,
+        }),
+      }).flatMap((group) => group.items.map((item) => item.value));
+    };
+
+    expect(found("Acme.", ["acme-os"], true)).toEqual(["acme-os"]);
+    expect(found("Acme OS.", ["acme-os"])).toEqual(["acme-os"]);
+    // The thread matches only without the period, so it takes no project's place.
+    const dotted = ["node.js", "node.dev", "node.app", "node.io"];
+    expect(found("node.", [...dotted, "node-api"])).toEqual(dotted);
+    expect(found("node", dotted)).toContain("thread:environment-local:thread-1");
+  });
+
   it("labels a thread by its latest run, not only its last message", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-03-04T00:01:00.000Z"));

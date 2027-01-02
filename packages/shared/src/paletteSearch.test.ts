@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   findSearchTokenRanges,
   foldSearchQuery,
+  searchAsTypedOrSpoken,
   projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
@@ -758,6 +759,22 @@ describe("rankSearchGroups", () => {
       (score) => ({ score, quality: 1, strong: true }),
     );
     expect(topThree[0]?.ranked.map(({ item }) => item)).toEqual([4, 3, 2.5]);
+  });
+});
+
+describe("searchAsTypedOrSpoken", () => {
+  it("drops the ending punctuation only when the typed query finds nothing", () => {
+    const names = ["acme-os", "node.js", "node-api"];
+    const search = (query: string) =>
+      searchAsTypedOrSpoken(query, (tried) => names.filter((name) => name.includes(tried)));
+
+    expect(search("acme.")).toEqual(["acme-os"]);
+    expect(search("acme?!")).toEqual(["acme-os"]);
+    expect(search("node.")).toEqual(["node.js"]);
+    expect(search("node")).toEqual(["node.js", "node-api"]);
+    expect(search('"acme."')).toEqual([]);
+    // Nothing is left to search for, so every name is not an answer.
+    expect(search("?")).toEqual([]);
   });
 });
 

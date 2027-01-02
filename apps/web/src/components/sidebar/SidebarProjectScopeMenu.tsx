@@ -3,6 +3,7 @@ import { groupIconFallbacks } from "@t3tools/client-runtime/state/project-groupi
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { searchAsTypedOrSpoken } from "@t3tools/shared/paletteSearch";
 import { part, plural, T, useGT } from "gt-react";
 import { CheckIcon, FolderIcon, FolderPlusIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
 import {
@@ -170,16 +171,18 @@ export function SidebarProjectScopeMenu({
   const filteredKeys: readonly string[] =
     !hasPopupContent || normalizedQuery.length === 0
       ? orderedKeys
-      : orderedKeys.filter((key) => {
-          if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
-            return false;
-          }
-          const project = projectGroupByScopeKey.get(key);
-          return (
-            project !== undefined &&
-            baseFilter.contains(project.displayName.normalize("NFC"), normalizedQuery)
-          );
-        });
+      : searchAsTypedOrSpoken(normalizedQuery, (search) =>
+          orderedKeys.filter((key) => {
+            if (key === ALL_PROJECTS_SCOPE_VALUE || key === ADD_PROJECT_SCOPE_ITEM_VALUE) {
+              return false;
+            }
+            const project = projectGroupByScopeKey.get(key);
+            return (
+              project !== undefined &&
+              baseFilter.contains(project.displayName.normalize("NFC"), search)
+            );
+          }),
+        );
 
   const labelForKey = (key: string) => {
     if (key === ADD_PROJECT_SCOPE_ITEM_VALUE) return gt`Add project`;

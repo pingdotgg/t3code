@@ -9,6 +9,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
+import { searchAsTypedOrSpoken } from "@t3tools/shared/paletteSearch";
 import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
@@ -75,13 +76,15 @@ export function filterProjectScopes(
       .replace(/[\u2018\u2019]/g, "'");
   const query = fold(searchText.trim());
   if (!query) return scopes;
-  return scopes.filter(
-    (scope) =>
-      fold(scope.title).includes(query) ||
-      scope.projects.some(
-        (project) =>
-          fold(project.title).includes(query) || fold(project.workspaceRoot).includes(query),
-      ),
+  return searchAsTypedOrSpoken(query, (search) =>
+    scopes.filter(
+      (scope) =>
+        fold(scope.title).includes(search) ||
+        scope.projects.some(
+          (project) =>
+            fold(project.title).includes(search) || fold(project.workspaceRoot).includes(search),
+        ),
+    ),
   );
 }
 

@@ -24,6 +24,7 @@ import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { textDirection } from "~/textDirection";
 import { useClientSettings } from "~/hooks/useSettings";
+import { searchAsTypedOrSpoken } from "@t3tools/shared/paletteSearch";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
 import {
   groupIconFallbacks,
@@ -351,14 +352,16 @@ function DraftHeroProjectPicker({
   const filteredKeys =
     !hasPopupContent || pickerSearch.length === 0
       ? orderedKeys
-      : orderedKeys.filter((key) => {
-          if (key === ADD_PROJECT_VALUE) return false;
-          const entry = projectEntryByKey.get(key);
-          return (
-            entry !== undefined &&
-            baseFilter.contains(entry.group.displayName.normalize("NFC"), pickerSearch)
-          );
-        });
+      : searchAsTypedOrSpoken(pickerSearch, (search) =>
+          orderedKeys.filter((key) => {
+            if (key === ADD_PROJECT_VALUE) return false;
+            const entry = projectEntryByKey.get(key);
+            return (
+              entry !== undefined &&
+              baseFilter.contains(entry.group.displayName.normalize("NFC"), search)
+            );
+          }),
+        );
   const labelForKey = (key: string) =>
     key === ADD_PROJECT_VALUE
       ? gt`Add project`

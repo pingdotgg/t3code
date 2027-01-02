@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { searchAsTypedOrSpoken } from "@t3tools/shared/paletteSearch";
 import { fileDisplayName, foldSearchText } from "@t3tools/shared/path";
 import { CheckIcon, ChevronDownIcon, FolderIcon, LayersIcon } from "lucide-react";
 import { Fragment, useState, type ReactNode } from "react";
@@ -328,13 +329,15 @@ function ScopeMenu({
     const filteredValues =
       !hasPopupContent || needle.length === 0
         ? choiceValues
-        : choiceValues.filter((choiceValue) => {
-            const option = optionByValue.get(choiceValue);
-            if (!option) return false;
-            return foldSearchText(
-              `${option.label} ${option.secondary ?? ""} ${option.value}`,
-            ).includes(needle);
-          });
+        : searchAsTypedOrSpoken(needle, (search) =>
+            choiceValues.filter((choiceValue) => {
+              const option = optionByValue.get(choiceValue);
+              if (!option) return false;
+              return foldSearchText(
+                `${option.label} ${option.secondary ?? ""} ${option.value}`,
+              ).includes(search);
+            }),
+          );
     const selectedValue = choiceValues.includes(value) ? value : null;
     const initialSelectedIndex =
       hasPopupContent && selectedValue !== null ? choiceValues.indexOf(selectedValue) : -1;

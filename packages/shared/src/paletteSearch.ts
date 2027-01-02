@@ -384,6 +384,24 @@ export function foldSearchQuery(query: string): string {
   return words.length > 0 && isExactQuery(query) ? `"${words}"` : words;
 }
 
+const SENTENCE_END = /[.,?!。？！]/;
+
+/**
+ * What `search` finds for the query as typed. Only when that is nothing, what it finds without
+ * the punctuation dictation ends a phrase with, so "Acme." finds acme-os while "node." still
+ * lists node.js alone. A quoted query and one of only punctuation are searched as typed.
+ */
+export function searchAsTypedOrSpoken<R extends { readonly length: number }>(
+  query: string,
+  search: (query: string) => R,
+): R {
+  const typed = search(query);
+  if (typed.length > 0) return typed;
+  let end = query.length;
+  while (end > 0 && SENTENCE_END.test(query[end - 1]!)) end--;
+  return end === 0 || end === query.length ? typed : search(query.slice(0, end).trimEnd());
+}
+
 /** The words of a folded exact query, or null when the query is not exact. */
 function exactPhrase(normalizedQuery: string): string | null {
   return normalizedQuery.length > 2 && normalizedQuery[0] === '"' && normalizedQuery.endsWith('"')

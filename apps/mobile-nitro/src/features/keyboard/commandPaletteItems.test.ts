@@ -29,6 +29,34 @@ describe("commandPaletteItems & hardwareKeyboardCommands & triageTarget", () => 
     ]);
   });
 
+  it("finds a dictated name by dropping its period only when nothing holds it", () => {
+    const project = (name: string): CommandPaletteItem => ({
+      key: name,
+      kind: "project",
+      title: name,
+      searchTerms: [`/work/${name}`],
+      run: noop,
+    });
+    const thread: CommandPaletteItem = {
+      key: "upgrade",
+      kind: "thread",
+      title: "Node upgrade",
+      searchTerms: [],
+      threadSearch: { title: "Node upgrade", activityAt: 0 },
+      run: noop,
+    };
+    const found = (query: string, names: ReadonlyArray<string>) =>
+      filterCommandPaletteItems([...names.map(project), thread], query, [], 0).map(
+        (item) => item.key,
+      );
+
+    expect(found("Acme OS.", ["acme-os"])).toEqual(["acme-os"]);
+    // The thread matches only without the period, so it takes no project's place.
+    const dotted = ["node.js", "node.dev", "node.app", "node.io"];
+    expect(found("node.", [...dotted, "node-api"])).toEqual(dotted);
+    expect(found("node", dotted)).toContain("upgrade");
+  });
+
   it("cycles hosts and picks triage environments", () => {
     const envs = [{ environmentId: "a" }, { environmentId: "b" }];
     expect(nextEnvironmentId(envs, "a")).toBe("b");
