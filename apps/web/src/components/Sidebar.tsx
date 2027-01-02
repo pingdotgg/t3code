@@ -151,6 +151,7 @@ import {
 import {
   captainMenuState,
   captainOfMenu,
+  captainsFor,
   groupThreadsFor,
   linkedCaptainOf,
 } from "@t3tools/client-runtime/state/captain";
@@ -2286,10 +2287,15 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     ) {
       return null;
     }
+    const listedCaptains = readCaptains();
+    if (listedCaptains.length === 0) return null;
     const dragged = contextDragThreads().flatMap((ref) => readThreadShell(ref) ?? []);
     const groupSection = outlineSection(dragKey);
     const threads = dragged.filter((thread) => !thread.captain);
-    const captains = groupSection === undefined ? readCaptainsFor(dragged) : readCaptains();
+    const captains =
+      groupSection === undefined
+        ? captainsFor(dragged, listedCaptains, readCaptainClaims())
+        : listedCaptains;
     const lifted = new Set([dragKey, ...groupDragThreads(dragKey).map(threadShellKey)]);
     // Rows that never sort here leave the whole captain to drop on. A group sorts in its own
     // section only, and captains list above the groups in Active.

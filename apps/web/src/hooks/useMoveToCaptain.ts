@@ -25,10 +25,14 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { showThreadUndoNotice } from "./showThreadUndoNotice";
 
 /** The captains that take threads now, the newest first. */
-export const readCaptains = () =>
-  appAtomRegistry
+export const readCaptains = (): ReadonlyArray<ListedCaptain> => {
+  // Nothing keeps the list mounted, so each read goes through every loaded thread.
+  const environmentIds = [...appAtomRegistry.get(environmentServerConfigsAtom).keys()];
+  if (!environmentIds.some(readEnvironmentCaptainsEnabled)) return [];
+  return appAtomRegistry
     .get(environmentThreadShells.listedCaptainsAtom)
     .filter(({ environmentId }) => readEnvironmentCaptainsEnabled(environmentId));
+};
 
 /** The machines that hand threads to captains on other machines. */
 export const readCaptainClaims = () =>
