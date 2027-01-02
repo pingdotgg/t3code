@@ -90,8 +90,9 @@ export function SidebarUsageWidget(props: {
                     {row.environmentLabel}
                   </bdi>
                 </Button>
-                <QuotaProgress window={row.session} showUsed={props.showUsed} />
-                <QuotaProgress window={row.weekly} showUsed={props.showUsed} />
+                {row.windows.map((window) => (
+                  <QuotaProgress key={window.id} window={window} showUsed={props.showUsed} />
+                ))}
               </div>
             ))}
           </div>
@@ -102,20 +103,17 @@ export function SidebarUsageWidget(props: {
 }
 
 function QuotaProgress({
-  label,
   window,
   showUsed,
 }: {
-  readonly window: SidebarUsageProviderRow["session"];
-  readonly label?: string;
+  readonly window: SidebarUsageProviderRow["windows"][number];
   readonly showUsed: boolean;
 }) {
   const gt = useGT();
-  if (window === null) return null;
   const used = Math.max(0, Math.min(100, window.usedPercent));
   const remaining = 100 - used;
   const displayPercent = showUsed ? used : remaining;
-  const windowLabel = label ?? window.label;
+  const windowLabel = window.label;
   return (
     <div className="mt-1.5">
       <div className="text-muted-foreground flex items-center justify-between gap-2 text-2xs tabular-nums">

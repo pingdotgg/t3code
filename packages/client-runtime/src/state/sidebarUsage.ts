@@ -30,15 +30,14 @@ export interface SidebarUsageProviderRow {
   readonly environmentLabel: string;
   readonly driver: SidebarUsageProviderDriver;
   readonly providerLabel: string;
-  readonly session: ServerProviderUsageWindow | null;
-  readonly weekly: ServerProviderUsageWindow | null;
+  readonly windows: readonly ServerProviderUsageWindow[];
 }
 
-export function sidebarUsageWindow(
+export function sidebarUsageWindows(
   windows: readonly ServerProviderUsageWindow[] | undefined,
   kind: "session" | "weekly",
-): ServerProviderUsageWindow | null {
-  return windows?.find((window) => window.kind === kind) ?? null;
+): readonly ServerProviderUsageWindow[] {
+  return windows?.filter((window) => window.kind === kind) ?? [];
 }
 
 /** Only render quota windows T3 actually reports for a selected provider family. */
@@ -54,17 +53,17 @@ export function resolveSidebarUsageProviderRows(
     const environmentLabel = environmentLabels.get(environmentId) ?? String(environmentId);
     for (const provider of providers) {
       if (!enabled.has(provider.driver as SidebarUsageProviderDriver)) continue;
-      const session = sidebarUsageWindow(provider.usageLimits?.windows, "session");
-      const weekly = sidebarUsageWindow(provider.usageLimits?.windows, "weekly");
-      if (session === null && weekly === null) continue;
+      const session = sidebarUsageWindows(provider.usageLimits?.windows, "session");
+      const weekly = sidebarUsageWindows(provider.usageLimits?.windows, "weekly");
+      const windows = [...session, ...weekly];
+      if (windows.length === 0) continue;
       rows.push({
         key: `${environmentId}:${provider.instanceId}`,
         environmentId,
         environmentLabel,
         driver: provider.driver as SidebarUsageProviderDriver,
         providerLabel: resolveProviderInstanceDisplayName(provider),
-        session,
-        weekly,
+        windows,
       });
     }
   }
