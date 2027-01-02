@@ -1642,23 +1642,31 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
       const driver = yield* GitVcsDriver.makeVcsDriverShape();
       const liveProcess = yield* VcsProcess.VcsProcess;
       const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-authorship-" });
+      yield* runGit(cwd, ["-c", "init.defaultRefFormat=files", "init"]);
       const { git } = yield* makeCheckpointFixture(driver, cwd);
       yield* git(["commit", "-am", "baseline"]);
       const fromCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/from");
       const toCheckpointRef = CheckpointRef.make("refs/t3/checkpoints/authorship/to");
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: fromCheckpointRef });
-      if (mode !== "local" && mode !== "exit") {
-        yield* fs.writeFileString(path.join(cwd, "imported.txt"), "upstream\n");
-        yield* git(["add", "."]);
-        const tree = (yield* git(["write-tree"])).stdout.trim();
-        const imported = (yield* git([
-          "commit-tree",
-          tree,
-          "-p",
-          "HEAD",
+      const imports = mode !== "local" && mode !== "exit";
+      if (imports) {
+        const commitTree = Effect.fnUntraced(function* (file: string, parent: string) {
+          yield* fs.writeFileString(path.join(cwd, file), "upstream\n");
+          yield* git(["add", "."]);
+          const tree = (yield* git(["write-tree"])).stdout.trim();
+          return (yield* git(["commit-tree", tree, "-p", parent, "-m", file])).stdout.trim();
+        });
+        // Made on another branch here; only that branch's reflog records it.
+        const shared = yield* commitTree("shared.txt", "HEAD");
+        yield* git([
+          "update-ref",
+          "--create-reflog",
           "-m",
-          "upstream",
-        ])).stdout.trim();
+          "commit: shared",
+          "refs/heads/team/side",
+          shared,
+        ]);
+        const imported = yield* commitTree("imported.txt", shared);
         yield* git([
           "update-ref",
           "--create-reflog",
@@ -1668,6 +1676,20 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           imported,
         ]);
         yield* git(["reset", "--hard", imported]);
+        // Holds the same commits, but its reflog has nothing since the checkpoint.
+        yield* driver.execute({
+          operation: "checkpoint-test",
+          cwd,
+          args: [
+            "update-ref",
+            "--create-reflog",
+            "-m",
+            "fetch",
+            "refs/remotes/origin/idle",
+            imported,
+          ],
+          env: { GIT_COMMITTER_DATE: "@1700000000 +0000" },
+        });
       }
       yield* fs.writeFileString(path.join(cwd, "local.txt"), "local\n");
       yield* git(["add", "."]);
@@ -1679,9 +1701,13 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
       });
 
       const reflogScopes: string[] = [];
+      const searchedRefs: string[] = [];
       const queryDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(VcsProcess.VcsProcess, {
           run: (input) => {
+            if (input.args.includes("--contains")) {
+              searchedRefs.push(String(input.stdin ?? input.args.at(-1)));
+            }
             if (mode === "non-UTF-8 refs" && input.args.includes("for-each-ref")) {
               return liveProcess
                 .run(input)
@@ -1724,8 +1750,13 @@ it.effect.each(["local", "mixed", "exit", "non-UTF-8 refs", "pruned ref"] as con
           fromCheckpointRef,
           toCheckpointRef,
         }),
-        new Set(["local.txt"]),
+        new Set(imports ? ["shared.txt", "local.txt"] : ["local.txt"]),
       );
+      // Git before 2.45 echoes the flag and keeps searching every ref.
+      const refFormat = (yield* git(["rev-parse", "--show-ref-format"])).stdout.trim();
+      if (imports && refFormat === "files") {
+        assert.strictEqual(searchedRefs[0], "refs/remotes/origin/main\n");
+      }
       assert.deepEqual(
         reflogScopes,
         {
