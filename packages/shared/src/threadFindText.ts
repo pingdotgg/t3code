@@ -35,6 +35,7 @@ import {
 import { parseAssistantCitationHref } from "./assistantCitations.ts";
 import type { OrchestrationV2ConversationMessage } from "@t3tools/contracts/orchestrationV2";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "./proposedPlanText.ts";
+import { foldThreadSearchCase } from "./threadSearch.ts";
 import type { Nodes } from "mdast";
 import { defaultHandlers } from "mdast-util-to-hast";
 import { recoveredListItemBlocks } from "./markdownListIndentation.ts";
@@ -376,6 +377,69 @@ function markdownThreadFindText(
   visit(tree);
   flush();
   return segments;
+}
+
+// Rendering adds text for entities, percent escapes, footnote numbers and citations. `#L1C2-L3C4`
+// shows `L1–3`, and an unquoted HTML attribute can end at a plain space.
+const ADDS_TEXT =
+  /&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:|#L\d+(?:C\d+)?[-\u2013]L?\d+C\d|<(?:a|img)\s[^<>]*=\s*[^\s"'<>]/i;
+const foldMarks = (text: string) =>
+  foldThreadSearchCase(text.normalize("NFD")).replace(/\p{M}+/gu, "");
+/** The words, with `|` between them where rendering may hide text: anywhere but at plain spaces. */
+const sourceWords = (text: string) =>
+  `|${foldMarks(text)
+    .replace(/[\t ]+/g, " ")
+    .replace(/[^\p{L}\p{N}]{2,}|[^\p{L}\p{N} ]/gu, "|")}|`;
+
+/** The words of a message's Markdown source, or `undefined` where rendering adds other text. */
+export function threadFindSourceWords(
+  {
+    role,
+    text,
+    context,
+  }: Pick<OrchestrationV2ConversationMessage, "text" | "context"> & {
+    readonly role: "user" | "assistant";
+  },
+  skills: readonly InlineSkill[],
+): string | undefined {
+  const addsText =
+    // An empty reply shows a fallback, and a skill mention shows the skill's name.
+    text.trim() === "" ||
+    (skills.length > 0 && /\p{Sc}/u.test(text)) ||
+    ADDS_TEXT.test(text) ||
+    hasCodexDirectiveMarker(text) ||
+    (role === "user" && !context && upgradeLegacyContextMessage(text).text !== text);
+  return addsText ? undefined : sourceWords(text);
+}
+
+/**
+ * Tells from {@link threadFindSourceWords} whether the rendered text can hold `query`, so a search
+ * parses only those messages. Otherwise rendering only drops text, and never part of a word or just
+ * a plain space. So each rendered word is part of a source word, or is joined from source words
+ * with more than a plain space beside them where they meet, as in `[foo](url "title")**bar**`.
+ */
+export function threadFindSourceFilter(query: string, folders: readonly (string | undefined)[]) {
+  // A file chip can show the names of parent folders.
+  const folderWords = sourceWords(folders.join("|"));
+  const queryWords = (foldMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    // It also turns `:12:3` into `L12:C3`.
+    (word) => !/^[lc](?:\d|$)/.test(word),
+  );
+  return (words: string) => {
+    const has = (part: string) => words.includes(part) || folderWords.includes(part);
+    return queryWords.every((word) => {
+      if (has(word)) return true;
+      const joins = new Set<number>();
+      for (let end = 1; end < word.length && has(word.slice(0, end)); end++)
+        if (has(`${word.slice(0, end)}|`)) joins.add(end);
+      for (const start of joins) {
+        if (has(`|${word.slice(start)}`)) return true;
+        for (let end = start + 1; end < word.length && has(`|${word.slice(start, end)}`); end++)
+          if (has(`|${word.slice(start, end)}|`)) joins.add(end);
+      }
+      return false;
+    });
+  };
 }
 
 /** Plans render `$skill` tokens literally (no skill chips), so they are indexed as written. */
