@@ -778,33 +778,10 @@ function parseCheckpointReflogEntry(line: string) {
   };
 }
 
-function isLocalReflogCreation(entry: ReturnType<typeof parseCheckpointReflogEntry>) {
+function isLocalReflogCreation(
+  entry: Pick<ReturnType<typeof parseCheckpointReflogEntry>, "fetched" | "subject">,
+) {
   return !entry.fetched && !REF_MOVE_REFLOG_SUBJECT.test(entry.subject);
-}
-
-function localCreatedCommitsSince(
-  headMoves: ReadonlyArray<{
-    readonly to: string;
-    readonly at: string;
-    readonly reason: string;
-  }>,
-  capturedAt: string,
-): ReadonlySet<string> | undefined {
-  if (!/^\d+$/.test(capturedAt)) return undefined;
-  const since = Number(capturedAt);
-  if (!Number.isSafeInteger(since)) return undefined;
-  const created = new Set<string>();
-  for (const move of headMoves) {
-    const at = Number(move.at);
-    if (
-      Number.isSafeInteger(at) &&
-      at >= since &&
-      isLocalReflogCreation({ commit: move.to, fetched: false, subject: move.reason })
-    ) {
-      created.add(move.to);
-    }
-  }
-  return created.size === 0 ? undefined : created;
 }
 
 // A reflog file's line: "<old> <new> <name> <<email>> <seconds> <zone>\t<subject>".
@@ -1734,17 +1711,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       Effect.map((result) => {
         if (result.exitCode !== 0) return [];
         const lines = result.stdout.split("\n");
-        const lastIndex = lines.length - 1;
         return lines.flatMap((line, index) => {
-          const truncated = result.stdoutTruncated && index === lastIndex;
-          // Keep the marker's id and time when stdout truncates mid-record, but clear the incomplete subject.
-          const match = truncated
-            ? /^([0-9a-f]+) HEAD@\{(\d+)\}(?: |$)/.exec(line)
-            : /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line);
-          const [, to, at, reason = ""] = match ?? [];
-          return to === undefined || at === undefined
-            ? []
-            : [{ to, at, reason: truncated ? "" : reason }];
+          const [, to, at, reason] = /^([0-9a-f]+) HEAD@\{(\d+)\} (.*)$/.exec(line) ?? [];
+          if (to === undefined || at === undefined || reason === undefined) return [];
+          // A subject cut short could pass a fast-forward off as a local commit.
+          const cutShort = result.stdoutTruncated && index === lines.length - 1;
+          return [{ to, at, reason: cutShort ? "" : reason }];
         });
       }),
       Effect.orElseSucceed(() => []),
@@ -3505,20 +3477,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           { concurrency: "unbounded", discard: true },
         );
         if (previous === null) return null;
-        const startHead = turnStart?.landedOn ?? previous.head;
-        const localCreatedCommits =
-          startHead === "" || parentHead === "" || startHead === parentHead
-            ? undefined
-            : localCreatedCommitsSince(headMoves, previous.capturedAt);
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
         return {
           from: turnStart?.commit ?? previous.commit,
           to: commitOid,
           fromCapturedAt: previous.capturedAt,
-          startHead,
+          startHead: turnStart?.landedOn ?? previous.head,
           endHead: parentHead,
           unchanged: treeOid === (turnStart?.tree ?? previous.tree),
-          ...(localCreatedCommits === undefined ? {} : { localCreatedCommits }),
+          localCreatedCommits: headMoves
+            .filter(
+              (move) =>
+                Number(move.at) >= Number(previous.capturedAt) &&
+                isLocalReflogCreation({ fetched: false, subject: move.reason }),
+            )
+            .map((move) => move.to),
         } satisfies VcsDriver.VcsCheckpointRange;
       }).pipe(
         Effect.ensuring(
@@ -5288,15 +5261,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
       // Local creation evidence already overrides fetched history in the full scan.
       const unprovenCommits = new Set(recentCommits);
-      const localCreatedCommits = input.range?.localCreatedCommits;
-      if (localCreatedCommits !== undefined) {
-        for (const commit of localCreatedCommits) unprovenCommits.delete(commit);
-      }
-      if (
-        unprovenCommits.size > 0 &&
-        recentCommits.length > 0 &&
-        recentCommits.length <= HEAD_MOVES_SCAN_LIMIT
-      ) {
+      for (const commit of input.range?.localCreatedCommits ?? []) unprovenCommits.delete(commit);
+      if (unprovenCommits.size > 0 && recentCommits.length <= HEAD_MOVES_SCAN_LIMIT) {
         yield* listLines(
           [
             "log",
