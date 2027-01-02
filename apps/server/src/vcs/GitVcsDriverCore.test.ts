@@ -3537,6 +3537,18 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         expectedText:
           "Git could not verify the remote host's SSH key. Connect with ssh on the server to check the key, then retry. (host_key_unverified)",
       },
+      {
+        label: "a closed SSH port",
+        sshMessage: "ssh: connect to host example.invalid port 22: Connection refused",
+        expectedReason: "ssh_connection_failed" as const,
+        expectedText: "(ssh_connection_failed)",
+      },
+      {
+        label: "an SSH host that does not resolve",
+        sshMessage: "ssh: Could not resolve hostname example.invalid: Name or service not known",
+        expectedReason: "ssh_connection_failed" as const,
+        expectedText: "(ssh_connection_failed)",
+      },
     ])(
       "names $label rather than an unreachable remote",
       ({ sshMessage, expectedReason, expectedText }) =>
