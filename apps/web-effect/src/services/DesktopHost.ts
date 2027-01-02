@@ -153,29 +153,31 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
           }),
         );
 
-  const installUpdate = (expectedVersion?: string): Call<DesktopUpdateActionResult> =>
-    bridge === undefined
-      ? Effect.fail(new DesktopHostUnavailableError({ operation: "install the update" }))
-      : Effect.gen(function* () {
-          const failure = yield* Deferred.make<DesktopUpdateState>();
-          let awaiting = false;
-          yield* Effect.acquireRelease(
-            Effect.sync(() =>
-              bridge.onUpdateState((state) => {
-                if (awaiting && state.errorContext === "install") {
-                  Deferred.doneUnsafe(failure, Effect.succeed(state));
-                }
-              }),
-            ),
-            (unsubscribe) => Effect.sync(unsubscribe),
-          );
-          const result = yield* call("install the update", (b) => b.installUpdate(expectedVersion));
-          if (!result.accepted || result.completed || updateActionError(result) !== null) {
-            return result;
+  const installUpdate = Effect.fn("DesktopHost.installUpdate")(function* (
+    expectedVersion?: string,
+  ) {
+    if (bridge === undefined) {
+      return yield* new DesktopHostUnavailableError({ operation: "install the update" });
+    }
+    const failure = yield* Deferred.make<DesktopUpdateState>();
+    let awaiting = false;
+    yield* Effect.acquireRelease(
+      Effect.sync(() =>
+        bridge.onUpdateState((state) => {
+          if (awaiting && state.errorContext === "install") {
+            Deferred.doneUnsafe(failure, Effect.succeed(state));
           }
-          awaiting = true;
-          return { ...result, state: yield* Deferred.await(failure) };
-        }).pipe(Effect.scoped);
+        }),
+      ),
+      (unsubscribe) => Effect.sync(unsubscribe),
+    );
+    const result = yield* call("install the update", (b) => b.installUpdate(expectedVersion));
+    if (!result.accepted || result.completed || updateActionError(result) !== null) {
+      return result;
+    }
+    awaiting = true;
+    return { ...result, state: yield* Deferred.await(failure) };
+  }, Effect.scoped);
 
   return DesktopHost.of({
     updateState,
