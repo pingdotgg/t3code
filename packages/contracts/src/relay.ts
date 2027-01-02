@@ -132,6 +132,14 @@ export const RelayDeviceUnregistrationParams = Schema.Struct({
 });
 export type RelayDeviceUnregistrationParams = typeof RelayDeviceUnregistrationParams.Type;
 
+// Hosts must opt in and supply lock-screen-safe copy. Never infer this from detail or message text.
+const CompletionPreview = Schema.optionalKey(
+  TrimmedNonEmptyString.check(
+    Schema.isMaxLength(120),
+    Schema.isPattern(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u),
+  ),
+);
+
 export const RelayAgentActivityState = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -141,6 +149,7 @@ export const RelayAgentActivityState = Schema.Struct({
   headline: TrimmedNonEmptyString,
   detail: Schema.optional(TrimmedNonEmptyString),
   modelTitle: TrimmedNonEmptyString,
+  completionPreview: CompletionPreview,
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
 });
@@ -154,6 +163,7 @@ export const RelayAgentActivityAggregateRow = Schema.Struct({
   modelTitle: TrimmedNonEmptyString,
   phase: RelayAgentAwarenessPhase,
   status: TrimmedNonEmptyString,
+  completionPreview: CompletionPreview,
   updatedAt: TrimmedNonEmptyString,
   deepLink: TrimmedNonEmptyString,
 });

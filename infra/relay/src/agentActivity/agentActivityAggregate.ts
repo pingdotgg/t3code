@@ -41,6 +41,9 @@ function aggregateRowForState(state: RelayAgentActivityState) {
     modelTitle: state.modelTitle,
     phase: state.phase,
     status: statusForPhase(state.phase),
+    ...(state.phase === "completed" && state.completionPreview
+      ? { completionPreview: state.completionPreview }
+      : {}),
     updatedAt: state.updatedAt,
     deepLink: state.deepLink,
   };

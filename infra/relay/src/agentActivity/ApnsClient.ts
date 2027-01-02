@@ -10,7 +10,11 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { ApnsEnvironment, type ApnsCredentials } from "../Config.ts";
 import { aggregateExpiresAt } from "./agentActivityAggregate.ts";
-import { MAX_SUMMARY_TEXT_LENGTH, truncateText } from "./agentActivityPayloads.ts";
+import {
+  MAX_SUMMARY_TEXT_LENGTH,
+  truncateText,
+  withoutCompletionPreviews,
+} from "./agentActivityPayloads.ts";
 import type { ApnsLiveActivityAlert, ApnsNotificationPayload } from "./apnsDeliveryJobs.ts";
 import type { ApnsJwtEncodingError, ApnsJwtSigningError } from "./apnsJwt.ts";
 import * as ApnsProviderTokens from "./ApnsProviderTokens.ts";
@@ -83,7 +87,7 @@ const decodeApnsErrorResponseJson = Schema.decodeUnknownOption(
 function contentState(state: RelayAgentActivityAggregateState) {
   return {
     name: LIVE_ACTIVITY_NAME,
-    props: JSON.stringify(state),
+    props: JSON.stringify(withoutCompletionPreviews(state)),
   };
 }
 

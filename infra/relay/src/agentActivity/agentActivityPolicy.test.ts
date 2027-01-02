@@ -1,6 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import { RelayAgentActivityState } from "@t3tools/contracts/relay";
+import * as Schema from "effect/Schema";
+import { notificationForActivity } from "./agentActivityPayloads.ts";
 import { makeAggregateState } from "./agentActivityAggregate.ts";
 import * as AgentActivityAlerts from "./agentActivityAlerts.ts";
 import {
@@ -10,6 +12,7 @@ import {
 } from "./agentActivityAlerts.ts";
 import { androidActivityData, fitFcmData } from "./fcmPayloads.ts";
 
+const decodeState = Schema.decodeOption(RelayAgentActivityState);
 const state: RelayAgentActivityState = {
   environmentId: EnvironmentId.make("env"),
   threadId: ThreadId.make("thread"),
@@ -236,6 +239,52 @@ describe("shared agent activity policy", () => {
         nowMs: 0,
       }),
     ).toBeNull();
+  });
+
+  it("keeps grouped alerts and project labels independent of completion previews", () => {
+    const completed = {
+      ...state,
+      phase: "completed" as const,
+      completionPreview: "Ready for review",
+    };
+    const next = aggregate([
+      completed,
+      { ...completed, threadId: ThreadId.make("second"), threadTitle: "Second" },
+    ]);
+    expect(next.activities[0]).toMatchObject({ projectTitle: "Project", status: "Done" });
+    expect(AgentActivityAlerts.alertForActivityRows(next.activities)).toEqual({
+      title: "2 agents finished",
+      body: "Thread, Second",
+    });
+  });
+
+  it("does not promote ordinary details or change action and failure labels", () => {
+    const ordinary = {
+      ...state,
+      phase: "completed" as const,
+      detail: "Review the completed task.",
+      status: "Done",
+    };
+    expect(notificationForActivity(ordinary).body).toBe("Done: Project");
+    const other = { ...ordinary, completionPreview: "Unrelated text" };
+    expect(notificationForActivity({ ...other, phase: "failed", status: "Failed" }).body).toBe(
+      "Failed: Project",
+    );
+    expect(
+      notificationForActivity({ ...other, phase: "waiting_for_input", status: "Input" }).body,
+    ).toBe("Input: Project");
+  });
+
+  it("rejects blank, multiline and overlong preview text at the publish boundary", () => {
+    for (const completionPreview of ["   ", "first\nsecond", "x".repeat(121)]) {
+      expect(
+        decodeState({
+          ...state,
+          phase: "completed",
+          completionPreview,
+        })._tag,
+      ).toBe("None");
+    }
   });
 
   it("fits five Unicode rows and a grouped alert in the FCM budget without corrupting text or routes", () => {

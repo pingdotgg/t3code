@@ -258,14 +258,35 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         // Completion sends sandbox alert push to push-only iPad and still skips quiet device.
         Story.External.clearRecorded("apns"),
         Story.advance("5 seconds"),
-        Story.Host.publishActivity(box, "thread-1", { phase: "completed", headline: "All green" }),
+        Story.Host.publishActivity(box, "thread-1", {
+          phase: "completed",
+          headline: "All green",
+          completionPreview: "The staging build is ready.",
+        }),
         Story.ok(),
         Story.drainApns(),
+        Story.do("read the widget after completion", (state) =>
+          state
+            .dpopHttp(alice, Story.Dpop.ref("default"), "GET", "/v1/mobile/agent-activity")
+            .pipe(Effect.asVoid),
+        ),
+        Story.response("the widget keeps its project label and omits alert text", (response) => {
+          expect(response.body).toMatchObject({
+            aggregate: { activities: [{ projectTitle: "T3 Code" }] },
+          });
+          expect(JSON.stringify(response.body)).not.toContain("The staging build is ready.");
+        }),
         Story.expect("push-only iPad receives sandbox alert", ({ ctx }) => {
           const alert = ctx.http.apnsRequests.find((req) =>
             req.url.includes("api.sandbox.push.apple.com/3/device/push-only-1"),
           );
           expect(alert?.headers["apns-push-type"]).toBe("alert");
+          const live = ctx.http.apnsRequests.find((req) => req.url.endsWith("la-prod-token-1"));
+          for (const request of [alert, live]) {
+            expect(decodeJson(request!.bodyText).aps).toMatchObject({
+              alert: { title: "Ship feature", body: "The staging build is ready." },
+            });
+          }
           expect(
             ctx.http.apnsRequests.filter((req) => req.url.includes("push-quiet-1")),
           ).toHaveLength(0);
@@ -594,7 +615,11 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
         Story.Host.publishActivity(box, "thread-a", { phase: "running", headline: "Step 2" }),
         Story.ok(),
         Story.advance("2 seconds"),
-        Story.Host.publishActivity(box, "thread-a", { phase: "completed", headline: "Finished" }),
+        Story.Host.publishActivity(box, "thread-a", {
+          phase: "completed",
+          headline: "Finished",
+          completionPreview: "All checks passed.",
+        }),
         Story.ok(),
         Story.drainFcm(),
         Story.expect("burst coalesced to 1 completion alert", ({ ctx }) => {
@@ -602,6 +627,8 @@ describe("Spec: Agent Activity, Mobile Devices, APNs, FCM, and Pruning", () => {
           const modernBurst = messages.filter((m) => m.token === "fcm-modern-v1");
           expect(modernBurst).toHaveLength(1);
           expect(modernBurst[0]?.data.alert_title).toBeDefined();
+          expect(modernBurst[0]?.data.alert_body).toBe("All checks passed.");
+          expect(modernBurst[0]?.data.alert_path).toBe("/threads/thread-a");
           expect(messages.filter((m) => m.token === "fcm-off-v1")).toHaveLength(0);
         }),
 

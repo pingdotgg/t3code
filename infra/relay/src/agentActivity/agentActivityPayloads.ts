@@ -6,6 +6,7 @@ import type {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 
+import { alertForActivity } from "./agentActivityAlerts.ts";
 import type { ApnsNotificationPayload } from "./apnsDeliveryJobs.ts";
 
 export function isTerminalPhase(state: RelayAgentActivityState): boolean {
@@ -98,6 +99,16 @@ export function sanitizeAgentActivityAggregateState(
   };
 }
 
+// Queued alerts need previews for delivery-time preference checks. Card state and
+// the last displayed baseline should never carry the alert text.
+export function withoutCompletionPreviews(state: RelayAgentActivityAggregateState) {
+  if (!state.activities.some((row) => row.completionPreview !== undefined)) return state;
+  return {
+    ...state,
+    activities: state.activities.map(({ completionPreview: _preview, ...row }) => row),
+  };
+}
+
 export function sanitizeApnsNotificationPayload(
   notification: ApnsNotificationPayload,
 ): ApnsNotificationPayload {
@@ -114,8 +125,7 @@ export function notificationForActivity(
 ): ApnsNotificationPayload {
   const activity = sanitizeAgentActivityAggregateRow(row);
   return sanitizeApnsNotificationPayload({
-    title: activity.threadTitle,
-    body: `${activity.status}: ${activity.projectTitle}`,
+    ...alertForActivity(activity),
     environmentId: activity.environmentId,
     threadId: activity.threadId,
     deepLink: activity.deepLink,
