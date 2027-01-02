@@ -1,3 +1,4 @@
+import { setBoundedMapEntry } from "~/lib/lruCache";
 import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
@@ -920,9 +921,28 @@ function ReviewVerdictEvent({
 }
 
 // Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
-const timelineScrollTopByScopeKey = new Map<string, number>();
-// Opened and closed conversations, by row key: their height decides where a scroll position lands.
-const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
+const MAX_PR_TIMELINE_SCOPES = 128;
+interface TimelineView {
+  /** Each order has its own position: the same offset would land on other events. */
+  readonly scrollTopByOrder: Map<"newest" | "oldest", number>;
+  /** Opened and closed conversations, by row key: their height decides where a position lands. */
+  readonly disclosure: Map<string, boolean>;
+}
+const timelineViewByScopeKey = new Map<string, TimelineView>();
+
+// A mounted Timeline keeps its view and puts it back with its next change if it was evicted.
+function rememberTimelineView(scopeKey: string, view: TimelineView): void {
+  setBoundedMapEntry(timelineViewByScopeKey, scopeKey, view, MAX_PR_TIMELINE_SCOPES);
+}
+
+function timelineViewFor(scopeKey: string): TimelineView {
+  const view = timelineViewByScopeKey.get(scopeKey) ?? {
+    scrollTopByOrder: new Map(),
+    disclosure: new Map(),
+  };
+  rememberTimelineView(scopeKey, view);
+  return view;
+}
 
 // Memoized: the panel re-renders whenever its header folds, also while this tab is hidden.
 export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
@@ -994,8 +1014,10 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       .filter((comment) => canEditPullRequestComment(detail, comment))
       .map((comment) => [comment.id, comment] as const),
   );
-  // Each order has its own position: the same offset would land on other events.
-  const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const scopeKey = `${environmentId}:${detail.url}`;
+  const [mounted, setMounted] = useState(() => ({ scopeKey, view: timelineViewFor(scopeKey) }));
+  if (mounted.scopeKey !== scopeKey) setMounted({ scopeKey, view: timelineViewFor(scopeKey) });
+  const { view } = mounted;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
   const targetIndex = rows.findIndex((row) =>
@@ -1035,7 +1057,7 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
   useLayoutEffect(() => {
     const scroller = listRef.current?.getScrollableNode();
-    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
+    const scrollTop = view.scrollTopByOrder.get(order) ?? 0;
     if (!scroller || scrollTop === 0 || revealUrl !== undefined) return;
     restoringScroll.current = true;
     stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
@@ -1062,14 +1084,13 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
       : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
   };
-  const disclosureKey = `${environmentId}:${detail.url}`;
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
     const key = rowKey(row);
     return {
-      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      saved: view.disclosure.get(key),
       onChange: (open) => {
-        const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
-        timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+        view.disclosure.set(key, open);
+        rememberTimelineView(scopeKey, view);
       },
     };
   };
@@ -1156,7 +1177,8 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       {...(editingIndices.length > 0 ? { alwaysRender: { indices: editingIndices } } : {})}
       onScroll={(event) => {
         if (!restoringScroll.current) {
-          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
+          view.scrollTopByOrder.set(order, event.nativeEvent.contentOffset.y);
+          rememberTimelineView(scopeKey, view);
         }
       }}
       tabIndex={-1}

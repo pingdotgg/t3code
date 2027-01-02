@@ -1,3 +1,4 @@
+import { setBoundedMapEntry } from "~/lib/lruCache";
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -411,6 +412,7 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
 
 // Tabs restore their scroll on remount; a header left expanded would condense over the
 // restored position and its scroll compensation would move the view.
+const MAX_PR_CONDENSED_SCOPES = 128;
 const condensedByScopeKey = new Map<string, Partial<Record<PullRequestDetailTab, boolean>>>();
 
 export function PullRequestDetailPanel({
@@ -2388,7 +2390,7 @@ export function PullRequestDetailPanel({
           }
           if (next === previous) return;
           const nextByTab = { ...condensedByTab, [tab]: next };
-          condensedByScopeKey.set(tabScopeKey, nextByTab);
+          setBoundedMapEntry(condensedByScopeKey, tabScopeKey, nextByTab, MAX_PR_CONDENSED_SCOPES);
           setCondensedByTab(nextByTab);
         }}
       >

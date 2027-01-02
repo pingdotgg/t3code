@@ -44,7 +44,7 @@ import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import { LRUCache } from "~/lib/lruCache";
+import { LRUCache, setBoundedMapEntry } from "~/lib/lruCache";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { RelativeTime } from "~/components/RelativeTime";
 import { useClientSettings } from "~/hooks/useSettings";
@@ -557,6 +557,7 @@ interface SummaryView {
   readonly scrollTop: number;
 }
 // Session-only: switching right-panel tabs unmounts the Summary, which comes back as it was left.
+const MAX_PR_SUMMARY_SCOPES = 128;
 const summaryViewByScopeKey = new Map<string, SummaryView>();
 
 const COMMENT_FILTER_STORAGE_KEY = "t3code:pull-request-comment-filter:v1";
@@ -617,21 +618,10 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     requestedFixCheckLabel ?? gt({ context: "verb, fix a review finding" })`Fix`;
   const terminology = sourceControlClients.get(detail.provider).changeRequest;
   const viewKey = `${environmentId}:${detail.url}`;
-  const rememberView = (patch: Partial<SummaryView>) => {
-    const view = summaryViewByScopeKey.get(viewKey) ?? {
-      shown: COMMENT_PAGE,
-      scrollTop: 0,
-    };
-    summaryViewByScopeKey.set(viewKey, { ...view, ...patch });
-  };
   const [shown, setShownState] = useState(() => ({
     url: detail.url,
     count: summaryViewByScopeKey.get(viewKey)?.shown ?? COMMENT_PAGE,
   }));
-  const setShown = (next: { url: string; count: number }) => {
-    setShownState(next);
-    rememberView({ shown: next.count });
-  };
   const shownConversations = shown.url === detail.url ? shown.count : COMMENT_PAGE;
   const [commentFilter, setCommentFilter] = useLocalStorage(
     COMMENT_FILTER_STORAGE_KEY,
@@ -662,6 +652,22 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     "newest",
     PullRequestCommentOrderSchema,
   );
+  const rememberView = (patch: Partial<SummaryView>) => {
+    const view = summaryViewByScopeKey.get(viewKey) ?? {
+      shown: shownConversations,
+      scrollTop: 0,
+    };
+    setBoundedMapEntry(
+      summaryViewByScopeKey,
+      viewKey,
+      { ...view, ...patch },
+      MAX_PR_SUMMARY_SCOPES,
+    );
+  };
+  const setShown = (next: { url: string; count: number }) => {
+    setShownState(next);
+    rememberView({ shown: next.count });
+  };
   const visibleItems = orderPullRequestComments(recentItems, commentOrder);
   const showOldestCommentsButton =
     hiddenConversationCount > 0 ? (

@@ -3,6 +3,39 @@ interface CacheEntry<T> {
   approximateSize: number;
 }
 
+/**
+ * Inserts or refreshes an entry in a `Map` and evicts the oldest entries once
+ * `map.size` exceeds `maxEntries`. Preserves insertion-order LRU semantics.
+ */
+export function setBoundedMapEntry<K, V>(
+  map: Map<K, V>,
+  key: K,
+  value: V,
+  maxEntries: number,
+): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+/**
+ * Inserts or refreshes a value in a `Set` and evicts the oldest entries once
+ * `set.size` exceeds `maxEntries`. Preserves insertion-order LRU semantics.
+ */
+export function addBoundedSetEntry<T>(set: Set<T>, value: T, maxEntries: number): void {
+  set.delete(value);
+  set.add(value);
+  while (set.size > maxEntries) {
+    const oldest = set.values().next().value;
+    if (oldest === undefined) break;
+    set.delete(oldest);
+  }
+}
+
 export class LRUCache<T> {
   private cache = new Map<string, CacheEntry<T>>();
   private totalSize = 0;

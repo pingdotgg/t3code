@@ -1,3 +1,4 @@
+import { setBoundedMapEntry } from "~/lib/lruCache";
 import type { WorkEntryIconName } from "@t3tools/client-runtime/work-log/entry-icon";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
@@ -143,6 +144,7 @@ function NativeAppToolActivityIcon(props: {
   );
 }
 
+const MAX_LOADED_TOOL_ACTIVITY_ICONS = 512;
 const loadedToolActivityIconSrcs = new Map<string, string>();
 
 function ToolActivityImageIcon(props: {
@@ -198,7 +200,12 @@ function ToolActivityImageIcon(props: {
           referrerPolicy="no-referrer"
           className="hidden"
           onLoad={() => {
-            loadedToolActivityIconSrcs.set(props.cacheKey, props.src);
+            setBoundedMapEntry(
+              loadedToolActivityIconSrcs,
+              props.cacheKey,
+              props.src,
+              MAX_LOADED_TOOL_ACTIVITY_ICONS,
+            );
             setDisplayedSrc(props.src);
           }}
           onError={() => handleLoadError(props.src)}

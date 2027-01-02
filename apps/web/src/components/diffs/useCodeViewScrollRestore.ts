@@ -1,3 +1,4 @@
+import { setBoundedMapEntry } from "~/lib/lruCache";
 import type { CodeViewScrollTarget } from "@pierre/diffs";
 import { useEffect, useState } from "react";
 
@@ -44,6 +45,7 @@ interface SavedPosition {
 }
 
 // Session-only, like the panel's folds.
+const MAX_CODE_VIEW_SCROLL_POSITIONS = 256;
 const positionByScopeKey = new Map<string, SavedPosition>();
 
 const toTopLine = (id: string, row: ViewerRow, offset: number): TopLine => ({
@@ -145,7 +147,13 @@ export function createCodeViewScrollRestore() {
     if (viewerScopeKey === null || !saved || !viewer || !scrolled) return;
     // Once its rows are gone, a viewer that has to read its offset again gets 0.
     const line = topLine(viewer, viewer.getScrollTop() || saved.scrollTop);
-    if (line !== null) positionByScopeKey.set(viewerScopeKey, { ...saved, line });
+    if (line !== null)
+      setBoundedMapEntry(
+        positionByScopeKey,
+        viewerScopeKey,
+        { ...saved, line },
+        MAX_CODE_VIEW_SCROLL_POSITIONS,
+      );
   };
   return {
     update(
@@ -182,7 +190,13 @@ export function createCodeViewScrollRestore() {
       if (pending !== null) userScrolled = true;
       scrolled = true;
       if (scrollTop === 0) positionByScopeKey.delete(viewerScopeKey);
-      else positionByScopeKey.set(viewerScopeKey, { scrollTop, line: null });
+      else
+        setBoundedMapEntry(
+          positionByScopeKey,
+          viewerScopeKey,
+          { scrollTop, line: null },
+          MAX_CODE_VIEW_SCROLL_POSITIONS,
+        );
     },
     /** Something else positions the viewer, such as a file reveal or collapsing every file. */
     discard() {
