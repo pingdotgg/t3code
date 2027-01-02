@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import { isReplayGap } from "./orchestration-v2/RecentEvents.ts";
 import { estimateSerializedBytes } from "./orchestration-v2/LiveStreamBudget.ts";
 import {
@@ -1963,7 +1964,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const snapshotRequired: Stream.Stream<OrchestrationV2ShellStreamItem> = Stream.make({
       kind: "snapshot-required",
     });
-    const liveFrom = (afterSequence: number) =>
+    // Capture before reading the initial state so rejection during handoff also reloads.
+    const initialReload = applicationEvents.recent.shellReload;
+    const liveFrom = (afterSequence: number, reload = initialReload) =>
       bufferShellLiveStream(
         toShellStream(
           applicationEvents.streamProjectedApplicationEvents({
@@ -1973,7 +1976,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             filter: filterSubagentTranscript,
           }),
         ),
-      );
+      ).pipe(Stream.interruptWhen(Deferred.await(reload)));
 
     const enrichmentRefreshes = Stream.fromSubscription(enrichmentChanges).pipe(
       Stream.filter((change) => change.repositoryIdentityResolved),
@@ -2050,16 +2053,20 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           input.httpSnapshotFallback === true
             ? snapshotRequired
             : Stream.unwrap(
-                loadSnapshot().pipe(
+                Effect.gen(function* () {
+                  const reload = applicationEvents.recent.shellReload;
+                  const loaded = yield* loadSnapshot();
+                  return Stream.concat(
+                    initialSnapshotItems(loaded),
+                    Stream.concat(
+                      completionMarker(),
+                      liveFrom(loaded.snapshot.snapshotSequence, reload),
+                    ),
+                  );
+                }).pipe(
                   Effect.provideService(
                     ProjectEnrichmentService.ProjectEnrichmentService,
                     projectEnrichment,
-                  ),
-                  Effect.map((loaded) =>
-                    Stream.concat(
-                      initialSnapshotItems(loaded),
-                      Stream.concat(completionMarker(), liveFrom(loaded.snapshot.snapshotSequence)),
-                    ),
                   ),
                 ),
               ),

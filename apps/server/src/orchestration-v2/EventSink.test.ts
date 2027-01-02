@@ -252,56 +252,58 @@ it.effect("keeps progress live across a rollback and rebuilds active steps until
   }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
-it.effect("a rejected progress row fails ingestion but not Stop or the other rows", () =>
-  Effect.gen(function* () {
-    const { sink, sql, projections, now, threadId, run, item, message, saved } =
-      yield* progressFixture;
-    yield* sql`CREATE TRIGGER reject_message BEFORE INSERT ON orchestration_v2_projection_messages
-      BEGIN SELECT RAISE(ABORT,'bad progress'); END`;
-    const published = yield* Deferred.make<void>();
-    const ingest = yield* sink
-      .consumeProviderEvents(
-        Stream.make({ type: "update" }),
-        () =>
-          sink
-            .write({
-              events: [messageUpdatedEvent("bad", message), turnItemUpdatedEvent("good", item)],
-            })
-            .pipe(Effect.andThen(Deferred.succeed(published, undefined)), Effect.asVoid),
-        Effect.never,
-        run.id,
-      )
-      .pipe(Effect.exit, Effect.forkScoped);
-    yield* Deferred.await(published);
-    const pull = yield* Stream.toPull(sink.stream({ threadId, bounded: true }));
-    yield* pull;
-    const resuming = sink.stream({
-      threadId,
-      bounded: true,
-      afterSequence: yield* sink.latestSequence({ threadId }),
-    });
-    const receipt = yield* sink.commitCommand({
-      commandId: CommandId.make("stop"),
-      threadId,
-      commandType: "thread.stop",
-      acceptedAt: now,
-      effects: [],
-      events: [
-        runEvent("stop", "run.updated", { ...run, status: "interrupted", completedAt: now }),
-      ],
-    });
-    assert.isTrue(receipt.committed);
-    assert.isTrue(Exit.isFailure(yield* Fiber.join(ingest)));
-    const handoff = yield* resuming.pipe(Stream.runHead, Effect.exit);
-    assert.isTrue(Exit.isFailure(handoff) && isReplayGap(Cause.squash(handoff.cause)));
-    const exit = yield* Effect.exit(Effect.forever(pull));
-    assert.isTrue(Exit.isFailure(exit) && isReplayGap(Cause.squash(exit.cause)));
-    assert.isUndefined(yield* saved);
-    assert.equal(
-      (yield* projections.getThreadSnapshot(threadId)).projection.turnItems[0]?.id,
-      item.id,
-    );
-  }).pipe(Effect.provide(Layer.fresh(layerTest))),
+it.effect.each(["RAISE(ABORT,'bad progress')", "json_extract('malformed', '$.key')"])(
+  "a rejected progress row fails ingestion but not Stop or the other rows (%s)",
+  (refuse) =>
+    Effect.gen(function* () {
+      const { sink, sql, projections, now, threadId, run, item, message, saved } =
+        yield* progressFixture;
+      yield* sql`CREATE TRIGGER reject_message BEFORE INSERT ON orchestration_v2_projection_messages
+      BEGIN SELECT ${sql.literal(refuse)}; END`;
+      const published = yield* Deferred.make<void>();
+      const ingest = yield* sink
+        .consumeProviderEvents(
+          Stream.make({ type: "update" }),
+          () =>
+            sink
+              .write({
+                events: [messageUpdatedEvent("bad", message), turnItemUpdatedEvent("good", item)],
+              })
+              .pipe(Effect.andThen(Deferred.succeed(published, undefined)), Effect.asVoid),
+          Effect.never,
+          run.id,
+        )
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(published);
+      const pull = yield* Stream.toPull(sink.stream({ threadId, bounded: true }));
+      yield* pull;
+      const resuming = sink.stream({
+        threadId,
+        bounded: true,
+        afterSequence: yield* sink.latestSequence({ threadId }),
+      });
+      const receipt = yield* sink.commitCommand({
+        commandId: CommandId.make("stop"),
+        threadId,
+        commandType: "thread.stop",
+        acceptedAt: now,
+        effects: [],
+        events: [
+          runEvent("stop", "run.updated", { ...run, status: "interrupted", completedAt: now }),
+        ],
+      });
+      assert.isTrue(receipt.committed);
+      assert.isTrue(Exit.isFailure(yield* Fiber.join(ingest)));
+      const handoff = yield* resuming.pipe(Stream.runHead, Effect.exit);
+      assert.isTrue(Exit.isFailure(handoff) && isReplayGap(Cause.squash(handoff.cause)));
+      const exit = yield* Effect.exit(Effect.forever(pull));
+      assert.isTrue(Exit.isFailure(exit) && isReplayGap(Cause.squash(exit.cause)));
+      assert.isUndefined(yield* saved);
+      assert.equal(
+        (yield* projections.getThreadSnapshot(threadId)).projection.turnItems[0]?.id,
+        item.id,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
 );
 
 it.effect("a terminal waits for a concurrent save to report a rejected row", () =>
@@ -1001,9 +1003,16 @@ describe("EventSinkV2 batching and isolation", () => {
         Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
       );
       const { threadId, message, sequence } = yield* Effect.gen(function* () {
-        const { sink, message, saved, threadId } = yield* progressFixture;
+        const { sink, message, saved, threadId, sql, projections } = yield* progressFixture;
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          SELECT project_id, 'Test', '/project', '[]', '', '' FROM orchestration_v2_projection_threads`;
+        yield* sink.write({
+          events: [messageUpdatedEvent("find", { ...message, text: "find me" })],
+        });
+        yield* projections.searchThread({ threadId, query: "test" });
+        assert.equal(yield* saved, "find me");
         const [written] = yield* sink.write({ events: [messageUpdatedEvent("pending", message)] });
-        assert.isUndefined(yield* saved);
+        assert.equal(yield* saved, "find me");
         return { threadId, message, sequence: written!.sequence };
       }).pipe(Effect.provide(Layer.fresh(layer)), Effect.scoped);
       yield* Effect.gen(function* () {

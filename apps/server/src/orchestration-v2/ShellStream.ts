@@ -94,7 +94,10 @@ export const planShellResume = Effect.fnUntraced(function* <E, R>(
   listActiveSubagentThreadIds: Effect.Effect<ReadonlyArray<ThreadId>, E, R>,
   eventLogId?: string,
 ) {
-  if (!events.holdsCursor({ sequence: afterSequence, eventLogId })) {
+  if (
+    afterSequence <= events.recent.shellRejectedThrough ||
+    !events.holdsCursor({ sequence: afterSequence, eventLogId })
+  ) {
     return { kind: "snapshot" } satisfies ShellResumePlan;
   }
   // A cursor at the head missed nothing, even where pruning has passed the head.

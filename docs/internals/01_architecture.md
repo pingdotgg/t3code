@@ -9,7 +9,8 @@ connected hosts once. Client preferences stay local.
 - Acknowledgement means [intent committed](../../apps/server/src/orchestration-v2/EventSink.ts).
   Commit commands, events, projections, receipts and outbox together. Notify after commit.
   Running provider progress is the exception. [The buffer](../../apps/server/src/orchestration-v2/ProgressBuffer.ts)
-  publishes before saving, so a crash can lose the last 10 seconds of active text and tool updates.
+  publishes before saving. A crash can lose active text and tool updates since the last successful
+  save. The normal window is 10 seconds. Storage failures can extend it.
   Read progress through [ProjectionStore](../../apps/server/src/orchestration-v2/ProjectionStore.ts).
   Direct SQL can miss pending updates and the event table omits them even after a save.
   Keep I/O outside decisions except short local checks needed to accept a command.

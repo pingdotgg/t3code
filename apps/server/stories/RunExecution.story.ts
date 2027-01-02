@@ -1059,6 +1059,7 @@ describe("Regressions: Run Execution", () => {
     return story(
       Story.runningTurn(t1, "build"),
       Story.emit(Provider.commandItem(t1, call)),
+      Story.emit(Provider.commandItem(t1, { id: "server", command: "serve" })),
       Story.projection(t1, (p) =>
         assert.equal(p.turnItems.find((item) => item.id === call.id)?.status, "running"),
       ),
@@ -1078,6 +1079,7 @@ describe("Regressions: Run Execution", () => {
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
         assert.equal(p.turnItems.find((item) => item.id === call.id)?.status, "interrupted");
+        assert.equal(p.turnItems.find((item) => item.id === "server")?.status, "running");
         assert.isTrue(p.turnItems.some((item) => item.type === "error"));
       }),
     );

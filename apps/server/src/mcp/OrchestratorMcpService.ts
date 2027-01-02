@@ -4698,6 +4698,8 @@ const make = Effect.gen(function* () {
       });
       // One snapshot for every read, so a run that starts meanwhile cannot make a row contradict
       // the filter or the total. `cursor` counts `counted`, which includes threads with no shell.
+      // The index applies the limit and offset by updated_at before shells are built.
+      yield* ProgressBuffer.flush(sql).pipe(Effect.mapError(listFailure));
       const { total, counted, decided, decodeShells } = yield* sql
         .withTransaction(readPage)
         .pipe(NodeSqliteClient.readOnly, ProgressBuffer.capture(sql), Effect.mapError(listFailure));

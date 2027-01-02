@@ -16565,6 +16565,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 (filter?.turnItemTypes?.some((type) => isStepNodeItem({ type })) ?? true)),
           ) ||
           filter?.stopRunIds !== undefined ||
+          filter?.latestProviderTurnUsageOnly === true ||
           filter?.forkSource !== undefined ||
           filter?.runForMessageId !== undefined;
         const read = getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly);
@@ -16586,7 +16587,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadSnapshotWindow: readThread(getThreadSnapshotWindow),
       getTimelinePage: readThread(getTimelinePage),
       getThreadHistoryPage: readThread(getThreadHistoryPage),
-      searchThread: independent(searchThread),
+      searchThread,
       searchThreadStream,
       getThreadAttachmentIds: readThread(getThreadAttachmentIds),
       isRunShownByLiveFork: independent(isRunShownByLiveFork),

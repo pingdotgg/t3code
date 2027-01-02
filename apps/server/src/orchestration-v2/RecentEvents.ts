@@ -1,3 +1,5 @@
+import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import type { ApplicationStoredEvent } from "@t3tools/contracts/applicationEvent";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -20,6 +22,8 @@ export class RecentEvents {
   readonly #evicted = new Map<ThreadId, number>();
   readonly rejectedThrough = new Map<ThreadId, number>();
   readonly heads = new Map<ThreadId, number>();
+  shellRejectedThrough = -1;
+  shellReload = Deferred.makeUnsafe<never, ReplayGap>();
   #through = 0;
   #bytes = 0;
   live = false;
@@ -70,6 +74,10 @@ export class RecentEvents {
   }
 
   invalidate(thread: ThreadId) {
+    // Shells can already hold the refused item at the published head.
+    this.shellRejectedThrough = this.head;
+    Deferred.doneUnsafe(this.shellReload, Exit.fail(new ReplayGap()));
+    this.shellReload = Deferred.makeUnsafe<never, ReplayGap>();
     this.rejectedThrough.set(thread, this.heads.get(thread) ?? this.head);
     for (const key of this.#threads.get(thread) ?? []) this.#remove(key);
   }

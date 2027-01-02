@@ -1270,6 +1270,30 @@ it.effect(
         ),
       );
       assert.deepEqual(oversizeEvicted, [{ kind: "snapshot-required" }]);
+      // The client has already seen the last event, but its save was refused.
+      const cursor = yield* store.latestApplicationSequence;
+      const live = yield* runShell(
+        { afterSequence: cursor, httpSnapshotFallback: true, requestCompletionMarker: true },
+        {
+          ...store,
+          streamProjectedApplicationEvents: () =>
+            Stream.suspend(() => {
+              store.recent.invalidate(subagentId);
+              return Stream.never;
+            }),
+        },
+      );
+      assert.equal(live.at(-1)?.kind, "snapshot-required");
+      assert.deepEqual(
+        Array.from(
+          yield* runShell({
+            afterSequence: cursor,
+            httpSnapshotFallback: true,
+            requestCompletionMarker: true,
+          }),
+        ),
+        [{ kind: "snapshot-required" }],
+      );
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 

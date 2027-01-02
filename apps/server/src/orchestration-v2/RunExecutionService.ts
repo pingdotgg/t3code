@@ -3023,6 +3023,12 @@ export const layer: Layer.Layer<
                       survivesRelease?.(nativeId) === false
                     );
                   };
+                  // If the native turn ended, its still-open background calls can survive.
+                  // Only close calls whose completion was observed but failed to save.
+                  const survivingCalls =
+                    rejectedProgress && openRootTurnId === null && !runtimeLost
+                      ? new Set(openRootToolCalls.keys())
+                      : undefined;
                   const toolCallsLost =
                     rejectedProgress ||
                     runtimeLost ||
@@ -3036,9 +3042,11 @@ export const layer: Layer.Layer<
                   const loadLostToolCalls = toolCallsLost
                     ? loadLostRootToolCalls.pipe(
                         Effect.map((toolCalls) =>
-                          releasedWithOpenToolCalls
-                            ? toolCalls.filter(endedWithRelease)
-                            : toolCalls,
+                          survivingCalls !== undefined
+                            ? toolCalls.filter((item) => !survivingCalls.has(item.id))
+                            : releasedWithOpenToolCalls
+                              ? toolCalls.filter(endedWithRelease)
+                              : toolCalls,
                         ),
                         Effect.catchCauseIf(
                           // An unavailable database goes to the write retry: settling without these leaves

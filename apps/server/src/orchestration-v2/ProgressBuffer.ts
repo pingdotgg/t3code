@@ -37,8 +37,20 @@ export const view = Context.Reference<ReadonlyArray<Stored> | undefined>("t3/pro
 });
 
 const rejected = (error: unknown): boolean => {
-  if (SqlError.isSqlError(error))
-    return error.reason._tag === "UniqueViolation" || error.reason._tag === "ConstraintError";
+  if (
+    SqlError.isSqlError(error) &&
+    (error.reason._tag === "UniqueViolation" || error.reason._tag === "ConstraintError")
+  )
+    return true;
+  // Also isolate bad JSON, oversized values and an FTS trigger refusing a row.
+  // Unknown failures (including a lost database worker) must keep progress pending.
+  if (error instanceof Error && "errcode" in error && typeof error.errcode === "number") {
+    return (
+      error.errcode === 267 ||
+      (error.errcode & 0xff) === 18 ||
+      (error.errcode === 1 && error.message.includes("malformed JSON"))
+    );
+  }
   return error instanceof Error && error.cause !== undefined && rejected(error.cause);
 };
 
