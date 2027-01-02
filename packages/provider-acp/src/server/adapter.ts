@@ -2423,6 +2423,8 @@ interface ActiveAcpSubagent {
   readonly assistantMessages: Map<string, string>;
   // Messages whose latest text waits for a delayed flush.
   readonly pendingAssistantMessages: Set<string>;
+  /** Tool counts when the current reply without a message ID began, and when it last got text. */
+  readonly unnamedReply: { startedAtTool: number; lastTool: number };
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   terminalStatusProjected: boolean;
@@ -5133,15 +5135,30 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           if (text.length === 0 && mode === "append") return;
           const taskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
-          // Without a message ID, a new tool separates replies. Updates to that tool do not.
+          const unnamed = subagent.unnamedReply;
+          const toolCount = subagent.toolState.tools.size;
+          let followsReply = false;
+          // Without a message ID, a new tool separates replies unless it would split code.
+          if (!messageId && unnamed.lastTool !== toolCount) {
+            const current = subagent.assistantMessages.get(
+              `${taskId}:text:${unnamed.startedAtTool}`,
+            );
+            if (current === undefined || !acpUnnamedTextEndsInsideCode(current)) {
+              unnamed.startedAtTool = toolCount;
+              followsReply = current !== undefined;
+            }
+            unnamed.lastTool = toolCount;
+          }
           const nativeItemId = messageId
             ? `${taskId}:message:${messageId}`
-            : `${taskId}:text:${subagent.toolState.tools.size}`;
+            : `${taskId}:text:${unnamed.startedAtTool}`;
           const previous = subagent.assistantMessages.get(nativeItemId);
           const messageText = mode === "replace" ? text : `${previous ?? ""}${text}`;
           subagent.assistantMessages.set(nativeItemId, messageText);
           subagent.assistantText = messageText;
-          if (mode === "append" && previous !== undefined) {
+          if (mode === "append" && (previous !== undefined || followsReply)) {
+            // The write is delayed, so take the row's place before a later tool does.
+            resolveSubagentChildOrdinal(subagent, nativeItemId);
             if (subagent.pendingAssistantMessages.has(nativeItemId)) return;
             subagent.pendingAssistantMessages.add(nativeItemId);
             yield* writeSubagentAssistant(subagent, nativeItemId, true).pipe(
@@ -5985,6 +6002,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             assistantText: "",
             assistantMessages: new Map(),
             pendingAssistantMessages: new Set(),
+            unnamedReply: { startedAtTool: 0, lastTool: 0 },
             childItemOrdinals: new Map(),
             nextChildOrdinal: 101,
             terminalStatusProjected: false,

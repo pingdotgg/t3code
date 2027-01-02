@@ -2204,7 +2204,32 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps unnamed child messages on their own side of a tool call", () =>
+  it.effect.each([
+    {
+      name: "on their own side of a tool call",
+      updates: [
+        u.msg("Checking."),
+        u.tc("read", "Read a.txt", "read", "in_progress"),
+        u.msg("Found "),
+        u.done("read"),
+        u.msg("it."),
+        u.tc("edit", "Edit a.txt", "edit", "in_progress"),
+        u.msg("Fixed."),
+      ],
+      expected: ["Checking.", "dynamic_tool", "Found it.", "dynamic_tool", "Fixed."],
+    },
+    {
+      name: "whole when a tool starts inside code",
+      updates: [
+        u.msg("Run:\n```bash\necho "),
+        u.tc("read", "Read a.txt", "read", "in_progress"),
+        u.msg("ok\n"),
+        u.done("read"),
+        u.msg("```\nDone."),
+      ],
+      expected: ["Run:\n```bash\necho ok\n```\nDone.", "dynamic_tool"],
+    },
+  ])("keeps unnamed child messages $name", ({ updates, expected }) =>
     Effect.gen(function* () {
       const acp = yield* openAcpHarness({
         flavor: { extractSubagentUpdate: makeBgSubagentExtractor(() => "spawn", "child") },
@@ -2213,14 +2238,7 @@ describe("AcpAdapter", () => {
             yield* ctrl.emitSessionUpdate(
               u.tc("tool-call-generic-1", "Delegate", "other", "in_progress"),
             );
-            yield* ctrl.emitSessionUpdate(u.msg("Checking."), "child");
-            yield* ctrl.emitSessionUpdate(
-              u.tc("read", "Read a.txt", "read", "in_progress"),
-              "child",
-            );
-            yield* ctrl.emitSessionUpdate(u.msg("Found "), "child");
-            yield* ctrl.emitSessionUpdate(u.done("read"), "child");
-            yield* ctrl.emitSessionUpdate(u.msg("it."), "child");
+            for (const update of updates) yield* ctrl.emitSessionUpdate(update, "child");
             return END_TURN;
           }),
         },
@@ -2234,7 +2252,7 @@ describe("AcpAdapter", () => {
         if (item.type === "dynamic_tool") rows.set(item.ordinal, item.type);
       }
       const ordered = [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
-      assert.deepEqual(ordered, ["Checking.", "dynamic_tool", "Found it."]);
+      assert.deepEqual(ordered, expected);
     }).pipe(Effect.provide(layerTest)),
   );
 
