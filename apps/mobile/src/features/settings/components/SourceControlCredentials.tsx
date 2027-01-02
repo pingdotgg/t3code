@@ -25,7 +25,7 @@ import { ListSection } from "../../../components/ui/ListSection";
 import { Sheet } from "../../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../../components/ui/SheetFormScrollView";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
-import { SecretValueSections } from "../ProviderSecretSheets";
+import { SecretCheckSection, SecretValueSections } from "../ProviderSecretSheets";
 import type { SettingsTarget } from "../settings-environment-filter";
 import { MatrixListRow } from "./EnvironmentMatrix";
 import { saveFailure } from "./SourceControlProvidersSection";
@@ -106,10 +106,8 @@ export function SourceControlCredentialSheet(props: {
   const [problem, setProblem] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [open, setOpen] = useState(true);
-  // An existing reference stays editable; picking a secret provider is not offered here.
-  const { saved } = credential;
-  const sources = isSecretReference(saved)
-    ? settingSecretSources(serverConfig, saved, m).filter(({ id }) => id === saved.provider)
+  const sources = credential.acceptsReference
+    ? settingSecretSources(serverConfig, credential.saved, m)
     : [];
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
@@ -162,7 +160,7 @@ export function SourceControlCredentialSheet(props: {
       confirm={{ label: gt`Save`, loading: busy, onPress: save }}
       onClose={props.onClose}
     >
-      <SheetFormScrollView>
+      <SheetFormScrollView saving={busy}>
         {adding ? (
           <ListSection>
             <ListInputRow
@@ -184,11 +182,19 @@ export function SourceControlCredentialSheet(props: {
           sources={sources}
           problem={problem}
           saving={busy}
+          disabled={false}
           onChange={(next) => {
             setDraft(next);
             setProblem(undefined);
           }}
         />
+        {isSecretReference(credential.saved) ? (
+          <SecretCheckSection
+            environment={environment}
+            label={credential.label}
+            secret={credential.saved}
+          />
+        ) : null}
         {credentials || (!adding && isCredentialSet(credential)) ? (
           <ListSection separated>
             {credentials && target !== "" ? (
@@ -208,7 +214,6 @@ export function SourceControlCredentialSheet(props: {
                 icon="trash"
                 tone="danger"
                 label={gt({ context: "verb, removes a saved token" })`Remove`}
-                disabled={busy}
                 onPress={() =>
                   Dialog.confirm({
                     title: gt`Remove ${{ credential: credential.label }} from ${{ environment: environment.label }}?`,

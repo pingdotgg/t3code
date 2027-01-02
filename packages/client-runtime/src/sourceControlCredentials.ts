@@ -30,6 +30,8 @@ export interface SourceControlCredential {
   /** Only a reference or plain text; of a stored secret the client knows just that it is there. */
   readonly saved: string | SecretReference | undefined;
   readonly stored: boolean;
+  /** Whether it can be read from a secret provider. */
+  readonly acceptsReference: boolean;
   /** An empty value clears it. Built from the settings as they are when it is sent. */
   readonly patch: (value: string | SecretReference) => CredentialPatch;
 }
@@ -57,6 +59,7 @@ export function hostTokenCredential(
     placeholder: undefined,
     secret: true,
     ...savedParts(Object.hasOwn(tokens, host) ? tokens[host] : undefined, true),
+    acceptsReference: true,
     // The whole map; the other tokens' redaction markers keep their values.
     patch: (value) => (latest) => ({
       sourceControlHosts: {
@@ -98,6 +101,7 @@ export function sourceControlCredentials(
       placeholder: field.placeholder,
       secret,
       ...savedParts(values[field.key], secret),
+      acceptsReference: field.acceptsSecretReference === true,
       patch: (value: string | SecretReference) => () => ({
         sourceControlHosts: { [definition.kind]: { [field.key]: value } },
       }),
