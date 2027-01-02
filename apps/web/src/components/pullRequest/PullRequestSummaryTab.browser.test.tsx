@@ -4,7 +4,7 @@ import { DEFAULT_CLIENT_SETTINGS, type ClientSettings } from "@t3tools/contracts
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   update: vi.fn(),
@@ -309,7 +309,7 @@ it("hides the show-recent button when filtering leaves at most one page of conve
       commentCount: comments.length,
     });
     const filterButton = () => screen.getByRole("button", { name: "Filter comments" });
-    const botOption = () => screen.getByRole("menuitemcheckbox", { name: "Bot comments" });
+    const botOption = () => page.getByRole("menuitemcheckbox", { name: "Bot comments" });
     const showRecent = () => screen.getByRole("button", { name: /Show only 10 recent/ });
 
     await userEvent.click(filterButton());
