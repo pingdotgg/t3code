@@ -122,9 +122,10 @@ const ProjectMonogramIcon = Schema.Struct({
   text: ProjectMonogramText,
   color: ProjectIconColor,
 });
+// Keep in sync with PROJECT_FAVICON_EXTENSIONS in @t3tools/shared/projectFavicon.
 export const ProjectFaviconPath = NonBlankString.check(
   Schema.isMaxLength(1024),
-  Schema.isPattern(/\.(?:avif|gif|icns|ico|jpe?g|png|svg|webp)$/i),
+  Schema.isPattern(/\.(?:apng|avif|bmp|gif|heic|heif|icns|ico|jfif|jpe?g|png|svg|tiff?|webp)$/i),
 );
 export type ProjectFaviconPath = typeof ProjectFaviconPath.Type;
 
