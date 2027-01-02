@@ -1,5 +1,6 @@
 import {
   isGitLabApprovalWithdrawal,
+  pullRequestActivityVisibility,
   type ActivityFilter,
 } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -455,6 +456,7 @@ export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
 const KINDS = [
   { id: "all", title: msg("All activity") },
   { id: "comments", title: msg({ context: "activity filter" })`Comments` },
+  { id: "unresolved", title: msg({ context: "review thread state" })`Unresolved` },
   { id: "commits", title: msg({ context: "activity filter" })`Commits` },
 ] as const;
 
@@ -525,7 +527,8 @@ export function ActivityFilters(props: {
                 id: "resolved",
                 title: m(msg("Resolved or dismissed")),
                 group: m(msg("Show in activity")),
-                on: value.resolved,
+                disabled: value.kind === "unresolved",
+                on: pullRequestActivityVisibility(value).resolved,
               },
             ]}
             onSelect={(id) => {

@@ -344,6 +344,10 @@ describe("review thread conversations", () => {
       [...comments, botOnly, dismissed],
       [thread, { ...thread, id: "bot-thread", comments: [botOnly] }],
     );
+    const unresolved = { bots: false, resolved: true, unresolvedOnly: true };
+    expect(filterPullRequestConversationItems(items, unresolved).map((item) => item.id)).toEqual([
+      "thread",
+    ]);
     const kept = filterPullRequestConversationItems(items, { bots: false, resolved: false });
     expect(kept.map((item) => item.id)).toEqual(["thread", "c1"]);
     expect(pullRequestConversationItemComments(kept[0]!)).toEqual([finding, reply, lastReply]);
@@ -356,6 +360,7 @@ describe("review thread conversations", () => {
         (item) => item.id,
       ),
     ).toEqual(["c1"]);
+    expect(filterPullRequestConversationItems(resolved, unresolved)).toEqual([]);
     expect(filterPullRequestConversationItems(resolved, { bots: false, resolved: true })).toEqual(
       resolved,
     );

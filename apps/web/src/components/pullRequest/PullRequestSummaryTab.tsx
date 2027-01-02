@@ -80,6 +80,7 @@ import { PullRequestReviewerPicker } from "./PullRequestReviewerPicker";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import {
   filterPullRequestConversationItems,
+  pullRequestCommentVisibility,
   latestPullRequestReviewOutcomes,
   orderPullRequestComments,
   pagePullRequestConversationItems,
@@ -560,7 +561,11 @@ interface SummaryView {
 const summaryViewByScopeKey = new Map<string, SummaryView>();
 
 const COMMENT_FILTER_STORAGE_KEY = "t3code:pull-request-comment-filter:v1";
-const CommentFilterSchema = Schema.Struct({ bots: Schema.Boolean, resolved: Schema.Boolean });
+const CommentFilterSchema = Schema.Struct({
+  bots: Schema.Boolean,
+  resolved: Schema.Boolean,
+  unresolvedOnly: Schema.optionalKey(Schema.Boolean),
+});
 const DEFAULT_COMMENT_FILTER: typeof CommentFilterSchema.Type = { bots: false, resolved: false };
 
 // Memoized: it renders every comment, and the panel re-renders on each query state change.
@@ -1315,7 +1320,17 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
                     <T>Bot comments</T>
                   </MenuCheckboxItem>
                   <MenuCheckboxItem
-                    checked={commentFilter.resolved}
+                    checked={Boolean(commentFilter.unresolvedOnly)}
+                    closeOnClick={false}
+                    onCheckedChange={(unresolvedOnly) =>
+                      setCommentFilter((value) => ({ ...value, unresolvedOnly }))
+                    }
+                  >
+                    <T>Unresolved discussions only</T>
+                  </MenuCheckboxItem>
+                  <MenuCheckboxItem
+                    disabled={commentFilter.unresolvedOnly}
+                    checked={pullRequestCommentVisibility(commentFilter).resolved}
                     closeOnClick={false}
                     onCheckedChange={(resolved) =>
                       setCommentFilter((value) => ({ ...value, resolved }))

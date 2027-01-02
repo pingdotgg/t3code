@@ -12,7 +12,10 @@ import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestReviewerEntries } from "@t3tools/client-runtime/pull-request-reviewers";
-import { matchesPullRequestCommentFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import {
+  matchesPullRequestCommentFilter,
+  pullRequestActivityVisibility,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import {
@@ -633,13 +636,28 @@ export function pullRequestConversationItemComments(
   return item.kind === "comment" ? [item.comment] : [item.root, ...item.replies];
 }
 
+interface CommentFilter {
+  readonly bots: boolean;
+  readonly resolved: boolean;
+  readonly unresolvedOnly?: boolean;
+}
+
+export function pullRequestCommentVisibility(filter: CommentFilter) {
+  return pullRequestActivityVisibility({
+    kind: filter.unresolvedOnly ? "unresolved" : "comments",
+    resolved: filter.resolved,
+  });
+}
+
 export function filterPullRequestConversationItems(
   items: ReadonlyArray<PullRequestConversationItem>,
-  filter: { readonly bots: boolean; readonly resolved: boolean },
+  filter: CommentFilter,
   provider?: PullRequestDetail["provider"],
 ): ReadonlyArray<PullRequestConversationItem> {
+  const visible = pullRequestCommentVisibility(filter);
   return items.filter((item) => {
-    if (!filter.resolved && item.kind === "thread" && item.thread.isResolved) return false;
+    if (item.kind === "comment" && !visible.comments) return false;
+    if (item.kind === "thread" && item.thread.isResolved && !visible.resolved) return false;
     // Matching any member keeps the finding beside a human reply to a bot.
     return pullRequestConversationItemComments(item).some((comment) =>
       matchesPullRequestCommentFilter(comment, filter, provider),

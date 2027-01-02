@@ -3,7 +3,10 @@ import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
-import type { ActivityFilter } from "@t3tools/client-runtime/pull-request-activity-filter";
+import {
+  pullRequestActivityVisibility,
+  type ActivityFilter,
+} from "@t3tools/client-runtime/pull-request-activity-filter";
 
 export function PullRequestActivityFilters({
   value,
@@ -18,6 +21,7 @@ export function PullRequestActivityFilters({
   const kinds = [
     { id: "all", title: gt`All activity` },
     { id: "comments", title: gt({ context: "activity filter" })`Comments` },
+    { id: "unresolved", title: gt({ context: "review thread state" })`Unresolved` },
     { id: "commits", title: gt({ context: "activity filter" })`Commits` },
   ] as const;
   return (
@@ -49,7 +53,8 @@ export function PullRequestActivityFilters({
             {
               id: "resolved",
               title: gt`Resolved or dismissed`,
-              state: value.resolved ? "on" : "off",
+              attributes: { disabled: value.kind === "unresolved" },
+              state: pullRequestActivityVisibility(value).resolved ? "on" : "off",
             },
           ]}
           onPressAction={({ nativeEvent: { event } }) => {
