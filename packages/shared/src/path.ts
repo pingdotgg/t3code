@@ -45,7 +45,7 @@ function isRootPath(value: string): boolean {
   return value === "/" || value === "\\" || /^[a-zA-Z]:[/\\]$/.test(value);
 }
 
-function trimTrailingPathSeparators(value: string): string {
+export function trimTrailingPathSeparators(value: string): string {
   if (value.length === 0 || isRootPath(value) || /^[a-zA-Z]:$/.test(value)) {
     return value;
   }

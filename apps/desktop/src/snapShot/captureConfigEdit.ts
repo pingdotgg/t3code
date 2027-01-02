@@ -93,10 +93,10 @@ function hyprlandBinds(source: string, lua: boolean) {
   for (const line of source.split(/(?<=\n)/)) {
     const legacy =
       !lua && /^\s*bind([a-z]*)\s*=\s*([^,]*),\s*([^,]*),\s*(.*?)\s*(?:#.*)?$/.exec(line.trimEnd());
-    const modern = lua && /^\s*hl\.bind\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
+    const modern = lua && /^\s*hl\.bind\s*\(\s*(["'])(.*?)\1\s*,(.*)$/.exec(line.trimEnd());
     const global =
       modern &&
-      /^\s*hl\.dsp\.global\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
+      /^\s*hl\.dsp\.global\s*\(\s*(["'])(.*?)\1\s*\)\s*\)\s*;?\s*(?:--.*)?$/.exec(modern[3]!);
     if (legacy) {
       // The d flag inserts a description field before the dispatcher.
       const fields = legacy[4]!.split(",");
@@ -202,11 +202,19 @@ export function editCaptureConfig(
     : hyprlandBinds(source, format === "hyprland-lua").filter(
         (bind) => bind.action === `${appId}:capture-window`,
       );
+  if (operation === "remove") {
+    let shortcut = existing[0]?.keys ?? requestedKeys ?? "Ctrl+Shift+2";
+    try {
+      shortcut = captureConfigKeys(shortcut).label;
+    } catch {
+      // Hand-written bindings may use keys install rejects, such as Mod, $mainMod, or Print.
+    }
+    return { after: removeNodes(source, existing), shortcut };
+  }
   const keys = captureConfigKeys(requestedKeys ?? existing[0]?.keys).label;
-  if (operation === "install" && existing.length === 1 && sameKeys(existing[0]!.keys, keys))
+  if (existing.length === 1 && sameKeys(existing[0]!.keys, keys))
     return { after: source, shortcut: keys };
   let after = removeNodes(source, existing);
-  if (operation === "remove") return { after, shortcut: keys };
   const conflict = niri
     ? niriConfigConflict(after, appId, keys)
     : hyprlandBinds(after, format === "hyprland-lua").some((bind) => sameKeys(bind.keys, keys));

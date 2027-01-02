@@ -205,13 +205,13 @@ function nativeReadOutput(output: string): string {
   return envelope === null ? output : envelope[1] + body.slice(envelope[0].length);
 }
 
-/** OpenCode's shell tool succeeds when the command exits non-zero. */
+/** OpenCode's shell tool succeeds when the command exits non-zero, or when OpenCode 2 times it out. */
 export function openCodeCommandFailed(toolName: string, completedMetadata: unknown): boolean {
+  if (openCodeToolProjectionKind(toolName) !== "command_execution") return false;
   const exitCode = recordNumber(completedMetadata, "exit", "exitCode");
   return (
-    openCodeToolProjectionKind(toolName) === "command_execution" &&
-    exitCode !== undefined &&
-    exitCode !== 0
+    (exitCode !== undefined && exitCode !== 0) ||
+    (completedMetadata as { readonly timeout?: unknown } | null | undefined)?.timeout === true
   );
 }
 

@@ -352,7 +352,10 @@ export function AttachmentStrip(props: {
     ? VOICE_HEIGHT
     : TILE;
   return (
-    <ScrollView layout={{ flex: undefined, flexDirection: "row", height }}>
+    <ScrollView
+      showsHorizontalScrollIndicator={false}
+      layout={{ flex: undefined, flexDirection: "row", height }}
+    >
       <ScrollViewContent layout={{ flexDirection: "row", gap: 10 }}>
         {props.queued.map((attachment) => (
           <View key={attachment.id} layout={tileLayout(attachment)}>

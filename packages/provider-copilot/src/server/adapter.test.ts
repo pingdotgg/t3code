@@ -2,6 +2,7 @@ import { CopilotClient } from "@microsoft/copilot-sdk";
 import { assert, describe, it, vi } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { TOOL_STOPPED_AWAITING_APPROVAL } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -91,6 +92,36 @@ const launchBackgroundAgent = (session: FakeCopilotSession, message: CopilotMess
 const startBackgroundAgent = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
   launchBackgroundAgent(session, message);
   session.say("Launched");
+  session.idle();
+};
+
+const startBackgroundShell = (session: FakeCopilotSession, message: CopilotMessageOptions) => {
+  session.readPrompt(message);
+  session.emit("tool.execution_start", {
+    toolCallId: "shell-1",
+    toolName: "bash",
+    arguments: { command: "make test", mode: "async" },
+  });
+  session.tasks = [
+    {
+      id: "tests",
+      type: "shell",
+      status: "running",
+      executionMode: "background",
+      command: "make test",
+      description: "Run tests",
+    } as never,
+  ];
+  session.emit("session.background_tasks_changed");
+  session.emit("tool.execution_complete", {
+    toolCallId: "shell-1",
+    success: true,
+    result: {
+      content: "<command started in background with shellId: tests>",
+      structuredContent: { shellId: "tests" },
+    },
+  });
+  session.say("Started");
   session.idle();
 };
 
@@ -362,37 +393,7 @@ describe("CopilotAdapter", () => {
     it.effect("shows a background command's output and exit code after the turn has ended", () =>
       Effect.scoped(
         Effect.gen(function* () {
-          const { copilot, harness, thread } = yield* open({
-            onSend: (session, message) => {
-              session.readPrompt(message);
-              session.emit("tool.execution_start", {
-                toolCallId: "shell-1",
-                toolName: "bash",
-                arguments: { command: "make test", mode: "async" },
-              });
-              session.tasks = [
-                {
-                  id: "tests",
-                  type: "shell",
-                  status: "running",
-                  executionMode: "background",
-                  command: "make test",
-                  description: "Run tests",
-                } as never,
-              ];
-              session.emit("session.background_tasks_changed");
-              session.emit("tool.execution_complete", {
-                toolCallId: "shell-1",
-                success: true,
-                result: {
-                  content: "<command started in background with shellId: tests>",
-                  structuredContent: { shellId: "tests" },
-                },
-              });
-              session.say("Started");
-              session.idle();
-            },
-          });
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
           yield* thread.turn("Run the tests");
           const command = () =>
             harness
@@ -573,6 +574,30 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect("Stop clears a background command that Copilot ends without reporting it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          const { turn } = yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const beforeStop = harness.events().length;
+          copilot.session.tasks = [];
+          yield* turn.interrupt({ requestRuntimeRestart: true });
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            (event) =>
+              harness.events().slice(beforeStop).includes(event) &&
+              event.providerThread.pendingBackgroundTasks?.length === 0,
+          );
+          assert.include(copilot.session.calls, "cancelTask:tests");
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
+        }),
+      ),
+    );
+
     it.effect.each([
       { mode: "approval-required", humanOnly: false },
       { mode: "auto-accept-edits", humanOnly: false },
@@ -599,6 +624,38 @@ describe("CopilotAdapter", () => {
           assert.equal(result, "refused");
         }),
       ),
+    );
+
+    it.effect.each([false, true])(
+      "marks a stopped edit as never run only while its approval is unanswered (approved: %s)",
+      (approved) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { harness, thread } = yield* open({
+              runtimeMode: "approval-required",
+              onSend: (session, message) => {
+                session.readPrompt(message);
+                session.emit("tool.execution_start", {
+                  toolCallId: "write-1",
+                  toolName: "edit",
+                  arguments: { path: `${CWD}/a.ts`, old_str: "a", new_str: "b" },
+                });
+                void askToWrite(session, `${CWD}/a.ts`);
+              },
+            });
+            const turn = yield* thread.startTurn("Edit it");
+            const pending = yield* turn.awaitRequest();
+            if (approved) yield* turn.respond({ requestId: pending.id, decision: "accept" });
+            yield* turn.interrupt();
+            yield* turn.awaitTerminal();
+            const edit = harness.turnItems(turn).find(({ type }) => type === "file_change");
+            assert.equal(edit?.status, "interrupted");
+            assert.equal(
+              edit?.toolNonExecutionKind,
+              approved ? undefined : TOOL_STOPPED_AWAITING_APPROVAL,
+            );
+          }),
+        ),
     );
 
     it.effect("asks for the consent an MCP server wants and passes the answer on", () =>
@@ -752,6 +809,31 @@ describe("CopilotAdapter", () => {
           session.tasks = [];
           yield* thread.rollback();
           assert.isEmpty(session.history);
+        }),
+      ),
+    );
+
+    it.effect("rewinds only once every background command has ended, then clears them", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const { copilot, harness, thread } = yield* open({ onSend: startBackgroundShell });
+          yield* thread.turn("Run the tests");
+          yield* harness.awaitEventOf(
+            "provider_thread.updated",
+            ({ providerThread }) => providerThread.pendingBackgroundTasks?.[0]?.taskId === "tests",
+          );
+          const { session } = copilot;
+          session.canCancelTask = false;
+          // Copilot has not announced this one, so the thread does not show it yet.
+          session.tasks = [{ id: "unseen", type: "shell", status: "running" } as never];
+          yield* Effect.flip(thread.rollback());
+          assert.isNotEmpty(session.history);
+
+          session.tasks = [];
+          const { providerThread } = yield* thread.rollback();
+          assert.isEmpty(session.history);
+          assert.deepEqual(providerThread.pendingBackgroundTasks, []);
+          assert.isFalse(yield* harness.session.hasPendingBackgroundWork ?? Effect.succeed(true));
         }),
       ),
     );

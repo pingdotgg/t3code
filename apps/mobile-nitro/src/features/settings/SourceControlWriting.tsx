@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import {
+  pendingModelWritesAtom,
+  withPendingModelWrites,
+} from "@t3tools/client-runtime/settings-save-queue";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import {
@@ -183,7 +187,10 @@ function ModelRow(props: {
 }) {
   const m = useMessages();
   const { setting, page } = props;
-  const { targets } = page.availability([setting]);
+  const targets = withPendingModelWrites(
+    page.availability([setting]).targets,
+    useAtomValue(pendingModelWritesAtom),
+  );
   // The picker keeps the callback it was opened with while it changes the model's options.
   const latest = useRef(page);
   useLayoutEffect(() => {
@@ -242,6 +249,7 @@ function ModelRow(props: {
                 projectId: target.projectId,
                 selection: mixed ? null : selection,
                 offersProvider: (provider) => providerFitsModelSetting(setting, provider),
+                textGeneration: true,
                 onSelectModel: pick,
               });
             }

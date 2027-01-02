@@ -86,3 +86,26 @@ it("names the custom model field and links its error for screen readers", async 
   await expect.element(input).toHaveAttribute("aria-invalid", "true");
   await expect.element(input).toHaveAccessibleDescription("Enter a model ID.");
 });
+
+it("only cancels a custom model draft on a fresh, unmodified Escape", async () => {
+  const model = { slug: "my-model", name: "my-model", capabilities: null };
+  await using screen = await render(
+    section({ models: [{ ...model, isCustom: true }], customModels: [model] }),
+  );
+  await userEvent.click(screen.getByRole("button", { name: "More actions for my-model" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit name and options" }));
+  const displayName = screen.getByRole("textbox", { name: "Display name", exact: true });
+  await userEvent.fill(displayName, "Renamed");
+  await userEvent.click(screen.getByRole("button", { name: "Custom option" }));
+  const type = screen.getByRole("combobox", { name: "Option type" });
+  await userEvent.click(type);
+  await expect.element(type).toHaveAttribute("aria-expanded", "true");
+
+  await userEvent.keyboard("{Escape>2/}");
+  await expect.element(type).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(displayName);
+  await userEvent.keyboard("{Shift>}{Escape}{/Shift}");
+  await expect.element(displayName).toHaveValue("Renamed");
+  await userEvent.keyboard("{Escape}");
+  await expect.element(displayName).not.toBeInTheDocument();
+});
