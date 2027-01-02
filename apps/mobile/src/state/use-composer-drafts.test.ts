@@ -1901,14 +1901,16 @@ describe("mobile composer drafts", () => {
   it("does not blame storage when the saved drafts cannot be read", async () => {
     vi.useFakeTimers();
     showDialog.mockClear();
+    const dialogShown = new Promise<void>((resolve) => {
+      showDialog.mockImplementationOnce(() => resolve());
+    });
     composerDraftFileMocks.setReadError(new Error("storage unavailable"));
 
     setComposerDraftText("environment-1:thread-1", "typed after a failed read");
     await vi.advanceTimersByTimeAsync(200);
-    vi.useRealTimers();
+    await dialogShown;
 
-    await vi.waitFor(() => expect(showDialog).toHaveBeenCalledOnce());
-    expect(showDialog).toHaveBeenCalledWith(
+    expect(showDialog).toHaveBeenCalledExactlyOnceWith(
       "Draft not saved",
       expect.stringContaining("Your saved drafts could not be read."),
     );
