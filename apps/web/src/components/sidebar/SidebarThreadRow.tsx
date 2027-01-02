@@ -1093,16 +1093,13 @@ const NO_INTENT_PREFETCH = {
 
 const rowToken = (id: SidebarRowItemId): SidebarRowToken => ({ id, form: null, key: id });
 
-/**
- * A captain's card names it and says how its threads are doing, whatever rows show. It coordinates
- * work across repos through its threads, so the bottom line leads with the captain glyph rather than
- * its home project, which would read as a single-repo scope the captain does not have.
- */
+/** A captain's card names it and says how its threads are doing, whatever rows show. */
 const CAPTAIN_CARD_LAYOUT: SidebarRowLayout = {
   top: [rowToken("title")],
   middle: [],
   bottom: [
     rowToken("projectIcon"),
+    rowToken("projectName"),
     rowToken("spacer"),
     rowToken("subagents"),
     rowToken("pullRequest"),
@@ -1140,6 +1137,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   } = props;
   const isCaptain = !!thread.captain;
   const isCaptainCard = isCaptain && variant === "card";
+  // A captain works across projects, so its row names the role instead of its home project.
+  const projectLabel = isCaptain ? gt`Captain` : props.projectDisplayName;
   const layout = isCaptainCard ? CAPTAIN_CARD_LAYOUT : props.layout;
   const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   const threadKey = scopedThreadKey(threadRef);
@@ -1526,7 +1525,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       [pendingSync ? gt`Pending` : topStatus?.label, captainLine?.text]
         .filter(Boolean)
         .join(", ") || null,
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: projectLabel,
     isActive: props.isActive,
   });
 
@@ -1723,7 +1722,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectFavicon = props.project ? (
+  const leadingIcon = isCaptain ? (
+    <ShipWheelIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
+  ) : props.project ? (
     <ProjectFavicon
       project={props.project}
       fallbackProjects={projectIconFallbacks}
@@ -1735,18 +1736,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     />
   ) : null;
-  // A captain's scope is its threads, not its home project, so its card leads with the captain glyph.
-  const captainGlyph = !isCaptainCard ? null : (
-    <SharedTooltipTrigger
-      render={
-        <span role="img" aria-label={gt`Captain`} className="inline-flex shrink-0 items-center" />
-      }
-      side="top"
-      label={gt`Captain`}
-    >
-      <ShipWheelIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
-    </SharedTooltipTrigger>
-  );
   const compactEnvironment =
     props.environmentLabel === null ? null : (
       <SharedTooltipTrigger
@@ -1857,17 +1846,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return isCaptainCard ? captainGlyph : projectFavicon;
+        return leadingIcon;
       case "projectName":
-        return props.projectDisplayName ? (
+        return projectLabel ? (
           <span
             className={cn(
               "truncate font-normal text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
-            dir={textDirection(props.projectDisplayName)}
+            dir={textDirection(projectLabel)}
           >
-            {props.projectDisplayName}
+            {projectLabel}
           </span>
         ) : null;
       case "environment":
@@ -2210,16 +2199,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     DIMMED_PROJECT_ICON_CLASS_NAME,
                 )}
               >
-                {props.project ? (
-                  <ProjectFavicon
-                    project={props.project}
-                    fallbackProjects={projectIconFallbacks}
-                    className="size-4"
-                  />
-                ) : null}
+                {leadingIcon}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline && shows("projectIcon") ? leadingIcon : null}
             {draftIndicator}
             {title}
             {outline ? (

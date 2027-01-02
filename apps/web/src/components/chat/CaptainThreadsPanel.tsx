@@ -500,7 +500,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                         onOpen={open}
                         onRemove={removal(row)}
                       >
-                        <Icon aria-hidden className={cn("size-4 shrink-0", className)} />
+                        <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", className)} />
                         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <span
                             dir={textDirection(title)}

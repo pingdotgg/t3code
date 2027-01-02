@@ -130,6 +130,7 @@ import {
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
+  captainRowIcon,
   HISTORY_ICON_LAYOUT,
   HighlightedTitle,
   renderThreadRowToken,
@@ -963,7 +964,8 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
                 faviconPath: project.faviconPath,
                 projectIcon: project.projectIcon,
               },
-        projectDisplayName: context.projectDisplayName,
+        captain: thread.captain != null,
+        projectDisplayName: thread.captain ? m(msg("Captain")) : context.projectDisplayName,
         projectIconFallbacks: context.projectIconFallbacks,
         branch: thread.branch,
         isWorktree: !project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -1143,20 +1145,23 @@ function defaultThreadCard(
       <View layout={TOP_ROW_LAYOUT}>
         {project === null ? null : (
           <View layout={PROJECT_ICON_WRAP_LAYOUT}>
-            {props.projectIconReplacement ?? (
-              <ProjectFavicon
-                environmentId={thread.environmentId}
-                projectTitle={project.title}
-                workspaceRoot={project.workspaceRoot}
-                faviconPath={project.faviconPath}
-                projectIcon={project.projectIcon}
-                size={PROJECT_ICON_SIZE}
-                opacity={fadeOpacity}
-                {...(context.projectIconFallbacks === undefined
-                  ? {}
-                  : { fallbackProjects: context.projectIconFallbacks })}
-              />
-            )}
+            {props.projectIconReplacement ??
+              (thread.captain ? (
+                captainRowIcon(tone.tertiary, fadeOpacity)
+              ) : (
+                <ProjectFavicon
+                  environmentId={thread.environmentId}
+                  projectTitle={project.title}
+                  workspaceRoot={project.workspaceRoot}
+                  faviconPath={project.faviconPath}
+                  projectIcon={project.projectIcon}
+                  size={PROJECT_ICON_SIZE}
+                  opacity={fadeOpacity}
+                  {...(context.projectIconFallbacks === undefined
+                    ? {}
+                    : { fallbackProjects: context.projectIconFallbacks })}
+                />
+              ))}
           </View>
         )}
         {cardTitleParts === null ? (
@@ -1918,7 +1923,9 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null || !showsSlimProjectIcon ? null : (
+            {inFolder || project === null || !showsSlimProjectIcon ? null : thread.captain ? (
+              captainRowIcon(tone.tertiary, context.selected && snoozedRow ? 1 : SLIM_ICON_OPACITY)
+            ) : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}

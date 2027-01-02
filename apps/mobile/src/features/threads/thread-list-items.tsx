@@ -2494,7 +2494,9 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
     project: props.project,
-    projectDisplayName: props.projectDisplayName,
+    // A captain works across projects, so its row names the role instead of its home project.
+    captain: thread.captain != null,
+    projectDisplayName: thread.captain ? gt`Captain` : props.projectDisplayName,
     projectIconFallbacks,
     branch: thread.branch,
     isWorktree: !props.project?.isScratch && Boolean(thread.worktreePath?.trim()),
@@ -2872,15 +2874,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               props.project &&
               !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
-                  <ProjectFavicon
-                    environmentId={thread.environmentId}
-                    faviconPath={props.project.faviconPath}
-                    projectIcon={props.project.projectIcon}
-                    size={metrics.projectIconSize}
-                    projectTitle={props.project.title}
-                    workspaceRoot={props.project.workspaceRoot}
-                    fallbackProjects={projectIconFallbacks}
-                  />
+                  {threadRowItemNode(
+                    { id: "projectIcon", form: null, key: "projectIcon" },
+                    rowItemContent,
+                    m,
+                  )}
                 </View>
               ) : null}
             </>
@@ -3092,6 +3090,8 @@ export interface ThreadRowItemContent {
         readonly title: string;
       })
     | null;
+  /** Shows the captain symbol where other rows have their project's icon. */
+  readonly captain?: boolean;
   readonly projectDisplayName: string | null;
   readonly projectIconFallbacks?: ComponentProps<typeof ProjectFavicon>["fallbackProjects"];
   readonly branch: string | null;
@@ -3171,7 +3171,14 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon":
-      return project ? (
+      return content.captain ? (
+        <SymbolView
+          name="square.stack.3d.up"
+          size={metrics.projectIconSize}
+          tintColorClassName={tone.icon}
+          type="monochrome"
+        />
+      ) : project ? (
         <ProjectFavicon
           environmentId={content.environmentId}
           faviconPath={project.faviconPath}
