@@ -467,7 +467,7 @@ export const defaultWorkspaceModeAtom = Atom.family(
           projectId,
           projectSettings,
           workspaceRoot: project?.workspaceRoot ?? null,
-          newProjectsRoot: config?.defaultNewProjectsRoot ?? config?.newProjectsRoot,
+          newProjectsRoot: config?.newProjectsRoot,
           projectHasThreads,
         });
       const first = modeWhen(false);

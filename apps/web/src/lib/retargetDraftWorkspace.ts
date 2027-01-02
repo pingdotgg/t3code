@@ -44,7 +44,7 @@ async function newThreadWorkspace(projectRef: ScopedProjectRef, signal: AbortSig
     projectId: projectRef.projectId,
     projectSettings,
     workspaceRoot: project?.workspaceRoot ?? null,
-    newProjectsRoot: serverConfig?.defaultNewProjectsRoot ?? serverConfig?.newProjectsRoot,
+    newProjectsRoot: serverConfig?.newProjectsRoot,
     projectHasThreads:
       readThreadShells().some(
         (thread) =>

@@ -444,7 +444,7 @@ const withLateConfigDiscovery = <E, R>(
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
   options?: {
     readonly discoveryDeltas?: boolean;
-    readonly newProjectsRoot?: (settings: ContractServerSettings) => string;
+    readonly newProjectDestination?: (settings: ContractServerSettings) => string;
   },
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
@@ -607,16 +607,17 @@ const withLateConfigDiscovery = <E, R>(
               settings,
               observability: { ...current.observability, ...telemetryStatus },
             };
-            const newProjectsRoot = options?.newProjectsRoot?.(settings) ?? current.newProjectsRoot;
+            const newProjectDestination =
+              options?.newProjectDestination?.(settings) ?? current.newProjectDestination;
             if (
               event.label === current.environment.label &&
-              newProjectsRoot === current.newProjectsRoot
+              newProjectDestination === current.newProjectDestination
             )
               return [updated, [event.event]];
             // Clients read the label and the projects folder from snapshots, so a change resends one.
             const next = {
               ...updated,
-              ...(newProjectsRoot === undefined ? {} : { newProjectsRoot }),
+              ...(newProjectDestination === undefined ? {} : { newProjectDestination }),
               environment: { ...current.environment, label: event.label },
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
@@ -2347,7 +2348,7 @@ export const layerServerConfigWsRpc = (options: {
       const path = yield* Path.Path;
       const home = yield* HostProcess.HomeDirectory;
       // An unusable setting is shown as typed; creating a project then explains what is wrong.
-      const newProjectsRoot = ({ addProjectBaseDirectory }: ContractServerSettings) =>
+      const newProjectDestination = ({ addProjectBaseDirectory }: ContractServerSettings) =>
         ManagedProjectFolders.resolveNamedProjectsRoot(
           addProjectBaseDirectory,
           managedFolders.namedProjectsRoot,
@@ -2525,8 +2526,8 @@ export const layerServerConfigWsRpc = (options: {
             onNone: () => ({}),
             onSome: (root) => ({ scratchWorkspaceRoot: root }),
           }),
-          newProjectsRoot: newProjectsRoot(currentSettings),
-          defaultNewProjectsRoot: managedFolders.namedProjectsRoot,
+          newProjectsRoot: managedFolders.namedProjectsRoot,
+          newProjectDestination: newProjectDestination(currentSettings),
           ...(lastEventLoopStall === undefined ? {} : { lastEventLoopStall }),
           serverTime: DateTime.formatIso(yield* DateTime.now),
         };
@@ -2923,7 +2924,7 @@ export const layerServerConfigWsRpc = (options: {
                 serverConfig.environment.capabilities.serverUpdateStaging === true
                   ? SubscriptionRef.changes(refusedUpdatesRef)
                   : Stream.empty,
-                { discoveryDeltas: input.discoveryDeltas === true, newProjectsRoot },
+                { discoveryDeltas: input.discoveryDeltas === true, newProjectDestination },
               );
               const knownConfigMatched =
                 input.knownConfigDigest !== undefined &&

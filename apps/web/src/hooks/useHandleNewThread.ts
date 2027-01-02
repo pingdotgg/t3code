@@ -232,9 +232,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           projectFile,
         ),
         workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot:
-          environmentServerConfigs.get(projectRef.environmentId)?.defaultNewProjectsRoot ??
-          environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
+        newProjectsRoot: environmentServerConfigs.get(projectRef.environmentId)?.newProjectsRoot,
         projectHasThreads:
           readThreadShells().some(
             (thread) =>

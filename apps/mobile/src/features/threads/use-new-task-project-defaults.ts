@@ -71,7 +71,7 @@ export function useNewTaskProjectDefaults(project: EnvironmentProject | null, lo
         projectId: project?.id ?? null,
         projectSettings,
         workspaceRoot: project?.workspaceRoot ?? null,
-        newProjectsRoot: serverConfig?.defaultNewProjectsRoot ?? serverConfig?.newProjectsRoot,
+        newProjectsRoot: serverConfig?.newProjectsRoot,
         projectHasThreads,
       });
   // While t3.json loads, the environment default is provisional; t3.json may replace it.
