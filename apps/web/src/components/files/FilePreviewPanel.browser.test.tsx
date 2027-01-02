@@ -1,5 +1,6 @@
 import { DEFAULT_THEMES, preloadHighlighter, VirtualizedFile } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EditorId } from "@t3tools/contracts/editor";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
@@ -28,6 +29,9 @@ const state = vi.hoisted(() => ({
   browserAssetMints: 0,
   openedBrowserUrls: [] as string[],
   diffWorkersReady: true,
+  connectionTarget: undefined as
+    | import("@t3tools/client-runtime/connection").ConnectionTarget
+    | undefined,
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
@@ -62,6 +66,13 @@ vi.mock(import("~/remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenState: () => ({ mode: "local-exec" }) as never,
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
+}));
+vi.mock(import("~/state/presentation"), async (original) => ({
+  ...(await original()),
+  useEnvironmentPresentation: (() => ({
+    isReady: true,
+    presentation: state.connectionTarget ? { entry: { target: state.connectionTarget } } : null,
+  })) as never,
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
   ...(await original()),
@@ -238,6 +249,7 @@ function setup() {
   state.assetResources = [];
   state.openedBrowserUrls = [];
   state.diffWorkersReady = true;
+  state.connectionTarget = undefined;
   let mints = 0;
   state.mintUrl.mockReset().mockImplementation(async () => `/assets/report.docx?mint=${++mints}`);
   state.writeFile.mockReset().mockResolvedValue(AsyncResult.success(undefined));
@@ -271,6 +283,7 @@ function filePreview(
   workspaceMutationId: string | null = null,
   reveal: { line: number; requestId: number } | null = null,
   thread = threadRef,
+  availableEditors: ReadonlyArray<EditorId> = [],
 ) {
   return (
     <FilePreviewPanel
@@ -281,7 +294,7 @@ function filePreview(
       threadRef={thread}
       composerDraftTarget={thread}
       keybindings={[]}
-      availableEditors={[]}
+      availableEditors={availableEditors}
       openInShortcutEnabled={false}
       revealLine={reveal?.line ?? null}
       revealRequestId={reveal?.requestId ?? 0}
@@ -1060,6 +1073,34 @@ describe("open file in preview browser", () => {
     expect(state.openedBrowserUrls[1], "the second click reused the first signed URL").not.toBe(
       state.openedBrowserUrls[0],
     );
+  });
+});
+
+describe("open file in editor", () => {
+  it.each([
+    {
+      name: "a desktop WSL backend with an editor",
+      id: "local:wsl:Ubuntu",
+      editors: ["vscode"],
+      shown: true,
+    },
+    {
+      name: "a desktop WSL backend without editors",
+      id: "local:wsl:Ubuntu",
+      editors: [],
+      shown: false,
+    },
+    { name: "another saved environment", id: "saved", editors: ["vscode"], shown: false },
+  ] as const)("$name: shown is $shown", async ({ id, editors, shown }) => {
+    using _settings = setup();
+    state.connectionTarget = { _tag: "BearerConnectionTarget", connectionId: id } as never;
+    state.file = { relativePath: "a.ts", contents: "a", byteLength: 1, truncated: false };
+    await using screen = await render(filePreview("a.ts", null, null, threadRef, editors));
+    await expect.element(screen.getByRole("button", { name: /word wrap/ })).toBeVisible();
+
+    expect(
+      screen.container.querySelector('[aria-label="Open file in preferred editor"]') !== null,
+    ).toBe(shown);
   });
 });
 
