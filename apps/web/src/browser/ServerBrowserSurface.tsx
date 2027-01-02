@@ -2,6 +2,7 @@ import {
   createPreviewFramePainter,
   createPreviewStreamClient,
   previewStreamControlLabel,
+  previewStreamKey,
   previewStreamModifiers,
   previewStreamShortcutEditsInput,
   type PreviewStreamClient,
@@ -907,7 +908,8 @@ export function ServerBrowserSurface(props: {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
+    const key = previewStreamKey(event);
+    if (shortcut && key.toLowerCase() === "v") return;
     if (event.shiftKey && event.key === "Insert") return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
@@ -920,11 +922,7 @@ export function ServerBrowserSurface(props: {
     const keyId = event.code || event.key;
     if (keyId) {
       if (action === "down") {
-        pressedKeysRef.current.set(keyId, {
-          key: event.key,
-          code: event.code,
-          keyCode: event.keyCode,
-        });
+        pressedKeysRef.current.set(keyId, { key, code: event.code, keyCode: event.keyCode });
       } else {
         pressedKeysRef.current.delete(keyId);
       }
@@ -932,7 +930,7 @@ export function ServerBrowserSurface(props: {
     send({
       type: "key",
       action,
-      key: event.key,
+      key,
       code: event.code,
       keyCode: event.keyCode,
       ...(action === "down" && text !== undefined ? { text } : {}),
@@ -948,7 +946,7 @@ export function ServerBrowserSurface(props: {
       event.ctrlKey !== event.metaKey &&
       !event.altKey &&
       !event.shiftKey &&
-      ["c", "x"].includes(event.key.toLowerCase());
+      ["c", "x"].includes(key.toLowerCase());
     // The app skips its own shortcuts for a cancelled key, so leave a bound one alone.
     if (
       copiesOrCuts ||

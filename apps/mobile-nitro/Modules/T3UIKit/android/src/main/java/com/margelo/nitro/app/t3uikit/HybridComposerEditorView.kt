@@ -102,14 +102,14 @@ private constructor(
     set(value) {
       if (field == value) return
       field = value
-      parseColor(value)?.let { editor.setTextColor(it) }
+      parseCssColor(value)?.let { editor.setTextColor(it) }
     }
 
   override var placeholderColor: String = ""
     set(value) {
       if (field == value) return
       field = value
-      parseColor(value)?.let { editor.setHintTextColor(it) }
+      parseCssColor(value)?.let { editor.setHintTextColor(it) }
     }
 
   override var fontSize: Double = 17.0
@@ -374,18 +374,6 @@ private constructor(
       val editor = ComposerEditText(AndroidHost.context)
       return HybridComposerEditorView(ViewState(editor), editor)
     }
-
-    internal fun parseColor(value: String): Int? =
-      try {
-        val text = value.trim()
-        if (text.length == 9 && text.startsWith("#")) {
-          Color.parseColor("#" + text.substring(7) + text.substring(1, 7))
-        } else {
-          Color.parseColor(text)
-        }
-      } catch (_: IllegalArgumentException) {
-        null
-      }
   }
 }
 
@@ -597,7 +585,7 @@ class ComposerEditText(context: Context) : EditText(context) {
       val end = chip.end.toInt()
       if (start < 0 || end <= start || end > editable.length) continue
       if (editable.substring(start, end) != chip.source) continue
-      val color = HybridComposerEditorView.parseColor(chip.color) ?: defaultColor
+      val color = parseCssColor(chip.color) ?: defaultColor
       editable.setSpan(
         ComposerChipSpan(chip, density, maxWidth, color),
         start,

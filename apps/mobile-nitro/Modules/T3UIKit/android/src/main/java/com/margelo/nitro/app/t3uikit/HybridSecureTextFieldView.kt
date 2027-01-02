@@ -124,18 +124,9 @@ private constructor(
     if (!styleDirty) return
     styleDirty = false
     input.hint = placeholder
-    input.setTextColor(parseColor(textColor, Color.BLACK))
-    input.setHintTextColor(parseColor(placeholderColor, Color.GRAY))
+    input.setTextColor(parseCssColor(textColor) ?: Color.BLACK)
+    input.setHintTextColor(parseCssColor(placeholderColor) ?: Color.GRAY)
     input.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (fontSize > 0) fontSize.toFloat() else 17f)
-  }
-
-  private fun parseColor(value: String, fallback: Int): Int {
-    if (value.isBlank()) return fallback
-    return try {
-      Color.parseColor(value.trim())
-    } catch (_: IllegalArgumentException) {
-      fallback
-    }
   }
 
   companion object : HybridSecureTextFieldViewSpec.Companion {

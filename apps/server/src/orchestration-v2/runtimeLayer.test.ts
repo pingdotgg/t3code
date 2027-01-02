@@ -103,9 +103,13 @@ import * as EventSink from "./EventSink.ts";
 import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
 import * as EventStore from "./EventStore.ts";
 import {
+  makeMessage,
+  makeProviderThread,
   makeRun,
   makeThread,
   makeTurnItem,
+  messageUpdatedEvent,
+  providerThreadUpdatedEvent,
   runEvent,
   threadCreatedEvent,
   turnItemUpdatedEvent,
@@ -4204,82 +4208,154 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
       }),
   );
 
-  it.effect("archives an agent's own thread when Stop ends its last subagent", () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("archive-after-stop");
-      const run = makeRun(threadId, RunId.make("archive-after-stop"), now, { status: "running" });
-      const item = makeTurnItem(threadId, TurnItemId.make("archive-after-stop"), now, {
-        type: "subagent",
-        runId: run.id,
-        status: "running",
-        subagentId: NodeId.make("archive-after-stop"),
-        origin: "provider_native",
-        driver,
-        providerInstanceId: run.providerInstanceId,
-        childThreadId: null,
-        prompt: "Review the change.",
-        result: null,
-      });
-      yield* eventSink.write({
-        events: [
-          threadCreatedEvent("archive-thread", makeThread(threadId, now)),
-          runEvent("archive-run", "run.created", run),
-          turnItemUpdatedEvent("archive-subagent", item),
-        ],
-      });
-
-      const attempted = yield* Deferred.make<void>();
-      const close = orchestrator.closeThreadIfUnchanged;
-      using _close = vi
-        .spyOn(orchestrator, "closeThreadIfUnchanged")
-        .mockImplementationOnce((input) =>
-          close(input).pipe(Effect.ensuring(Deferred.succeed(attempted, undefined))),
-        );
-      const result = yield* threadManagement.closeThread({
-        action: "archive",
-        threadId,
-        commandId: CommandId.make("archive-after-stop"),
-        byOwnAgent: true,
-      });
-      assert.deepEqual(result, { archivesWhenTurnEnds: true });
-      yield* eventSink.write({
-        events: [
-          runEvent("archive-completed", "run.updated", {
-            ...run,
+  it.effect.each([
+    { action: "archive", work: "subagent", ending: "Stop" },
+    { action: "settle", work: "subagent", ending: "Stop" },
+    { action: "settle", work: "subagent", ending: "a Stop recorded before the wait" },
+    { action: "settle", work: "provider task", ending: "Stop" },
+    { action: "settle", work: "provider task", ending: "a follow-up turn" },
+  ] as const)(
+    "applies an agent's $action of its own thread once its $work ends with $ending",
+    ({ action, work, ending }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const now = yield* DateTime.now;
+        const key = `${action}-${work}-${ending}`.replaceAll(" ", "-");
+        const threadId = ThreadId.make(key);
+        const providerThreadId = ProviderThreadId.make(key);
+        const run = makeRun(threadId, RunId.make(key), now, {
+          status: "running",
+          providerThreadId,
+        });
+        const subagent = makeTurnItem(threadId, TurnItemId.make(key), now, {
+          type: "subagent",
+          runId: run.id,
+          status: "running",
+          subagentId: NodeId.make(key),
+          origin: "provider_native",
+          driver,
+          providerInstanceId: run.providerInstanceId,
+          childThreadId: null,
+          prompt: "Review the change.",
+          result: null,
+        });
+        const providerThread = makeProviderThread(threadId, providerThreadId, now, {
+          pendingBackgroundTasks:
+            work === "subagent"
+              ? []
+              : [{ taskId: "build", kind: "command", awaited: true, description: "Build" }],
+        });
+        const workEnded =
+          work === "subagent"
+            ? turnItemUpdatedEvent(`${key}-work-ended`, {
+                ...subagent,
+                status: "interrupted",
+                completedAt: now,
+              })
+            : providerThreadUpdatedEvent(`${key}-work-ended`, {
+                ...providerThread,
+                pendingBackgroundTasks: [],
+              });
+        const turnEnded = runEvent(`${key}-completed`, "run.updated", {
+          ...run,
+          status: "completed",
+          completedAt: now,
+        });
+        const stop = turnItemUpdatedEvent(
+          `${key}-stop`,
+          makeTurnItem(threadId, TurnItemId.make(`${key}-stop`), now, {
+            type: "run_interrupt_request",
+            runId: run.id,
             status: "completed",
-            completedAt: now,
+            message: "Stopped by user",
           }),
-        ],
-      });
-      yield* Deferred.await(attempted);
-      assert.isNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
+        );
+        yield* eventSink.write({
+          events: [
+            threadCreatedEvent(
+              `${key}-thread`,
+              makeThread(threadId, now, { activeProviderThreadId: providerThreadId }),
+            ),
+            providerThreadUpdatedEvent(`${key}-provider-thread`, providerThread),
+            runEvent(`${key}-run`, "run.created", run),
+            ...(work === "subagent" ? [turnItemUpdatedEvent(`${key}-subagent`, subagent)] : []),
+          ],
+        });
 
-      yield* eventSink.write({
-        events: [
-          turnItemUpdatedEvent(
-            "archive-stop-request",
-            makeTurnItem(threadId, TurnItemId.make("archive-stop-request"), now, {
-              type: "run_interrupt_request",
-              runId: run.id,
-              message: "Stopped by user",
-            }),
-          ),
-          turnItemUpdatedEvent("archive-stop", {
-            ...item,
-            status: "interrupted",
-            completedAt: now,
-          }),
-        ],
-      });
-      yield* orchestrator
-        .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "thread.archived" })
-        .pipe(Stream.runHead);
-      assert.isNotNull((yield* orchestrator.getThreadProjection(threadId)).thread.archivedAt);
-    }),
+        const attempts = yield* Queue.unbounded<RunId>();
+        const close = orchestrator.closeThreadIfUnchanged;
+        using _close = vi
+          .spyOn(orchestrator, "closeThreadIfUnchanged")
+          .mockImplementation((input) =>
+            close(input).pipe(Effect.ensuring(Queue.offer(attempts, input.expectedLatestRunId))),
+          );
+        const isClosed = orchestrator
+          .getThreadProjection(threadId)
+          .pipe(
+            Effect.map(({ thread }) =>
+              action === "archive"
+                ? thread.archivedAt !== null
+                : thread.settledOverride === "settled",
+            ),
+          );
+        yield* threadManagement.closeThread({
+          action,
+          threadId,
+          commandId: CommandId.make(key),
+          byOwnAgent: true,
+        });
+        yield* eventSink.write({
+          events: ending === "a Stop recorded before the wait" ? [turnEnded, stop] : [turnEnded],
+        });
+        yield* Queue.take(attempts);
+        assert.isFalse(yield* isClosed);
+
+        if (ending !== "a follow-up turn") {
+          if (ending === "Stop") yield* eventSink.write({ events: [stop] });
+          yield* Queue.take(attempts);
+          assert.isFalse(yield* isClosed);
+        }
+        yield* eventSink.write({ events: [workEnded] });
+        let latestRunId = run.id;
+        if (ending === "a follow-up turn") {
+          const messageId = MessageId.make(`${key}-wake`);
+          const wake = makeRun(threadId, RunId.make(`${key}-wake`), now, {
+            ordinal: 2,
+            status: "running",
+            providerThreadId,
+            userMessageId: messageId,
+          });
+          latestRunId = wake.id;
+          yield* eventSink.write({
+            events: [
+              messageUpdatedEvent(
+                `${key}-wake-message`,
+                makeMessage(threadId, messageId, now, {
+                  runId: wake.id,
+                  role: "user",
+                  createdBy: "agent",
+                  creationSource: "provider",
+                  notification: {
+                    source: { kind: "command" },
+                    outcome: "completed",
+                    summary: "Build finished",
+                  },
+                }),
+              ),
+              runEvent(`${key}-wake-created`, "run.created", wake),
+              runEvent(`${key}-wake-completed`, "run.updated", {
+                ...wake,
+                status: "completed",
+                completedAt: now,
+              }),
+            ],
+          });
+        }
+        assert.equal(yield* Queue.take(attempts), latestRunId);
+        assert.isTrue(yield* isClosed);
+      }),
   );
 
   it.effect.each([
@@ -5615,6 +5691,91 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           result: null,
         });
       }),
+  );
+
+  it.effect("startup recovery cancels a task whose thread was deleted right before the stop", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const parentThreadId = ThreadId.make("delegate-deleted-before-stop");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${parentThreadId}:create`),
+        threadId: parentThreadId,
+        projectId: ProjectId.make(`${parentThreadId}:project`),
+        title: "Delegating parent",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: process.cwd(),
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${parentThreadId}:message`),
+        threadId: parentThreadId,
+        messageId: MessageId.make(`${parentThreadId}:message`),
+        text: "Delegate a review",
+        attachments: [],
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
+      const parentRun = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`${parentThreadId}:delegate`),
+        parentThreadId,
+        parentRunId: parentRun.id,
+        parentNodeId: parentRun.rootNodeId!,
+        task: "Review the diff",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const childThreadId = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!
+        .childThreadId!;
+      // The task's own delegate is deleted with it and must not hold its result back.
+      const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+      yield* orchestrator.dispatch({
+        type: "delegated_task.request",
+        commandId: CommandId.make(`${childThreadId}:delegate`),
+        parentThreadId: childThreadId,
+        parentRunId: childRun.id,
+        parentNodeId: childRun.rootNodeId!,
+        task: "Review the tests",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        completionWake: "always",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      // Startup recovery's command prefix skips the reaction that tells the parent, as a stop does.
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make(`command:runtime-reconcile:${childThreadId}:delete`),
+        threadId: childThreadId,
+      });
+      const child = yield* orchestrator.getThreadProjection(childThreadId);
+      assert.isNotNull(child.thread.deletedAt);
+      assert.deepEqual(
+        child.runs.map((run) => run.status),
+        ["cancelled"],
+      );
+
+      yield* orchestrator.recoverDelegatedTasks;
+      const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+      assert.deepEqual(
+        parent.subagents.map((task) => task.status),
+        ["cancelled"],
+      );
+    }),
   );
 });
 

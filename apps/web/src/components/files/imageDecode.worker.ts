@@ -96,8 +96,15 @@ function validateHeif(bytes: ArrayBuffer) {
   if (!found) throw new PreviewError({ code: "heif-no-dimensions" });
 }
 
+function lzwCodeAt(bytes: Uint8Array, bit: number, bits: number) {
+  let code = 0;
+  for (const end = bit + bits; bit < end; bit++)
+    code = (code << 1) | ((bytes[bit >> 3]! >> (7 - (bit & 7))) & 1);
+  return code;
+}
+
 // Count LZW output without building strings before the decoder allocates its strip buffer.
-function validateLzw(bytes: Uint8Array, limit: number) {
+function validateLzw(bytes: Uint8Array, limit: number, required: number) {
   const lengths = new Uint16Array(4096).fill(1, 0, 256);
   let bits = 9;
   let bit = 0;
@@ -105,9 +112,8 @@ function validateLzw(bytes: Uint8Array, limit: number) {
   let previous = 0;
   let total = 0;
   while (bit + bits <= bytes.length * 8) {
-    let code = 0;
-    for (let index = 0; index < bits; index++, bit++)
-      code = (code << 1) | ((bytes[bit >> 3]! >> (7 - (bit & 7))) & 1);
+    const code = lzwCodeAt(bytes, bit, bits);
+    bit += bits;
     if (code === 257) return;
     if (code === 256) {
       bits = 9;
@@ -121,7 +127,16 @@ function validateLzw(bytes: Uint8Array, limit: number) {
     if (previous) {
       if (next >= 4096) throw new PreviewError({ code: "tiff-lzw-invalid" });
       lengths[next++] = previous + 1;
-      if (next === (1 << bits) - 1 && bits < 12) bits++;
+      if (next === (1 << bits) - 1 && bits < 12) {
+        // Some writers, such as Windows Photo Viewer, end a strip here without widening the end code.
+        if (
+          total >= required &&
+          bytes.length * 8 - bit < bits + 8 &&
+          lzwCodeAt(bytes, bit, bits) === 257
+        )
+          return;
+        bits++;
+      }
     }
     previous = length;
   }
@@ -146,8 +161,11 @@ async function validateTiffStrips(bytes: ArrayBuffer, image: import("tiff").Tiff
     if (offset < 0 || size < 1 || offset + size > bytes.byteLength)
       throw new PreviewError({ code: "tiff-strip-invalid" });
     const strip = new Uint8Array(bytes, offset, size);
-    if (image.compression === 5) validateLzw(strip, limit);
-    else if (image.compression === 8 || image.compression === 32946) {
+    if (image.compression === 5) {
+      // The last strip may hold fewer rows; tiles are always full.
+      const left = image.tiled ? limit : (limit / height) * image.height - expanded;
+      validateLzw(strip, limit, Math.min(limit, left));
+    } else if (image.compression === 8 || image.compression === 32946) {
       const reader = new Blob([strip])
         .stream()
         .pipeThrough(new DecompressionStream("deflate"))

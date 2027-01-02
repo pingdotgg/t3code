@@ -15,6 +15,7 @@ import {
   removedInstanceManagedAgent,
   settleProviderInstanceSave,
 } from "@t3tools/client-runtime/provider-instance-settings";
+import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthProvidersManageScope, AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -31,7 +32,6 @@ import { serverEnvironment } from "../../state/server";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { SettingsTarget } from "./settings-environment-filter";
-import { resolveMobileSettingsTargets } from "./settings-scoped-server";
 import { useSettingsWriter } from "./useSettingsWriter";
 
 const NO_PROVIDERS: readonly ServerProvider[] = [];
@@ -52,7 +52,7 @@ export function useProviderInstanceEditor(
   const gt = useGT();
   const m = useMessages();
   const { environmentId } = environment;
-  const { settings } = environment.serverConfig;
+  const { settings, managedPolicy } = environment.serverConfig;
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? NO_PROVIDERS;
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, COMMAND_OPTIONS);
@@ -60,7 +60,7 @@ export function useProviderInstanceEditor(
     serverEnvironment.uninstallAcpRegistryManagedBinary,
     COMMAND_OPTIONS,
   );
-  const writeSettings = useSettingsWriter();
+  const saveSettings = useSettingsWriter();
   const session = useAtomValue(environmentSession.sessionStateAtom(environmentId));
   const canSetProjectEnabled =
     projectIds !== null &&
@@ -102,6 +102,7 @@ export function useProviderInstanceEditor(
       async () => {
         const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
           settings,
+          managedPolicy,
           providers,
           instanceId,
           previous: row.explicitInstance ?? { driver: row.driver },
@@ -174,24 +175,19 @@ export function useProviderInstanceEditor(
   function setProjectEnabled(enabled: boolean | undefined) {
     if (projectIds === null || !canSetProjectEnabled) return;
     void run(async () => {
-      await writeSettings(
-        resolveMobileSettingsTargets(
-          [environment],
-          projectIds.map((id) => ({ environmentId, id })),
+      await saveSettings([environment], (current) =>
+        planEnvironmentPatches(
+          current,
+          (_environmentId, latest) => ({
+            projectSettingsOverrides: buildProviderInstanceOverridePatch(
+              latest,
+              projectIds,
+              instanceId,
+              enabled,
+            ),
+          }),
+          m,
         ),
-        () => [
-          {
-            environmentId,
-            patch: {
-              projectSettingsOverrides: buildProviderInstanceOverridePatch(
-                settings,
-                projectIds,
-                instanceId,
-                enabled,
-              ),
-            },
-          },
-        ],
       );
       return true;
     }, false);

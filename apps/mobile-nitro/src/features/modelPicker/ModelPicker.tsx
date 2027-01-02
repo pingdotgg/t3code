@@ -15,7 +15,6 @@ import {
   shownModelFavorites,
 } from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { managedRuntimeModeDenial } from "@t3tools/contracts/managedPolicy";
@@ -98,6 +97,7 @@ import {
   withOption,
 } from "./modelOptions.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "./ProviderIcon.tsx";
+import { saveEnvironmentSettings } from "../settings/settingsWrites.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 export type DraftModelPickerTarget = {
@@ -960,11 +960,7 @@ function ModelPickerContent() {
           patch,
           settings: serverEnvironment.settingsValueAtom(environmentId),
           sessions: environmentCatalog.sessionGenerationAtom(environmentId),
-          send: (patch) =>
-            runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-              environmentId,
-              input: { patch },
-            }),
+          send: (patch) => saveEnvironmentSettings(environmentId, patch),
         });
       },
       setOption: (id, value) => {

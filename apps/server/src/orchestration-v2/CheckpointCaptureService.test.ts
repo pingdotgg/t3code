@@ -982,17 +982,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         // The summary's reads run side by side, so only which commands ran is fixed.
         assert.deepEqual(
           committed.commands.toSorted(),
-          [
-            ...snapshot,
-            "diff",
-            "version",
-            "rev-list",
-            "diff",
-            "diff",
-            "log",
-            "log",
-            "log",
-          ].toSorted(),
+          [...snapshot, "diff", "version", "rev-list", "diff", "diff", "log", "log"].toSorted(),
         );
         // An index that only Git can compare, as every large one: with nothing new staged, no
         // ls-files lists the repository's ignored paths.

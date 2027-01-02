@@ -1,3 +1,8 @@
+import {
+  webhookDeliveryLabel,
+  webhookPromptTitle,
+} from "@t3tools/client-runtime/scheduled-task-deliveries";
+import { SCHEDULED_TASK_RUN_STATUS_LABELS } from "@t3tools/client-runtime/scheduled-task-runs";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useAtomValue } from "@effect/atom-react";
@@ -102,7 +107,7 @@ import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSe
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
+import { webhookAddress, webhookHoldNote } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { ScheduledRelativeLabel } from "./ScheduledRelativeLabel";
@@ -134,6 +139,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -146,7 +152,6 @@ import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   scheduleDraftErrors,
-  webhookDeliveryLabel,
   defaultScheduledTaskProjectId,
   matchesScheduledTaskScope,
   scheduleFromDraft,
@@ -419,13 +424,6 @@ function deliveryOutcomeVariant(outcome: string) {
   if (outcome === "dispatch_failed" || outcome === "rejected_signature") return "error";
   return "outline";
 }
-
-const RUN_STATUS_LABELS: Record<ScheduledTask["lastRunStatus"], string | Msg> = {
-  never: msg("Never run"),
-  running: msg({ context: "scheduled task run status" })`Running`,
-  succeeded: msg("Succeeded"),
-  failed: msg({ context: "scheduled task run status" })`Failed`,
-};
 
 function statusVariant(status: ScheduledTask["lastRunStatus"]) {
   if (status === "failed") return "error";
@@ -1060,10 +1058,10 @@ function ScheduledTaskRow({
             )}
           </span>
           {runStatus === "queued" ? (
-            <Badge variant="outline">{gt({ context: "scheduled task run status" })`Queued`}</Badge>
+            <Badge variant="outline">{messages(SCHEDULED_TASK_RUN_STATUS_LABELS.queued)}</Badge>
           ) : runStatus !== "never" ? (
             <Badge variant={statusVariant(runStatus)}>
-              {messages(RUN_STATUS_LABELS[runStatus])}
+              {messages(SCHEDULED_TASK_RUN_STATUS_LABELS[runStatus])}
             </Badge>
           ) : null}
           {task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread" ? (
@@ -1268,9 +1266,7 @@ function WebhookDeliveriesDialog({
                   {selected.error}
                 </p>
               ) : null}
-              <DeliveryBlock
-                title={selected.pendingWindow ? gt`Scheduled run` : gt`Prompt sent to the agent`}
-              >
+              <DeliveryBlock title={messages(webhookPromptTitle(selected))}>
                 {selected.renderedPrompt ??
                   (selected.pendingWindow
                     ? gt`Run scheduled when the window closes; no run started yet.`
@@ -1467,14 +1463,12 @@ function WebhookEndpointField({
 }
 
 function WebhookDeliveryMode({ environmentId }: { readonly environmentId: EnvironmentId }) {
-  const gt = useGT();
+  const messages = useMessages();
   const cloudLink = usePrimaryCloudLinkState();
   if (cloudLink.target?.environmentId !== environmentId || cloudLink.data === null) return null;
   return (
     <p className="text-xs text-muted-foreground">
-      {cloudLink.data.holdWebhooksWhileOffline
-        ? gt`Held for up to 24 hours while this environment is offline. `
-        : gt`Forwarded live. Requests fail while this environment is offline. `}
+      {messages(webhookHoldNote(cloudLink.data.holdWebhooksWhileOffline ?? false))}{" "}
       <Link to="/settings/access" className="underline underline-offset-2">
         <T>Change in Sharing & access</T>
       </Link>
@@ -2371,6 +2365,7 @@ function ScheduledTaskEditorForm({
                     max={MAX_WEBHOOK_DELIVERY_AGE_MINUTES}
                     placeholder={gt`Run every request`}
                     value={draft.maxDeliveryAgeMinutes}
+                    onBeforeInput={insertLocalizedDigits}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
@@ -2427,6 +2422,7 @@ function ScheduledTaskEditorForm({
                     max={3600}
                     placeholder="120"
                     value={draft.coalesceWindowSeconds}
+                    onBeforeInput={insertLocalizedDigits}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
@@ -2610,6 +2606,7 @@ function ScheduledTaskEditorForm({
                   step="any"
                   className="w-24"
                   value={draft.intervalMinutes}
+                  onBeforeInput={insertLocalizedDigits}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
                   }

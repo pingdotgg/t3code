@@ -97,6 +97,7 @@ export type SettingsLinkScreen =
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
+  | { readonly name: "ScheduledTask"; readonly environmentId: string; readonly taskId: string }
   | {
       readonly name: "SourceControlProvider";
       readonly environmentId: string;
@@ -148,6 +149,9 @@ export type SettingsLinkScreen =
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
+        | "ScheduledTaskDeliveries"
+        | "ScheduledTaskDelivery"
+        | "ScheduledTaskSignature"
         | "ScheduledTaskThread"
         | "ToolsServer"
         | "McpServer"
@@ -227,13 +231,15 @@ function decode(segment: string | undefined): string | null {
 
 function decodePathSegments(segments: ReadonlyArray<string>): string | null {
   if (segments.length === 0) return null;
+  // `files//home/a.ts` splits into an empty first segment: the leading slash of an absolute path.
+  const absolute = segments.length > 1 && segments[0] === "";
   const decoded: string[] = [];
-  for (const segment of segments) {
+  for (const segment of absolute ? segments.slice(1) : segments) {
     const part = decode(segment);
     if (part === null) return null;
     decoded.push(part);
   }
-  return decoded.join("/");
+  return `${absolute ? "/" : ""}${decoded.join("/")}`;
 }
 
 function withHost<A extends object>(link: A, host: string | null): A & { readonly host?: string } {
@@ -409,6 +415,12 @@ export function parseAppLink(href: string): AppLink | null {
             ? { name: "ScheduledTaskNew", environmentId }
             : { name: "ScheduledTaskNew" },
         };
+      } else if (segments[1] === "scheduled-tasks" && segments.length === 2) {
+        const environmentId = query.get("environmentId")?.trim();
+        const taskId = query.get("taskId")?.trim();
+        if (environmentId && taskId) {
+          return { kind: "settings", screen: { name: "ScheduledTask", environmentId, taskId } };
+        }
       }
       const page = segments[0] === "connections" ? "environment-new" : (segments[1] ?? "");
       // An own-key check, or `settings/constructor` would open a page named after Object's.

@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
+import { insertLocalizedDigits } from "@t3tools/client-runtime/localized-digits";
 import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
@@ -440,6 +441,14 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
+function isHitAtPoint(element: Element, x: number, y: number): boolean {
+  // Hit-testing never reports these, so whether they are visible here is unknown.
+  if (getComputedStyle(element).pointerEvents === "none") return true;
+  const root = element.getRootNode();
+  const scope = root instanceof ShadowRoot ? root : document;
+  return scope.elementsFromPoint(x, y).includes(element);
+}
+
 function createLabel(): HTMLDivElement {
   const label = document.createElement("div");
   label.setAttribute(OVERLAY_ATTRIBUTE, "");
@@ -608,6 +617,9 @@ function createUnitInput(unit: string, placeholder = "0"): HTMLInputElement {
   input.placeholder = placeholder;
   input.style.paddingRight = "30px";
   input.dataset.unit = unit;
+  input.addEventListener("beforeinput", (event) => {
+    if (!event.isComposing) insertLocalizedDigits(input, event);
+  });
   return input;
 }
 
@@ -1150,10 +1162,17 @@ function startAnnotation(
     }
   };
 
+  // The style controls show the first selection, so removing a later one must keep unsaved input.
+  const deselect = (target: SelectedElement): void => {
+    const wasFirst = selected.values().next().value === target;
+    removeSelected(target);
+    if (wasFirst && editorExpanded) syncStyleControls();
+  };
+
   const toggleSelected = (element: Element, additive: boolean): void => {
     const existing = selected.get(element);
     if (existing) {
-      removeSelected(existing);
+      deselect(existing);
     } else {
       if (!additive) {
         for (const target of Array.from(selected.values())) removeSelected(target);
@@ -1606,14 +1625,20 @@ function startAnnotation(
   const rootResizeObserver = new ResizeObserver(repaint);
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
-    for (const target of Array.from(selected.values()).toReversed()) {
-      const rect = target.element.getBoundingClientRect();
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-        removeSelected(target);
-        updateStatus();
-        return true;
-      }
-    }
+    const targets = Array.from(selected.values())
+      .toReversed()
+      .filter(({ element }) => {
+        const rect = element.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    const removeTarget = (target: SelectedElement): boolean => {
+      deselect(target);
+      updateStatus();
+      return true;
+    };
+    // A selection scrolled out of view keeps its bounds, so what is visible here goes first.
+    const visibleTarget = targets.find(({ element }) => isHitAtPoint(element, x, y));
+    if (visibleTarget) return removeTarget(visibleTarget);
     const regionIndex = regions.findIndex(
       (region) =>
         x >= region.rect.x &&
@@ -1640,7 +1665,7 @@ function startAnnotation(
       updateStatus();
       return true;
     }
-    return false;
+    return targets[0] ? removeTarget(targets[0]) : false;
   };
 
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {
