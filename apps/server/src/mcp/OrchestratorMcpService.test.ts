@@ -4430,6 +4430,29 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
+    it.effect("saves a full-access caller's gate script on a new task", () =>
+      Effect.gen(function* () {
+        const inputs = yield* Ref.make<ReadonlyArray<ScheduledTaskUpsertInput>>([]);
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+          Effect.provide(
+            service(
+              masterRepository,
+              yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
+              inputs,
+            ),
+          ),
+        );
+        yield* mcp.scheduleTask(
+          { ...client, client: { ...client.client!, access: "full-access" } },
+          { projectId, prompt: "Fix the build", schedule, gateScript: "./ci-is-red.sh" },
+        );
+        assert.deepEqual(
+          (yield* Ref.get(inputs)).map((input) => input.gateScript),
+          ["./ci-is-red.sh"],
+        );
+      }),
+    );
+
     it.effect("uses the environment's default model when the project inherits it", () =>
       Effect.gen(function* () {
         const environmentDefault = {
