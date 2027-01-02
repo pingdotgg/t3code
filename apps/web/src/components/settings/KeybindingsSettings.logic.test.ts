@@ -11,6 +11,8 @@ import type { MessageResolver } from "../../i18n/messages";
 import {
   buildKeybindingRows,
   buildWhenVariableOptions,
+  commandLabel,
+  defaultWhenForCommand,
   filterKeybindingRows,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
@@ -338,6 +340,31 @@ describe("KeybindingsSettings.logic", () => {
         },
       },
     });
+  });
+
+  it("lists the unbound All time period with its default condition after the other periods", () => {
+    const rows = buildKeybindingRows(compileResolvedKeybindingsConfig([]), "Linux x86_64");
+    const allTime = rows.find((row) => row.command === "usage.period.all");
+    expect(allTime).toMatchObject({
+      command: "usage.period.all",
+      key: "",
+      when: "",
+      source: "Default",
+      isUnassigned: true,
+      defaultKey: null,
+      defaultWhen: "usagePageOpen",
+      binding: null,
+    });
+    expect(commandLabel("usage.period.all")).toBe("Usage: Period: All time");
+    const quarterIndex = rows.findIndex((row) => row.command === "usage.period.quarter");
+    const allTimeIndex = rows.findIndex((row) => row.command === "usage.period.all");
+    expect(quarterIndex).toBeGreaterThanOrEqual(0);
+    expect(allTimeIndex).toBe(quarterIndex + 1);
+
+    expect(defaultWhenForCommand("usage.period.all")).toBe("usagePageOpen");
+    expect(defaultWhenForCommand("usage.period.day")).toBe("usagePageOpen");
+    expect(defaultWhenForCommand("chat.citeSelection")).toBe("");
+    expect(defaultWhenForCommand("sidebar.toggle")).toBe("");
   });
 
   it("reports conflicting shortcuts that share an active when context", () => {

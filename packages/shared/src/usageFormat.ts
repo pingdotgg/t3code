@@ -167,7 +167,7 @@ export function formatPercent(share: number, digits = 1, locale?: string): strin
   return format(percent);
 }
 
-export function formatDayShort(day: string, locale?: string): string {
+export function formatDayShort(day: string, locale?: string, includeYear = false): string {
   const [year, month, dayOfMonth] = day.split("-").map((part) => Number(part));
   if (year === undefined || month === undefined || dayOfMonth === undefined) return day;
   const intlLocale = formatLocale(locale);
@@ -175,9 +175,12 @@ export function formatDayShort(day: string, locale?: string): string {
     const date = new Date(Date.UTC(year, month - 1, dayOfMonth));
     return Number.isNaN(date.getTime())
       ? day
-      : dateTimeFormatter(intlLocale, { timeZone: "UTC", month: "short", day: "numeric" }).format(
-          date,
-        );
+      : dateTimeFormatter(intlLocale, {
+          timeZone: "UTC",
+          month: "short",
+          day: "numeric",
+          ...(includeYear ? { year: "numeric" } : {}),
+        }).format(date);
   }
   const MONTHS = [
     "Jan",
@@ -193,7 +196,8 @@ export function formatDayShort(day: string, locale?: string): string {
     "Nov",
     "Dec",
   ];
-  return `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+  const monthDay = `${MONTHS[month - 1] ?? ""} ${dayOfMonth}`;
+  return includeYear ? `${monthDay}, ${year}` : monthDay;
 }
 
 export function enumerateDays(sinceDay: string, untilDay: string): readonly string[] {
@@ -348,8 +352,10 @@ export function formatRelativeHourShort(
   return formatDateTimeShort(hourStart, timeZone, hour12, locale);
 }
 
+export const ALL_TIME_SINCE_DAY = "1970-01-01";
+
 export function makeWindow(
-  days: number,
+  days: number | "all",
   now = new Date(),
   resolution: UsageResolution = "day",
 ): UsageSummaryInput {
@@ -386,6 +392,14 @@ export function makeWindow(
       untilTime: untilTime.toISOString(),
     };
   }
+  if (days === "all") {
+    return {
+      sinceDay: UsageDay.make(ALL_TIME_SINCE_DAY),
+      untilDay: UsageDay.make(untilDay),
+      timeZone,
+      resolution,
+    };
+  }
   // Use calendar arithmetic in UTC; fixed millisecond subtraction crosses DST days incorrectly.
   const [year = 0, month = 1, dayOfMonth = 1] = untilDay
     .split("-")
@@ -397,4 +411,49 @@ export function makeWindow(
     timeZone,
     resolution,
   };
+}
+
+/** Returns the earliest day with non-zero usage, or `fallbackDay` when none exists. */
+export function firstActiveUsageDay(
+  daily: ReadonlyArray<{
+    readonly day: string;
+    readonly totalTokens: number;
+    readonly costUsd?: number;
+  }>,
+  fallbackDay: string,
+): string {
+  let earliest: string | null = null;
+  for (const entry of daily) {
+    if (
+      (entry.totalTokens > 0 || (entry.costUsd ?? 0) > 0) &&
+      (earliest === null || entry.day < earliest)
+    ) {
+      earliest = entry.day;
+    }
+  }
+  return earliest ?? fallbackDay;
+}
+
+/**
+ * Returns the start day for an all-time chart: the earliest active day, or at least
+ * `minDays` days ending at `untilDay` so 1-2 day histories still render a readable chart.
+ */
+export function allTimeChartSinceDay(
+  daily: ReadonlyArray<{
+    readonly day: string;
+    readonly totalTokens: number;
+    readonly costUsd?: number;
+  }>,
+  untilDay: string,
+  minDays = 7,
+): string {
+  const earliest = firstActiveUsageDay(daily, untilDay);
+  if (minDays <= 1) return earliest;
+  const [year = 0, month = 1, dayOfMonth = 1] = untilDay
+    .split("-")
+    .map((part) => Number.parseInt(part, 10));
+  const minStart = new Date(Date.UTC(year, month - 1, dayOfMonth - (minDays - 1)))
+    .toISOString()
+    .slice(0, 10);
+  return earliest < minStart ? earliest : minStart;
 }

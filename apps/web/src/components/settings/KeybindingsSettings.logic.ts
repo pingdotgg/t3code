@@ -166,6 +166,23 @@ export const KEYBINDING_SOURCE_LABELS = {
   Project: msg({ context: "keybinding source badge" })`Project`,
 };
 
+// Commands with no default shortcut still carry the condition they run in.
+const COMMAND_DEFAULT_WHEN: Partial<Record<KeybindingCommand, string>> = {
+  "usage.period.all": "usagePageOpen",
+};
+
+export function defaultWhenForCommand(command: KeybindingCommand): string {
+  const explicit = COMMAND_DEFAULT_WHEN[command];
+  if (explicit !== undefined) return explicit;
+  // Platform-specific defaults disagree, so only a shared condition is a default.
+  const conditions = new Set(
+    DEFAULT_RESOLVED_KEYBINDINGS.filter((entry) => entry.command === command).map((entry) =>
+      whenAstToExpression(entry.whenAst),
+    ),
+  );
+  return conditions.size === 1 ? ([...conditions][0] ?? "") : "";
+}
+
 function sourceForBinding(binding: ResolvedKeybindingRule): KeybindingSource {
   if (String(binding.command).startsWith("script.")) {
     const source: KeybindingSource = "Project";
@@ -384,7 +401,7 @@ export function buildKeybindingRows(
       source: "Default",
       isUnassigned: true,
       defaultKey: null,
-      defaultWhen: "",
+      defaultWhen: defaultWhenForCommand(command),
       binding: null,
       conflicts: [],
       previewLabels: [],
@@ -653,6 +670,7 @@ const USAGE_COMMAND_LABELS: Record<
   "usage.period.week": msg("Usage: Period: 7 days"),
   "usage.period.month": msg("Usage: Period: 30 days"),
   "usage.period.quarter": msg("Usage: Period: 90 days"),
+  "usage.period.all": msg("Usage: Period: All time"),
 };
 
 const LATE_COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {

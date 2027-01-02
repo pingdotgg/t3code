@@ -5,6 +5,8 @@ import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-acce
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import {
+  ALL_TIME_SINCE_DAY,
+  allTimeChartSinceDay,
   enumerateDays,
   enumerateHourStarts,
   formatCount,
@@ -56,7 +58,7 @@ import {
   useUsageLimitBlocks,
 } from "./UsageLimits.tsx";
 import { UsageAccessCard } from "./UsageAccessCard.tsx";
-import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
+import { buildBucketedChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
@@ -77,6 +79,7 @@ const WINDOW_OPTIONS = [
   { value: 7, label: msg({ context: "short label for the past 7 days" })`7d` },
   { value: 30, label: msg({ context: "short label for the past 30 days" })`30d` },
   { value: 90, label: msg({ context: "short label for the past 90 days" })`90d` },
+  { value: "all", label: msg({ context: "short label for all-time usage" })`All` },
 ] as const;
 
 const CHART_HEIGHT = 156;
@@ -115,7 +118,7 @@ export function UsageScreen() {
   const listBottomPadding = useListBottomPadding(18);
   const [view, setView] = useState<UsageView>("limits");
   const [windowSelection, setWindowSelection] = useState<{
-    readonly days: number;
+    readonly days: number | "all";
     readonly window: ReturnType<typeof makeWindow>;
   } | null>(null);
   const showingLimits = view === "limits";
@@ -177,7 +180,7 @@ export function UsageScreen() {
     }
     setView(next);
   }, []);
-  const selectWindow = (days: number) =>
+  const selectWindow = (days: number | "all") =>
     setWindowSelection({ days, window: makeWindow(days, undefined, days === 1 ? "hour" : "day") });
   const refreshWindow = () => {
     if (refreshingRef.current) return;
@@ -199,12 +202,18 @@ export function UsageScreen() {
     });
   };
 
+  const chartSinceDay =
+    window === null
+      ? ""
+      : window.sinceDay === ALL_TIME_SINCE_DAY
+        ? allTimeChartSinceDay(merged.daily, window.untilDay)
+        : window.sinceDay;
   const chartDays =
     window === null
       ? []
       : isPast24Hours && window.sinceTime !== undefined && window.untilTime !== undefined
         ? enumerateHourStarts(window.sinceTime, window.untilTime)
-        : enumerateDays(window.sinceDay, window.untilDay);
+        : enumerateDays(chartSinceDay, window.untilDay);
   const chartTotals: readonly DailyTotals[] = isPast24Hours
     ? merged.hourly.map((hour) => ({
         day: hour.hourStart,
@@ -432,7 +441,8 @@ export function UsageScreen() {
             daily={chartTotals}
             metric={metric}
             isPast24Hours={isPast24Hours}
-            sinceDay={window.sinceDay}
+            isAllTime={window.sinceDay === ALL_TIME_SINCE_DAY}
+            sinceDay={chartSinceDay}
             untilDay={window.untilDay}
             timeZone={window.timeZone}
             progressLabel={progress.label}
@@ -611,6 +621,7 @@ function ChartCard(props: {
   readonly daily: readonly DailyTotals[];
   readonly metric: UsageChartMetric;
   readonly isPast24Hours: boolean;
+  readonly isAllTime: boolean;
   readonly sinceDay: string;
   readonly untilDay: string;
   readonly timeZone: string;
@@ -620,17 +631,26 @@ function ChartCard(props: {
   const m = useMessages();
   const locale = useFormattingLocale();
   const [scrubIndex, setScrubIndex] = useState<number | null>(null);
-  const hasActivity = props.daily.some((period) => period.totalTokens > 0);
+  const hasActivity = props.daily.some((period) => period.totalTokens > 0 || period.costUsd > 0);
+  const spansYears = props.sinceDay.slice(0, 4) !== props.untilDay.slice(0, 4);
   const axisLabel = (index: number, day: string) =>
     props.isPast24Hours
       ? formatHourShort(props.days[index] ?? "", props.timeZone)
-      : formatDayShort(day, locale);
+      : formatDayShort(day, locale, spansYears);
 
-  const chartDays = buildChartDays(props.days, props.daily, props.metric);
+  const chartDays = buildBucketedChartDays(props.days, props.daily, props.metric);
   const scrubbed =
     scrubIndex !== null && scrubIndex >= 0 && scrubIndex < chartDays.length
       ? chartDays[scrubIndex]!
       : null;
+  const scrubLabel =
+    scrubbed === null
+      ? null
+      : props.isPast24Hours
+        ? formatHourShort(scrubbed.day, props.timeZone)
+        : scrubbed.endDay === scrubbed.day
+          ? formatDayShort(scrubbed.day, locale, spansYears)
+          : `${formatDayShort(scrubbed.day, locale, spansYears)} – ${formatDayShort(scrubbed.endDay, locale, spansYears)}`;
 
   return (
     <View
@@ -638,8 +658,8 @@ function ChartCard(props: {
       style={{ background: theme.groupedCard, cornerRadius: 24, cornerCurve: "continuous" }}
     >
       <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
-        <View layout={{ flex: 1 }}>
-          {scrubbed !== null ? (
+        <View layout={{ flex: 1, minWidth: 0 }}>
+          {scrubbed !== null && scrubLabel !== null ? (
             <View layout={{ gap: 2 }}>
               <View layout={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
                 <Text fontSize={36} fontWeight="bold" color={theme.foreground}>
@@ -647,8 +667,15 @@ function ChartCard(props: {
                     ? formatUsd(scrubbed.total, locale)
                     : formatTokens(scrubbed.total, locale)}
                 </Text>
-                <Text fontSize={14} color={theme.secondary}>
-                  {axisLabel(scrubIndex!, scrubbed.day)}
+                <Text
+                  fontSize={14}
+                  color={theme.secondary}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  iosRenderer="label"
+                  layout={{ flexShrink: 1 }}
+                >
+                  {scrubLabel}
                 </Text>
               </View>
               <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
@@ -697,14 +724,16 @@ function ChartCard(props: {
           </Text>
         </View>
       )}
-      <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(0, props.sinceDay)}
-        </Text>
-        <Text fontSize={12} color={theme.tertiary}>
-          {axisLabel(props.days.length - 1, props.untilDay)}
-        </Text>
-      </View>
+      {!props.isAllTime || hasActivity ? (
+        <View layout={{ flexDirection: "row", justifyContent: "space-between" }}>
+          <Text fontSize={12} color={theme.tertiary}>
+            {axisLabel(0, props.sinceDay)}
+          </Text>
+          <Text fontSize={12} color={theme.tertiary}>
+            {axisLabel(props.days.length - 1, props.untilDay)}
+          </Text>
+        </View>
+      ) : null}
       {props.merged.providers.length > 0 ? (
         <UsageRows entries={props.merged.providers} metric={props.metric} />
       ) : null}

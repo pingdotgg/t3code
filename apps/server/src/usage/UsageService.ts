@@ -1938,6 +1938,8 @@ export const make = Effect.gen(function* () {
     readonly records: readonly UsageRecord[];
     readonly malformedRecords: readonly number[];
     readonly cached?: CachedFile;
+    /** Read from disk below the retention cutoff; served live but never saved. */
+    readonly unretained?: true;
   }
 
   // Indexed files have only keyed records and no tail. They need no window filtering until
@@ -1973,9 +1975,12 @@ export const make = Effect.gen(function* () {
   const scanTranscriptDir = Effect.fn("UsageService.scanTranscriptDir")(function* (
     source: TranscriptSource,
     windowStartMs: number,
+    retentionCutoffMs: number,
     fromMemory: boolean,
   ) {
     const { provider, format, dir, volumeId, transcriptDirs, physicalSourceId, fileName } = source;
+    // Saved history only covers what survives pruning, so a scan reports coverage from there.
+    const coverageStartMs = Math.max(windowStartMs, retentionCutoffMs);
     const identity = {
       provider,
       dir,
@@ -1994,8 +1999,8 @@ export const make = Effect.gen(function* () {
     const presentRoots = rootPresence.filter((entry) => entry.exists);
     if (presentRoots.length === 0) {
       if (!fromMemory) {
-        cover(source, windowStartMs);
-        recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+        cover(source, coverageStartMs);
+        recordFullScan(source, coverageStartMs, yield* Clock.currentTimeMillis);
       }
       return { ...identity, files: null } satisfies ScannedDir;
     }
@@ -2037,6 +2042,11 @@ export const make = Effect.gen(function* () {
           return cached === undefined
             ? { path, records, malformedRecords }
             : { path, records, malformedRecords, cached };
+        }
+        // Live transcripts older than the retention cutoff are still read, but saving
+        // them would dirty the scan cache on every All time read only to prune them again.
+        if (update.entry.mtimeMs < retentionCutoffMs) {
+          return { path, records, malformedRecords, unretained: true };
         }
         // Another scan's aggregation may have stored corrected records of this file
         // meanwhile. Then only a read of a later file replaces them.
@@ -2106,8 +2116,8 @@ export const make = Effect.gen(function* () {
     // The first root holds active transcripts; without it, other roots alone are not complete.
     const primaryMissing = rootPresence[0]?.exists === false;
     if (unread === 0 && !primaryMissing) {
-      cover(source, windowStartMs);
-      recordFullScan(source, windowStartMs, yield* Clock.currentTimeMillis);
+      cover(source, coverageStartMs);
+      recordFullScan(source, coverageStartMs, yield* Clock.currentTimeMillis);
     }
     yield* Effect.annotateCurrentSpan({
       "usage.files": files.length,
@@ -2219,6 +2229,7 @@ export const make = Effect.gen(function* () {
           return scanTranscriptDir(
             dir,
             windowStartMs,
+            retentionCutoffMs,
             transcriptsFromMemory || freshAt !== undefined,
           );
         }),
@@ -2380,8 +2391,10 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const windowStartMs =
-      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS;
+    const windowStartMs = Math.max(
+      0,
+      (hourlyWindow?.sinceTimeMs ?? DateTime.toEpochMillis(windowStart.value)) - MTIME_SLACK_MS,
+    );
 
     const retentionCutoffMs =
       settings.usageHistoryRetentionDays === "unlimited"
@@ -2773,8 +2786,9 @@ export const make = Effect.gen(function* () {
           const overwrittenBySameProvider =
             currentCached === undefined || currentCached.provider === dirProvider;
           if (
-            (resolvedCached !== undefined && overwrittenBySameProvider) ||
-            (isTranscriptProvider && file.records.length > 0 && overwrittenBySameProvider)
+            file.unretained !== true &&
+            ((resolvedCached !== undefined && overwrittenBySameProvider) ||
+              (isTranscriptProvider && file.records.length > 0 && overwrittenBySameProvider))
           ) {
             staleFileSnapshot = true;
           }
