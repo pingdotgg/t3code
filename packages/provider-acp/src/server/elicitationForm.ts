@@ -49,7 +49,25 @@ function choiceOptions(
 ): Option[] | undefined {
   if (!Array.isArray(entries) || entries.length === 0) return undefined;
   const options = entries.map(toOption);
-  return options.every((option) => option !== undefined) ? distinctLabels(options) : undefined;
+  return options.every((option) => option !== undefined) ? options : undefined;
+}
+
+export function withChoiceDefaults(
+  choices: Option[],
+  initial: EffectAcpSchema.ElicitationContentValue | undefined,
+) {
+  if (choices.length === 0) return choices;
+  const options = distinctLabels(choices);
+  if (initial === undefined) return options;
+  const defaults = new Set(Array.isArray(initial) ? initial : [String(initial)]);
+  return options.map((option) => {
+    if (!defaults.has(optionValue(option))) return option;
+    const description =
+      option.description === option.label
+        ? "Agent default"
+        : `Agent default · ${option.description}`;
+    return { ...option, description };
+  });
 }
 
 function hasDistinctLabels(options: ReadonlyArray<Option>): boolean {
@@ -324,6 +342,21 @@ export function parseElicitationForm(
     if (folded.has(id)) continue;
     const field = fields.get(id);
     const kind = field?.kind;
+    // Never run agent-supplied regexes on the server. Unknown ACP formats are annotations.
+    const unverifiedText =
+      kind === "text" &&
+      (property.pattern ||
+        (typeof property.format === "string" &&
+          ["email", "uri", "date", "date-time"].includes(property.format)));
+    const value = field && !unverifiedText ? typedAnswer(field, property.default) : undefined;
+    const size = kind === "text" && typeof value === "string" ? [...value].length : value;
+    const min = kind === "text" ? property.minLength : property.minimum;
+    const max = kind === "text" ? property.maxLength : property.maximum;
+    const initial =
+      typeof size === "number" &&
+      ((typeof min === "number" && size < min) || (typeof max === "number" && size > max))
+        ? undefined
+        : value;
     const title = text(property.title);
     const description = text(property.description);
     // The message introduces the whole form, so a title asks its own field and only the first
@@ -338,7 +371,10 @@ export function parseElicitationForm(
       question: titleAsks
         ? [title, intro].filter((part) => part !== undefined).join("\n\n")
         : (description ?? message),
-      options,
+      options: withChoiceDefaults(options, initial),
+      ...(initial !== undefined && (kind === "text" || kind === "number")
+        ? { initialAnswer: String(initial) }
+        : {}),
       ...(kind === "text" ||
       kind === "number" ||
       companions.has(id) ||
@@ -348,6 +384,11 @@ export function parseElicitationForm(
       ...(kind === "multiChoice" ? { multiSelect: true } : {}),
       ...(field?.kind === "multiChoice" && field.minItems > 1
         ? { minSelections: field.minItems }
+        : {}),
+      ...(initial !== undefined &&
+      required.has(id) &&
+      (kind === "number" || (field?.kind === "text" && !field.allowsEmpty))
+        ? { required: true }
         : {}),
       ...(field?.kind === "multiChoice" && field.maxItems < field.values.size
         ? { maxSelections: field.maxItems }
