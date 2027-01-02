@@ -418,6 +418,9 @@ const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{
 const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;
 const BLOCK_PREFIX = /^(?: {4,}|\t|[ \t]{0,3}(?:>|[-*+] |\d+[.)] |#{1,6}(?: |$)|\|))/;
 const LINK_REF_DEF = /^ {0,3}\[([^\]]+)\]:[ \t]*(?:<([^>\n]+)>|(\S+))/;
+// Unlike other HTML blocks, these run past blank lines to their closing tag.
+const HTML_RAW_BLOCK_OPEN = /^ {0,3}<(?:script|pre|style|textarea)(?=[\s>]|$)/i;
+const HTML_RAW_BLOCK_CLOSE = /<\/(?:script|pre|style|textarea)>/gi;
 const HTML_IMG_OPEN = /<img\b/iy;
 const HTML_TAG_OPEN = /<\/?[a-z][a-z0-9-]*(?=[\s/>])/iy;
 const HTML_SCRIPT_OPEN =
@@ -615,6 +618,12 @@ function collectRefLinkDefinitions(scan: string): ReadonlyMap<string, RefLinkDef
       return;
     }
     if (skipUntil >= start + line.length) return;
+    if (skipUntil <= start && HTML_RAW_BLOCK_OPEN.test(line)) {
+      HTML_RAW_BLOCK_CLOSE.lastIndex = start;
+      skipUntil = HTML_RAW_BLOCK_CLOSE.test(scan) ? HTML_RAW_BLOCK_CLOSE.lastIndex : scan.length;
+      afterRefDef = false;
+      return;
+    }
     if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
       const def = refLinkDefinitionAt(scan, start, line);
       if (def !== null) {
