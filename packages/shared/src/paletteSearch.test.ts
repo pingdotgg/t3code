@@ -707,6 +707,16 @@ describe("lifecycle, automated-thread demotion, and project path helpers", () =>
     ).toEqual(["Math lab busy active", "Math lab design", "Math heavily opened settled"]);
   });
 
+  it("finds a project when a dictated query ends with a period", () => {
+    const projects = ["acme-os", "acme-productions"];
+    const find = (query: string) =>
+      rankSearchItems(projects, (title, options) =>
+        scoreSearchTerms(foldSearchQuery(query), [title], options),
+      ).map(({ item }) => item);
+    expect(find("Acme OS.")).toEqual(["acme-os"]);
+    expect(find("acme-productions.")).toEqual(["acme-productions"]);
+  });
+
   it("trims home directory prefixes from project search paths without leaking usernames or dropping middle folders", () => {
     expect(projectSearchPathTerm("/Users/theo/code/t3code")).toBe("code/t3code");
     expect(projectSearchPathTerm("/Users/theo")).toBe("");
