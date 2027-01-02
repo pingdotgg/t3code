@@ -5371,6 +5371,34 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return `\0${declared}\0${resolved}\0${real}`;
   });
 
+  // Git recognizes a repository by a parsable HEAD plus `objects` and `refs` directories in
+  // the common dir (linked worktrees keep them there); being too strict only costs one extra
+  // discovery.
+  const isRepositoryMetadataValid = Effect.fnUntraced(function* (
+    commonDir: string,
+    gitDir: string,
+  ) {
+    const head = yield* fileSystem.readFileString(path.join(gitDir, "HEAD")).pipe(Effect.option);
+    if (Option.isNone(head)) return false;
+    const contents = head.value.trim();
+    if (!/^ref: refs\//u.test(contents) && !/^(?:[\da-f]{40}|[\da-f]{64})$/u.test(contents)) {
+      return false;
+    }
+    const [objects, refs] = yield* Effect.all(
+      [
+        fileSystem.stat(path.join(commonDir, "objects")).pipe(Effect.option),
+        fileSystem.stat(path.join(commonDir, "refs")).pipe(Effect.option),
+      ],
+      { concurrency: "unbounded" },
+    );
+    return (
+      Option.isSome(objects) &&
+      objects.value.type === "Directory" &&
+      Option.isSome(refs) &&
+      refs.value.type === "Directory"
+    );
+  });
+
   // A linked worktree replaced at the same path keeps its `.git` path but not its gitfile target.
   // Untraced: a per-poll helper covered by the readStatusDetailsLocal span.
   const findNearestGitEntry = Effect.fnUntraced(function* (cwd: string) {
@@ -5624,14 +5652,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ? null
       : yield* findNearestGitEntry(cwd).pipe(Effect.orElseSucceed(() => null));
     const cachedPaths = gitEntry === null ? undefined : statusPathsCache.get(statusPathsKey);
-    // A nested repository with its HEAD removed is no longer a repository: fresh discovery
+    // A nested repository with invalid metadata is no longer a repository: fresh discovery
     // selects the parent, so a hit on the retained config would report the nested root while
     // status runs against the parent. Require the metadata before reuse.
     const cachedRepositoryValid =
       cachedPaths === undefined ||
-      (yield* fileSystem
-        .exists(path.join(cachedPaths.gitDir, "HEAD"))
-        .pipe(Effect.orElseSucceed(() => false)));
+      (yield* isRepositoryMetadataValid(cachedPaths.commonDir, cachedPaths.gitDir));
     const reuseCachedPaths =
       gitEntry !== null &&
       cachedRepositoryValid &&
