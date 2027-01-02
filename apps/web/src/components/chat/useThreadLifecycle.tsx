@@ -517,14 +517,14 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       generation !== openRelatedThreadGenerationRef.current ||
       currentRouteThreadKeyRef.current !== routeThreadKey ||
       router.latestLocation !== location;
+    const detail =
+      threadDetailRef === null
+        ? null
+        : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
     if (intent === undefined) {
       const open = await readLinkedThreadOpen(environmentId, threadEnvironmentId);
       if (superseded()) return;
       // Work from there took a link from there to here, which never promised one back.
-      const detail =
-        threadDetailRef === null
-          ? null
-          : appAtomRegistry.get(environmentThreadDetails.threadAtom(threadDetailRef))?.projection;
       const cameFromThere = [
         activeThread?.delegatedFrom,
         detail?.thread.launchedFrom,
@@ -570,8 +570,8 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       });
       return;
     }
-    // A subagent or side chat opens beside this thread or in its place; its own parent, like any
-    // other thread, only in its place.
+    // A subagent or side chat opens beside this thread or in its place; its own parent or the thread
+    // that launched it, like any other thread, only in its place.
     if (
       (intent !== undefined || sideThreadKindOf(shell) !== null) &&
       activeThread?.lineage?.parentThreadId !== threadId
@@ -579,7 +579,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
       openSideThread({
         threadRef,
         panelRef: activeThreadRef,
-        intent: intent ?? "primary",
+        intent: intent ?? (detail?.thread.launchedFrom?.threadId === threadId ? "main" : "primary"),
         navigate: (ref) =>
           void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(ref) }),
       });
