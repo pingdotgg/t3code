@@ -1130,7 +1130,7 @@ it.effect.each(["listChangeRequests", "createChangeRequest"] as const)(
   (operation) =>
     Effect.gen(function* () {
       const statuses = [401, 403, 429, 500];
-      const messages = yield* Effect.forEach(statuses, (status) =>
+      const errors = yield* Effect.forEach(statuses, (status) =>
         Effect.gen(function* () {
           const provider = yield* BitbucketSourceControlProvider.make;
           if (operation === "listChangeRequests") {
@@ -1150,11 +1150,15 @@ it.effect.each(["listChangeRequests", "createChangeRequest"] as const)(
             }),
           );
         }).pipe(
-          Effect.map((error) => error.message),
           Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer),
         ),
       );
 
+      const messages = errors.map((error) => error.message);
       assert.strictEqual(new Set(messages).size, statuses.length, messages.join("\n"));
+      assert.deepStrictEqual(
+        errors.map((error) => error.reason),
+        ["unauthenticated", "forbidden", "rate-limited", undefined],
+      );
     }),
 );
