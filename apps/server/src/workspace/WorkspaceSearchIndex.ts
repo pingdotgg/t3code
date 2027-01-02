@@ -426,7 +426,7 @@ function isPlainGrepFilterWord(word: string, wordCount: number): boolean {
   return !isGrepGlob(word) || word.includes("/") || /^(?:!|\*\.)/.test(word);
 }
 
-function foldCaseForFffLiteralQuery(query: string): string {
+function encodeFffLiteralQuery(query: string, caseSensitive: boolean): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
   let result = "";
@@ -435,7 +435,7 @@ function foldCaseForFffLiteralQuery(query: string): string {
 
   const flushRun = (end: number) => {
     const raw = query.slice(runStart, end);
-    const encoded = foldCaseForLiteralSearch(raw).replace(/\p{White_Space}/gu, (character) => {
+    const encoded = literalPattern(raw, caseSensitive).replace(/\p{White_Space}/gu, (character) => {
       const codePoint = character.codePointAt(0)!;
       return codePoint <= 0x7f
         ? `\\x${codePoint.toString(16).padStart(2, "0")}`
@@ -491,22 +491,37 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
       regexMode: true,
     };
   }
-  if (!input.caseSensitive && foldsCase(input.query)) {
-    return { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true };
+  if ((!input.caseSensitive && foldsCase(input.query)) || changesInPlainSearch(input.query)) {
+    return {
+      searchQuery: encodeFffLiteralQuery(input.query, input.caseSensitive),
+      regexMode: true,
+    };
   }
   const lone = input.query.trim();
   // fff would filter files by a lone `!user` or `src/*` as well. Behind an escape it is only text.
   if (!/\s/.test(lone) && isGrepFilterWord(lone)) {
-    // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
-    const text = input.caseSensitive
-      ? escapeRegExp(lone).replaceAll("\\n", "\\[n]")
-      : foldCaseForLiteralSearch(lone);
-    return { searchQuery: `\\x00{0}${text}`, regexMode: true };
+    return {
+      searchQuery: `\\x00{0}${literalPattern(lone, input.caseSensitive)}`,
+      regexMode: true,
+    };
   }
   return {
     searchQuery: input.caseSensitive ? input.query : input.query.toLowerCase(),
     regexMode: false,
   };
+}
+
+// fff's plain search trims the query, joins its words with one space and reads `\n` as a line break.
+// A query with a filter word stays plain: code like `a/b[i]` or `!done` reads as one, and when the
+// filtered search finds nothing fff searches the whole query as text. In regex mode that text would
+// hold the unescaped filter word.
+function changesInPlainSearch(query: string): boolean {
+  const words = query.match(/\P{White_Space}+/gu) ?? [];
+  return (
+    words.length > 0 &&
+    (query !== words.join(" ") || /\\n/i.test(query)) &&
+    !words.some((word) => isPlainGrepFilterWord(word, words.length))
+  );
 }
 
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
@@ -540,6 +555,13 @@ function foldCaseForLiteralSearch(query: string): string {
     const forms = caseForms(letter);
     return forms.length === 1 ? escapeRegExp(letter) : `(?:${forms.map(escapeRegExp).join("|")})`;
   }).join("");
+}
+
+function literalPattern(text: string, caseSensitive: boolean): string {
+  // In regex mode fff turns every `\n` into a line break, even behind an escaped backslash.
+  return caseSensitive
+    ? escapeRegExp(text).replaceAll("\\n", "\\[n]")
+    : foldCaseForLiteralSearch(text);
 }
 
 const BARE_WORD = /^[\p{Letter}\p{Mark}\p{Number}_]+$/u;
@@ -2865,12 +2887,12 @@ export const make = Effect.fn("WorkspaceSearchIndex.make")(function* (
       : buildContentSearchQuery(searchInput);
     const deadline = performance.now() + CONTENT_SEARCH_TIME_BUDGET_MS;
     // Wrapping makes some invalid regexes valid (`a)|(b`), so fff compiles the regex as typed first.
-    // It reports an invalid one whenever it returns lines for it.
+    // It reports an invalid one whenever it returns lines for it. Escaped text needs no such check.
     let wordQuery =
       regexMode && input.wholeWord && !wholeWordPrefilter
         ? buildWholeWordRegexPrefilter(searchQuery)
         : undefined;
-    if (wordQuery !== undefined) {
+    if (wordQuery !== undefined && input.useRegex) {
       const typed = yield* runSearch(input.query, input.limit, "grep", () =>
         finder.grepAsync(searchQuery, {
           mode: "regex",

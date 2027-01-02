@@ -80,6 +80,36 @@ it.live("keeps file filters and whitespace in regex searches", () =>
   }).pipe(Effect.scoped, Effect.provide(testLayer)),
 );
 
+it.live("finds plain text with its spaces, tabs and backslashes as typed", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-literal-" });
+    yield* fileSystem.makeDirectory(path.join(cwd, "src"));
+    const text =
+      'name: api\n  name:     api\nid\tname\nC:\\new\n  a = b/c[i];\n  ok && !name.has(".x")\n';
+    yield* fileSystem.writeFileString(path.join(cwd, "src/app.py"), text);
+    yield* fileSystem.writeFileString(path.join(cwd, "notes.md"), text);
+
+    const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+    for (const caseSensitive of [false, true]) {
+      const lines = (query: string) =>
+        searchIndex
+          .searchContents({ query, limit: 20, caseSensitive, wholeWord: false, useRegex: false })
+          .pipe(
+            Effect.map((result) =>
+              result.matches.map((match) => `${match.path}:${match.lineNumber}`).toSorted(),
+            ),
+          );
+      expect(yield* lines("name:     api")).toEqual(["notes.md:2", "src/app.py:2"]);
+      expect(yield* lines("id\tname")).toEqual(["notes.md:3", "src/app.py:3"]);
+      expect(yield* lines("C:\\new")).toEqual(["notes.md:4", "src/app.py:4"]);
+      expect(yield* lines("  a = b/c[i];")).toEqual(["notes.md:5", "src/app.py:5"]);
+      expect(yield* lines('  ok && !name.has(".x")')).toEqual(["notes.md:6", "src/app.py:6"]);
+    }
+  }).pipe(Effect.scoped, Effect.provide(testLayer)),
+);
+
 it.live("skips .git segments but keeps .gitignore and .github searchable", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
