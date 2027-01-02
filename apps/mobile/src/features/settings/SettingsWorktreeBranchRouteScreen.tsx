@@ -1,6 +1,7 @@
 import { useNavigation } from "@react-navigation/native";
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
-import { useGT, useMessages } from "gt-react-native";
+import { useGT } from "gt-react-native";
 import { useState } from "react";
 import { View } from "react-native";
 
@@ -12,30 +13,19 @@ import { filterNewTaskBranches } from "../threads/new-task-context-presentation"
 import { SettingsRow } from "./components/SettingsRow";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { managedSettingReason, uniformMobileSetting } from "./settings-scoped-server";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets";
 
 export function SettingsWorktreeBranchRouteScreen() {
   const gt = useGT();
-  const m = useMessages();
   const navigation = useNavigation();
-  const {
-    selectableProjectGroups,
-    selectedProjectKey,
-    selectProject,
-    targets,
-    canWriteSettings,
-    write,
-  } = useScopedSettingsTargets();
-  const group = selectableProjectGroups.find((candidate) => candidate.key === selectedProjectKey);
-  const members = group?.members.map((member) => member.project) ?? [];
-  const first = targets[0];
-  const project = members.find(
-    (candidate) =>
-      candidate.environmentId === first?.environment.environmentId &&
-      candidate.id === first.projectId,
-  );
-  const [saving, setSaving] = useState(false);
+  const { availability, selectableProjectGroups, selectedProject, selectProject, write } =
+    useScopedSettingsTargets();
+  const { targets, disabled, note } = availability(["defaultWorktreeBaseBranch"]);
+  const reference = targets[0];
+  const project = selectedProject?.members.find(
+    ({ project }) =>
+      project.environmentId === reference?.environmentId && project.id === reference.projectId,
+  )?.project;
   const [query, setQuery] = useState("");
   const debounced = useDebouncedValue(query, 150);
   const branches = usePaginatedBranches({
@@ -44,7 +34,7 @@ export function SettingsWorktreeBranchRouteScreen() {
     query: sanitizeNewRefName(debounced),
   });
 
-  if (!project || !group) {
+  if (!reference || !project || !selectedProject) {
     return (
       <SettingsScreen title={gt`Choose project`}>
         <ScreenScrollView
@@ -72,22 +62,21 @@ export function SettingsWorktreeBranchRouteScreen() {
     );
   }
 
-  const managed = managedSettingReason(targets, ["defaultWorktreeBaseBranch"], m);
-  const disabled = saving || managed !== undefined || !canWriteSettings;
+  const selected = scopedSettingsAreMixed(targets, ["defaultWorktreeBaseBranch"])
+    ? undefined
+    : reference.settings.defaultWorktreeBaseBranch;
   const choose = (branch: string | null) => {
     if (disabled) return;
-    setSaving(true);
-    void write({ defaultWorktreeBaseBranch: branch }, targets).then((saved) => {
-      setSaving(false);
+    void write({ defaultWorktreeBaseBranch: branch }).then((saved) => {
       if (saved && navigation.isFocused()) navigation.goBack();
     });
   };
   return (
     <BranchPickerScreen
-      title={group.label}
+      title={selectedProject.label}
       project={project}
       branches={filterNewTaskBranches(branches.refs, query)}
-      selectedBranchName={uniformMobileSetting(targets, "defaultWorktreeBaseBranch")}
+      selectedBranchName={selected ?? null}
       query={query}
       onQueryChange={setQuery}
       loading={query !== debounced || (branches.isPending && branches.data === null)}
@@ -105,10 +94,10 @@ export function SettingsWorktreeBranchRouteScreen() {
             isLast
             title={gt`Automatic`}
             subtitle={
-              managed ??
+              note ??
               gt`Use the repository’s default branch, or the current branch if no default is available.`
             }
-            selected={targets.every((target) => target.settings.defaultWorktreeBaseBranch === null)}
+            selected={selected === null}
             disabled={disabled}
             onPress={() => choose(null)}
           />

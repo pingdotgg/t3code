@@ -76,11 +76,8 @@ import { ProvidersScreen } from "./ProvidersScreen.tsx";
 import { ScheduledTaskBranchScreen, ScheduledTaskThreadScreen } from "./ScheduledTaskPickers.tsx";
 import { ScheduledTaskScreen, ScheduledTasksScreen } from "./ScheduledTasksScreen.tsx";
 import { HomeWidgetsScreen } from "./HomeWidgetsScreen.tsx";
-import {
-  SERVER_SETTINGS_TITLES,
-  ServerSettingsScreen,
-  WorktreeBranchScreen,
-} from "./ServerSettingsScreen.tsx";
+import { SERVER_SETTINGS_TITLES, ServerSettingsScreen } from "./ServerSettingsScreen.tsx";
+import { WorktreeBranchScreen } from "./WorktreeBranchScreen.tsx";
 import { SettingsScreen } from "./SettingsScreen.tsx";
 import {
   IssueTrackerOverviewScreen,
