@@ -44,6 +44,15 @@ const PullRequestRef = Schema.Struct({
 });
 const decodePullRequest = Schema.decodeEffect(Schema.fromJsonString(PullRequestRef));
 const decodePullRequests = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(PullRequestRef)));
+const decodeBranch = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ protected: Schema.Boolean })),
+);
+const decodeBranchRules = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Struct({ type: Schema.String }))),
+);
+// Rulesets leave a branch's `protected` flag false. A branch that only changes through pull
+// requests, or can't be deleted, outlives any one PR, so it is never a stack layer.
+const INTEGRATION_BRANCH_RULES = new Set(["pull_request", "deletion"]);
 
 // Well past any stack a person reviews; it only stops a base-branch cycle.
 const MAX_LAYERS = 30;
@@ -92,9 +101,26 @@ export const linkGitHubPullRequestStack = Effect.fn("linkGitHubPullRequestStack"
           decodePullRequest(response.body).pipe(Effect.mapError(invalid)),
         ),
       );
+      // A develop or release branch's own PR into main is a release, not the layer below.
+      const isIntegrationBranch = Effect.fnUntraced(function* (branch: string) {
+        const path = encodeURIComponent(branch);
+        const info = yield* rest(`${endpoint}/branches/${path}`).pipe(
+          Effect.flatMap((response) => decodeBranch(response.body).pipe(Effect.mapError(invalid))),
+        );
+        if (info.protected) return true;
+        const rules = yield* rest(`${endpoint}/rules/branches/${path}`).pipe(
+          Effect.flatMap((response) =>
+            decodeBranchRules(response.body).pipe(Effect.mapError(invalid)),
+          ),
+        );
+        return rules.some((rule) => INTEGRATION_BRANCH_RULES.has(rule.type));
+      });
       // Top first; reversed into the host's bottom-to-top order when sent.
       const above = [input.number];
-      while (current.base.ref !== current.base.repo.default_branch) {
+      while (
+        current.base.ref !== current.base.repo.default_branch &&
+        !(yield* isIntegrationBranch(current.base.ref))
+      ) {
         const head = encodeURIComponent(`${owner}:${current.base.ref}`);
         const [below] = yield* rest(`${endpoint}/pulls?state=open&head=${head}&per_page=1`).pipe(
           Effect.flatMap((response) =>

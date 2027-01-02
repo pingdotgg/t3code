@@ -47,10 +47,14 @@ interface FakePullRequest {
   readonly base: string;
 }
 
-/** A repository whose open PRs and stacks answer the Stacks and Pulls REST endpoints. */
+/** A repository whose open PRs, stacks and branch protections answer the REST endpoints. */
 const fakeRepository = (
   pullRequests: ReadonlyArray<FakePullRequest>,
   stacks: Array<{ number: number; layers: Array<number> }>,
+  protections: {
+    readonly classic?: ReadonlyArray<string>;
+    readonly rules?: Readonly<Record<string, ReadonlyArray<string>>>;
+  } = {},
 ) => {
   const posts: Array<{ readonly path: string; readonly body: unknown }> = [];
   const toPull = (pr: FakePullRequest) => ({
@@ -70,8 +74,14 @@ const fakeRepository = (
     })),
   });
   const answer = (path: string, body: unknown): unknown => {
-    const [route, query = ""] = path.replace("repos/acme/app/", "").split("?");
+    const [encodedRoute, query = ""] = path.replace("repos/acme/app/", "").split("?");
+    const route = decodeURIComponent(encodedRoute!);
     const params = new URLSearchParams(query);
+    const ruled = /^rules\/branches\/(.+)$/.exec(route);
+    if (ruled) return (protections.rules?.[ruled[1]!] ?? []).map((type) => ({ type }));
+    const branch = /^branches\/(.+)$/.exec(route);
+    if (branch)
+      return { name: branch[1], protected: protections.classic?.includes(branch[1]!) ?? false };
     if (route === "stacks" && body === undefined) {
       const number = Number(params.get("pull_request"));
       return stacks.filter((stack) => stack.layers.includes(number)).map(toStack);
@@ -150,6 +160,24 @@ it.effect("extends the stack the layer below tops, and leaves a PR on main alone
       { path: "repos/acme/app/stacks/7/add", body: { pull_requests: [3] } },
     ]);
     expect(yield* link(1, fakeRepository(chain, []))).toBeNull();
+  }),
+);
+
+it.effect("leaves a PR on a protected integration branch out of its release PR's stack", () =>
+  Effect.gen(function* () {
+    const gitflow: ReadonlyArray<FakePullRequest> = [
+      { number: 10, head: "develop", base: "main" },
+      { number: 11, head: "feature", base: "develop" },
+      { number: 20, head: "release/1.x", base: "main" },
+      { number: 21, head: "backport", base: "release/1.x" },
+    ];
+    const repository = fakeRepository(gitflow, [], {
+      classic: ["develop"],
+      rules: { "release/1.x": ["deletion", "pull_request"] },
+    });
+    expect(yield* link(11, repository)).toBeNull();
+    expect(yield* link(21, repository)).toBeNull();
+    expect(repository.posts).toEqual([]);
   }),
 );
 
