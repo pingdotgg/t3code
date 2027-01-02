@@ -23,7 +23,6 @@ import { useState } from "react";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { authEnvironment } from "../../state/auth";
 import { environmentPresentations } from "../../state/presentation";
-import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { textDirection } from "../../textDirection";
 import {
@@ -39,6 +38,7 @@ import { Button } from "../ui/button";
 import { Checkbox } from "../ui/checkbox";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 /** One step of a revoke: a question, or what went wrong with a way to try the rest again. */
 export interface RevokeStep {
@@ -83,14 +83,10 @@ export function offerApproval(
   }
   return {
     requireApproval: async () => {
-      const result = await runAtomCommand(
-        appAtomRegistry,
-        serverEnvironment.updateSettings,
-        {
-          environmentId: environment.environmentId,
-          input: { patch: { requireConnectDeviceApproval: true } },
-        },
-        { reportFailure: false },
+      const result = await saveEnvironmentSettings(
+        environment.environmentId,
+        { requireConnectDeviceApproval: true },
+        m,
       );
       if (result._tag === "Success") return true;
       toastManager.add({
