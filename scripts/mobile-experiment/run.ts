@@ -34,6 +34,8 @@ export interface RunOptions {
   readonly holdSeconds: number;
   readonly awaySeconds: number;
   readonly maxCelsius: number;
+  /** How many machines may run another version than the rest. Their config is not checked. */
+  readonly oldHosts: number;
   /** Goes on when hosts run different versions or keep resending their config. */
   readonly allowSkew: boolean;
   readonly directory: string;
@@ -165,22 +167,23 @@ export async function runExperiment(options: RunOptions) {
       return { sample, saved, expected, js: parseEvents(js) };
     };
 
-    const checkWarmUp = (sample: Sample, build: Build) => {
-      const versions = new Set(Object.values(sample.versions));
-      if (!options.allowSkew && versions.size > 1)
-        throw new Error(
-          `The machines run different T3 versions: ${[...versions].join(", ")}. Update them, or pass --allow-skew.`,
-        );
-      const problem = configProblem(sample);
-      if (problem !== null)
-        throw new Error(
-          `After ${WARM_UPS} warm-up launches of ${build.arm.name.toUpperCase()}, ${problem} The app and the machines may be from different commits. Pass --allow-skew to measure that.`,
-        );
+    /** Machines on another version than most. */
+    const oldMachines = ({ versions }: Sample) => {
+      const byVersion = Map.groupBy(Object.entries(versions), ([, version]) => version);
+      const groups = [...byVersion.values()].toSorted((left, right) => right.length - left.length);
+      return groups.slice(1).flatMap((group) => group.map(([environmentId]) => environmentId));
     };
-    const configProblem = ({ configHits, configMisses }: Sample) =>
-      !options.allowSkew && configMisses > Math.floor((configHits + configMisses) / 10)
-        ? `${configMisses} of ${configHits + configMisses} machines resent their whole config.`
+    const skewProblem = (sample: Sample) => {
+      if (options.allowSkew) return null;
+      const old = oldMachines(sample);
+      if (old.length > options.oldHosts)
+        return `The machines run different T3 versions: ${[...new Set(Object.values(sample.versions))].join(", ")}.`;
+      const checked = sample.configHits + sample.configMisses - old.length;
+      const missed = sample.missedBy.filter((environmentId) => !old.includes(environmentId)).length;
+      return missed > Math.floor(checked / 10)
+        ? `${missed} of ${checked} machines resent their whole config.`
         : null;
+    };
 
     /** Invalid warm-ups stop the experiment: what breaks them breaks every run. */
     const warmUp = async (build: Build, count: number) => {
@@ -191,7 +194,11 @@ export async function runExperiment(options: RunOptions) {
         state.savedMachines ||= sample.machines;
         if (hosts === null) state.reachable = Math.max(state.reachable, sample.reached);
         if (sample.reached === 0) throw new Error("No machine answered during the warm-up.");
-        if (round === WARM_UPS - 1) checkWarmUp(sample, build);
+        const skew = round === WARM_UPS - 1 ? skewProblem(sample) : null;
+        if (skew !== null)
+          throw new Error(
+            `After ${WARM_UPS} warm-up launches of ${build.arm.name.toUpperCase()}: ${skew} The app and the machines may be from different commits. Pass --old-hosts when a few are old on purpose, or --allow-skew to measure it anyway.`,
+          );
       }
     };
 
@@ -212,8 +219,9 @@ export async function runExperiment(options: RunOptions) {
     );
     let before: string | null = null;
     let touched = false;
-    let had = await phone.hasApp(appId);
+    let had = false;
     try {
+      had = await phone.hasApp(appId);
       if (had && appId === SEPARATE_APP_ID) {
         // Only these experiments install it, so one that crashed left it behind.
         await phone.uninstall(appId);
@@ -264,7 +272,7 @@ export async function runExperiment(options: RunOptions) {
           const { sample, saved, expected } = await start(build, build.arm.name);
           const problems = [
             ...sample.problems,
-            ...[configProblem(sample)].filter((problem) => problem !== null),
+            ...[skewProblem(sample)].filter((problem) => problem !== null),
           ];
           const entry = { arm: build.arm.name, pair, phone: phone.id, model: phone.model, celsius };
           const record = NodePath.join(saved, "run.json");

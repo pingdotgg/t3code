@@ -61,7 +61,9 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
   const activity = (appId: string) => `${appId}/com.t3tools.t3code.dev.MainActivity`;
   const files = (appId: string) => `/sdcard/Android/data/${appId}/files/${FOLDER}`;
   const ports = new Set<number>();
-  let stayOn: string | null = null;
+  /** What a run must put back. */
+  const before = NodePath.join(CACHE, "before", id.replace(/[^\w.-]/gu, "_"));
+  const stayOnFile = NodePath.join(before, "stay-on");
   return {
     id,
     model,
@@ -86,27 +88,32 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
       return tenths === undefined ? null : Number(tenths) / 10;
     },
     prepare: async () => {
-      stayOn = await shell("settings get global stay_on_while_plugged_in");
+      // Kept in a file too, for the run after one that was killed.
+      if (!NodeFS.existsSync(stayOnFile)) {
+        NodeFS.mkdirSync(before, { recursive: true });
+        NodeFS.writeFileSync(
+          stayOnFile,
+          await shell("settings get global stay_on_while_plugged_in"),
+        );
+      }
       // On any charger: `usb` misses a phone on a powered hub, which reports AC.
       await shell("svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
     },
     restore: async () => {
       for (const port of ports) await run("reverse", "--remove", `tcp:${port}`).catch(() => {});
       ports.clear();
-      if (stayOn !== null)
-        await shell(
-          `settings put global stay_on_while_plugged_in ${stayOn === "null" ? 0 : stayOn}`,
-        );
-      stayOn = null;
+      if (!NodeFS.existsSync(stayOnFile)) return;
+      const stayOn = NodeFS.readFileSync(stayOnFile, "utf8");
+      await shell(`settings put global stay_on_while_plugged_in ${stayOn === "null" ? 0 : stayOn}`);
+      NodeFS.rmSync(stayOnFile);
     },
     hasApp: async (appId) =>
       (await shell(`pm list packages ${appId}`)).split("\n").includes(`package:${appId}`),
     backUp: async (appId) => {
       const paths = (await shell(`pm path ${appId}`)).split("\n");
       if (paths.length !== 1) return null;
-      const directory = NodePath.join(CACHE, "before", id.replace(/[^\w.-]/gu, "_"));
-      const [now, file] = ["now.apk", "before.apk"].map((name) => NodePath.join(directory, name));
-      NodeFS.mkdirSync(directory, { recursive: true });
+      const [now, file] = ["now.apk", "before.apk"].map((name) => NodePath.join(before, name));
+      NodeFS.mkdirSync(before, { recursive: true });
       await run("pull", paths[0]!.replace("package:", "").trim(), now!);
       // A run that crashed left its test build on the phone, and the earlier app here.
       const crashed =
@@ -269,7 +276,20 @@ function iphone({ hardwareProperties }: ConnectedIphone): Phone {
     id,
     model: hardwareProperties.marketingName,
     platform: "ios",
-    reach: async (port) => `http://${lanAddress()}:${port}`,
+    reach: async (port) => {
+      // Over the cable. On the local network iOS first asks a person for permission.
+      const { connectionProperties } = (await devicectl(
+        "device",
+        "info",
+        "details",
+        ...device,
+      )) as { readonly connectionProperties: { readonly tunnelIPAddress?: string } };
+      const prefix = connectionProperties.tunnelIPAddress?.split("::")[0];
+      const ours = Object.values(NodeOS.networkInterfaces())
+        .flatMap((entries) => entries ?? [])
+        .find((entry) => prefix !== undefined && entry.address.startsWith(`${prefix}::`));
+      return `http://${ours === undefined ? lanAddress() : `[${ours.address}]`}:${port}`;
+    },
     check: async () => {
       const state = (await devicectl("device", "info", "lockState", ...device)) as {
         readonly passcodeRequired?: boolean;

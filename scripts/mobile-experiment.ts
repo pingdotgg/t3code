@@ -62,6 +62,7 @@ const { values, positionals } = NodeUtil.parseArgs({
     "max-temp": { type: "string", default: "38" },
     metric: { type: "string" },
     offline: { type: "string", default: "0" },
+    "old-hosts": { type: "string", default: "0" },
     out: { type: "string" },
     scenario: { type: "string", default: "cold" },
     target: { type: "string" },
@@ -115,6 +116,8 @@ async function buildOnly() {
   NodeFS.mkdirSync(out, { recursive: true });
   const moved = builds.map((each) => {
     const name = `${each.app.shell}-${NodePath.basename(each.app.file)}`;
+    // A file left from an earlier copy would break the signature.
+    NodeFS.rmSync(NodePath.join(out, name), { recursive: true, force: true });
     NodeFS.cpSync(each.app.file, NodePath.join(out, name), { recursive: true });
     return { ...each, app: { ...each.app, file: name } };
   });
@@ -132,7 +135,7 @@ const hostOptions = (commit: string, lan: boolean) => ({
 
 async function run() {
   const scenario = values.scenario as Scenario;
-  if (!(scenario in SCENARIOS))
+  if (!Object.hasOwn(SCENARIOS, scenario))
     throw new Error(`--scenario is one of ${Object.keys(SCENARIOS).join(", ")}.`);
   const withHosts = values.hosts !== undefined;
   const offline = number("offline", 0);
@@ -142,8 +145,10 @@ async function run() {
     throw new Error("Name the thread to open with --thread, or use --hosts.");
   if (values.thread !== undefined && !/^[^/]+\/[^/]+$/u.test(values.thread))
     throw new Error("--thread is <environment>/<thread>.");
-  delays();
+  // Everything typed is checked before the long builds.
+  if (withHosts) hostOptions("", false);
   const looks = planLooks(number("max-pairs", 8));
+  number("old-hosts", 0);
   const settings = {
     worthwhile: number("worthwhile", 0),
     holdSeconds: number("hold", 5),
@@ -200,6 +205,7 @@ async function run() {
       hosts: machines?.hosts ?? null,
       offline,
       thread: scenario === "thread" ? thread : null,
+      oldHosts: number("old-hosts", 0),
       allowSkew: values["allow-skew"],
       directory,
     });

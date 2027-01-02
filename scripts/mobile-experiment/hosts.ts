@@ -235,7 +235,7 @@ export async function startHosts(options: HostsOptions) {
     const proxy = await startProxy(
       port,
       delays[Math.min(index, delays.length - 1)] ?? 0,
-      lan ? "0.0.0.0" : "127.0.0.1",
+      lan ? "::" : "127.0.0.1",
     );
     stops.push(proxy.stop);
     return {

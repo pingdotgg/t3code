@@ -38,6 +38,13 @@ const CHANGES_THREADS = new Set([
 let frames: Array<{ s: number; t: number; parts: string[] }> = [];
 let lastSocket = 0;
 const sockets = new Map<Connection, { s: number; pending: string[] | null }>();
+const origins: string[] = [];
+/** A number per address. It matches a socket with its machine and keeps the address out of the file. */
+const originOf = (url: string) => {
+  const origin = url.replace(/^[a-z]+:\/\//u, "").split(/[/?]/u)[0]!;
+  if (!origins.includes(origin)) origins.push(origin);
+  return origins.indexOf(origin);
+};
 const socketOf = (connection: Connection) => {
   const known = sockets.get(connection);
   if (known !== undefined) return known;
@@ -47,7 +54,7 @@ const socketOf = (connection: Connection) => {
 };
 const { handleOpen, handleMessage, handleClose, send } = Connection.prototype;
 Connection.prototype.handleOpen = function (event) {
-  record("ws:open", { s: socketOf(this).s });
+  record("ws:open", { s: socketOf(this).s, origin: originOf(this.url) });
   return handleOpen.call(this, event);
 };
 Connection.prototype.handleMessage = function (event) {
@@ -131,21 +138,29 @@ const onCatalog = (catalog: Atom.Type<typeof environmentCatalog.catalogValueAtom
   }
 };
 
-let readVersions = () => {};
+let readMachines = () => {};
 type Connected = Atom.Success<ReturnType<typeof environmentCatalog.stateAtom>>;
 /** Connections and the open thread, once App has loaded their modules itself. */
 function watchApp() {
   const { environmentThreads } = require("../state/threads") as typeof import("../state/threads");
   type Thread = Atom.Success<ReturnType<typeof environmentThreads.stateAtom>>;
+  const { environmentSession } = require("../state/session") as typeof import("../state/session");
   const { serverEnvironment } = require("../state/server") as typeof import("../state/server");
   const { rootNavigationRef } =
     require("../lib/rootNavigation") as typeof import("../lib/rootNavigation");
 
-  readVersions = () => {
+  readMachines = () => {
     for (const environmentId of machines) {
       const config = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId));
       const version = config?.environment.serverVersion;
       if (version !== undefined) record("version", { env: short(environmentId), version });
+      const prepared = appAtomRegistry.get(
+        environmentSession.preparedConnectionValueAtom(environmentId),
+      );
+      if (Option.isSome(prepared)) {
+        const origin = originOf(prepared.value.socketUrl);
+        record("route", { env: short(environmentId), origin });
+      }
     }
   };
   watchConnection = (environmentId) => {
@@ -231,7 +246,7 @@ function write(name: string, text: string) {
 
 /** Classifying and writing occupy the JS thread, so they wait until the measurement is over. */
 function finish(timedOut: boolean) {
-  readVersions();
+  readMachines();
   const classified = frames;
   frames = [];
   for (const { s, t, parts } of classified) record("ws:frame", { s, ...summarizeFrame(parts) }, t);

@@ -15,6 +15,7 @@ import { CACHE, REPO, acquireLock, cached, exec, git, hash, hashFolder, log } fr
 
 const RECORDER = NodePath.join(import.meta.dirname, "recorder");
 const DEV_APP_ID = "com.t3tools.t3code.dev";
+export const SEPARATE_APP_ID = "com.t3tools.t3code.experiment";
 
 /** What the app is built for. `ios` is a real iPhone and `ios-simulator` a simulator. */
 export type Target = "android" | "ios" | "ios-simulator";
@@ -183,7 +184,7 @@ const BUILD_ENV = {
   // Store builds set the version themselves; without one the phone refuses a downgrade.
   T3CODE_MOBILE_VERSION: "3.0.0",
 };
-const buildEnv = (): NodeJS.ProcessEnv => {
+const buildEnv = (separate: boolean): NodeJS.ProcessEnv => {
   const sdk = androidSdk();
   return {
     ...NodeProcess.env,
@@ -195,6 +196,10 @@ const buildEnv = (): NodeJS.ProcessEnv => {
         .filter((name) => /^(?:EXPO_PUBLIC_|T3CODE_)/u.test(name) && !(name in BUILD_ENV))
         .map((name) => [name, undefined]),
     ),
+    // The app's own way to another id. It also leaves out what needs the real one: push, widgets, sharing.
+    ...(separate
+      ? { T3CODE_IOS_PERSONAL_TEAM: "1", T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID: SEPARATE_APP_ID }
+      : {}),
   };
 };
 const settingsHash = () => hash(JSON.stringify(BUILD_ENV), SETTINGS);
@@ -217,11 +222,19 @@ interface BundleInfo {
 }
 
 /** The commit's JS as Hermes bytecode, compiled as the release build does. */
-async function buildBundle(arm: Arm, platform: "ios" | "android", root: string) {
+async function buildBundle(arm: Arm, options: ShellOptions, root: string) {
+  const platform = options.target === "android" ? "android" : "ios";
   const tree = await git("rev-parse", `${arm.commit}^{tree}`);
   // The code that builds it counts too, so a changed compiler flag never finds an old bundle.
   const recipe = [buildBundle, addRecorder].map(String).join();
-  const id = hash(tree, platform, recipe, settingsHash(), ...recorderHashInputs());
+  const id = hash(
+    tree,
+    platform,
+    String(options.separate),
+    recipe,
+    settingsHash(),
+    ...recorderHashInputs(),
+  );
   const directory = await cached(
     NodePath.join(CACHE, "bundles", id),
     `bundle ${arm.name} (${arm.commit.slice(0, 9)})`,
@@ -251,7 +264,11 @@ async function buildBundle(arm: Arm, platform: "ios" | "android", root: string) 
           "--assets-dest",
           assets,
         ],
-        { cwd: app, env: buildEnv(), logFile: NodePath.join(CACHE, "logs", `bundle-${id}.log`) },
+        {
+          cwd: app,
+          env: buildEnv(options.separate),
+          logFile: NodePath.join(CACHE, "logs", `bundle-${id}.log`),
+        },
       );
       const hermesc = NodePath.join(
         NodePath.dirname(reactNative.resolve("hermes-compiler/package.json")),
@@ -289,14 +306,18 @@ const recorderHashInputs = () =>
 const readJson = <A>(file: string) => JSON.parse(NodeFS.readFileSync(file, "utf8")) as A;
 
 /** The fingerprint that decides whether a store build needs new native code. */
-async function nativeFingerprint(root: string, platform: "ios" | "android"): Promise<string> {
+async function nativeFingerprint(
+  root: string,
+  platform: "ios" | "android",
+  separate: boolean,
+): Promise<string> {
   const script = `const f = require("expo/fingerprint");
     f.createFingerprintAsync(process.cwd(), {
       platforms: ["${platform}"], silent: true, ignorePaths: ["android/**", "ios/**"],
     }).then((result) => console.log("fingerprint=" + result.hash));`;
   const output = await exec(NodeProcess.execPath, ["--eval", script], {
     cwd: NodePath.join(root, "apps/mobile"),
-    env: buildEnv(),
+    env: buildEnv(separate),
   });
   const found = /fingerprint=(\w+)/u.exec(output)?.[1];
   if (found === undefined) throw new Error("Expo did not return a native fingerprint.");
@@ -307,11 +328,9 @@ export interface ShellOptions {
   readonly target: Target;
   /** Android architectures. The Moto e15 needs `armeabi-v7a`. */
   readonly abis: ReadonlyArray<string>;
-  /** Android only: installs beside T3 Code Dev instead of over it. */
+  /** Installs beside T3 Code Dev instead of over it. */
   readonly separate: boolean;
 }
-
-export const SEPARATE_APP_ID = "com.t3tools.t3code.experiment";
 
 /** The native app with the recorder linked in. Its own JS is replaced later. */
 async function buildShell(options: ShellOptions, root: string, assets: string) {
@@ -319,10 +338,11 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
   const platform = target === "android" ? "android" : "ios";
   const native = NodePath.join(RECORDER, platform);
   const id = hash(
-    await nativeFingerprint(root, platform),
+    await nativeFingerprint(root, platform, separate),
     assets,
     target,
-    platform === "android" ? `${abis.toSorted().join()} ${separate}` : "",
+    platform === "android" ? abis.toSorted().join() : "",
+    String(separate),
     settingsHash(),
     String(buildShell),
     hashFolder(native),
@@ -334,7 +354,7 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
       const app = NodePath.join(root, "apps/mobile");
       const logs = (name: string) => NodePath.join(CACHE, "logs", `${name}-${id}.log`);
       const step = (name: string, program: string, args: string[], cwd: string) =>
-        exec(program, args, { cwd, env: buildEnv(), logFile: logs(name) });
+        exec(program, args, { cwd, env: buildEnv(separate), logFile: logs(name) });
       await step(
         "prebuild",
         NodePath.join(app, "node_modules/.bin/expo"),
@@ -404,6 +424,15 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
         `use_expo_modules!\n  pod 'T3Recorder', :path => '${native}'\n`,
       ),
     );
+    if (separate) {
+      // Links from the web need a profile of their own, and no run opens one.
+      const entitlements = NodePath.join(project, "T3CodeDev/T3CodeDev.entitlements");
+      await exec("plutil", [
+        "-remove",
+        "com\\.apple\\.developer\\.associated-domains",
+        entitlements,
+      ]);
+    }
     await step("pods", "pod", ["install"], project);
     const settings = NodeFS.readFileSync(
       NodePath.join(project, "T3CodeDev.xcodeproj/project.pbxproj"),
@@ -428,7 +457,8 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
           ? [
               "-destination",
               "generic/platform=iOS",
-              "-allowProvisioningUpdates",
+              // Without this, signing uses the profiles that exist and registers nothing with Apple.
+              ...(separate ? [] : ["-allowProvisioningUpdates"]),
               "CODE_SIGN_STYLE=Automatic",
               `DEVELOPMENT_TEAM=${team}`,
             ]
@@ -532,7 +562,7 @@ async function assemble(
     directory,
     file: NodePath.join(directory, target === "android" ? "app.apk" : "App.app"),
     target,
-    appId: target === "android" && options.separate ? SEPARATE_APP_ID : DEV_APP_ID,
+    appId: options.separate ? SEPARATE_APP_ID : DEV_APP_ID,
     shell: shell.id,
     bundles: bundles.map((bundle) => bundle.id),
   };
@@ -540,14 +570,13 @@ async function assemble(
 
 /** Builds both arms. They share one app, and so need no install between runs, when they can. */
 export async function build(arms: ReadonlyArray<Arm>, options: ShellOptions): Promise<Build[]> {
-  const platform = options.target === "android" ? "android" : "ios";
   const release = await acquireLock("build", `pid ${NodeProcess.pid}`);
   try {
     const sides = [];
     for (const arm of arms) {
       const root = await checkout(arm.commit);
       NodeFS.writeFileSync(NodePath.join(root, ".env"), SETTINGS);
-      const bundle = await buildBundle(arm, platform, root);
+      const bundle = await buildBundle(arm, options, root);
       // The fingerprint and the native build read the checkout with its recorder import in it.
       addRecorder(root, bundle.id);
       sides.push({ arm, bundle, shell: await buildShell(options, root, bundle.assets) });
