@@ -301,7 +301,9 @@ export const make = Effect.gen(function* () {
     normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
   const dropMigratedRelay = (environmentId: EnvironmentId) =>
     forgetRoutingTrust(environmentId, "remove-connection").pipe(
-      Effect.andThen(registrations.remove(environmentId, { connectOnly: true })),
+      Effect.andThen(
+        registrations.remove(environmentId, { connectOnly: true, includeConnectPairings: true }),
+      ),
     );
   const otherRelay = persistedTargets.filter(fromOtherRelay);
   const deferredDrops = new Set<EnvironmentId>();

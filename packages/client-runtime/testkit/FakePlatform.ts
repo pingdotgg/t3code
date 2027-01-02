@@ -315,7 +315,11 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
             const kept =
               options?.connectOnly === true
-                ? routesWithoutConnect(prevRoutes, (connectionId) => profiles.get(connectionId))
+                ? routesWithoutConnect(
+                    prevRoutes,
+                    (connectionId) => profiles.get(connectionId),
+                    options.includeConnectPairings,
+                  )
                 : [];
             for (const prev of prevRoutes) {
               if (kept.includes(prev)) continue;

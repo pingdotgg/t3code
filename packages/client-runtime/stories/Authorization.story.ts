@@ -8,6 +8,7 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import { createAuthEnvironmentAtoms } from "../src/state/auth.ts";
@@ -328,6 +329,26 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
                 }),
               ]);
             }
+            // The old account also issued the code for a direct pairing.
+            const paired = {
+              environmentId: other.environmentId,
+              label: "Away",
+              connectionId: "via-old-relay",
+            };
+            storage.targetsByEnv.get(other.environmentId)!.push(new BearerConnectionTarget(paired));
+            storage.profiles.set(
+              paired.connectionId,
+              new BearerConnectionProfile({
+                ...paired,
+                httpBaseUrl: "https://away.example.test",
+                wsBaseUrl: "wss://away.example.test",
+                pairedOver: "t3-connect",
+              }),
+            );
+            storage.credentials.set(
+              paired.connectionId,
+              new BearerConnectionCredential({ token: "old-pairing" }),
+            );
             storage.pinnedEnvs.add(other.environmentId);
             // These grants are stored separately from the imported catalog.
             storage.prRoutingPermissions = [local, other].map(({ environmentId }) => ({
@@ -362,6 +383,9 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
+        Story.do("the new account does not inherit the old pairing", ({ storage }) => {
+          expect(storage.credentials.has("via-old-relay")).toBe(false);
+        }),
         Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
         // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
         Story.Connection.setPinned(other, true),
