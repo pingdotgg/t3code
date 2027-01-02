@@ -283,6 +283,11 @@ export async function runExperiment(options: RunOptions) {
             throw new Error(`${phone.id}: ${invalid} pairs were invalid. See ${folder}.`);
           continue;
         }
+        const { times } = mine[0]!.sample;
+        if (!(plan.metric in times))
+          throw new Error(
+            `There is no time "${plan.metric}" here. Use --metric with one of ${Object.keys(times).join(", ")}.`,
+          );
         runs.push(...mine);
         log(
           `${phone.id}: pair ${pair}, ${plan.metric} ${mine

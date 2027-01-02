@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- measures outside the app's own Effect runtime.
 // The JS half of the recorder (see ../README.md). `build.ts` copies this folder into a test checkout
-// as apps/mobile/src/recorder and imports this file just before ./startup. No app build has it.
+// as apps/mobile/src/recorder, where start.ts loads this file. No app build has it.
 import * as Option from "effect/Option";
 import * as Tracer from "effect/Tracer";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -25,6 +25,14 @@ const SETTLE_MS = 1_000;
 const short = (id: string) => id.slice(0, 8);
 
 record("bundle", { id: BUNDLE, variant: request?.variant ?? "" });
+
+/** The phone may use someone's real account, so a run never sends these. */
+const CHANGES_THREADS = new Set([
+  "orchestration.dispatchCommand",
+  "orchestration.launchThread",
+  "orchestration.forceStopThread",
+  "orchestration.stopWorkflow",
+]);
 
 // Sockets.
 let frames: Array<{ s: number; t: number; parts: string[] }> = [];
@@ -64,15 +72,9 @@ Connection.prototype.send = function (data) {
   if (typeof data !== "string" || !data.includes('"_tag":"Request"')) return send.call(this, data);
   const { s } = socketOf(this);
   for (const [, id, tag] of data.matchAll(/"_tag":"Request","id":"?(\d+)"?,"tag":"([^"]+)"/gu)) {
-    if (tag === "orchestration.dispatchCommand") {
-      // The phone may use someone's real account, so a run never changes a thread.
-      record("blocked", { type: /"type":"([\w.-]+)"/u.exec(data)?.[1] });
-      const reply = {
-        _tag: "Exit",
-        requestId: id,
-        exit: { _tag: "Success", value: { sequence: 0 } },
-      };
-      setTimeout(() => handleMessage.call(this, { id: 0, text: JSON.stringify(reply) }));
+    if (CHANGES_THREADS.has(tag!)) {
+      // It gets no answer, so a message the app still has queued stays queued for later.
+      record("blocked", { tag });
       return;
     }
     record("ws:request", {

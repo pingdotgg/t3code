@@ -78,10 +78,14 @@ export function markdown(
   plan: Plan,
   groups: ReadonlyArray<Group>,
   discarded: ReadonlyArray<string>,
+  errors: ReadonlyArray<string>,
 ): string {
   const lines = [
     `# ${plan.scenario}: A \`${plan.a}\`, B \`${plan.b}\``,
     "",
+    ...(errors.length === 0
+      ? []
+      : [`**INVALID. Do not use these numbers.** ${errors.join(" ")}`, ""]),
     `Decided by ${plan.metric}. Times in ms. Differences under ${plan.worthwhile} ms do not matter. Pairs thrown away as invalid: ${discarded.length}${discarded.length === 0 ? "" : ` (${[...new Set(discarded)].join("; ")})`}.`,
     "Other times are only hints: with this many, one can look different by chance.",
   ];

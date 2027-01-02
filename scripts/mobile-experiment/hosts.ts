@@ -63,12 +63,21 @@ async function inParallel<A, B>(
 ) {
   const results: B[] = [];
   const queue = [...items.entries()];
-  await Promise.all(
+  const workers = await Promise.allSettled(
     Array.from({ length: limit }, async () => {
-      for (let next = queue.shift(); next !== undefined; next = queue.shift())
-        results[next[0]] = await run(next[1]);
+      for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+        try {
+          results[next[0]] = await run(next[1]);
+        } catch (error) {
+          // The others finish what they started, and take nothing new.
+          queue.length = 0;
+          throw error;
+        }
+      }
     }),
   );
+  const failed = workers.find((worker) => worker.status === "rejected");
+  if (failed !== undefined) throw failed.reason;
   return results;
 }
 

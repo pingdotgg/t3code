@@ -43,7 +43,7 @@ export interface Phone {
 const temporary = (name: string) => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), name));
 
 /** This machine's address on the local network, for an iPhone. */
-function lanAddress(): string {
+export function lanAddress(): string {
   const found = Object.values(NodeOS.networkInterfaces())
     .flatMap((entries) => entries ?? [])
     .find(
@@ -183,7 +183,10 @@ async function simulator(id: string, model: string): Promise<Phone> {
       const file = NodePath.join(await files(appId), path);
       return NodeFS.existsSync(file) ? NodeFS.readFileSync(file, "utf8") : null;
     },
-    remove: async (appId) => NodeFS.rmSync(await files(appId), { recursive: true, force: true }),
+    remove: async (appId) => {
+      await simctl("terminate", id, appId).catch(() => {});
+      NodeFS.rmSync(await files(appId), { recursive: true, force: true });
+    },
     launch: async (appId, url) => {
       await simctl("terminate", id, appId).catch(() => {});
       if (url === undefined) await simctl("launch", id, appId);
@@ -294,8 +297,13 @@ function iphone({ hardwareProperties }: ConnectedIphone): Phone {
         await copy("from", appId, `Documents/${FOLDER}/${path}`, file);
         return NodeFS.readFileSync(file, "utf8");
       }).catch(() => null),
-    // devicectl cannot delete a file. Without a request the recorder does nothing.
-    remove: (appId) => write(appId, "request.json", "{}"),
+    // devicectl cannot delete a file. Without a request the recorder does nothing, once the app that
+    // still has the last one in memory is gone.
+    remove: async (appId) => {
+      await write(appId, "request.json", "{}");
+      await start("--terminate-existing", appId);
+      await start("com.apple.Preferences");
+    },
     launch: (appId, url) =>
       start("--terminate-existing", ...(url === undefined ? [] : ["--payload-url", url]), appId),
     leave: () => start("com.apple.Preferences"),

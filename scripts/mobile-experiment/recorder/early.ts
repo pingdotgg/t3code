@@ -19,6 +19,7 @@ export const request = ((): RecorderRequest | null => {
 
 const events: Array<Data> = [];
 export const record = (e: string, data?: Data, t = Date.now()) => {
+  if (request === null) return;
   events.push({ e, t, ...data });
 };
 export const takeEvents = () => events.splice(0);

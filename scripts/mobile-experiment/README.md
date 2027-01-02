@@ -33,7 +33,7 @@ Pass `--device` several times to use identical phones at once. Each phone is com
 - **Android** needs USB debugging and the Android SDK. Test machines are reached over USB, not Wi-Fi. The Moto e15 is 32-bit, which the command detects.
 - **iPhone** needs Auto-Lock set to Never and an Xcode that supports its iOS. It reaches test machines over the local network.
 - Simulators and emulators prove that an experiment works. Never quote their times.
-- Runs never change a thread: the recorder answers those commands itself.
+- Runs never change a thread: the recorder does not send those commands. Without a running experiment, a test build is the plain app.
 
 ## What makes a run invalid
 
@@ -52,7 +52,7 @@ It also stops when machines run different T3 versions or resend their whole conf
 
 ## Builds
 
-Builds, checkouts and test machines are cached in `~/.cache/t3-experiment` (`T3_EXPERIMENT_CACHE`), shared by all worktrees. Delete it at any time.
+Builds, checkouts and test machines are cached in `~/.cache/t3-experiment` (`T3_EXPERIMENT_CACHE`), shared by all worktrees. Delete it only when no experiment is running: it also holds the app that a run will put back.
 
 A commit that changes only JS reuses the native app, and both commits go into one installed app, so runs alternate without an install. Commits with different native code or images become two apps. The command then reinstalls and warms up between them, which is slower.
 

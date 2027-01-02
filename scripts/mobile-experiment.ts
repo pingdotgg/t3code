@@ -8,7 +8,7 @@ import * as NodeUtil from "node:util";
 
 import { build, resolveArm, type Build, type Target } from "./mobile-experiment/build.ts";
 import { startHosts } from "./mobile-experiment/hosts.ts";
-import { connect } from "./mobile-experiment/phones.ts";
+import { connect, lanAddress } from "./mobile-experiment/phones.ts";
 import { analyze, markdown, type Plan, type Run } from "./mobile-experiment/report.ts";
 import { SCENARIOS, runExperiment, type Scenario } from "./mobile-experiment/run.ts";
 import { parseEvents, readSample, type Expected } from "./mobile-experiment/samples.ts";
@@ -23,7 +23,7 @@ const USAGE = `vp run mobile:experiment <command> [options]
             --scenario <name>         ${Object.keys(SCENARIOS).join(", ")}. Default: cold
             --builds <directory>      Uses what "build --out" made instead of building
   build   Only build                  --a --b --target <android|ios|ios-simulator> --out <directory>
-  hosts   Start test machines and print their pairing links until you stop it
+  hosts   Start test machines and print their links for this network, until you stop it
   report  Print a finished experiment again                          report <directory>
 
 Machines. Without --hosts, the phone's own signed-in ones
@@ -31,7 +31,7 @@ Machines. Without --hosts, the phone's own signed-in ones
   --hosts-ref <ref>     The commit they run. Default: A
   --threads <n>         Threads on each. Default: 40
   --delay <ms,ms,...>   Added round trip per machine. The last one is for the rest
-  --offline <n>         The last n stop answering after pairing
+  --offline <n>         For "run": the last n stop answering after pairing
 
 Measuring
   --thread <environment>/<thread>   What "thread" opens. Default with --hosts: a long thread
@@ -163,8 +163,9 @@ async function run() {
     looks,
   };
   const stamp = new Date().toISOString().replace(/[:.]/gu, "-").slice(0, 19);
-  const directory = NodePath.join(REPO, ".t3/mobile-experiment", `${stamp}-${scenario}`);
-  NodeFS.mkdirSync(directory, { recursive: true });
+  const parent = NodePath.join(REPO, ".t3/mobile-experiment");
+  NodeFS.mkdirSync(parent, { recursive: true });
+  const directory = NodeFS.mkdtempSync(NodePath.join(parent, `${stamp}-${scenario}-`));
   NodeFS.writeFileSync(NodePath.join(directory, "plan.json"), JSON.stringify(plan, null, 2));
 
   const ref = values["hosts-ref"];
@@ -192,10 +193,9 @@ async function run() {
       allowSkew: values["allow-skew"],
       directory,
     });
-    print(directory, plan, result.runs, result.discarded);
+    NodeFS.writeFileSync(NodePath.join(directory, "errors.json"), JSON.stringify(result.errors));
+    print(directory, plan, result.runs, result.discarded, result.errors);
     for (const note of result.notes) log(note);
-    if (result.errors.length > 0)
-      throw new Error(`INVALID: ${result.errors.join("\n")}\nDo not use the numbers above.`);
   } finally {
     await machines?.stop();
   }
@@ -206,9 +206,10 @@ function print(
   plan: Plan,
   runs: ReadonlyArray<Run>,
   discarded: ReadonlyArray<string>,
+  errors: ReadonlyArray<string>,
 ) {
   const groups = analyze(plan, runs);
-  const text = markdown(plan, groups, discarded);
+  const text = markdown(plan, groups, discarded, errors);
   NodeFS.writeFileSync(NodePath.join(directory, "report.md"), text);
   NodeFS.writeFileSync(
     NodePath.join(directory, "report.json"),
@@ -219,6 +220,7 @@ function print(
     ),
   );
   NodeProcess.stdout.write(`${text}\nRecordings: ${directory}\n`);
+  if (errors.length > 0) throw new Error(`INVALID: ${errors.join("\n")}`);
 }
 
 function reportAgain(directory: string) {
@@ -238,16 +240,18 @@ function reportAgain(directory: string) {
     if (problems.size > 0) invalid.push([...problems].join("; "));
     else runs.push({ ...saved, sample });
   }
-  print(directory, readJson<Plan>(directory, "plan.json"), runs, invalid);
+  // A run that was killed never got to write this.
+  const errors = NodeFS.existsSync(NodePath.join(directory, "errors.json"))
+    ? readJson<string[]>(directory, "errors.json")
+    : ["The experiment did not finish."];
+  print(directory, readJson<Plan>(directory, "plan.json"), runs, invalid, errors);
 }
 
 async function hosts() {
   const ref = values["hosts-ref"] ?? "HEAD";
   const machines = await startHosts(hostOptions(await git("rev-parse", `${ref}^{commit}`), true));
   for (const host of machines.hosts)
-    NodeProcess.stdout.write(`${await host.pairUrl(`http://127.0.0.1:${host.port}`)}\n`);
-  const offline = number("offline", 0);
-  for (const host of machines.hosts.slice(machines.hosts.length - offline)) host.setSilent(true);
+    NodeProcess.stdout.write(`${await host.pairUrl(`http://${lanAddress()}:${host.port}`)}\n`);
   log("Press Ctrl-C to stop them and delete their data.");
   await interrupt.promise.catch(() => {});
   await machines.stop();

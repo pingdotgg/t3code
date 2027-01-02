@@ -142,10 +142,10 @@ function addRecorder(root: string, bundle: string) {
   edit(index, "./src/recorder/early", (text) =>
     text.replace(/^import /mu, 'import "./src/recorder/early";\nimport '),
   );
-  edit(index, "./src/recorder/recorder", (text) =>
+  edit(index, "./src/recorder/start", (text) =>
     text.replace(
       /^import .* from "\.\/src\/startup";$/mu,
-      (line) => `import "./src/recorder/recorder";\n${line}`,
+      (line) => `import "./src/recorder/start";\n${line}`,
     ),
   );
   // Home's list and a split layout's sidebar both call this once their rows are laid out.
@@ -160,9 +160,13 @@ function addRecorder(root: string, bundle: string) {
   );
 }
 
-function envFile(): string {
-  const own = NodePath.join(REPO, ".env");
-  return NodeFS.existsSync(own) ? own : NodePath.join(REPO, ".env.example");
+/** This worktree's public settings as one file. A later line wins, as `.env.local` does. */
+function envText(): string {
+  const [own, local] = [".env", ".env.local"].map((name) => NodePath.join(REPO, name));
+  const base = NodeFS.existsSync(own!) ? own! : NodePath.join(REPO, ".env.example");
+  return [base, ...(NodeFS.existsSync(local!) ? [local!] : [])]
+    .map((file) => NodeFS.readFileSync(file, "utf8"))
+    .join("\n");
 }
 
 const BUILD_ENV = {
@@ -190,7 +194,7 @@ const buildEnv = (): NodeJS.ProcessEnv => {
     ),
   };
 };
-const settingsHash = () => hash(JSON.stringify(BUILD_ENV), NodeFS.readFileSync(envFile()));
+const settingsHash = () => hash(JSON.stringify(BUILD_ENV), envText());
 
 export function androidSdk(): string | null {
   const home = NodeOS.homedir();
@@ -286,7 +290,6 @@ async function nativeFingerprint(root: string, platform: "ios" | "android"): Pro
   const script = `const f = require("expo/fingerprint");
     f.createFingerprintAsync(process.cwd(), {
       platforms: ["${platform}"], silent: true, ignorePaths: ["android/**", "ios/**"],
-      sourceSkips: f.DEFAULT_SOURCE_SKIPS | f.SourceSkips.ExpoConfigExtraSection,
     }).then((result) => console.log("fingerprint=" + result.hash));`;
   const output = await exec(NodeProcess.execPath, ["--eval", script], {
     cwd: NodePath.join(root, "apps/mobile"),
@@ -329,7 +332,6 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
       const logs = (name: string) => NodePath.join(CACHE, "logs", `${name}-${id}.log`);
       const step = (name: string, program: string, args: string[], cwd: string) =>
         exec(program, args, { cwd, env: buildEnv(), logFile: logs(name) });
-      NodeFS.copyFileSync(envFile(), NodePath.join(root, ".env"));
       await step(
         "prebuild",
         NodePath.join(app, "node_modules/.bin/expo"),
@@ -541,6 +543,7 @@ export async function build(arms: ReadonlyArray<Arm>, options: ShellOptions): Pr
     const sides = [];
     for (const arm of arms) {
       const root = await checkout(arm.commit);
+      NodeFS.writeFileSync(NodePath.join(root, ".env"), envText());
       const bundle = await buildBundle(arm, platform, root);
       // The fingerprint and the native build read the checkout with its recorder import in it.
       addRecorder(root, bundle.id);
