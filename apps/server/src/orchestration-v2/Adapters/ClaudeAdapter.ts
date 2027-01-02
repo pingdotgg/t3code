@@ -10631,37 +10631,83 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : new Map(current).set(nativeThreadId, { ...entry, messages });
           });
 
-        // Claude Code records the effort a subagent ran at only in its transcript.
+        // The project folder each session writes in, by session and cwd, once a lookup has seen it.
+        const sessionProjectDirs = new Map<string, string>();
+        // Checking every project folder is slow when there are thousands, so a subagent does it once.
+        const searchedSubagentTranscripts = new Set<string>();
+        // Subagents launched together wait for the first one's search and use what it found.
+        const sessionProjectDirSearch = yield* Semaphore.make(1);
+
+        /** Claude Code records the effort a subagent ran at only in its transcript.
+         * `poll` leaves the first try to the expected folder, as Claude may not have written yet.
+         * `settle` is the last look, so it searches even when the session's folder is known. */
         const findSubagentTranscriptDir = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           taskId: string,
+          attempt: "first" | "poll" | "settle",
         ) {
           const cwd = context.input.runtimePolicy.cwd;
           if (cwd === null) return undefined;
+          const { nativeThreadId } = context;
           const configured = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim();
           const configDir = configured ? path.resolve(cwd, configured) : undefined;
-          const projectsDir = path.join(
-            configDir ?? path.join(yield* HostProcess.HomeDirectory, ".claude"),
-            "projects",
-          );
+          const projectsDir = yield* claudeProjectsDirFor(cwd);
+          const exists = (file: string) =>
+            fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false));
+          const subagentsDir = (projectDir: string) =>
+            path.join(projectDir, nativeThreadId, "subagents");
+          const holdsTranscript = (projectDir: string) =>
+            exists(path.join(subagentsDir(projectDir), `agent-${taskId}.jsonl`));
+          const key = `${nativeThreadId}:${cwd}`;
+          const use = (projectDir: string) => {
+            sessionProjectDirs.set(key, projectDir);
+            return { transcriptDir: subagentsDir(projectDir), configDir };
+          };
+
+          const known = sessionProjectDirs.get(key);
+          const expected = known ?? path.join(projectsDir, claudeProjectFolder(cwd));
+          if (yield* holdsTranscript(expected)) return use(expected);
+          // A poll may have found the folder while this looked in the expected one.
+          const found = sessionProjectDirs.get(key);
+          if (found !== undefined && found !== expected && (yield* holdsTranscript(found))) {
+            return use(found);
+          }
+          if (attempt === "first" || searchedSubagentTranscripts.has(taskId)) return undefined;
+          if (attempt === "poll") {
+            if (known !== undefined) return undefined;
+            if (yield* exists(path.join(expected, `${nativeThreadId}.jsonl`))) {
+              sessionProjectDirs.set(key, expected);
+              return undefined;
+            }
+            const projectDir = yield* sessionProjectDirSearch.withPermits(1)(
+              Effect.gen(function* () {
+                const foundMeanwhile = sessionProjectDirs.get(key);
+                if (foundMeanwhile !== undefined) return foundMeanwhile;
+                const transcript = yield* locateClaudeTranscriptFor(cwd, nativeThreadId).pipe(
+                  Effect.orElseSucceed(() => undefined),
+                );
+                // Marked once done, so a subagent that settles meanwhile still searches for itself.
+                searchedSubagentTranscripts.add(taskId);
+                if (transcript === undefined) return undefined;
+                sessionProjectDirs.set(key, path.dirname(transcript));
+                return path.dirname(transcript);
+              }),
+            );
+            return projectDir !== undefined && (yield* holdsTranscript(projectDir))
+              ? use(projectDir)
+              : undefined;
+          }
+          searchedSubagentTranscripts.add(taskId);
           const projects = yield* fileSystem.readDirectoryEntries(projectsDir).pipe(
             Effect.map(directoryCandidateNames),
             Effect.orElseSucceed((): ReadonlyArray<string> => []),
           );
-          for (const group of claudeProjectsOwnFirst(projects, cwd)) {
-            const [transcriptDir] = yield* Effect.filter(
-              group.map((project) =>
-                path.join(projectsDir, project, context.nativeThreadId, "subagents"),
-              ),
-              (candidate) =>
-                fileSystem
-                  .exists(path.join(candidate, `agent-${taskId}.jsonl`))
-                  .pipe(Effect.orElseSucceed(() => false)),
-              { concurrency: CLAUDE_PROJECT_SCAN_CONCURRENCY },
-            );
-            if (transcriptDir !== undefined) return { transcriptDir, configDir };
-          }
-          return undefined;
+          const [projectDir] = yield* Effect.filter(
+            projects.map((project) => path.join(projectsDir, project)),
+            holdsTranscript,
+            { concurrency: CLAUDE_PROJECT_SCAN_CONCURRENCY },
+          );
+          return projectDir === undefined ? undefined : use(projectDir);
         });
 
         // Reads on from `from` until the first reply or the end of what is written; undefined when unreadable.
@@ -10695,7 +10741,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           taskId: string,
           completed: boolean,
         ) {
-          const located = yield* findSubagentTranscriptDir(context, taskId);
+          const located = yield* findSubagentTranscriptDir(context, taskId, "settle");
           if (located === undefined) return undefined;
           const first = yield* readSubagentTranscriptMetadata(located, taskId, {
             cursor: initialWorkflowAgentTranscriptCursor,
@@ -11234,7 +11280,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ) {
                 return;
               }
-              located ??= yield* findSubagentTranscriptDir(context, taskId);
+              located ??= yield* findSubagentTranscriptDir(
+                context,
+                taskId,
+                attempt === 0 ? "first" : "poll",
+              );
               if (located === undefined) {
                 if (attempt + 1 >= CLAUDE_SUBAGENT_TRANSCRIPT_LOCATE_ATTEMPTS) return;
                 continue;
@@ -12047,7 +12097,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if ((yield* Ref.get(sessionSubagentsByTaskId)).get(taskId)?.task.status !== "running") {
               return;
             }
-            located ??= yield* findSubagentTranscriptDir(context, taskId);
+            located ??= yield* findSubagentTranscriptDir(
+              context,
+              taskId,
+              finishing ? "settle" : "poll",
+            );
             yield* drain();
             if (!finishing) continue;
             // The fork's report is only in its transcript (the stream never sends it) and can land

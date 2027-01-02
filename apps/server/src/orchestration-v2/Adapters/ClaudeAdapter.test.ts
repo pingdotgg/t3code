@@ -14257,6 +14257,73 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    { from: "the thread's own folder", project: "-workspace", polled: true, searches: 0 },
+    { from: "another folder", project: "-hashed-1a2b", polled: true, searches: 1 },
+    { from: "another folder at once", project: "-hashed-1a2b", polled: false, searches: 1 },
+  ])(
+    "reads a subagent's effort from $from with $searches searches of every project",
+    ({ project, polled, searches }) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const configDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-sub-" });
+        const projectsDir = NodePath.join(configDir, "projects");
+        const projectDir = NodePath.join(projectsDir, project);
+        const transcriptDir = NodePath.join(projectDir, NATIVE_SESSION, "subagents");
+        yield* fileSystem.makeDirectory(transcriptDir, { recursive: true });
+        yield* fileSystem.makeDirectory(NodePath.join(projectsDir, "-workspace"), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFileString(
+          NodePath.join(projectDir, `${NATIVE_SESSION}.jsonl`),
+          "{}\n",
+        );
+        let searched = 0;
+        let counting = false;
+        let looks = 0;
+        const h = yield* makeClaudeHarness({
+          environment: { CLAUDE_CONFIG_DIR: configDir },
+          fileSystem: {
+            ...fileSystem,
+            exists: (file) => {
+              if (file === NodePath.join(transcriptDir, "agent-sub.jsonl")) looks += 1;
+              return fileSystem.exists(file);
+            },
+            readDirectoryEntries: (directory) => {
+              if (counting && directory === projectsDir) searched += 1;
+              return fileSystem.readDirectoryEntries(directory);
+            },
+          },
+        });
+        yield* h.startTurn("Delegate a review.");
+        counting = true;
+        const sub = { taskId: "sub", toolUseId: "toolu_sub" };
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: sub.toolUseId,
+            name: "Agent",
+            input: { prompt: "Review", model: "claude-opus-5-6" },
+          }),
+          subagentStarted({ ...sub, isBackgrounded: false }),
+        ]);
+        // Claude has not written the transcript yet, so the running subagent is looked for again.
+        while (polled && looks < 3) yield* TestClock.adjust("1 second");
+        yield* fileSystem.writeFileString(
+          NodePath.join(transcriptDir, "agent-sub.jsonl"),
+          '{"type":"assistant","effort":"xhigh","uuid":"reply-1","message":{"role":"assistant","stop_reason":"end_turn","id":"msg-1","content":[{"type":"text","text":"Done"}]}}\n',
+        );
+        yield* h.claude.emitAll([F.taskNotification(sub), F.result({ result: "Done." })]);
+        yield* h.awaitTerminal(1);
+        const settled = h.harness.eventsOf("subagent.updated").at(-1)?.subagent;
+        assert.equal(settled?.status, "completed");
+        assert.equal(
+          settled?.modelSelection?.options?.find(({ id }) => id === "effort")?.value,
+          "xhigh",
+        );
+        assert.equal(searched, searches);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["FORK-REPORT greetings", "/fork-probe"] as const)(
     "shows a forked skill's commands and reply %s in its subagent thread",
     (reply) =>
