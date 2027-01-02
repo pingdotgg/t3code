@@ -1950,6 +1950,7 @@
   "f3c2b23c360a24a1": "Un límite de solicitudes de la API mucho mayor que con un token personal o un inicio de sesión en la CLI.",
   "9a280fc1cc1ce461": "O usa tus propias credenciales",
   "6659637c81a4ae2f": ["Introduce este código en ", ["host"], " y aprueba ", ["app"], ". Ya está copiado. El servidor termina de iniciar sesión aunque salgas de la app."],
+  "37fa5416fdee8b9e": ["Introduce este código en ", ["host"], " y aprueba ", ["app"], ". El servidor termina de iniciar sesión aunque salgas de la app."],
   "68cefbce5ffdea09": ["Abrir ", ["host"]],
   "b7dba7405298738a": "No se pudo iniciar el inicio de sesión",
   "7eb1224f0e21c438": "El inicio de sesión no terminó",

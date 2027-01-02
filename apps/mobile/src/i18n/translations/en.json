@@ -1950,6 +1950,7 @@
   "f3c2b23c360a24a1": "A far higher API rate limit than a personal token or CLI login.",
   "9a280fc1cc1ce461": "Or use your own credentials",
   "6659637c81a4ae2f": ["Enter this code on ", ["host"], ", then approve ", ["app"], ". It is copied. The server finishes signing in even if you leave the app."],
+  "37fa5416fdee8b9e": ["Enter this code on ", ["host"], ", then approve ", ["app"], ". The server finishes signing in even if you leave the app."],
   "68cefbce5ffdea09": ["Open ", ["host"]],
   "b7dba7405298738a": "Could not start the sign-in",
   "7eb1224f0e21c438": "Sign-in did not finish",

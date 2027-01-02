@@ -1950,6 +1950,7 @@
   "f3c2b23c360a24a1": "Um limite de requisições da API bem maior que o de um token pessoal ou de um login pela CLI.",
   "9a280fc1cc1ce461": "Ou use suas próprias credenciais",
   "6659637c81a4ae2f": ["Digite este código em ", ["host"], " e aprove o ", ["app"], ". Ele já foi copiado. O servidor conclui o login mesmo se você sair do app."],
+  "37fa5416fdee8b9e": ["Digite este código em ", ["host"], " e aprove o ", ["app"], ". O servidor conclui o login mesmo se você sair do app."],
   "68cefbce5ffdea09": ["Abrir ", ["host"]],
   "b7dba7405298738a": "Não foi possível iniciar o login",
   "7eb1224f0e21c438": "O login não foi concluído",

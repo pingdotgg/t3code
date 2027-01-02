@@ -311,11 +311,13 @@ function AppSignInRow(props: {
   const [pending, setPending] = useState<SourceControlSignInPrompt | "starting" | null>(null);
 
   const showCode = (prompt: SourceControlSignInPrompt) => {
-    copyText(prompt.userCode);
+    const copied = copyText(prompt.userCode);
     void showAlert(
       prompt.userCode,
       mNow(
-        msg`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. It is copied. The server finishes signing in even if you leave the app.`,
+        copied
+          ? msg`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. It is copied. The server finishes signing in even if you leave the app.`
+          : msg`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. The server finishes signing in even if you leave the app.`,
       ),
       [
         { title: mNow(msg("Cancel")), style: "cancel" },

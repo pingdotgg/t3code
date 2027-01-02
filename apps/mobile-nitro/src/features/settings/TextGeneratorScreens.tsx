@@ -604,8 +604,9 @@ export function TextGeneratorModelsScreen() {
                   />
                 }
                 onPress={() => {
-                  copyText(model.id);
-                  setCopied({ id: model.id, untilMs: Date.now() + 1_200 });
+                  if (copyText(model.id)) {
+                    setCopied({ id: model.id, untilMs: Date.now() + 1_200 });
+                  }
                 }}
               />
             </View>

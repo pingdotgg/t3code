@@ -171,8 +171,7 @@ export function ThreadGuestShareScreen() {
                   icon={copied ? "checkmark" : "doc.on.doc"}
                   fullWidth
                   onPress={() => {
-                    copyText(createdLink.url);
-                    setCopiedAt(Date.now());
+                    if (copyText(createdLink.url)) setCopiedAt(Date.now());
                   }}
                 />
               </View>

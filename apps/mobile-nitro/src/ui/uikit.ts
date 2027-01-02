@@ -361,9 +361,9 @@ export function confirmAction(input: {
   );
 }
 
-/** Puts `text` on the clipboard with apps/mobile's light haptic. */
-export function copyText(text: string): void {
-  copyPlatformText(text);
+/** Puts `text` on the clipboard with apps/mobile's light haptic. False when Android blocked it. */
+export function copyText(text: string): boolean {
+  return copyPlatformText(text);
 }
 
 /** The system share sheet for a link. */

@@ -123,7 +123,7 @@ export function HardwareKeyboardCommandProvider() {
 
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
-        copyText(copyTarget.value);
+        if (!copyText(copyTarget.value)) return;
         const dismiss = showToast({
           message: copyTarget.successTitle,
           actionTitle: "",

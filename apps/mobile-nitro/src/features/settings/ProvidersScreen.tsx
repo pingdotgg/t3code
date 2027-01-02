@@ -700,8 +700,7 @@ export function ProviderAccount(props: {
           disabled={disabled}
           onPress={() =>
             void withSignInConsent(() => {
-              copyText(url);
-              setCopiedLink(linkId);
+              if (copyText(url)) setCopiedLink(linkId);
             })
           }
         />

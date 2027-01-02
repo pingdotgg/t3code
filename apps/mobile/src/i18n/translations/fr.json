@@ -1950,6 +1950,7 @@
   "f3c2b23c360a24a1": "Une limite de débit de l’API bien plus élevée qu’avec un jeton personnel ou une connexion CLI.",
   "9a280fc1cc1ce461": "Ou utilisez vos propres identifiants",
   "6659637c81a4ae2f": ["Saisissez ce code sur ", ["host"], ", puis approuvez ", ["app"], ". Il est copié. Le serveur termine la connexion même si vous quittez l’app."],
+  "37fa5416fdee8b9e": ["Saisissez ce code sur ", ["host"], ", puis approuvez ", ["app"], ". Le serveur termine la connexion même si vous quittez l’app."],
   "68cefbce5ffdea09": ["Ouvrir ", ["host"]],
   "b7dba7405298738a": "Impossible de démarrer la connexion",
   "7eb1224f0e21c438": "La connexion n’a pas abouti",

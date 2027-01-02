@@ -1950,6 +1950,7 @@
   "f3c2b23c360a24a1": "Znacznie wyższy limit zapytań API niż token osobisty albo logowanie CLI.",
   "9a280fc1cc1ce461": "Albo użyj własnych danych uwierzytelniających",
   "6659637c81a4ae2f": ["Wpisz ten kod na ", ["host"], ", a następnie zatwierdź ", ["app"], ". Jest skopiowany. Serwer dokończy logowanie, nawet jeśli wyjdziesz z aplikacji."],
+  "37fa5416fdee8b9e": ["Wpisz ten kod na ", ["host"], ", a następnie zatwierdź ", ["app"], ". Serwer dokończy logowanie, nawet jeśli wyjdziesz z aplikacji."],
   "68cefbce5ffdea09": ["Otwórz ", ["host"]],
   "b7dba7405298738a": "Nie udało się rozpocząć logowania",
   "7eb1224f0e21c438": "Logowanie nie zostało ukończone",

@@ -1950,6 +1950,7 @@
   "f3c2b23c360a24a1": "En betydligt högre API-gräns än en personlig token eller CLI-inloggning.",
   "9a280fc1cc1ce461": "Eller använd dina egna autentiseringsuppgifter",
   "6659637c81a4ae2f": ["Ange koden på ", ["host"], " och godkänn sedan ", ["app"], ". Den är kopierad. Servern slutför inloggningen även om du lämnar appen."],
+  "37fa5416fdee8b9e": ["Ange koden på ", ["host"], " och godkänn sedan ", ["app"], ". Servern slutför inloggningen även om du lämnar appen."],
   "68cefbce5ffdea09": ["Öppna ", ["host"]],
   "b7dba7405298738a": "Kunde inte starta inloggningen",
   "7eb1224f0e21c438": "Inloggningen slutfördes inte",

@@ -41,10 +41,10 @@ export function notifyClipboardWriteStart(): void {
   }
 }
 
-/** Copies `text` with a light haptic, like apps/mobile's copyTextWithHaptic. */
-export function copyText(text: string): void {
+/** Copies `text` with a light haptic. False when Android blocked the write, so never say it is copied then. */
+export function copyText(text: string): boolean {
   notifyClipboardWriteStart();
-  t3Platform().copyText(text);
+  return t3Platform().copyText(text);
 }
 
 /** Opens a web link in Safari (or the app that claims it). */

@@ -1978,6 +1978,7 @@
   "f3c2b23c360a24a1": "Ein deutlich höheres API-Ratenlimit als ein persönliches Token oder ein CLI-Login.",
   "9a280fc1cc1ce461": "Oder verwende deine eigenen Anmeldedaten",
   "6659637c81a4ae2f": ["Gib diesen Code auf ", ["host"], " ein und genehmige dann ", ["app"], ". Er wurde kopiert. Der Server schließt die Anmeldung ab, auch wenn du die App verlässt."],
+  "37fa5416fdee8b9e": ["Gib diesen Code auf ", ["host"], " ein und genehmige dann ", ["app"], ". Der Server schließt die Anmeldung ab, auch wenn du die App verlässt."],
   "68cefbce5ffdea09": [["host"], " öffnen"],
   "b7dba7405298738a": "Die Anmeldung konnte nicht gestartet werden",
   "7eb1224f0e21c438": "Die Anmeldung wurde nicht abgeschlossen",

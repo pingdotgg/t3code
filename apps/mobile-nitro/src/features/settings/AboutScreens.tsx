@@ -651,8 +651,7 @@ export function DiagnosticsScreen() {
           title={copiedCrash ? m(msg("Copied")) : m(msg("Copy crash report"))}
           disabled={crashState.status !== "ready"}
           onPress={() => {
-            copyText(crashReportText());
-            setCopiedCrash(true);
+            if (copyText(crashReportText())) setCopiedCrash(true);
           }}
         />
         <ActionRow

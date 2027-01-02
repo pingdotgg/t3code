@@ -9,6 +9,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Clipboard from "expo-clipboard";
 import { useRef, useState } from "react";
+import { canWriteClipboard } from "../../../lib/clipboardWriteAccess";
 import { tryOpenExternalUrl } from "../../../lib/openExternalUrl";
 
 import * as Dialog from "../../../components/ui/Dialog";
@@ -51,11 +52,16 @@ export function AppSignInRow(props: {
   const input = { provider: definition.kind, host };
   const [pending, setPending] = useState<SourceControlSignInPrompt | "starting" | null>(null);
 
-  const showCode = (prompt: SourceControlSignInPrompt) => {
-    void Clipboard.setStringAsync(prompt.userCode).catch(() => undefined);
+  const showCode = async (prompt: SourceControlSignInPrompt) => {
+    const copied = await Clipboard.setStringAsync(prompt.userCode).then(
+      canWriteClipboard,
+      () => false,
+    );
     Dialog.alert(
       prompt.userCode,
-      gt`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. It is copied. The server finishes signing in even if you leave the app.`,
+      copied
+        ? gt`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. It is copied. The server finishes signing in even if you leave the app.`
+        : gt`Enter this code on ${{ host: "GitHub" }}, then approve ${{ app: appSignIn.appName }}. The server finishes signing in even if you leave the app.`,
       [
         {
           text: gt`Cancel`,
@@ -87,7 +93,7 @@ export function AppSignInRow(props: {
     const prompt = started.value;
     attempt.current = prompt;
     setPending(prompt);
-    showCode(prompt);
+    await showCode(prompt);
     const finished = await wait({ environmentId, input });
     if (attempt.current !== prompt) return;
     attempt.current = null;
@@ -119,7 +125,7 @@ export function AppSignInRow(props: {
         ],
       );
     } else if (pending !== null && pending !== "starting") {
-      showCode(pending);
+      void showCode(pending);
     } else if (pending === null) {
       void signIn();
     }

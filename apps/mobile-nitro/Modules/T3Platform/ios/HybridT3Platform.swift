@@ -337,11 +337,12 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async { @MainActor in UIPasteboard.general.string }
   }
 
-  func copyText(text: String) throws {
+  func copyText(text: String) throws -> Bool {
     DispatchQueue.main.async {
       UIPasteboard.general.string = text
       UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
+    return true
   }
 
   func getAppBuild() throws -> AppBuild {
