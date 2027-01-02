@@ -7060,6 +7060,7 @@
   "21b356f469c39669": "Unread",
   "32f0cde520fa2f89": "Open automation",
   "280f5129804c69ed": [["label"], " (optional)"],
+  "ab7181c717276e8f": "Only someone who can run agents on this machine can answer it",
   "025dcc42eb22e58a": "Open threads at your last message",
   "3b2d9ef9d4799c03": "Opening threads",
   "a4b4399b75cd2179": "Show your last message at the top with the reply below it, instead of jumping to the end.",

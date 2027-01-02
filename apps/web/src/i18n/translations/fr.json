@@ -12606,6 +12606,7 @@
   "bfd4ecb7c3b3287e": "Voir les téléchargements",
   "f463760dbdf1e4fa": ["Sur cette machine, mettez T3 Code à jour manuellement vers la version ", ["version"], "."],
   "280f5129804c69ed": [["label"], " (facultatif)"],
+  "ab7181c717276e8f": "Seule une personne autorisée à exécuter des agents sur cette machine peut répondre",
   "025dcc42eb22e58a": "Ouvrir les fils à votre dernier message",
   "3b2d9ef9d4799c03": "Ouverture des fils",
   "a4b4399b75cd2179": "Affiche votre dernier message en haut avec la réponse en dessous, au lieu d’aller directement à la fin.",

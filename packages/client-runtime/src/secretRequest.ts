@@ -205,21 +205,29 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
 
 /**
  * `visibility` is the projected row's: a request inherited from another
- * thread (a fork) can only be answered where it was asked.
+ * thread (a fork) can only be answered where it was asked. `denied` is for a
+ * device paired without the access an answer needs.
  */
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus">,
   visibility: "local" | "inherited" | "synthetic",
+  denied: boolean,
   resolve: M = mSource,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
-      return visibility === "local"
-        ? PENDING_DISPLAY
-        : {
+      if (visibility !== "local") {
+        return {
+          kind: "pending-elsewhere",
+          label: resolve(msg("Waiting for an answer in the original thread")),
+        };
+      }
+      return denied
+        ? {
             kind: "pending-elsewhere",
-            label: resolve(msg("Waiting for an answer in the original thread")),
-          };
+            label: resolve(msg("Only someone who can run agents on this machine can answer it")),
+          }
+        : PENDING_DISPLAY;
     case "saved":
       return {
         kind: "answered",
