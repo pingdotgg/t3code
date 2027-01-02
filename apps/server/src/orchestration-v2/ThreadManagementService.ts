@@ -2068,6 +2068,8 @@ const make = Effect.gen(function* () {
                   "thread.archived",
                   "subagent.updated",
                   "provider-thread.updated",
+                  // A session that ends takes its owed wake with it.
+                  "provider-session.updated",
                 ] as const)
               : []),
           ] as const
@@ -2081,6 +2083,12 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(loadError),
+        Stream.filter(
+          ({ event }) =>
+            event.type !== "provider-session.updated" ||
+            event.payload.status === "stopped" ||
+            event.payload.status === "error",
+        ),
         Stream.filter(
           (stored) =>
             untilDelegatedWorkSettled ||

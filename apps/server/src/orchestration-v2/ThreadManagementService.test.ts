@@ -921,6 +921,53 @@ it.effect.each([
   }).pipe(Effect.provide(makeLayer())),
 );
 
+it.effect("waitForThread settles when a session ends with the wake it owed", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread:owed-wake"), now);
+    const run = makeRun(thread.id, RunId.make("owed-wake"), now, { completedAt: now });
+    yield* sink.write({
+      events: [threadCreatedEvent("thread", thread), runEvent("run", "run.created", run)],
+    });
+    let owesWake = true;
+    const held = yield* Deferred.make<void>();
+    vi.spyOn(orchestrator, "delegatedTaskResultPending").mockImplementation(() =>
+      Effect.suspend(() => Effect.as(Deferred.succeed(held, undefined), owesWake)),
+    );
+    const waiter = yield* threads
+      .waitForThread({
+        threadId: thread.id,
+        projectId: thread.projectId,
+        timeoutMs: 15_000,
+        untilDelegatedWorkSettled: true,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(held);
+    owesWake = false;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("session-stopped"),
+          type: "provider-session.updated",
+          threadId: thread.id,
+          occurredAt: now,
+          payload: makeProviderSession(ProviderSessionId.make("session:owed-wake"), now, {
+            status: "stopped",
+          }),
+        },
+      ],
+    });
+    const result = yield* Fiber.join(waiter).pipe(
+      Effect.timeoutOption("5 seconds"),
+      TestClock.withLive,
+    );
+    expect(Option.getOrNull(result)).toMatchObject({ timedOut: false, resultRun: { id: run.id } });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("waitForThread settles a queued run that starts behind a newer one", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
