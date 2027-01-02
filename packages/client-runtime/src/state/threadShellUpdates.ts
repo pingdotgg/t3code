@@ -33,8 +33,10 @@ export function applyOnce(update: object, source: Row, apply: (source: Row) => R
 /** What each thread command does to the thread's shell row, shown before the server answers. */
 
 // Until accepted, a thread with work or a question in progress stays: the server may refuse it.
+// A captain settles whatever it is doing.
 export const settle: ThreadShellUpdate = (thread, now, accepted) =>
   !accepted &&
+  !thread.captain &&
   (thread.pendingRuntimeRequest !== null ||
     ["preparing", "queued", "starting", "running", "waiting"].includes(thread.status))
     ? thread

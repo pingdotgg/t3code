@@ -240,6 +240,14 @@ describe("codexMessageResetAt", () => {
     );
   });
 
+  it("reads the UTC retry time Codex adds after giving up on 429s", () => {
+    const message = "exceeded retry limit, last status: 429 Too Many Requests. Try again at";
+    expect(codexMessageResetAt(`${message} 2026-11-07 06:00:05 UTC.`, failedAt, dhaka)).toBe(
+      "2026-11-07T06:00:05.000Z",
+    );
+    expect(codexMessageResetAt(`${message} 2026-11-07 03:00:00 UTC.`, failedAt, dhaka)).toBeNull();
+  });
+
   it("takes the later instant of a repeated DST hour", () => {
     // 1:30 AM occurs twice in New York on Nov 1st, 2026: 05:30Z (EDT) and 06:30Z (EST).
     const newYork = DateTime.zoneMakeNamedUnsafe("America/New_York");

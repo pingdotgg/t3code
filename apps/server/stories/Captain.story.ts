@@ -90,6 +90,41 @@ describe("Spec: Captains", () => {
     ),
   );
 
+  it.effect(
+    "delivers user messages and worker reports as soon as the captain's turn starts",
+    () => {
+      const report = (text: string) =>
+        Thread.send(captain, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: Thread.ref("worker"),
+          deliveryIntent: "auto",
+        });
+      return story(
+        Story.when(Thread.create(captain, { captain: true })),
+        Story.when(Thread.send(captain, "coordinate the release")),
+        Story.call(Provider.startTurn, { threadId: captain }),
+        Story.succeed(Provider.startTurn),
+        Story.when(
+          report("build ready"),
+          Thread.queue(captain, "hold android"),
+          report("tests passed"),
+          Thread.send(captain, "ship iOS", { deliveryIntent: "auto" }),
+        ),
+        Story.emit(Provider.turnRunning(captain)),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /build ready/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /^hold android/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /tests passed/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /^ship iOS/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.runs(captain, ["running", "cancelled", "cancelled", "cancelled", "cancelled"]),
+      );
+    },
+  );
+
   it.effect("starts a new thread as a captain", () =>
     story(
       Story.when(Thread.create(captain, { captain: true })),
@@ -705,6 +740,174 @@ describe("Spec: Captains", () => {
         Story.turnStarts(captain, /asks for a rewrite/),
       );
     });
+
+    it.effect("a settled captain reopens only when it, or its thread, needs the user", () => {
+      const worker = Thread.ref("captain-worker");
+      // The reactor works beside the story, which a look at the clock lets catch up.
+      const settled = (expected: boolean) => [
+        Story.advance("0 seconds"),
+        Story.advance("0 seconds"),
+        Story.projection(captain, (projection) => {
+          assert.strictEqual(projection.thread.settledOverride === "settled", expected);
+        }),
+      ];
+      const settle = [
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+        Story.call(Provider.unloadThread, { threadId: captain }),
+        Story.succeed(Provider.unloadThread),
+        Story.advance("1 minute"),
+      ];
+      const signIn = {
+        kind: "command",
+        taskId: "sign-in",
+        description: "gh auth login",
+        awaited: true,
+        needsUserAction: true,
+      } as const;
+      const followUp = (text: string) =>
+        Thread.send(worker, text, {
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: captain,
+        });
+      return Story.make({
+        name: "captain-settled",
+        settings: { captainsEnabled: true },
+        captainReactor: true,
+        providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
+      })(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "fix the login crash")),
+        Story.turnStarts(captain),
+        Story.when(Thread.delegate(captain, "fix it", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(sent("started", "On it.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        ...settle,
+
+        // It hears its thread, follows up and keeps its status without coming back.
+        Story.emit(Provider.assistantMessage(worker, "Fixed locally.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /Fixed locally/),
+        Story.when(Thread.setStatus(captain, "Testing the login fix")),
+        Story.when(followUp("test it")),
+        Story.turnStarts(worker, /test it/),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("10 seconds"),
+        ...settled(true),
+        Story.emit(Provider.assistantMessage(worker, "It passes.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /It passes/),
+        ...settled(true),
+        Story.emit(sent("done", "The login crash is fixed.")),
+        ...settled(false),
+        Story.when(followUp("clean up")),
+        Story.turnStarts(worker, /clean up/),
+        Story.emit(Provider.turnCompleted(captain)),
+        ...settle,
+
+        // Only the captain's chat shows what its thread asks.
+        Story.emit(
+          Provider.userInputRequest(worker, { id: "which-branch", responseMode: "message" }),
+        ),
+        ...settled(false),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+
+        // A sign-in only the user can finish has a card too. Hearing of it again is not news.
+        Story.advance("1 minute"),
+        Story.emit(Provider.backgroundTasks(worker, [signIn])),
+        ...settled(false),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+        Story.emit(Provider.backgroundTasks(worker, [signIn])),
+        ...settled(true),
+
+        Story.when(Thread.send(captain, "what is left?")),
+        Story.turnStarts(captain, /what is left/),
+        ...settled(false),
+      );
+    });
+
+    it.effect("a captain settles in the middle of its work, which goes on out of sight", () => {
+      const settled = (expected: boolean) => [
+        Story.advance("0 seconds"),
+        Story.advance("0 seconds"),
+        Story.projection(captain, ({ thread }) => {
+          assert.strictEqual(thread.settledOverride === "settled", expected);
+        }),
+      ];
+      return Story.make({
+        name: "captain-settled-at-work",
+        settings: { captainsEnabled: true },
+        captainReactor: true,
+        providers: { codex: { driver: "codex" } },
+      })(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "fix the login crash")),
+        Story.turnStarts(captain),
+        Story.emit(sent("started", "Looking.")),
+        Story.when(
+          Thread.queue(captain, "the signup fix is done", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: thread,
+          }),
+        ),
+        Story.when(Thread.steer(captain, "and the logout one")),
+        Story.call(Provider.steerTurn, { threadId: captain, text: /and the logout one/ }),
+        Story.emit(Provider.approvalRequest(captain, { id: "may-i" })),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+
+        // Its session stays, and a declined approval lets the turn go on.
+        Story.call(Provider.respondToRuntimeRequest, { threadId: captain, decision: "decline" }),
+        Story.succeed(Provider.respondToRuntimeRequest),
+        ...settled(true),
+        Story.runs(captain, ["completed", "running", "queued"]),
+
+        // What it could not read before its turn ended starts the next one, still out of sight.
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+        Story.turnStarts(captain, /the signup fix is done/),
+        ...settled(true),
+        Story.projection(captain, ({ runs, messages }) => {
+          const steer = messages.find(({ text }) => text === "and the logout one");
+          assert.strictEqual(runs.find((run) => run.id === steer?.runId)?.status, "queued");
+        }),
+        Story.emit(sent("done", "Both are fixed.")),
+        ...settled(false),
+      );
+    });
+
+    it.effect("a captain settled at work goes on after T3 restarts", () =>
+      Story.make({
+        name: "captain-settled-restart",
+        settings: { captainsEnabled: true },
+        continueThreadsAfterServerUpdate: true,
+        captainReactor: true,
+        providers: { codex: { driver: "codex" } },
+      })(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "fix the login crash")),
+        Story.turnStarts(captain),
+        Story.emit(sent("started", "Looking.")),
+        Story.advance("1 minute"),
+        Story.when(Thread.settle(captain)),
+        Story.reconcile("startup"),
+        Story.turnStarts(captain, /Continue where you left off/),
+        Story.projection(captain, ({ thread }) => {
+          assert.strictEqual(thread.settledOverride, "settled");
+        }),
+        Story.emit(sent("done", "Fixed.")),
+        Story.advance("0 seconds"),
+        Story.advance("0 seconds"),
+        Story.projection(captain, ({ thread }) => {
+          assert.notStrictEqual(thread.settledOverride, "settled");
+        }),
+      ),
+    );
 
     for (const [name, leave] of [
       ["archived", Thread.archive],
