@@ -4,9 +4,10 @@ const path = require("node:path");
 // One limit per attempt. Uploads to GitHub sometimes hang or crawl, and a fresh one usually takes
 // under 20s, so early attempts give up fast. The last leaves room for a slow network.
 const UPLOAD_LIMITS_SECONDS = [45, 45, 90, 180];
-// CLI update patches are optional, so a failing one gives up early.
-const PATCH_UPLOAD_LIMITS_SECONDS = [45, 45];
-const isPatch = (name) => name.endsWith(".patch");
+// No user needs CLI update patches or the Chrome Web Store package, so a failing one gives up
+// early and is left out.
+const EXTRA_UPLOAD_LIMITS_SECONDS = [45, 45];
+const isExtra = (name) => name.endsWith(".patch") || name.startsWith("T3-Code-chrome-web-store-");
 
 // Android browsers install an APK only when it is served as one.
 const CONTENT_TYPES = {
@@ -161,15 +162,15 @@ async function publishRelease({
     }
   }
 
-  // Uploads the patches, then SHA256SUMS without the lines of those that failed.
-  async function uploadPatchesThenChecksums(release, patches, checksums) {
+  // Uploads the extras, then SHA256SUMS without the lines of those that failed.
+  async function uploadExtrasThenChecksums(release, extras, checksums) {
     const failed = new Set();
     await Promise.all(
-      patches.map((patch) =>
-        upload(release, patch, PATCH_UPLOAD_LIMITS_SECONDS).catch((error) => {
+      extras.map((extra) =>
+        upload(release, extra, EXTRA_UPLOAD_LIMITS_SECONDS).catch((error) => {
           core.warning(`${error.message} Publishing without it.`);
-          failed.add(patch[0]);
-          assets.delete(patch[0]);
+          failed.add(extra[0]);
+          assets.delete(extra[0]);
         }),
       ),
     );
@@ -179,7 +180,7 @@ async function publishRelease({
       fs.writeFileSync(file, lines.filter((line) => !failed.has(line.split(/\s+/)[1])).join("\n"));
       await listAssets(release.id)
         .then((uploaded) => deleteAssets(uploaded.filter(({ name }) => failed.has(name))))
-        .catch((error) => core.warning(`Could not remove failed patches: ${error.message}`));
+        .catch((error) => core.warning(`Could not remove failed extras: ${error.message}`));
     }
     await upload(release, checksums);
   }
@@ -207,14 +208,14 @@ async function publishRelease({
   const found = await findRelease();
 
   // A public release is never changed: people are downloading its files, and a rebuilt one
-  // would not match the checksums already published. Android apps and CLI update patches are
-  // optional extras.
+  // would not match the checksums already published. Android apps and the extras above may
+  // be missing.
   if (found && !found.draft) {
     if (found.target_commitish !== target) {
       throw new Error(`${tag} is already public from ${found.target_commitish}, not ${target}.`);
     }
     const missing = (await missingAssets(found.id)).filter(
-      ([name]) => !name.endsWith(".apk") && !isPatch(name),
+      ([name]) => !name.endsWith(".apk") && !isExtra(name),
     );
     if (missing.length > 0) {
       throw new Error(
@@ -256,13 +257,13 @@ async function publishRelease({
     draft = await createDraft(fields);
   }
 
-  const patches = [...assets].filter(([assetName]) => isPatch(assetName));
+  const extras = [...assets].filter(([assetName]) => isExtra(assetName));
   await Promise.all(
     [...assets]
-      .filter(([assetName]) => !isPatch(assetName))
+      .filter(([assetName]) => !isExtra(assetName))
       .map((asset) =>
-        asset[0] === "SHA256SUMS" && patches.length > 0
-          ? uploadPatchesThenChecksums(draft, patches, asset)
+        asset[0] === "SHA256SUMS" && extras.length > 0
+          ? uploadExtrasThenChecksums(draft, extras, asset)
           : upload(draft, asset),
       ),
   );
