@@ -454,7 +454,10 @@ const pullRequestLink = (number: number) => ({
   stack: null,
 });
 
-it.effect("a shared branch lookup settles only threads that linked the PR before merge", () =>
+it.effect.each([
+  { name: "unmoved repository", owner: "owner" },
+  { name: "repository moved after linking", owner: "new-owner" },
+])("a shared branch lookup settles only threads that linked the PR before merge: $name", (moved) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(DateTime.toEpochMillis(now));
     const staleLookup = yield* Deferred.make<void>();
@@ -475,6 +478,7 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
         mergedAt,
       },
     };
+    const branchUrl = `https://github.com/${moved.owner}/repository/pull/42`;
     const dependencies = Layer.mergeAll(
       PendingSettleScripts.layer,
       pullRequestServiceTestLayer(),
@@ -483,7 +487,7 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
           Deferred.succeed(stale ? staleLookup : mergedLookup, undefined).pipe(
             Effect.as({
               number: link.number,
-              url: link.url,
+              url: branchUrl,
               repositoryKey: `${link.host}/${link.repository}`,
               title: link.snapshot.title,
               headRef: "feature",
@@ -520,6 +524,14 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
         workspaceRoot: yield* fs.makeTempDirectoryScoped(),
       });
       const unlinked = yield* createThread("unlinked");
+      const savedBranch = yield* createThread("saved-branch", {
+        branchPullRequest: {
+          projectId: ProjectId.make("project:settlement"),
+          repository: link.repository,
+          number: link.number,
+          url: branchUrl,
+        },
+      });
       const owner = yield* createThread("owner", { pullRequests: [link] });
       const held = yield* createThread("held", { pullRequests: [link] });
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -585,7 +597,7 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
       yield* settings.updateSettings({ sidebarAutoSettleOnMerge: true });
       yield* Deferred.await(mergedLookup);
       yield* service.drain;
-      const ids = [unlinked, owner, held, missingTime, late, other, unfinished, stack];
+      const ids = [unlinked, savedBranch, owner, held, missingTime, late, other, unfinished, stack];
       const settled = yield* Effect.filter(ids, (id) =>
         store.getThread(id).pipe(Effect.map((thread) => thread.settledAt !== null)),
       );

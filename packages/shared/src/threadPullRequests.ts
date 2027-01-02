@@ -52,17 +52,22 @@ export function threadSearchPullRequests(thread: {
       .sort((left, right) => right.updatedAt - left.updatedAt || left.index - right.index);
     // The synced link carries the title, so the same PR from the branch would only shadow it.
     // Match by identity, since a link can be a comment or files-tab URL; only the URL names the
-    // host, and another forge can share the repository path and number.
+    // host, and another forge can share the repository path and number. A branch PR keeps the
+    // project's repository name after the repository moves, while its URL has the current one.
     const branchPullRequest = thread.branchPullRequest;
-    const branchHost = branchPullRequest && parseUrl(branchPullRequest.url)?.host;
+    const branchUrl = branchPullRequest && parseUrl(branchPullRequest.url);
+    const branchPath = branchUrl?.pathname.toLowerCase();
     const branchLink =
-      branchPullRequest && branchHost
-        ? thread.pullRequests.find(
-            (link) =>
-              link.number === branchPullRequest.number &&
-              link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() &&
-              parseUrl(link.url)?.host === branchHost,
-          )
+      branchPullRequest && branchUrl
+        ? thread.pullRequests.find((link) => {
+            if (link.number !== branchPullRequest.number) return false;
+            const url = parseUrl(link.url);
+            return (
+              url?.host === branchUrl.host &&
+              (link.repository.toLowerCase() === branchPullRequest.repository.toLowerCase() ||
+                `${url.pathname.toLowerCase()}/`.startsWith(`${branchPath}/`))
+            );
+          })
         : undefined;
     return (branchLink ? [] : branch).concat(
       newestFirst.map(({ link }, index) => {
