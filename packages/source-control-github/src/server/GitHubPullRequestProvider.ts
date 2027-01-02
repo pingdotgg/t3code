@@ -213,6 +213,9 @@ function withUnfinishedWorkflowRuns(
   const runningRunIds = new Set<number>();
   for (const check of checks) {
     if (check.status !== "pending" && check.status !== "action-required") continue;
+    // Of the checks that link a run, only commit statuses have a description. One links the run or
+    // job that posted it, and that run can still have jobs to start.
+    if (check.status === "pending" && check.description !== null) continue;
     const id = workflowRunIdOf(check.url);
     if (id !== null) runningRunIds.add(Number(id));
   }

@@ -472,6 +472,196 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(blocked.changes, []);
   });
 
+  it("tells of a required status held for a command, and of the rest passing without it", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    const apply = (description: string): PullRequestCheck => ({
+      ...required("terragrunt-apply", "pending"),
+      description,
+      url: null,
+    });
+    const waiting = apply("Stacks changed, run @terragrunt-bot apply-and-merge");
+    const told = { ...waiting, status: "action-required" as const, required: false };
+
+    const running = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [required("lint", "pending"), waiting] }),
+      noRemarks,
+    );
+    assert.deepEqual(running.changes, [{ kind: "checks-awaiting-approval", checks: [told] }]);
+    assert.isTrue(running.next.checksPending);
+
+    const held = detail({ checks: [required("lint", "success"), waiting] });
+    const settled = evaluatePullRequestWatch(running.next, held, noRemarks);
+    assert.deepEqual(settled.changes, [
+      { kind: "checks-passed", count: 1, required: true },
+      { kind: "checks-awaiting-approval", checks: [told] },
+    ]);
+    assert.isFalse(settled.next.checksPending);
+    assert.deepEqual(evaluatePullRequestWatch(settled.next, held, noRemarks).changes, []);
+
+    // Someone ran the command: the status is running CI again, and its result is news.
+    const applying = evaluatePullRequestWatch(
+      settled.next,
+      detail({ checks: [required("lint", "success"), apply("Applying...")] }),
+      noRemarks,
+    );
+    assert.deepEqual(applying.changes, []);
+    assert.isTrue(applying.next.checksPending);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({
+          checks: [required("lint", "success"), required("terragrunt-apply", "success")],
+        }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-passed", count: 2, required: true }],
+    );
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({
+          checks: [required("lint", "success"), required("terragrunt-apply", "failure")],
+        }),
+        noRemarks,
+      ).changes.map((change) => change.kind),
+      ["checks-failed", "checks-finished"],
+    );
+  });
+
+  it("lets the required checks pass while an optional status, once held, runs its command", () => {
+    const lint = (status: PullRequestCheck["status"]) => ({
+      ...check("lint", status),
+      required: true,
+    });
+    // A bot can post the status from a new workflow run each time, and links that run.
+    const apply = (
+      id: number,
+      description: string | null,
+      status: PullRequestCheck["status"] = "pending",
+    ): PullRequestCheck => ({ ...check("atlantis/apply", status), description, url: run(id) });
+    const tally = "0/1 projects applied successfully.";
+    const held = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), apply(1, tally)] }),
+      noRemarks,
+    );
+    const again = evaluatePullRequestWatch(
+      held.next,
+      detail({ checks: [lint("pending"), apply(2, tally)] }),
+      noRemarks,
+    );
+    assert.deepEqual(again.changes, []);
+    const applying = evaluatePullRequestWatch(
+      again.next,
+      detail({ checks: [lint("pending"), apply(3, "Apply in progress...")] }),
+      noRemarks,
+    );
+    assert.deepEqual(applying.changes, []);
+    const green = detail({ checks: [lint("success"), apply(3, "Apply in progress...")] });
+    const passed = evaluatePullRequestWatch(applying.next, green, noRemarks);
+    assert.deepEqual(passed.changes, [{ kind: "checks-passed", count: 1, required: true }]);
+    assert.isTrue(passed.next.checksPending);
+    // The running status need not say anything.
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        applying.next,
+        detail({ checks: [lint("success"), apply(3, null)] }),
+        noRemarks,
+      ).changes,
+      passed.changes,
+    );
+    assert.deepEqual(evaluatePullRequestWatch(passed.next, green, noRemarks).changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(
+        passed.next,
+        detail({ checks: [lint("success"), apply(3, null, "success")] }),
+        noRemarks,
+      ).changes,
+      [{ kind: "checks-passed", count: 2, required: false }],
+    );
+  });
+
+  it("keeps a held status pending while the workflow run that posted it is unfinished", () => {
+    const lint = (status: PullRequestCheck["status"]) => ({
+      ...check("lint", status),
+      required: true,
+    });
+    const apply: PullRequestCheck = {
+      ...check("apply", "pending"),
+      required: true,
+      description: "Comment /approve",
+      url: `${run(202)}/job/1`,
+    };
+    // Run 202 is queued without jobs, so the host lists it under the workflow's name.
+    const queued = { ...check("CI", "pending"), url: run(202) };
+    const started = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [lint("pending"), apply, queued] }),
+      noRemarks,
+    );
+    const waiting = evaluatePullRequestWatch(
+      started.next,
+      detail({ checks: [lint("success"), apply, queued] }),
+      noRemarks,
+    );
+    assert.deepEqual([started.changes, waiting.changes], [[], []]);
+    assert.isTrue(waiting.next.checksPending);
+    const finished = evaluatePullRequestWatch(
+      waiting.next,
+      detail({
+        checks: [
+          lint("success"),
+          apply,
+          { ...check("build", "success"), url: `${run(202)}/job/2` },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.deepEqual(
+      finished.changes.map((change) => change.kind),
+      ["checks-passed", "checks-awaiting-approval"],
+    );
+    assert.isFalse(finished.next.checksPending);
+  });
+
+  it.each([
+    ["Stacks changed — run @terragrunt-bot apply-and-merge to unblock merge", true],
+    ["Waiting for approval: comment /approve", true],
+    ["1/2 projects applied successfully.", true],
+    ["Waiting for signoff", false],
+    ["Applying...", false],
+    ["CI queued — comment /status for updates", false],
+    ["CI queued — comment /cancel to leave the queue", false],
+    ["Build 60% complete — comment /status for progress", false],
+    ["Build 60% complete — comment /cancel to end early", false],
+    ["Build 60% complete — run @ci-bot status for progress", false],
+    ["Running build — comment /retry if it fails", false],
+    ["Waiting for a runner. Comment /status", false],
+    ["Build in progress\nTip: comment /approve to skip the wait", false],
+    ["Test run /ci/123 created", false],
+  ])("counts a pending status described as %j as held for a person: %s", (description, held) => {
+    // A default watch started while CI was pending, as the server seeds it.
+    const report = evaluatePullRequestWatch(
+      watch({ awaitingBaseline: "all", checksPending: true }),
+      detail({
+        checks: [
+          { ...check("lint", "success"), required: true },
+          { ...check("build", "pending"), required: true, description, url: null },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.equal(report.next.checksPending, !held);
+    assert.deepEqual(
+      report.changes.map((change) => change.kind),
+      held ? ["checks-awaiting-approval"] : [],
+    );
+  });
+
   it("tells of each held job in one workflow run, and keeps a hold that a read misses", () => {
     const job = (name: string, status: PullRequestCheck["status"], id: number) => ({
       ...check(name, status),

@@ -96,11 +96,35 @@ function orderedFailures(
 const workflowRunOf = (url: string | null) => url?.match(/^.*\/actions\/runs\/\d+/)?.[0] ?? null;
 const isRunJob = (check: PullRequestCheck) => /\/actions\/runs\/\d+\/job/.test(check.url ?? "");
 // A fork approval holds a whole run. An environment holds one job, and a run can have several.
-// Older versions saved the bare run URL for both.
+// Older versions saved the bare run URL for both. A status held for a command goes by its name,
+// because a bot can post it again from a later run.
 const approvalKey = (check: PullRequestCheck) => {
-  const run = workflowRunOf(check.url);
+  const run = namesCommand(check) ? null : workflowRunOf(check.url);
   if (run === null) return check.name;
   return isRunJob(check) ? `${run} ${check.name}` : `${run}/`;
+};
+
+// Hosts report a status a bot holds until someone comments a command as pending, like a running
+// build. Only its description tells them apart: it names the command, or is Atlantis' apply tally.
+const COMMAND = /\b(?:comments?|run)[\s:"'`]+(?:@[\w-]+\s+|\/)([\w-]+)(?![\w/-])/gi;
+// Commands that follow or end CI are offered while it runs, whatever the text around them says.
+const OPTIONAL_COMMAND =
+  /^(?:status|progress|info|details|logs?|help|cancel|abort|stop|skip|retry|re-?run|re-?test|unsubscribe)$/i;
+// Queued or running CI can name commands too and must stay pending.
+const STILL_WORKING =
+  /\b(?:queu\w+|scheduled|triggered|start(?:ed|ing)|running|building|testing|deploying|planning|applying|in progress|runners?|agents?|workers?)\b|\b(?:if|when|on|in case)\b.*\bfail/i;
+const awaitsCommand = (check: PullRequestCheck) =>
+  check.status === "pending" && namesCommand(check);
+const namesCommand = (check: PullRequestCheck) => {
+  if (check.description === null) return false;
+  // Some hosts put a whole summary there, whose later lines can hold usage tips.
+  const line = check.description.slice(0, 300).split("\n", 1)[0]!;
+  if (STILL_WORKING.test(line)) return false;
+  if (/^\d+\/\d+ projects applied/i.test(line)) return true;
+  for (const [, command] of line.matchAll(COMMAND)) {
+    if (!OPTIONAL_COMMAND.test(command!)) return true;
+  }
+  return false;
 };
 
 const runningReview = Schema.Struct({
@@ -267,8 +291,35 @@ export function evaluatePullRequestWatch(
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
-  const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  let unread = false;
+  const checks: PullRequestCheck[] = [];
+  const commandHolds = new Set<string>();
+  const linkedHolds: Array<readonly [index: number, check: PullRequestCheck]> = [];
+  for (const check of detail.checks) {
+    if (check.placeholder === true) {
+      unread = true;
+    } else if (awaitsCommand(check)) {
+      if (workflowRunOf(check.url) !== null) linkedHolds.push([checks.length, check]);
+      // It waits on a person like a run awaiting approval. A required one cannot pass before the
+      // command, so the required checks pass without it.
+      checks.push({ ...check, status: "action-required", required: false });
+      commandHolds.add(approvalKey(check));
+    } else {
+      checks.push(check);
+    }
+  }
+  if (linkedHolds.length > 0) {
+    // The workflow run that posted a status can still start jobs, some of them required. Until it
+    // has finished, the status stays pending CI.
+    const running = new Set(
+      checks.filter((check) => check.status === "pending").map((check) => workflowRunOf(check.url)),
+    );
+    for (const [index, check] of linkedHolds) {
+      if (!running.has(workflowRunOf(check.url))) continue;
+      checks[index] = check;
+      commandHolds.delete(approvalKey(check));
+    }
+  }
   const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
   const held = checks.filter((check) => check.status === "action-required");
   const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
@@ -345,9 +396,14 @@ export function evaluatePullRequestWatch(
   const apart = checks
     .filter((check) => required.length === 0 || (check.required !== true && isRunJob(check)))
     .map(approvalKey);
+  // A told command hold that has started running is ordinary CI: `gate` waits for a required one,
+  // whatever its description says by then.
+  for (const key of headMoved ? [] : (watch.commandHolds ?? [])) {
+    if (awaitingApproval.includes(key)) commandHolds.add(key);
+  }
   const passedNow =
     gate.length > 0 &&
-    awaitingApproval.every((key) => apart.includes(key)) &&
+    awaitingApproval.every((key) => apart.includes(key) || commandHolds.has(key)) &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
   if (checks.length > 0 && !(unread && passedNow)) {
     const gateNames = gate.map((check) => check.name);
@@ -531,6 +587,7 @@ export function evaluatePullRequestWatch(
       passedChecks,
       owedChecks,
       awaitingApproval,
+      ...(commandHolds.size > 0 && { commandHolds: [...commandHolds] }),
       remarksThrough,
       remarkIds,
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
