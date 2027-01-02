@@ -2211,7 +2211,8 @@ export async function mergeComposerDraftContent(
   ).length;
   // Publish content and receipt before awaiting disk; concurrent typing then preserves the receipt in later serialized writes.
   if (next !== current) {
-    if (nextDraft.text !== currentDraft.text) {
+    // Merged text goes after the draft's own, so a caret in the draft stays where the user types.
+    if (currentDraft.text === "" && nextDraft.text !== "") {
       rememberComposerDraftSelection(draftKey, nextDraft.text, {
         start: nextDraft.text.length,
         end: nextDraft.text.length,
