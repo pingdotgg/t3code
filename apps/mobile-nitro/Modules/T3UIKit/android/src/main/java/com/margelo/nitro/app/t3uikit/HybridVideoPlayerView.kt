@@ -2,22 +2,32 @@ package com.margelo.nitro.app.t3uikit
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.media.MediaPlayer
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import android.view.Gravity
 import android.view.PixelCopy
-import android.widget.FrameLayout
-import android.widget.MediaController
-import android.widget.VideoView
+import android.view.SurfaceView
+import androidx.annotation.OptIn
 import androidx.core.content.FileProvider
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.PlayerView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.Promise
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.renderer.AndroidHost
+import com.margelo.nitro.renderer.ListScrollActivity
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.ViewOperations
 import com.margelo.nitro.renderer.ViewState
@@ -28,52 +38,32 @@ import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+@OptIn(UnstableApi::class)
 class HybridVideoPlayerView
 private constructor(
-  private val root: FrameLayout,
-  private val videoView: VideoView,
+  private val videoView: VideoPlayer,
   override val nativeState: ViewState,
 ) : HybridVideoPlayerViewSpec(), NativeView, ViewOperations by nativeState {
   private val mainHandler = Handler(Looper.getMainLooper())
-  private var mediaPlayer: MediaPlayer? = null
-  private var loadedUrl = ""
-  private var controllerAttached: Boolean? = null
-  private var onReadyListener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>? = null
-  private var onErrorListener: Callback<(message: String) -> Unit>? = null
-
   override var url: String = ""
   override var autoplay: Boolean = false
-  override var muted: Boolean = false
-    set(value) {
-      field = value
-      applyVolume()
-    }
-  override var loop: Boolean = false
-    set(value) {
-      field = value
-      mediaPlayer?.isLooping = value
-    }
-  override var showsControls: Boolean = true
-    set(value) {
-      field = value
-      updateController()
-    }
+  override var muted: Boolean by videoView::muted
+  override var loop: Boolean by videoView::loop
+  override var showsControls: Boolean
+    get() = videoView.useController
+    set(value) { videoView.useController = value }
 
   override fun afterUpdate() {
     nativeState.afterUpdate()
-    updateController()
-    if (url != loadedUrl) {
-      loadedUrl = url
-      loadVideo(url)
-    }
+    videoView.load(url, autoplay)
   }
 
   override fun play() {
-    mainHandler.post { videoView.start() }
+    mainHandler.post { videoView.setPlaying(true) }
   }
 
   override fun pause() {
-    mainHandler.post { if (videoView.isPlaying) videoView.pause() }
+    mainHandler.post { videoView.setPlaying(false) }
   }
 
   private val frameCopyGeneration = AtomicInteger()
@@ -87,13 +77,21 @@ private constructor(
     return Promise.async {
       val context = videoView.context
       val frame = withContext(Dispatchers.Main) {
-        val size = videoView.holder.surfaceFrame
+        // Copy only the decoded picture, excluding the controls and letterboxing.
+        val surface = checkNotNull(videoView.videoSurfaceView as? SurfaceView)
+        val size = surface.holder.surfaceFrame
+        check(surface.holder.surface.isValid && !size.isEmpty)
         val bitmap = Bitmap.createBitmap(size.width(), size.height(), Bitmap.Config.ARGB_8888)
-        val result = suspendCoroutine<Int> { continuation ->
-          PixelCopy.request(videoView, bitmap, { continuation.resume(it) }, mainHandler)
+        try {
+          val result = suspendCoroutine<Int> { continuation ->
+            PixelCopy.request(surface, bitmap, { continuation.resume(it) }, mainHandler)
+          }
+          check(result == PixelCopy.SUCCESS)
+          bitmap
+        } catch (error: Exception) {
+          bitmap.recycle()
+          throw error
         }
-        check(result == PixelCopy.SUCCESS)
-        bitmap
       }
       val file = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "t3code/video-frames").apply { mkdirs() }
@@ -120,51 +118,11 @@ private constructor(
   override fun setOnReady(
     listener: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>?,
   ) {
-    onReadyListener = listener
+    videoView.onReady = listener
   }
 
   override fun setOnError(listener: Callback<(message: String) -> Unit>?) {
-    onErrorListener = listener
-  }
-
-  private fun applyVolume() {
-    val v = if (muted) 0f else 1f
-    runCatching { mediaPlayer?.setVolume(v, v) }
-  }
-
-  private fun updateController() {
-    if (controllerAttached == showsControls) return
-    controllerAttached = showsControls
-    if (showsControls) {
-      val controller = MediaController(videoView.context)
-      controller.setAnchorView(videoView)
-      videoView.setMediaController(controller)
-    } else {
-      videoView.setMediaController(null)
-    }
-  }
-
-  private fun loadVideo(urlString: String) {
-    videoView.stopPlayback()
-    mediaPlayer = null
-    if (urlString.isBlank()) return
-    videoView.setOnPreparedListener { mp ->
-      mediaPlayer = mp
-      mp.isLooping = loop
-      applyVolume()
-      val duration = if (mp.duration > 0) mp.duration / 1000.0 else 0.0
-      onReadyListener?.callAndForget(
-        mp.videoWidth.toDouble(),
-        mp.videoHeight.toDouble(),
-        duration,
-      )
-      if (autoplay) videoView.start() else videoView.seekTo(1)
-    }
-    videoView.setOnErrorListener { _, what, extra ->
-      onErrorListener?.callAndForget("Could not play video ($what/$extra).")
-      true
-    }
-    videoView.setVideoURI(Uri.parse(urlString))
+    videoView.onError = listener
   }
 
   init {
@@ -173,18 +131,144 @@ private constructor(
 
   companion object : HybridVideoPlayerViewSpec.Companion {
     override fun constructor(): HybridVideoPlayerView {
-      val context = AndroidHost.context
-      val root = FrameLayout(context).apply { setBackgroundColor(Color.BLACK) }
-      val videoView = VideoView(context)
-      root.addView(
-        videoView,
-        FrameLayout.LayoutParams(
-          FrameLayout.LayoutParams.MATCH_PARENT,
-          FrameLayout.LayoutParams.MATCH_PARENT,
-          Gravity.CENTER,
-        ),
-      )
-      return HybridVideoPlayerView(root, videoView, ViewState(root))
+      val view = VideoPlayer(AndroidHost.context)
+      return HybridVideoPlayerView(view, ViewState(view))
     }
+  }
+}
+
+@OptIn(UnstableApi::class)
+private class VideoPlayer(context: Context) : PlayerView(context), Player.Listener {
+  private var url = ""
+  private var positionMs = 0L
+  private var playOnOpen = false
+  private var attached = false
+  private var shown = false
+  private var reportedReady = false
+
+  var onReady: Callback<(width: Double, height: Double, durationSec: Double) -> Unit>? = null
+  var onError: Callback<(message: String) -> Unit>? = null
+  var muted = false
+    set(value) {
+      field = value
+      player?.let(::applyAudio)
+    }
+  var loop = false
+    set(value) {
+      field = value
+      player?.repeatMode = repeatMode
+    }
+  private val repeatMode get() = if (loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+
+  init {
+    setBackgroundColor(Color.BLACK)
+    setShowPreviousButton(false)
+    setShowNextButton(false)
+    setTimeBarScrubbingEnabled(true)
+  }
+
+  fun load(url: String, autoplay: Boolean) {
+    if (this.url == url) return
+    release()
+    this.url = url
+    positionMs = 0L
+    playOnOpen = autoplay
+    if (attached) ListScrollActivity.whenIdle(::syncPlayer)
+  }
+
+  fun setPlaying(playing: Boolean) {
+    playOnOpen = playing && shown
+    if (playOnOpen) Util.handlePlayButtonAction(player) else player?.pause()
+  }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    attached = true
+    ListScrollActivity.whenIdle(::syncPlayer)
+  }
+
+  override fun onDetachedFromWindow() {
+    attached = false
+    setPlaying(false)
+    ListScrollActivity.whenIdle(::syncPlayer)
+    super.onDetachedFromWindow()
+  }
+
+  // Navigation hides a covered screen inside a window that stays visible.
+  override fun onVisibilityAggregated(isVisible: Boolean) {
+    super.onVisibilityAggregated(isVisible)
+    shown = isVisible
+    if (!isVisible) {
+      player?.pause()
+    } else if (attached && player == null) {
+      ListScrollActivity.whenIdle(::syncPlayer)
+    }
+  }
+
+  // A list may reattach the same row during a fling. Keep decoder setup and teardown out of it.
+  private fun syncPlayer() {
+    if (!attached) return release()
+    if (player != null || url.isBlank() || !shown) return
+    // Media3 refuses HTTP-to-HTTPS redirects by default, which links in messages rely on.
+    val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true)
+    val next = ExoPlayer.Builder(context)
+      .setMediaSourceFactory(DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)))
+      .setHandleAudioBecomingNoisy(true)
+      .build()
+    try {
+      next.setMediaItem(MediaItem.fromUri(url), positionMs)
+    } catch (_: IllegalStateException) {
+      // Media3 rejects unsupported stream types synchronously, before React installs the ref.
+      next.release()
+      val failedUrl = url
+      post {
+        if (url == failedUrl) reportError(PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED)
+      }
+      return
+    }
+    reportedReady = false
+    applyAudio(next)
+    next.repeatMode = repeatMode
+    next.addListener(this)
+    next.playWhenReady = playOnOpen
+    next.prepare()
+    player = next
+    showController()
+  }
+
+  private fun release() {
+    val current = player ?: return
+    positionMs = if (current.playbackState == Player.STATE_ENDED) 0L else current.currentPosition
+    current.removeListener(this)
+    player = null
+    keepScreenOn = false
+    current.release()
+  }
+
+  private fun applyAudio(player: Player) {
+    player.volume = if (muted) 0f else 1f
+    player.setAudioAttributes(AudioAttributes.DEFAULT, !muted)
+  }
+
+  override fun onIsPlayingChanged(isPlaying: Boolean) {
+    keepScreenOn = isPlaying
+  }
+
+  override fun onPlayerError(error: PlaybackException) = reportError(error.errorCode)
+
+  private fun reportError(code: Int) {
+    onError?.callAndForget("Could not play video (${PlaybackException.getErrorCodeName(code)}).")
+  }
+
+  override fun onEvents(player: Player, events: Player.Events) {
+    if (reportedReady || player.playbackState != Player.STATE_READY) return
+    val size = player.videoSize
+    if ((size.width == 0 || size.height == 0) && player.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) return
+    reportedReady = true
+    onReady?.callAndForget(
+      size.width * size.pixelWidthHeightRatio.toDouble(),
+      size.height.toDouble(),
+      player.duration.coerceAtLeast(0L) / 1000.0,
+    )
   }
 }

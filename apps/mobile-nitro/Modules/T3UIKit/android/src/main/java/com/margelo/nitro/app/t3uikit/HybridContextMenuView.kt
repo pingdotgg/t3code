@@ -127,6 +127,15 @@ private class ContextMenuHostView(context: Context) : NitroViewGroup(context) {
   override fun onTouchEvent(event: MotionEvent): Boolean =
     super.onTouchEvent(event) || event.actionMasked == MotionEvent.ACTION_DOWN
 
+  // A child such as the video scrubber owns the gesture even if the finger holds still.
+  override fun requestDisallowInterceptTouchEvent(disallowIntercept: Boolean) {
+    if (disallowIntercept) {
+      awaitingLongPress = false
+      handler.removeCallbacks(triggerLongPress)
+    }
+    super.requestDisallowInterceptTouchEvent(disallowIntercept)
+  }
+
   override fun onDetachedFromWindow() {
     handler.removeCallbacks(triggerLongPress)
     super.onDetachedFromWindow()
