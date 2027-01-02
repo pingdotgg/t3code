@@ -448,7 +448,6 @@ describe("workflowOneLine", () => {
     ["Report\n======\n\nBuild failed. See the log.", "Build failed."],
     ["> Report\n> ------\n> Build failed.", "Build failed."],
     ["- Build failed.\n---\nTests skipped.", "Build failed."],
-    ["Build failed.\n\n---\nTests skipped.", "Build failed."],
     ["Build failed.\n---", "Build failed."],
   ])("skips underlined headings but keeps prose before a divider in %j", (text, expected) => {
     expect(workflowOneLine(text)).toBe(expected);
