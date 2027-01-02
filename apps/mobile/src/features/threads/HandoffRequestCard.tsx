@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffOptionUnanswered,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -237,10 +238,17 @@ function PendingHandoffRequest(props: {
               separated={index > 0}
               disabled={
                 busy !== null ||
-                (option.reason !== null && !option.projectSelectionRequired) ||
-                !canMove
+                !canMove ||
+                (handoffOptionUnanswered(option)
+                  ? targets.isPending
+                  : option.reason !== null && !option.projectSelectionRequired)
               }
-              onPress={() => setPicked(option.environmentId)}
+              dimmed={handoffOptionUnanswered(option)}
+              onPress={() => {
+                // Asks again; once it answers, the row can be picked.
+                if (handoffOptionUnanswered(option)) targets.refresh();
+                else setPicked(option.environmentId);
+              }}
             />
           ))}
           {linkable.map((machine, index) => (

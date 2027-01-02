@@ -688,7 +688,11 @@ export function makeQueuedCountSelector() {
   };
 }
 
-type SubagentsSource = Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">;
+type SubagentsSource = Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> & {
+  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "createdAt"> & {
+    readonly linkedThreads?: OrchestrationV2ThreadProjection["thread"]["linkedThreads"];
+  };
+};
 
 /** @public */
 export function makeSubagentsSourceSelector() {
@@ -697,8 +701,17 @@ export function makeSubagentsSourceSelector() {
     const projection = Option.getOrNull(state.data);
     if (projection === null) {
       previous = null;
-    } else if (projection.runs !== previous?.runs || projection.subagents !== previous?.subagents) {
-      previous = { runs: projection.runs, subagents: projection.subagents };
+    } else if (
+      projection.runs !== previous?.runs ||
+      projection.subagents !== previous?.subagents ||
+      projection.thread.linkedThreads !== previous?.thread.linkedThreads
+    ) {
+      const { createdAt, id, linkedThreads } = projection.thread;
+      previous = {
+        runs: projection.runs,
+        subagents: projection.subagents,
+        thread: { id, createdAt, linkedThreads },
+      };
     }
     return previous;
   };

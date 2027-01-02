@@ -400,7 +400,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       return;
     }
     const pendingRange = selection.pending;
-    if (pendingRange !== null && pendingRange.filePath === target.filePath) {
+    // A type change has two blocks at one path. Resolve both rows in the current diff.
+    if (
+      pendingRange !== null &&
+      data.commentTargetsByRowId.get(pendingRange.rowId)?.lines === target.lines
+    ) {
       appAtomRegistry.set(reviewCommentSelectionAtom, {
         scope,
         target: buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
