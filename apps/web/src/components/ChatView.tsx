@@ -2291,7 +2291,7 @@ export default function ChatView(props: ChatViewProps) {
     focusComposer: focusComposerStable,
     restoreComposerFocus,
     scheduleComposerFocus: scheduleComposerFocusStable,
-  } = useComposerFocus(composerRef);
+  } = useComposerFocus(composerRef, isElectron && !embedded && !poppedOut ? routeThreadKey : null);
   const canInterruptRunningThread =
     canOperateThread && deriveCanInterruptRunningThread(activeThread !== undefined, activeRuntime);
   const onInterrupt = async () => {

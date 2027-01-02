@@ -92,6 +92,10 @@ export function timelineContentOverflowsViewport(
 }
 
 export interface RememberedTimelinePosition {
+  /** Only the opening measurement saved across a desktop update, never a live scroll. */
+  readonly restoredAfterUpdate?: boolean;
+  readonly entryId?: string | undefined;
+  readonly runId?: RunId | undefined;
   readonly rowId: string;
   readonly offsetWithinRow: number;
   readonly scrollOffset: number;
