@@ -13,12 +13,9 @@ const { ZSTD_c_compressionLevel, ZSTD_c_windowLog, ZSTD_e_flush } = NodeZlib.con
 // than the level's 2 MiB: that costs a few percent more data and saves over 1 MiB a socket at each.
 const ZSTD_PARAMS = { [ZSTD_c_compressionLevel]: 3, [ZSTD_c_windowLog]: 19 };
 
-// A frame part compresses to at most its own size plus a few bytes, so one chunk holds any part.
-const OUTPUT_CHUNK_BYTES = 64 * 1024;
-
-// File system calls can occupy every libuv thread, and a pong must not wait for them (the ws patch
-// does the same for permessage-deflate). Compressing this much takes about 20 microseconds.
-const SYNC_MAX_BYTES = 4 * 1024;
+// Every socket compresses into this and copies the result out. Text that does not compress grows by
+// a few bytes, so it holds any frame part.
+const output = Buffer.allocUnsafe(64 * 1024);
 
 // Marks codec output, so the socket can tell it from a frame permessage-deflate should take.
 const zstdFrames = new WeakSet<Uint8Array>();
@@ -41,29 +38,34 @@ interface ZlibInternals {
   readonly _writeState: Uint32Array;
 }
 
-/** Node has no public way to flush a zlib stream synchronously and keep its context. */
-function compressSync(stream: NodeZlib.ZstdCompress & ZlibInternals, input: Buffer): Buffer {
+/**
+ * Compresses on this thread. The libuv pool takes one frame of a socket at a time and several event
+ * loop turns for each, so on a busy server frames would queue for seconds, and file system calls
+ * can occupy every pool thread. Clients that offer zstd also take frames in parts, so one call is
+ * at most 48 KiB, about 0.2 ms. Node has no public way to do this and keep the stream's context.
+ */
+function compress(stream: NodeZlib.ZstdCompress & ZlibInternals, frame: string | Uint8Array) {
+  if (stream.destroyed) throw stream.errored ?? new Error("zstd stream closed");
+  const input = Buffer.from(frame as string);
   const chunks: Array<Buffer> = [];
   let inputLeft = input.length;
   let outputLeft: number;
   do {
-    const chunk = Buffer.allocUnsafe(SYNC_MAX_BYTES + 512);
     stream._handle.writeSync(
       ZSTD_e_flush,
       input,
       input.length - inputLeft,
       inputLeft,
-      chunk,
+      output,
       0,
-      chunk.length,
+      output.length,
     );
     if (stream.destroyed) throw stream.errored ?? new Error("zstd stream failed");
     outputLeft = stream._writeState[0]!;
     inputLeft = stream._writeState[1]!;
-    chunks.push(chunk.subarray(0, chunk.length - outputLeft));
+    chunks.push(Buffer.from(output.subarray(0, output.length - outputLeft)));
   } while (outputLeft === 0);
-  // Copied so that a queued small frame does not retain a whole chunk.
-  return Buffer.concat(chunks);
+  return chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks);
 }
 
 const writeFailure = (cause: unknown) =>
@@ -82,41 +84,15 @@ export function encodeSocketFrames(socket: Socket.Socket): Socket.Socket {
         Effect.sync(
           () =>
             NodeZlib.createZstdCompress({
-              flush: ZSTD_e_flush,
-              chunkSize: OUTPUT_CHUNK_BYTES,
+              // The stream's own output buffer, which `compress` does not use.
+              chunkSize: NodeZlib.constants.Z_MIN_CHUNK,
               params: ZSTD_PARAMS,
             }) as NodeZlib.ZstdCompress & ZlibInternals,
         ),
         (stream) => Effect.sync(() => stream.destroy()),
       );
-      let output: Array<Buffer> = [];
-      let streamError: Error | undefined;
-      stream.on("data", (chunk: Buffer) => output.push(chunk));
-      stream.on("error", (error) => {
-        streamError ??= error;
-      });
-
-      const compress = (frame: string | Uint8Array) =>
-        Effect.callback<Buffer, Socket.SocketError>((resume) => {
-          const input = Buffer.from(frame as string);
-          const done = (error: unknown, bytes?: Buffer) =>
-            resume(bytes ? Effect.succeed(bytes) : Effect.fail(writeFailure(error)));
-          if (input.length <= SYNC_MAX_BYTES && !stream.destroyed) {
-            try {
-              done(undefined, compressSync(stream, input));
-            } catch (error) {
-              done(error);
-            }
-            return;
-          }
-          stream.write(input, (error) => {
-            const chunks = output;
-            output = [];
-            const failure = error ?? streamError;
-            if (failure) done(failure);
-            else done(undefined, chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks));
-          });
-        });
+      // `compress` throws it. Without a listener the event would end the process.
+      stream.on("error", () => undefined);
 
       let accepted = false;
       const writeCompressed = (bytes: Buffer) => {
@@ -131,7 +107,7 @@ export function encodeSocketFrames(socket: Socket.Socket): Socket.Socket {
       const scope = yield* Effect.scope;
       const send = (frame: string | Uint8Array) =>
         Effect.uninterruptibleMask((restore) =>
-          compress(frame).pipe(
+          Effect.try({ try: () => compress(stream, frame), catch: writeFailure }).pipe(
             Effect.flatMap((bytes) =>
               Effect.forkIn(writeCompressed(bytes), scope, { startImmediately: true }),
             ),

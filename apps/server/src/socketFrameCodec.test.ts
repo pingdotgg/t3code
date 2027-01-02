@@ -79,8 +79,7 @@ describe("socketFrameCodec", () => {
       const writer = yield* splitLargeSocketFrames(encodeSocketFrames(socket)).writer;
       const large = JSON.stringify({ text: noisyText(5 * SOCKET_FRAME_PART_BYTES) });
       const small = '{"_tag":"Pong"}x';
-      // Small frames compress on this thread and large ones on the pool; both share one context,
-      // which concurrent writers must not interleave.
+      // All frames share one context, which concurrent writers must not interleave.
       yield* Effect.all(
         [writer.write(small), writer.write(large), writer.writeAll([small, large])],
         { concurrency: "unbounded" },
@@ -94,6 +93,17 @@ describe("socketFrameCodec", () => {
       const parts = Math.ceil(Buffer.byteLength(large) / SOCKET_FRAME_PART_BYTES);
       assert.strictEqual(frames.length, 2 * (1 + parts));
       assert.deepStrictEqual(yield* readBack(written), [small, large, small, large]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a full part is sent in the same turn, so a busy server cannot queue frames", () =>
+    Effect.gen(function* () {
+      const { socket, written } = makeSink();
+      const writer = yield* encodeSocketFrames(socket).writer;
+      const part = noisyText(SOCKET_FRAME_PART_BYTES / 2);
+      yield* Effect.forkChild(writer.writeAll([part, part]), { startImmediately: true });
+      assert.strictEqual(written.length, 3);
+      assert.deepStrictEqual(yield* readBack(written), [part, part]);
     }).pipe(Effect.scoped),
   );
 
@@ -111,7 +121,7 @@ describe("socketFrameCodec", () => {
       const queued = yield* Effect.forkChild(writer.write("never sent"), {
         startImmediately: true,
       });
-      // The large frame is still compressing, and has to reach the socket all the same.
+      // The large frame entered the context, so it has to reach the socket all the same.
       yield* Fiber.interruptAll([queued, sending]);
       stalled = false;
       yield* writer.write("after");
@@ -137,7 +147,7 @@ describe("socketFrameCodec", () => {
       yield* Fiber.join(inFlight);
       const late = yield* Effect.flip(writer.write("third"));
       assert.strictEqual(late.reason._tag, "SocketWriteError");
-      assert.include(String(late.reason.cause), "ERR_STREAM_DESTROYED");
+      assert.include(String(late.reason.cause), "zstd stream closed");
     }),
   );
 });
