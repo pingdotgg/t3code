@@ -257,17 +257,18 @@ it("counts a forked session's shared usage once, as T3 Code's when it ran either
     untilDay: "2026-08-31",
     rates,
     t3Sessions: new Map([
-      ["original", { id: null, title: "" }],
+      ["orphan", { id: null, title: "" }],
       ["t3-fork", { id: "p", title: "App" }],
     ]),
   });
-  aggregator.add(record({ sessionId: "original", dedupeKey: "shared" }));
-  aggregator.add(record({ sessionId: "t3-fork", dedupeKey: "shared" }));
-  aggregator.add(record({ sessionId: "elsewhere", dedupeKey: "own" }));
-  aggregator.add(record({ sessionId: "t3-fork", model: "unknown" }));
-  const [bucket, unknown] = aggregator.finish().buckets;
-  expect(unknown?.projects?.[0]?.priced).toBe(false);
+  const shared = record({ sessionId: "original", dedupeKey: "shared", reportedCostUsd: 2 });
+  aggregator.add(shared);
+  aggregator.addCopy("shared", "orphan");
+  aggregator.add({ ...shared, sessionId: "t3-fork" });
+  aggregator.add(record({ sessionId: "elsewhere", dedupeKey: "own", reportedCostUsd: 1 }));
+  const [bucket] = aggregator.finish().buckets;
   expect(bucket?.records).toBe(2);
-  expect(bucket?.projects?.map((row) => row.id)).toEqual(["p", null]);
-  expect(bucket?.t3CostUsd).toBeCloseTo(bucket!.costUsd / 2);
+  expect(bucket?.costUsd).toBe(3);
+  expect(bucket?.t3CostUsd).toBe(2);
+  expect(bucket?.projects?.find((row) => row.id === "p")?.costUsd).toBe(2);
 });

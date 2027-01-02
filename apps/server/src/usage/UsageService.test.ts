@@ -4632,7 +4632,7 @@ describe("UsageService", () => {
         const app = projects.find((row) => row.title === "App");
         assert.strictEqual(app?.costUsd, 3);
         assert.strictEqual(app?.totalTokens, 240);
-        assert.isTrue(app?.priced);
+        assert.lengthOf(projects, 2);
         assert.strictEqual(projects.find((row) => !row.title)?.costUsd, 6.5);
         assert.deepStrictEqual(
           buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
