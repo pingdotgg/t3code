@@ -211,6 +211,36 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(named, named.length)).toMatchObject({ query: "docs/说明，草稿" });
   });
 
+  it("suggests the latest mention after full-width punctuation in a mention or path word", () => {
+    for (const [text, kind, query] of [
+      ["@src，#123", "pull-request", "123"],
+      ["/tmp/log，@src", "path", "src"],
+      ["/tmp/log，#123", "pull-request", "123"],
+      // A bracketed hash stays in the name the mention is still spelling.
+      ["@docs/10:30（会议）.md(#123", "path", "docs/10:30（会议）.md(#123"],
+      ["@docs/10:30（会议）/notes(#123", "path", "docs/10:30（会议）/notes(#123"],
+      ["@修复（#123", "path", "修复（#123"],
+      ["@docs/【需求】#12-登录.md", "path", "docs/【需求】#12-登录.md"],
+      // A price after a full-width mark stays in the name too.
+      ["@报价（￥100）.md", "path", "报价（￥100）.md"],
+    ] as const) {
+      expect(detectComposerTrigger(text, text.length)).toEqual({
+        kind,
+        query,
+        rangeStart: text.length - query.length - 1,
+        rangeEnd: text.length,
+      });
+    }
+    // A finished mention does not reopen the file search before it.
+    for (const text of ["@src，#123。", "@src，$review。", "/tmp/说明，草稿/file(#123"]) {
+      expect(detectComposerTrigger(text, text.length)).toBeNull();
+    }
+    expect(detectComposerTrigger("/model，再看", "/model，再看".length)).toMatchObject({
+      kind: "slash-command",
+      query: "model，再看",
+    });
+  });
+
   it("opens a path mention after a word-leading parenthesis and closes on an extra )", () => {
     for (const [text, query] of [
       ["see (@src", "src"],

@@ -35,6 +35,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { createStore, useStore, type StoreApi } from "zustand";
 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { type MessageResolver } from "~/i18n/messages";
@@ -238,6 +239,12 @@ function reviewStateLabel(state: string, resolve: MessageResolver): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+interface CommentEdit {
+  readonly viewKey: string;
+  readonly commentId: string;
+  readonly draft: string | null;
+}
+
 interface CommentEditing {
   readonly viewKey: string;
   readonly cwd: string;
@@ -245,9 +252,8 @@ interface CommentEditing {
   readonly completionScope: PullRequestCompletionScope | null;
   readonly threadRef: ScopedThreadRef | null;
   readonly canEdit: (comment: PullRequestComment) => boolean;
-  readonly editingId: string | null;
+  readonly edit: StoreApi<CommentEdit | null>;
   readonly saving: boolean;
-  readonly onEdit: (comment: PullRequestComment | null) => void;
   readonly onSave: (comment: PullRequestComment, body: string) => void;
 }
 
@@ -261,11 +267,17 @@ function CommentBody({
   className?: string | undefined;
 }) {
   const gt = useGT();
-  if (editing.editingId === comment.id) {
+  const edit = useStore(editing.edit, (current) =>
+    current?.viewKey === editing.viewKey && current.commentId === comment.id ? current : null,
+  );
+  if (edit) {
     return (
       <PullRequestMarkdownEditor
         className={className}
-        value={comment.body}
+        value={edit.draft ?? comment.body}
+        onDraftChange={(draft) =>
+          editing.edit.setState({ ...edit, draft: draft === comment.body ? null : draft })
+        }
         cwd={editing.cwd}
         environmentId={editing.environmentId}
         completionScope={editing.completionScope}
@@ -273,7 +285,7 @@ function CommentBody({
         label={gt`Edit comment`}
         saving={editing.saving}
         onSave={(body) => editing.onSave(comment, body)}
-        onCancel={() => editing.onEdit(null)}
+        onCancel={() => editing.edit.setState(null)}
       />
     );
   }
@@ -291,7 +303,9 @@ function CommentBody({
       {editing.canEdit(comment) ? (
         <PullRequestEditButton
           aria-label={gt`Edit comment`}
-          onClick={() => editing.onEdit(comment)}
+          onClick={() =>
+            editing.edit.setState({ viewKey: editing.viewKey, commentId: comment.id, draft: null })
+          }
         />
       ) : null}
     </div>
@@ -469,7 +483,7 @@ export function PullRequestSection({
   openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
-  /** Reopens the section each time a link reveals it. */
+  /** Reopens the section each time it increases. */
   revealCount?: number;
   actions?: ReactNode;
   children: ReactNode;
@@ -515,7 +529,7 @@ export function PullRequestSection({
     >
       <div
         ref={headingRef}
-        className="sticky top-0 z-10 flex w-full items-center bg-background pr-4"
+        className="group sticky top-0 z-10 flex w-full items-center bg-background pr-4"
       >
         <CollapsibleTrigger className="flex min-w-0 flex-1 items-center gap-1.5 px-4 py-3 text-left text-xs font-medium text-muted-foreground hover:text-foreground">
           <span>{title}</span>
@@ -723,13 +737,9 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   const description = descriptionDraftKept?.body ?? detail.body;
   const descriptionSaving = (descriptionDraftKept?.saves ?? 0) > 0;
   const descriptionSavesRunning = useRef(0);
-  // Hosts can reuse comment ids across pull requests.
-  const [commentScope, setCommentScope] = useState<{
-    readonly pullRequest: string;
-    readonly commentId: string;
-  } | null>(null);
+  // Paging unmounts the editor. Keep its draft here without rendering the whole list on each key.
+  const [commentEdit] = useState(() => createStore<CommentEdit | null>(() => null));
   const [commentSaving, setCommentSaving] = useState(false);
-  const editingCommentId = commentScope?.pullRequest === detail.url ? commentScope.commentId : null;
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // An artifacts link only stays on Summary when there is no Artifacts tab.
@@ -851,12 +861,11 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
     completionScope,
     threadRef,
     canEdit: (comment) => canEditPullRequestComment(detail, comment),
-    editingId: editingCommentId,
+    edit: commentEdit,
     saving: commentSaving,
-    onEdit: (comment) =>
-      setCommentScope(comment === null ? null : { pullRequest: detail.url, commentId: comment.id }),
     onSave: async (comment, body) => {
       if (commentSaving || comment.kind === "review") return;
+      const savingEdit = commentEdit.getState();
       setCommentSaving(true);
       const result = await updateComment({
         environmentId,
@@ -867,9 +876,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         toastManager.add({ type: "error", title: resolve(msg("Could not save the comment")) });
         return;
       }
-      setCommentScope((current) =>
-        current?.pullRequest === detail.url && current.commentId === comment.id ? null : current,
-      );
+      if (commentEdit.getState() === savingEdit) commentEdit.setState(null);
       onRefresh();
     },
   };

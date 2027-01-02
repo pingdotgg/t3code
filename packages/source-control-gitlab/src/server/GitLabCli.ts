@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/vcs";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { parseGitRemoteHost } from "@t3tools/source-control-core/shared/definition";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import {
@@ -340,8 +341,11 @@ export class GitLabCli extends Context.Service<
       readonly maxOutputBytes?: number;
     }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, GitLabCliError>;
 
-    /** The name `glab` saved the login for `host:port` under, which may leave out the port. */
-    readonly loginHost: (host: string) => Effect.Effect<string>;
+    /**
+     * The name `glab` saved the login for `host` under, which may leave out its port or be the SSH
+     * alias in the project's own remote.
+     */
+    readonly loginHost: (host: string, cwd: string) => Effect.Effect<string>;
 
     readonly listMergeRequests: (input: {
       readonly cwd: string;
@@ -618,13 +622,27 @@ export const make = Effect.gen(function* () {
         ]
   ).filter(isFullPath);
 
+  const listRemotes = Effect.fn("GitLabCli.listRemotes")(function* (cwd: string) {
+    const { stdout } = yield* process.run({
+      operation: "GitLabCli.remotes",
+      command: "git",
+      args: ["remote", "-v"],
+      cwd,
+      allowNonZeroExit: true,
+    });
+    return stdout.split("\n").map((line) => {
+      const [name = "", url = ""] = line.trim().split(/\s+/);
+      return { name, url };
+    });
+  });
+
   // Reads the file because `glab config get` lets GITLAB_API_HOST answer and contacts gitlab.com.
   // The file holds tokens, so its errors are dropped unread.
   const loginHost = Effect.fnUntraced(
-    function* (host: string) {
+    function* (host: string, cwd: string) {
       const hostname = host.replace(/:\d+$/, "");
       const usesEnvironmentToken = host === defaultGitLabHost && hasEnvironmentToken(environment);
-      if (hostname === host || usesEnvironmentToken || configDirectories.length === 0) return host;
+      if (usesEnvironmentToken || configDirectories.length === 0) return host;
       const text = yield* Effect.firstSuccessOf(
         configDirectories.map((directory) => fileSystem.readFileString(`${directory}/config.yml`)),
       );
@@ -634,33 +652,40 @@ export const make = Effect.gen(function* () {
         catch: () => "unreadable config" as const,
       });
       const { hosts } = yield* decodeSavedLogins(saved);
-      const exact = yield* decodeSavedLogin(hosts[host]);
-      const login = yield* decodeSavedLogin(hosts[hostname]);
-      const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
-      return !isLoggedIn(exact) && isLoggedIn(login) && reachesHost ? hostname : host;
+      if (isLoggedIn(yield* decodeSavedLogin(hosts[host]))) return host;
+      if (hostname !== host) {
+        const login = yield* decodeSavedLogin(hosts[hostname]);
+        const reachesHost = typeof login?.api_host === "string" && hostOf(login.api_host) === host;
+        return isLoggedIn(login) && reachesHost ? hostname : host;
+      }
+      // The remote that names the project, as in RepositoryIdentityResolver.
+      const remotes = yield* listRemotes(cwd);
+      const url = (
+        remotes.find(({ name }) => name === "upstream") ??
+        remotes.find(({ name }) => name === "origin") ??
+        remotes[0]
+      )?.url;
+      const alias = url && isSshRemoteUrl(url) ? parseGitRemoteHost(url)?.hostname : undefined;
+      if (alias === undefined) return host;
+      const login = yield* decodeSavedLogin(hosts[alias]);
+      // Compared whole: a port or folder in `api_host` may be another GitLab on the same machine.
+      const isSameServer = login?.api_host === host && !login.subfolder;
+      return isLoggedIn(login) && isSameServer ? alias : host;
     },
     (effect, host) => Effect.orElseSucceed(effect, () => host),
   );
 
   // With no host named, glab picks one from the checkout's remotes.
   const checkoutHasOtherHost = (cwd: string) =>
-    process
-      .run({
-        operation: "GitLabCli.remotes",
-        command: "git",
-        args: ["remote", "-v"],
-        cwd,
-        allowNonZeroExit: true,
-      })
-      .pipe(
-        Effect.map((result) =>
-          result.stdout.split("\n").some((line) => {
-            const remote = parseGitRemoteHost(line.trim().split(/\s+/)[1] ?? "");
-            return remote !== null && remote.hostname !== defaultHostname;
-          }),
-        ),
-        Effect.orElseSucceed(() => true),
-      );
+    listRemotes(cwd).pipe(
+      Effect.map((remotes) =>
+        remotes.some(({ url }) => {
+          const remote = parseGitRemoteHost(url);
+          return remote !== null && remote.hostname !== defaultHostname;
+        }),
+      ),
+      Effect.orElseSucceed(() => true),
+    );
 
   // Untraced: every caller is a named `GitLabCli.*` span already.
   const run = Effect.fnUntraced(function* (
