@@ -169,13 +169,26 @@ export const readAloudController = createReadAloudController(
     if (rate !== 1) player.setPlaybackRate(rate);
     // Where in the speech the player's audio starts: Android opens it again to seek.
     let opensAt = 0;
+    // Android's player getters block JS on the main thread, which can itself be waiting on JS.
+    // Interpolate between status events for word boundaries and the 50 ms waveform timer.
+    let sampledSeconds = 0;
+    let clockRate = rate;
+    let playingSince: number | null = null;
+    const position = (now: number) =>
+      sampledSeconds + (playingSince === null ? 0 : ((now - playingSince) / 1000) * clockRate);
     const stopWatching = watchForeground(settings);
     const session = createAudioPlaybackSession(
       {
         play() {
           if (!pauseInBackground(settings)) player.play();
         },
-        pause: (deactivateSession) => player.pause(deactivateSession),
+        pause: (deactivateSession) => {
+          if (playingSince !== null) {
+            sampledSeconds = position(performance.now());
+            playingSince = null;
+          }
+          player.pause(deactivateSession);
+        },
       },
       false,
       (requested, reason) => {
@@ -193,17 +206,29 @@ export const readAloudController = createReadAloudController(
     // Android samples only with the microphone permission.
     const timedWords = () =>
       (timed ??= speech.timedWords(
-        () => ({
-          seconds: opensAt + player.currentTime,
-          rate: player.playbackRate,
-          playing: player.playing,
-        }),
+        Platform.OS === "android"
+          ? () => ({
+              seconds: opensAt + position(performance.now()),
+              rate: clockRate,
+              playing: playingSince !== null,
+            })
+          : () => ({
+              seconds: player.currentTime,
+              rate: player.playbackRate,
+              playing: player.playing,
+            }),
         true,
       ));
     let done: () => void = () => {};
     const finished = new Promise<void>((resolve, reject) => {
       done = resolve;
       player.addListener("playbackStatusUpdate", (status) => {
+        if (Platform.OS === "android") {
+          sampledSeconds = status.currentTime;
+          clockRate = status.playbackRate;
+          playingSince =
+            status.playing && !status.isBuffering && session.requested ? performance.now() : null;
+        }
         timed?.refresh();
         if (status.didJustFinish) resolve();
         else if (status.error) reject(new Error("Could not play the generated speech."));
@@ -252,6 +277,8 @@ export const readAloudController = createReadAloudController(
         if (Platform.OS === "android") {
           // ExoPlayer cannot seek a stream of unknown length; the environment opens it there.
           opensAt = seconds;
+          sampledSeconds = 0;
+          playingSince = null;
           player.replace(speech.urlAt(seconds));
           timed?.refresh();
         } else
@@ -266,7 +293,17 @@ export const readAloudController = createReadAloudController(
         ? {}
         : {
             setSpeed: (speed: number) => {
-              player.setPlaybackRate(speech.rate(speed));
+              const nextRate = speech.rate(speed);
+              player.setPlaybackRate(nextRate);
+              if (Platform.OS === "android") {
+                if (playingSince !== null) {
+                  const now = performance.now();
+                  sampledSeconds = position(now);
+                  playingSince = now;
+                }
+                // Expo clamps the rate on Android and does not emit a speed change event.
+                clockRate = Math.min(2, Math.max(0.1, nextRate));
+              }
               timed?.refresh();
             },
           }),
