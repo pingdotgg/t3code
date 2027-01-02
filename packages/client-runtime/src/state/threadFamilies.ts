@@ -189,6 +189,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
     }).pipe(Atom.withLabel(`environment-thread-family-rows:${key}`)),
   );
 
+  // Passive read: returns null until a caller mounts this thread's family, so checks never trigger RPCs.
+  const mountedFamilyAtom = Atom.family((key: string) => {
+    const [environmentId] = JSON.parse(key) as [EnvironmentId, ThreadId];
+    const mountKey = `family:${key}`;
+    return Atom.make((get) =>
+      get(mountsAtom(environmentId)).has(mountKey) ? get(familyAtom(key)) : null,
+    ).pipe(Atom.withLabel(`environment-mounted-thread-family:${key}`));
+  });
+
   /**
    * Merges `rows` behind the shell rows until the returned release runs. Reads read under `key`
    * share one entry; each read's `snapshotSequence` decides which removals drop its rows.
@@ -381,6 +390,9 @@ export function createThreadFamilyAtoms<R, ER, E>(
     /** The current generation's family read, for decisions that need a settled answer. */
     familyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
       familyAtom(familyKey(environmentId, threadId)),
+    /** The current generation's family read while mounted by another caller; null otherwise. */
+    mountedFamilyAtom: (environmentId: EnvironmentId, threadId: ThreadId) =>
+      mountedFamilyAtom(familyKey(environmentId, threadId)),
     /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
     mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
       mountAtom(JSON.stringify([environmentId, threadId, scope])),

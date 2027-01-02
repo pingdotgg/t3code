@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2ShellSnapshot,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadFamily,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -1919,5 +1920,152 @@ describe("runningSubagentCount", () => {
     disposeQuiet();
     disposeLive();
     registry.dispose();
+  });
+});
+
+describe("excludedSubagentIdsAtom", () => {
+  const makeSubagent = (
+    id: string,
+    childThreadId: ThreadId,
+    overrides: Partial<OrchestrationV2Subagent> = {},
+  ): OrchestrationV2Subagent =>
+    ({
+      id,
+      threadId: v2ThreadShell.id,
+      runId: RunId.make("run-subagents"),
+      parentNodeId: "node:root",
+      origin: "app_owned",
+      createdBy: "agent",
+      driver: "codex",
+      providerInstanceId: v2ThreadShell.providerInstanceId,
+      providerThreadId: null,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "work",
+      title: id,
+      model: null,
+      status: "completed",
+      result: null,
+      startedAt: v2Now,
+      completedAt: v2Now,
+      updatedAt: v2Now,
+      ...overrides,
+    }) as unknown as OrchestrationV2Subagent;
+
+  const makeChildShell = (id: ThreadId): OrchestrationV2ThreadShell => ({
+    ...v2ThreadShell,
+    id,
+    lineage: {
+      parentThreadId: v2ThreadShell.id,
+      relationshipToParent: "subagent",
+      rootThreadId: v2ThreadShell.id,
+    },
+  });
+
+  it("excludes gone and removed children without reading threadFamilyAtom, and falls back to mounted family reads", () => {
+    const parentRef = { environmentId, threadId: v2ThreadShell.id };
+    const goneId = ThreadId.make("child-gone");
+    const removedId = ThreadId.make("child-removed");
+    const parkedId = ThreadId.make("child-parked");
+    const legacyMissingId = ThreadId.make("child-legacy-missing");
+    const activeId = ThreadId.make("child-active");
+    const familyReads = vi.fn();
+
+    const connectionPhaseAtom = Atom.family((_env: EnvironmentId) =>
+      Atom.make<EnvironmentConnectionPhase>("connected"),
+    );
+    const snapshotAtom = Atom.family((_env: EnvironmentId) =>
+      Atom.make<OrchestrationV2ShellSnapshot | null>({
+        ...v2ShellSnapshot,
+        threads: [v2ThreadShell],
+      }),
+    );
+    const shellStateAtom = Atom.family((_env: EnvironmentId) =>
+      Atom.make<Pick<EnvironmentShellState, "status" | "removedAt">>({
+        status: "live",
+        removedAt: new Map([[removedId, 5]]),
+      }),
+    );
+    const mountedFamily = Atom.make<AsyncResult.AsyncResult<
+      OrchestrationV2ThreadFamily,
+      unknown
+    > | null>(null);
+    const subagentsSource = Atom.make<{
+      readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
+    } | null>({
+      subagents: [
+        makeSubagent("sub-gone", goneId, { childThreadGone: true }),
+        makeSubagent("sub-removed", removedId),
+        makeSubagent("sub-parked", parkedId, {
+          status: "idle",
+          parked: true,
+          childThreadGone: true,
+        }),
+        makeSubagent("sub-legacy", legacyMissingId),
+        makeSubagent("sub-active", activeId, { status: "running", childThreadGone: true }),
+      ],
+    });
+    const catalogValueAtom = Atom.make({
+      isReady: true,
+      entries: new Map([
+        [
+          environmentId,
+          {
+            target: new PrimaryConnectionTarget({
+              environmentId,
+              label: "Environment",
+              httpBaseUrl: "https://example.test",
+              wsBaseUrl: "wss://example.test",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          },
+        ],
+      ]),
+    });
+    const threads = createEnvironmentThreadShellAtoms({
+      catalogValueAtom,
+      snapshotAtom,
+      connectionPhaseAtom,
+      shellStateAtom,
+      threadFamilyAtom: () =>
+        Atom.make(() => {
+          familyReads();
+          return AsyncResult.initial<OrchestrationV2ThreadFamily, unknown>();
+        }),
+      mountedThreadFamilyAtom: () => mountedFamily,
+      subagentsSourceAtom: () => subagentsSource,
+      hiddenThreadTagsAtom: () => Atom.make<ReadonlyArray<string> | null>(null),
+      threadGroupsEnabledAtom: () => Atom.make(true),
+    });
+    const registry = AtomRegistry.make();
+    const excluded = threads.excludedSubagentIdsAtom(parentRef);
+    const dispose = registry.mount(excluded);
+    try {
+      expect(familyReads).not.toHaveBeenCalled();
+      expect([...(registry.get(excluded) ?? [])].toSorted()).toEqual(
+        [goneId, removedId].toSorted(),
+      );
+
+      // Reappearing shell clears exclusion (e.g. unarchived).
+      registry.set(snapshotAtom(environmentId), {
+        ...v2ShellSnapshot,
+        threads: [v2ThreadShell, makeChildShell(goneId)],
+      });
+      expect([...(registry.get(excluded) ?? [])]).toEqual([removedId]);
+
+      // Mounted settled family falls back to excluding missing settled children for older servers.
+      registry.set(
+        mountedFamily,
+        AsyncResult.success<OrchestrationV2ThreadFamily>({ snapshotSequence: 6, threads: [] }),
+      );
+      expect([...(registry.get(excluded) ?? [])].toSorted()).toEqual(
+        [legacyMissingId, removedId].toSorted(),
+      );
+      expect(familyReads).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      registry.dispose();
+    }
   });
 });

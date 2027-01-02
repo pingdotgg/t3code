@@ -9,6 +9,7 @@ import {
   isListedThreadLineage,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  orchestrationV2SubagentDisplayStatus,
 } from "@t3tools/contracts/orchestrationV2";
 import { requestOutlivesRun } from "@t3tools/shared/agentAwareness";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -568,6 +569,11 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>;
+  /** Passive read of a thread's family only when another caller mounted it. */
+  readonly mountedThreadFamilyAtom?: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Atom.Atom<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown> | null>;
   readonly subagentsSourceAtom?: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
@@ -1749,19 +1755,25 @@ export function createEnvironmentThreadShellAtoms(input: {
     const ref = parseThreadKey(key);
     return Atom.make((get): ReadonlySet<ThreadId> | null => {
       if (!input.subagentsSourceAtom || get(environmentRemovedAtom(ref.environmentId))) return null;
-      const read = threadFamilyRead(get(input.threadFamilyAtom(ref.environmentId, ref.threadId)));
+      const family = input.mountedThreadFamilyAtom?.(ref.environmentId, ref.threadId);
+      const familyResult = family === undefined ? null : get(family);
+      const read = familyResult === null ? null : threadFamilyRead(familyResult);
       const previous = Option.getOrNull(get.self<ReadonlySet<ThreadId> | null>());
       const removals = read === "settled" ? null : get(removalsAtom(ref.environmentId));
       const source = get(input.subagentsSourceAtom(ref));
       if (!source?.subagents.length) return read === "settled" ? null : previous;
       const present = new Set(get(descendantSubagentsAtomFamily(key)).map((shell) => shell.id));
       const excluded = new Set<ThreadId>();
-      for (const { childThreadId, status } of source.subagents) {
+      for (const subagent of source.subagents) {
+        const { childThreadId } = subagent;
         if (
           childThreadId !== null &&
-          (removals === null || removals.has(childThreadId) || previous?.has(childThreadId)) &&
+          (removals === null ||
+            subagent.childThreadGone === true ||
+            removals.has(childThreadId) ||
+            previous?.has(childThreadId)) &&
           !present.has(childThreadId) &&
-          !isOrchestrationV2WorkActive(status)
+          !isOrchestrationV2WorkActive(orchestrationV2SubagentDisplayStatus(subagent))
         ) {
           excluded.add(childThreadId);
         }

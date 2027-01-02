@@ -1345,6 +1345,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   /** Omitted or preview-compacted on the wire by body deduplication or `compactItemBodies` (non-failed settled records); a matching `subagent` turn item can fetch full detail via `getTurnItem`. */
   promptOmitted: DedupedBodyMarker,
   resultOmitted: DedupedBodyMarker,
+  /** Wire-only: the child thread is archived or deleted in active shells. */
+  childThreadGone: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
 

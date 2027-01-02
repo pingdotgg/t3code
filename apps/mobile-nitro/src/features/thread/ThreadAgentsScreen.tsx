@@ -97,7 +97,6 @@ const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_CAPTAIN_REQUESTS_ATOM = Atom.make<ReadonlyArray<CaptainRequest>>([]);
 const NO_EXCLUDED_CHILDREN = Atom.make(null);
-const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 const NO_PRESENTATIONS_ATOM: typeof environmentPresentations.presentationsAtom = Atom.make(
   new Map(),
 );
@@ -106,16 +105,7 @@ function selectHasRunningSubagents(shell: EnvironmentThreadShell | null): boolea
   return (shell?.runningSubagentCount ?? 0) > 0;
 }
 
-function useMountThreadFamily(threadRef: ScopedThreadRef | null, scope: "badge" | "sheet"): void {
-  useAtomMount(
-    threadRef === null
-      ? NO_FAMILY_MOUNT_ATOM
-      : threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, scope),
-  );
-}
-
 export function useThreadHasSubagents(threadRef: ScopedThreadRef | null): boolean {
-  useMountThreadFamily(threadRef, "badge");
   const excludedChildIds = useAtomValue(
     threadRef === null
       ? NO_EXCLUDED_CHILDREN
@@ -527,7 +517,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     threadId,
   }));
 
-  useMountThreadFamily(threadRef, "sheet");
+  useAtomMount(threadFamilies.mountAtom(threadRef.environmentId, threadRef.threadId, "sheet"));
   const excludedChildIds = useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef));
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(threadRef));

@@ -16085,4 +16085,196 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.deepStrictEqual(yield* countFts, [0, 0]);
       }),
   );
+
+  it.effect(
+    "marks childThreadGone only on client snapshot and history reads, never on internal projection reads",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = DateTime.makeUnsafe("2026-12-02T00:00:00.000Z");
+        const parentId = ThreadId.make("thread:gone-subagent:parent");
+        const archivedChildId = ThreadId.make("thread:gone-subagent:archived");
+        const deletedChildId = ThreadId.make("thread:gone-subagent:deleted");
+        const missingChildId = ThreadId.make("thread:gone-subagent:missing");
+        const activeChildId = ThreadId.make("thread:gone-subagent:active");
+        const parkedChildId = ThreadId.make("thread:gone-subagent:parked");
+        const driver = ProviderDriverKind.make("codex");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const rootNodeId = NodeId.make("node:gone-subagent:root");
+        const run = {
+          ...makeRun(parentId, RunId.make("run:gone-subagent"), now),
+          rootNodeId,
+        };
+
+        yield* store.apply(
+          threadCreatedEvent("event:gone-subagent:parent", makeThread(parentId, now)),
+        );
+        yield* store.apply(runEvent("event:gone-subagent:run", "run.created", run));
+
+        const seedChild = (id: ThreadId, state: "active" | "archived" | "deleted") =>
+          Effect.gen(function* () {
+            const thread = makeThread(id, now, {
+              lineage: {
+                parentThreadId: parentId,
+                relationshipToParent: "subagent",
+                rootThreadId: parentId,
+              },
+            });
+            yield* store.apply(threadCreatedEvent(`event:gone-subagent:${id}:create`, thread));
+            if (state === "archived") {
+              yield* store.apply({
+                id: EventId.make(`event:gone-subagent:${id}:archive`),
+                type: "thread.archived",
+                threadId: id,
+                occurredAt: now,
+                payload: { ...thread, archivedAt: now },
+              });
+            } else if (state === "deleted") {
+              yield* store.apply({
+                id: EventId.make(`event:gone-subagent:${id}:delete`),
+                type: "thread.deleted",
+                threadId: id,
+                occurredAt: now,
+                payload: { ...thread, deletedAt: now },
+              });
+            }
+          });
+        yield* seedChild(archivedChildId, "archived");
+        yield* seedChild(deletedChildId, "deleted");
+        yield* seedChild(activeChildId, "active");
+        yield* seedChild(parkedChildId, "active");
+
+        const seedSubagent = (
+          name: string,
+          childThreadId: ThreadId,
+          status: "completed" | "running" | "idle",
+          ordinal: number,
+          parked?: true,
+        ) =>
+          Effect.gen(function* () {
+            const nodeId = NodeId.make(`node:gone-subagent:${name}`);
+            yield* store.apply({
+              id: EventId.make(`event:gone-subagent:sub:${name}`),
+              type: "subagent.updated",
+              threadId: parentId,
+              runId: run.id,
+              nodeId,
+              driver,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: nodeId,
+                threadId: parentId,
+                runId: run.id,
+                parentNodeId: run.rootNodeId!,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver,
+                providerInstanceId,
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: null,
+                prompt: "Work",
+                title: name,
+                model: null,
+                status,
+                ...(parked ? { parked } : {}),
+                result: null,
+                startedAt: now,
+                completedAt: status === "running" ? null : now,
+                updatedAt: now,
+              },
+            });
+            yield* store.apply(
+              turnItemUpdatedEvent(
+                `event:gone-subagent:item:${name}`,
+                makeTurnItem(parentId, TurnItemId.make(`item:gone-subagent:${name}`), now, {
+                  runId: run.id,
+                  nodeId,
+                  ordinal,
+                  type: "subagent",
+                  status,
+                  title: name,
+                  completedAt: status === "running" ? null : now,
+                  subagentId: nodeId,
+                  origin: "app_owned",
+                  driver,
+                  providerInstanceId,
+                  childThreadId,
+                  prompt: "Work",
+                  result: null,
+                }),
+              ),
+            );
+          });
+
+        yield* seedSubagent("archived", archivedChildId, "completed", 1);
+        yield* seedSubagent("deleted", deletedChildId, "completed", 2);
+        yield* seedSubagent("missing", missingChildId, "completed", 3);
+        yield* seedSubagent("active", activeChildId, "completed", 4);
+        yield* seedSubagent("running-archived", archivedChildId, "running", 5);
+        yield* seedSubagent("parked-deleted", deletedChildId, "idle", 6, true);
+        yield* store.apply(
+          turnItemUpdatedEvent(
+            "event:gone-subagent:item:sentinel",
+            makeTurnItem(parentId, TurnItemId.make("item:gone-subagent:sentinel"), now, {
+              runId: run.id,
+              nodeId: rootNodeId,
+              ordinal: 7,
+              type: "assistant_message",
+              status: "completed",
+              completedAt: now,
+              messageId: MessageId.make("message:gone-subagent:sentinel"),
+              text: "done",
+              streaming: false,
+            }),
+          ),
+        );
+
+        const goneMap = (
+          subagents: ReadonlyArray<{ title: string | null; childThreadGone?: true }>,
+        ) =>
+          Object.fromEntries(
+            subagents.map((subagent) => [subagent.title, subagent.childThreadGone === true]),
+          );
+        const expected = {
+          archived: true,
+          deleted: true,
+          missing: true,
+          active: false,
+          "running-archived": false,
+          "parked-deleted": false,
+        };
+
+        const snapshot = yield* store.getThreadSnapshot(parentId);
+        assert.deepStrictEqual(goneMap(snapshot.projection.subagents), expected);
+
+        const window = yield* store.getThreadSnapshotWindow(parentId, {
+          rowLimit: 50,
+          userTurnLimit: 10,
+        });
+        assert.deepStrictEqual(goneMap(window.projection.subagents), expected);
+
+        const page = yield* store.getThreadHistoryPage(
+          parentId,
+          encodeThreadHistoryCursor({
+            snapshotSequence: window.snapshotSequence,
+            sourceThreadId: parentId,
+            sourceItemId: TurnItemId.make("item:gone-subagent:sentinel"),
+            position: 6,
+            ordinal: 7,
+          }),
+        );
+        assert.deepStrictEqual(goneMap(page.subagents ?? []), expected);
+
+        const internal = yield* store.getThreadProjection(parentId);
+        assert.isTrue(
+          internal.subagents.every((subagent) => subagent.childThreadGone === undefined),
+        );
+        const records = yield* store.getThreadRecords(parentId, ["subagents"]);
+        assert.isTrue(
+          records.subagents.every((subagent) => subagent.childThreadGone === undefined),
+        );
+      }),
+  );
 });
