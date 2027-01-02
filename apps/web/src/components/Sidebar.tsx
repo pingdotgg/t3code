@@ -1229,6 +1229,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     readonly targetSection: SidebarSection | null;
     /** The group the dragged thread would join or stay in. */
     readonly targetGroup: string | null;
+    /** Over its own row, which is also where collision detection sends a rejected drop. */
+    readonly overSelf: boolean;
     readonly contextDrag: boolean;
     /** Over a captain that would take the dragged threads, so nothing sorts. */
     readonly overCaptain: boolean;
@@ -2191,6 +2193,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const rowsAtRest =
     isContextDrag || dragState?.overFolder === true || dragState?.overCaptain === true;
   const dragTargetSection = rowsAtRest ? null : (dragState?.targetSection ?? null);
+  const highlightedSection = dragState?.overSelf ? null : dragTargetSection;
   const finishThreadDrag = (started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
@@ -2668,6 +2671,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeSection,
       targetSection: activeSection,
       targetGroup: outlines.get(activeKey)?.group.id ?? null,
+      overSelf: true,
       contextDrag: false,
       overCaptain: false,
       overFolder: false,
@@ -2856,15 +2860,17 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const target = event.over
       ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
       : null;
-    // Rejected drops fall back to the dragged row. Keep its group without highlighting its section.
-    const targetSection = event.over?.id === event.active.id ? null : (target?.section ?? null);
+    const targetSection = target?.section ?? null;
     const targetGroup = target?.group ?? null;
+    const overSelf = event.over?.id === event.active.id;
     setDragState((current) =>
       current === null ||
       current.activeKey !== String(event.active.id) ||
-      (current.targetSection === targetSection && current.targetGroup === targetGroup)
+      (current.targetSection === targetSection &&
+        current.targetGroup === targetGroup &&
+        current.overSelf === overSelf)
         ? current
-        : { ...current, targetSection, targetGroup },
+        : { ...current, targetSection, targetGroup, overSelf },
     );
   };
 
@@ -4627,7 +4633,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               marker="pinned-header"
                               label={gt({ context: "sidebar section" })`Pinned`}
                               visible={from !== null}
-                              isDropTarget={dragTargetSection === "pinned"}
+                              isDropTarget={highlightedSection === "pinned"}
                             />,
                           );
                           break;
@@ -4638,7 +4644,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               marker="pinned-divider"
                               label={gt({ context: "sidebar section" })`Active`}
                               visible={from !== null}
-                              isDropTarget={dragTargetSection === "active"}
+                              isDropTarget={highlightedSection === "active"}
                             />,
                           );
                           break;
@@ -4656,7 +4662,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     dragTargetSection !== null &&
                                     dragTargetSection !== "active"))
                               }
-                              isDropTarget={dragTargetSection === "active"}
+                              isDropTarget={highlightedSection === "active"}
                             />,
                           );
                           break;
@@ -4701,7 +4707,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}
                               dragging={from !== null && projectFolders === null}
-                              isDropTarget={dragTargetSection === "settled"}
+                              isDropTarget={highlightedSection === "settled"}
                               toggle={{
                                 expanded: settledShelfExpanded,
                                 onToggle: toggleSettledShelf,
@@ -4724,7 +4730,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     dragTargetSection !== null &&
                                     dragTargetSection !== "settled"))
                               }
-                              isDropTarget={dragTargetSection === "settled"}
+                              isDropTarget={highlightedSection === "settled"}
                             />,
                           );
                           break;
