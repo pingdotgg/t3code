@@ -965,11 +965,7 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
   return result + markdown.slice(cursor);
 }
 
-/**
- * The document split around block & trailing images outside code, the ones apps/mobile draws
- * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
- */
-export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
+function imageParts(markdown: string): ReadonlyArray<MarkdownPart> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
@@ -1028,7 +1024,35 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   }
   flush();
   return parts;
-});
+}
+
+/** Each part renders as its own document, so it carries the document's link definitions. */
+function withDefinitions(
+  parts: ReadonlyArray<MarkdownPart>,
+  markdown: string,
+): ReadonlyArray<MarkdownPart> {
+  if (parts.length < 2) return parts;
+  const definitions = markdownReferenceDefinitions(markdown);
+  if (definitions.length === 0) return parts;
+  const prefix = `${definitions.join("\n")}\n\n`;
+  return parts.map((part) =>
+    part.kind === "markdown" && part.text.includes("[")
+      ? { ...part, text: prefix + part.text }
+      : part,
+  );
+}
+
+/**
+ * The document split around block & trailing images outside code, the ones apps/mobile draws
+ * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
+ */
+export const markdownParts = cached((markdown: string) =>
+  withDefinitions(imageParts(markdown), markdown),
+);
+
+// Only what a renderer hides: a footnote or prose after `]:` would show again in every part.
+const LINK_DEFINITION_LINE =
+  /^[ \t]{0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:<[^>]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*$/u;
 
 /** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
 export function markdownReferenceDefinitions(markdown: string): string[] {
@@ -1051,7 +1075,7 @@ export function markdownReferenceDefinitions(markdown: string): string[] {
     }
     if (fence !== null) continue;
     const stripped = line.replace(/^(?:[ \t]*>)+/u, "");
-    if (/^[ \t]{0,3}\[[^\]]+\]:[ \t]*\S+/u.test(stripped)) {
+    if (LINK_DEFINITION_LINE.test(stripped)) {
       definitions.push(stripped.trim());
     }
   }
@@ -1108,18 +1132,11 @@ function splitTemplates(
 }
 
 const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
-  const whole = markdownParts(markdown);
-  const parts = whole.flatMap((part) => (part.kind === "markdown" ? splitTemplates(part) : [part]));
-  if (!parts.some((part) => part.kind === "template")) return whole;
-  // Each piece renders as its own document, so it carries the reply's link definitions.
-  const definitions = markdownReferenceDefinitions(markdown);
-  if (definitions.length === 0) return parts;
-  const prefix = `${definitions.join("\n")}\n\n`;
-  return parts.map((part) =>
-    part.kind === "markdown" && part.text.includes("[")
-      ? { ...part, text: prefix + part.text }
-      : part,
+  const parts = imageParts(markdown).flatMap((part) =>
+    part.kind === "markdown" ? splitTemplates(part) : [part],
   );
+  if (!parts.some((part) => part.kind === "template")) return markdownParts(markdown);
+  return withDefinitions(parts, markdown);
 });
 
 /** `markdownParts` of an agent's text, also split around the templates Codex saved. */

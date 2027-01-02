@@ -327,6 +327,17 @@ describe("markdownParts", () => {
     ).toContain("![outside](<https://signed>)");
   });
 
+  it("keeps reference links working in the text before an image", () => {
+    const parts = markdownParts(
+      "See [guide][g].\n\n![](/tmp/a.png)\n\nDone[^1].\n\n[g]: https://example.com/guide\n[^1]: A footnote\n[Note]: this is prose",
+    );
+    expect(parts.map((part) => (part.kind === "markdown" ? part.text : part.kind))).toEqual([
+      "[g]: https://example.com/guide\n\nSee [guide][g].\n",
+      "image",
+      "[g]: https://example.com/guide\n\n\nDone[^1].\n\n[g]: https://example.com/guide\n[^1]: A footnote\n[Note]: this is prose",
+    ]);
+  });
+
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
     const markdown = [
       "**Duo Landscape Timeline — Before vs After**",
@@ -397,6 +408,8 @@ describe("markdownParts", () => {
         kind: "markdown",
         line: 1,
         text: [
+          "[shot]: /Users/julius/ref.png",
+          "",
           "[![Build](https://img.shields.io/badge/build-passing-green)](https://ci.example.com)",
           "Look at ![inline](./dot.png) inside prose.",
           "",
