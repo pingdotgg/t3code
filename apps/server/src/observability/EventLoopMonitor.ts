@@ -3,6 +3,7 @@ import * as NodePerfHooks from "node:perf_hooks";
 
 import type { ServerEventLoopStall } from "@t3tools/contracts/server";
 import { makeAsyncRotatingFileSink } from "@t3tools/shared/logging";
+import { recentSpanActivity } from "@t3tools/shared/observability";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -43,6 +44,9 @@ export class EventLoopMonitor extends Context.Reference<{
 /** Delay and active time in ms, CPU in µs. */
 export interface EventLoopReadings {
   readonly delayMaxMs: number;
+  /** When the maximum lag happened, relative to the sample, so records can anchor to it. */
+  readonly delayMaxStartedAgoMs: number;
+  readonly delayMaxEndedAgoMs: number;
   readonly activeMs: number;
   readonly utilization: number;
   readonly usage: Pick<
@@ -63,24 +67,37 @@ export interface EventLoopReadings {
 }
 
 /**
- * Largest lateness of a fixed timer, with the pending gap included at each take. Node's
- * `monitorEventLoopDelay` drops the first gap after every reset, so a stall spanning a sample,
- * including one a connecting client triggers, never showed in it.
+ * Largest lateness of a fixed timer, with the pending gap included at each take (Node's
+ * `monitorEventLoopDelay` drops the first gap after every reset). `take` also reports when
+ * the lag happened, relative to the take, so records can anchor to the stall itself.
  */
 export const makeLagTracker = (timerMs: number, startedAt: number) => {
   let previousAt = startedAt;
   let maxLagMs = 0;
+  let maxLagFrom = startedAt;
+  let maxLagTo = startedAt;
   const tick = (now: number) => {
-    maxLagMs = Math.max(maxLagMs, now - previousAt - timerMs);
+    const lagMs = now - previousAt - timerMs;
+    if (lagMs > maxLagMs) {
+      maxLagMs = lagMs;
+      maxLagFrom = previousAt;
+      maxLagTo = now;
+    }
     previousAt = now;
   };
   return {
     tick,
     take: (now: number) => {
       tick(now);
-      const lagMs = maxLagMs;
+      const lag = {
+        lagMs: maxLagMs,
+        startedAgoMs: now - maxLagFrom,
+        endedAgoMs: now - maxLagTo,
+      };
       maxLagMs = 0;
-      return lagMs;
+      maxLagFrom = now;
+      maxLagTo = now;
+      return lag;
     },
   };
 };
@@ -101,8 +118,11 @@ const makeNodeSampler = Effect.gen(function* () {
     const nextSampledAt = NodePerfHooks.performance.now();
     const memory = process.memoryUsage();
     const loop = NodePerfHooks.performance.eventLoopUtilization(nextElu, elu);
+    const lagReading = lag.take(nextSampledAt);
     const readings: EventLoopReadings = {
-      delayMaxMs: Math.round(lag.take(nextSampledAt)),
+      delayMaxMs: Math.round(lagReading.lagMs),
+      delayMaxStartedAgoMs: Math.round(lagReading.startedAgoMs),
+      delayMaxEndedAgoMs: Math.round(lagReading.endedAgoMs),
       activeMs: loop.active,
       utilization: loop.utilization,
       usage: {
@@ -209,6 +229,20 @@ const layerWith = (
           involuntaryContextSwitches: usage.involuntaryContextSwitches,
           rssMb: Math.round(rssBytes / 1024 / 1024),
         };
+        // The trace file rotates out within hours, so the stall record carries the spans the
+        // tracer saw around the stall: everything still in flight, plus what ran during it.
+        // The maximum lag can sit anywhere in the sampling interval, so the span window is
+        // anchored to when it happened, not to the (later) record time.
+        const nowMs = DateTime.toEpochMillis(now);
+        const activeSpans = recentSpanActivity(
+          nowMs - readings.delayMaxStartedAgoMs,
+          nowMs - readings.delayMaxEndedAgoMs,
+          20,
+        ).map(({ name, startedAtMs, endedAtMs }) => ({
+          name,
+          startedAtMs,
+          ...(endedAtMs === undefined ? {} : { endedAtMs }),
+        }));
         yield* Effect.logWarning(`event loop stalled for ${delayMaxMs} ms`).pipe(
           Effect.withSpan("server.eventLoop.stall", { root: true, level: "Warn", attributes }),
         );
@@ -222,7 +256,7 @@ const layerWith = (
           });
         }
         if (stallSink !== undefined) {
-          yield* encodeStallLine({ time: detectedAt, ...attributes }).pipe(
+          yield* encodeStallLine({ time: detectedAt, ...attributes, activeSpans }).pipe(
             Effect.flatMap((line) => stallSink.write(`${line}\n`)),
             Effect.catch(() =>
               Effect.logWarning("event loop stall log write failed", {
