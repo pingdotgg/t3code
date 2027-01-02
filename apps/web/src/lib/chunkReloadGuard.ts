@@ -40,7 +40,7 @@ export const chunkLoadState = { reloadScheduled: false };
 
 let pendingOptionalLoads = 0;
 const optionalChunkErrors = new WeakSet<object>();
-const requiredChunkLoadErrors = new WeakSet<object>();
+const deferredReloads = new WeakSet<object>();
 
 /** Lets callers with a fallback handle a missing chunk without reloading the app. */
 export async function loadOptionalChunk<T>(load: () => Promise<T>): Promise<T> {
@@ -59,20 +59,24 @@ export function preloadChunk(load: () => Promise<unknown>): void {
   void loadOptionalChunk(load).catch(() => {});
 }
 
-/**
- * Marks errors from a user-initiated lazy chunk load as required so a concurrent
- * speculative preload of the same chunk cannot suppress the one-shot reload.
- */
+// Vite dispatches the preload error before rejecting the import. Once a required
+// caller sees that error, decide on the reload before the caller shows a fallback.
+function reloadIfDeferred(error: unknown) {
+  if (typeof error === "object" && error !== null && deferredReloads.delete(error)) {
+    scheduleChunkReload();
+  }
+}
+
 export function trackRequiredChunkLoad<T>(load: () => Promise<T>): Promise<T> {
   let promise: Promise<T>;
   try {
     promise = load();
   } catch (error) {
-    if (typeof error === "object" && error !== null) requiredChunkLoadErrors.add(error);
+    reloadIfDeferred(error);
     throw error;
   }
   return promise.catch((error: unknown) => {
-    if (typeof error === "object" && error !== null) requiredChunkLoadErrors.add(error);
+    reloadIfDeferred(error);
     throw error;
   });
 }
@@ -90,9 +94,10 @@ export function handleChunkLoadErrors() {
     if (pendingOptionalLoads > 0 && typeof payload === "object" && payload !== null) {
       // Wait for the microtask checkpoint so the rejecting import's catch handler
       // can tag `payload` before deciding whether the failed chunk was optional.
+      deferredReloads.add(payload);
       setTimeout(() => {
-        if (optionalChunkErrors.has(payload) && !requiredChunkLoadErrors.has(payload)) return;
-        scheduleChunkReload();
+        if (optionalChunkErrors.has(payload)) deferredReloads.delete(payload);
+        else reloadIfDeferred(payload);
       }, 0);
       return;
     }
