@@ -1,6 +1,7 @@
 import {
   createPreviewFramePainter,
   createPreviewStreamClient,
+  previewStreamKey,
   previewStreamModifiers,
   previewStreamShortcutEditsInput,
   type PreviewStreamClient,
@@ -535,7 +536,8 @@ export function start(configuration: PreviewStreamConfiguration) {
       return;
     }
     const shortcut = event.ctrlKey || event.metaKey;
-    if (shortcut && event.key.toLowerCase() === "v") return;
+    const key = previewStreamKey(event);
+    if (shortcut && key.toLowerCase() === "v") return;
     if (event.shiftKey && event.key === "Insert") return;
     // Enter carries "\r" like Puppeteer's key table, so forms submit and textareas break lines.
     const text = shortcut
@@ -548,7 +550,7 @@ export function start(configuration: PreviewStreamConfiguration) {
     send({
       type: "key",
       action,
-      key: event.key,
+      key,
       code: event.code,
       keyCode: event.keyCode,
       ...(action === "down" && text !== undefined ? { text } : {}),

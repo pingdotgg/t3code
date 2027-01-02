@@ -857,6 +857,7 @@
   "0f9626425493a0bf": "Żaden model rozpoznawania mowy nie jest załadowany.",
   "0f9749e966e8230f": "Bez zmian",
   "0f9de8001f153304": "Automatycznie (mieszane)",
+  "0f9e8fcbe84a6128": "Usunąć stare wywołania narzędzi?",
   "0faf99576edf98ea": "Dodaj generator tekstu",
   "0fcc836b691057f8": [
     ["status", "select", { "completed": "Przeszukano treść wątku", "declined": "Odrzucono przeszukiwanie treści wątku", "failed": "Nie udało się przeszukać treści wątku", "inProgress": "Przeszukiwanie treści wątku", "other": "Przeszukiwanie treści wątku", "stopped": "Zatrzymano przeszukiwanie treści wątku" }]
@@ -5117,6 +5118,7 @@
   "5c848638dd4603b3": "wyłącz włącz wyłącz włącz lokalny serwer agenci tylko zdalnie restart",
   "5c8950f0d328c8dd": "Zrobił zamiast tego",
   "5c8b7faca2aff2b3": "W tempie okna",
+  "5c93d42ca3a86e42": ["Wywołania narzędzi i rozumowanie są trwale usuwane na ", ["environments"], ": po 2 dniach dla subagentów i skompaktowanego kontekstu, po 30 dniach dla innych wątków."],
   "5c9546c1890c92e4": "Ustawienia",
   "5c9d185d1bf7a872": "Edytuj komentarz",
   "5ca008b1629ffacb": ["Pull requesty: ", ["count"]],

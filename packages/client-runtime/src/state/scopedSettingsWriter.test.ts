@@ -10,7 +10,7 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import { createModelFavoriteWrites } from "../providerModels.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
@@ -474,9 +474,73 @@ describe("scoped settings writer", () => {
       expect(shown()).toBeNull();
       await Promise.all([first, second]);
       expect(shown()).toBeNull();
-      // Another client picks the model this one just left.
+      // The first pick is reported, then another client picks a model.
       copy = replies[0]!;
-      expect(shown()).toEqual(model);
+      expect(shown()).toBeNull();
+      const other = { ...model, model: "other" };
+      copy = applyServerSettingsPatch(replies[1]!, {
+        projectSettingsOverrides: { [projectId]: { defaultModelSelection: other } },
+      });
+      expect(shown()).toEqual(other);
+    });
+
+    it("keeps showing a second save when the first one is reported after it", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const replies: ServerSettings[] = [];
+      const { registry, write } = writer({
+        update: async ({ input }) => {
+          replies.push(applyServerSettingsPatch(replies.at(-1) ?? copy, input.patch));
+          return replies.at(-1)!;
+        },
+        copy: () => copy,
+      });
+      const all = settingsFilterScope([server], null);
+      const edit = (patch: ServerSettingsPatch) =>
+        write([environment("Server", copy)], (current) =>
+          planScopedSettingsPatch(all, current, patch),
+        );
+      const shown = () => {
+        const { settings } = applyPendingScopedWrites(
+          [environment("Server", copy)],
+          registry.get(pendingScopedWritesAtom),
+        )[0]!.serverConfig;
+        return [settings.enableAgentBrowserAccess, settings.defaultAutoPull];
+      };
+      await edit({ enableAgentBrowserAccess: false });
+      await edit({ defaultAutoPull: true });
+      copy = { ...replies[0]! };
+      expect(shown()).toEqual([false, true]);
+      // Another device turns it off again, among other changes.
+      copy = { ...replies[1]!, defaultAutoPull: false, keepAwakeWhileAgentsWork: false };
+      expect(shown()).toEqual([false, false]);
+    });
+
+    it("follows the environment when no newer settings come after a save", async () => {
+      vi.useFakeTimers();
+      onTestFinished(() => void vi.useRealTimers());
+      // Another device undoes the change before it is reported, so the held copy stays the same.
+      const { registry, update, write } = writer({
+        update: async ({ input }) => applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, input.patch),
+      });
+      const shown = () =>
+        applyPendingScopedWrites([server], registry.get(pendingScopedWritesAtom))[0]!.serverConfig
+          .settings.projectSettingsOverrides[projectId];
+      await write([server], (current) =>
+        planScopedSettingsPatch(checkout, current, { defaultAutoPull: true }),
+      );
+      expect(shown()).toEqual({ defaultAutoPull: true });
+      await vi.runAllTimersAsync();
+      expect(shown()).toBeUndefined();
+      // The undone change stays undone when this device saves another one.
+      await write([server], (current) =>
+        planScopedSettingsPatch(checkout, current, { removeAgentCreditsOnMerge: true }),
+      );
+      expect(update).toHaveBeenLastCalledWith({
+        environmentId: server.environmentId,
+        input: {
+          patch: { projectSettingsOverrides: { [projectId]: { removeAgentCreditsOnMerge: true } } },
+        },
+      });
     });
 
     it("shows every queued edit, and drops an earlier edit once its save fails", async () => {

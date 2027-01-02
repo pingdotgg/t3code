@@ -814,6 +814,7 @@
   "0f9626425493a0bf": "Es ist kein Sprachmodell geladen.",
   "0f9749e966e8230f": "Unverändert",
   "0f9de8001f153304": "Automatisch (gemischt)",
+  "0f9e8fcbe84a6128": "Alte Tool-Aufrufe löschen?",
   "0faf99576edf98ea": "Textgenerator hinzufügen",
   "0fcc836b691057f8": [
     [
@@ -4902,6 +4903,7 @@
   "5c848638dd4603b3": "ausschalten einschalten deaktivieren aktivieren lokaler server agenten nur remote neustart",
   "5c8950f0d328c8dd": "Stattdessen getan",
   "5c8b7faca2aff2b3": "Im Tempo des Zeitfensters",
+  "5c93d42ca3a86e42": ["Tool-Aufrufe und Denkschritte werden auf ", ["environments"], " dauerhaft gelöscht: nach 2 Tagen bei Subagenten und komprimiertem Kontext, nach 30 Tagen bei anderen Threads."],
   "5c9546c1890c92e4": "Einstellungen",
   "5c9d185d1bf7a872": "Kommentar bearbeiten",
   "5ca008b1629ffacb": ["Pull Requests: ", ["count"]],
@@ -5164,7 +5166,7 @@
   "613ad09677b05c45": "Umgebungsweite Einstellung. Wähle „Alle Projekte“, um sie zu ändern.",
   "613ae4d89c5c78fe": "GitHub-Token",
   "613eaeb9848690c9": "caffeinate ruhezustand verhindern wach bleiben energie laptop deckel inhibit",
-  "61441afa6ae2c9e4": "Einschalten",
+  "61441afa6ae2c9e4": "Aktivieren",
   "61483e3bf1a85123": "Textbeschriftung",
   "615119bd425385a3": "Nicht geheimes Routing konfigurieren. Header sind nur schreibbar.",
   "615176df27d7c853": [["count", "plural", { "one": ["Verknüpfte Umgebungen ", ["count"], "-mal aufgelistet"], "other": ["Verknüpfte Umgebungen ", ["count"], "-mal aufgelistet"] }]],

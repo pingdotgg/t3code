@@ -795,6 +795,7 @@
   "0f9626425493a0bf": "Nenhum modelo de fala está carregado.",
   "0f9749e966e8230f": "Inalterado",
   "0f9de8001f153304": "Automático (misto)",
+  "0f9e8fcbe84a6128": "Excluir chamadas de ferramenta antigas?",
   "0faf99576edf98ea": "Adicionar um gerador de texto",
   "0fcc836b691057f8": [
     [
@@ -4781,6 +4782,7 @@
   "5c848638dd4603b3": "desligar ligar desativar ativar servidor local agentes só remoto reiniciar",
   "5c8950f0d328c8dd": "Alternativa utilizada",
   "5c8b7faca2aff2b3": "No ritmo da janela",
+  "5c93d42ca3a86e42": ["Chamadas de ferramenta e raciocínio são excluídos para sempre em ", ["environments"], ": após 2 dias em subagentes e contexto compactado, 30 dias nas outras threads."],
   "5c9546c1890c92e4": "Configurações",
   "5c9d185d1bf7a872": "Editar comentário",
   "5ca008b1629ffacb": ["Pull requests: ", ["count"]],

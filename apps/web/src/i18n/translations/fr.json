@@ -793,6 +793,7 @@
   "0f9626425493a0bf": "Aucun modèle vocal n’est chargé.",
   "0f9749e966e8230f": "Inchangé",
   "0f9de8001f153304": "Automatique (mixte)",
+  "0f9e8fcbe84a6128": "Supprimer les anciens appels d’outils ?",
   "0faf99576edf98ea": "Ajouter un générateur de texte",
   "0fcc836b691057f8": [
     [
@@ -4834,6 +4835,7 @@
   "5c848638dd4603b3": "désactiver activer serveur local agents distant uniquement redémarrer",
   "5c8950f0d328c8dd": "Solution de repli",
   "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
+  "5c93d42ca3a86e42": ["Les appels d’outils et le raisonnement sont supprimés définitivement sur ", ["environments"], " : après 2 jours pour les sous-agents et le contexte compacté, 30 jours pour les autres fils."],
   "5c9546c1890c92e4": "Paramètres",
   "5c9d185d1bf7a872": "Modifier le commentaire",
   "5ca008b1629ffacb": ["Pull requests : ", ["count"]],
