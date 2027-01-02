@@ -200,8 +200,13 @@ export interface AntigravityInstanceDirectories {
   readonly profile: string;
   /** Per-process temp folders from earlier releases; the driver only sweeps leftovers here. */
   readonly runtimeTemp: string;
-  /** Shell shims of running shared processes. */
+  /**
+   * Shell shims of running shared processes. agy's macOS sandbox refuses to run files from the
+   * user's home, except from a few folders such as the profile, which it keeps read-only.
+   */
   readonly shells: string;
+  /** Session variables, with credentials, of running shared processes. That sandbox cannot read it. */
+  readonly shellSessions: string;
 }
 
 /** Hashes the instance ID so case-only differences stay separate on case-insensitive filesystems. */
@@ -211,10 +216,12 @@ export const resolveAntigravityInstanceDirectories = Effect.fn(
   const digest = yield* Digest.Digest;
   const path = yield* Path.Path;
   const key = Hex.encode(yield* digest.digest(Digest.sha256, new TextEncoder().encode(instanceId)));
+  const profile = path.join(stateDir, "providers", "antigravity", key);
   return {
-    profile: path.join(stateDir, "providers", "antigravity", key),
+    profile,
     runtimeTemp: path.join(stateDir, "antigravity-tmp", key.slice(0, 12)),
-    shells: path.join(stateDir, "antigravity-shells"),
+    shells: path.join(profile, "shells"),
+    shellSessions: path.join(stateDir, "antigravity-shells"),
   } satisfies AntigravityInstanceDirectories;
 });
 

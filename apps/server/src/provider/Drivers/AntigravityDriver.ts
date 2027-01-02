@@ -814,6 +814,7 @@ export const AntigravityDriver: ProviderDriver<
     ) {
       const shell = yield* makeAntigravitySessionShell({
         directory: directories.shells,
+        sessionsDirectory: directories.shellSessions,
         environment: spawn.env,
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
