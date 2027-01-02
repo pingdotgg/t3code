@@ -7,13 +7,13 @@ import type {
 } from "@t3tools/contracts/pullRequest";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 
-import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Popover, PopoverPopup } from "../ui/popover";
 import { toastManager } from "../ui/toast";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
@@ -47,7 +47,10 @@ export function ReactionBar({
   const locale = useLocale();
   const [pickerMounted, setPickerMounted] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
+  const pickerId = useId();
+  const pickerButtonRef = useRef<HTMLButtonElement>(null);
+  const pickerPopupRef = useRef<HTMLDivElement>(null);
+  const pressedByTouchRef = useRef(false);
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(reactions, pending);
   if (values.size !== pending.size) setPending(values);
@@ -60,16 +63,6 @@ export function ReactionBar({
   };
 
   if (shown.length === 0 && !canReact) return null;
-
-  const pickerButtonProps = {
-    type: "button",
-    "aria-label": gt`Add a reaction`,
-    className: cn(
-      PILL_CLASS,
-      "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
-    ),
-    children: <SmilePlusIcon aria-hidden className="size-3.5" />,
-  } as const;
 
   return (
     <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-1", className)}>
@@ -101,28 +94,65 @@ export function ReactionBar({
         </SharedTooltipTrigger>
       ))}
 
-      {canReact && !pickerMounted ? (
-        // Even a closed popover adds render work to every comment, so the first press mounts it.
+      {canReact ? (
         <button
-          {...pickerButtonProps}
+          ref={pickerButtonRef}
+          type="button"
+          aria-label={gt`Add a reaction`}
           aria-haspopup="dialog"
-          aria-expanded={false}
+          aria-expanded={pickerOpen}
+          aria-controls={pickerOpen ? pickerId : undefined}
+          className={cn(
+            PILL_CLASS,
+            "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
+          )}
           onClick={(event) => {
-            const button = event.currentTarget;
-            const hadFocus = button.ownerDocument.activeElement === button;
+            pressedByTouchRef.current =
+              "pointerType" in event.nativeEvent && event.nativeEvent.pointerType === "touch";
             // Mounted closed first, because Base UI skips the opening animation of one mounted open.
-            flushSync(() => setPickerMounted(true));
-            // Replacing the focused button would otherwise drop focus to the page.
-            if (hadFocus) pickerTriggerRef.current?.focus({ preventScroll: true });
-            setPickerOpen(true);
+            if (!pickerMounted) flushSync(() => setPickerMounted(true));
+            setPickerOpen(!pickerOpen);
           }}
-        />
+        >
+          <SmilePlusIcon aria-hidden className="size-3.5" />
+        </button>
       ) : null}
+      {/* Even a closed popover adds render work to every comment, so the first press mounts it. */}
       {canReact && pickerMounted ? (
-        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger ref={pickerTriggerRef} render={<button {...pickerButtonProps} />} />
-          <PopoverPopup align="start" side="top" padding="compact">
-            <div className="flex items-center gap-0.5">
+        <Popover
+          open={pickerOpen}
+          onOpenChange={(open, details) => {
+            // The button's own click closes it; closing here too would make that click reopen it.
+            if (
+              details.reason === "outside-press" &&
+              details.event.composedPath().includes(pickerButtonRef.current!)
+            ) {
+              details.cancel();
+              return;
+            }
+            setPickerOpen(open);
+          }}
+        >
+          <PopoverPopup
+            ref={pickerPopupRef}
+            id={pickerId}
+            anchor={pickerButtonRef}
+            align="start"
+            side="top"
+            padding="compact"
+            initialFocus={() => (pressedByTouchRef.current ? pickerPopupRef.current : true)}
+            finalFocus={pickerButtonRef}
+          >
+            <div
+              className="flex items-center gap-0.5"
+              onKeyDown={(event) => {
+                if (event.key !== "Tab" || event.shiftKey) return;
+                if (event.target !== event.currentTarget.lastElementChild) return;
+                // The popup is portaled, so Tab continues the page from the button, not from here.
+                pickerButtonRef.current?.focus({ preventScroll: true });
+                setPickerOpen(false);
+              }}
+            >
               {PULL_REQUEST_REACTION_ORDER.map((content) => {
                 const reacted =
                   shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;

@@ -32,30 +32,29 @@ import { usePullRequestPermissions } from "./usePullRequestPermissions";
 
 const PILL = "min-h-8 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-70";
 
-const unreactedMenus = new Map<string, MenuAction[]>();
+const reactionMenus = new Map<string, MenuAction[]>();
 
-/** iOS needs a menu's choices before the tap, so every comment shares one list per language. */
+/** iOS needs a menu's choices before the tap, so comments with the same checkmarks share one list. */
 function reactionMenu(
   locale: string,
   messages: ReturnType<typeof useMessages>,
   shown: ReadonlyArray<PullRequestReaction>,
 ): MenuAction[] {
-  let menu = unreactedMenus.get(locale);
+  const reacted = shown
+    .filter((reaction) => reaction.viewerHasReacted)
+    .map((reaction) => reaction.content)
+    .sort();
+  const key = [locale, ...reacted].join();
+  let menu = reactionMenus.get(key);
   if (!menu) {
     menu = PULL_REQUEST_REACTION_ORDER.map((content) => ({
       id: content,
       title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, messages)}`,
-      state: "off",
+      state: reacted.includes(content) ? "on" : "off",
     }));
-    unreactedMenus.set(locale, menu);
+    reactionMenus.set(key, menu);
   }
-  const reacted = shown.filter((reaction) => reaction.viewerHasReacted);
-  if (reacted.length === 0) return menu;
-  return menu.map((action) =>
-    reacted.some((reaction) => reaction.content === action.id)
-      ? { ...action, state: "on" }
-      : action,
-  );
+  return menu;
 }
 
 /** Reaction pills for any subject; `onReact` resolves false when the host refused the change. */

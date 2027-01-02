@@ -66,15 +66,13 @@ it("opens the picker on the first press and reacts to its own comment", async ()
     screen
       .getByRole("region", { name: comment, exact: true })
       .getByRole("button", { name: "Add a reaction", exact: true });
-  const commentsWithPopover = () =>
-    ["first", "second"].filter(
-      (comment) => addReaction(comment).element().dataset.slot === "popover-trigger",
-    );
 
-  expect(commentsWithPopover(), "idle comments mount no popover").toEqual([]);
-  await userEvent.click(addReaction("second"));
+  const button = addReaction("second").element();
+  expect(button.dataset.slot, "an idle comment mounts no popover").not.toBe("popover-trigger");
+  await userEvent.click(button);
   await expect.element(page.getByRole("dialog")).toBeVisible();
-  expect(commentsWithPopover()).toEqual(["second"]);
+  // A replaced button would flash out of its hover colors under the pointer.
+  expect(addReaction("second").element()).toBe(button);
   await userEvent.click(page.getByRole("button", { name: "rocket", exact: true }));
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   expect(state.send).toHaveBeenCalledExactlyOnceWith({
