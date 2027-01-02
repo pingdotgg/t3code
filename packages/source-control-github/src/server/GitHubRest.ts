@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
@@ -157,12 +158,20 @@ export const make = Effect.gen(function* () {
               Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
             );
           const { status, headers: responseHeaders } = response;
+          // Stop at the cap: GitHub can drop a huge diff's connection while the rest drains.
+          let receivedBytes = 0;
+          const cappedStream = response.stream.pipe(
+            Stream.takeUntil((chunk) => {
+              receivedBytes += chunk.byteLength;
+              return receivedBytes > input.maxResponseBytes;
+            }),
+          );
           const emptyBody = { text: "", truncated: false, invalidUtf8: false };
           const collected =
             input.discardSuccessBody && status >= 200 && status < 300
               ? emptyBody
               : yield* collectUint8StreamText({
-                  stream: response.stream,
+                  stream: cappedStream,
                   maxBytes: input.maxResponseBytes,
                 }).pipe(
                   Effect.catchIf(
