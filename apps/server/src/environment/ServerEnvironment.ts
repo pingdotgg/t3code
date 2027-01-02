@@ -112,7 +112,8 @@ const makeIdentity = Effect.gen(function* () {
     }
 
     const raw = yield* fileSystem.readFileString(serverConfig.environmentIdPath).pipe(
-      Effect.map((value) => value.trim()),
+      // Power lost after the first start can leave a file of NULs, which holds no ID to keep.
+      Effect.map((value) => value.replaceAll("\0", "").trim()),
       Effect.mapError(
         (cause) =>
           new ServerEnvironmentIdPersistenceError({

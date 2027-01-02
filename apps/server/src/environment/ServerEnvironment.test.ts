@@ -196,6 +196,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
   it.effect.each([
     { name: "missing", content: undefined },
     { name: "empty", content: "" },
+    { name: "NUL-filled", content: "\0".repeat(37) },
   ])("concurrent initializers recover a $name environment id file", ({ content }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -226,7 +227,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
             fileSystem.readFileString(path).pipe(
               Effect.tap(
                 Effect.fn(function* (value) {
-                  if (path !== serverConfig.environmentIdPath || remaining > 0 || value.trim()) {
+                  if (
+                    path !== serverConfig.environmentIdPath ||
+                    remaining > 0 ||
+                    value.replaceAll("\0", "").trim()
+                  ) {
                     return;
                   }
                   if (++emptyReads === 2) {
@@ -258,6 +263,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       });
       const persisted = yield* fileSystem.readFileString(serverConfig.environmentIdPath);
 
+      expect(first).toMatch(/^[0-9a-f-]{36}$/);
       expect(first).toBe(second);
       expect(persisted.trim()).toBe(first);
     }),
