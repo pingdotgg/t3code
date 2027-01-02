@@ -309,6 +309,7 @@ import {
   type WorkRowCopyRequest,
   messageFoldRunId,
   threadFeedEntryMatchesSource,
+  workGroupDetailsId,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   expandRunFold,
@@ -2364,7 +2365,7 @@ function renderFeedEntry(
     readonly locale: string;
     readonly onCancelPendingWorkRowCopy: () => void;
     readonly onCopyWorkRow: (request: WorkRowCopyRequest) => void;
-    readonly onToggleWorkGroup: (groupId: string, anchorKey: string) => void;
+    readonly onToggleWorkGroup: (groupId: string, anchorKey: string, thoughtRowId?: string) => void;
     readonly onToggleWorkRow: (rowId: string, anchorKey: string) => void;
     readonly onToggleToolRow: (rowId: string, anchorKey: string, groupId?: string) => void;
     readonly onToggleUserMessage: (rowId: string, anchorKey: string) => void;
@@ -2599,6 +2600,7 @@ function renderFeedEntry(
   if (entry.type === "work-toggle") {
     return (
       <ThreadWorkGroupToggle
+        group={entry}
         detailRef={props.detailRef}
         environmentId={props.environmentId}
         rowSizing={props.workRowSizing}
@@ -2614,9 +2616,7 @@ function renderFeedEntry(
         summaryToolIcon={entry.summaryToolIcon}
         hasFailure={entry.hasFailure}
         shimmer={entry.shimmer}
-        thought={entry.thought}
-        streamingThoughtItemId={entry.streamingThoughtItemId}
-        onToggle={() => props.onToggleWorkGroup(entry.groupId, entry.id)}
+        onToggle={(thoughtRowId) => props.onToggleWorkGroup(entry.groupId, entry.id, thoughtRowId)}
       />
     );
   }
@@ -5221,10 +5221,21 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     });
   };
 
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
+  const onToggleWorkGroup = (groupId: string, anchorKey: string, thoughtRowId?: string) => {
     preserveDisclosurePosition(anchorKey, true);
+    if (thoughtRowId !== undefined) {
+      // The group's own list mounts at this position, so the pressed thought starts in view.
+      workGroupScrollPositions.set(workGroupDetailsId(groupId), {
+        rowId: thoughtRowId,
+        offsetWithinRow: 0,
+        scrollOffset: 0,
+      });
+    }
     setInteractionState((current) => ({
       ...current,
+      ...(thoughtRowId === undefined
+        ? {}
+        : { expandedWorkRows: { ...current.expandedWorkRows, [thoughtRowId]: true } }),
       expandedWorkGroups: {
         ...current.expandedWorkGroups,
         [groupId]: !(current.expandedWorkGroups[groupId] ?? false),

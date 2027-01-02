@@ -53,7 +53,6 @@ import {
   type EnvironmentId,
   type RunId,
   type ThreadId,
-  type TurnItemId,
   MessageId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -89,7 +88,9 @@ import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../.
 import {
   formatItemFullDetail,
   formatLiveThoughtPreview,
+  liveGroupThought,
   type ThreadFeedActivity,
+  type ThreadFeedEntry,
   type ThreadFeedStreamingTextSource,
   type WorkRowCopyRequest,
   workEntryRowLabel,
@@ -1865,6 +1866,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 };
 
 export function ThreadWorkGroupToggle(props: {
+  readonly group: Extract<ThreadFeedEntry, { readonly type: "work-toggle" }>;
   readonly detailRef?: ScopedThreadRef | null | undefined;
   readonly environmentId: EnvironmentId;
   readonly rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
@@ -1881,26 +1883,22 @@ export function ThreadWorkGroupToggle(props: {
   readonly toolSourceKey?: string | undefined;
   readonly hasFailure: boolean;
   readonly shimmer: boolean;
-  readonly thought?: string | undefined;
-  readonly streamingThoughtItemId?: TurnItemId | undefined;
-  readonly onToggle: () => void;
+  /** `thoughtRowId` is the previewed thought that was pressed, to open along with the group. */
+  readonly onToggle: (thoughtRowId?: string) => void;
 }) {
   const gt = useGT();
   const serverIcon = useMcpServerIcon(props.toolSourceKey);
+  const { streamingThoughtItemId } = props.group;
   const liveReasoningText = useAtomValue(
-    props.detailRef != null && props.streamingThoughtItemId !== undefined
-      ? environmentThreadDetails.reasoningTextAtom(props.detailRef, props.streamingThoughtItemId)
+    props.detailRef != null && streamingThoughtItemId !== undefined
+      ? environmentThreadDetails.reasoningTextAtom(props.detailRef, streamingThoughtItemId)
       : NO_STREAMING_TEXT,
   );
-  const thought =
-    liveReasoningText !== null
-      ? formatLiveThoughtPreview(liveReasoningText) || props.thought
-      : props.thought;
+  const thought = liveGroupThought(props.group, liveReasoningText);
   const toolIcon = props.toolIcon ?? serverIcon;
   const statusLabel = props.hasFailure
     ? gt`${{ preview: props.summary }}, tool call failed`
     : props.summary;
-  const accessibilityLabel = thought ? `${thought} ${statusLabel}` : statusLabel;
   const icon =
     props.summaryToolIcon ??
     (props.toolSurface
@@ -1911,8 +1909,9 @@ export function ThreadWorkGroupToggle(props: {
     <WorkLogBlock layout="group-header">
       {thought ? (
         <Pressable
-          accessible={false}
-          onPress={props.onToggle}
+          accessibilityRole="button"
+          accessibilityLabel={thought.text}
+          onPress={() => props.onToggle(thought.rowId)}
           className="flex-row items-start gap-1.5 rounded-md px-0.5 active:bg-subtle"
         >
           <WorkLogIconSlot>
@@ -1924,7 +1923,7 @@ export function ThreadWorkGroupToggle(props: {
             ellipsizeMode="tail"
             className="min-w-0 flex-1 py-0.5 text-sm text-foreground-muted"
           >
-            {thought}
+            {thought.text}
           </Text>
         </Pressable>
       ) : null}
@@ -1933,7 +1932,7 @@ export function ThreadWorkGroupToggle(props: {
           <WorkLogPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: props.expanded }}
-            accessibilityLabel={accessibilityLabel}
+            accessibilityLabel={statusLabel}
             accessibilityHint={
               props.expanded
                 ? gt`${plural(
@@ -1953,7 +1952,8 @@ export function ThreadWorkGroupToggle(props: {
             }
             onPress={() => {
               void Haptics.selectionAsync();
-              props.onToggle();
+              // "Thinking" under a preview is that thought's own status, not another tool.
+              props.onToggle(props.summaryKind === "reasoning" ? thought?.rowId : undefined);
             }}
             rowSizing={props.rowSizing}
           >

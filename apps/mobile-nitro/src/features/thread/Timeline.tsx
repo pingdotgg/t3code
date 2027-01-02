@@ -37,6 +37,7 @@ import {
   formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
+  liveGroupThought,
   runFoldAgentsLink,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
@@ -179,7 +180,8 @@ export interface TimelineActions {
   /** Takes a waiting message back into the composer. */
   readonly editPending: (messageId: MessageId) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
-  readonly toggleGroup: (groupId: string) => void;
+  /** `thoughtRowId` is the previewed thought that was pressed, to open along with the group. */
+  readonly toggleGroup: (groupId: string, thoughtRowId?: string) => void;
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
@@ -1368,10 +1370,7 @@ const WorkToggle = memo(function WorkToggle(props: {
       ? environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId)
       : noStreamingText,
   );
-  const thought =
-    liveReasoningText !== null
-      ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
-      : entry.thought;
+  const thought = liveGroupThought(entry, liveReasoningText);
   const serverIcon = useMcpServerIcon(
     threadRef.environmentId,
     entry.toolIcon === undefined ? entry.toolSourceKey : undefined,
@@ -1383,16 +1382,25 @@ const WorkToggle = memo(function WorkToggle(props: {
   return (
     <View layout={WORK_TOGGLE_OUTER}>
       {thought ? (
-        <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_THOUGHT}>
+        <Pressable
+          onPress={() => toggleGroup(entry.groupId, thought.rowId)}
+          layout={WORK_TOGGLE_THOUGHT}
+        >
           <View layout={ICON_SLOT_TOP}>
             <Icon name="brain" size={14} color={theme.iconSubtle} />
           </View>
           <Text fontSize={14} color={theme.muted} numberOfLines={4} layout={FLEX_ONE}>
-            {thought}
+            {thought.text}
           </Text>
         </Pressable>
       ) : null}
-      <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_ROW}>
+      <Pressable
+        onPress={() =>
+          // "Thinking" under a preview is that thought's own status, not another tool.
+          toggleGroup(entry.groupId, entry.summaryKind === "reasoning" ? thought?.rowId : undefined)
+        }
+        layout={WORK_TOGGLE_ROW}
+      >
         <ShimmerWorkContent
           active={entry.shimmer}
           label={entry.summary}

@@ -820,6 +820,10 @@ function workGroupId(timelineEntryId: string): string {
   return `work-group:${timelineEntryId}`;
 }
 
+export function workGroupDetailsId(groupId: string): string {
+  return `${groupId}:details`;
+}
+
 function expandedWorkGroupRow(
   groupId: string,
   createdAt: string,
@@ -827,7 +831,7 @@ function expandedWorkGroupRow(
 ): Extract<MessagesTimelineRow, { kind: "work" }> {
   return {
     kind: "work",
-    id: `${groupId}:details`,
+    id: workGroupDetailsId(groupId),
     createdAt,
     groupedEntries,
     isExpandedToolGroup: true,

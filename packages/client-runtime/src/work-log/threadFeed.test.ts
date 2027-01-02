@@ -33,6 +33,7 @@ import {
   createWorkRowCopyCoordinator,
   formatItemCopyText,
   formatLiveThoughtPreview,
+  liveGroupThought,
   resolveWorkRowCopyText,
   workEntryRowLabel,
   threadFeedCompactionLabels,
@@ -3483,6 +3484,16 @@ it("keeps live streaming subscriptions when a reasoning or assistant preview sta
     thought: "Checking the feed",
     streamingThoughtItemId: formattingOnlyReasoning.id,
   });
+  if (groupAfterVisible?.type !== "work-toggle") throw new Error("Expected thought toggle");
+  // Opening a preview must open the thought it shows, not just the newest one.
+  for (const [streamed, text, item] of [
+    ["```", "Checking the feed", olderReasoning],
+    ["Reading the queue", "Reading the queue", formattingOnlyReasoning],
+  ] as const) {
+    const shown = liveGroupThought(groupAfterVisible, streamed);
+    expect(shown?.text).toBe(text);
+    expect(shown?.rowId).toContain(item.id);
+  }
 
   const groupEmptyAfterVisible = present(
     [userMessage(), olderReasoning, emptyReasoning],
