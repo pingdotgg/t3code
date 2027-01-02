@@ -185,7 +185,10 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
 } satisfies Required<
-  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
+  Omit<
+    OrchestrationV2SubscribeThreadInput,
+    "threadId" | "afterSequence" | "eventLogId" | "background"
+  >
 >;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,

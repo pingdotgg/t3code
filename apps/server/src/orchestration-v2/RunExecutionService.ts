@@ -2024,6 +2024,7 @@ export const layer: Layer.Layer<
             ),
         );
         // Runs for every provider event, including streamed text updates; avoid a per-event span.
+        // Failure recovery needs the last committed set of open tools and child work.
         const trackChildLifecycle = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
           deliverable: boolean,
@@ -2163,7 +2164,7 @@ export const layer: Layer.Layer<
               });
             }
           }
-        });
+        }, eventSink.afterProviderCommit);
         const agentTurnsSettled = Effect.gen(function* () {
           if (!(yield* Ref.get(rootTerminalSeen))) {
             return false;
@@ -2668,8 +2669,12 @@ export const layer: Layer.Layer<
             // BackgroundCompactionService starts from committed running-turn usage. A held
             // threshold crossing could otherwise go unseen until the turn has ended.
             const tokenUsage = event.providerTurn.tokenUsage;
+            // A queued update has already waited for its deadline or a command barrier.
+            // Never put it back into the separate ten-second usage buffer.
+            const batched = yield* EventSink.inProviderBatch;
             let crossesCompactionTrigger = false;
             if (
+              !batched &&
               input.session.prepareCompaction !== undefined &&
               event.providerTurn.status === "running" &&
               tokenUsage !== undefined &&
@@ -2688,7 +2693,8 @@ export const layer: Layer.Layer<
               crossesCompactionTrigger = trigger !== undefined && trigger !== compactionTrigger;
               compactionTrigger = trigger;
             }
-            const immediate = viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
+            const immediate =
+              batched || viewers.isViewed(input.run.threadId) || crossesCompactionTrigger;
             const { flush, hold } = usage.offer(event, now, immediate);
             if (flush) yield* flushUsage(flush);
             if (hold) return yield* scheduleIdleFlush;
@@ -2844,6 +2850,14 @@ export const layer: Layer.Layer<
             // Image reads happen here, before an event can join the shared provider commit.
             eventSubscription.events.pipe(
               Stream.tap(() => Queue.offer(eventArrivals, undefined)),
+              // The session manager already handled these. They carry no run state or writes.
+              Stream.filter(
+                (event) =>
+                  event.type !== "command_output.delta" &&
+                  event.type !== "background_work.lost" &&
+                  event.type !== "prompt_suggestion.updated" &&
+                  event.type !== "provider_session.updated",
+              ),
               Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
@@ -2857,8 +2871,7 @@ export const layer: Layer.Layer<
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
-            // A streamed snapshot the filter will hold back writes nothing, so it stays out of
-            // the shared commit. Only a hint: ingestion decides again when the snapshot runs.
+            // Keep state transitions that release other work ordered outside the shared commit.
             // Untraced: it runs for every snapshot.
             Effect.fnUntraced(function* (
               event: ProviderAdapter.ProviderAdapterEvent | { readonly type: "idle_flush" },
@@ -2874,22 +2887,32 @@ export const layer: Layer.Layer<
               }
               // A write that may be held must not hold the shared commit with it.
               if (yield* rootTurnReportedEnded) return false;
-              // Tool lifecycles commit as worker mutations. Waiting on the stream's
-              // earlier items here also keeps starts and completions in order.
-              if (event.type === "node.updated" && event.node.kind === "tool_call") return false;
+              // The first root report takes the command lock and proves ownership outside the batch.
+              if (event.type === "provider_turn.updated") {
+                return (
+                  rootTurnOwnershipChecked &&
+                  event.providerTurn.runAttemptId === input.attempt.id &&
+                  event.providerTurn.providerThreadId === input.providerThread.id &&
+                  event.providerTurn.tokenUsage !== undefined &&
+                  event.providerTurn.id === (yield* Ref.get(latestRootProviderTurn))?.id &&
+                  // Compaction must see the exact threshold crossing. Its existing usage
+                  // checkpoints already coalesce counters on both sides of that transition.
+                  !(input.session.prepareCompaction && (yield* backgroundCompactionEnabled))
+                );
+              }
               if (event.type === "turn_item.updated") {
+                // A pending request must show its questions or approval choices immediately.
+                if (
+                  event.turnItem.type === "user_input_request" ||
+                  event.turnItem.type === "approval_request"
+                )
+                  return false;
                 // May release held text, which a retried shared commit would find already
                 // counted as delivered.
                 if (
                   openTextItems.size > 0 &&
                   startsAgentCall(event.turnItem) &&
                   Array.from(openTextItems.values()).includes(event.turnItem.threadId)
-                )
-                  return false;
-                if (
-                  processBoundToolCallTypes.has(event.turnItem.type) &&
-                  (isSettledTurnItemStatus(event.turnItem.status) ||
-                    !(yield* Ref.get(activeBackgroundTurnItems)).has(event.turnItem.id))
                 )
                   return false;
                 // Completing an inherited item revokes its route. A later replay must not
@@ -2899,10 +2922,8 @@ export const layer: Layer.Layer<
                   isSettledTurnItemStatus(event.turnItem.status)
                 )
                   return false;
-                // The first held snapshot of a turn item still reserves its position.
-                if (!reservedHeldTurnItemIds.has(event.turnItem.id)) return true;
               }
-              return !assistantStreaming.holds(event, DateTime.toEpochMillis(yield* DateTime.now));
+              return true;
             }),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
@@ -3479,6 +3500,7 @@ export const layer: Layer.Layer<
               cause,
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
+              Effect.andThen(eventSink.flushProviderEvents([input.run.threadId])),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               // From here a refused write is skipped, so it cannot end the listener below.
               Effect.andThen(Ref.set(rootRunFinalized, true)),
