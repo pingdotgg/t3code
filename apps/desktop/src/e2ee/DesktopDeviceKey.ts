@@ -28,11 +28,14 @@ export const load = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   if (!(yield* safeStorage.isEncryptionAvailable)) return Option.none();
 
+  // The keyring can be unreadable for one launch only, and the saved pairings then come back with
+  // it. So a key that doesn't decrypt is kept, and the one made instead is saved beside it.
   const keyPath = path.join(environment.stateDir, "tunnel-device-key");
-  if (yield* fileSystem.exists(keyPath)) {
-    // A key that no longer decrypts lost its keyring entry, as the saved pairings did too.
-    const saved = yield* fileSystem.readFileString(keyPath);
-    const seed = yield* Effect.fromResult(Base64.decode(saved)).pipe(
+  const replacementPath = `${keyPath}-replacement`;
+  for (const file of [keyPath, replacementPath]) {
+    if (!(yield* fileSystem.exists(file))) continue;
+    const contents = yield* fileSystem.readFileString(file);
+    const seed = yield* Effect.fromResult(Base64.decode(contents)).pipe(
       Effect.flatMap(safeStorage.decryptString),
       Effect.flatMap((encoded) => Effect.fromResult(Base64.decode(encoded))),
       Effect.option,
@@ -43,7 +46,7 @@ export const load = Effect.gen(function* () {
   }
   const seed = yield* random.randomBytes(E2EE_DEVICE_SEED_BYTES);
   yield* writeFileStringAtomically({
-    filePath: keyPath,
+    filePath: (yield* fileSystem.exists(keyPath)) ? replacementPath : keyPath,
     contents: Base64.encode(yield* safeStorage.encryptString(Base64.encode(seed))),
   });
   return Option.some(tunnelDeviceIdentity(seed));

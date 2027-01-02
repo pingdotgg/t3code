@@ -16,17 +16,24 @@ it.effect("keeps one encrypted key across launches, and none the system can't pr
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const baseDir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-device-key-test-" });
-    const launch = (encryptionAvailable: boolean) =>
+    // `keyring` names the system key that encrypts, or none when the system has no protection.
+    const launch = (keyring: string | undefined) =>
       DesktopDeviceKey.load.pipe(
         Effect.map(Option.map((device) => device.keyPem)),
         Effect.provide(
           Layer.mergeAll(
             NodeCrypto.layer,
             Layer.succeed(ElectronSafeStorage.ElectronSafeStorage, {
-              isEncryptionAvailable: Effect.succeed(encryptionAvailable),
-              encryptString: (value) => Effect.succeed(Buffer.from(value).reverse()),
-              decryptString: (value) =>
-                Effect.succeed(Buffer.from(value).reverse().toString("utf8")),
+              isEncryptionAvailable: Effect.succeed(keyring !== undefined),
+              encryptString: (value) => Effect.succeed(Buffer.from(`${keyring}:${value}`)),
+              decryptString: (value) => {
+                const [by, text] = Buffer.from(value).toString("utf8").split(":");
+                return by === keyring
+                  ? Effect.succeed(text!)
+                  : Effect.fail(
+                      new ElectronSafeStorage.ElectronSafeStorageDecryptError({ cause: "keyring" }),
+                    );
+              },
               selectedStorageBackend: Effect.succeedNone,
             }),
             DesktopEnvironment.layer({
@@ -44,9 +51,15 @@ it.effect("keeps one encrypted key across launches, and none the system can't pr
         ),
       );
 
-    assert.isTrue(Option.isNone(yield* launch(false)));
-    const first = yield* launch(true);
+    assert.isTrue(Option.isNone(yield* launch(undefined)));
+    const first = yield* launch("login");
     assert.isTrue(Option.isSome(first));
-    assert.deepStrictEqual(yield* launch(true), first);
+    assert.deepStrictEqual(yield* launch("login"), first);
+
+    // Without that keyring it settles on another key, and returns to the first with the keyring.
+    const other = yield* launch("other");
+    assert.notDeepEqual(other, first);
+    assert.deepStrictEqual(yield* launch("other"), other);
+    assert.deepStrictEqual(yield* launch("login"), first);
   }).pipe(Effect.provide(NodeServices.layer)),
 );

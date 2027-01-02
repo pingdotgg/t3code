@@ -76,7 +76,7 @@ the tunnel. DPoP proofs are ES256, which a quantum computer could forge from any
   again. Without it any device of the account gets in, so a changed key proves nothing.
 - Devices keep only the 32-byte seed. All platforms must make the same key and certificate from it.
   Never replace a seed because reading it failed: hosts would refuse the device's sessions. Desktop
-  replaces one that no longer decrypts, because its saved pairings are lost in the same case.
+  saves a new one beside one that no longer decrypts, and returns to the first when it can.
 - The key proves the device, not the program. Any process on it can reach the loopback forwarder, but
   still needs the token and the DPoP key.
 - Don't sign each request with ML-DSA instead. Such a proof is 8 KB, and two exceed Node's header limit.
