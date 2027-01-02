@@ -37,8 +37,9 @@ import {
   defaultInstanceIdForDriver,
   type ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { cursorTurnFailure } from "./limitFailure.ts";
+import { cursorTurnFailure, cursorUsageLimitResetAt } from "./limitFailure.ts";
 import * as Cache from "effect/Cache";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -280,8 +281,9 @@ const CURSOR_AGENT_SETTING_SOURCES = [
 ] as const satisfies ReadonlyArray<SettingSource>;
 
 /**
- * Whether the checkout's own Cursor config (settings, hooks, MCP servers) may load: only
- * unrestricted turns. Other turns get the checkout's rules through the request context.
+ * Whether the checkout's own Cursor config (settings, hooks, MCP servers, plugins) may load: only
+ * unrestricted turns. Other turns get the checkout's rules through the request context. The
+ * @cursor/sdk patch ties plugins declared in `.cursor/settings.json` to the `"project"` source.
  */
 function cursorLoadsProjectConfig(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
@@ -392,12 +394,24 @@ class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnav
   }
 }
 
+class CursorSignInRejectedError extends Schema.TaggedError<CursorSignInRejectedError>()(
+  "CursorSignInRejectedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Grok Build rejected your sign-in or API key. Sign in again or update CURSOR_API_KEY in provider settings, then retry the turn.";
+  }
+}
+
 // Uncoded SDK rejections are identifiable only by message text.
 const classifyCursorRejection =
   (modelSelection: ModelSelection, platform: NodeJS.Platform) =>
   (error: CursorAgentSdk.CursorAgentSdkRunnerError) => {
     if (CursorAgentSdk.cursorSandboxUnsupported(error.cause)) {
       return new CursorSandboxUnavailableError({ platform, cause: error.cause });
+    }
+    if (isCursorSdkError(error.cause, "AuthenticationError")) {
+      return new CursorSignInRejectedError({ cause: error.cause });
     }
     return isCursorSdkError(error.cause, "ConfigurationError") &&
       error.cause.message.startsWith("Cannot use this model:")
@@ -1182,6 +1196,8 @@ export interface CursorAdapterOptions {
   readonly instanceId: ProviderInstanceId;
   readonly environment: NodeJS.ProcessEnv;
   readonly readEnabledPlugins?: Effect.Effect<ReadonlyArray<CursorEnabledPlugin>>;
+  /** The read behind the Limits page. Only a turn stopped by a usage limit runs it. */
+  readonly readUsageLimits?: Effect.Effect<ServerProviderUsageLimits>;
   readonly getModels?: () => ReadonlyArray<ServerProviderModel>;
   readonly getSdkModels?: () => ReadonlyArray<SDKModel>;
 }
@@ -1264,6 +1280,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly stop: () => void;
             awaited: boolean;
             needsUserAction: boolean;
+            stopping: boolean;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1389,15 +1406,43 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const providerThreadId = turnInput.providerThread.id;
           if (shell.type === "started") {
             if (stoppedRuns.has(turnInput.runId)) return shell.stop();
-            backgroundShells.set(shell.id, {
+            const started = {
               providerThreadId,
               runId: turnInput.runId,
               pid: shell.pid,
               command: shell.command,
-              stop: shell.stop,
+              stop: () => {
+                started.stopping = true;
+                shell.stop();
+              },
               awaited: false,
               needsUserAction: false,
+              stopping: false,
+            };
+            backgroundShells.set(shell.id, started);
+            return yield* publishBackgroundShells(providerThreadId);
+          }
+          if (shell.type === "lost") {
+            const lostIds = new Set(shell.ids);
+            const tasks = (
+              withBackgroundShells(turnInput.providerThread).pendingBackgroundTasks ?? []
+            ).flatMap((task) => {
+              const started = backgroundShells.get(task.taskId);
+              return lostIds.has(task.taskId) && started !== undefined && !started.stopping
+                ? [{ ...task, runId: started.runId }]
+                : [];
             });
+            for (const id of lostIds) backgroundShells.delete(id);
+            // The server wakes the thread for awaited work and notes the rest for its next turn.
+            if (tasks.length > 0) {
+              yield* emitProviderEvent({
+                type: "background_work.lost",
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                threadId: turnInput.threadId,
+                providerThreadId,
+                tasks,
+              });
+            }
             return yield* publishBackgroundShells(providerThreadId);
           }
           const started = backgroundShells.get(shell.id);
@@ -3204,7 +3249,14 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           });
           const threadDisposition = input.threadDisposition ?? "reusable";
           const { keptModel } = input.context;
-          const failure = input.failure ?? makeProviderFailure({ class: "provider_error" });
+          const reported = input.failure ?? makeProviderFailure({ class: "provider_error" });
+          const resetAt =
+            input.status === "failed" &&
+            reported.class === "usage_limit" &&
+            adapterOptions.readUsageLimits !== undefined
+              ? yield* cursorUsageLimitResetAt(adapterOptions.readUsageLimits)
+              : undefined;
+          const failure = resetAt === undefined ? reported : { ...reported, resetAt };
           yield* emitProviderEvent(
             input.status === "failed"
               ? {
@@ -3231,6 +3283,11 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                     ? {}
                     : { retry: reconnect.retry, retryStartedAt: reconnect.startedAt }),
                   ...(input.rateLimited ? { rateLimited: true } : {}),
+                  // One spent window can leave other models usable, so delegates keep waiting
+                  // for the account-wide check of the next usage read.
+                  ...(resetAt === undefined
+                    ? {}
+                    : { modelCooldown: { resetAt: null, accountResetAt: null } }),
                   threadDisposition,
                   ...(promptDropped ? { promptDropped: true as const } : {}),
                 }

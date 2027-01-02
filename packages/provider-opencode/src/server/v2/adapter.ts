@@ -904,6 +904,8 @@ const CLEAR_PROMPT_REJECTIONS: ReadonlySet<string> = new Set([
 
 export const OPENCODE_2_STILL_STOPPING =
   "OpenCode is still stopping the previous turn. Send the message again in a moment.";
+const STOPPING_RUN_TIMEOUT = "4 seconds";
+const STOPPED_RUN_CHECK_TIMEOUT = "1 second";
 const REQUEST_REPLY_TIMEOUT = "10 seconds";
 const RETRY_WATCH_SLICE_MS = 60_000;
 const HOST_SLEEP_TOLERANCE_MS = 10_000;
@@ -7620,17 +7622,41 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               const afterUnsettled = state.unsettled;
               let stillStopping = false;
               if (state.unsettled) {
-                const active = yield* client.session
-                  .active()
-                  .pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
-                stillStopping = sessionId in active;
+                const running = client.session.active().pipe(
+                  Effect.timeout(ACTIVE_CHECK_TIMEOUT),
+                  Effect.map((active) => sessionId in active),
+                );
+                stillStopping = yield* running;
                 if (stillStopping) {
-                  yield* client.session
+                  const interrupted = yield* client.session
                     .interrupt({ sessionID: Session.ID.make(sessionId) })
-                    .pipe(Effect.timeout(INTERRUPT_TIMEOUT), Effect.ignore({ log: true }));
-                } else {
-                  state.unsettled = false;
+                    .pipe(
+                      Effect.timeout(INTERRUPT_TIMEOUT),
+                      Effect.tapError((cause) =>
+                        Effect.logWarning("Could not stop the previous OpenCode run.", cause),
+                      ),
+                      Effect.option,
+                    );
+                  // Stopped background work reports back in a run of its own, which ends moments
+                  // later. An unanswered interrupt could still hit this prompt, so that one fails.
+                  if (Option.isSome(interrupted)) {
+                    yield* Effect.sync(() => !state.unsettled).pipe(
+                      Effect.repeat({
+                        until: (ended) => ended,
+                        schedule: Schedule.spaced("50 millis"),
+                      }),
+                      Effect.timeoutOption(STOPPING_RUN_TIMEOUT),
+                    );
+                    // Without an answer the run may still be going, so this prompt fails as unsent.
+                    stillStopping =
+                      state.unsettled &&
+                      (yield* running.pipe(
+                        Effect.timeout(STOPPED_RUN_CHECK_TIMEOUT),
+                        Effect.orElseSucceed(() => true),
+                      ));
+                  }
                 }
+                if (!stillStopping) state.unsettled = false;
               }
               const promptId = turnPromptId(sessionId, turnInput.attemptId, yield* DateTime.now);
               const begin = beginTurn(state, turnInput, promptId, afterUnsettled).pipe(

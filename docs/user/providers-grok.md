@@ -42,9 +42,19 @@ The profile keeps working after T3 Code updates and leaves Ubuntu's restriction 
 
 ## MCP servers and plugins
 
-The SDK loads MCP servers and plugins from `~/.cursor/mcp.json`, `~/.cursor/plugins`, and (in **Full access** only) the project's `.cursor/mcp.json`.
+To use an MCP server that needs OAuth sign-in, add it in T3 Code's settings. You sign in once, and that sign-in works in every project and worktree on the environment.
 
-Grok Build sign-in in T3 Code does not need a CLI. Only an OAuth MCP server needs one extra step: install the [Cursor Agent CLI](https://cursor.com/install), add the server to an `mcp.json` above, then log in from the project root before starting a session. `<server>` is the server's name in `mcp.json`:
+1. Open **Settings → Tools** and select the environment and **All projects**.
+2. Under **Found in your agents**, choose **Add** next to the server. On mobile, open the server and tap **Add**. If the server isn't listed, such as one from a plugin or a project's `.cursor/mcp.json`, choose **Add server**, enter a name, select **URL**, and enter the server's URL.
+3. If the server requires your own OAuth client, set **Client registration** to **Manual** and enter the client ID, plus the client secret if it has one. T3 Code doesn't copy `auth` settings from `mcp.json`. Choose **Add server** to save.
+4. T3 Code opens the sign-in. If it doesn't, choose **Sign in** next to the server. Choose **Open sign-in page** and approve access in your browser.
+5. Copy the address of the page your browser opens next, even if that page doesn't load. Paste it into T3 Code and choose **Finish sign-in**.
+
+Other agents on the environment get this server too. See [MCP servers and skills](./tools.md) for per-project servers and supported agents.
+
+The SDK also loads MCP servers and plugins from `~/.cursor/mcp.json`, `~/.cursor/plugins`, and (in **Full access** only) the project's `.cursor/mcp.json`.
+
+If T3 Code can't sign in to a server, you can use the [Cursor Agent CLI](https://cursor.com/install) as a fallback. Its login applies to one folder, so repeat it in each worktree. Remove the server from **Settings → Tools** if you added it there, because T3 Code's copy replaces the one with the same name in `mcp.json`. Then add the server to an `mcp.json` above and run this on the host from the root of the project or worktree. `<server>` is the server's name in `mcp.json`:
 
 ```bash
 agent mcp login <server>

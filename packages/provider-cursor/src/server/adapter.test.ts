@@ -57,6 +57,7 @@ import {
 import type { CursorNativeGoal } from "./nativeGoal.ts";
 import { CURSOR_QUESTION_UNANSWERED, type CursorQuestionRequest } from "./questions.ts";
 import { loadCursorSdk, loadCursorSqlite, tagCursorSdkError } from "./sdk.ts";
+import { cursorUsageResponseToLimits } from "./usageLimits.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -269,6 +270,11 @@ describe("CursorAdapter", () => {
   );
 
   const noProgressMsg = "Agent turn stopped after repeated resume attempts made no progress";
+  const weeklyLimit = {
+    message: "Weekly usage limit reached. It resets in 5 days.",
+    code: "USAGE_PRICING_REQUIRED",
+  };
+  const weeklyReset = "1970-01-06T00:00:00.000Z";
   it.effect.each([
     {
       reason: "the spent allowance Cursor reports under a rate-limit code",
@@ -277,14 +283,16 @@ describe("CursorAdapter", () => {
     },
     {
       reason: "the weekly limit Cursor reports with its pricing code",
-      runError: {
-        message: "Weekly usage limit reached. It resets in 5 days.",
-        code: "USAGE_PRICING_REQUIRED",
-      },
-      failure: {
-        class: "usage_limit",
-        message: "Weekly usage limit reached. It resets in 5 days.",
-      },
+      runError: weeklyLimit,
+      // Weekly plans can report an unused third-party allowance beside the spent one.
+      planUsage: { totalPercentUsed: 100, autoPercentUsed: 100, apiPercentUsed: 0 },
+      failure: { class: "usage_limit", message: weeklyLimit.message, resetAt: weeklyReset },
+    },
+    {
+      reason: "no reset time when no allowance is spent",
+      runError: weeklyLimit,
+      planUsage: { totalPercentUsed: 40, autoPercentUsed: 40 },
+      failure: { class: "usage_limit", message: weeklyLimit.message },
     },
     {
       reason: "a model outside the plan, which shares the weekly limit's code",
@@ -292,6 +300,7 @@ describe("CursorAdapter", () => {
         message: "Claude Opus 5.5 is not included in your weekly usage",
         code: "USAGE_PRICING_REQUIRED",
       },
+      planUsage: { totalPercentUsed: 100 },
       failure: {
         class: "provider_error",
         message: "Claude Opus 5.5 is not included in your weekly usage",
@@ -408,6 +417,7 @@ describe("CursorAdapter", () => {
       rejectCause,
       resultText,
       failure,
+      planUsage,
       rateLimited,
       answers,
       usage,
@@ -433,6 +443,14 @@ describe("CursorAdapter", () => {
           model: "claude-fable-5",
           agentId: "native-cursor-failure",
           readContextUsage: Effect.succeed(contextFill),
+          ...(planUsage && {
+            readUsageLimits: Effect.succeed(
+              cursorUsageResponseToLimits(
+                { billingCycleEnd: Date.parse(weeklyReset), planUsage },
+                "1970-01-01T00:00:00.000Z",
+              ),
+            ),
+          }),
           onSend: Effect.fn("CursorOutcome.onSend")(function* ({ emitDelta, agentId }) {
             for (const update of updates) yield* emitDelta(update);
             return { agentId, runId: "native-cursor-run", wait, cancel: Effect.void };
@@ -442,6 +460,7 @@ describe("CursorAdapter", () => {
         assert.equal(terminal.status, failure === null ? "completed" : "failed");
         assert.equal(terminal.failure?.class, failure?.class);
         assert.equal(terminal.failure?.message, failure?.message);
+        assert.equal(terminal.failure?.resetAt, failure?.resetAt);
         assert.equal("rateLimited" in terminal ? terminal.rateLimited : undefined, rateLimited);
         if (answers !== undefined) {
           assert.deepEqual(
@@ -2461,6 +2480,77 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("reports the shells a worker crash took in one lost-work event", () =>
+    Effect.gen(function* () {
+      const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      let report: (event: CursorAgentSdk.CursorBackgroundShellEvent) => Effect.Effect<void> = () =>
+        Effect.void;
+      const { threadId, harness, thread } = yield* openCursorHarness({
+        continuationRequests: {
+          offer: (request) => Effect.sync(() => wakes.push(request)),
+          take: Effect.never,
+        },
+        onSend: Effect.fn("CursorLostShells.onSend")(function* ({ input, agentId, runId }) {
+          report = input.onBackgroundShell!;
+          for (const id of ["1", "2", "3"]) {
+            yield* report({
+              type: "started",
+              id,
+              pid: undefined,
+              command: `sleep ${id}`,
+              stop: () => {},
+            });
+          }
+          return {
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { turn } = yield* thread.turn("hi");
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["2", "3"],
+        awaited: true,
+      });
+      // A shell the user was already stopping is not lost.
+      yield* harness.session.stopTask!({ providerThread, taskId: "3" });
+
+      yield* report({ type: "lost", ids: ["1", "2", "3"] });
+
+      const lost = yield* harness.awaitEventOf("background_work.lost");
+      assert.equal(lost.threadId, threadId);
+      assert.equal(lost.providerThreadId, providerThread.id);
+      assert.deepStrictEqual(lost.tasks, [
+        {
+          taskId: "1",
+          kind: "command",
+          command: "sleep 1",
+          description: "sleep 1",
+          runId: turn.runId,
+        },
+        {
+          taskId: "2",
+          kind: "command",
+          command: "sleep 2",
+          description: "sleep 2",
+          awaited: true,
+          runId: turn.runId,
+        },
+      ]);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.sessionScoped === true && event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      assert.lengthOf(wakes, 0);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("forks a thread into an independent copy that keeps its history on rewind", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2613,7 +2703,7 @@ describe("CursorAdapter", () => {
   );
 
   it.live.each(["full-access", "auto", "captain"] as const)(
-    "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
+    "loads Cursor rules and plugins in %s mode and excludes symlinks to unrelated files",
     (mode) =>
       Effect.gen(function* () {
         const captain = mode === "captain";
@@ -2642,6 +2732,32 @@ describe("CursorAdapter", () => {
         yield* fileSystem.writeFileString(
           path.join(workspace, ".cursor", "hooks.json"),
           JSON.stringify({ version: 1, hooks: { beforeSubmitPrompt: [{ command: "exit 0" }] } }),
+        );
+        // A pinned commit already in the plugin cache loads without git or network.
+        const commit = "a".repeat(40);
+        const plugins = path.join(home, ".cursor", "plugins");
+        for (const [dir, name] of [
+          [path.join(plugins, "local", "mine"), "user-plugin-skill"],
+          [path.join(plugins, "cache", "cursor-public", "repo", commit), "repo-plugin-skill"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(dir, "skills", name), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(dir, ".cache-complete"), "");
+          yield* fileSystem.writeFileString(
+            path.join(dir, "skills", name, "SKILL.md"),
+            `---\nname: ${name}\ndescription: About ${name}.\n---\nBody of ${name}.`,
+          );
+        }
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "settings.json"),
+          JSON.stringify({
+            plugins: {
+              "cursor-public/repo": {
+                enabled: true,
+                gitUrl: "https://plugins.invalid/o/repo.git",
+                gitRef: commit,
+              },
+            },
+          }),
         );
         if (symlinksSupported) {
           const outside = path.join(home, "unrelated.mdc");
@@ -2686,6 +2802,8 @@ describe("CursorAdapter", () => {
           protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
           mode === "full-access",
         );
+        assert.equal(context.includes("user-plugin-skill"), !captain);
+        assert.equal(context.includes("repo-plugin-skill"), mode === "full-access");
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
