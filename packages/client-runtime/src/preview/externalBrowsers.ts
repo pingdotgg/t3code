@@ -167,6 +167,15 @@ export interface PairingEnvironment {
   readonly canRevoke: boolean;
 }
 
+/** The connections this client may end, which are the ones Disconnect revokes. */
+export const revocableConnections = (
+  browser: BrowserEntry,
+  environments: ReadonlyArray<PairingEnvironment>,
+): ReadonlyArray<BrowserConnection> =>
+  browser.connections.filter(({ environmentId }) =>
+    environments.some((entry) => entry.environmentId === environmentId && entry.canRevoke),
+  );
+
 type ReachedThrough = { readonly target: { readonly _tag: string } };
 const UNKNOWN_CONNECTION: ReachedThrough = { target: { _tag: "unknown" } };
 
