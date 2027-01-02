@@ -150,11 +150,12 @@ export const make = Effect.gen(function* () {
         const window = idleCompactionWindow(records, nowMs);
         if (window?.runId !== run.id) return;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
-        // this run's own native background work is still running.
+        // this run's own native or delegated background work is still running.
         let compactNow =
           scheduled !== null &&
           (scheduled.nextRunMs === null || scheduled.nextRunMs > window.endMs) &&
-          !window.hasNativeBackgroundWork;
+          !window.hasNativeBackgroundWork &&
+          !window.hasDelegatedBackgroundWork;
         if (compactNow) {
           // Another task may still reuse the warm cache, or be the only one left to continue.
           const { tasks } = yield* scheduledTasks.list();

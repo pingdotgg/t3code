@@ -99,6 +99,7 @@ export function idleCompactionWindow(
   readonly startMs: number;
   readonly endMs: number;
   readonly hasNativeBackgroundWork: boolean;
+  readonly hasDelegatedBackgroundWork: boolean;
 } | null {
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   if (thread.settledAt !== null || thread.settledOverride === "settled") return null;
@@ -118,12 +119,20 @@ export function idleCompactionWindow(
   const message = messages.find((candidate) => candidate.id === latestRun.userMessageId);
   // Never compact a compaction, so one idle spell compacts at most once.
   if (message === undefined || message.text.trim().toLowerCase() === "/compact") return null;
-  // Delegated children report later as their own message, so they never count as native work.
+  // Delegated children report later as their own message, so they never count as native work
+  // (and still allow cache-expiry compaction), while holding back immediate scheduled compaction.
   const pendingNativeBackgroundWork = derivePendingBackgroundWork({
     latestRun,
     runs,
     providerThreads,
     turnItems: turnItems.filter((item) => item.type !== "subagent" || item.origin !== "app_owned"),
+    activeProviderThreadId: thread.activeProviderThreadId,
+  });
+  const pendingDelegatedBackgroundWork = derivePendingBackgroundWork({
+    latestRun,
+    runs,
+    providerThreads: [],
+    turnItems: turnItems.filter((item) => item.type === "subagent" && item.origin === "app_owned"),
     activeProviderThreadId: thread.activeProviderThreadId,
   });
   if (
@@ -160,6 +169,7 @@ export function idleCompactionWindow(
     startMs: endMs - LEAD_MS,
     endMs,
     hasNativeBackgroundWork: pendingNativeBackgroundWork.length > 0,
+    hasDelegatedBackgroundWork: pendingDelegatedBackgroundWork.length > 0,
   };
 }
 
