@@ -45,8 +45,6 @@ function UsageLimitRecoveryCardContent(props: {
   readonly environmentId: EnvironmentId;
 }) {
   const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
-  // The date formatters read the setting outside React.
-  useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { thread, environmentId } = props;
