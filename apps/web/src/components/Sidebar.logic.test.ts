@@ -507,6 +507,18 @@ describe("unseen completion with background work", () => {
     expect(isSidebarThreadWorking(thread)).toBe(expected.receded);
     expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: expected.pill });
   });
+
+  it("keeps threads waiting for approval prominent even when read and not woke", () => {
+    expect(
+      shouldRecedeThreadListRow({
+        status: "approval",
+        isUnread: false,
+        isWoke: false,
+        isActive: false,
+        isSelected: false,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe("Working shelf (beta)", () => {

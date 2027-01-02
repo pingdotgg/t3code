@@ -1578,6 +1578,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "text-secondary-label"
                   : props.isActive ||
                       isWoke ||
+                      status === "approval" ||
                       status === "input" ||
                       status === "action" ||
                       status === "request"
