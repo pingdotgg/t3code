@@ -232,7 +232,7 @@ describe("EventSink run outcomes", () => {
         const sink = yield* EventSink.EventSinkV2;
         const eventStore = yield* EventStore.EventStoreV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
-        // Stored behind the sink's back, as before a restart: it knows no lineage yet.
+        // Seed the store and its sequence without warming the sink's lineage cache.
         const stored = yield* eventStore.append({
           events: [
             thread(parentId, {
@@ -249,6 +249,7 @@ describe("EventSink run outcomes", () => {
           ],
         });
         yield* projections.applyStoredEvents(stored);
+        yield* eventStore.publishCommitted(stored);
         const terminal = yield* sink
           .write({ events: [runEvent("run.updated", "completed")] })
           .pipe(Effect.forkScoped);
