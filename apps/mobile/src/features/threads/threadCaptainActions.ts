@@ -5,20 +5,42 @@ import {
   moveThreadsWithOneUndo,
 } from "@t3tools/client-runtime/state/captain";
 import {
+  captainClaimEnvironments,
+  captainLinkDraft,
+  type CaptainLinkNeed,
+  type CaptainMove,
+  offerCaptainLinkWithAlert,
+} from "@t3tools/client-runtime/state/captain-moves";
+import { linkableMachines } from "@t3tools/client-runtime/link-request";
+import {
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import * as Atom from "effect/reactivity/Atom";
+import * as Result from "effect/Result";
 import { msg, type M } from "gt-react-native";
 import { Platform } from "react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { linkDraftAtom } from "../../state/linkDraft";
+import { mintPairingCodeOn } from "../../state/peerPairingCode";
+import { peerLinkEnvironment } from "../../state/peerLinks";
+import { environmentPresentations } from "../../state/presentation";
+import { relayEnvironmentDiscovery } from "../../state/relay";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { rootNavigationRef, whenRootNavigationReady } from "../../lib/rootNavigation";
 import { showThreadUndoNotice } from "../home/thread-undo-notice";
+
+/** The machines that hand threads to captains on other machines. */
+export const captainClaimEnvironmentsAtom = Atom.make((get) =>
+  captainClaimEnvironments(get(environmentServerConfigsAtom)),
+).pipe(Atom.withLabel("mobile-captain-claim-environments"));
 
 type ThreadRef = Pick<EnvironmentThreadShell, "environmentId" | "id">;
 
@@ -68,12 +90,13 @@ export function setThreadCaptain(thread: ThreadRef, captain: boolean, m: M): Pro
       ref: { environmentId: thread.environmentId, threadId: thread.id },
       readThreads: () =>
         appAtomRegistry.get(environmentThreadShells.liveNavigationThreadShellsAtom),
+      claims: appAtomRegistry.get(captainClaimEnvironmentsAtom),
       ask: askAboutGroup,
       promote: () => sendCaptain(thread, true, m),
       move: (threads) =>
         void moveThreads(
           threads.map(({ environmentId, id }) => ({ environmentId, threadId: id })),
-          { to: thread.id },
+          { to: { environmentId: thread.environmentId, threadId: thread.id } },
           m,
         ),
     },
@@ -81,20 +104,89 @@ export function setThreadCaptain(thread: ThreadRef, captain: boolean, m: M): Pro
   );
 }
 
-type Move = { readonly to: ThreadId } | { readonly from: ThreadId };
+const offerLink = (need: CaptainLinkNeed, m: M) => {
+  const { captainEnvironmentId: source, threadEnvironmentId: target } = need;
+  const presentations = appAtomRegistry.get(environmentPresentations.presentationsAtom);
+  const label = (id: EnvironmentId) => presentations.get(id)?.entry.target.label ?? "";
+  return offerCaptainLinkWithAlert(
+    {
+      names: { source: label(source), target: label(target) },
+      machine: linkableMachines({
+        environments: [...presentations].map(([environmentId, presentation]) => ({
+          ...presentation,
+          environmentId,
+        })),
+        threadEnvironmentId: source,
+        links: [],
+        connect: appAtomRegistry.get(relayEnvironmentDiscovery.stateValueAtom).environments,
+      }).find((machine) => machine.environmentId === target),
+      mint: mintPairingCodeOn,
+      link: async (input) => {
+        const result = await runAtomCommand(
+          appAtomRegistry,
+          peerLinkEnvironment.link,
+          { environmentId: source, input },
+          // The failure cause holds the request, and with it the code; keep it out of the console.
+          { reportFailure: false, reportDefect: false },
+        );
+        return result._tag === "Success"
+          ? Result.succeed(result.value)
+          : Result.fail(squashAtomCommandFailure(result));
+      },
+      ask: (title, message, buttons) =>
+        new Promise((resolve) =>
+          Dialog.alert(
+            title,
+            message,
+            buttons.map((button, index) => ({
+              text: button.title,
+              ...(button.cancel ? { style: "cancel" as const } : {}),
+              onPress: () => resolve(index),
+            })),
+            { cancelable: true, onDismiss: () => resolve(0) },
+          ),
+        ),
+      openForm: () => {
+        appAtomRegistry.set(linkDraftAtom(source), captainLinkDraft(target));
+        whenRootNavigationReady(() =>
+          rootNavigationRef.navigate("SettingsLinkEnvironment", { environmentId: source }),
+        );
+      },
+    },
+    m,
+  );
+};
 
-const moveThreads = (threads: ReadonlyArray<ScopedThreadRef>, move: Move, m: M) =>
+const moveThreads = (threads: ReadonlyArray<ScopedThreadRef>, move: CaptainMove, m: M) =>
   moveThreadsWithOneUndo(
     threads,
     move,
     {
-      send: ({ environmentId, threadId }, direction) =>
-        runAtomCommand(
-          appAtomRegistry,
-          threadEnvironment.assignCaptain,
-          { environmentId, input: { threadId, move: direction } },
-          { reportFailure: false },
-        ),
+      moves: {
+        assign: ({ environmentId, threadId }, direction) =>
+          runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.assignCaptain,
+            { environmentId, input: { threadId, move: direction } },
+            { reportFailure: false },
+          ),
+        moveLinked: (captain, thread, direction) =>
+          runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.moveLinkedToCaptain,
+            {
+              environmentId: captain.environmentId,
+              input: {
+                captainThreadId: captain.threadId,
+                environmentId: thread.environmentId,
+                threadId: thread.threadId,
+                move: direction,
+              },
+            },
+            { reportFailure: false },
+          ),
+        offerLink: (need) => offerLink(need, m),
+      },
       alert: (title, message) => Dialog.alert(title, message),
       showUndo: showThreadUndoNotice,
     },
@@ -102,6 +194,6 @@ const moveThreads = (threads: ReadonlyArray<ScopedThreadRef>, move: Move, m: M) 
   );
 
 /** Moves a thread to a captain, or takes it back from the one that runs it. Both can be undone. */
-export function moveThreadToCaptain(thread: ThreadRef, move: Move, m: M): Promise<void> {
+export function moveThreadToCaptain(thread: ThreadRef, move: CaptainMove, m: M): Promise<void> {
   return moveThreads([{ environmentId: thread.environmentId, threadId: thread.id }], move, m);
 }
