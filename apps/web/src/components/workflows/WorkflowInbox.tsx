@@ -1314,13 +1314,17 @@ export function WorkflowInbox({
           <footer className="flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground">
             <span className="min-w-0 flex-1 truncate tabular-nums">
               {allRuns
-                ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${{ count: waiting }} waiting on you`}`
-                : gt`${{ count: shownWaiting }} waiting`}
-              {answered.size === 0 ? null : ` · ${gt`${{ count: answered.size }} answered`}`}
+                ? `${gt`${plural({ count: queue.length }, { one: part`${{ count: queue.length }} run`, other: part`${{ count: queue.length }} runs` })}`} · ${gt`${plural({ count: waiting }, { one: part`${{ count: waiting }} waiting on you`, other: part`${{ count: waiting }} waiting on you` })}`}`
+                : gt`${plural({ count: shownWaiting }, { one: part`${{ count: shownWaiting }} waiting`, other: part`${{ count: shownWaiting }} waiting` })}`}
+              {answered.size === 0
+                ? null
+                : ` · ${gt`${plural({ count: answered.size }, { one: part`${{ count: answered.size }} answered`, other: part`${{ count: answered.size }} answered` })}`}`}
             </span>
             {allRuns && skipped > 0 ? (
               <Button size="xs" variant="ghost" onClick={() => setShowSkipped(!showSkipped)}>
-                {showSkipped ? gt`Hide skipped` : gt`Show ${{ count: skipped }} skipped`}
+                {showSkipped
+                  ? gt`Hide skipped`
+                  : gt`${plural({ count: skipped }, { one: part`Show ${{ count: skipped }} skipped`, other: part`Show ${{ count: skipped }} skipped` })}`}
               </Button>
             ) : null}
           </footer>
@@ -2141,7 +2145,9 @@ function QueueClear({
         {answered === 0 ? gt`Nothing here waits on you.` : gt`Queue clear.`}
       </p>
       <p className="text-xs text-muted-foreground">
-        {answered === 0 ? null : gt`${{ count: answered }} answered in this session. `}
+        {answered === 0
+          ? null
+          : gt`${plural({ count: answered }, { one: part`${{ count: answered }} answered in this session. `, other: part`${{ count: answered }} answered in this session. ` })}`}
         {hiddenWaiting > 0
           ? gt`${plural(
               { count: hiddenWaiting },

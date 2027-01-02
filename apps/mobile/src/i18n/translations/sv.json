@@ -2797,7 +2797,7 @@
   "bda714d03cbf0785": "Inga körningar än.",
   "343254bd9478dcea": "Inga frågor av den här typen väntar på dig.",
   "63b544ca065ab8d5": "Dölj överhoppade",
-  "8ee0c7ef7b01eb58": ["Visa överhoppade (", ["count"], ")"],
+  "d2d5eb00c9005b0e": [["count", "plural", { "one": ["Visa överhoppade (", ["count"], ")"], "other": ["Visa överhoppade (", ["count"], ")"] }]],
   "6b3d4937bd201f1a": "Ingen miljö ansluten",
   "1f4cbbe2dbf718ea": "Anslut en miljö för att se dess arbetsflödeskörningar.",
   "fe37795066feca8e": "Inga arbetsflödeskörningar än",

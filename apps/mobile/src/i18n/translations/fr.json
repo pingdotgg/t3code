@@ -2797,7 +2797,7 @@
   "bda714d03cbf0785": "Aucune exécution pour l’instant.",
   "343254bd9478dcea": "Aucune question de ce type ne vous attend.",
   "63b544ca065ab8d5": "Masquer les éléments ignorés",
-  "8ee0c7ef7b01eb58": ["Afficher ", ["count"], " ignorés"],
+  "d2d5eb00c9005b0e": [["count", "plural", { "one": ["Afficher ", ["count"], " ignorée"], "other": ["Afficher ", ["count"], " ignorées"] }]],
   "6b3d4937bd201f1a": "Aucun environnement connecté",
   "1f4cbbe2dbf718ea": "Connectez un environnement pour voir ses exécutions de workflow.",
   "fe37795066feca8e": "Aucune exécution de workflow pour l’instant",

@@ -2800,7 +2800,7 @@
   "bda714d03cbf0785": "Brak uruchomień.",
   "343254bd9478dcea": "Żadne pytania tego rodzaju nie czekają na Ciebie.",
   "63b544ca065ab8d5": "Ukryj pominięte",
-  "8ee0c7ef7b01eb58": ["Pokaż ", ["count"], " pominiętych"],
+  "d2d5eb00c9005b0e": [["count", "plural", { "one": ["Pokaż ", ["count"], " pominięte"], "few": ["Pokaż ", ["count"], " pominięte"], "many": ["Pokaż ", ["count"], " pominiętych"], "other": ["Pokaż ", ["count"], " pominiętych"] }]],
   "6b3d4937bd201f1a": "Brak połączonego środowiska",
   "1f4cbbe2dbf718ea": "Połącz środowisko, aby zobaczyć jego uruchomienia workflow.",
   "fe37795066feca8e": "Brak uruchomień workflow",

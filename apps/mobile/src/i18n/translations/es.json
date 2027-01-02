@@ -2797,7 +2797,7 @@
   "bda714d03cbf0785": "Aún no hay ejecuciones.",
   "343254bd9478dcea": "No hay preguntas de este tipo esperándote.",
   "63b544ca065ab8d5": "Ocultar omitidos",
-  "8ee0c7ef7b01eb58": ["Mostrar ", ["count"], " omitidos"],
+  "d2d5eb00c9005b0e": [["count", "plural", { "one": ["Mostrar ", ["count"], " omitida"], "other": ["Mostrar ", ["count"], " omitidas"] }]],
   "6b3d4937bd201f1a": "Ningún entorno conectado",
   "1f4cbbe2dbf718ea": "Conecta un entorno para ver sus ejecuciones de flujos de trabajo.",
   "fe37795066feca8e": "Aún no hay ejecuciones de flujos de trabajo",
