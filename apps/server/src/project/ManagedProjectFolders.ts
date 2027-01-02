@@ -35,6 +35,7 @@ import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import { removeEmptyDirectory } from "../vcs/removeEmptyDirectory.ts";
 import * as WorkspaceFileSystem from "../workspace/WorkspaceFileSystem.ts";
 import * as ProjectService from "./ProjectService.ts";
 
@@ -338,7 +339,7 @@ const make = Effect.gen(function* () {
         Effect.mapError((cause) => onError(folder.value, cause)),
       );
       if (!claimed) continue;
-      const release = fileSystem.remove(folder.value).pipe(Effect.ignoreCause);
+      const release = removeEmptyDirectory(folder.value).pipe(Effect.ignoreCause);
       const owned = yield* isOwned(folder.value).pipe(Effect.onError(() => release));
       if (!owned) return folder;
       yield* release;
@@ -709,10 +710,12 @@ const make = Effect.gen(function* () {
       input.useProjectsFolder === true,
       input.parentDirectory,
     );
-    const removeFolder = fileSystem
-      // A link in a picked path can lead to someone else's folder by now, so there only an empty one goes.
-      .remove(workspaceRoot, { recursive: input.parentDirectory === undefined })
-      .pipe(Effect.ignoreCause);
+    // A link in a picked path can lead to someone else's files by now.
+    const removeFolder = Effect.ignoreCause(
+      input.parentDirectory === undefined
+        ? fileSystem.remove(workspaceRoot, { recursive: true })
+        : removeEmptyDirectory(workspaceRoot),
+    );
     const prepared = yield* Effect.all([
       scaffoldRepository(workspaceRoot, input.name).pipe(
         Effect.mapError((cause) => new NamedProjectFolderError({ folder: workspaceRoot, cause })),

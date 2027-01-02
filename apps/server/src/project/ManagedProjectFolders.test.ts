@@ -711,7 +711,7 @@ it.effect(
     }),
 );
 
-it.effect("leaves a folder alone that took the new project's place before cleanup", () =>
+it.effect("leaves a file alone that took the new project's place before cleanup", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -719,37 +719,38 @@ it.effect("leaves a folder alone that took the new project's place before cleanu
     const link = path.join(outside, "link");
     const other = path.join(outside, "other", "pinball-stats");
     yield* fileSystem.makeDirectory(path.join(outside, "picked"));
-    yield* fileSystem.makeDirectory(other, { recursive: true });
-    yield* fileSystem.writeFileString(path.join(other, "notes.md"), "mine");
-    yield* fileSystem.symlink(path.join(outside, "picked"), link);
-    yield* withScratch(
-      () =>
-        withGitEnv(
-          TEST_IDENTITY,
-          Effect.gen(function* () {
-            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
-            yield* Effect.flip(
+    yield* fileSystem.makeDirectory(path.dirname(other));
+    yield* fileSystem.writeFileString(other, "mine");
+    const pointLinkAt = (folder: string) =>
+      fileSystem
+        .remove(link, { force: true })
+        .pipe(Effect.andThen(fileSystem.symlink(path.join(outside, folder), link)), Effect.orDie);
+    // Before the ownership check fails, and between it and the first Git command.
+    for (const swapsFirst of [true, false]) {
+      yield* pointLinkAt("picked");
+      yield* withScratch(
+        () =>
+          ManagedProjectFolders.ManagedProjectFolders.pipe(
+            Effect.flatMap((folders) =>
               folders.createNamedProject({ name: "Pinball Stats", parentDirectory: link }),
-            );
-            assert.isTrue(yield* fileSystem.exists(path.join(other, "notes.md")));
+            ),
+            Effect.flip,
+          ),
+        {
+          projects: (real) => ({
+            ...real,
+            getByWorkspaceRoot: (root, options) =>
+              swapsFirst
+                ? pointLinkAt("other").pipe(Effect.andThen(real.getByWorkspaceRoot(root, options)))
+                : real
+                    .getByWorkspaceRoot(root, options)
+                    .pipe(Effect.ensuring(pointLinkAt("other"))),
           }),
-        ),
-      {
-        projects: (real) => ({
-          ...real,
-          create: (input) =>
-            Effect.gen(function* () {
-              yield* fileSystem.remove(link).pipe(Effect.orDie);
-              yield* fileSystem.symlink(path.dirname(other), link).pipe(Effect.orDie);
-              return yield* new ProjectService.ProjectOperationError({
-                operation: "dispatch-project-command",
-                projectId: input.projectId,
-                cause: "failed",
-              });
-            }),
-        }),
-      },
-    );
+        },
+      );
+      assert.equal(yield* fileSystem.readFileString(other), "mine");
+      yield* fileSystem.remove(path.join(outside, "picked", "pinball-stats"));
+    }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
