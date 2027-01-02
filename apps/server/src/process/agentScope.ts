@@ -592,9 +592,14 @@ export const make = Effect.gen(function* () {
       runtimeDir,
       supportsOomPolicy,
       canSetManagedOomPreference,
-      // Launches don't wait: a new limit also reaches agents that already run in the slice.
-      refreshMemoryLimits: applyMemoryLimits.pipe(
-        Effect.forkIn(layerScope, { startImmediately: true }),
+      // After a RAM change a launch waits, or the old MemoryMax could OOM-kill it. Otherwise only
+      // MemoryHigh can change, and lifting it late still releases agents that already run.
+      refreshMemoryLimits: Effect.suspend(() =>
+        totalMemoryBytes() === appliedTotal
+          ? Effect.asVoid(
+              applyMemoryLimits.pipe(Effect.forkIn(layerScope, { startImmediately: true })),
+            )
+          : applyMemoryLimits,
       ),
     };
   });

@@ -55,6 +55,8 @@ const withFakeSystemd = <A, E>(
     readonly stateDir: string;
     readonly cgroupRoot: string;
     readonly memory: { total: number; freeSwapKb: number };
+    /** Runs inside each successful set-property on the shared slice, before it takes effect. */
+    readonly onSetLimits: { current: Effect.Effect<void> };
     /** A second server of the same user. */
     readonly startAnother: Effect.Effect<Effect.Success<typeof make>>;
   }) => Effect.Effect<A, E>,
@@ -92,6 +94,7 @@ const withFakeSystemd = <A, E>(
     let bodyDone = false;
     const oomdKills = new Set<string>();
     let memoryHighDropIn = "";
+    const onSetLimits = { current: Effect.void };
     const memory = { total: 16 * GiB, freeSwapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
@@ -123,6 +126,7 @@ const withFakeSystemd = <A, E>(
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
           }
           if (verb === "set-property" && args[3] === "app-t3code-agents.slice") {
+            yield* onSetLimits.current;
             memoryHighDropIn = `[Slice]\n${args[4]}\n`;
           }
           if (verb === "reset-failed" && manager === "--user") units.delete(unit);
@@ -196,6 +200,7 @@ const withFakeSystemd = <A, E>(
           stateDir,
           cgroupRoot,
           memory,
+          onSetLimits,
           startAnother,
         }),
       ),
@@ -510,7 +515,7 @@ describe("AgentScope service", () => {
   );
 
   it.effect("follows a live memory or swap change at the next launch", () =>
-    withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
+    withFakeSystemd(({ scope, calls, failingVerbs, memory, onSetLimits }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
         const memoryLimits = () =>
@@ -547,6 +552,20 @@ describe("AgentScope service", () => {
         memory.freeSwapKb = 1024 ** 2;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(grown);
+
+        // A launch under the old MemoryMax could be OOM-killed, so it waits for the new one.
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onSetLimits.current = Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        memory.total = 30 * GiB;
+        const waiting = yield* Effect.forkChild(launch);
+        yield* Deferred.await(entered);
+        yield* Effect.yieldNow;
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(waiting);
       }),
     ),
   );
