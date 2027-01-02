@@ -96,6 +96,7 @@ import type {
 import { ProviderDriverError } from "../Errors.ts";
 import {
   AntigravityProbeIncompatibility,
+  buildAntigravityModelsFromSession,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
 import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
@@ -1437,6 +1438,14 @@ export const AntigravityDriver: ProviderDriver<
             Effect.gen(function* () {
               const runtime = yield* makeDisposableRuntime({});
               const started = yield* runtime.start();
+              // Local sign-in can succeed even when agy times out fetching models.
+              if (buildAntigravityModelsFromSession(started.sessionSetupResult).length === 0) {
+                return yield* new ProviderDriverError({
+                  driver: DRIVER,
+                  instanceId,
+                  detail: `${REFRESH_FAILED} Antigravity returned no models. Try again later.`,
+                });
+              }
               yield* publishCatalog(started, runtime);
             }),
           )

@@ -778,6 +778,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         authoritative,
         supportsAudioInput: state.supportsAudioInput,
       });
+      // agy reports no models when it cannot reach its model service.
+      if (authoritative && models.length === 0) return Option.none();
       if (Equal.equals(state.draft.models, models)) return Option.none();
       return Option.some({ ...state, draft: { ...state.draft, models } });
     });

@@ -104,6 +104,7 @@ import { threadAllowsProviderSwitch } from "../../state/thread-provider-switchin
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import {
@@ -1159,8 +1160,9 @@ function ThreadSettingsMainContent(props: {
     void refreshProviderCatalog(environmentId)
       .then(async (result) => {
         // A project's own models are read per folder, so the machine refresh alone keeps them stale.
+        // One account's failed refresh says nothing about this folder, so the scan runs after it too.
         // A failed folder read keeps its previous models and retries, so only the machine result alerts.
-        if (result._tag === "Success" && workspaceScan) {
+        if (workspaceScan && !isAtomCommandInterrupted(result)) {
           await refreshProvidersCommand({
             environmentId,
             input: { ...workspaceScan, fresh: true },

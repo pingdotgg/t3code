@@ -137,6 +137,7 @@ import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as PairingGrantStore from "./auth/PairingGrantStore.ts";
 import * as RpcAuthorization from "./auth/RpcAuthorization.ts";
+import { ProviderDriverError } from "./provider/Errors.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
@@ -2375,6 +2376,55 @@ it.effect("access changes made while the snapshot loads reach the client after i
       payload: { pairingLinks: [], clientSessions: [], connectDevices: [] },
     });
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect("a failed model refresh is reported after the other instances are refreshed", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("antigravity");
+    const failing = ProviderInstanceId.make("antigravity");
+    const healthy = ProviderInstanceId.make("antigravity-work");
+    const providers = [failing, healthy].map((instanceId) =>
+      makeTestServerProvider({ instanceId, driver }),
+    );
+    const published: Array<ProviderInstanceId> = [];
+    const services = Layer.mergeAll(
+      layerServerConfigRpcServices("refresh-models-test"),
+      overrideService(ProviderRegistry.ProviderRegistry, {
+        invalidateModelCaches: () => Effect.void,
+        refresh: () => Effect.succeed(providers),
+        refreshInstance: (instanceId) =>
+          Effect.sync(() => {
+            published.push(instanceId);
+            return providers;
+          }),
+      }),
+      overrideService(ProviderInstanceRegistry.ProviderInstanceRegistry, {
+        listInstances: Effect.succeed([
+          makeTestProviderInstance({
+            instanceId: failing,
+            driverKind: driver,
+            refreshModels: () =>
+              Effect.fail(
+                new ProviderDriverError({ driver, instanceId: failing, detail: "No models." }),
+              ),
+          }),
+          makeTestProviderInstance({
+            instanceId: healthy,
+            driverKind: driver,
+            refreshModels: () => Effect.void,
+          }),
+        ]),
+      }),
+    );
+    const client = yield* RpcTest.makeClient(RpcGroup.make(WsServerRefreshProvidersRpc)).pipe(
+      Effect.provide(makeServerConfigRpcLayer("refresh-models-test").pipe(Layer.provide(services))),
+    );
+    const error = yield* client[WS_METHODS.serverRefreshProviders]({ refreshModels: true }).pipe(
+      Effect.flip,
+    );
+    assert.deepEqual(published, [healthy]);
+    assert.deepInclude(error, { instanceId: failing, detail: "No models." });
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
