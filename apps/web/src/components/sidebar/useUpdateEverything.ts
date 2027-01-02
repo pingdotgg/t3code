@@ -10,7 +10,7 @@ import { isElectron } from "~/env";
 import { useRunningAppVersion } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { environmentIdsKey } from "~/state/environmentAtomList";
-import { npmReleaseAtom } from "~/state/npmRelease";
+import { npmReleaseAtom, servedAppUpdateAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -85,6 +85,7 @@ export function useUpdateEverything(
     connectionError: connectionErrorText(environment.connection, resolve),
     turnedOff: !environment.entry.enabled,
     hostedByThisApp: isHostedByThisApp(environment),
+    servesThisApp: !isElectron && environment.entry.target._tag === "PrimaryConnectionTarget",
     canMaintain: canUpdateServer(sessionStates[index]!),
     updateState: updateStates[index]!,
   }));
@@ -99,8 +100,14 @@ export function useUpdateEverything(
       ? npmReleaseAtom(desktopUpdateChannelOf(appVersion))
       : noRegistryLookupAtom,
   );
+  // A browser's app updates with the primary server, so others follow only when that one can move.
+  const servedAppUpdate = useAtomValue(servedAppUpdateAtom);
+  const primaryCanMove = machines.some(
+    (machine) =>
+      machine.servesThisApp && machine.connected && machine.updateState.status !== "running",
+  );
   const targetVersion = resolveFleetTargetVersion(
-    localUpdateVersion ?? appVersion,
+    localUpdateVersion ?? (primaryCanMove ? servedAppUpdate : null) ?? appVersion,
     AsyncResult.isSuccess(registry) ? (registry.value?.version ?? null) : null,
   );
   const {
@@ -109,7 +116,12 @@ export function useUpdateEverything(
     hasRefusal,
   } = channelSwitch
     ? { ...collectChannelSwitchTargets(machines, channelSwitch, resolve), hasRefusal: false }
-    : collectServerUpdateTargets(machines, targetVersion, resolve);
+    : collectServerUpdateTargets(
+        machines,
+        targetVersion,
+        resolve,
+        localUpdateVersion ?? appVersion,
+      );
   // Track-only hosts save a setting and restart nothing, so they are neither listed nor counted.
   const moving = servers.filter((server) => server.trackOnly !== true);
   const restarts = collectRestartingMachines(machines, moving, localUpdateVersion !== null);

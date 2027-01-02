@@ -8,6 +8,7 @@ import {
   localSwitchBlockReason,
   collectServerUpdateTargets,
   describeUpdateCapsule,
+  describeUpdateEverything,
   finishMachineProviders,
   machineProviderFailure,
   resolveUpdateRunMachineStatus,
@@ -93,7 +94,65 @@ describe("resolveFleetTargetVersion", () => {
   });
 });
 
+function managed(base: UpdateEverythingMachine): UpdateEverythingMachine {
+  return {
+    ...base,
+    serverConfig: {
+      ...base.serverConfig!,
+      managedPolicy: {
+        organization: "Example Corp",
+        lockedSettings: [],
+        limits: { updates: { mode: "auto", allowNightly: false } },
+      },
+    },
+  };
+}
+
 describe("collectServerUpdateTargets", () => {
+  it("moves the primary to the newer release while a managed peer keeps this app's version", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("primary", "1.1.0", "boot-service"),
+        managed(machine("managed-behind", "1.0.0", "boot-service")),
+        managed(machine("managed-current", "1.1.0", "boot-service")),
+      ],
+      "1.2.0",
+      undefined,
+      "1.1.0",
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["primary", "1.2.0"],
+      ["managed-behind", "1.1.0"],
+    ]);
+    expect(skipped).toEqual([]);
+    const plan = { localVersion: null, localMachines: [], skipped, providerMachines: [] };
+    expect(describeUpdateEverything({ ...plan, servers: targets }).version).toBeNull();
+    expect(describeUpdateEverything({ ...plan, servers: targets.slice(0, 1) }).version).toBe(
+      "1.2.0",
+    );
+  });
+
+  it("keeps other servers on this app's version when the server it is served from refuses the release", () => {
+    const { targets, skipped, hasRefusal } = collectServerUpdateTargets(
+      [
+        {
+          ...refusing(machine("primary", "1.1.0", "boot-service"), "1.2.0"),
+          servesThisApp: true,
+        },
+        machine("peer-behind", "1.0.0", "boot-service"),
+        machine("peer-current", "1.1.0", "boot-service"),
+      ],
+      "1.2.0",
+      undefined,
+      "1.1.0",
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["peer-behind", "1.1.0"],
+    ]);
+    expect(skipped.map(({ label }) => label)).toEqual(["primary"]);
+    expect(hasRefusal).toBe(true);
+  });
+
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [
@@ -208,18 +267,6 @@ describe("collectChannelSwitchTargets", () => {
     ]);
   });
 
-  const managedHost = (base: UpdateEverythingMachine): UpdateEverythingMachine => ({
-    ...base,
-    serverConfig: {
-      ...base.serverConfig!,
-      managedPolicy: {
-        organization: "Example Corp",
-        lockedSettings: [],
-        limits: { updates: { mode: "auto", allowNightly: false } },
-      },
-    },
-  });
-
   it("moves stable hosts to nightly only when nightly knows their database", () => {
     const nightly = { channel: "nightly" as const, version: NIGHTLY, databaseMigration: 72 };
     const { targets, skipped } = collectChannelSwitchTargets(
@@ -232,7 +279,7 @@ describe("collectChannelSwitchTargets", () => {
         withoutDesktopControl(machine("behind-desktop", OLD_NIGHTLY, "desktop-managed")),
         machine("current", NIGHTLY, "boot-service"),
         // The server refuses a track its policy rules out, so the dialog skips it up front.
-        managedHost(host(machine("no-nightly", "0.1.2", "boot-service"), 70)),
+        managed(host(machine("no-nightly", "0.1.2", "boot-service"), 70)),
       ],
       nightly,
     );
