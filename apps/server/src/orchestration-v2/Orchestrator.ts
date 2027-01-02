@@ -1392,6 +1392,7 @@ function legacyPullRequestLink(
 
 const DELEGATED_RESULT_INLINE_BYTES = 16_000;
 const QUEUED_TURN_STEER_WINDOW_MS = 5 * 60_000;
+const DEFERRED_STEER_COMMAND_PREFIX = "command:deferred-steer:";
 
 function delegatedCompletionWakeDetail(
   taskIds: ReadonlyArray<string>,
@@ -16578,6 +16579,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           { attemptId: restartAttempt, stale: staleRestart },
         );
       }
+      // A skill cannot join this turn. Keep its place in the queue, but let later
+      // captain messages through once startup delivery has finished.
+      if (
+        needsOwnTurn &&
+        projection.thread.captain != null &&
+        queuedRun.steerWhenReadyRunId === command.targetRunId &&
+        command.commandId.startsWith(DEFERRED_STEER_COMMAND_PREFIX)
+      ) {
+        const { steerWhenReadyRunId: _, ...queued } = queuedRun;
+        yield* emitEvent({
+          type: "run.updated",
+          threadId: command.threadId,
+          runId: queued.id,
+          nodeId: queuedRootNode.id,
+          providerInstanceId: queued.providerInstanceId,
+          occurredAt: now,
+          payload: queued,
+        });
+        return;
+      }
       const goal = projection.providerThreads.find(
         (candidate) => candidate.id === target?.providerThreadId,
       )?.goal;
@@ -23741,7 +23762,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               yield* dispatchWithReceiptEffect({
                 type: "queued-message.promote-to-steer",
                 commandId: CommandId.make(
-                  `command:deferred-steer:${queued.id}:${run.id}:${turn.runAttemptId}`,
+                  `${DEFERRED_STEER_COMMAND_PREFIX}${queued.id}:${run.id}:${turn.runAttemptId}`,
                 ),
                 threadId,
                 queuedRunId: queued.id,
