@@ -333,6 +333,22 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
     }),
   );
 
+  it.effect("rejects a different launch message under an accepted clientRequestId", () =>
+    Effect.gen(function* () {
+      const request = { clientRequestId: "review", message: "Review the importer." };
+      const id = yield* launch(laptop, "Review", request);
+      assert.equal(yield* launch(laptop, "Review", request), id);
+      const changed = yield* call(laptop, "t3_thread_launch", {
+        projectId,
+        title: "Review",
+        ...request,
+        message: "Review the exporter.",
+      });
+      assert.equal(failureOf(changed)?.code, "invalid_request");
+      assert.include(failureOf(changed)?.message ?? "", "different message");
+    }),
+  );
+
   it.effect("is stamped, and so is the work it derives", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
