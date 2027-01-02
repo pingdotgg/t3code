@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { registerPopoutRoute, routeToPopout, threadPath } from "../../lib/markdown/citations.ts";
 import { MaskBroadcastText } from "../../lib/broadcastMode.ts";
-import { desktopBridge, isElectron } from "../../lib/desktop.ts";
+import { DesktopBridgeRef, isElectron } from "../../lib/desktop.ts";
 import { resolveHandledCommand } from "../../lib/keybindings.ts";
 import { registerPopoutWindow } from "../../lib/ownerWindow.ts";
 import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
@@ -279,7 +279,7 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
       yield* Effect.addFinalizer(() => Effect.sync(() => child.close()));
       makeNodesWithThisDocument(child.document);
       trackPenPresses(child.document);
-      if (desktopBridge?.getPrimaryPasteEnabled?.() === false) {
+      if ((yield* DesktopBridgeRef)?.getPrimaryPasteEnabled?.() === false) {
         child.addEventListener("mouseup", suppressPrimaryPaste, true);
       }
       yield* Effect.acquireRelease(
