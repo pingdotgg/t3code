@@ -44,6 +44,7 @@ import type {
   PullRequestListResult,
   PullRequestReferenceSigil,
 } from "@t3tools/contracts/pullRequest";
+import { changeRequestSigilForHost } from "@t3tools/client-runtime/source-control-clients";
 import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
@@ -959,7 +960,7 @@ function MenuPopover(props: {
                 state: entry.state,
                 isDraft: entry.isDraft,
               },
-              label: `${props.pullRequestSigil}${entry.number}`,
+              label: `${changeRequestSigilForHost(entry.host, props.pullRequestSigil)}${entry.number}`,
               description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""

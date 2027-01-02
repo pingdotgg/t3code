@@ -132,6 +132,8 @@ function detectComposerPullRequestTrigger(
   sigil: PullRequestReferenceSigil,
 ) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
+  // A path mention such as `(@app/(!foo` is a file search, not a reference, even where a sigil follows a `(`.
+  if (PATH_TRIGGER_PATTERN.test(token)) return null;
   const match = PULL_REQUEST_TRIGGER_PATTERNS[sigil].exec(token);
   if (!match) return null;
   const query = match[1] ?? "";

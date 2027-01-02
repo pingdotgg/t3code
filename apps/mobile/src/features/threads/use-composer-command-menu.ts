@@ -22,7 +22,10 @@ import {
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
-import { changeRequestSigil } from "@t3tools/client-runtime/source-control-clients";
+import {
+  changeRequestSigil,
+  changeRequestSigilForHost,
+} from "@t3tools/client-runtime/source-control-clients";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
@@ -532,7 +535,7 @@ export function useComposerCommandMenu({
           state: entry.state,
           isDraft: entry.isDraft,
         },
-        label: `${pullRequestSigil}${entry.number}`,
+        label: `${changeRequestSigilForHost(entry.host, pullRequestSigil)}${entry.number}`,
         description: `${entry.isDraft ? gt({ context: "pull request state" })`Draft` : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
           entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""

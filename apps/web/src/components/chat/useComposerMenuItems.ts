@@ -1,4 +1,5 @@
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
+import { changeRequestSigilForHost } from "@t3tools/client-runtime/source-control-clients";
 import { msg, useGT, useMessages } from "gt-react";
 import {
   legacyThreadPullRequestKey,
@@ -485,7 +486,7 @@ export function useComposerMenuItems({
           state: pullRequest.state,
           isDraft: pullRequest.isDraft,
         },
-        label: `${pullRequestSigil}${pullRequest.number}`,
+        label: `${changeRequestSigilForHost(pullRequest.host, pullRequestSigil)}${pullRequest.number}`,
         description:
           pullRequest.repository.trim().toLowerCase() === pullRequestRepository.trim().toLowerCase()
             ? pullRequest.title

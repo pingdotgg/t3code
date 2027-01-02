@@ -228,6 +228,19 @@ describe("detectComposerTrigger", () => {
     }
   });
 
+  it.each(["!", "#"] as const)(
+    "keeps a path mention with a %s sigil after a parenthesis as a path search",
+    (sigil) => {
+      const text = `(@app/(${sigil}foo`;
+      expect(detectComposerTrigger(text, text.length, undefined, sigil)).toEqual({
+        kind: "path",
+        query: `app/(${sigil}foo`,
+        rangeStart: 1,
+        rangeEnd: text.length,
+      });
+    },
+  );
+
   it.each([
     "It costs $5",
     "raise $10k",
