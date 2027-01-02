@@ -180,8 +180,8 @@ function markComposerDraftReset(draftKey: string): void {
 
 /**
  * Raised when a draft's text is replaced outright (sent, discarded), or when the editor switches
- * drafts. iOS editor events read it synchronously, so an edit the editor made before applying the
- * reset cannot restore the text or land in the next draft. Android ignores it.
+ * drafts. Native editor events read it synchronously, so an edit the editor made before applying the
+ * reset cannot restore the text or land in the next draft.
  */
 export function useComposerDraftResetGeneration(draftKey: string | null): () => number {
   const atom = draftKey === null ? NO_COMPOSER_DRAFT_RESET_ATOM : composerDraftResetAtom(draftKey);
