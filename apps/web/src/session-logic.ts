@@ -17,7 +17,10 @@ import type {
   ToolActivityIcon,
   ToolActivitySource,
 } from "@t3tools/contracts/providerRuntime";
-import { systemNoticeLabel } from "@t3tools/client-runtime/contract-labels";
+import {
+  notificationSummaryLabel,
+  systemNoticeLabel,
+} from "@t3tools/client-runtime/contract-labels";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
@@ -627,7 +630,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
           id: item.id,
           createdAt,
           runId: item.runId,
-          label: item.summary,
+          label: notificationSummaryLabel(item, input.resolve),
           tone: "info",
           itemType: item.type,
           structuredPayload: item,

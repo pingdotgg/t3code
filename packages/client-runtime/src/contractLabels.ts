@@ -12,6 +12,7 @@ import {
   CHECKPOINT_TOO_LARGE_NOTICE,
   RUN_STOPPED_BY_PROVIDER_REASON,
   RUN_STOPPED_BY_USER_REASON,
+  type OrchestrationV2Notification,
 } from "@t3tools/contracts/orchestrationV2";
 import type { ProjectCloneSnapshot, ProjectCloneStage } from "@t3tools/contracts/projectClone";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -60,6 +61,20 @@ export function systemNoticeLabel(message: string, resolve: M = mSource): string
         ),
       )
     : runStopReasonLabel(message, resolve);
+}
+
+/** The server stores a failed move's notice in English. Other summaries show as written. */
+export function notificationSummaryLabel(
+  notification: Pick<OrchestrationV2Notification, "source" | "outcome" | "summary">,
+  resolve: M = mSource,
+): string {
+  const machine =
+    notification.source.kind === "background_task" && notification.outcome === "failed"
+      ? /^Could not move to (.+)$/u.exec(notification.summary)?.[1]
+      : undefined;
+  return machine === undefined
+    ? notification.summary
+    : resolve(msg`Could not move to ${{ machine }}`);
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {
