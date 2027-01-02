@@ -23,7 +23,8 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ProjectFavicon, type ProjectFaviconSource } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { HistoryProviderIcon } from "./HistoryProviderIcon.tsx";
 
 const TITLE_LINE_HEIGHT = 23;
 const METADATA_LINE_HEIGHT = 17;
@@ -82,8 +83,6 @@ const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
 };
-// Match Expo's stack. Show the first 5 pt of each 12 pt icon and leave 1 pt before the next.
-export const HISTORY_ICON_LAYOUT = { width: 5, marginRight: 1, overflow: "hidden" } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const FLEX_GROW_LAYOUT = { flex: 1 } as const;
 const FLEX_SHRINK_LAYOUT = { flexShrink: 1 } as const;
@@ -406,9 +405,7 @@ export function renderThreadRowToken(
         <View layout={PROVIDER_ROW_LAYOUT}>
           {historyDrivers.map((driver, index) => (
             // oxlint-disable-next-line react/no-array-index-key -- positional history slots
-            <View key={index} layout={HISTORY_ICON_LAYOUT}>
-              <ProviderIcon driver={driver} size={12} opacity={0.3 * opacity} />
-            </View>
+            <HistoryProviderIcon key={index} driver={driver} opacity={0.3 * opacity} />
           ))}
           <ProviderInstanceIcon
             driver={instance.driverKind}

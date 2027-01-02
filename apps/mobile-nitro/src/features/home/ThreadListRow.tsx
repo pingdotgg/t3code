@@ -98,7 +98,8 @@ import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, chooseOption, copyText } from "../../ui/uikit.ts";
-import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
+import { HistoryProviderIcon } from "./HistoryProviderIcon.tsx";
 import {
   ThreadHostPressureIcon,
   type ThreadHostPressureNote,
@@ -130,7 +131,6 @@ import {
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
-  HISTORY_ICON_LAYOUT,
   HighlightedTitle,
   renderThreadRowToken,
   searchTitleParts,
@@ -1288,14 +1288,9 @@ function defaultThreadCard(
         {provider === null ? null : (
           <View layout={PROVIDER_CLUSTER_LAYOUT}>
             {provider.historyDrivers.map((driver, index) => (
-              <View
-                // Provider history can repeat a driver; recycle slots in place by position.
-                // oxlint-disable-next-line react/no-array-index-key
-                key={index}
-                layout={HISTORY_ICON_LAYOUT}
-              >
-                <ProviderIcon driver={driver} size={12} opacity={0.3 * fadeOpacity} />
-              </View>
+              // Provider history can repeat a driver; recycle slots in place by position.
+              // oxlint-disable-next-line react/no-array-index-key
+              <HistoryProviderIcon key={index} driver={driver} opacity={0.3 * fadeOpacity} />
             ))}
             <ProviderInstanceIcon
               driver={provider.instance.driverKind}

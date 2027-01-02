@@ -106,11 +106,8 @@ import type {
   ThreadListVariant,
 } from "@t3tools/client-runtime/state/thread-list";
 import type { HomeProjectScope } from "../home/homeThreadList";
-import {
-  ProviderIcon,
-  ProviderInstanceIcon,
-  providerInstanceNameLabel,
-} from "../../components/ProviderIcon";
+import { ProviderInstanceIcon, providerInstanceNameLabel } from "../../components/ProviderIcon";
+import { HistoryProviderIcon } from "./HistoryProviderIcon";
 import { useNowAfter } from "../../lib/clock";
 import { cn } from "../../lib/cn";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -3317,11 +3314,11 @@ export function threadRowItemNode(
       return agents ? (
         <View className="flex-row items-center">
           {agents.earlier?.map((provider) => (
-            // Clipped, not covered: the next logo starts 6px in, and a clip holds on any row
-            // background, including the hover one.
-            <View key={provider.instanceId} className="mr-px w-[5px] overflow-hidden opacity-30">
-              <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={12} />
-            </View>
+            <HistoryProviderIcon
+              key={provider.instanceId}
+              provider={provider.driver}
+              iconUrl={provider.iconUrl}
+            />
           ))}
           <ProviderInstanceIcon
             iconUrl={agents.iconUrl}
