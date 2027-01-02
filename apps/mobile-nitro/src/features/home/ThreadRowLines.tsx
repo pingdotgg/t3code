@@ -1,4 +1,5 @@
 import type { CaptainIcon as CaptainIconValue } from "@t3tools/contracts/orchestrationV2";
+import { withCaptainIconSlot } from "@t3tools/client-runtime/captain-icon";
 import { CaptainIcon } from "./ThreadGroupEditSheet.tsx";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -486,7 +487,8 @@ export function ThreadRowLines(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { content, layout } = props;
+  const { content } = props;
+  const layout = content.captainIcon ? withCaptainIconSlot(props.layout) : props.layout;
   const status = props.status ?? null;
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
@@ -533,7 +535,9 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && content.project !== null);
+    .some(
+      (token) => token.id === "projectIcon" && (content.project !== null || content.captainIcon),
+    );
 
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {

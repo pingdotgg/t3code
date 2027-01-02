@@ -8,6 +8,7 @@ import {
   captainIconOf,
   captainIconOfMenu,
   captainMarkSvg,
+  withCaptainIconSlot,
 } from "./captainIcon.ts";
 
 const id = ThreadId.make("thread:captain");
@@ -34,4 +35,25 @@ it("offers every mark and the default, and ticks the current one", () => {
   expect(ticked({ kind: "t3", name: "ring" })).toEqual([{ kind: "t3", name: "ring" }]);
   expect(ticked({ kind: "emoji", emoji: "🚀" })).toEqual([]);
   expect(captainIconOfMenu("captain:ring")).toBeUndefined();
+});
+
+it("finds the icon a place before the title when the row layout has none", () => {
+  const token = <Id extends "title" | "time" | "projectIcon">(id: Id) => ({
+    id,
+    form: null,
+    key: id,
+  });
+  const row = {
+    top: [token("time")],
+    middle: [token("title")],
+    bottom: [],
+    hidden: [],
+    keepLines: [],
+  };
+  expect(withCaptainIconSlot(row)).toEqual({
+    ...row,
+    middle: [token("projectIcon"), token("title")],
+  });
+  const placed = { ...row, bottom: [token("projectIcon")] };
+  expect(withCaptainIconSlot(placed)).toBe(placed);
 });

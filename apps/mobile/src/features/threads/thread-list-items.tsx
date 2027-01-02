@@ -151,6 +151,7 @@ import {
   captainIconMenu,
   captainIconOf,
   captainIconOfMenu,
+  withCaptainIconSlot,
 } from "@t3tools/client-runtime/captain-icon";
 import {
   captainMenuState,
@@ -3431,7 +3432,8 @@ export function ThreadRowLines(props: {
   readonly belowTitle?: ReactNode;
 }) {
   const m = useMessages();
-  const { content, layout } = props;
+  const { content } = props;
+  const layout = content.captainIcon ? withCaptainIconSlot(props.layout) : props.layout;
   const { metrics } = content;
   const status = props.status ?? null;
   const titleLine =
@@ -3480,7 +3482,7 @@ export function ThreadRowLines(props: {
       0,
       layout[titleLine].findIndex((token) => token.id === "title"),
     )
-    .some((token) => token.id === "projectIcon" && content.project)
+    .some((token) => token.id === "projectIcon" && (content.project || content.captainIcon))
     ? metrics.projectIconSize + 8
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>

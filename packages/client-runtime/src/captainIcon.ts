@@ -1,4 +1,5 @@
 import type { CaptainIcon } from "@t3tools/contracts/orchestrationV2";
+import type { SidebarRowLayout } from "./threadRowLayout.ts";
 import { msg, type M } from "gt-i18n";
 
 import type { EnvironmentThreadShell } from "./state/models.ts";
@@ -63,6 +64,22 @@ export const captainIconOf = (
   thread: Pick<EnvironmentThreadShell, "id" | "captain">,
 ): CaptainIcon | null =>
   thread.captain ? (thread.captain.icon ?? defaultCaptainIcon(thread.id)) : null;
+
+/**
+ * A captain's icon sits where its project's would. This adds that place before the title to a row
+ * layout without one: a group of one project, or a layout the user took the project icon out of.
+ */
+export function withCaptainIconSlot(layout: SidebarRowLayout): SidebarRowLayout {
+  const lines = ["top", "middle", "bottom"] as const;
+  if (lines.some((line) => layout[line].some(({ id }) => id === "projectIcon"))) return layout;
+  const line = lines.find((name) => layout[name].some(({ id }) => id === "title"));
+  if (line === undefined) return layout;
+  const slot = { id: "projectIcon", form: null, key: "projectIcon" } as const;
+  return {
+    ...layout,
+    [line]: layout[line].flatMap((token) => (token.id === "title" ? [slot, token] : [token])),
+  };
+}
 
 /** A mark from a newer client draws as chevrons. */
 export function captainMarkSvg(name: string): string {
