@@ -62,6 +62,7 @@ export function PullRequestListGroups({
   environmentLabels,
   query,
   selected,
+  showRepository,
   showProvider,
   statsRef,
   onSelect,
@@ -82,6 +83,7 @@ export function PullRequestListGroups({
     readonly host: string | undefined;
     readonly number: number;
   } | null;
+  showRepository: boolean;
   showProvider: boolean;
   statsRef: RefCallback<HTMLDivElement>;
   onSelect: (entry: PullRequestRowTarget) => void;
@@ -117,7 +119,7 @@ export function PullRequestListGroups({
                     statsKey={entryKey}
                     statsRef={statsRef}
                     entry={entry}
-                    showProjectTitle
+                    showProjectTitle={showRepository}
                     showProvider={showProvider}
                     {...(environmentLabel !== undefined ? { environmentLabel } : {})}
                     matchedElsewhere={

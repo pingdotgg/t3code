@@ -12,6 +12,7 @@ import {
   combinePullRequestFilters,
   parsePullRequestQuery,
 } from "@t3tools/client-runtime/pull-request-query";
+import { pullRequestProjectsSpanRepositories } from "@t3tools/client-runtime/pull-request-list";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestInvolvement,
@@ -204,6 +205,11 @@ export function usePullRequestScope(
     preferredEnvironmentQueries,
     assignmentKey,
     linkedSelection,
+    showRepository: pullRequestProjectsSpanRepositories(
+      allProjects,
+      { environmentId: scopedEnvironmentId, projectId: scopedProjectId },
+      projectsKnown,
+    ),
     expectedHosts,
     projectsKnown,
   };
