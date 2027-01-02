@@ -1421,7 +1421,10 @@ export const IssueDetailPanel = Html.component({
 
       const content = h.div.class("relative flex h-full min-h-0 flex-col bg-background").children(
         h.div
-          .class("min-h-0 flex-1 overflow-y-auto", detail.capabilities.comment ? "pb-32" : "")
+          .class(
+            "min-h-0 flex-1 scroll-pt-10 overflow-y-auto",
+            detail.capabilities.comment ? "pb-32" : "",
+          )
           .children(
             h.div.class("px-4 pb-1").children(
               h.div.class("flex h-7 min-w-0 items-center gap-1 text-sm sm:text-xs").children(
