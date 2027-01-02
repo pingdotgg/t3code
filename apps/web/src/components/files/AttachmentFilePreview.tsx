@@ -146,7 +146,8 @@ export function AttachmentFilePreview(props: {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
-  const kind = filePreviewKind(props);
+  const previewKind = filePreviewKind(props);
+  const kind = props.sourceOnly && previewKind === "image" ? "text" : previewKind;
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
   const renderedMode = props.sourceOnly

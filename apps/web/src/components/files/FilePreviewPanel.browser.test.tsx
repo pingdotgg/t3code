@@ -1,7 +1,10 @@
+import { RegistryContext } from "@effect/atom-react";
 import { DEFAULT_THEMES, preloadHighlighter, VirtualizedFile } from "@pierre/diffs";
+import { projectFileWriteRevision } from "@t3tools/client-runtime/state/projects";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -1036,6 +1039,62 @@ describe("unchanged workspace previews", () => {
     await vi.waitFor(() => {
       expect(preview()).not.toBeNull();
       expect(preview()?.getAttribute("src")).not.toBe(loadedSrc);
+    });
+  });
+});
+
+describe("workspace SVG previews", () => {
+  it("toggles between the image and its source, and keeps both up to date", async () => {
+    using _settings = setup();
+    localStorage.setItem("t3code.fileExplorerOpen", "true");
+    localStorage.removeItem("t3code.renderSvg");
+    using _svgSetting = { [Symbol.dispose]: () => localStorage.removeItem("t3code.renderSvg") };
+    const contents = '<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2"/>\n';
+    state.file = {
+      relativePath: "icon.svg",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    state.assetUrlForRevision = (revision) => ({
+      _tag: "Success",
+      url: "/favicon-16x16.png",
+      expiresAt: Number.MAX_SAFE_INTEGER,
+      fileRevision: `file-${revision ?? "initial"}`,
+    });
+    const registry = AtomRegistry.make();
+    const svgPreview = () => (
+      <RegistryContext value={registry}>{filePreview("icon.svg")}</RegistryContext>
+    );
+    const image = () => document.querySelector("img[src^='/favicon-16x16.png']");
+    const editor = () =>
+      [...document.querySelectorAll("*")]
+        .map((element) => element.shadowRoot?.querySelector<HTMLElement>("[data-content]"))
+        .find((content) => content != null);
+
+    await using screen = await render(svgPreview());
+    await vi.waitFor(() => expect(image()).not.toBeNull(), { timeout: 5_000 });
+    await userEvent.click(screen.getByRole("button", { name: "Refresh workspace files" }));
+    expect(state.fileRefresh, "the source shown next was left stale").toHaveBeenCalledOnce();
+    await screen.getByRole("button", { name: "Show SVG source" }).click();
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("http://www.w3.org/2000/svg"));
+    expect(image()).toBeNull();
+
+    await screen.unmount();
+    await using reopened = await render(svgPreview());
+    await vi.waitFor(() => expect(editor()?.textContent).toContain("http://www.w3.org/2000/svg"));
+    await reopened.getByRole("button", { name: "Show rendered image" }).click();
+    await vi.waitFor(() => expect(image()).not.toBeNull());
+    const savedSrc = image()?.getAttribute("src");
+
+    await act(() =>
+      registry.update(projectFileWriteRevision(environmentId, "/workspace"), (n) => n + 1),
+    );
+    await vi.waitFor(() => {
+      expect(image()).not.toBeNull();
+      expect(image()?.getAttribute("src"), "a saved edit showed the cached image").not.toBe(
+        savedSrc,
+      );
     });
   });
 });

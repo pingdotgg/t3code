@@ -736,7 +736,9 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
   const activeMode =
     relativePath !== null && modeOverride?.path === relativePath
       ? modeOverride.mode
-      : targetLine !== null && filePreviewDelimiter({ name: relativePath ?? "" }) !== null
+      : targetLine !== null &&
+          (filePreviewDelimiter({ name: relativePath ?? "" }) !== null ||
+            isSvgImagePreviewFile(relativePath ?? ""))
         ? "source"
         : defaultViewMode(relativePath);
   const resolvedActiveMode =
@@ -995,7 +997,12 @@ export function ThreadFileScreen(props: ThreadFileRouteScreenProps) {
 
   const fileMenuActions = (() => {
     if (relativePath === null) return [];
-    const canToggleMode = canPreview && !isImageFile && !isVideoFile && !isAudioFile && !isEpubFile;
+    const canToggleMode =
+      canPreview &&
+      (!isImageFile || isSvgImagePreviewFile(relativePath)) &&
+      !isVideoFile &&
+      !isAudioFile &&
+      !isEpubFile;
     return [
       canToggleMode
         ? ({

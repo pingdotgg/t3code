@@ -96,7 +96,7 @@ export class ScratchProjectNotLoadedError extends Schema.TaggedError<ScratchProj
 const FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
 
 // Kept alive so a swept node does not reset the count and fake a refresh. Only directories a
-// diff preview has read are ever created.
+// diff or SVG preview has read are ever created.
 const fileWriteRevisions = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
 export const projectFileWriteRevision = (environmentId: EnvironmentId, cwd: string) =>
   fileWriteRevisions(JSON.stringify([environmentId, normalizeProjectPathForComparison(cwd)]));

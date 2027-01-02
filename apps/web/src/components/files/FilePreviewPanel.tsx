@@ -181,6 +181,7 @@ import {
   useFileSaveSession,
 } from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
+import { projectFileWriteRevision } from "@t3tools/client-runtime/state/projects";
 import {
   getOptimisticProjectFileQueryData,
   getProjectFileContents,
@@ -1743,7 +1744,7 @@ function RenderedMarkdownSurface({
 }
 
 function renderedToggleLabel(
-  mode: "markdown" | "mermaid" | "html" | "table",
+  mode: "markdown" | "mermaid" | "html" | "table" | "svg",
   rendered: boolean,
   resolve: MessageResolver,
 ): string {
@@ -1752,6 +1753,8 @@ function renderedToggleLabel(
   if (mode === "markdown")
     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
+  if (mode === "svg")
+    return rendered ? resolve(msg("Show SVG source")) : resolve(msg("Show rendered image"));
   return rendered ? resolve(msg("Show HTML source")) : resolve(msg("Show rendered page"));
 }
 
@@ -1855,8 +1858,6 @@ function FilePreviewPanelContent({
   const isAudioPath =
     relativePath !== null && !isVideo && isWorkspaceAudioPreviewPath(relativePath);
   const isAudio = isAudioPath && browserCanPlayAudio({ name: relativePath });
-  const isImage = relativePath !== null && !isVideo && isWorkspaceImagePreviewPath(relativePath);
-  const isMedia = isImage || isVideo || isAudio;
   const isPdf = relativePath !== null && isPdfPreviewFile(relativePath);
   const isDocument =
     relativePath !== null &&
@@ -1935,11 +1936,27 @@ function FilePreviewPanelContent({
     true,
     Schema.Boolean,
   );
+  const isSvg = previewPath !== null && attachment === undefined && /\.svg$/i.test(previewPath);
+  const [renderSvgPreferred, setRenderSvgPreferred] = useLocalStorage(
+    "t3code.renderSvg",
+    true,
+    Schema.Boolean,
+  );
+  const svgWriteRevision = useAtomValue(
+    isSvg ? projectFileWriteRevision(environmentId, cwd) : NO_FILE_REVISION_ATOM,
+  );
   const tableDelimiter =
     previewPath && attachment === undefined ? filePreviewDelimiter({ name: previewPath }) : null;
   const revealHandled =
     revealLine === null ||
     (handledReveal?.path === relativePath && handledReveal.requestId === revealRequestId);
+  const renderSvg = isSvg && renderSvgPreferred && revealHandled;
+  const isImage =
+    relativePath !== null &&
+    !isVideo &&
+    isWorkspaceImagePreviewPath(relativePath) &&
+    (!isSvg || renderSvg);
+  const isMedia = isImage || isVideo || isAudio;
   const markdownRenderable = isMarkdown && (file.data?.byteLength ?? 0) <= FULL_TEXT_MAX_BYTES;
   const renderMarkdown = markdownRenderable && renderMarkdownPreferred && revealHandled;
   const renderMermaid = isMermaid && renderMermaidPreferred && revealHandled;
@@ -1953,7 +1970,9 @@ function FilePreviewPanelContent({
         ? ("table" as const)
         : isHtml
           ? ("html" as const)
-          : null;
+          : isSvg
+            ? ("svg" as const)
+            : null;
   // Document and binary file previews render their own actions, including the rendered toggle.
   const rendersDocumentPreview =
     !isMedia && !renderBrowserFile && (isDocument || file.readError?.failure === "binary_file");
@@ -1961,8 +1980,8 @@ function FilePreviewPanelContent({
     previewPath !== null &&
     attachment === undefined &&
     renderedMode !== null &&
-    // HTML keeps it: it swaps in the browser preview, which the document preview cannot.
-    (isHtml || !rendersDocumentPreview) &&
+    // HTML and SVG keep it: it swaps in the panel's own preview, which the document preview cannot.
+    (isHtml || isSvg || !rendersDocumentPreview) &&
     (!isMarkdown || markdownRenderable);
   const showsRawText =
     previewPath !== null &&
@@ -2067,14 +2086,18 @@ function FilePreviewPanelContent({
       ? renderMarkdown
       : tableDelimiter
         ? renderTable
-        : renderBrowserFile;
+        : isSvg
+          ? renderSvg
+          : renderBrowserFile;
   const setRenderedPreferred = isMermaid
     ? setRenderMermaidPreferred
     : isMarkdown
       ? setRenderMarkdownPreferred
       : tableDelimiter
         ? setRenderTablePreferred
-        : setRenderBrowserFilePreferred;
+        : isSvg
+          ? setRenderSvgPreferred
+          : setRenderBrowserFilePreferred;
   const canOpenInBrowser =
     canOperatePreview &&
     previewPath !== null &&
@@ -2523,7 +2546,11 @@ function FilePreviewPanelContent({
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               alt={relativePath}
-              workspaceMutationId={workspaceMutationId}
+              workspaceMutationId={
+                isSvg && svgWriteRevision
+                  ? `${workspaceMutationId ?? ""}:write:${svgWriteRevision}`
+                  : workspaceMutationId
+              }
               refreshRevision={fileRefreshRevision}
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
@@ -2569,8 +2596,8 @@ function FilePreviewPanelContent({
               threadRef={threadRef}
               draft={draft}
               document={isDocument}
-              // The panel's toggle already chose source over its own browser preview.
-              sourceOnly={isHtml}
+              // The panel's toggle already chose source over its own rendered view.
+              sourceOnly={isHtml || isSvg}
               absolutePath={absolutePath}
               workspaceRoot={cwd}
               name={relativePath.split(/[\\/]/).at(-1) || relativePath}
@@ -2709,7 +2736,7 @@ function FilePreviewPanelContent({
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) refreshFile();
+                        if (!isDocument && !isPdf && (!isMedia || isSvg)) refreshFile();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }
