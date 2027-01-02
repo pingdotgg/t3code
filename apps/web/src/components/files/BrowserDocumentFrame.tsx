@@ -1,3 +1,4 @@
+import { T } from "gt-react";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
 import { AssistantSelectionMenu } from "../chat/AssistantSelectionMenu";
 import {
@@ -63,6 +64,7 @@ import type { PdfViewState } from "./PdfViewer";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { ExpandedImageDialog } from "~/components/chat/ExpandedImageDialog";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
+import { InlineButton } from "~/components/ui/button";
 import { useHtmlRenderReveal } from "~/hooks/useHtmlRenderReveal";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { resolveShortcutCommand, shortcutConflictKey } from "~/keybindings";
@@ -189,6 +191,8 @@ export function BrowserDocumentFrame(props: {
   readonly threadRef?: ScopedThreadRef | undefined;
   /** Stable resource identity and revision; defaults to src for callers that reload on URL changes. */
   readonly documentKey?: string | undefined;
+  /** Standalone HTML can offer a fresh grant without replacing a live document. */
+  readonly standaloneReload?: "pending" | "ready" | undefined;
   /** Resource identity without its revision, so PDF reloads can retain the reading position. */
   readonly documentId?: string | undefined;
   /** Raised when the connection came back: a PDF that had not loaded by then loads from `src`. */
@@ -221,6 +225,7 @@ export function BrowserDocumentFrame(props: {
     />
   ) : (
     <FileDocument
+      standaloneReload={props.standaloneReload}
       key={props.documentId ?? key}
       documentKey={key}
       src={props.src}
@@ -279,21 +284,26 @@ function postMessageFrom(view: Window, target: Window, message: unknown) {
 // revision loads beneath the page on screen, takes its scroll position and replaces it once
 // painted, so no blank frame shows and the reader keeps their place.
 function FileDocument(props: {
+  readonly standaloneReload?: "pending" | "ready" | undefined;
   readonly documentKey: string;
   readonly src: string;
   readonly title: string;
 }) {
+  const [reload, setReload] = useState(0);
+  const key = `${props.documentKey}:reload:${reload}`;
   const [frames, setFrames] = useState<FileDocumentFrames>(() => ({
-    shown: { key: props.documentKey, src: props.src },
+    shown: { key, src: props.src },
     next: null,
   }));
-  if ((frames.next ?? frames.shown).key !== props.documentKey) {
+  if ((frames.next ?? frames.shown).key !== key) {
     setFrames({
       shown: frames.shown,
-      next:
-        frames.shown.key === props.documentKey ? null : { key: props.documentKey, src: props.src },
+      next: frames.shown.key === key ? null : { key, src: props.src },
     });
   }
+  // The sandbox cannot reliably tell us whether this page contains unsaved input.
+  const stale =
+    props.standaloneReload && frames.shown.src !== props.src && frames.shown.key === key;
   const view = useOwnerWindow();
   const { next } = frames;
   const shownFrame = useRef<HTMLIFrameElement>(null);
@@ -338,7 +348,7 @@ function FileDocument(props: {
     return () => clearTimeout(timer);
   }, [next]);
   // The shown frame stays last so it paints on top and is never moved, which would reload it.
-  return (
+  const preview = (
     <div className="relative min-h-0 flex-1">
       {[next, frames.shown].map((revision) =>
         revision === null ? null : (
@@ -368,6 +378,25 @@ function FileDocument(props: {
         ),
       )}
     </div>
+  );
+  return (
+    <>
+      {stale ? (
+        <div
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 border-b px-3 py-1.5 text-xs"
+        >
+          <T>May be stale</T>
+          <InlineButton
+            disabled={props.standaloneReload !== "ready"}
+            onClick={() => setReload((value) => value + 1)}
+          >
+            <T>Reload · Discard changes</T>
+          </InlineButton>
+        </div>
+      ) : null}
+      {preview}
+    </>
   );
 }
 
