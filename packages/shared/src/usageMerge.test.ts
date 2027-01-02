@@ -137,6 +137,11 @@ describe("mergeUsage", () => {
       homePath: "cursor-account:0123abcd",
       volumeId: "0123abcd",
     };
+    const unreadAccount = {
+      provider: "cursor" as const,
+      hostId: "mac",
+      homePath: "cursor-account",
+    };
     const directory = {
       provider: "claude" as const,
       hostId: "mac",
@@ -148,7 +153,7 @@ describe("mergeUsage", () => {
           bucket({ provider: "cursor", sourcePath: account.homePath, costUsd: 3 }),
           bucket({ sourcePath: directory.homePath }),
         ],
-        [account, directory],
+        [account, unreadAccount, directory],
       );
     const merged = mergeUsage(
       [environment("env-a", usage()), environment("env-b", usage())],

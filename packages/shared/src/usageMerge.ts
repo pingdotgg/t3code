@@ -184,8 +184,9 @@ export function sourceIdentity(
   return (fingerprint) => find(fingerprintKey(fingerprint));
 }
 
+// A Grok Build source is an account, not a directory. Its path has no key until the first read ends.
 function isAccountSource(fingerprint: UsageSourceFingerprint): boolean {
-  return fingerprint.resolvedHomePath === `cursor-account:${fingerprint.volumeId}`;
+  return /^cursor-account(:|$)/.test(fingerprint.resolvedHomePath);
 }
 
 function bucketsForSource(summary: UsageSummary, source: UsageSource): readonly UsageBucket[] {
