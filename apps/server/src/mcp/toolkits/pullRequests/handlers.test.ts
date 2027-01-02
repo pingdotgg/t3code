@@ -46,6 +46,7 @@ import {
 } from "../../../../testkit/PullRequestFixtures.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as AgentPullRequestEnds from "../../../orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestSyncReactor from "../../../orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
@@ -213,6 +214,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       return { sequence: 1, storedEvents: [] };
     });
   const layerDependencies = Layer.mergeAll(
+    AgentPullRequestEnds.layer,
     Layer.succeed(
       PullRequestSyncReactor.PullRequestSyncReactor,
       PullRequestSyncReactor.PullRequestSyncReactor.of({
@@ -1093,7 +1095,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
 
     it.effect("keeps a bot's open details blocks and shortens the collapsed ones in them", () =>
       Effect.gen(function* () {
-        const collapsed = `<details class="open" open-x="1" title= open><summary>Log</summary>${"x".repeat(500)}</details>`;
+        const collapsed = `<details class="open" open-x="1" title= open><summary><img title='Was alt="Passed"' data-alt="Passed" alt='Failed'> Build</summary>${"x".repeat(500)}</details>`;
         const body = ['<details class="files" open>', '<details title="1 < 2 > 0" open>']
           .map((tag) => `${tag}\nNeeds approval: **pkg/proxy/OWNERS**\n\n${collapsed}\n</details>`)
           .join("\n\n");
@@ -1121,7 +1123,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           },
         });
         const read = yield* harness.call("pull_request_read", { include: ["comments"] });
-        const marker = `[Log: ${collapsed.length} characters left out, read with fullTextCursor]`;
+        const marker = `[Failed Build: ${collapsed.length} characters left out, read with fullTextCursor]`;
         expect(read.conversation?.comments?.[0]?.body).toBe(body.replaceAll(collapsed, marker));
       }),
     );
