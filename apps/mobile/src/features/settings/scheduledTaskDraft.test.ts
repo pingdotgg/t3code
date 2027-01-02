@@ -3,6 +3,7 @@ import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSch
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
+  hasScheduledTaskDraftChanges,
   changeDraftProject,
   editDraft,
   DEFAULT_SCHEDULE,
@@ -101,6 +102,21 @@ describe("scheduleFromDraft", () => {
       scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes }),
     ).toBeNull();
   });
+});
+
+it("counts a one-time run's date as a change only while Once is selected", () => {
+  const draft = (schedule: Partial<typeof DEFAULT_SCHEDULE>) =>
+    ({ schedule: { ...DEFAULT_SCHEDULE, ...schedule } }) as Parameters<
+      typeof hasScheduledTaskDraftChanges
+    >[0];
+  const runAt = "2027-01-02T09:00:00.000Z";
+  expect(hasScheduledTaskDraftChanges(draft({}), draft({ runAt }))).toBe(false);
+  expect(
+    hasScheduledTaskDraftChanges(
+      draft({ mode: "once", runAt }),
+      draft({ mode: "once", runAt: "2027-01-03T09:00:00.000Z" }),
+    ),
+  ).toBe(true);
 });
 
 describe("scheduled task worktree base", () => {

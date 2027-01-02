@@ -129,12 +129,9 @@ describe("scheduledTaskDraft", () => {
     expect(hasScheduledTaskDraftChanges(initial, { ...initial })).toBe(false);
     const schedule = { ...initial.schedule, runAt: "2027-01-02T09:00:00.000Z" };
     expect(hasScheduledTaskDraftChanges(initial, { ...initial, schedule })).toBe(false);
-    expect(
-      hasScheduledTaskDraftChanges(initial, {
-        ...initial,
-        schedule: { ...schedule, mode: "once" },
-      }),
-    ).toBe(true);
+    const once = { ...initial, schedule: { ...schedule, mode: "once" as const } };
+    const later = { ...once.schedule, runAt: "2027-01-03T09:00:00.000Z" };
+    expect(hasScheduledTaskDraftChanges(once, { ...once, schedule: later })).toBe(true);
     expect(
       hasScheduledTaskDraftChanges(initial, { ...initial, runtimeMode: "approval-required" }),
     ).toBe(true);

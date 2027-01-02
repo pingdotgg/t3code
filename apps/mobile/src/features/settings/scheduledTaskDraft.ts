@@ -197,7 +197,8 @@ function draftSignature(draft: ScheduledTaskDraft): string {
       .map((option) => [option.id, option.value]),
     draft.schedule.mode,
     draft.schedule.timeOfDay,
-    draft.schedule.runAt,
+    // Opening "once" fills in a suggested time that outlives the switch back, so it is no edit.
+    draft.schedule.mode === "once" ? draft.schedule.runAt : "",
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
     draft.schedule.maxDeliveryAgeMinutes,
