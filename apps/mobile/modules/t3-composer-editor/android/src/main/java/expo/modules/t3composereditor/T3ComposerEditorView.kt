@@ -96,6 +96,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   private var autoCorrect = true
   private var spellCheck = true
   private var nativeEventCount = 0
+  private var resetGeneration = 0
   private var dictationId = 0
   private var lastPasteEventCount = 0
 
@@ -133,6 +134,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteContext(
         payload + mapOf(
           "value" to editor.text.toString(),
+          "resetGeneration" to resetGeneration,
           "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "selection" to currentSelectionPayload(),
@@ -180,6 +182,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       onComposerPasteText(
         mapOf(
           "value" to editor.text.toString(),
+          "resetGeneration" to resetGeneration,
           "dictationId" to dictationId,
           "eventCount" to nativeEventCount,
           "text" to text,
@@ -216,6 +219,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           onComposerChange(
             mapOf(
               "value" to nextValue,
+              "resetGeneration" to resetGeneration,
               "dictationId" to dictationId,
               "selection" to selection,
               "eventCount" to nativeEventCount,
@@ -243,10 +247,18 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       return
     }
     val mostRecentEventCount = document.optInt("mostRecentEventCount", -1)
-    if (mostRecentEventCount < nativeEventCount) return
-
+    val nextGeneration = document.optInt("resetGeneration", 0)
+    val isReset = nextGeneration > resetGeneration
     val value = document.optString("value")
-    if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
+    if (isReset) {
+      // JS drops outstanding edits from the previous draft, including pending pastes.
+      resetGeneration = nextGeneration
+      nativeEventCount = mostRecentEventCount
+      lastPasteEventCount = 0
+    } else {
+      if (nextGeneration < resetGeneration || mostRecentEventCount < nativeEventCount) return
+      if (document.optBoolean("isNativeEcho") && editor.text.toString() != value) return
+    }
 
     dictationId = document.optInt("dictationId", 0)
     val nextTokensJson = document.optString("tokensJson", "[]")
@@ -254,11 +266,12 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     val requestedSelection = document.optJSONObject("selection")
     val previousSelectionStart = editor.selectionStart.coerceAtLeast(0)
     val previousSelectionEnd = editor.selectionEnd.coerceAtLeast(0)
-    val valueChanged = editor.text.toString() != value
+    // setText also ends the keyboard session, so Android drops late dictation from the old draft.
+    val replacesText = isReset || editor.text.toString() != value
 
     applyingNativeValue = true
     try {
-      if (valueChanged) {
+      if (replacesText) {
         editor.setText(value)
       }
       tokensJson = nextTokensJson
@@ -269,7 +282,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
           requestedSelection.optInt("start", previousSelectionStart),
           requestedSelection.optInt("end", previousSelectionEnd),
         )
-      } else if (valueChanged) {
+      } else if (replacesText) {
         applySelection(previousSelectionStart, previousSelectionEnd)
       }
     } finally {
@@ -412,6 +425,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
   fun readState(): Map<String, Any> =
     mapOf(
       "value" to editor.text.toString(),
+      "resetGeneration" to resetGeneration,
       "dictationId" to dictationId,
       "selection" to currentSelectionPayload(),
       "eventCount" to nativeEventCount,
@@ -483,6 +497,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerSelectionChange(
       mapOf(
         "value" to editor.text.toString(),
+        "resetGeneration" to resetGeneration,
         "dictationId" to dictationId,
         "selection" to currentSelectionPayload(start, end),
         "eventCount" to nativeEventCount,
