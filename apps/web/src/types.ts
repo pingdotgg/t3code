@@ -97,6 +97,8 @@ export interface ChatMessage {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
+  /** The question this message answers. */
+  readonly answeredQuestion?: import("@t3tools/client-runtime/work-log/user-input").AnsweredQuestionItem;
 }
 
 export interface ProposedPlan {

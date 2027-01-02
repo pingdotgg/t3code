@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/secret-request";
 import * as Atom from "effect/reactivity/Atom";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
+import { QuestionReplyLayout } from "./QuestionAnswerHistory";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -2890,6 +2891,20 @@ function renderFeedEntry(
         !renderedText.trim() &&
         visibleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null) &&
         pendingBubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
+      const renderContent = (text: string) => (
+        <UserMessageContent
+          text={text}
+          environmentId={props.environmentId}
+          context={message.context}
+          markdownStyles={styles}
+          reviewCommentColors={props.reviewCommentColors}
+          skills={props.skills}
+          linkHandlers={props.markdownLinkHandlers}
+          renderImage={props.renderMarkdownImage}
+          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
+          reply={message.projectedItem}
+        />
+      );
       const hasBubble =
         fileCards === null &&
         (foldRowId !== null ||
@@ -3077,7 +3092,7 @@ function renderFeedEntry(
                           // Linked titles can change the line count without updating the message.
                           hasThreadLinks(renderedText)
                             ? null
-                            : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}`
+                            : `${props.environmentId}\0${message.id}\0${message.updatedAt}\0${renderedText.length}\0${message.context?.records.length ?? 0}${message.questionReply ? "\0reply" : ""}`
                         }
                         availableWidth={bubbleContentMaxWidth}
                         typographyKey={`${props.workRowSizing.textSizeKey}:${styles.nativeTextStyle.fontFamily ?? ""}:${styles.nativeTextStyle.monoFontFamily}`}
@@ -3088,18 +3103,23 @@ function renderFeedEntry(
                         }
                         bubbleColor={userBubbleColor}
                       >
-                        <UserMessageContent
-                          text={renderedText}
-                          environmentId={props.environmentId}
-                          context={message.context}
-                          markdownStyles={styles}
-                          reviewCommentColors={props.reviewCommentColors}
-                          skills={props.skills}
-                          linkHandlers={props.markdownLinkHandlers}
-                          renderImage={props.renderMarkdownImage}
-                          onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
-                          reply={message.projectedItem}
-                        />
+                        {message.questionReply ? (
+                          <View className="gap-4">
+                            {message.questionReply.map(({ id, question, answer }) => (
+                              <QuestionReplyLayout
+                                key={id}
+                                inBubble
+                                lineHeight={styles.nativeTextStyle.lineHeight}
+                                question={
+                                  <View className="opacity-70">{renderContent(question)}</View>
+                                }
+                                answer={answer ? renderContent(answer) : null}
+                              />
+                            ))}
+                          </View>
+                        ) : (
+                          renderContent(renderedText)
+                        )}
                       </CollapsibleUserMessageBody>
                     </MarkdownImageAvailableWidthContext>
                   ) : null}

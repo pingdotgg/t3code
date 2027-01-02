@@ -45,6 +45,7 @@ import {
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   getQuestionAnswerHistory,
+  type QuestionReplyPart,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
@@ -351,6 +352,19 @@ const USER_BUBBLE_LAYOUT = {
   paddingTop: 10,
   paddingBottom: 10,
 } as const;
+const REPLY_LIST_LAYOUT = { gap: 16 } as const;
+const REPLY_LAYOUT = { gap: 8 } as const;
+const REPLY_QUESTION_LAYOUT = { paddingLeft: 12 } as const;
+const REPLY_ANSWER_LAYOUT = { paddingLeft: 22 } as const;
+const REPLY_RAIL_LAYOUT = { position: "absolute", top: 0, bottom: 0, left: 0, width: 2 } as const;
+const REPLY_CHECK_LAYOUT = {
+  position: "absolute",
+  top: 0,
+  left: 0,
+  height: 22,
+  justifyContent: "center",
+} as const;
+const REPLY_QUESTION_STYLE = { opacity: 0.7 } as const;
 const AUTOMATION_BUBBLE_COLLAPSED_LAYOUT = { maxWidth: "100%" } as const;
 const AUTOMATION_BUBBLE_EXPANDED_LAYOUT = { alignSelf: "stretch" } as const;
 const AUTOMATION_HEADER_LAYOUT = {
@@ -456,6 +470,8 @@ const SENT_MESSAGE_OUTER = {
 interface TimelineThemeStyles {
   readonly userBubble: { readonly background: string; readonly cornerRadius: 20 };
   readonly divider: { readonly background: string };
+  readonly replyRail: { readonly background: string; readonly cornerRadius: 1 };
+  readonly bubbleReplyRail: { readonly background: string; readonly cornerRadius: 1 };
   readonly skeletonIcon: { readonly background: string; readonly cornerRadius: 4 };
   readonly skeletonBar: { readonly background: string; readonly cornerRadius: 5 };
 }
@@ -466,6 +482,11 @@ function getTimelineThemeStyles(theme: Theme): TimelineThemeStyles {
     cached = {
       userBubble: { background: theme.userBubble, cornerRadius: 20 },
       divider: { background: theme.borderSubtle },
+      replyRail: { background: colorWithAlpha(theme.foreground, 0.15), cornerRadius: 1 },
+      bubbleReplyRail: {
+        background: colorWithAlpha(theme.userBubbleForeground, 0.2),
+        cornerRadius: 1,
+      },
       skeletonIcon: { background: theme.subtleStrong, cornerRadius: 4 },
       skeletonBar: { background: theme.subtleStrong, cornerRadius: 5 },
     };
@@ -529,6 +550,72 @@ export function isAutomationMessage(
   return attribution === "automation" || attribution === "agent";
 }
 
+/** A question beside a rail over its answer beside a check. */
+function QuestionReplyLayout(props: {
+  readonly question: ReactNode;
+  readonly answer: ReactNode;
+  readonly inBubble?: boolean;
+  readonly children?: ReactNode;
+}) {
+  const theme = useTheme();
+  const styles = getTimelineThemeStyles(theme);
+  return (
+    <View layout={REPLY_LAYOUT}>
+      {props.question ? (
+        <View layout={REPLY_QUESTION_LAYOUT}>
+          <View
+            layout={REPLY_RAIL_LAYOUT}
+            style={props.inBubble ? styles.bubbleReplyRail : styles.replyRail}
+          />
+          {props.question}
+        </View>
+      ) : null}
+      {props.answer ? (
+        <View layout={REPLY_ANSWER_LAYOUT}>
+          <View layout={REPLY_CHECK_LAYOUT}>
+            <Icon
+              name="checkmark"
+              size={16}
+              color={props.inBubble ? theme.userBubbleForegroundMuted : theme.muted}
+            />
+          </View>
+          {props.answer}
+        </View>
+      ) : null}
+      {props.children}
+    </View>
+  );
+}
+
+/** One question or answer of a reply. Its citations stay in the chips above the reply. */
+function QuestionReplyText(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly source: string;
+  readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
+}) {
+  const { workspaceRoot } = useActions();
+  const theme = useTheme();
+  const source = withSecretNames(props.source);
+  const shown = withoutAssistantCitations(
+    replaceComposerContextReferences(source, (reference) => reference.label || reference.kind),
+  );
+  if (shown.trim().length === 0) return null;
+  const markdown = userMessageMarkdown(source, shown);
+  return markdown !== null ? (
+    <MessageMarkdown
+      threadRef={props.threadRef}
+      workspaceRoot={workspaceRoot}
+      text={markdown}
+      variant="userBubble"
+      reply={props.reply}
+    />
+  ) : (
+    <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
+      {shown}
+    </Text>
+  );
+}
+
 function UserMessageBubbleContent(props: {
   readonly threadRef: ScopedThreadRef;
   readonly citations: ReturnType<typeof collectAssistantCitations>;
@@ -545,6 +632,7 @@ function UserMessageBubbleContent(props: {
   }>;
   /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
   readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
+  readonly questionReply?: ReadonlyArray<QuestionReplyPart> | undefined;
 }) {
   const { workspaceRoot, threadRef } = useActions();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -620,7 +708,34 @@ function UserMessageBubbleContent(props: {
           />
         ),
       )}
-      {props.markdown !== null ? (
+      {props.questionReply ? (
+        <View layout={REPLY_LIST_LAYOUT}>
+          {props.questionReply.map(({ id, question, answer }) => (
+            <QuestionReplyLayout
+              key={id}
+              inBubble
+              question={
+                <View style={REPLY_QUESTION_STYLE}>
+                  <QuestionReplyText
+                    threadRef={props.threadRef}
+                    source={question}
+                    reply={props.reply}
+                  />
+                </View>
+              }
+              answer={
+                answer ? (
+                  <QuestionReplyText
+                    threadRef={props.threadRef}
+                    source={answer}
+                    reply={props.reply}
+                  />
+                ) : null
+              }
+            />
+          ))}
+        </View>
+      ) : props.markdown !== null ? (
         <MessageMarkdown
           threadRef={props.threadRef}
           workspaceRoot={workspaceRoot}
@@ -807,6 +922,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 shown={shown}
                 quotes={body.quotes}
                 reply={message.projectedItem}
+                questionReply={message.questionReply}
               />
             </View>
           ) : null}
@@ -1013,6 +1129,7 @@ const UserMessage = memo(function UserMessage(props: {
               shown={shown}
               quotes={body.quotes}
               reply={message.projectedItem}
+              questionReply={message.questionReply}
             />
           </View>
         ) : null}
@@ -1462,25 +1579,33 @@ function WorkRowDetail(props: {
     const questions = userInputRequestQuestions(row.projectedItem.item);
     const { entries } = getQuestionAnswerHistory(answer, questions, m);
     return (
-      <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 8 }}>
+      <View layout={{ paddingLeft: 26, paddingTop: 8, paddingBottom: 4, gap: 12 }}>
         {entries.map(({ id, question, text, attachments }) => (
-          <View key={id} layout={{ gap: 4 }}>
-            {question ? (
-              <Text fontSize={14} color={theme.muted}>
-                {question}
-              </Text>
-            ) : null}
-            {text ? (
-              <Text fontSize={14} color={theme.foreground} layout={{ marginLeft: 12 }}>
-                {text}
-              </Text>
-            ) : null}
-            {attachments.map((attachment) => (
-              <Text key={attachment.id} fontSize={14} color={theme.foreground}>
-                {attachment.name}
-              </Text>
-            ))}
-          </View>
+          <QuestionReplyLayout
+            key={id}
+            question={
+              question ? (
+                <Text fontSize={14} color={theme.muted}>
+                  {question}
+                </Text>
+              ) : null
+            }
+            answer={
+              text ? (
+                <Text fontSize={14} lineHeight={22} color={theme.foreground}>
+                  {text}
+                </Text>
+              ) : null
+            }
+          >
+            {attachments.length > 0
+              ? attachments.map((attachment) => (
+                  <Text key={attachment.id} fontSize={14} color={theme.foreground}>
+                    {attachment.name}
+                  </Text>
+                ))
+              : null}
+          </QuestionReplyLayout>
         ))}
       </View>
     );
