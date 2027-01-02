@@ -531,9 +531,9 @@ export function partitionPullRequestsWithPriority<Entry extends PullRequestListE
   // Matched by URL: each list may hold the pull request under a different environment.
   const authoredByKey = new Map(authored.map((entry) => [entry.url.toLowerCase(), entry]));
   const reviewByKey = new Map(
-    reviewRequested.flatMap((entry) =>
-      authoredByKey.has(entry.url.toLowerCase()) ? [] : [[entry.url.toLowerCase(), entry] as const],
-    ),
+    reviewRequested
+      .map((entry) => [entry.url.toLowerCase(), entry] as const)
+      .filter(([key]) => !authoredByKey.has(key)),
   );
   const others: Entry[] = [];
   for (const entry of entries) {

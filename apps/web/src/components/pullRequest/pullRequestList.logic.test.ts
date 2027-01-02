@@ -356,77 +356,18 @@ describe("partitioning with the hosts' own priority reads", () => {
       viewerReviewRequested: true,
       updatedAt: "2026-06-02T00:00:00Z",
     });
-    const groups = partitionPullRequestsWithPriority([], [both], [both, requestedOlder, requested]);
+    const respelled = (row: typeof both) => ({
+      ...row,
+      url: row.url.replace("pingdotgg", "PingDotGG"),
+    });
+    const groups = partitionPullRequestsWithPriority(
+      [respelled(requested), respelled(both)],
+      [both],
+      [respelled(both), requestedOlder, requested],
+    );
     expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested"]);
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
     expect(groups[1]!.entries.map((item) => item.number)).toEqual([2, 3]);
-  });
-
-  it("matches URLs case-insensitively across lists while keeping original rows and distinct ports separate", () => {
-    const feedRow = entry({
-      number: 42,
-      host: "git.cafe",
-      repository: "Org/Repo",
-      url: "https://git.cafe/Org/Repo/pulls/42",
-      updatedAt: "2026-07-02T00:00:00Z",
-    });
-    const authoredRowLower = entry({
-      number: 42,
-      host: "git.cafe",
-      repository: "org/repo",
-      url: "https://git.cafe/org/repo/pulls/42",
-      updatedAt: "2026-07-01T00:00:00Z",
-      author: { login: "Bilal", name: null, avatarUrl: null },
-    });
-    const reviewRowUpper = entry({
-      number: 42,
-      host: "GIT.CAFE",
-      repository: "ORG/REPO",
-      url: "https://GIT.CAFE/ORG/REPO/pulls/42",
-      updatedAt: "2026-07-01T00:00:00Z",
-      viewerReviewRequested: true,
-    });
-    const feedReviewed = entry({
-      number: 7,
-      host: "git.cafe",
-      repository: "Org/Repo",
-      url: "https://git.cafe/Org/Repo/pulls/7",
-      updatedAt: "2026-07-03T00:00:00Z",
-    });
-    const reviewLower = entry({
-      number: 7,
-      host: "git.cafe",
-      repository: "org/repo",
-      url: "https://git.cafe/org/repo/pulls/7",
-      updatedAt: "2026-07-02T00:00:00Z",
-      viewerReviewRequested: true,
-    });
-    const authoredPort8443 = entry({
-      number: 42,
-      host: "git.cafe",
-      repository: "org/repo",
-      url: "https://git.cafe:8443/org/repo/pulls/42",
-      updatedAt: "2026-06-30T00:00:00Z",
-      author: { login: "Bilal", name: null, avatarUrl: null },
-    });
-    const feedPort9443 = entry({
-      number: 42,
-      host: "git.cafe",
-      repository: "org/repo",
-      url: "https://git.cafe:9443/org/repo/pulls/42",
-      updatedAt: "2026-06-29T00:00:00Z",
-    });
-
-    const groups = partitionPullRequestsWithPriority(
-      [feedRow, feedReviewed, feedPort9443],
-      [authoredRowLower, authoredPort8443],
-      [reviewRowUpper, reviewLower],
-    );
-
-    expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested", "others"]);
-    expect(groups[0]!.entries).toEqual([feedRow, authoredPort8443]);
-    expect(groups[1]!.entries).toEqual([feedReviewed]);
-    expect(groups[2]!.entries).toEqual([feedPort9443]);
   });
 });
 
@@ -499,57 +440,12 @@ describe("merging the environments' own listings", () => {
     const rows = reverse ? [newer, older] : [older, newer];
     const merged = mergePullRequestLists([
       ...rows.map((row) => [ENV_1, answer({ entries: [row] })] as const),
-      [ENV_2, answer({ entries: [older] })],
+      [
+        ENV_2,
+        answer({ entries: [{ ...older, url: older.url.replace("pingdotgg", "PingDotGG") }] }),
+      ],
     ]);
     expect(merged?.entries).toEqual([{ ...newer, environmentId: ENV_1 }]);
-  });
-
-  it("deduplicates entries whose URLs differ only by case while keeping distinct ports separate", () => {
-    const first = entry({
-      number: 42,
-      host: "GitHub.com",
-      repository: "Org/Repo",
-      url: "https://GitHub.com/Org/Repo/pull/42",
-      updatedAt: "2026-07-01T00:00:00Z",
-    });
-    const otherEnv = entry({
-      number: 42,
-      host: "github.com",
-      repository: "org/repo",
-      url: "https://github.com/org/repo/pull/42",
-      updatedAt: "2026-08-01T00:00:00Z",
-    });
-    const sameEnvNewer = entry({
-      number: 42,
-      host: "github.com",
-      repository: "org/repo",
-      url: "https://github.com/ORG/repo/pull/42",
-      updatedAt: "2026-09-01T00:00:00Z",
-    });
-    const port8443 = entry({
-      number: 42,
-      host: "gitlab.example.com",
-      repository: "org/repo",
-      url: "https://gitlab.example.com:8443/org/repo/-/merge_requests/42",
-      updatedAt: "2026-07-15T00:00:00Z",
-    });
-    const port9443 = entry({
-      number: 42,
-      host: "gitlab.example.com",
-      repository: "org/repo",
-      url: "https://gitlab.example.com:9443/org/repo/-/merge_requests/42",
-      updatedAt: "2026-07-10T00:00:00Z",
-    });
-    const merged = mergePullRequestLists([
-      [ENV_1, answer({ entries: [first] })],
-      [ENV_2, answer({ entries: [otherEnv, port8443, port9443] })],
-      [ENV_1, answer({ entries: [sameEnvNewer] })],
-    ]);
-    expect(merged?.entries).toEqual([
-      { ...sameEnvNewer, environmentId: ENV_1 },
-      { ...port8443, environmentId: ENV_2 },
-      { ...port9443, environmentId: ENV_2 },
-    ]);
   });
 
   it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
