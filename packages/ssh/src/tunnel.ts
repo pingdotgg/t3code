@@ -76,13 +76,15 @@ const REMOTE_LAUNCH_BASE_TIMEOUT_MS = 90_000;
 // Matches the node-script launch command's ssh run without the launch lock wait.
 const SSH_TUNNEL_CONNECT_TIMEOUT_MS = REMOTE_LAUNCH_BASE_TIMEOUT_MS;
 const SSH_TUNNEL_FORWARD_PROBE_INTERVAL_MS = 100;
-// Cold archive launches download and extract ~70 MB and may wait on an install lock.
-// Lock waits must outlast both downloads and extraction; SSH must outlast install or wait plus readiness.
-// Leave slack for verification and extraction, which have no timeout.
+// Allow a ~200 MB archive at 100 KB/s. curl gives up after 240s below 50 KB/s, which cannot
+// finish in time. The window is long because a retry starts over instead of resuming.
 const REMOTE_ARCHIVE_CHECKSUMS_SECONDS = 30;
-const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 240;
-const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS = 360;
-const REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS = 900_000;
+const REMOTE_ARCHIVE_DOWNLOAD_SECONDS = 35 * 60;
+// The extra 90s covers verification and extraction, which have no timeout.
+const REMOTE_ARCHIVE_LOCK_WAIT_SECONDS =
+  REMOTE_ARCHIVE_CHECKSUMS_SECONDS + REMOTE_ARCHIVE_DOWNLOAD_SECONDS + 90;
+// A lock holder can fail late, leaving the waiter to perform a full install of its own.
+const REMOTE_ARCHIVE_INSTALL_TIMEOUT_MS = 2 * REMOTE_ARCHIVE_LOCK_WAIT_SECONDS * 1000;
 const REMOTE_REUSE_READY_TIMEOUT_MS = 2_000;
 const REMOTE_PID_EXIT_WAIT_MS = 2_000;
 // The server answers HTTP before it writes server-runtime.json, which is how
@@ -725,7 +727,7 @@ if ! t3_runtime_ready; then
   fi
   T3_STAGING="$(mktemp -d "$HOME/.t3/runtime/versions/.staging-XXXXXX")"
   t3_fetch() {
-    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --max-time "$3" "$1" -o "$2"
+    if command -v curl >/dev/null 2>&1; then curl -fsSL --connect-timeout 30 --speed-limit 51200 --speed-time 240 --max-time "$3" "$1" -o "$2"
     elif command -v wget >/dev/null 2>&1; then wget -q --timeout=30 --tries=1 "$1" -O "$2"
     else printf 'Remote host needs curl or wget to download %s.\\n' "$T3_ARCHIVE" >&2; exit 1
     fi || {
@@ -1534,10 +1536,9 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     const result = yield* runSshCommand(target, {
       remoteCommandArgs: remoteLoginShellArgs(launchArgs),
       stdin: buildRemoteLaunchScript(runner),
-      // The fixed archive budget must cover migration grace for the lock holder and our launch.
-      timeoutMs: isNodeScriptRunner(runner)
-        ? REMOTE_LAUNCH_TIMEOUT_MS
-        : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS + 2 * REMOTE_MIGRATION_GRACE_MS,
+      timeoutMs:
+        REMOTE_LAUNCH_TIMEOUT_MS +
+        (isNodeScriptRunner(runner) ? 0 : REMOTE_ARCHIVE_INSTALL_TIMEOUT_MS),
       ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
@@ -1597,7 +1598,9 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
   const result = yield* runSshCommand(target, {
     remoteCommandArgs: remoteLoginShellArgs(),
     stdin: buildRemotePairingScript(stateKey, runner),
-    ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
+    ...(isNodeScriptRunner(runner)
+      ? {}
+      : { timeoutMs: REMOTE_ARCHIVE_INSTALL_TIMEOUT_MS + REMOTE_LAUNCH_BASE_TIMEOUT_MS }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
     ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
