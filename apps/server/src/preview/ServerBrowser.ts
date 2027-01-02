@@ -81,6 +81,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Exit from "effect/Exit";
+import * as HttpServer from "effect/http/HttpServer";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -94,7 +95,10 @@ import type {
 } from "playwright-core";
 
 import { PENDING_ATTACHMENT_THREAD_SEGMENT } from "../attachmentStore.ts";
+import * as AssetAccess from "../assets/AssetAccess.ts";
+import type * as AssetSigner from "../assets/AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
+import { loopbackUrlHostForAddress } from "../startupAccess.ts";
 import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
@@ -672,6 +676,26 @@ const make = Effect.gen(function* () {
   const launchServices = yield* Effect.context<
     ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
   >();
+  const runAssetPromise = Effect.runPromiseWith(yield* Effect.context<AssetSigner.AssetSigner>());
+  const { address } = yield* HttpServer.HttpServer;
+  const listenOrigin =
+    typeof address !== "string" && "port" in address
+      ? `http://${loopbackUrlHostForAddress(address)}:${address.port}`
+      : null;
+  // Clients resolve this server's file links on their own origin, which this machine may not
+  // reach. Headless tabs load them from where the server listens and keep the client's URL.
+  // A page can read its own token, so only an origin a user or agent opened such a link on counts;
+  // otherwise a workspace file could show itself under any site's address.
+  const clientAssetOrigins = new Set<string>();
+  const signedAssetUrl = async (url: string) =>
+    listenOrigin === null
+      ? null
+      : runAssetPromise(AssetAccess.rebaseSignedAssetUrl(url, listenOrigin));
+  const rebaseAssetUrl = async (url: string) =>
+    clientAssetOrigins.has(URL.parse(url)?.origin ?? "") ? signedAssetUrl(url) : null;
+  const allowAssetOrigin = async (url: string) => {
+    if (await signedAssetUrl(url)) clientAssetOrigins.add(new URL(url).origin);
+  };
   // sudo resets the environment, so the command has to name this server's home.
   const setupCommand = yield* resolveRootCliCommand(PreviewBrowserHost.SETUP_SUBCOMMAND, [
     "--base-dir",
@@ -1489,11 +1513,30 @@ const make = Effect.gen(function* () {
       caughtUp: Promise.resolve(),
     };
     if (!desktop)
-      cdp.on("Fetch.authRequired", (event) =>
-        requestAuth(tab, event.requestId, event.authChallenge),
-      );
+      cdp.on("Fetch.authRequired", ({ requestId, resourceType, authChallenge }) => {
+        if (resourceType === "Document") return requestAuth(tab, requestId, authChallenge);
+        // Asset interception also pauses subresources, which never ask to sign in.
+        const authChallengeResponse = { response: "Default" } as const;
+        void cdp
+          .send("Fetch.continueWithAuth", { requestId, authChallengeResponse })
+          .catch(Function.constVoid);
+      });
     // Desktop tabs keep the desktop shell's own handling of HTTP auth.
-    await answered(installPdfDocumentNavigation(cdp, { handleAuthRequests: !desktop }));
+    await answered(
+      installPdfDocumentNavigation(cdp, {
+        handleAuthRequests: !desktop,
+        rebaseAssetUrl: desktop || listenOrigin === null ? null : rebaseAssetUrl,
+      }),
+    );
+    // A page chooses its popup's address, so a popup never adds an origin.
+    if (snapshot.navStatus._tag === "Loading" && snapshot.openerTabId === undefined)
+      await allowAssetOrigin(snapshot.navStatus.url);
+    // A popup's first request precedes interception, so this server's own file link can have failed.
+    const failedUrl = adopted
+      ? (await cdp.send("Page.getFrameTree")).frameTree.frame.unreachableUrl
+      : undefined;
+    const errorPageUrl = page.url();
+    const retryUrl = failedUrl && (await rebaseAssetUrl(failedUrl)) ? failedUrl : undefined;
     // The desktop's page is already a normal browser. A popup's first request
     // precedes this override, so its Sec-CH-UA brands still name HeadlessChrome.
     if (!desktop) await contextsProvider.presentAsChrome(cdp, host);
@@ -1734,16 +1777,20 @@ const make = Effect.gen(function* () {
       void page.waitForLoadState("load").then(() => reportLoaded(tab), Function.constVoid);
     }
     // Existing desktop and popup PDFs can start loading before interception attaches.
-    if (
+    const url =
       snapshot.navStatus._tag === "Loading" &&
       ((!adopted && !desktop) || isPdfAssetUrl(snapshot.navStatus.url))
-    ) {
+        ? snapshot.navStatus.url
+        : // The opener can have sent the popup elsewhere during setup. Keep that newer page.
+          tab.navigationGeneration === 0 && page.url() === errorPageUrl
+          ? retryUrl
+          : undefined;
+    if (url !== undefined) {
       tab.loading = true;
-      const initialUrl = URL.parse(snapshot.navStatus.url);
+      const initialUrl = URL.parse(url);
       if (initialUrl) initialUrl.hash = "";
       tab.pendingInitialRequestUrl = initialUrl?.href ?? null;
       const options = { waitUntil: "commit", timeout: NAVIGATION_TIMEOUT_MS } as const;
-      const url = snapshot.navStatus.url;
       tab.initialNavigation = settleOnAuth(tab, () =>
         ((desktop || adopted) && page.url() === url
           ? page.reload(options)
@@ -2724,6 +2771,7 @@ const make = Effect.gen(function* () {
         message: "A browser dialog is pending. Read preview_status and use preview_dialog first.",
         reason: "dialogPending",
       });
+    await allowAssetOrigin(url);
     const navigation = settleOnAuth(tab, () =>
       tab.page.goto(url, { timeout: remaining(), waitUntil: "commit" }),
     );
@@ -4060,6 +4108,7 @@ const make = Effect.gen(function* () {
           const url = normalizePreviewUrl(message.url);
           tab.pendingInitialRequestUrl = null;
           await leaveBusyPage(tab, session);
+          await allowAssetOrigin(url);
           tab.control.trackUntilHandoff(
             settleOnAuth(tab, () => tab.page.goto(url, VIEWER_NAVIGATION_OPTIONS)),
           );

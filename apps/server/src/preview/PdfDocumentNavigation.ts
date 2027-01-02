@@ -18,7 +18,14 @@ export const isPdfAssetUrl = (url: string) => {
  */
 export async function installPdfDocumentNavigation(
   cdp: CDPSession,
-  { handleAuthRequests }: { readonly handleAuthRequests: boolean },
+  {
+    handleAuthRequests,
+    rebaseAssetUrl,
+  }: {
+    readonly handleAuthRequests: boolean;
+    /** Where this machine loads one of the server's own asset links; null leaves the request. */
+    readonly rebaseAssetUrl: ((url: string) => Promise<string | null>) | null;
+  },
 ) {
   const nativeViewer = await cdp.send("Runtime.evaluate", {
     expression: "navigator.pdfViewerEnabled",
@@ -33,6 +40,12 @@ export async function installPdfDocumentNavigation(
     const { requestId, request, frameId } = event;
     const proceed = () => cdp.send("Fetch.continueRequest", { requestId });
     void (async () => {
+      // Only response-stage pauses carry a status or an error.
+      if (event.responseStatusCode === undefined && event.responseErrorReason === undefined) {
+        const url = request.method === "GET" ? await rebaseAssetUrl?.(request.url) : null;
+        await (url ? cdp.send("Fetch.continueRequest", { requestId, url }) : proceed());
+        return;
+      }
       if (
         !interceptPdfs ||
         request.method !== "GET" ||
@@ -75,7 +88,7 @@ export async function installPdfDocumentNavigation(
       });
     })().catch(() => proceed().catch(Function.constVoid));
   });
-  // Only document navigations pause; the client's PDF fetch gets the original bytes.
+  // Only documents pause at the response; the client's PDF fetch gets the original bytes.
   await cdp.send("Fetch.enable", {
     patterns: [
       ...(interceptPdfs
@@ -89,6 +102,9 @@ export async function installPdfDocumentNavigation(
         : []),
       ...(handleAuthRequests
         ? [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" } as const]
+        : []),
+      ...(rebaseAssetUrl
+        ? [{ urlPattern: "*/api/assets/*", requestStage: "Request" } as const]
         : []),
     ],
     handleAuthRequests,
