@@ -22,7 +22,12 @@ import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { markStartupPhase } from "../../platform/startupTrace.ts";
 import { environmentCatalog } from "../../state/environmentCatalog.ts";
-import { loadPreferences, preferencesAtom, readPreferences } from "../../state/preferences.ts";
+import {
+  loadPreferences,
+  preferencesAtom,
+  preferencesLoadedAtom,
+  readPreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import {
@@ -95,13 +100,18 @@ const readAgentActivitySnapshotCommand = createRuntimeCommand(connectionAtomRunt
     ),
 });
 
+/** Undefined until the saved preferences are read, so a saved filter is not a change at launch. */
 const liveActivityEnvironmentAtom = Atom.make((get) =>
-  liveActivityEnvironmentId(
-    get(preferencesAtom).threadListFilters.environmentId,
-    get(environmentCatalog.catalogValueAtom),
-  ),
+  get(preferencesLoadedAtom)
+    ? liveActivityEnvironmentId(
+        get(preferencesAtom).threadListFilters.environmentId,
+        get(environmentCatalog.catalogValueAtom),
+      )
+    : undefined,
 );
 let stopEnvironmentListener: (() => void) | null = null;
+/** The filter the current cards were made for. Undefined until the preferences are read. */
+let activityEnvironment: EnvironmentId | null | undefined;
 
 let session: PushRegistrationSession | null = null;
 let generation = 0;
@@ -392,6 +402,9 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
   const current = session;
   const expected = generation;
   if (current === null) return;
+  // The snapshot is read through the saved filter.
+  await loadPreferences();
+  if (expected !== generation) return;
   // An old card can finish registering after its replacement starts reading the snapshot.
   const refresh = ++activityRefreshes;
   const isCurrent = () => generation === expected && refresh === activityRefreshes;
@@ -409,7 +422,7 @@ async function reconcileAgentActivityAndLiveActivities(): Promise<void> {
     pendingFilterChange = "snapshot";
   }
   const environmentId =
-    Platform.OS === "ios" ? appAtomRegistry.get(liveActivityEnvironmentAtom) : null;
+    Platform.OS === "ios" ? (appAtomRegistry.get(liveActivityEnvironmentAtom) ?? null) : null;
   const refreshWidget = async () => {
     if (!isCurrent()) return undefined;
     const snapshot = await fetchAgentActivitySnapshot(current, environmentId);
@@ -626,7 +639,13 @@ export function setPushRegistrationSession(next: PushRegistrationSession | null)
   }
   ensureLiveActivityTokenListener();
   if (Platform.OS === "ios") {
-    stopEnvironmentListener ??= appAtomRegistry.subscribe(liveActivityEnvironmentAtom, () => {
+    activityEnvironment = appAtomRegistry.get(liveActivityEnvironmentAtom);
+    stopEnvironmentListener ??= appAtomRegistry.subscribe(liveActivityEnvironmentAtom, (next) => {
+      if (next === undefined || next === activityEnvironment) return;
+      const first = activityEnvironment === undefined;
+      activityEnvironment = next;
+      // The first value is the saved filter arriving, not the user changing it.
+      if (first) return;
       pendingFilterChange = endLiveActivities();
       void reconcileAgentActivityAndLiveActivities().catch(() => undefined);
     });
