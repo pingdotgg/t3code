@@ -1,6 +1,10 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- This isolated Electron preload does not run inside an Effect runtime.
 import { ipcRenderer } from "electron";
-import { matchesKeybindingShortcut, resolveEventKeys } from "@t3tools/shared/keybindingMatching";
+import {
+  isMacPlatform,
+  matchesKeybindingShortcut,
+  resolveEventKeys,
+} from "@t3tools/shared/keybindingMatching";
 import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewAnnotationVoiceConfig,
@@ -44,6 +48,10 @@ import {
   HUMAN_INPUT_CHANNEL,
   POINTER_DOWN_HOST_CHANNEL,
   REPORT_FOCUS_CHANNEL,
+  SECURE_INPUT_CHECK_CHANNEL,
+  SECURE_INPUT_HELD_CHANNEL,
+  SECURE_INPUT_RELEASED_CHANNEL,
+  SECURE_INPUT_STALE_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_POINTER_CHANNEL,
@@ -248,6 +256,42 @@ const reportFrameFocus = (): void => {
   if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
 };
 ipcRenderer.on(REPORT_FOCUS_CHANNEL, reportFrameFocus);
+
+// See releaseSecureInput in HostedBrowserWebview. The host remembers across pages that a password
+// field was focused, and the next page says whether it has focused anything itself.
+const reportPasswordFocus = (event: FocusEvent): void => {
+  let target = event.target;
+  if (target instanceof Element && target.shadowRoot) target = event.composedPath()[0] ?? null;
+  if (target instanceof HTMLInputElement && target.type === "password") {
+    ipcRenderer.sendToHost(SECURE_INPUT_HELD_CHANNEL);
+  }
+};
+if (isMacPlatform(navigator.platform)) {
+  window.addEventListener("focusin", reportPasswordFocus, true);
+}
+ipcRenderer.on(SECURE_INPUT_CHECK_CHANNEL, () => {
+  // Chromium applies `autofocus` before frame callbacks.
+  requestAnimationFrame(() => {
+    if (document.activeElement?.matches("body, a, button")) {
+      ipcRenderer.sendToHost(SECURE_INPUT_STALE_CHANNEL);
+    }
+  });
+});
+/** A field focused while the host released it has to report itself again, which needs a change. */
+ipcRenderer.on(SECURE_INPUT_RELEASED_CHANNEL, () => {
+  let field = document.activeElement;
+  while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+  if (!(field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement)) return;
+  const input = field;
+  const inputMode = input.getAttribute("inputmode");
+  input.inputMode = inputMode === "none" ? "text" : "none";
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (inputMode === null) input.removeAttribute("inputmode");
+      else input.setAttribute("inputmode", inputMode);
+    }),
+  );
+});
 
 // Capture runs before a page can stop the event; the task delay lets every page
 // listener call preventDefault before the host is told the key went unhandled.
