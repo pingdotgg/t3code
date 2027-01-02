@@ -2,8 +2,10 @@ interface SettingsTextDraft {
   readonly text: string;
   /** Every value the field showed since the first edit, such as saves that may still fail. */
   readonly over: readonly (string | null)[];
-  /** Saved, and kept only until the server reports it back. */
-  readonly landed?: boolean;
+  /** The patch of the latest save of this field, while it runs. */
+  readonly saving?: object | undefined;
+  /** How the save of this text went. A saved one stays only until the server reports it back. */
+  readonly result?: "saved" | "failed" | undefined;
 }
 
 type Texts<Key extends string> = Readonly<Partial<Record<Key, SettingsTextDraft>>>;
@@ -52,8 +54,9 @@ function withoutTexts<Key extends string>(
 
 /**
  * Brings up the texts of the shown selection, and drops saved ones the server reports back. Until
- * then the field keeps its text, so it never flashes the old value; a selection that is left has
- * no need to wait.
+ * then the field keeps its text, so it never flashes the old value. A selection that is left keeps
+ * only what is being saved or failed to: the page sends every other edit on leaving, and one typed
+ * back to the saved value must not look like an edit once the targets differ.
  */
 export function showSettingsTextDrafts<Key extends string>(
   drafts: SettingsTextDrafts<Key>,
@@ -61,9 +64,10 @@ export function showSettingsTextDrafts<Key extends string>(
   saved: Readonly<Record<Key, string | null>>,
 ): SettingsTextDrafts<Key> {
   const left = drafts.targetsKey !== targetsKey;
-  const texts = withoutTexts(
-    drafts.texts,
-    (key, draft) => draft.landed === true && (left || saved[key] === draft.text.trim()),
+  const texts = withoutTexts(drafts.texts, (key, { text, saving, result }) =>
+    result === "saved"
+      ? left || saved[key] === text.trim()
+      : left && saving === undefined && result !== "failed",
   );
   if (!left) return texts === drafts.texts ? drafts : { ...drafts, texts };
   const parked: Record<string, Texts<Key>> = { ...drafts.parked };
@@ -73,10 +77,10 @@ export function showSettingsTextDrafts<Key extends string>(
   return { targetsKey, texts: shown, parked };
 }
 
-/** Drops what other selections hold for these targets, all of it or one field. */
+/** Drops what other selections hold for these targets, all of it or the fields of `patch`. */
 function withoutOverlap<Key extends string>(
   drafts: SettingsTextDrafts<Key>,
-  field?: Key,
+  patch?: Partial<Record<Key, string>>,
 ): SettingsTextDrafts<Key> {
   if (drafts.parked === undefined) return drafts;
   const targets = new Set(drafts.targetsKey.split(","));
@@ -84,30 +88,28 @@ function withoutOverlap<Key extends string>(
     Object.entries(drafts.parked).map(([targetsKey, texts]) => [
       targetsKey,
       targetsKey.split(",").some((target) => targets.has(target))
-        ? withoutTexts(texts, (key) => field === undefined || key === field)
+        ? withoutTexts(texts, (key) => patch === undefined || key in patch)
         : texts,
     ]),
   );
   return { ...drafts, parked };
 }
 
-/** Newer text for a target replaces what another selection with that target still holds. */
 export function withSettingsTextDraft<Key extends string>(
   drafts: SettingsTextDrafts<Key>,
   key: Key,
   edit: { readonly text: string; /** The value it replaces. */ readonly over: string | null },
 ): SettingsTextDrafts<Key> {
   const draft = drafts.texts[key];
-  // Only a field's first edit can find such text: the other selection took this one's when it
-  // was typed there.
-  const kept = draft === undefined ? withoutOverlap(drafts, key) : drafts;
-  const over = new Set(draft?.over).add(edit.over);
-  return { ...kept, texts: { ...kept.texts, [key]: { text: edit.text, over: [...over] } } };
+  const over = [...new Set(draft?.over).add(edit.over)];
+  const next = { text: edit.text, over, saving: draft?.saving };
+  return { ...drafts, texts: { ...drafts.texts, [key]: next } };
 }
 
 /**
  * Notes the texts of a save, so a server that reports one back late does not count as someone
- * else's change over what was typed since.
+ * else's change over what was typed since. They replace what other selections still hold for the
+ * same targets, which must not be saved over them later.
  */
 export function withSentTexts<Key extends string>(
   drafts: SettingsTextDrafts<Key>,
@@ -118,32 +120,40 @@ export function withSentTexts<Key extends string>(
     const draft = texts[key];
     const sent = patch[key];
     if (draft !== undefined && sent !== undefined) {
-      texts[key] = { ...draft, over: [...new Set(draft.over).add(sent)] };
+      texts[key] = { ...draft, over: [...new Set(draft.over).add(sent)], saving: patch };
     }
   }
-  return { ...drafts, texts };
+  return { ...withoutOverlap(drafts, patch), texts };
 }
 
-/** Settles the texts of `sent` once `patch` is saved, but not one typed while the save ran. */
-export function withLandedTexts<Key extends string>(
+/** Notes how the save of `patch` went, unless a newer save of the same field runs. */
+export function withSettledTexts<Key extends string>(
   drafts: SettingsTextDrafts<Key>,
-  sent: SettingsTextDrafts<Key>,
+  targetsKey: string,
   patch: Partial<Record<Key, string>>,
+  saved: boolean,
 ): SettingsTextDrafts<Key> {
-  const isSent = (key: Key, draft: SettingsTextDraft | undefined) =>
-    draft !== undefined && key in patch && draft === sent.texts[key];
-  if (drafts.targetsKey !== sent.targetsKey) {
-    const left = drafts.parked?.[sent.targetsKey];
-    if (left === undefined) return drafts;
-    const parked = { ...drafts.parked, [sent.targetsKey]: withoutTexts(left, isSent) };
-    return { ...drafts, parked };
-  }
-  const texts: Partial<Record<Key, SettingsTextDraft>> = { ...drafts.texts };
+  const shown = drafts.targetsKey === targetsKey;
+  const held = shown ? drafts.texts : drafts.parked?.[targetsKey];
+  if (held === undefined) return drafts;
+  const texts: Partial<Record<Key, SettingsTextDraft>> = { ...held };
   for (const key of Object.keys(patch) as Key[]) {
     const draft = texts[key];
-    if (draft !== undefined && isSent(key, draft)) texts[key] = { ...draft, landed: true };
+    if (draft === undefined || draft.saving !== patch) continue;
+    const sent = draft.text.trim() === patch[key];
+    // A left text is done with once saved, or once its save fails after it was typed back.
+    if (!shown && sent === saved) delete texts[key];
+    else {
+      const result = !sent ? undefined : saved ? "saved" : (draft.result ?? "failed");
+      texts[key] = { ...draft, saving: undefined, result };
+    }
   }
-  return { ...drafts, texts };
+  if (shown) return { ...drafts, texts };
+  const { [targetsKey]: _, ...parked } = drafts.parked ?? {};
+  return {
+    ...drafts,
+    parked: Object.keys(texts).length > 0 ? { ...parked, [targetsKey]: texts } : parked,
+  };
 }
 
 /** For a reset: drops every text that would be saved to one of the shown targets. */

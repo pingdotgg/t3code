@@ -3,9 +3,9 @@ import {
   readSettingsTextDrafts,
   type SettingsTextDrafts,
   showSettingsTextDrafts,
-  withLandedTexts,
   withSentTexts,
   withSettingsTextDraft,
+  withSettledTexts,
 } from "@t3tools/client-runtime/settings-text-drafts";
 
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -58,11 +58,11 @@ export function useScopedTextSetting(
         {
           onSaved: () =>
             updateTextDrafts((current) => {
-              const landed = withLandedTexts(current[key] ?? sent, sent, patch);
+              const settled = withSettledTexts(current[key] ?? sent, targetsKey, patch, true);
               // The saved value shows at once here, so the text has nothing to wait for.
               return {
                 ...current,
-                [key]: showSettingsTextDrafts(landed, landed.targetsKey, patch),
+                [key]: showSettingsTextDrafts(settled, settled.targetsKey, patch),
               };
             }),
         },

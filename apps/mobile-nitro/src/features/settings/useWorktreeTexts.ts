@@ -3,9 +3,9 @@ import {
   readSettingsTextDrafts,
   type SettingsTextDrafts,
   showSettingsTextDrafts,
-  withLandedTexts,
   withSentTexts,
   withSettingsTextDraft,
+  withSettledTexts,
 } from "@t3tools/client-runtime/settings-text-drafts";
 import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -39,10 +39,9 @@ export function useWorktreeTexts(props: {
     },
     save: () => {
       if (!changed) return;
-      const sent = withSentTexts(drafts, patch);
-      setDrafts(sent);
+      setDrafts(withSentTexts(drafts, patch));
       void write(patch).then((done) => {
-        if (done) setDrafts((current) => withLandedTexts(current, sent, patch));
+        setDrafts((current) => withSettledTexts(current, targetsKey, patch, done));
       });
     },
     field: (key: WorktreeTextKey) => ({

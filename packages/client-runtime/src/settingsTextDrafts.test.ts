@@ -5,9 +5,9 @@ import {
   readSettingsTextDrafts,
   type SettingsTextDrafts,
   showSettingsTextDrafts,
-  withLandedTexts,
   withSentTexts,
   withSettingsTextDraft,
+  withSettledTexts,
 } from "./settingsTextDrafts.ts";
 
 type Drafts = SettingsTextDrafts<"prefix">;
@@ -35,10 +35,9 @@ it("keeps text typed while saves run, whether they fail or not, and forgets a sa
     withSettingsTextDraft(drafts, "prefix", { text, over });
   const patchOver = (drafts: Drafts, prefix: string) =>
     readSettingsTextDrafts(drafts, { prefix }).patch;
-  const land = (drafts: Drafts, sent: Drafts) =>
-    showSettingsTextDrafts(withLandedTexts(drafts, sent, { prefix: "feat/" }), "a", {
-      prefix: "feat/",
-    });
+  const patch = { prefix: "feat/" };
+  const land = (drafts: Drafts) =>
+    showSettingsTextDrafts(withSettledTexts(drafts, "a", patch, true), "a", patch);
 
   // The field shows each value on its way, so the next edit replaces that one.
   const first = type(none, "feat/", "t3");
@@ -46,30 +45,36 @@ it("keeps text typed while saves run, whether they fail or not, and forgets a sa
   const third = type(second, "chore/", "fix/");
   expect(patchOver(third, "t3")).toEqual({ prefix: "chore/" });
   // A save the server has not reported yet still shows the old value; its late report is ours.
-  const sent = withSentTexts(first, { prefix: "feat/" });
+  const sent = withSentTexts(first, patch);
   expect(patchOver(type(sent, "fix/", "t3"), "feat/")).toEqual({ prefix: "fix/" });
-  expect(patchOver(land(second, first), "feat/")).toEqual({ prefix: "fix/" });
+  expect(patchOver(land(type(sent, "fix/", "t3")), "feat/")).toEqual({ prefix: "fix/" });
   // Another device puts the old value back; leaving the page must not send the text again.
-  expect(patchOver(land(first, first), "t3")).toEqual({});
+  expect(patchOver(land(sent), "t3")).toEqual({});
 });
 
-it("never saves a text again over a newer edit, save or reset of the same environment", () => {
+it("sends nothing another selection holds over a newer save, a reset or an undone edit", () => {
   type Keys = "prefix" | "folder";
+  type Held = SettingsTextDrafts<Keys>;
   const saved = { prefix: "t3", folder: "" };
-  const show = (drafts: SettingsTextDrafts<Keys>, targetsKey: string) =>
+  const none: Held = { targetsKey: "a,b", texts: {} };
+  const show = (drafts: Held, targetsKey: string) =>
     showSettingsTextDrafts(drafts, targetsKey, saved);
-  const type = (drafts: SettingsTextDrafts<Keys>, targetsKey: string, key: Keys, text: string) =>
+  const type = (drafts: Held, targetsKey: string, key: Keys, text: string) =>
     withSettingsTextDraft(show(drafts, targetsKey), key, { text, over: saved[key] });
-  const patchFor = (drafts: SettingsTextDrafts<Keys>, targetsKey: string) =>
-    readSettingsTextDrafts(show(drafts, targetsKey), saved).patch;
+  const patchFor = (drafts: Held, targetsKey: string, now: Record<Keys, string | null> = saved) =>
+    readSettingsTextDrafts(showSettingsTextDrafts(drafts, targetsKey, now), now).patch;
+  const fail = (drafts: Held, patch: Partial<Record<Keys, string>>) =>
+    withSettledTexts(withSentTexts(drafts, patch), drafts.targetsKey, patch, false);
 
-  const none: SettingsTextDrafts<Keys> = { targetsKey: "a,b", texts: {} };
-  const both = type(type(none, "a,b", "prefix", "feat/"), "a,b", "folder", "/work");
-  const edited = type(type(both, "c", "prefix", "docs/"), "a", "prefix", "fix/");
-  expect(patchFor(edited, "a,b")).toEqual({ folder: "/work" });
-  expect(patchFor(edited, "c")).toEqual({ prefix: "docs/" });
+  const typed = type(type(none, "a,b", "prefix", "feat/"), "a,b", "folder", "/work");
+  const both = { prefix: "feat/", folder: "/work" };
+  const failed = fail(typed, both);
+  const edited = fail(type(failed, "c", "prefix", "docs/"), { prefix: "docs/" });
+  const newer = withSentTexts(type(edited, "a", "prefix", "fix/"), { prefix: "fix/" });
+  expect(patchFor(newer, "a,b")).toEqual({ folder: "/work" });
+  expect(patchFor(newer, "c")).toEqual({ prefix: "docs/" });
 
-  const reset = discardTextDrafts(show(edited, "b,a"));
+  const reset = discardTextDrafts(show(newer, "b,a"));
   expect(["a", "a,b", "c"].map((key) => patchFor(reset, key))).toEqual([
     {},
     {},
@@ -77,12 +82,26 @@ it("never saves a text again over a newer edit, save or reset of the same enviro
   ]);
 
   // The save lands before or after "a" is shown, where another field is then edited.
-  const patch = { prefix: "feat/", folder: "/work" };
+  const sent = withSentTexts(typed, both);
   for (const landed of [
-    type(withLandedTexts(both, both, patch), "a", "folder", "/other"),
-    withLandedTexts(type(both, "a", "folder", "/other"), both, patch),
+    type(withSettledTexts(sent, "a,b", both, true), "a", "folder", "/other"),
+    withSettledTexts(type(sent, "a", "folder", "/other"), "a,b", both, true),
   ]) {
     expect(patchFor(landed, "a,b")).toEqual({});
     expect(patchFor(landed, "a")).toEqual({ folder: "/other" });
   }
+
+  // Typed back to the saved value: no edit, even once "a" and "b" differ.
+  const mixed = { prefix: null, folder: "" };
+  const undo = (drafts: Held) => type(drafts, "a,b", "prefix", "t3");
+  expect(patchFor(show(undo(type(none, "a,b", "prefix", "t3x")), "c"), "a,b", mixed)).toEqual({});
+  // After a save went out it is one, unless that save fails.
+  const out = { prefix: "t3x" };
+  const left = show(undo(withSentTexts(type(none, "a,b", "prefix", "t3x"), out)), "c");
+  const after = (done: boolean) => withSettledTexts(left, "a,b", out, done);
+  expect(patchFor(after(true), "a,b", { prefix: "t3x", folder: "" })).toEqual({ prefix: "t3" });
+  expect(patchFor(after(false), "a,b", mixed)).toEqual({});
+  expect(
+    patchFor(show(undo(fail(type(none, "a,b", "prefix", "t3x"), out)), "c"), "a,b", mixed),
+  ).toEqual({});
 });
