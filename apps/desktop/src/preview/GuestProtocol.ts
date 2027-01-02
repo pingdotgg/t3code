@@ -10,6 +10,7 @@ export const REPORT_FOCUS_CHANNEL = "preview:report-focus";
 // literal in HostedBrowserWebview because it cannot import from the desktop app.
 export const POINTER_DOWN_HOST_CHANNEL = "preview:pointer-down";
 export const PAGE_UNHANDLED_SHORTCUT_CHANNEL = "preview:page-unhandled-shortcut";
+export const PAGE_PROMPT_CHANNEL = "preview:page-prompt";
 export const RECORDING_CURSOR_CHANNEL = "preview:recording-cursor";
 export const RECORDING_POINTER_CHANNEL = "preview:recording-pointer";
 export const RECORDING_KEY_CHANNEL = "preview:recording-key";

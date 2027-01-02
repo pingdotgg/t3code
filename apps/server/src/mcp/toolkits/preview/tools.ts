@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   BrowserNavigationTarget,
   PreviewAutomationActInput,
+  PreviewAutomationCompactSnapshot,
   PreviewAutomationDialogInput,
   PreviewAutomationError,
   PreviewAutomationEvaluateInput,
@@ -11,6 +12,7 @@ import {
   PreviewAutomationRecordingStatus,
   PreviewAutomationResizeInput,
   PreviewAutomationResizeResult,
+  PreviewAutomationActBatchResult,
   PreviewAutomationSelectResult,
   PreviewAutomationSetColorSchemeInput,
   PreviewAutomationSetColorSchemeResult,
@@ -31,12 +33,14 @@ import * as Toolkit from "effect/ai/Toolkit";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   PreviewAutomationBroker.PreviewAutomationBroker,
+  ServerSettings.ServerSettingsService,
 ];
 
 const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
@@ -62,7 +66,7 @@ const readonlyBrowserTool = <T extends Tool.Any>(tool: T): T =>
 
 const PreviewStatusTool = Tool.make("preview_status", {
   description:
-    "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
+    "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins; `externalHosts`: the user's own browsers. Read any tab; act on yours or unclaimed tabs without human control.",
   parameters: PreviewAutomationTabTargetInput,
   success: PreviewAutomationStatus,
   failure: PreviewToolFailure,
@@ -80,12 +84,15 @@ const EnvironmentPortTarget = BrowserNavigationTarget.members[1];
 const PreviewOpenTool = browserTool(
   Tool.make("preview_open", {
     description:
-      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`.",
+      "Open a preview tab in this thread and show it. For a dev server, pass `target` instead of `url`. `open=false` keeps it in the background. Reuses your current tab unless `tabId` or `reuseExistingTab=false` says otherwise. Parallel subagents in one session must each use `reuseExistingTab=false`, then their own returned `tabId`. For the user's own browser and its logins, pass a `browserHostId` from `preview_status.externalHosts`; with several and none named, ask which.",
     parameters: PreviewAutomationOpenInput.mapFields(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
-    success: PreviewAutomationStatus,
+    success: Schema.Struct({
+      ...PreviewAutomationStatus.fields,
+      snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+    }),
     failure: PreviewToolFailure,
     dependencies,
   })
@@ -96,7 +103,7 @@ const PreviewOpenTool = browserTool(
 const PreviewDialogTool = browserTool(
   Tool.make("preview_dialog", {
     description:
-      "Answer `preview_status` dialogs. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
+      "Answer a preview_status dialog. Firefox and Safari dialogs do not wait: call this before the action that opens one. Only users sign in to HTTP prompts. Dismiss via authChallengeId.",
     parameters: PreviewAutomationDialogInput,
     success: PreviewAutomationStatus,
     failure: PreviewToolFailure,
@@ -106,10 +113,12 @@ const PreviewDialogTool = browserTool(
 
 const PreviewNavigateTool = safeBrowserTool(
   Tool.make("preview_navigate", {
-    description:
-      "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.",
+    description: "Navigate by url or target {kind:'environment-port',port} for a dev server.",
     parameters: PreviewAutomationNavigateInput,
-    success: PreviewAutomationStatus,
+    success: Schema.Struct({
+      ...PreviewAutomationStatus.fields,
+      snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+    }),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Navigate browser preview"),
@@ -118,7 +127,7 @@ const PreviewNavigateTool = safeBrowserTool(
 const PreviewResizeTool = safeBrowserTool(
   Tool.make("preview_resize", {
     description:
-      "Resize the chosen tab: {mode:'fill'}, {mode:'freeform',width,height}, or {mode:'preset',preset,orientation}. Changes CSS size only, not the user agent.",
+      "CSS viewport only. Use fill, freeform with width and height, or preset with optional orientation.",
     parameters: PreviewAutomationResizeInput,
     success: Schema.Struct({ ...PreviewAutomationResizeResult.fields, ...presentationFields }),
     failure: PreviewToolFailure,
@@ -130,8 +139,7 @@ const PreviewResizeTool = safeBrowserTool(
 
 const PreviewSetAppearanceTool = safeBrowserTool(
   Tool.make("preview_set_appearance", {
-    description:
-      "Set `prefers-color-scheme` for the chosen tab: 'dark', 'light', or 'system' to clear the override.",
+    description: "Override prefers-color-scheme. system resets it.",
     parameters: PreviewAutomationSetColorSchemeInput,
     success: Schema.Struct({
       ...PreviewAutomationSetColorSchemeResult.fields,
@@ -148,7 +156,7 @@ const PreviewSetAppearanceTool = safeBrowserTool(
 export const PreviewSnapshotTool = safeBrowserTool(
   Tool.make("preview_snapshot", {
     description:
-      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames. Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
+      "Use it only when the current request asks for browser work, including checking an edit in the browser. Never use it unasked to verify your own edit, or to repeat a snapshot from an earlier turn. Works on a tab the user is driving. Returns page state, elements, diagnostics, and screenshot size. Target one element with `locator='aria-ref=<ref>'` from `accessibilityTree`, even in frames (the user's own browser snapshots only the top frame and open shadow roots). Refs die on navigation, a new snapshot, or handoff. Text caps near 20 KB; on your own or an unclaimed tab, `preview_evaluate` reads more. To show a screenshot when asked: `save=true`, then embed ![alt](screenshotPath).",
     parameters: Schema.Struct({
       ...PreviewAutomationTabTargetInput.fields,
       includeImage: Schema.optional(
@@ -175,11 +183,41 @@ export const PreviewSnapshotTool = safeBrowserTool(
 const PreviewActTool = browserTool(
   Tool.make("preview_act", {
     description:
-      "Act on the chosen tab. Target with `locator='aria-ref=<ref>'` from `preview_snapshot`; `x` and `y` go together. `timeoutMs` defaults to 15000. click: `button`, `clickCount` 1 to 3. type: literal `text`, `clear=true` replaces it. hover: shows menus or tooltips. select: `values` in one native <select>, by value or label; for a custom dropdown, click it open, then click the option. drag: `source` onto `target`. upload: absolute `paths` answer the file picker `preview_status` reports, [] cancels it, or a `locator` sets an <input type=file>. press: one `key`, such as 'Enter', with `modifiers`, to the focused element; click a field first to focus it. scroll: the tab, or one container with a locator; positive `deltaY` scrolls down, positive `deltaX` right.",
+      "Pass action or actions (sequential, stop on error). Use locator='aria-ref=<ref>' from the latest snapshot or x,y. Click 1-3 times. Type literal text (clear replaces). Select native values by value or label, click custom options. Drag source to target. Upload absolute paths to a file input or pending picker ([] cancels). Press key with modifiers after focusing. Scroll by deltaX/Y (right/down), optionally within locator. Only on an `ext:` tab in the user's own browser, `handoff` with a `reason` waits while they sign in, solve a CAPTCHA or pay.",
     parameters: PreviewAutomationActInput,
     success: Schema.Union([
-      Schema.Struct({ ...PreviewAutomationSelectResult.fields, ...presentationFields }),
-      PreviewActionResult,
+      Schema.Struct({
+        ...presentationFields,
+        /** False when the wait ended first: the user still has the tab. */
+        resumed: Schema.Boolean,
+        message: Schema.optional(Schema.String),
+        tabId: Schema.optional(Schema.String),
+        url: Schema.optional(Schema.NullOr(Schema.String)),
+        title: Schema.optional(Schema.NullOr(Schema.String)),
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+      }),
+      Schema.Struct({
+        ...PreviewAutomationActBatchResult.fields,
+        ...presentationFields,
+      }),
+      Schema.Struct({
+        ...PreviewAutomationSelectResult.fields,
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+        ...presentationFields,
+      }),
+      Schema.Struct({
+        ...presentationFields,
+        snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+        closed: Schema.optional(Schema.Boolean),
+        // Where a scroll ended, so it can be checked without a snapshot.
+        scrollX: Schema.optional(Schema.Finite),
+        scrollY: Schema.optional(Schema.Finite),
+        container: Schema.optional(
+          Schema.Struct({ scrollLeft: Schema.Finite, scrollTop: Schema.Finite }),
+        ),
+      }),
     ]),
     failure: PreviewToolFailure,
     dependencies,
@@ -197,7 +235,7 @@ export const PreviewEvaluateResult = Schema.Struct({
 const PreviewEvaluateTool = browserTool(
   Tool.make("preview_evaluate", {
     description:
-      "Run JavaScript in the page. It can change page state. Returns `{value}`, up to 64 KB. Needs your tab, or an unclaimed one. To read a tab the user drives, use `preview_snapshot`. Page tools write only on user request. Show results with `html_render`, never page tools.",
+      "Run page JS on tabs you own or can claim (64 KB result). Write only on request. For human-controlled tabs use preview_snapshot. Show results via html_render.",
     parameters: PreviewAutomationEvaluateInput,
     success: PreviewEvaluateResult,
     failure: PreviewToolFailure,
@@ -207,8 +245,7 @@ const PreviewEvaluateTool = browserTool(
 
 const PreviewWaitForTool = readonlyBrowserTool(
   Tool.make("preview_wait_for", {
-    description:
-      "Wait until all given locator, selector, text, and URL conditions match in the chosen tab.",
+    description: "Wait for all supplied conditions.",
     parameters: PreviewAutomationWaitForInput,
     success: PreviewActionResult,
     failure: PreviewToolFailure,

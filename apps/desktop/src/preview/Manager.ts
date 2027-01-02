@@ -84,6 +84,7 @@ import {
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   HUMAN_INPUT_CHANNEL,
+  PAGE_PROMPT_CHANNEL,
   PAGE_UNHANDLED_SHORTCUT_CHANNEL,
   RECORDING_CURSOR_CHANNEL,
   RECORDING_INPUT_CHANNEL,
@@ -1803,6 +1804,19 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       if (!forwarded || !PAGE_FIRST_FORWARDED_COMMANDS.has(forwarded.command)) return;
       host.send(MENU_ACTION_CHANNEL, forwarded.command);
     };
+    const pagePrompt = (event: Electron.IpcMainEvent, message: unknown, defaultValue: unknown) => {
+      if (
+        event.senderFrame !== wc.mainFrame ||
+        typeof message !== "string" ||
+        typeof defaultValue !== "string"
+      ) {
+        event.returnValue = null;
+        return;
+      }
+      void browserHost.promptPage(wc, message, defaultValue).then((answer) => {
+        event.returnValue = answer;
+      });
+    };
     yield* Scope.addFinalizer(
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
@@ -1826,6 +1840,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.off(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.off(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.off(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
+        wc.ipc.off(PAGE_PROMPT_CHANNEL, pagePrompt);
         detachPasskeys();
       }).pipe(Effect.ignore),
     );
@@ -1847,6 +1862,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(HUMAN_INPUT_CHANNEL, humanInput);
         wc.ipc.on(RECORDING_INPUT_CHANNEL, recordingInput);
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
+        wc.ipc.on(PAGE_PROMPT_CHANNEL, pagePrompt);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {
           const action = previewWindowOpenAction(details);

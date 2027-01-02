@@ -15,9 +15,6 @@ import { BrowserProfileId } from "./browserProfile.ts";
 const BoundedUrl = Schema.String.check(Schema.isTrimmed())
   .check(Schema.isNonEmpty())
   .check(Schema.isMaxLength(2048));
-const URL_GUIDANCE = "Absolute http(s) URL, or a bare host (https; http for loopback).";
-const PROFILE_GUIDANCE =
-  "Profile id or name from preview_status, for a new tab. Default: the user's. A tab keeps its profile.";
 const OptionalTimeoutMs = Schema.optional(
   Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThanOrEqualTo(60_000)),
 ).annotate({ description: "Default 15000." });
@@ -52,7 +49,11 @@ export const PREVIEW_AUTOMATION_SERVER_OPERATIONS = [
   "select",
   "drag",
 ] as const;
-export const PreviewAutomationOperation = Schema.Literals(PREVIEW_AUTOMATION_SERVER_OPERATIONS);
+/** `handoff` is only for a browser of the user's own, where there is a person to hand the tab to. */
+export const PreviewAutomationOperation = Schema.Literals([
+  ...PREVIEW_AUTOMATION_SERVER_OPERATIONS,
+  "handoff",
+]);
 export type PreviewAutomationOperation = typeof PreviewAutomationOperation.Type;
 
 const PreviewAutomationTabTargetFields = {
@@ -109,6 +110,12 @@ export const PreviewAutomationStatus = Schema.Struct({
         message: Schema.String,
         defaultValue: Schema.String,
         authChallengeId: Schema.optional(Schema.String),
+        answered: Schema.optional(
+          Schema.Struct({ accept: Schema.Boolean, promptText: Schema.optional(Schema.String) }),
+        ).annotate({
+          description:
+            "The page already got this answer and went on. Answering sets the reply to the next dialog; then repeat the action that showed it.",
+        }),
       }),
     ),
   ),
@@ -142,6 +149,44 @@ export const PreviewAutomationStatus = Schema.Struct({
       }),
     ),
   ),
+  /** The user's paired browsers; `clientId` is the `browserHostId` for `preview_open`. */
+  externalHosts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        clientId: TrimmedNonEmptyString,
+        label: Schema.String,
+        browserName: Schema.String,
+        os: Schema.String,
+        loopbackShared: Schema.Boolean,
+        /** `false`: paired, but not running now. Absent: connected. */
+        connected: Schema.optional(Schema.Boolean),
+        lastSeenAt: Schema.optional(Schema.String),
+        beta: Schema.optional(Schema.Boolean),
+        note: Schema.optional(Schema.String),
+        /** Tabs of the user's own that they handed to an agent and no thread has taken. */
+        handedTabs: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              tabId: PreviewTabId,
+              url: Schema.NullOr(Schema.String),
+              title: Schema.NullOr(Schema.String),
+              note: Schema.String,
+            }),
+          ),
+        ),
+        /** This thread's tabs in this browser, each reachable by its `tabId`. */
+        tabs: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              tabId: PreviewTabId,
+              url: Schema.NullOr(Schema.String),
+              title: Schema.NullOr(Schema.String),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
   profiles: Schema.optional(Schema.Array(PreviewAutomationProfile)),
   defaultProfileId: Schema.optional(BrowserProfileId),
 });
@@ -159,26 +204,19 @@ export type PreviewAutomationDialogInput = typeof PreviewAutomationDialogInput.T
 export const PreviewAutomationOpenInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
   url: Schema.optional(BoundedUrl).annotate({
-    description: `First page URL. ${URL_GUIDANCE} Omit to open a blank tab.`,
+    description: "HTTP(S) URL or host. Omit for blank.",
   }),
-  open: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Show the preview to the user. Default true. False for background only.",
-    }),
-  ),
-  show: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Old alias for `open`.",
-    }),
-  ),
-  reuseExistingTab: Schema.optional(
-    Schema.Boolean.annotate({
-      description: "Reuse `tabId`, or your current tab. Default true. False makes a new tab.",
-    }),
-  ),
+  open: Schema.optional(Schema.Boolean).annotate({ description: "False for background." }),
+  show: Schema.optional(Schema.Boolean).annotate({ description: "Alias for open." }),
+  reuseExistingTab: Schema.optional(Schema.Boolean).annotate({ description: "Default true." }),
   profileId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64))).annotate({
-    description: PROFILE_GUIDANCE,
+    description: "New tabs only. ID or name from preview_status.",
   }),
+  browserHostId: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))).annotate({
+    description:
+      "A `clientId` from `preview_status.externalHosts`: open in that browser of the user's. \"builtin\": T3's own preview. Later calls without `tabId` go there; a `tabId` reaches its tab in any browser.",
+  }),
+  snapshot: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -191,39 +229,26 @@ export type PreviewAutomationOpenInput = typeof PreviewAutomationOpenInput.Type;
 export const BrowserNavigationTarget = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("url"),
-    url: BoundedUrl.annotate({
-      description: `Website URL. ${URL_GUIDANCE}`,
-    }),
+    url: BoundedUrl,
   }),
   Schema.Struct({
     kind: Schema.Literal("environment-port"),
-    port: Schema.Int.check(Schema.isGreaterThan(0))
-      .check(Schema.isLessThan(65_536))
-      .annotate({ description: "Dev-server port here." }),
-    protocol: Schema.optional(
-      Schema.Literals(["http", "https"]).annotate({
-        description: "Default http.",
-      }),
-    ),
-    path: Schema.optional(
-      Schema.String.annotate({
-        description: "Path, query, and fragment, such as /settings?tab=account.",
-      }),
-    ),
+    port: Schema.Int.check(Schema.isGreaterThan(0)).check(Schema.isLessThan(65_536)),
+    protocol: Schema.optional(Schema.Literals(["http", "https"])),
+    path: Schema.optional(Schema.String),
   }),
 ]);
 export type BrowserNavigationTarget = typeof BrowserNavigationTarget.Type;
 
 export const PreviewAutomationNavigateInput = Schema.Struct({
   ...PreviewAutomationTabTargetFields,
-  url: Schema.optional(BoundedUrl).annotate({
-    description: `Website URL. ${URL_GUIDANCE} For public pages.`,
-  }),
+  url: Schema.optional(BoundedUrl),
   target: Schema.optional(BrowserNavigationTarget),
   readiness: Schema.optional(Schema.Literals(["load", "domContentLoaded", "none"])).annotate({
     description: "Default 'load'. 'none': return at once.",
   }),
   timeoutMs: OptionalTimeoutMs,
+  snapshot: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (input) =>
@@ -438,6 +463,12 @@ export const PreviewAutomationScrollInput = Schema.Struct({
 );
 export type PreviewAutomationScrollInput = typeof PreviewAutomationScrollInput.Type;
 
+export const PreviewAutomationHandoffInput = Schema.Struct({
+  ...PreviewAutomationTabTargetFields,
+  reason: TrimmedNonEmptyString.check(Schema.isMaxLength(400)),
+});
+export type PreviewAutomationHandoffInput = typeof PreviewAutomationHandoffInput.Type;
+
 /** Strict input for each `preview_act` action. */
 export const PreviewAutomationActInputs = {
   click: PreviewAutomationClickInput,
@@ -448,21 +479,75 @@ export const PreviewAutomationActInputs = {
   upload: PreviewAutomationUploadInput,
   press: PreviewAutomationPressInput,
   scroll: PreviewAutomationScrollInput,
+  handoff: PreviewAutomationHandoffInput,
 } as const;
 export type PreviewAutomationAction = keyof typeof PreviewAutomationActInputs;
 
-/** One flat shape for every page action. The server decodes it with the action's strict input. */
+export const PreviewAutomationBatchStepAction = Schema.Literals([
+  "click",
+  "type",
+  "hover",
+  "select",
+  "drag",
+  "upload",
+  "press",
+  "scroll",
+  "handoff",
+  "navigate",
+  "waitFor",
+  "evaluate",
+]);
+export type PreviewAutomationBatchStepAction = typeof PreviewAutomationBatchStepAction.Type;
+
+export const PreviewAutomationActBatchStep = Schema.Struct({
+  action: PreviewAutomationBatchStepAction,
+  locator: Schema.optional(Locator),
+  selector: Schema.optional(LegacySelector),
+  x: Schema.optional(Schema.Finite),
+  y: Schema.optional(Schema.Finite),
+  button: Schema.optional(Schema.Literals(["left", "right", "middle"])),
+  clickCount: Schema.optional(Schema.Int),
+  text: Schema.optional(Schema.String),
+  clear: Schema.optional(Schema.Boolean),
+  values: Schema.optional(Schema.Array(Schema.String)),
+  source: Schema.optional(Locator),
+  target: Schema.optional(Schema.Union([Locator, BrowserNavigationTarget])),
+  paths: Schema.optional(Schema.Array(Schema.String)),
+  key: Schema.optional(Schema.String),
+  modifiers: PreviewAutomationPressInput.fields.modifiers,
+  deltaX: Schema.optional(Schema.Finite),
+  deltaY: Schema.optional(Schema.Finite),
+  reason: Schema.optional(Schema.String),
+  url: Schema.optional(BoundedUrl),
+  readiness: Schema.optional(Schema.Literals(["load", "domContentLoaded", "none"])),
+  urlIncludes: Schema.optional(TrimmedNonEmptyString),
+  expression: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(64_000))),
+  awaitPromise: Schema.optional(Schema.Boolean),
+  timeoutMs: Schema.optional(Schema.Int),
+});
+export type PreviewAutomationActBatchStep = typeof PreviewAutomationActBatchStep.Type;
+
+/** One flat shape for a single action or a multi-step batch on the chosen tab. */
 export const PreviewAutomationActInput = Schema.Struct({
-  action: Schema.Literals([
-    "click",
-    "type",
-    "hover",
-    "select",
-    "drag",
-    "upload",
-    "press",
-    "scroll",
-  ]),
+  action: Schema.optional(
+    Schema.Literals([
+      "click",
+      "type",
+      "hover",
+      "select",
+      "drag",
+      "upload",
+      "press",
+      "scroll",
+      "handoff",
+    ]),
+  ),
+  actions: Schema.optional(
+    Schema.Array(PreviewAutomationActBatchStep).check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(25),
+    ),
+  ),
   ...PreviewAutomationTabTargetFields,
   locator: Schema.optional(Locator),
   selector: Schema.optional(LegacySelector),
@@ -480,8 +565,24 @@ export const PreviewAutomationActInput = Schema.Struct({
   modifiers: PreviewAutomationPressInput.fields.modifiers,
   deltaX: Schema.optional(Schema.Finite),
   deltaY: Schema.optional(Schema.Finite),
+  reason: Schema.optional(Schema.String),
   timeoutMs: Schema.optional(Schema.Int),
-});
+  snapshot: Schema.optional(Schema.Boolean),
+  close: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Close after success and snapshot.",
+    }),
+  ),
+}).check(
+  Schema.makeFilter((input) => {
+    const hasSingle = input.action !== undefined;
+    const hasBatch = input.actions !== undefined;
+    if (hasSingle === hasBatch) {
+      return "Provide either `action` (single step) or `actions` (batch), not both.";
+    }
+    return true;
+  }),
+);
 export type PreviewAutomationActInput = typeof PreviewAutomationActInput.Type;
 
 export const PreviewAutomationEvaluateInput = Schema.Struct({
@@ -531,6 +632,8 @@ export const PreviewAutomationNetworkEntry = Schema.Struct({
   failed: Schema.Boolean,
   errorText: Schema.optional(Schema.String),
   timestamp: Schema.String,
+  resourceType: Schema.optional(Schema.String),
+  durationMs: Schema.optional(Schema.Number),
 });
 export type PreviewAutomationNetworkEntry = typeof PreviewAutomationNetworkEntry.Type;
 
@@ -581,6 +684,31 @@ export const PreviewAutomationSnapshotMetadata = Schema.Struct({
   screenshot: Schema.Struct({ width: Schema.Int, height: Schema.Int }),
 });
 export type PreviewAutomationSnapshotMetadata = typeof PreviewAutomationSnapshotMetadata.Type;
+
+export const PreviewAutomationCompactSnapshot = Schema.Struct({
+  url: Schema.String,
+  title: Schema.String,
+  loading: Schema.Boolean,
+  loadError: Schema.optional(PreviewAutomationLoadError),
+  accessibilityTree: Schema.optional(Schema.String),
+  visibleText: Schema.optional(Schema.String),
+  consoleErrors: Schema.optional(Schema.Array(PreviewAutomationConsoleEntry)),
+  failedRequests: Schema.optional(Schema.Array(PreviewAutomationNetworkEntry)),
+  truncated: Schema.optional(Schema.Boolean),
+});
+export type PreviewAutomationCompactSnapshot = typeof PreviewAutomationCompactSnapshot.Type;
+
+export const PreviewAutomationActBatchResult = Schema.Struct({
+  ok: Schema.Boolean,
+  completedCount: Schema.Int,
+  failedIndex: Schema.optional(Schema.Int),
+  failedAction: Schema.optional(Schema.String),
+  error: Schema.optional(Schema.String),
+  results: Schema.optional(Schema.Array(Schema.Unknown)),
+  snapshot: Schema.optional(PreviewAutomationCompactSnapshot),
+  closed: Schema.optional(Schema.Boolean),
+});
+export type PreviewAutomationActBatchResult = typeof PreviewAutomationActBatchResult.Type;
 
 export const PreviewAutomationSnapshotPixels = Schema.Struct({
   url: PreviewAutomationSnapshot.fields.url,
@@ -649,6 +777,8 @@ export const PreviewAutomationRequest = Schema.Struct({
   tabIdExplicit: Schema.optional(Schema.Boolean),
   /** Supplied by the broker from authenticated scope, never from tool input. */
   agentSessionId: Schema.optional(Schema.String),
+  /** Sent to external browsers only: a full-access thread reaches new sites without asking. */
+  autoAllowOrigins: Schema.optional(Schema.Boolean),
   operation: PreviewAutomationOperation,
   input: Schema.Unknown,
   timeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),
@@ -762,9 +892,19 @@ export class PreviewAutomationNoAvailableHostError extends Schema.TaggedError<Pr
     tabId: Schema.optional(PreviewTabId),
     timeoutMs: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
     ...PreviewAutomationOptionalRemoteDiagnosticFields,
+    /** The browser of the user's that the call named: connected, but without this operation. */
+    unsupportedBy: Schema.optional(TrimmedNonEmptyString),
   },
 ) {
   override get message(): string {
+    if (this.unsupportedBy !== undefined) {
+      const builtin = (PREVIEW_AUTOMATION_SERVER_OPERATIONS as ReadonlyArray<string>).includes(
+        this.operation,
+      )
+        ? ` T3's built-in browser supports it: call preview_open with browserHostId="builtin", then pass that tabId.`
+        : "";
+      return `${this.unsupportedBy} does not support ${this.operation}; retrying will not help.${builtin}`;
+    }
     return `No preview automation host is available for ${this.operation} in environment ${this.environmentId}. The server-owned browser may be starting or reconnecting. Retry preview_status, then call preview_open if no tab is available. If it remains unavailable, report the browser connection failure.`;
   }
 }

@@ -638,6 +638,14 @@ export type QueuedRunEditCommand = Extract<
 > & {
   /** An agent rewords the text without seeing what its links carry, so omitted ones are kept. */
   readonly keepContextLinks?: true;
+  /**
+   * The agent whose words the message becomes, so its turn never passes for the user's. Whose
+   * message it is stays: settling a thread drops an agent's queued message, never the user's.
+   */
+  readonly rewrittenBy?: Pick<
+    OrchestrationV2ConversationMessage,
+    "creationSource" | "senderThreadId" | "linkedSender"
+  >;
 };
 export type ThreadGroupSetCommand = Extract<
   OrchestrationV2Command,
@@ -17514,6 +17522,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const { creationSource } = queuedMessage;
+    // A person's edit makes the words of their own message theirs again.
+    const writer =
+      command.rewrittenBy ??
+      (queuedMessage.createdBy === "user"
+        ? {
+            creationSource: creationSource === "mobile" ? creationSource : ("web" as const),
+            senderThreadId: undefined,
+            linkedSender: undefined,
+          }
+        : {});
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -17523,6 +17542,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       occurredAt: now,
       payload: withoutGuestAttribution({
         ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...writer,
         text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -17539,6 +17559,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: withoutGuestAttribution({
           ...queuedTurnItem,
+          ...writer,
           text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),

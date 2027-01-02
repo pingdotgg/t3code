@@ -4,6 +4,7 @@ import { DeviceToolVersions } from "../device/DeviceToolVersions";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
+import { ExternalBrowserSettings } from "./ExternalBrowserSettings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -60,7 +61,7 @@ import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
-import { previewEnvironment } from "~/state/preview";
+import { previewEnvironment, useAnyExternalBrowsersEnabled } from "~/state/preview";
 import { useServerConfigs } from "~/state/entities";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -1694,6 +1695,7 @@ export function BrowserSettingsPanel() {
   const subsection = useSettingsSubsection();
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const showsExternalBrowsers = useAnyExternalBrowsersEnabled();
   const desktopOnly = !isElectron;
   const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
 
@@ -1702,6 +1704,11 @@ export function BrowserSettingsPanel() {
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
+      {showsExternalBrowsers ? (
+        <SettingsSection {...subsection("browser-external")}>
+          <ExternalBrowserSettings />
+        </SettingsSection>
+      ) : null}
       <SettingsSection {...subsection("browser")}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserProfilesSetting disabled={desktopOnly} />

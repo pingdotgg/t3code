@@ -8,6 +8,7 @@ import { msg, useGT, useMessages, plural, part as gtPart } from "gt-react";
 import { resolveThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import { useThreadTitle } from "../state/threadTitles";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
+import { ExternalBrowserApprovals } from "./preview/ExternalBrowserApprovals";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -4690,6 +4691,9 @@ export default function ChatView(props: ChatViewProps) {
                         threadRef={activeThreadRef}
                         onOpenThread={onOpenRelatedThreadStable}
                       />
+                    )}
+                    {activeThreadRef === null ? null : (
+                      <ExternalBrowserApprovals threadRef={activeThreadRef} />
                     )}
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

@@ -178,6 +178,8 @@ export function useSettingsEnvironmentMenu({
   readonly scope: string | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  /** Whether a selected environment has the user's own browsers on in Labs. */
+  readonly externalBrowsers: boolean;
 } {
   const m = useMessages();
   const {
@@ -267,6 +269,9 @@ export function useSettingsEnvironmentMenu({
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),
+    externalBrowsers:
+      selectedProjectKey === null &&
+      selectedTargets.some((target) => target.serverConfig.settings.externalBrowsersEnabled),
     filters:
       items.length === 0
         ? null

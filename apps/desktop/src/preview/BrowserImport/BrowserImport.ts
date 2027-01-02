@@ -1,9 +1,11 @@
 import {
+  BrowserImportFailureReason,
   type BrowserImportInput,
   type BrowserImportResult,
   type BrowserImportSource,
+  type BrowserImportSourceId,
   type BrowserImportUnavailableReason,
-  BrowserImportFailureReason,
+  type InstalledBrowser,
 } from "@t3tools/contracts/browserImport";
 import {
   type ManagedPolicyDocument,
@@ -14,19 +16,24 @@ import type { Session } from "electron";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { ManagedPolicyFileError } from "@t3tools/shared/managedPolicyFile";
 
 import * as DesktopManagedPolicy from "../../app/DesktopManagedPolicy.ts";
+import { parseWebExternalUrl } from "../../electron/ElectronShell.ts";
 import * as BrowserSession from "../BrowserSession.ts";
 import { ChromiumCookieReadError, readChromiumCookies } from "./ChromiumCookies.ts";
 import type { CookieReadResult } from "./CookieDatabase.ts";
 import { FirefoxCookieReadError, readFirefoxCookies } from "./FirefoxCookies.ts";
+import { browserLaunchCommand, listInstalledBrowsers } from "./InstalledBrowsers.ts";
 import { readSafariCookies, safariAccessDenied, SafariCookieReadError } from "./SafariCookies.ts";
 import {
   BROWSER_IMPORT_SOURCES,
@@ -118,12 +125,18 @@ export class BrowserImport extends Context.Service<
   BrowserImport,
   {
     readonly listSources: Effect.Effect<ReadonlyArray<BrowserImportSource>>;
+    readonly listInstalled: Effect.Effect<ReadonlyArray<InstalledBrowser>>;
     readonly importCookies: (input: {
       readonly input: BrowserImportInput;
       readonly scope: string;
       readonly persistent: boolean;
       readonly namespace?: BrowserSession.BrowserSessionPartitionNamespace;
     }) => Effect.Effect<BrowserImportResult, BrowserImportFailedError | BrowserImportPolicyError>;
+    /** Opens an http(s) page in that browser; false when it cannot, so the caller falls back. */
+    readonly openUrl: (input: {
+      readonly sourceId: BrowserImportSourceId;
+      readonly url: string;
+    }) => Effect.Effect<boolean>;
   }
 >()("@t3tools/desktop/preview/BrowserImport/BrowserImport") {}
 
@@ -349,7 +362,62 @@ export const make = Effect.gen(function* BrowserImportMake() {
     return yield* writeCookies(session, result);
   });
 
-  return BrowserImport.of({ listSources, importCookies });
+  const environment = yield* HostProcess.Environment;
+  const onThisHost = <A>(
+    effect: Effect.Effect<A, never, FileSystem.FileSystem | Path.Path>,
+  ): Effect.Effect<A> =>
+    effect.pipe(
+      Effect.provide(platformServices),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(HostProcess.Environment, environment),
+    );
+
+  const openUrl = Effect.fn("BrowserImport.openUrl")(function* (input: {
+    readonly sourceId: BrowserImportSourceId;
+    readonly url: string;
+  }) {
+    const url = Option.getOrUndefined(parseWebExternalUrl(input.url));
+    const launch =
+      url === undefined ? undefined : yield* onThisHost(browserLaunchCommand(input.sourceId, url));
+    if (launch === undefined) return false;
+    return yield* Effect.gen(function* () {
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const handle = yield* spawner.spawn(
+        // A failed spawn copies its arguments into the error, and a pairing link holds a token.
+        ChildProcess.make(
+          launch.command,
+          launch.args.map((arg) => Redacted.make(arg)),
+          {
+            stdin: "ignore",
+            stdout: "ignore",
+            stderr: "ignore",
+            ...(launch.longRunning ? { detached: true } : {}),
+          },
+        ),
+      );
+      // The browser outlives this app; a launcher reports whether it found the browser.
+      if (launch.longRunning) {
+        yield* Effect.asVoid(handle.unref);
+        return true;
+      }
+      return (yield* handle.exitCode) === 0;
+    }).pipe(
+      Effect.scoped,
+      Effect.timeout("10 seconds"),
+      Effect.tapError((cause) =>
+        Effect.logWarning("Could not open a page in a browser", {
+          sourceId: input.sourceId,
+          reason: cause._tag === "PlatformError" ? cause.reason._tag : cause._tag,
+        }),
+      ),
+      Effect.orElseSucceed(() => false),
+      Effect.provide(platformServices),
+    );
+  });
+
+  const listInstalled = onThisHost(listInstalledBrowsers());
+
+  return BrowserImport.of({ listSources, listInstalled, importCookies, openUrl });
 });
 
 export const layer = Layer.effect(BrowserImport, make);

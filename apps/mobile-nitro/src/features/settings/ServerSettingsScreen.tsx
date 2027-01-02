@@ -52,6 +52,7 @@ import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import { ChoiceMenuRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ValueRow } from "./controls.tsx";
 import { type SettingsTarget, SettingsFilterBar } from "./EnvironmentPicker.tsx";
+import { ExternalBrowsersSection } from "./ExternalBrowsersSection.tsx";
 import { ModelSettingRow } from "./ModelSettingRow.tsx";
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
@@ -589,6 +590,7 @@ export function ServerSettingsScreen() {
                 m(msg("Let agents use the browser")),
               )}
             </GroupedSection>
+            <ExternalBrowsersSection page={settingsPage} />
             {projectSelected ? null : (
               <GroupedSection
                 separated

@@ -421,6 +421,8 @@ export class SessionStore extends Context.Service<
       readonly peerLink?: boolean;
       readonly replaceActiveForSubjectAndMethod?: boolean;
       readonly replaceSessionId?: AuthSessionId;
+      /** Continues this key's live session with the same subject, method and scopes, if it has one. */
+      readonly reuseActiveForProofKey?: boolean;
       /** Keeps the session alive this long past each renewal; `ttl` then bounds only the token. */
       readonly renewalWindow?: Duration.Duration;
       readonly connectApproval?: ConnectApproval;
@@ -746,14 +748,50 @@ const make = Effect.gen(function* () {
     );
     return `${encodedPayload}.${yield* signer.sign(encodedPayload)}`;
   });
+  /** Extends the live session `issue` would otherwise duplicate; undefined when there is none. */
+  const continueActiveSession = Effect.fn("SessionStore.continueActiveSession")(
+    function* (
+      input: NonNullable<Parameters<SessionStore["Service"]["issue"]>[0]>,
+      now: DateTime.Utc,
+    ) {
+      const { method, proofKeyThumbprint, renewalWindow, subject } = input;
+      const scopes = new Set(input.scopes);
+      if (proofKeyThumbprint === undefined || renewalWindow === undefined) return undefined;
+      const current = (yield* authSessions.listActive({ now })).find(
+        (row) =>
+          row.proofKeyThumbprint === proofKeyThumbprint &&
+          row.subject === subject &&
+          row.method === method &&
+          row.scopes.length === scopes.size &&
+          row.scopes.every((scope) => scopes.has(scope)),
+      );
+      if (current === undefined) return undefined;
+      const extended = yield* authSessions.extend({
+        sessionId: current.sessionId,
+        expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(renewalWindow) }),
+        now,
+      });
+      // A revoke can land between the read and the update.
+      return extended
+        ? Option.getOrUndefined(yield* loadActiveSession(current.sessionId))
+        : undefined;
+    },
+    Effect.mapError((cause) => new SessionCredentialIssueError({ cause })),
+  );
+
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
-      const sessionId = AuthSessionId.make(
-        yield* random
-          .uuidV4()
-          .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
-      );
       const issuedAt = yield* DateTime.now;
+      const reused = input?.reuseActiveForProofKey
+        ? yield* continueActiveSession(input, issuedAt)
+        : undefined;
+      const sessionId =
+        reused?.sessionId ??
+        AuthSessionId.make(
+          yield* random
+            .uuidV4()
+            .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
+        );
       const expiresAt = DateTime.add(issuedAt, {
         milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
       });
@@ -779,6 +817,18 @@ const make = Effect.gen(function* () {
       };
 
       const token = yield* signClaims(claims);
+      if (reused !== undefined) {
+        yield* emitUpsert(reused);
+        return {
+          sessionId,
+          token,
+          method: claims.method,
+          client: reused.client,
+          expiresAt,
+          scopes: claims.scopes,
+          ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        } satisfies IssuedSession;
+      }
       const client = input?.client ?? createDefaultClientMetadata();
       const sessionRecord = {
         sessionId,

@@ -44,6 +44,7 @@ import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 import { DesktopHostRequestNotice } from "../components/cloud/HostRequests";
 import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
+import { ExternalBrowserBridge } from "../components/ExternalBrowserBridge";
 import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
 import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
@@ -82,8 +83,13 @@ export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
     if (location.pathname !== "/pair") hostedPairingPageOpened = false;
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
-    // not trigger pairing or an environment connection.
-    if (location.pathname === GUEST_PAGE_PATH) {
+    // not trigger pairing or an environment connection. The browser extension's pairing page
+    // carries a token for the extension alone, which the auth gate would redeem as a sign-in.
+    // The router also serves it with a trailing slash.
+    if (
+      location.pathname === GUEST_PAGE_PATH ||
+      location.pathname.replace(/\/$/, "") === "/pair-browser"
+    ) {
       return {
         authGateState: {
           status: "guest",
@@ -225,6 +231,7 @@ function RootRouteBranch() {
       <CaptainLinkDialogHost />
       <ProjectCloneToastCoordinator />
       <ConnectDeviceApprovalCoordinator />
+      <ExternalBrowserBridge />
       {isElectron ? <DesktopHostRequestNotice /> : null}
       <AddProjectToMachineDialogHost />
       <UseInAnotherAppDialogHost />

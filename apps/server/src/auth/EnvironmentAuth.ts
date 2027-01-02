@@ -1,6 +1,7 @@
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthBrowserHostServeScope,
   AuthMcpClientAccess,
   AuthOrchestrationOperateScope,
   AuthAdministrativeClientScopes,
@@ -954,14 +955,19 @@ export const make = Effect.gen(function* () {
     request: HttpServerRequest.HttpServerRequest,
   ): Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError> => {
     const dpopToken = parseDpopToken(request);
-    const credential = resolveRequestCredential(request);
+    const resolved = resolveRequestCredential(request);
+    const crossOriginCookie =
+      resolved !== undefined &&
+      isBrowserCookieCredential(resolved.source) &&
+      !isBrowserOriginAllowed(request, trustedBrowserOrigins);
+    // A client on another origin that sends its own token, as the browser extension does from the
+    // browser where the user is signed in, is that token's session; the cookie only rode along.
+    const headerToken = crossOriginCookie ? (parseBearerToken(request) ?? dpopToken) : null;
+    const credential = headerToken === null ? resolved : { token: headerToken, source: "header" };
     if (!credential?.token) {
       return Effect.fail(new ServerAuthMissingCredentialError({}));
     }
-    if (
-      isBrowserCookieCredential(credential.source) &&
-      !isBrowserOriginAllowed(request, trustedBrowserOrigins)
-    ) {
+    if (crossOriginCookie && headerToken === null) {
       return Effect.fail(
         new ServerAuthInvalidCredentialError({
           diagnostic: "Browser sessions are only accepted from the app's own origin.",
@@ -1263,6 +1269,11 @@ export const make = Effect.gen(function* () {
                     ? { connectApproval: input.connectApproval }
                     : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
+                  // A browser host is known by its session, so one that pairs again must keep it
+                  // or the threads bound to it lose their browser.
+                  reuseActiveForProofKey:
+                    renewable &&
+                    grantedScopes.every((scope) => scope === AuthBrowserHostServeScope),
                   client: {
                     ...requestMetadata,
                     // A pairing link's label may be a name someone chose. T3 Connect's is fixed.
@@ -1653,9 +1664,9 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.issueStartupPairingUrl"),
     );
 
-  // Only the RPC socket's ticket is bound to the client's proof key. The media
-  // routes reuse one ticket across <img>, EventSource and several sockets, and
-  // each of those would need its own single-use proof.
+  // A ticket for one socket (RPC, or a browser host's) is bound to the client's proof key. The
+  // media routes reuse one ticket across <img>, EventSource and several sockets, and each of
+  // those would need its own single-use proof.
   const issueWebSocketTicket: EnvironmentAuth["Service"]["issueWebSocketTicket"] = (
     session,
     input,
@@ -1663,7 +1674,7 @@ export const make = Effect.gen(function* () {
     sessions
       .issueWebSocketToken(session.sessionId, {
         ...(input?.use ? { audience: input.use } : {}),
-        ...(input?.use === "rpc" && session.proofKeyThumbprint
+        ...((input?.use === "rpc" || input?.use === "browser-host") && session.proofKeyThumbprint
           ? { proofKeyThumbprint: session.proofKeyThumbprint }
           : {}),
       })
@@ -1686,6 +1697,7 @@ export const make = Effect.gen(function* () {
 
   const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {
+      const requiresTicket = use === "browser-host";
       const url = requestUrl(request);
       if (Option.isSome(url)) {
         const query = yield* decodeWebSocketUpgradeQuery(
@@ -1696,7 +1708,8 @@ export const make = Effect.gen(function* () {
           const session = yield* sessions
             .verifyWebSocketToken(websocketTicket)
             .pipe(mapSessionVerificationErrors, Effect.flatMap(rejectMcpClientAudience));
-          if (session.audience !== undefined && session.audience !== use) {
+          // Older clients mint a ticket for either use; a browser host's must name its route.
+          if (session.audience !== use && (session.audience !== undefined || requiresTicket)) {
             return yield* new ServerAuthInvalidCredentialError({
               diagnostic: `WebSocket ticket was issued for the ${session.audience} route.`,
             });
@@ -1735,6 +1748,9 @@ export const make = Effect.gen(function* () {
         }
       }
 
+      // A browser host connects with the ticket bound to its key and nothing else: its session
+      // token alone, with or without a proof, does not open the socket.
+      if (requiresTicket) return yield* new ServerAuthMissingCredentialError({});
       return yield* authenticateRequest(request);
     });
 

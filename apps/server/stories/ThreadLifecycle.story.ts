@@ -345,6 +345,13 @@ describe("Spec: Thread Lifecycle (Settle and Archive)", () => {
           senderThreadId: sender,
         }),
       ),
+      // It stays the user's though an agent reworded it.
+      Story.when(
+        Thread.editQueued(t1, 0, {
+          text: "user-queued, reworded",
+          rewrittenBy: { creationSource: "mcp", senderThreadId: sender },
+        }),
+      ),
       Story.when(Thread.stop(t1)),
       Story.call(Provider.interruptTurn, { threadId: t1 }),
       Story.succeed(Provider.interruptTurn),

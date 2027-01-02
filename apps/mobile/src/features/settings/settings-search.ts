@@ -315,6 +315,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg("Guest links"),
     msg("Workflows"),
     msg("Delete old tool calls"),
+    msg("Your own browsers"),
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,

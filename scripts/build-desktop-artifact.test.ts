@@ -50,6 +50,7 @@ import {
   WSL_RUNTIME_ARCHIVE_NAME,
   wslRuntimeArchiveStem,
 } from "./build-desktop-artifact.ts";
+import { SAFARI_EXTENSION_BUNDLE, withSafariExtension } from "./sign-macos.ts";
 import {
   ReleasePackageManifestError,
   releasePackageFiles,
@@ -95,6 +96,11 @@ const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(
   return path.join(input.root, archiveName);
 });
 
+const BROWSER_EXTENSION_FILES = ["chromium", "firefox", "safari"].flatMap((target) => [
+  `apps/server/dist/browser-extension/${target}.zip`,
+  `apps/server/dist/browser-extension/${target}/manifest.json`,
+]);
+
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
@@ -114,6 +120,11 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
   yield* fs.writeFileString(nativePath, "MZ native-binary");
+  for (const file of BROWSER_EXTENSION_FILES) {
+    const filePath = path.join(sourceDir, file);
+    yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+    yield* fs.writeFileString(filePath, file);
+  }
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
@@ -199,6 +210,14 @@ const makePackagedAppFixture = Effect.fn("test.makePackagedAppFixture")(function
   yield* Effect.promise(() =>
     createPackageWithOptions(sourceDir, path.join(resourcesDir, "app.asar"), {}),
   );
+  const extensionPlist = path.join(
+    resourcesDir,
+    "../PlugIns",
+    SAFARI_EXTENSION_BUNDLE,
+    "Contents/Info.plist",
+  );
+  yield* fs.makeDirectory(path.dirname(extensionPlist), { recursive: true });
+  yield* fs.writeFileString(extensionPlist, "<plist/>");
   return { stageDistDir } as const;
 });
 
@@ -735,7 +754,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         ]);
 
         assert.equal(result.packagedAppDir, fixture.packagedAppDir);
-        assert.deepStrictEqual(result.unpackedFiles, ["node_modules/native/addon.node"]);
+        assert.deepStrictEqual(result.unpackedFiles, [
+          ...BROWSER_EXTENSION_FILES,
+          "node_modules/native/addon.node",
+        ]);
         assert.isBelow(result.fileCount, WINDOWS_PACKAGED_PAYLOAD_FILE_LIMIT);
         assert.deepStrictEqual(secondAsar, firstAsar);
       }),
@@ -842,9 +864,12 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
         assert.equal(error.reason, "unpacked-native-missing");
-        assert.deepStrictEqual(error.missingFiles, [
-          "server.asar.unpacked/node_modules/native/addon.node",
-        ]);
+        assert.deepStrictEqual(
+          error.missingFiles,
+          [...BROWSER_EXTENSION_FILES, "node_modules/native/addon.node"].map(
+            (file) => `server.asar.unpacked/${file}`,
+          ),
+        );
       }),
     ),
   );
@@ -1082,6 +1107,45 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       /<key>com\.apple\.developer\.web-browser\.public-key-credential<\/key>\s*<true\/>/u,
     );
   });
+
+  it.effect("signs the Safari extension in the Mac app with its own entitlements", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const app = path.join(
+          yield* fs.makeTempDirectoryScoped({ prefix: "t3-sign-macos-" }),
+          "T3 Code.app",
+        );
+        const extension = path.join(app, "Contents/PlugIns", SAFARI_EXTENSION_BUNDLE);
+        const executable = path.join(extension, "Contents/MacOS/T3SafariExtension");
+        yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+        // electron-builder's own rule, which skips every plug-in.
+        const options = withSafariExtension(
+          {
+            app,
+            ignore: (file) => file.startsWith(path.join("/Contents", "PlugIns"), app.length),
+            optionsForFile: () => ({ entitlements: "app.plist", hardenedRuntime: true }),
+          },
+          "extension.plist",
+        );
+        const ignored = options.ignore as (file: string) => boolean;
+        const entitlements = (file: string) =>
+          options.optionsForFile?.(file, { platform: "darwin" }).entitlements;
+
+        assert.deepStrictEqual(options.binaries, [extension]);
+        for (const file of [extension, executable]) {
+          assert.isFalse(ignored(file), file);
+          assert.equal(entitlements(file), "extension.plist");
+        }
+        assert.isTrue(ignored(path.join(extension, "Contents/Resources/icons/16.png")));
+        assert.isTrue(ignored(path.join(app, "Contents/PlugIns/Other.plugin")));
+        const main = path.join(app, "Contents/MacOS/T3 Code");
+        assert.isFalse(ignored(main));
+        assert.equal(entitlements(main), "app.plist");
+      }),
+    ),
+  );
 
   it.effect("signs Windows builds with signtool on Windows and the jsign hook elsewhere", () =>
     Effect.gen(function* () {

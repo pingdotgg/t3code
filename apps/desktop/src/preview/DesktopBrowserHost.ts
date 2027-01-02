@@ -239,6 +239,11 @@ interface AttachedTab {
     readonly params: Record<string, unknown>;
     state: "sent" | "blocked" | "approved";
   } | null;
+  /** A page's `prompt()`, which Electron never shows, waiting on the agent's answer. */
+  prompt: {
+    readonly defaultValue: string;
+    readonly resolve: (answer: string | null) => void;
+  } | null;
   readonly onPreventUnload: (event: Electron.Event) => void;
   readonly onNavigationStarted: (
     event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
@@ -265,6 +270,12 @@ export class DesktopBrowserHost extends Context.Service<
     readonly personTookPage: (source: Electron.WebContents) => void;
     /** Whether what the page does now follows the agent's input, not a viewer's. */
     readonly agentLedPage: (source: Electron.WebContents) => boolean;
+    /** Settles with the page's `prompt()` answer, or `null` when no agent is driving the page. */
+    readonly promptPage: (
+      source: Electron.WebContents,
+      message: string,
+      defaultValue: string,
+    ) => Promise<string | null>;
     /** Whether a person at this window made the page's last press; true for a page nothing relays to. */
     readonly pressedLocally: (source: Electron.WebContents) => boolean;
     readonly placeDownload: (
@@ -633,6 +644,19 @@ export const make = Effect.gen(function* () {
     syncPainting(tab);
   };
 
+  const answerPrompt = (tab: AttachedTab, accept: boolean, promptText: string | null = null) => {
+    const pending = tab.prompt;
+    if (!pending) return;
+    tab.prompt = null;
+    const answer = accept ? (promptText ?? pending.defaultValue) : null;
+    pending.resolve(answer);
+    tab.relay?.event(
+      "Page.javascriptDialogClosed",
+      { result: accept, userInput: answer ?? "" },
+      "",
+    );
+  };
+
   /** The manager's debugger outlives a relay, and so would the domains that relay turned on. */
   const resetDebugger = (tab: AttachedTab) => {
     const reset = (method: string, params?: Record<string, unknown>) =>
@@ -649,6 +673,7 @@ export const make = Effect.gen(function* () {
   };
 
   const dropRelay = (tab: AttachedTab) => {
+    answerPrompt(tab, false);
     if (tab.relay !== null) resetDebugger(tab);
     tab.relay = null;
     tab.downloadCompletions.clear();
@@ -695,6 +720,7 @@ export const make = Effect.gen(function* () {
     for (const tab of tabs.values()) {
       if (tab.key.threadId !== threadId) continue;
       tab.agentUsed = false;
+      answerPrompt(tab, false);
       // Still sent in turn, so the queue keeps moving, but no longer kept focused.
       for (const waiting of tab.waitingScreenshots) waiting.held = false;
       dropFocusHolds(tab);
@@ -757,6 +783,15 @@ export const make = Effect.gen(function* () {
       // Input can wait its turn or be refused, and a person's press until then is still theirs.
       checkInput();
       if (sessionId === undefined) {
+        if (tab.prompt && method === "Page.handleJavaScriptDialog") {
+          const promptText = params["promptText"];
+          answerPrompt(
+            tab,
+            params["accept"] === true,
+            typeof promptText === "string" ? promptText : null,
+          );
+          return {};
+        }
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
           const accept = params["accept"] === true;
@@ -966,6 +1001,7 @@ export const make = Effect.gen(function* () {
     const tab = tabs.get(id);
     if (!tab) return;
     tabs.delete(id);
+    answerPrompt(tab, false);
     const announced = tab.stopWaiting === null;
     tab.stopWaiting?.();
     tab.relay = null;
@@ -1068,6 +1104,7 @@ export const make = Effect.gen(function* () {
         tab.relay?.event(method, params, sessionId);
       },
       leave: null,
+      prompt: null,
       onPreventUnload: (event) => {
         if (tab.leave?.state === "approved") event.preventDefault();
         // A choice made at this window may already have let the page go.
@@ -1087,6 +1124,7 @@ export const make = Effect.gen(function* () {
       // A screenshot pending when the page loads a new document, a reload included, can
       // stay unanswered. A crashed page lands here once it reloads, well after its renderer died.
       onNewDocument: () => {
+        answerPrompt(tab, false);
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
         tab.undrawn = true;
@@ -1236,6 +1274,29 @@ export const make = Effect.gen(function* () {
     return tab !== undefined && performance.now() - tab.agentLedAt <= AGENT_INPUT_WINDOW_MS;
   };
 
+  const promptPage = (source: Electron.WebContents, message: string, defaultValue: string) => {
+    const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
+    const relay = tab?.relay;
+    // Nothing at this window can answer, so a prompt only waits while the agent drives the page.
+    if (!tab || !relay || tab.prompt || !tab.agentUsed || !agentTurns.has(tab.key.threadId)) {
+      return Promise.resolve(null);
+    }
+    return new Promise<string | null>((resolve) => {
+      tab.prompt = { defaultValue, resolve };
+      relay.event(
+        "Page.javascriptDialogOpening",
+        {
+          url: source.getURL(),
+          message,
+          type: "prompt",
+          hasBrowserHandler: true,
+          defaultPrompt: defaultValue,
+        },
+        "",
+      );
+    });
+  };
+
   const pressedLocally = (source: Electron.WebContents) => {
     const tab = [...tabs.values()].find((candidate) => candidate.debuggee.webContents === source);
     return tab === undefined || tab.pressedLocally;
@@ -1291,6 +1352,7 @@ export const make = Effect.gen(function* () {
     humanStartedDownload,
     personTookPage,
     agentLedPage,
+    promptPage,
     pressedLocally,
   });
 });

@@ -14,6 +14,7 @@ import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFil
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
   resolveScopedSettingsTargets,
+  type ScopedSettingsTarget,
   selectScopedSettingsEnvironments,
 } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
@@ -139,6 +140,52 @@ export function SettingsScopeProvider({
   const resolved = useResolvedSettingsScope(search, singleEnvironment);
   const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
+}
+
+/** Rows that read and save only the selected environments `matches` accepts; none when it takes none. */
+export function SettingsScopeSubset({
+  matches,
+  children,
+}: {
+  readonly matches: (target: ScopedSettingsTarget) => boolean;
+  readonly children: ReactNode;
+}) {
+  const value = useSettingsScope();
+  const targets = value.targets.filter(matches);
+  const target = value.target && matches(value.target) ? value.target : (targets[0] ?? null);
+  if (target === null) return null;
+  const included = new Set(targets.map(({ environmentId }) => environmentId));
+  const connectedEnvironments = value.connectedEnvironments.filter(({ environmentId }) =>
+    included.has(environmentId),
+  );
+  return (
+    <SettingsScopeContext
+      value={{
+        ...value,
+        targets,
+        target,
+        // Saves are planned from the scope and the environments, so both leave out the rest.
+        scope: {
+          ...value.scope,
+          environmentIds: value.scope.environmentIds.filter((id) => included.has(id)),
+          members: value.scope.members.filter((member) =>
+            targets.some(
+              (entry) =>
+                entry.environmentId === member.environmentId && entry.projectId === member.id,
+            ),
+          ),
+        },
+        environments: value.environments.filter(({ environmentId }) => included.has(environmentId)),
+        connectedEnvironments,
+        environment:
+          connectedEnvironments.find(
+            ({ environmentId }) => environmentId === target.environmentId,
+          ) ?? value.environment,
+      }}
+    >
+      {children}
+    </SettingsScopeContext>
+  );
 }
 
 export function useOptionalSettingsScope() {

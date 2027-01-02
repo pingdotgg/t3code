@@ -52,6 +52,7 @@ const mockPreview = vi.hoisted(() => {
 vi.mock("../connection/runtime", () => ({ connectionAtomRuntime: {} }));
 vi.mock("./atom-registry", () => ({ appAtomRegistry: AtomRegistry.make() }));
 vi.mock("./query", () => ({ useEnvironmentQuery: () => null }));
+vi.mock("./server", () => ({ serverEnvironment: {} }));
 vi.mock("./session", () => ({
   environmentSession: { preparedConnectionValueAtom: () => Atom.make(null) },
   usePreparedConnection: () => null,

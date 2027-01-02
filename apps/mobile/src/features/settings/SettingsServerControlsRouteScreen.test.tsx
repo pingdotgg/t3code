@@ -118,6 +118,7 @@ vi.mock("./components/SettingsEnvironmentFilterHeader", () => ({
 vi.mock("./components/SourceControlWritingSections", () => ({
   SourceControlWritingSections: () => null,
 }));
+vi.mock("./ExternalBrowsersSection", () => ({ ExternalBrowsersSection: () => null }));
 vi.mock("./InstructionsSheet", () => ({ InstructionsSheet: () => null }));
 vi.mock("./components/DatabaseStorageNotice", () => ({ DatabaseStorageNotice: () => null }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));

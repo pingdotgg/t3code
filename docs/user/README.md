@@ -31,6 +31,7 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 ### Workspace tools & media
 
 - [Browser, profiles and recordings](./browser.md)
+- [Use your own browser](./external-browser.md)
 - [Devices](./devices.md)
 - [Visual replies and MCP apps](./html-renders.md)
 - [SnapShots](./snap-shot.md)

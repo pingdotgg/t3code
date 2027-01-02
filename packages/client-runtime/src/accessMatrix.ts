@@ -2,6 +2,7 @@ import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
   type AuthAccessStreamEvent,
+  AuthBrowserHostServeScope,
   type AuthConnectDevice,
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
@@ -248,6 +249,10 @@ function accessPlaceName(
   const session = sessions[0];
   return session === undefined ? deviceName(approved, resolve) : clientSessionName(session);
 }
+
+/** Whether it only lends a browser to the environment's agents, as a paired extension does. */
+const servesBrowserOnly = (scopes: ReadonlyArray<string>) =>
+  scopes.length > 0 && scopes.every((scope) => scope === AuthBrowserHostServeScope);
 
 /** What a T3 Connect device calls itself. */
 const deviceName = (
@@ -499,7 +504,9 @@ export function buildAccessClientRows(
       links.push({
         key: linkRowKey(environment.environmentId, link.id),
         kind: "link",
-        name: link.label ?? resolve(msg("Pairing link")),
+        name:
+          link.label ??
+          resolve(servesBrowserOnly(link.scopes) ? msg("Browser extension") : msg("Pairing link")),
         detail: open,
         note: { tone: "muted", text: single ? open : `${open} · ${resolve(left)}` },
         count: single ? left : environment.label,
@@ -522,13 +529,22 @@ export function buildAccessClientRows(
     const limited =
       places.some(({ sessions }) => sessions.length > 0) &&
       places.every(({ sessions }) => !sessions.some(canOperate));
+    const extension =
+      limited &&
+      places.every(({ sessions }) =>
+        sessions.every(({ scopes }) => scopes.includes(AuthBrowserHostServeScope)),
+      );
     const marks = [
       ...(linked !== null
         ? [resolve(msg("Linked machine"))]
         : kind === "sessions" && places.length > 1
           ? [sessionCount(places.length, resolve)]
           : []),
-      ...(limited ? [resolve(msg({ context: "a client with few permissions" })`Limited`)] : []),
+      ...(extension
+        ? [resolve(msg("Browser extension"))]
+        : limited
+          ? [resolve(msg({ context: "a client with few permissions" })`Limited`)]
+          : []),
     ];
     const has = new Set(places.map(({ environment }) => environment.environmentId));
     const thisDevice = resolve(msg("This device"));

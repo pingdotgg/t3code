@@ -545,6 +545,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           case "edit": {
             const text = yield* required(input.text, "text");
             const { threads, projection } = yield* readThread(input.threadId);
+            const scope = yield* McpInvocationContext.McpInvocationContext;
             // An agent must not turn a person's queued message into a provider sign-out.
             const command = yield* ThreadMessageIntake.withQueuedAttachmentsOnSignOutText({
               type: "queued-run.edit",
@@ -563,7 +564,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ),
             );
             const result = yield* threads
-              .dispatch({ ...command, keepContextLinks: true })
+              .dispatch({
+                ...command,
+                keepContextLinks: true,
+                rewrittenBy: {
+                  creationSource: "mcp",
+                  senderThreadId: scope.thread?.threadId,
+                  linkedSender: scope.client?.senderThread,
+                },
+              })
               .pipe(Effect.mapError(dispatchFailure));
             return { sequence: result.sequence };
           }

@@ -73,6 +73,18 @@ export function LabsScreen() {
           }
         />
         <BetaSection
+          key="external-browsers"
+          page={page}
+          icon="globe"
+          title={m(msg("Your own browsers"))}
+          setting="externalBrowsersEnabled"
+          footer={m(
+            msg(
+              "Agents can use Chrome, Firefox or Safari with your sign-ins, through the T3 Code extension.",
+            ),
+          )}
+        />
+        <BetaSection
           key="compaction"
           page={page}
           icon="arrow.down.right.and.arrow.up.left"
@@ -107,6 +119,7 @@ function BetaSection(props: {
   readonly setting:
     | "backgroundCompactionEnabled"
     | "deleteOldToolCalls"
+    | "externalBrowsersEnabled"
     | "guestSharingEnabled"
     | "threadGroupsEnabled"
     | "workflowsEnabled";

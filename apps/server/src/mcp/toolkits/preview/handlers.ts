@@ -1,20 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PROVIDER_SEND_TURN_MAX_FILE_BYTES } from "@t3tools/contracts/chatAttachment";
 import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
-import type { PreviewTabId } from "@t3tools/contracts/preview";
 import {
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
-  PreviewAutomationRecordingTransferError,
-  PreviewAutomationRecordingDesktopUpdateRequiredError,
   PreviewAutomationRecordingArtifact,
-  PreviewAutomationActInputs,
-  type PreviewAutomationOperation,
-  type PreviewAutomationOpenInput,
+  PreviewAutomationRecordingDesktopUpdateRequiredError,
   type PreviewAutomationRecordingStatus,
+  PreviewAutomationRecordingTransferError,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSetColorSchemeResult,
   type PreviewAutomationSnapshot,
@@ -22,7 +17,6 @@ import {
   type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts/previewAutomation";
-import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 
 import {
   parseAttachmentUuid,
@@ -32,91 +26,11 @@ import {
 } from "../../../attachmentStore.ts";
 import { resolveAttachmentRelativePath } from "../../../attachmentPaths.ts";
 import * as ServerConfig from "../../../config.ts";
+import * as PreviewActions from "../../../preview/PreviewActions.ts";
+import { invoke, invokeTargeted } from "../../../preview/PreviewActions.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
-
-/** Whether a preview the agent
- * said nothing about surfaces is the user's `browserAutoShowFloatingPreview`
- * preference, which is desktop-local and unreadable from here — filling in
- * `true` would silently override it for every `preview_open`.
- */
-function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAutomationOpenInput {
-  const open = input.open ?? input.show;
-  return {
-    ...input,
-    ...(open === undefined ? {} : { open, show: open }),
-    reuseExistingTab: input.reuseExistingTab ?? true,
-  };
-}
-
-const invoke = Effect.fn("PreviewToolkit.invoke")(function* <A>(
-  operation: PreviewAutomationOperation,
-  input: unknown,
-  timeoutMs?: number,
-  tabId?: PreviewTabId,
-): Effect.fn.Return<
-  { result: A; toolIcon?: ToolActivityIcon },
-  import("@t3tools/contracts/previewAutomation").PreviewAutomationError,
-  McpInvocationContext.McpInvocationContext | PreviewAutomationBroker.PreviewAutomationBroker
-> {
-  const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
-  const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-  let targetTabId = tabId;
-  const result = yield* broker.invoke<A>({
-    onTargetTab: (resolvedTabId) => {
-      targetTabId = resolvedTabId;
-    },
-    scope,
-    operation,
-    input,
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    ...(tabId === undefined ? {} : { tabId }),
-  });
-  if (["status", "open", "navigate", "snapshot"].includes(operation)) return { result };
-  const statusTabId =
-    (operation !== "evaluate" && typeof result === "object" && result !== null
-      ? (result as { tabId?: PreviewTabId }).tabId
-      : undefined) ?? targetTabId;
-  const page = yield* broker
-    .invoke<Pick<PreviewAutomationStatus, "url">>({
-      scope,
-      operation: "status",
-      input: { urlOnly: true },
-      timeoutMs: 500,
-      updateCurrentTab: false,
-      ...(statusTabId === undefined ? {} : { tabId: statusTabId }),
-    })
-    .pipe(Effect.orElseSucceed(() => null));
-  return {
-    result,
-    ...(page?.url && /^https?:\/\//i.test(page.url) && page.url.length <= 4096
-      ? { toolIcon: { _tag: "website" as const, pageUrl: page.url } }
-      : {}),
-  };
-});
-
-const invokeTargeted = <A extends object>(
-  operation: PreviewAutomationOperation,
-  input: {
-    readonly tabId?: PreviewTabId | undefined;
-    readonly [key: string]: unknown;
-  },
-  timeoutMs?: number,
-) => {
-  const { tabId, ...operationInput } = input;
-  return invoke<A>(operation, operationInput, timeoutMs, tabId).pipe(
-    Effect.map(({ result, toolIcon }) => ({
-      ...result,
-      ...(toolIcon ? { toolIcon } : {}),
-    })),
-  );
-};
-
-const decodeActInput = Record.map(PreviewAutomationActInputs, (schema) =>
-  Schema.decodeUnknownEffect(schema),
-);
 
 const UploadedRecordingArtifact = Schema.Struct({
   ...PreviewAutomationRecordingArtifact.fields,
@@ -194,31 +108,6 @@ const handlers = {
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),
-  preview_status: McpToolAccess.readsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("status", input ?? {}),
-  ),
-  // Models often pass a dev server as both `url` and `target`; the target knows the environment.
-  preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
-    Effect.gen(function* () {
-      const opened = yield* invokeTargeted<PreviewAutomationStatus>(
-        "open",
-        normalizePreviewOpenInput(
-          target === undefined && url !== undefined ? { ...input, url } : input,
-        ),
-      );
-      if (target === undefined || opened.tabId === null) return opened;
-      return yield* invokeTargeted<PreviewAutomationStatus>("navigate", {
-        target,
-        tabId: opened.tabId,
-        ...((input.open ?? input.show) === true
-          ? { [PreviewAutomationBroker.explicitReveal]: true }
-          : {}),
-      });
-    }),
-  ),
-  preview_navigate: McpToolAccess.actsAsCaller((input) =>
-    invokeTargeted<PreviewAutomationStatus>("navigate", input, input.timeoutMs),
-  ),
   preview_resize: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationResizeResult>("resize", input, input.timeoutMs),
   ),
@@ -239,23 +128,6 @@ const handlers = {
       ...(save === true && includeImage !== true ? { pageDetailsRequired: false } : {}),
     });
   }),
-  preview_act: McpToolAccess.actsAsCaller(({ action, ...input }) =>
-    // The flat schema offers modifiers to every action; decoding would silently drop them.
-    (input.modifiers !== undefined && !("modifiers" in PreviewAutomationActInputs[action].fields)
-      ? Effect.fail(
-          new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: `${action} does not take modifiers; only press does.`,
-          }),
-        )
-      : decodeActInput[action](input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new OrchestratorMcpFailure({ code: "invalid_request", message: cause.message }),
-          ),
-        )
-    ).pipe(Effect.flatMap((decoded) => invokeTargeted<object>(action, decoded, decoded.timeoutMs))),
-  ),
   preview_evaluate: McpToolAccess.actsAsCaller(({ tabId, ...input }) =>
     invoke<unknown>("evaluate", input, undefined, tabId).pipe(
       Effect.map(({ result, toolIcon }) => ({
@@ -286,11 +158,54 @@ const handlers = {
       return { ...artifact, ...(response.toolIcon ? { toolIcon: response.toolIcon } : {}) };
     }),
   ),
-} satisfies McpToolAccess.Handlers<typeof PreviewToolkit.tools>;
+} satisfies Omit<
+  McpToolAccess.Handlers<typeof PreviewToolkit.tools>,
+  "preview_status" | "preview_open" | "preview_navigate" | "preview_act"
+>;
 
 const { preview_snapshot, ...standardHandlers } = handlers;
 
-export const layerStandard = McpToolAccess.toLayer(PreviewStandardToolkit, standardHandlers);
+export const layerStandard = McpToolAccess.toLayer(
+  PreviewStandardToolkit,
+  Effect.map(PreviewActions.PreviewActions, (previewActions) => ({
+    ...standardHandlers,
+    preview_status: McpToolAccess.readsAsCaller((input) =>
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        previewActions.status(scope, input ?? {}),
+      ),
+    ),
+    preview_open: McpToolAccess.actsAsCaller((input) =>
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        previewActions.open(scope, input),
+      ),
+    ),
+    preview_navigate: McpToolAccess.actsAsCaller((input) =>
+      Effect.flatMap(McpInvocationContext.McpInvocationContext, (scope) =>
+        previewActions.navigate(scope, input),
+      ),
+    ),
+    preview_act: McpToolAccess.actsAsCaller(({ action, actions, ...input }) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (action !== undefined) return yield* previewActions.act(scope, { ...input, action });
+        if (actions) return yield* previewActions.actInOrder(scope, { ...input, actions });
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Provide either `action` or `actions`.",
+        });
+      }).pipe(
+        Effect.catchTags({
+          SchemaError: ({ message }) =>
+            Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message })),
+          PreviewActionModifiersError: ({ message }) =>
+            Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message })),
+          PreviewHandoffUnavailableError: ({ message }) =>
+            Effect.fail(new OrchestratorMcpFailure({ code: "invalid_request", message })),
+        }),
+      ),
+    ),
+  })),
+);
 
 export const layerSnapshot = McpToolAccess.toLayer(PreviewSnapshotToolkit, {
   preview_snapshot,

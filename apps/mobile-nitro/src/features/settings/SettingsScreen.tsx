@@ -95,6 +95,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly externalBrowsers: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -386,6 +387,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`response streaming`,
             msg("Agent browser access"),
             msg({ context: "settings search keyword" })`browser access`,
+            ...(input.externalBrowsers
+              ? [msg("Your browsers"), msg("Prefer your own browser")]
+              : []),
             msg({ context: "settings search keyword" })`suggest next prompt`,
             msg({ context: "settings search keyword" })`tab complete`,
             msg({ context: "settings search keyword" })`autocomplete`,
@@ -550,6 +554,7 @@ function settingsSections(input: {
             msg("Workflows"),
             msg("Fold background updates"),
             msg("Delete old tool calls"),
+            msg("Your own browsers"),
           ],
           open: openPage("Labs"),
         },
@@ -616,7 +621,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, externalBrowsers } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -626,6 +631,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        externalBrowsers,
         m,
       }),
     [
@@ -635,6 +641,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      externalBrowsers,
       m,
     ],
   );

@@ -97,6 +97,13 @@ export function SettingsLabsRouteScreen() {
         />
         <BetaSection
           page={page}
+          icon="globe"
+          label={gt`Your own browsers`}
+          setting="externalBrowsersEnabled"
+          footer={gt`Agents can use Chrome, Firefox or Safari with your sign-ins, through the T3 Code extension.`}
+        />
+        <BetaSection
+          page={page}
           icon="arrow.down.right.and.arrow.up.left"
           label={gt`Background compaction`}
           setting="backgroundCompactionEnabled"
@@ -138,6 +145,7 @@ function BetaSection(
     readonly setting:
       | "backgroundCompactionEnabled"
       | "deleteOldToolCalls"
+      | "externalBrowsersEnabled"
       | "guestSharingEnabled"
       | "threadGroupsEnabled"
       | "workflowsEnabled";

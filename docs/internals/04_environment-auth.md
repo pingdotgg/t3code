@@ -11,6 +11,14 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - Issuing credentials requires `access:write` **and every delegated scope**, including guest reads.
   Revocation and Connect device approval need only `access:write`. Execution scopes already confer
   OS-user authority. Return raw credentials only on creation.
+- No client grant includes `browser-host:serve`. A session holding `preview:operate` may delegate
+  it in a pairing link. Its socket takes only a proof-bound `browser-host` ticket, with no token or
+  cookie fallback. Derive a host's id from its session: thread bindings name that id, so no other
+  session may take its place, and re-pairing with the same key continues the live session. Tab
+  titles and URLs need `preview:operate`.
+- An extension pairs without asking only with a loopback server's own page, where no website can
+  stand one up. `/pair-browser` never redeems its token. Take its `also=` links only after that
+  page's own token pairs, since any site can open a loopback URL with a hash it wrote.
 - Device keys group listings across environments but prove nothing about another host.
   Revoke only on confirmed hosts, covering all sessions bound to that key there.
 - Invalid DPoP proofs never fall back to bearer. Keep RPC tickets proof-bound. Never put
@@ -63,6 +71,25 @@ Keep signing keys outside the served tree. The renderer may restore the bundled 
 The [dev token](../operations/00_development.md#reusable-dev-credential) grants admin access on
 web dev servers only. Keep signing and revocation independent per host. Never fall back to it
 after another credential fails.
+
+## The user's own browser
+
+- A paired browser holds the user's sign-ins and may run on another machine, so full access to
+  the environment does not imply it. Only a turn with a person behind it, in this environment's own
+  thread, reaches one: never outside MCP clients, linked environments, workflows or scheduled runs,
+  nor turns those started elsewhere ([`runOrigin.ts`](../../apps/server/src/mcp/runOrigin.ts)). Fail
+  closed when that cannot be read, and refuse rather than silently use the built-in preview.
+- The extension decides what an agent may load; the environment only asks. It acts in tabs it
+  opened or the user handed over, never on T3 Code's own pages (an agent could answer its own
+  approvals), and on the browser's private network only while the user allows it for that
+  environment ([`PagePolicy.ts`](../../apps/browser-extension/src/background/PagePolicy.ts)). A
+  loopback pairing address starts that on but proves nothing: a forwarded port looks the same.
+- `autoAllowOrigins` waives only the per-site question, so pairing trusts an environment with every
+  public site. Sites the user allowed belong to the paired address, never to an id it claims.
+- Request rules cannot see what a public name resolves to. The extension reads each response's
+  address and blanks the tab when it is private, after the request was sent. Service and shared
+  worker requests escape both checks. A browser without both checks (Safari) serves only
+  environments allowed on the local network.
 
 ## The environment is the filesystem boundary
 

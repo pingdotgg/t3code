@@ -44,6 +44,7 @@ import {
   SourceControlWritingSections,
   type WritingInstructions,
 } from "./components/SourceControlWritingSections";
+import { ExternalBrowsersSection } from "./ExternalBrowsersSection";
 import { InstructionsSheet } from "./InstructionsSheet";
 import { SettingsProjectOverridesSection } from "./components/SettingsProjectOverridesSection";
 import { ModelSettingRow } from "./ModelSetting";
@@ -438,6 +439,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     setting="enableAgentBrowserAccess"
                   />
                 </SettingsSection>
+                <ExternalBrowsersSection />
                 <AutoSettleSettingsRows page={settingsPage} />
                 <SettingsSection separated title={gt`Text generation`}>
                   <ModelSettingRow
