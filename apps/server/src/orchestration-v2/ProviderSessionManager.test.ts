@@ -500,6 +500,7 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
       readonly initialProviderItemIdentityVersion?: 2;
     }) => Effect.Effect<void>;
     readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+    readonly hasProcessBoundBackgroundWork?: Effect.Effect<boolean>;
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly canResumeAfterRestart?: boolean;
@@ -641,6 +642,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
           ...(options.hasPendingBackgroundWork === undefined
             ? {}
             : { hasPendingBackgroundWork: options.hasPendingBackgroundWork }),
+          ...(options.hasProcessBoundBackgroundWork === undefined
+            ? {}
+            : { hasProcessBoundBackgroundWork: options.hasProcessBoundBackgroundWork }),
           ...(options.hasPendingBackgroundWorkForThread === undefined
             ? {}
             : {
@@ -761,6 +765,7 @@ function layerTest(input: {
     readonly paused: Deferred.Deferred<void>;
   };
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
+  readonly hasProcessBoundBackgroundWork?: Effect.Effect<boolean>;
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly canResumeAfterRestart?: boolean;
@@ -828,6 +833,9 @@ function layerTest(input: {
       ...(input.hasPendingBackgroundWork === undefined
         ? {}
         : { hasPendingBackgroundWork: input.hasPendingBackgroundWork }),
+      ...(input.hasProcessBoundBackgroundWork === undefined
+        ? {}
+        : { hasProcessBoundBackgroundWork: input.hasProcessBoundBackgroundWork }),
       ...(input.hasPendingBackgroundWorkForThread === undefined
         ? {}
         : { hasPendingBackgroundWorkForThread: input.hasPendingBackgroundWorkForThread }),
@@ -3856,6 +3864,7 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
     const state = yield* Ref.make(emptyState);
     const probes = yield* Queue.unbounded<boolean>();
     const appended = yield* Queue.unbounded<string>();
+    const processBound = yield* Ref.make(false);
     const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
     const hasPendingBackgroundWork = Queue.offer(probes, true).pipe(Effect.as(true));
     const commandOutputLayer = Layer.succeed(CommandOutputHub.CommandOutputHub, {
@@ -3914,9 +3923,15 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
       }
       assert.isTrue(yield* manager.isLive(providerSessionId));
 
-      // Once silent for maxIdlePinMs, the pin expires and releases the session.
-      assert.equal(yield* nextIdleCheck, "probed");
-      assert.equal(yield* nextIdleCheck, "probed");
+      // Silent work that ends with the process outlasts maxIdlePinMs.
+      yield* Ref.set(processBound, true);
+      for (let minute = 0; minute < 4; minute += 1) {
+        assert.equal(yield* nextIdleCheck, "probed");
+      }
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+
+      // Once only survivable work is left, the expired pin releases the session.
+      yield* Ref.set(processBound, false);
       assert.equal(yield* nextIdleCheck, "probed");
       assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
       assert.isFalse(yield* manager.isLive(providerSessionId));
@@ -3929,6 +3944,7 @@ it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_o
           maxIdlePinMs: 2 * 60_000,
           backgroundTasksEndWithProcess: false,
           hasPendingBackgroundWork,
+          hasProcessBoundBackgroundWork: Ref.get(processBound),
           eventStreamsEnded,
           commandOutputLayer,
         }),

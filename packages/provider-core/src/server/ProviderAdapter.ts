@@ -978,6 +978,11 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
+   * Whether some pending background work ends with the process, for a provider where that depends
+   * on the work or the server. It only lifts the idle-pin cap; releasing keeps the task roster.
+   */
+  readonly hasProcessBoundBackgroundWork?: Effect.Effect<boolean>;
+  /**
    * Resolves once the process that runs this session's work has exited. Set only if T3 owns that
    * process, so that its exit ends every tool call and task a released session left open.
    */
