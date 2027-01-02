@@ -9984,6 +9984,7 @@
   "efb19324bb4104ae": ["Référence de ", ["label"]],
   "7b4a7b001b62dc5e": ["Vérifier ", ["label"]],
   "5207923ffaa3ba45": ["Voix · ", ["provider"]],
+  "5ada4dd68270c9ff": "Ajouté",
   "f4c41486b4a774b1": "Aucun fournisseur de secrets configuré.",
   "64f4418aeb64d5dc": "Ajoutez un compte 1Password, puis choisissez-le comme source d’une variable de fournisseur.",
   "89f807b5e63060fe": "Afficher ou masquer le compte",
@@ -13471,5 +13472,11 @@
   "c48b9620cac2f1b7": "Secret requis",
   "e883d93c25adae8f": ["Activée · ", ["header"]],
   "6f931c9ab8fa5f6e": "Champs vides",
-  "e861546c2df47d46": "Raison"
+  "e861546c2df47d46": "Raison",
+  "ca93748c6174daf2": "Mettez d'abord T3 Code à jour là-bas.",
+  "663d705def9eac8b": "Cette app ne peut pas le modifier là-bas.",
+  "9664f8c1deb81b2d": "Aucun réglage ne l'utilise. Les secrets restent intacts.",
+  "22580e4e50b5aaa5": [["setting"], " sera effacé. Les secrets restent intacts."],
+  "46e8aff29e5041b6": [["setting"], " et ", ["count"], " de plus seront effacés. Les secrets restent intacts."],
+  "96393689235a9e6f": "Comptes différents"
 }

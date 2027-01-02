@@ -9928,6 +9928,7 @@
   "efb19324bb4104ae": ["Referencia de ", ["label"]],
   "7b4a7b001b62dc5e": ["Comprobar ", ["label"]],
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
+  "5ada4dd68270c9ff": "Añadido",
   "f4c41486b4a774b1": "No hay proveedores de secretos configurados.",
   "64f4418aeb64d5dc": "Añade una cuenta de 1Password y elígela como origen de una variable de proveedor.",
   "89f807b5e63060fe": "Alternar visibilidad de la cuenta",
@@ -13418,5 +13419,11 @@
   "c48b9620cac2f1b7": "Falta el secreto",
   "e883d93c25adae8f": ["Activada · ", ["header"]],
   "6f931c9ab8fa5f6e": "Marcadores vacíos",
-  "e861546c2df47d46": "Motivo"
+  "e861546c2df47d46": "Motivo",
+  "ca93748c6174daf2": "Primero actualiza T3 Code allí.",
+  "663d705def9eac8b": "Esta app no puede editarlo allí.",
+  "9664f8c1deb81b2d": "Ningún ajuste lee de aquí. Los secretos no se modifican.",
+  "22580e4e50b5aaa5": [["setting"], " quedará sin valor. Los secretos no se modifican."],
+  "46e8aff29e5041b6": [["setting"], " y ", ["count"], " más quedarán sin valor. Los secretos no se modifican."],
+  "96393689235a9e6f": "Cuentas distintas"
 }

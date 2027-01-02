@@ -38,6 +38,13 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`guest link`,
     msg({ context: "settings search keyword" })`stop sharing`,
   ],
+  SettingsSecrets: [
+    "1password",
+    msg("Secret providers"),
+    msg({ context: "settings search keyword" })`vault`,
+    msg({ context: "settings search keyword" })`credentials`,
+    msg({ context: "settings search keyword" })`API key`,
+  ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,

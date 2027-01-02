@@ -9403,6 +9403,7 @@
   "efb19324bb4104ae": [["label"], " reference"],
   "7b4a7b001b62dc5e": ["Check ", ["label"]],
   "5207923ffaa3ba45": ["Voice · ", ["provider"]],
+  "5ada4dd68270c9ff": "Added",
   "f4c41486b4a774b1": "No secret providers configured.",
   "64f4418aeb64d5dc": "Add a 1Password account, then pick it as the source of a provider variable.",
   "89f807b5e63060fe": "Toggle account visibility",
@@ -12870,5 +12871,11 @@
   "c48b9620cac2f1b7": "Secret needed",
   "e883d93c25adae8f": ["On · ", ["header"]],
   "6f931c9ab8fa5f6e": "Empty placeholders",
-  "e861546c2df47d46": "Reason"
+  "e861546c2df47d46": "Reason",
+  "ca93748c6174daf2": "Update T3 Code there first.",
+  "663d705def9eac8b": "This app can't edit it there.",
+  "9664f8c1deb81b2d": "No setting reads from it. The secrets themselves are untouched.",
+  "22580e4e50b5aaa5": [["setting"], " will be unset. The secrets themselves are untouched."],
+  "46e8aff29e5041b6": [["setting"], " and ", ["count"], " more will be unset. The secrets themselves are untouched."],
+  "96393689235a9e6f": "Different accounts"
 }

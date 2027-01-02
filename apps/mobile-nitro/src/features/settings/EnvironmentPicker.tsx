@@ -3,6 +3,8 @@ import type {
   EnvironmentConnectionPhase,
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
+import { hasSecretProviders } from "@t3tools/client-runtime/secret-providers";
+import { selectedProjectIds } from "@t3tools/client-runtime/provider-instance-settings";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
 import { toggleSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
@@ -178,6 +180,7 @@ export function useSettingsEnvironmentMenu({
   readonly scope: string | null;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasSecrets: boolean;
 } {
   const m = useMessages();
   const {
@@ -264,6 +267,12 @@ export function useSettingsEnvironmentMenu({
   return {
     scope: scope === "" ? null : scope,
     noServerTargets: selectedTargets.length === 0,
+    hasSecrets: selectedTargets.some(
+      ({ environmentId, serverConfig }) =>
+        hasSecretProviders(serverConfig) &&
+        selectedProjectIds(selectableProjectGroups, selectedProjectKey, environmentId)?.length !==
+          0,
+    ),
     hasAgentFeedback:
       selectedProjectKey === null &&
       selectedTargets.some((target) => target.serverConfig.environment.capabilities.agentFeedback),

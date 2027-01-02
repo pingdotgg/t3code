@@ -10175,6 +10175,7 @@
   "efb19324bb4104ae": ["Referenz für ", ["label"]],
   "7b4a7b001b62dc5e": [["label"], " prüfen"],
   "5207923ffaa3ba45": ["Spracheingabe · ", ["provider"]],
+  "5ada4dd68270c9ff": "Hinzugefügt",
   "f4c41486b4a774b1": "Keine Geheimnisanbieter konfiguriert.",
   "64f4418aeb64d5dc": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "89f807b5e63060fe": "Kontosichtbarkeit umschalten",
@@ -13666,5 +13667,11 @@
   "c48b9620cac2f1b7": "Geheimnis fehlt",
   "e883d93c25adae8f": ["An · ", ["header"]],
   "6f931c9ab8fa5f6e": "Leere Platzhalter",
-  "e861546c2df47d46": "Grund"
+  "e861546c2df47d46": "Grund",
+  "ca93748c6174daf2": "Aktualisiere dort zuerst T3 Code.",
+  "663d705def9eac8b": "Diese App kann es dort nicht bearbeiten.",
+  "9664f8c1deb81b2d": "Keine Einstellung liest daraus. Die Secrets selbst bleiben unverändert.",
+  "22580e4e50b5aaa5": [["setting"], " wird geleert. Die Secrets selbst bleiben unverändert."],
+  "46e8aff29e5041b6": [["setting"], " und ", ["count"], " weitere werden geleert. Die Secrets selbst bleiben unverändert."],
+  "96393689235a9e6f": "Unterschiedliche Konten"
 }

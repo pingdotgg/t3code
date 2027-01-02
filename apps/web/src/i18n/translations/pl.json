@@ -10637,6 +10637,7 @@
   "efb19324bb4104ae": ["Odwołanie ", ["label"]],
   "7b4a7b001b62dc5e": ["Sprawdź ", ["label"]],
   "5207923ffaa3ba45": ["Głos · ", ["provider"]],
+  "5ada4dd68270c9ff": "Dodano",
   "f4c41486b4a774b1": "Nie skonfigurowano żadnych dostawców sekretów.",
   "64f4418aeb64d5dc": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
   "89f807b5e63060fe": "Przełącz widoczność konta",
@@ -14296,5 +14297,11 @@
   "c48b9620cac2f1b7": "Brak sekretu",
   "e883d93c25adae8f": ["Włączony · ", ["header"]],
   "6f931c9ab8fa5f6e": "Puste symbole zastępcze",
-  "e861546c2df47d46": "Powód"
+  "e861546c2df47d46": "Powód",
+  "ca93748c6174daf2": "Najpierw zaktualizuj tam T3 Code.",
+  "663d705def9eac8b": "Ta aplikacja nie może tego tam edytować.",
+  "9664f8c1deb81b2d": "Żadne ustawienie z niego nie korzysta. Same sekrety pozostają bez zmian.",
+  "22580e4e50b5aaa5": [["setting"], " zostanie wyczyszczone. Same sekrety pozostają bez zmian."],
+  "46e8aff29e5041b6": [["setting"], " i jeszcze ", ["count"], " zostaną wyczyszczone. Same sekrety pozostają bez zmian."],
+  "96393689235a9e6f": "Różne konta"
 }

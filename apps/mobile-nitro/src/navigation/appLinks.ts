@@ -126,6 +126,7 @@ export type SettingsLinkScreen =
         | "CustomModelChoice"
         | "CustomModelCopy"
         | "ProviderSecret"
+        | "SecretProvider"
         | "ProviderSessions"
         | "ProviderVariable"
         | "UsageSource"
@@ -195,6 +196,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   microphone: { name: "Voice" },
   providers: { name: "Providers" },
   "provider-accounts": { name: "Providers" },
+  secrets: { name: "Secrets" },
   threads: { name: "ServerSettings", page: "threads" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },
