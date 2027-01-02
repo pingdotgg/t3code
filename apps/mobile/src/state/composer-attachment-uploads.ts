@@ -298,6 +298,7 @@ const createComposerUploadRegistry = () =>
         () => uploadComposerAttachment(environmentId, attachment, reportProgress),
         (release) => Effect.sync(() => release?.()),
       ),
+    reused: ({ attachment }, uploadedId) => attachment.uploadedAttachmentId === uploadedId,
     onUploaded: recordComposerAttachmentUpload,
   });
 

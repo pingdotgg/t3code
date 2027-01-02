@@ -284,6 +284,16 @@ export const encodeCanvas: EncodeCanvas = async (canvas, colorSpace, quality, mi
 };
 
 const composerThumbnails = new WeakMap<File, Promise<string | null>>();
+const sharedDecodeImages = new WeakSet<File>();
+
+/**
+ * Marks an image about to be prepared as an attachment, so its tile takes its thumbnail from that
+ * decode. Other tiles, such as a reopened draft's, render theirs without waiting for a turn.
+ */
+export function shareImageDecode(file: File): void {
+  sharedDecodeImages.add(file);
+}
+
 const settledComposerThumbnails = new WeakMap<File, string | null>();
 
 function cacheComposerImageThumbnail(
@@ -331,7 +341,7 @@ async function renderComposerImageThumbnail(file: File, resize = true): Promise<
   if (isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
-  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
+  const fitted = resize && sharedDecodeImages.has(file) ? await fitImageFileToMaxEdge(file) : null;
   if (fitted) return fitted.thumbnail;
   try {
     const inWorker = await runInImageWorker({ kind: "thumbnail", file });
@@ -531,8 +541,8 @@ interface FittedImageFile {
 const fittedImageFiles = new WeakMap<File, Promise<FittedImageFile | null>>();
 
 /**
- * Shared by an image's tile and its attachment. `null` when the image already fits, as a saved
- * draft's do, or could not be processed; neither waits for a decode turn.
+ * Shared by an image's tile and its attachment. `null` when the image already fits or could
+ * not be processed.
  */
 function fitImageFileToMaxEdge(file: File): Promise<FittedImageFile | null> {
   const cached = fittedImageFiles.get(file);

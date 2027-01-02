@@ -108,6 +108,8 @@ export function createAttachmentUploadRegistry<Request>(options: {
     request: Request,
     reportProgress: (progress: number) => void,
   ) => Effect.Effect<string, AttachmentUploadError>;
+  /** Whether `upload` returned an id from before instead of sending the bytes; that one is older. */
+  readonly reused?: (request: Request, uploadedId: string) => boolean;
   /** Saves a finished upload's id; the upload is ready once this succeeds. */
   readonly onUploaded?: (
     request: Request,
@@ -179,9 +181,9 @@ export function createAttachmentUploadRegistry<Request>(options: {
     }).pipe(
       Semaphore.withPermits(permitsFor(options.environmentId(request)), 1),
       Effect.tap((uploadedId) => options.onUploaded?.(request, uploadedId) ?? Effect.void),
-      Effect.tap(() =>
+      Effect.tap((uploadedId) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
-          owner.finishedAt = now;
+          if (!options.reused?.(request, uploadedId)) owner.finishedAt = now;
           setOwnStatus(owner, key.id, { status: "ready" });
         }),
       ),

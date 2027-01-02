@@ -63,10 +63,16 @@ export function trackPreparedAttachments(initialDraftKey: string) {
   };
 }
 
+/** Drafts-to-be that still own their files and uploads. */
+export const preparedAttachmentOwners = (): ReadonlyArray<PreparedAttachments> => [
+  ...preparedByImport.values(),
+];
+
+/** Kept out of the atom: the same uploads stay requested, so nothing needs to recompute. */
 export function recordPreparedAttachmentUpload(uploaded: DraftComposerAttachment): void {
   for (const [id, prepared] of preparedByImport) {
     if (!prepared.attachments.some((attachment) => attachment.id === uploaded.id)) continue;
-    setPrepared(id, {
+    preparedByImport.set(id, {
       ...prepared,
       attachments: prepared.attachments.map((attachment) =>
         attachment.id === uploaded.id ? uploaded : attachment,

@@ -519,10 +519,11 @@ export function startPreparedImageUpload(input: {
   };
   if (draftMoved()) return;
   startAttachmentUpload(input);
-  const held = heldUploads.get(image.id);
-  if (!held) return;
+  // By environment, not by hold: a retry after a reconnect replaces the hold.
+  const uploading = () => heldUploads.get(image.id)?.job.environmentId === environmentId;
+  if (!uploading()) return;
   const stopWatchingDraft = useComposerDraftStore.subscribe(() => {
-    const current = heldUploads.get(image.id) === held;
+    const current = uploading();
     if (current && !draftMoved()) return;
     stopWatchingDraft();
     if (current) releaseAttachmentUpload(image.id);

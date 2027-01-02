@@ -354,6 +354,30 @@ it.effect("uploads again at send time when the server swept a finished upload", 
   }),
 );
 
+it.effect("checks a restored upload again at send time, however recently it was verified", () =>
+  Effect.gen(function* () {
+    native.server.set("restored", new Uint8Array([1, 2, 3]));
+    appAtomRegistry.set(drafts.composerDraftsAtom, {
+      [draftKey]: {
+        text: "Look at this",
+        attachments: [
+          { ...image, uploadedAttachmentId: "restored", uploadEnvironmentId: environmentId },
+        ],
+      },
+    });
+    const queue = worker();
+    yield* Effect.promise(() => queue.settled());
+    expect(native.transfer).not.toHaveBeenCalled();
+    native.server.delete("restored");
+
+    const message = queuedMessage();
+    yield* Effect.promise(() => enqueueThreadOutboxMessage(message));
+    const prepared = yield* prepareQueuedMessageAttachments(message);
+    expect(prepared.status).toBe("ready");
+    expect(native.transfer).toHaveBeenCalledOnce();
+  }),
+);
+
 it("uploads a photo once while the rest of its batch is prepared, then keeps it in the draft", async () => {
   appAtomRegistry.set(drafts.composerDraftsAtom, {});
   const queue = worker();

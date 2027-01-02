@@ -8,6 +8,7 @@ import {
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   MAX_STASH_IMAGE_DATA_URL_CHARS,
   prepareImageForAttachment,
+  shareImageDecode,
 } from "./imageCompression";
 
 import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
@@ -314,6 +315,7 @@ describe("attachment max edge", () => {
     const { decode, canvases, encodes, fillRect } = stubDecoder({ width: 3024, height: 1964 });
     const original = image(pngHeader(3024, 1964), "shot.png", "image/png");
 
+    shareImageDecode(original);
     const [thumbnail, result] = await Promise.all([
       createComposerImageThumbnail(original),
       prepareImageForAttachment(original, 10 * 1024 * 1024),

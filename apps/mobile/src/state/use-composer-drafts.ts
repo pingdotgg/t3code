@@ -96,7 +96,7 @@ import {
   hasComposerAttachmentImports,
   moveComposerAttachmentImports,
 } from "./composerDraftOperations";
-import { preparedComposerAttachmentsAtom } from "./preparedComposerAttachments";
+import { preparedAttachmentOwners } from "./preparedComposerAttachments";
 import {
   isNewTaskDraftKey,
   newTaskDraftKey,
@@ -1193,7 +1193,7 @@ export function findLocalComposerClipboardAttachment(
 function attachmentOwners() {
   return [
     ...Object.values(appAtomRegistry.get(composerDraftsAtom)),
-    ...appAtomRegistry.get(preparedComposerAttachmentsAtom),
+    ...preparedAttachmentOwners(),
     ...Object.values(appAtomRegistry.get(threadOutboxManager.queuedMessagesByThreadKeyAtom)).flat(),
     ...savedAttachmentOwners(),
   ];

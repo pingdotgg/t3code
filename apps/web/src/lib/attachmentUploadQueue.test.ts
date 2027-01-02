@@ -379,6 +379,43 @@ describe("attachmentUploadQueue", () => {
     expect(readAttachmentUpload("after")).toBeUndefined();
   });
 
+  it("cancels the retry of a prepared photo when its draft changes machine", async () => {
+    const draftTarget = DraftId.make("draft-moved-during-retry");
+    const store = useComposerDraftStore.getState();
+    const project = (environmentId: EnvironmentId) =>
+      scopeProjectRef(environmentId, ProjectId.make("retry-project"));
+    store.setLogicalProjectDraftThreadId("retry-project", project(firstEnvironment), draftTarget, {
+      threadId: ThreadId.make("thread-moved-during-retry"),
+    });
+    const upload = (id: string) => ({ environmentId: firstEnvironment, image: makeImage(id) });
+    startPreparedImageUpload({ ...upload("early"), draftTarget });
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(1));
+    const failed = awaitAttachmentUploads(["early"]);
+    setConnected(firstEnvironment, false);
+    TestXmlHttpRequest.requests[0]!.fail();
+    await failed;
+
+    const minted = Promise.withResolvers<void>();
+    const mint = mocks.runAtomCommand.getMockImplementation()!;
+    const retried = vi.fn();
+    mocks.runAtomCommand.mockImplementation(async (...args) => {
+      if (args[1] === mocks.createUploadUrl && args[2].input.name === "early.png") {
+        retried();
+        await minted.promise;
+      }
+      return mint(...args);
+    });
+    setConnected(firstEnvironment, true);
+    await vi.waitFor(() => expect(retried).toHaveBeenCalledOnce());
+    store.setDraftThreadContext(draftTarget, { projectRef: project(secondEnvironment) });
+    minted.resolve();
+    startAttachmentUpload(upload("other"));
+
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(2));
+    expect(TestXmlHttpRequest.requests[1]?.url).toContain("other.png");
+    expect(readAttachmentUpload("early")).toBeUndefined();
+  });
+
   it("persists a background completion's ids to the draft with no composer mounted", async () => {
     const draftId = DraftId.make("draft-background-upload");
     const file = makeFile("background");

@@ -59,6 +59,7 @@ import {
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
+  shareImageDecode,
 } from "../../lib/imageCompression";
 import { releaseAttachmentUpload } from "../../lib/attachmentUploadQueue";
 import { toastManager } from "../ui/toast";
@@ -553,12 +554,15 @@ export function useComposerAttachmentIntake(input: {
       const sourceKey = composerImageSourceKey(file);
       const hidden = imageSourceKeys.has(sourceKey);
       imageSourceKeys.add(sourceKey);
+      shareImageDecode(file);
+      const id = randomUUID();
       return {
-        id: randomUUID(),
+        id,
         name: file.name.trim() ? file.name : "image",
         file,
         hidden,
         addition,
+        onCancel: () => releaseAttachmentUpload(id),
       };
     });
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
@@ -767,6 +771,7 @@ export function useComposerAttachmentIntake(input: {
       }).size > 0
     ) {
       // Its compression finishes in the background and is dropped.
+      releaseAttachmentUpload(imageId);
       if (questionAttachmentTarget)
         changeQuestionAttachmentPreparation(questionAttachmentTarget, -1);
       return;

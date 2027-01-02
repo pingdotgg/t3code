@@ -359,12 +359,13 @@ it("uploads each image once it is ready, and releases one removed before the bat
   expect(store.getComposerDraft(target)?.images ?? []).toEqual([]);
 
   intake.removeComposerImage(first!);
+  expect(uploads.release.mock.calls).toEqual([[first]]);
   await act(async () => {
     secondCompression.resolve();
     await attaching;
   });
   expect(startPreparedImageUpload.mock.calls.map(([image]) => image.id)).toEqual([first, second]);
-  expect(uploads.release.mock.calls).toEqual([[first]]);
+  expect(uploads.release).not.toHaveBeenCalledWith(second);
   expect(store.getComposerDraft(target)?.images.map(({ id }) => id)).toEqual([second]);
 });
 
