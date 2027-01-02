@@ -291,6 +291,7 @@ import {
   type ShellSnapshotOptions,
   isQuietRunForShell,
   isSilentRunForShell,
+  SAME_RESET_MS,
 } from "./ProjectionStore.ts";
 import {
   ProviderAdapterRegistryLookupError,
@@ -477,6 +478,9 @@ export class OrchestratorThreadMovedError extends Schema.TaggedError<Orchestrato
       : `This thread is moving to ${this.label}.`;
   }
 }
+
+const isMovingOrMoved = ({ handoff }: Pick<OrchestrationV2AppThread, "handoff">) =>
+  handoff?.state === "departing" || handoff?.state === "departed";
 
 export class OrchestratorThreadAboveModeLimitError extends Schema.TaggedError<OrchestratorThreadAboveModeLimitError>()(
   "OrchestratorThreadAboveModeLimitError",
@@ -5197,6 +5201,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: updatedTask,
     });
 
+    const handoff = projection.thread.handoff;
+    if (
+      command.type === "delegated_task.completion-delivery.dispose" &&
+      handoff?.state === "departed" &&
+      parentRun?.delegatedCompletion?.delivery?.taskIds.includes(task.id)
+    ) {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.parentThreadId,
+        runId: parentRun.id,
+        providerInstanceId: parentRun.providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: idAllocator.derive.runSignalTurnItem({
+            runId: parentRun.id,
+            signal: `result-not-sent:${task.id}`,
+          }),
+          threadId: command.parentThreadId,
+          runId: parentRun.id,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal(projection),
+          type: "system_notice",
+          status: "completed",
+          title: `Result may not have reached ${handoff.label}`,
+          message: `The result of "${task.title ?? "a delegated task"}" may not have reached ${handoff.label}. It is kept in this copy.`,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+
     return parentRun === undefined
       ? undefined
       : yield* removeFromDelivery({
@@ -6953,7 +6993,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const carries =
           (previous.runId === run.id && previous.resetAt === resetAt) ||
           (previous.runId === run.usageLimitContinuationOfRunId &&
-            isRefusedContinuationRetry(run, resetAt));
+            // An early try refused ahead of its reset still waits for the same one.
+            (isRefusedContinuationRetry(run, resetAt) ||
+              Math.abs(resetMs - Date.parse(previous.resetAt)) < SAME_RESET_MS));
         explicitResume = carries && explicitLimitResume(previous, projection.runs);
       }
       if (thread.lineage.workflowStep && command.automaticLimitRecovery && !explicitResume) {
@@ -8069,18 +8111,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
       }
-      // Disposal emits whole runs and tasks. Reuse what this command already wrote so it cannot
-      // put a run back in the queue or undo the interrupt.
-      const runs = yield* holdRunAwaitingCapture(archive.runs);
-      yield* disposeAllDelegatedCompletionCohorts({
-        command,
-        events,
-        projection: {
-          runs: runs.map((run) => cancelledRuns.get(run.id) ?? interruptedRuns.get(run.id) ?? run),
-          subagents: archive.subagents.map((task) => interruptedTasks.get(task.id) ?? task),
-        },
-        now,
-      });
+      // A moving or moved thread still owes its results to the copy that continues.
+      if (!isMovingOrMoved(thread)) {
+        // Disposal emits whole runs and tasks. Reuse what this command already wrote so it cannot
+        // put a run back in the queue or undo the interrupt.
+        const runs = yield* holdRunAwaitingCapture(archive.runs);
+        yield* disposeAllDelegatedCompletionCohorts({
+          command,
+          events,
+          projection: {
+            runs: runs.map(
+              (run) => cancelledRuns.get(run.id) ?? interruptedRuns.get(run.id) ?? run,
+            ),
+            subagents: archive.subagents.map((task) => interruptedTasks.get(task.id) ?? task),
+          },
+          now,
+        });
+      }
     }
     if (command.type === "thread.archive" || command.type === "thread.settle") {
       yield* closePendingLinkRequests({ command, events, threadId: command.threadId, now });
@@ -9910,13 +9957,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.runId !== run.id ||
         recovery.resetAt !==
           usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
-        (projection.thread.snoozedUntil != null &&
+        (!recovery.snooze &&
+          projection.thread.snoozedUntil != null &&
           DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
       ) {
         yield* emit(
@@ -20103,7 +20150,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cohort = input.parentRun?.delegatedCompletion;
     if (
       input.parentRun === undefined ||
-      input.parentProjection.thread.archivedAt !== null ||
+      (input.parentProjection.thread.archivedAt !== null &&
+        !isMovingOrMoved(input.parentProjection.thread)) ||
       input.parentProjection.thread.deletedAt !== null ||
       (cohort !== undefined && cohort.disposition !== "open")
     ) {
@@ -22762,6 +22810,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "notification.delivery.accept" ||
+      // A move that failed while its thread was archived left results to deliver here.
+      command.type === "thread.unarchive" ||
       // A restart or cancellation can reserve a new wake for a sibling.
       ((command.type === "message.dispatch" ||
         command.type === "queued-run.cancel" ||
@@ -24160,13 +24210,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             thread.limitRecovery.resetAt === input.limitRecovery.resetAt
           )
             return;
-          // An automatic arm never shortens a snooze the user chose.
-          const keepsSnooze =
-            thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(input.limitRecovery.resetAt);
+          const armCommand = { type: "thread.metadata.update", ...input } as const;
+          const snoozedUntilMs =
+            thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+          // An automatic arm never replaces a snooze the user chose after the run ended, nor
+          // shortens an older one. The failure already woke the thread from an older one.
+          let keepsSnooze =
+            snoozedUntilMs !== null && snoozedUntilMs > Date.parse(input.limitRecovery.resetAt);
+          if (
+            !keepsSnooze &&
+            snoozedUntilMs !== null &&
+            snoozedUntilMs > DateTime.toEpochMillis(yield* DateTime.now) &&
+            thread.snoozedAt != null &&
+            thread.limitRecovery?.snooze !== true
+          ) {
+            const run = yield* projectionStore
+              .getRun(input.threadId, input.limitRecovery.runId)
+              .pipe(mapDispatchError(armCommand));
+            keepsSnooze =
+              run?.completedAt != null &&
+              DateTime.toEpochMillis(thread.snoozedAt) >= DateTime.toEpochMillis(run.completedAt);
+          }
           let command = {
-            type: "thread.metadata.update",
-            ...input,
+            ...armCommand,
             automaticLimitRecovery: true,
             limitRecovery: keepsSnooze
               ? { ...input.limitRecovery, snooze: false }

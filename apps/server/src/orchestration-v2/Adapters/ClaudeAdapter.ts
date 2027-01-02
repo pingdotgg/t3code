@@ -1010,12 +1010,34 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
   }
 }
 
+const CLAUDE_REPLACEMENT_REASONS = {
+  model: "this model change",
+  reasoning: "this thinking or effort change",
+  plan: "switching Plan mode on or off",
+  permissions: "a change of permission mode",
+  account: "a change of GitHub account",
+  connection: "reconnecting Claude to T3 Code's tools",
+  tools: "a change to MCP servers or skills",
+  restart: "restarting Claude for this message",
+};
+
 export class ClaudeBackgroundWorkBlocksQueryReplacementError extends Schema.TaggedError<ClaudeBackgroundWorkBlocksQueryReplacementError>()(
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
-  {},
+  {
+    reason: Schema.Literals([
+      "model",
+      "reasoning",
+      "plan",
+      "permissions",
+      "account",
+      "connection",
+      "tools",
+      "restart",
+    ]).pipe(Schema.withConstructorDefault(Effect.succeed("restart" as const))),
+  },
 ) {
   override get message(): string {
-    return "Claude has background or scheduled work that this model or setting change would cancel. Wait for it to finish, or press Stop, then send the message again.";
+    return `Claude has background or scheduled work that ${CLAUDE_REPLACEMENT_REASONS[this.reason]} would cancel. Wait for it to finish, or press Stop, then send the message again.`;
   }
 }
 
@@ -3607,15 +3629,6 @@ function claudeUserMcpServers(
   );
 }
 
-/** Unlike the tools fingerprint, leaves out `eager`, which only matters when a process starts. */
-function claudeMcpToolsKey(
-  tools: McpProviderSession.McpProviderSessionTools | undefined,
-): string | undefined {
-  return (
-    tools && JSON.stringify([claudeUserMcpServers(tools.servers), claudeToolSwitchSettings(tools)])
-  );
-}
-
 type ClaudeHttpMcpServer = Extract<
   NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
   { type: "http" }
@@ -4937,6 +4950,62 @@ export function claudeEffectiveQueryPolicyKey(
     // Skill switches load at process start, so a change reopens the query.
     sdkSettings: mcpOverrides.sdkSettings,
   });
+}
+
+/** What makes this turn need a new Claude process. Launch settings come first: they force one whatever the model. */
+function claudeReplacementReason(
+  live: ClaudeLiveQueryContext,
+  next: {
+    readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+    readonly nativeThreadId: string;
+    readonly queryPolicy: ClaudeRuntimeQueryPolicy;
+    readonly queryPolicyKey: string;
+    readonly mcpOverrides: ReturnType<typeof claudeMcpQueryOverrides>;
+    readonly selection: CompiledClaudeModelSelection;
+    readonly selectionAppliesLive: boolean;
+  },
+): ClaudeBackgroundWorkBlocksQueryReplacementError["reason"] {
+  if (live.nativeThreadId !== next.nativeThreadId) return "restart";
+  if (live.queryPolicyKey !== next.queryPolicyKey) {
+    if (
+      claudeRuntimeQueryPolicyKey(live.queryPolicy) !==
+      claudeRuntimeQueryPolicyKey(next.queryPolicy)
+    ) {
+      return live.runtimePolicy.interactionMode === next.turn.runtimePolicy.interactionMode
+        ? "permissions"
+        : "plan";
+    }
+    if (
+      ProviderAdapter.runtimePolicyEnvironmentAccountKey(live.runtimePolicy) !==
+      ProviderAdapter.runtimePolicyEnvironmentAccountKey(next.turn.runtimePolicy)
+    ) {
+      return "account";
+    }
+    if (
+      JSON.stringify(live.mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER]) !==
+      JSON.stringify(next.mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER])
+    ) {
+      return "connection";
+    }
+    if (
+      claudeEffectiveQueryPolicyKey(next.queryPolicy, live.mcpOverrides) !==
+      claudeEffectiveQueryPolicyKey(next.queryPolicy, next.mcpOverrides)
+    ) {
+      return "tools";
+    }
+  }
+  const lostRoute = live.query.lostStdioRoute?.() === true;
+  // A lost route skips a selection that could apply live. An empty identity means the apply failed.
+  if (
+    live.selection.queryIdentity === next.selection.queryIdentity ||
+    (lostRoute && next.selectionAppliesLive && live.selection.queryIdentity !== "")
+  ) {
+    return lostRoute ? "tools" : "restart";
+  }
+  return live.selection.apiModelId !== next.selection.apiModelId ||
+    live.selection.pinnedAlias !== next.selection.pinnedAlias
+    ? "model"
+    : "reasoning";
 }
 
 type ClaudeToolItemType = Extract<
@@ -6326,6 +6395,9 @@ function claudeResumeRestoresModelLedger(version: string | undefined): boolean {
   );
 }
 
+// From here on Claude Code restores recurring session crons on resume, also after a compaction.
+const CLAUDE_RESUME_RESTORES_CRONS_VERSION = "2.1.301";
+
 // Earlier versions drop a reply that holds only thinking when loading a session.
 const CLAUDE_RESUMES_AT_THINKING_VERSION = "2.1.326";
 
@@ -6829,14 +6901,14 @@ interface ClaudeLiveQueryContext {
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
+  readonly mcpOverrides: ReturnType<typeof claudeMcpQueryOverrides>;
   nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
-  /** Leaves out what may change without ending background work: folders and renewed tokens. */
+  /** Leaves out what may change without ending background work: folders, renewed tokens and tools. */
   readonly backgroundWorkPolicyKey: string;
-  readonly mcpToolsKey: string | undefined;
   selection: CompiledClaudeModelSelection;
   // A model change made during a turn; applied when the turn settles, before a wake can start.
   pendingSelection: CompiledClaudeModelSelection | undefined;
@@ -8382,7 +8454,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         // mode change; replacing the process cancels it, and that clears this record too.
         const scheduleWakeupCalls = new Set<string>();
         const scheduledWakeupsByNativeThread = new Map<string, number>();
-        // CronCreate and /loop jobs live only in the Claude process; each turn's Stop hook reports
+        // CronCreate and /loop jobs of the Claude process; each turn's Stop hook reports
         // the full list, so the latest one replaces this record.
         const sessionCronsByNativeThread = new Map<string, ReadonlyArray<SessionCronSummary>>();
         // Native threads whose current turn Claude started by itself inside the early-fire margin.
@@ -9616,6 +9688,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             readonly exitedUnexpectedly?: boolean;
             /** Nothing will replay the buffered wakes, so they are reported as lost too. */
             readonly dropWakes?: boolean;
+            readonly restoredCrons?: ReadonlyArray<SessionCronSummary>;
           },
         ) {
           const roster = rosterForNativeThread(
@@ -9659,6 +9732,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (options?.dropWakes) yield* clearWakeStateForNativeThread(nativeThreadId);
           scheduledWakeupsByNativeThread.delete(nativeThreadId);
           sessionCronsByNativeThread.delete(nativeThreadId);
+          if (options?.restoredCrons?.length) {
+            sessionCronsByNativeThread.set(nativeThreadId, options.restoredCrons);
+          }
           possibleEarlyWakeNativeThreads.delete(nativeThreadId);
           heldTurnNotificationsByNativeThread.delete(nativeThreadId);
           yield* clearPendingBackgroundTasksForNativeThread(nativeThreadId);
@@ -17685,28 +17761,72 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             { ...mcpOverrides, environmentKey },
             turnInput.runtimePolicy.workspace,
           );
+          const t3McpServer = mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER];
           const backgroundWorkPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, {
-            ...mcpOverrides,
+            ...(mcpOverrides.allowedTools && { allowedTools: mcpOverrides.allowedTools }),
+            // The process needs T3's current credential; the user's servers and skills can wait.
+            ...(t3McpServer && { mcpServers: { [CLAUDE_T3_MCP_SERVER]: t3McpServer } }),
             environmentKey: ProviderAdapter.runtimePolicyEnvironmentAccountKey(
               turnInput.runtimePolicy,
             ),
           });
-          const mcpToolsKey = claudeMcpToolsKey(mcpSession?.tools);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // A changed folder list or a renewed token alone must not end background work, including a
-          // finished task whose notification has not arrived yet; a later process picks them up.
+          // A resumed session restores recurring crons, which can last weeks, except on older
+          // CLIs or when created before a /clear.
+          const restoredCrons = (live: ClaudeLiveQueryContext) => {
+            const version = live.claudeCodeVersion;
+            return live.nativeThreadId !== nativeThreadId ||
+              resumeSessionAt !== undefined ||
+              (live.options.sessionId ?? live.options.resume) !== live.nativeThreadId ||
+              version === undefined ||
+              !parseSemver(version) ||
+              compareSemverVersions(version, CLAUDE_RESUME_RESTORES_CRONS_VERSION) < 0
+              ? []
+              : (sessionCronsByNativeThread.get(nativeThreadId) ?? []).filter(
+                  (cron) => cron.recurring,
+                );
+          };
+          const losesScheduleOnRestart = (live: ClaudeLiveQueryContext) =>
+            scheduledWakeupsByNativeThread.has(live.nativeThreadId) ||
+            (sessionCronsByNativeThread.get(live.nativeThreadId)?.length ?? 0) >
+              restoredCrons(live).length;
+          // Only a tool change waits for scheduled work. Anything else that needs a new process
+          // replaces it, as it does when no tools changed.
+          const defersToolsForSchedule = (live: ClaudeLiveQueryContext) =>
+            losesScheduleOnRestart(live) &&
+            claudeEffectiveQueryPolicyKey(
+              queryPolicy,
+              {
+                ...mcpOverrides,
+                environmentKey: ProviderAdapter.runtimePolicyEnvironmentKey(live.runtimePolicy),
+              },
+              live.runtimePolicy.workspace,
+            ) === openedQueryPolicyKey;
+          const holdsBackgroundWork = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+            return (
+              (yield* liveProcessRunsBackgroundWork(live)) ||
+              (yield* owedWakeTasksForNativeThread(live.nativeThreadId)).length > 0 ||
+              defersToolsForSchedule(live)
+            );
+          });
+          // A changed folder list, renewed token, MCP server or skill switch alone must not end
+          // background work, including a finished task whose notification has not arrived yet; a
+          // later process picks them up.
           const queryPolicyKey =
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&
             !hasClaudeQueryEnded(existing) &&
             existing.queryPolicyKey !== openedQueryPolicyKey &&
             existing.backgroundWorkPolicyKey === backgroundWorkPolicyKey &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              openAppToolCalls.size > 0 ||
-              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
+            ((yield* holdsBackgroundWork(existing)) || openAppToolCalls.size > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
+          // A lost command server only stops its own tools, so background and scheduled work
+          // outrank it. Read at each check: the work can end while this turn is still being prepared.
+          const needsStdioRoute = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+            return live.query.lostStdioRoute?.() === true && !(yield* holdsBackgroundWork(live));
+          });
           const promptSuggestionsSetting = yield* promptSuggestionsEnabled;
           const promptSuggestions = canSuggestPrompt(turnInput) && promptSuggestionsSetting;
           let replaceIdleProcess = false;
@@ -17802,7 +17922,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             canReuse &&
             existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
-            !existing.query.lostStdioRoute?.()
+            !(yield* needsStdioRoute(existing))
           ) {
             // Claude Code refuses some switches, such as to a model the organization restricts.
             // The replacement process starts on the pick, and Claude Code settles the model there.
@@ -17816,7 +17936,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (
             canReuse &&
             !hasClaudeQueryEnded(existing) &&
-            !existing.query.lostStdioRoute?.() &&
+            !(yield* needsStdioRoute(existing)) &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
@@ -17839,7 +17959,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (
               (yield* Ref.get(queryContext)) === existing &&
               !hasClaudeQueryEnded(existing) &&
-              !existing.query.lostStdioRoute?.()
+              !(yield* needsStdioRoute(existing))
             ) {
               return existing;
             }
@@ -17852,11 +17972,19 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (existing.nativeThreadId === nativeThreadId ||
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !hasClaudeQueryEnded(existing) &&
-            ((yield* liveProcessRunsBackgroundWork(existing)) ||
-              ((existing.query.lostStdioRoute?.() || existing.mcpToolsKey !== mcpToolsKey) &&
-                (yield* holdsScheduledWork(existing.nativeThreadId))))
+            (yield* liveProcessRunsBackgroundWork(existing))
           ) {
-            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError({
+              reason: claudeReplacementReason(existing, {
+                turn: turnInput,
+                nativeThreadId,
+                queryPolicy,
+                queryPolicyKey,
+                mcpOverrides,
+                selection: compiledSelection,
+                selectionAppliesLive: canReuse,
+              }),
+            });
           }
 
           if (reuseLaunchSettings) {
@@ -17909,6 +18037,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               clearedNativeSessions.delete(originId);
             }
           }
+          // Claude reports its crons only when a turn completes, and this one may fail.
+          const carriedCrons =
+            closingExisting !== null && !hasClaudeQueryEnded(closingExisting)
+              ? restoredCrons(closingExisting)
+              : [];
           if (closingExisting !== null) {
             // A process that already exited was not stopped, so its subagents end as failed.
             if (!closingExisting.streamEnded) yield* markQueryStopping(closingExisting);
@@ -18099,6 +18232,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           yield* resetBackgroundTaskStateForNativeThreadProcess(nativeThreadId, {
             status: "active",
+            restoredCrons: carriedCrons,
             exitedUnexpectedly:
               closedExistingNativeThreadId === nativeThreadId && (yield* hasUnhandledExit),
           });
@@ -18115,13 +18249,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             options: queryOptions,
             runtimePolicy: turnInput.runtimePolicy,
             queryPolicy,
+            mcpOverrides,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
             query: querySession,
             queryPolicyKey: openedQueryPolicyKey,
             backgroundWorkPolicyKey,
-            mcpToolsKey,
             selection: compiledSelection,
             pendingSelection: undefined,
             program,

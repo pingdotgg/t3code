@@ -859,10 +859,10 @@ function findLineImages(
   while (pos < line.length) {
     const ch = line[pos]!;
     // Skip inline code spans (`...`).
-    if (ch === "`") {
+    if (ch === "`" && !isEscapedAt(line, pos)) {
       let ticks = 1;
       while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
-      const close = line.indexOf("`".repeat(ticks), pos + ticks);
+      const close = closingBacktickRun(line, pos + ticks, ticks);
       if (close >= 0) {
         pos = close + ticks;
         continue;
@@ -1212,10 +1212,10 @@ export function rewriteInlineMarkdownImageUrls(
     let pos = 0;
     while (pos < line.length) {
       const ch = line[pos]!;
-      if (ch === "`") {
+      if (ch === "`" && !isEscapedAt(line, pos)) {
         let ticks = 1;
         while (pos + ticks < line.length && line[pos + ticks] === "`") ticks += 1;
-        const close = line.indexOf("`".repeat(ticks), pos + ticks);
+        const close = closingBacktickRun(line, pos + ticks, ticks);
         if (close >= 0) {
           pos = close + ticks;
           continue;

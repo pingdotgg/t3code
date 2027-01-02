@@ -705,6 +705,12 @@ const launchesThread = McpToolAccess.startsThreads(
           return unavailable();
         }),
       );
+      if (input.clientRequestId !== undefined && result.replayedDifferentMessage) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: `clientRequestId ${input.clientRequestId} was already used for a different message. Use a new clientRequestId to launch another thread.`,
+        });
+      }
       const thread = result.projection.thread;
       const run = result.projection.runs.find((run) => run.userMessageId === messageId);
       const link = McpInvocationContext.threadLinkFor(scope, thread.id, thread.title);
@@ -930,6 +936,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           const created = yield* folders
             .createNamedProject({
               name: input.title,
+              useProjectsFolder: true,
               ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
             })
             .pipe(
