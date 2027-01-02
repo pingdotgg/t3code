@@ -37,7 +37,10 @@ import {
   formatSubagentDisplayTitle,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { selectLatestSubagentsByChildThread } from "@t3tools/client-runtime/state/thread-relationships";
+import {
+  selectNoticeSubagent,
+  subagentNoticeOutcome,
+} from "@t3tools/client-runtime/state/thread-subagents";
 import type { ThreadId, EnvironmentId, NodeId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts/orchestrationV2";
@@ -82,7 +85,6 @@ import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon"
 import { cn } from "~/lib/utils";
 import { ThreadNameLink } from "./ThreadNameLink";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
-import { subagentResumedSince } from "./V2LifecycleRow.logic";
 import { Button, InlineButton } from "../ui/button";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { T3Wordmark } from "../T3Wordmark";
@@ -404,25 +406,6 @@ export function EnvironmentSubagentAvatar({
   );
 }
 
-const NOTIFICATION_OUTCOME_STATUS: Record<
-  OrchestrationV2Notification["outcome"],
-  OrchestrationV2TurnItem["status"] | null
-> = {
-  completed: "completed",
-  failed: "failed",
-  cancelled: "cancelled",
-  updated: null,
-  unknown: null,
-};
-
-const NOTIFICATION_OUTCOME_LABEL: Record<OrchestrationV2Notification["outcome"], string | Msg> = {
-  completed: msg({ context: "subagent task outcome" })`Finished`,
-  failed: msg({ context: "subagent task outcome" })`Failed`,
-  cancelled: msg({ context: "subagent task outcome" })`Stopped`,
-  updated: msg({ context: "subagent task outcome" })`Updated`,
-  unknown: msg({ context: "subagent task outcome" })`Finished`,
-};
-
 export function SubagentNotificationLink(props: {
   readonly parentRef: ScopedThreadRef;
   readonly childThreadId: ThreadId;
@@ -439,36 +422,18 @@ export function SubagentNotificationLink(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  // Follow-up tasks share a child conversation; this notice reports a particular task result.
   const agent = useAtomValue(
     environmentThreadDetails.threadOutlineAtom(props.parentRef),
     (thread) =>
-      // A resumed provider subagent has one record per run; the latest one started before this notice is meant.
-      // The next run can start before a finish is announced, so a run that ended after the notice is not meant.
-      (props.taskIds === undefined
-        ? selectLatestSubagentsByChildThread(
-            thread?.projection.subagents.filter(
-              (agent) =>
-                agent.origin === "provider_native" &&
-                agent.childThreadId === props.childThreadId &&
-                !subagentResumedSince(agent, props.createdAt) &&
-                (NOTIFICATION_OUTCOME_STATUS[props.outcome] === null ||
-                  agent.completedAt === null ||
-                  DateTime.toEpochMillis(agent.completedAt) <= Date.parse(props.createdAt)),
-            ) ?? [],
-          ).get(props.childThreadId)
-        : undefined) ??
-      thread?.projection.subagents.find((agent) =>
-        props.taskIds === undefined
-          ? agent.childThreadId === props.childThreadId
-          : props.taskIds.includes(agent.id),
-      ) ??
-      null,
+      selectNoticeSubagent(thread?.projection.subagents ?? [], {
+        childThreadId: props.childThreadId,
+        taskIds: props.taskIds,
+        outcome: props.outcome,
+        createdAt: props.createdAt,
+      }),
   );
   if (agent === null) return props.fallback;
-  const resumed =
-    NOTIFICATION_OUTCOME_STATUS[props.outcome] !== null &&
-    subagentResumedSince(agent, props.createdAt);
+  const outcome = subagentNoticeOutcome(agent, props);
   return (
     <SubagentTimelineLink
       parentRef={props.parentRef}
@@ -484,12 +449,12 @@ export function SubagentNotificationLink(props: {
       completedAt={agent.completedAt}
       threadId={props.childThreadId}
       onOpenThread={props.onOpenThread}
-      {...(resumed
+      {...(outcome === null
         ? {}
         : {
             event: {
-              status: NOTIFICATION_OUTCOME_STATUS[props.outcome],
-              label: m(NOTIFICATION_OUTCOME_LABEL[props.outcome]),
+              status: outcome.status,
+              label: m(outcome.label),
               timestamp: formatShortTimestamp(props.createdAt, props.timestampFormat),
             },
           })}

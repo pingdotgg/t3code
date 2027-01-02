@@ -3,6 +3,7 @@ import type { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts/baseSch
 import {
   canStopNativeSubagent,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2Notification,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -20,12 +21,81 @@ import {
 } from "./subagentRuntime.ts";
 import { selectLatestSubagentsByChildThread } from "./threadRelationships.ts";
 import { resolveActiveThreadRun } from "./threadWorkflows.ts";
-import { mSource } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
+import type { M, Msg } from "gt-i18n";
 
 type Projection = OrchestrationV2ThreadProjection;
 type Subagent = OrchestrationV2Subagent;
 type RunId = Projection["runs"][number]["id"];
+
+const NOTICE_OUTCOMES: Record<
+  OrchestrationV2Notification["outcome"],
+  { readonly status: "completed" | "failed" | "cancelled" | null; readonly label: string | Msg }
+> = {
+  completed: {
+    status: "completed",
+    label: msg({ context: "subagent task outcome" })`Finished`,
+  },
+  failed: { status: "failed", label: msg({ context: "subagent task outcome" })`Failed` },
+  cancelled: { status: "cancelled", label: msg({ context: "subagent task outcome" })`Stopped` },
+  updated: { status: null, label: msg({ context: "subagent task outcome" })`Updated` },
+  unknown: { status: null, label: msg({ context: "subagent task outcome" })`Finished` },
+};
+
+export interface SubagentNotice {
+  readonly childThreadId: ThreadId;
+  /** Set for a delegated task; follow-up tasks share a child thread, so the task is what it reports. */
+  readonly taskIds: ReadonlyArray<NodeId> | undefined;
+  readonly outcome: OrchestrationV2Notification["outcome"];
+  readonly createdAt: string;
+}
+
+/** Claude can reuse resumed agent ids. Active agents supersede outcomes; settled agents must start after notification. */
+function subagentResumedSince(
+  agent: Pick<Subagent, "status" | "startedAt">,
+  notifiedAt: string,
+): boolean {
+  if (isActiveSubagentStatus(agent.status)) return true;
+  if (agent.startedAt === null) return false;
+  const notifiedAtMillis = Date.parse(notifiedAt);
+  return (
+    !Number.isNaN(notifiedAtMillis) && DateTime.toEpochMillis(agent.startedAt) > notifiedAtMillis
+  );
+}
+
+/** The agent a finish notice is about, or null when its record is not loaded. */
+export function selectNoticeSubagent(
+  subagents: ReadonlyArray<Subagent>,
+  notice: SubagentNotice,
+): Subagent | null {
+  const { childThreadId, taskIds, outcome, createdAt } = notice;
+  if (taskIds !== undefined) return subagents.find((agent) => taskIds.includes(agent.id)) ?? null;
+  // A resumed provider subagent has one record per run; the latest one started before this notice is meant.
+  // The next run can start before a finish is announced, so a run that ended after the notice is not meant.
+  const reported = subagents.filter(
+    (agent) =>
+      agent.origin === "provider_native" &&
+      agent.childThreadId === childThreadId &&
+      !subagentResumedSince(agent, createdAt) &&
+      (NOTICE_OUTCOMES[outcome].status === null ||
+        agent.completedAt === null ||
+        DateTime.toEpochMillis(agent.completedAt) <= Date.parse(createdAt)),
+  );
+  return (
+    selectLatestSubagentsByChildThread(reported).get(childThreadId) ??
+    subagents.find((agent) => agent.childThreadId === childThreadId) ??
+    null
+  );
+}
+
+/** What the notice reports, or null when the agent was resumed since and its live status counts. */
+export function subagentNoticeOutcome(
+  agent: Pick<Subagent, "status" | "startedAt">,
+  notice: Pick<SubagentNotice, "outcome" | "createdAt">,
+) {
+  const outcome = NOTICE_OUTCOMES[notice.outcome];
+  return outcome.status !== null && subagentResumedSince(agent, notice.createdAt) ? null : outcome;
+}
 
 /** An excluded child was archived or deleted, unless its shell returned or it works again. */
 function isGoneChildSubagent(

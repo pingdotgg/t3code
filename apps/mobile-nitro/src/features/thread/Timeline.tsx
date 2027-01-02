@@ -12,9 +12,13 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
+  selectNoticeSubagent,
+  subagentNoticeOutcome,
+  type SubagentNotice,
   type SubagentThreadTarget,
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
@@ -63,6 +67,7 @@ import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Subagent,
 } from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import {
@@ -1773,6 +1778,42 @@ function ThreadReadLink(props: { readonly target: ScopedThreadRef }) {
   );
 }
 
+/** A finished agent's notice, drawn as the row that launched the agent. */
+function SubagentNoticeContent(props: {
+  readonly agent: OrchestrationV2Subagent;
+  readonly notice: SubagentNotice;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const outcome = subagentNoticeOutcome(props.agent, props.notice);
+  const presentation = resolveSubagentRowPresentation(
+    { ...props.agent, status: outcome?.status ?? props.agent.status },
+    false,
+    m,
+  );
+  return (
+    <>
+      <View layout={{ minWidth: 20 }}>
+        <AgentMark item={props.agent} />
+      </View>
+      <Text
+        fontSize={14}
+        fontWeight="medium"
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="label"
+        layout={FLEX_ONE}
+      >
+        {presentation.title}
+      </Text>
+      <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
+        {outcome ? m(outcome.label) : presentation.statusLabel}
+      </Text>
+      <SubagentStatusDot tone={presentation.tone} />
+    </>
+  );
+}
+
 const WorkRow = memo(function WorkRow(props: {
   readonly row: ThreadFeedActivity;
   readonly expanded: boolean;
@@ -1817,15 +1858,35 @@ const WorkRow = memo(function WorkRow(props: {
   );
   const toolImage = sourceIcon ?? serverIcon;
   const openAgentThread = useOpenAgentThread();
+  // A finished agent's notice opens that agent's thread instead of expanding.
+  const notifiedThreadId =
+    item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
+  const subagentNotice: SubagentNotice | null =
+    item.type === "notification" && notifiedThreadId !== undefined
+      ? {
+          childThreadId: notifiedThreadId,
+          taskIds: item.source.kind === "delegated_task" ? item.source.taskIds : undefined,
+          outcome: item.outcome,
+          createdAt: row.createdAt,
+        }
+      : null;
+  const noticeAgent = useAtomValue(
+    subagentNotice === null
+      ? noThread
+      : environmentThreadDetails.threadOutlineAtom(
+          scopeThreadRef(threadRef.environmentId, item.threadId),
+        ),
+    (thread) =>
+      thread === null || subagentNotice === null
+        ? null
+        : selectNoticeSubagent(thread.projection.subagents, subagentNotice),
+  );
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
   const workEntry =
     liveReasoningText !== null && liveReasoningText !== row.workEntry.detail
       ? { ...row.workEntry, detail: liveReasoningText }
       : row.workEntry;
   const tool = resolveWorkEntryToolPresentation(workEntry);
-  // A finished agent's notice opens that agent's thread instead of expanding.
-  const notifiedThreadId =
-    item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   const answer = workEntry.questionAnswer;
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
@@ -1897,7 +1958,9 @@ const WorkRow = memo(function WorkRow(props: {
       }}
       layout={readTarget !== null && readTitle ? WORK_READ_ROW : WORK_TOGGLE_ROW}
     >
-      {row.live && !expanded ? (
+      {noticeAgent !== null && subagentNotice !== null ? (
+        <SubagentNoticeContent agent={noticeAgent} notice={subagentNotice} />
+      ) : row.live && !expanded ? (
         <ShimmerWorkContent
           active
           label={label}
@@ -1983,11 +2046,15 @@ const WorkRow = memo(function WorkRow(props: {
               : m(msg("Sign in"))}
         </Text>
       ) : null}
-      {failed ? (
+      {failed && noticeAgent === null ? (
         <Icon name="xmark" size={11} color={colorWithAlpha(theme.danger, 0x66 / 255)} />
       ) : null}
       <View layout={CHEVRON_SLOT}>
-        {canExpand ? <Chevron expanded={expanded} collapsed="down" size={11} /> : null}
+        {canExpand ? (
+          <Chevron expanded={expanded} collapsed="down" size={11} />
+        ) : noticeAgent !== null ? (
+          <Icon name="chevron.right" size={12} color={theme.iconSubtle} />
+        ) : null}
       </View>
     </Pressable>
   );
@@ -2116,7 +2183,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
 }
 
 function AgentMark(props: {
-  item: Extract<OrchestrationV2ProjectedTurnItem["item"], { type: "subagent" }>;
+  item: Pick<OrchestrationV2Subagent, "providerInstanceId" | "remoteChild" | "driver">;
 }) {
   const { threadRef } = useActions();
   return (

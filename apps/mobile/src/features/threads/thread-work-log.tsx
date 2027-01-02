@@ -115,6 +115,15 @@ import {
   workEntryViewedImagePath,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import {
+  selectNoticeSubagent,
+  subagentNoticeOutcome,
+  type SubagentNotice,
+} from "@t3tools/client-runtime/state/thread-subagents";
+import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
+import { SubagentProviderMark, useSubagentProvider } from "./SubagentRow";
+import { SubagentStatusDot } from "./SubagentStatusDot";
+import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
 import type { FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { FilePreviewGallery } from "../../components/ui/FilePreviewGallery";
 import { ThreadMarkdownImage } from "./ThreadMarkdownImage";
@@ -475,7 +484,7 @@ function workLogRowsHeight(
   return activities.length * rowHeight + Math.max(0, activities.length - 1) * WORK_ROW_GAP;
 }
 
-/** A finished agent's notice shows its whole label, so its row is as tall as its text. */
+/** A finished agent's notice shows its whole label until the agent is loaded, so its row is measured. */
 export function workRowWraps(row: ThreadFeedActivity): boolean {
   const { item } = row.projectedItem;
   return item.type === "notification" && notificationChildThreadId(item.source) !== undefined;
@@ -1171,6 +1180,30 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
+function SubagentNoticeContent(props: {
+  readonly environmentId: EnvironmentId;
+  readonly agent: OrchestrationV2Subagent;
+  readonly title: string;
+  readonly statusLabel: string;
+  readonly tone: ReturnType<typeof resolveSubagentRowPresentation>["tone"];
+}) {
+  return (
+    <>
+      <WorkLogIconSlot>
+        <SubagentProviderMark
+          provider={useSubagentProvider(props.environmentId, props.agent)}
+          size={16}
+        />
+      </WorkLogIconSlot>
+      <Text numberOfLines={1} className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+        {props.title}
+      </Text>
+      <Text className="text-xs text-foreground-muted">{props.statusLabel}</Text>
+      <SubagentStatusDot tone={props.tone} placement="sheet" />
+    </>
+  );
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1261,6 +1294,29 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       : NO_STREAMING_TEXT,
   );
   const failureItem = row.projectedItem.item;
+  const notifiedSubagentThreadId =
+    failureItem.type === "notification" ? notificationChildThreadId(failureItem.source) : undefined;
+  const subagentNotice: SubagentNotice | null =
+    failureItem.type === "notification" && notifiedSubagentThreadId !== undefined
+      ? {
+          childThreadId: notifiedSubagentThreadId,
+          taskIds:
+            failureItem.source.kind === "delegated_task" ? failureItem.source.taskIds : undefined,
+          outcome: failureItem.outcome,
+          createdAt: row.createdAt,
+        }
+      : null;
+  const noticeAgent = useAtomValue(
+    subagentNotice === null
+      ? NO_TARGET
+      : environmentThreadDetails.threadOutlineAtom(
+          scopeThreadRef(props.environmentId, failureItem.threadId),
+        ),
+    (thread) =>
+      thread === null || subagentNotice === null
+        ? null
+        : selectNoticeSubagent(thread.projection.subagents, subagentNotice),
+  );
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
     const timestamp = new Date(row.createdAt);
@@ -1357,10 +1413,21 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </View>
     );
   }
-  const notifiedSubagentThreadId =
-    row.projectedItem.item.type === "notification"
-      ? notificationChildThreadId(row.projectedItem.item.source)
-      : undefined;
+  const noticeOutcome =
+    noticeAgent !== null && subagentNotice !== null
+      ? subagentNoticeOutcome(noticeAgent, subagentNotice)
+      : null;
+  const noticePresentation =
+    noticeAgent === null
+      ? null
+      : resolveSubagentRowPresentation(
+          { ...noticeAgent, status: noticeOutcome?.status ?? noticeAgent.status },
+          false,
+          messages,
+        );
+  const noticeStatusLabel = noticeOutcome
+    ? messages(noticeOutcome.label)
+    : noticePresentation?.statusLabel;
   const notice = row.projectedItem.item;
   const mcpSignInTarget: McpSignInTarget | null =
     canSignInToMcp &&
@@ -1518,13 +1585,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               : undefined
         }
         accessibilityLabel={
-          failed
-            ? gt`${{ preview: accessiblePreview }}, tool call failed`
-            : mcpSignInTarget !== null && mcpSignedIn
-              ? gt`${{ preview: accessiblePreview }}, signed in`
-              : mcpSignInTarget !== null && mcpTurnedOff
-                ? gt`${{ preview: accessiblePreview }}, turned off`
-                : accessiblePreview
+          noticePresentation !== null
+            ? `${noticePresentation.title}, ${noticeStatusLabel}`
+            : failed
+              ? gt`${{ preview: accessiblePreview }}, tool call failed`
+              : mcpSignInTarget !== null && mcpSignedIn
+                ? gt`${{ preview: accessiblePreview }}, signed in`
+                : mcpSignInTarget !== null && mcpTurnedOff
+                  ? gt`${{ preview: accessiblePreview }}, turned off`
+                  : accessiblePreview
         }
         accessibilityHint={
           notifiedSubagentThreadId !== undefined
@@ -1570,7 +1639,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           })
         }
       >
-        {row.live && !expanded ? (
+        {noticeAgent !== null && noticePresentation !== null ? (
+          <SubagentNoticeContent
+            environmentId={props.environmentId}
+            agent={noticeAgent}
+            title={noticePresentation.title}
+            statusLabel={noticeStatusLabel ?? noticePresentation.statusLabel}
+            tone={noticePresentation.tone}
+          />
+        ) : row.live && !expanded ? (
           <ShimmeringWorkContent
             environmentId={props.environmentId}
             icon={icon}
@@ -1682,6 +1759,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 collapsedDirection="down"
                 size={11}
                 tintColor={props.iconSubtleColor}
+              />
+            ) : noticeAgent !== null ? (
+              <SymbolView
+                name="chevron.right"
+                size={12}
+                tintColorClassName="accent-icon-subtle"
+                type="monochrome"
               />
             ) : null}
           </View>
