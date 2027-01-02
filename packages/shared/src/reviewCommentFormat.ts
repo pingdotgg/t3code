@@ -10,6 +10,7 @@ import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   DIFF_EXCERPT_TRUNCATION_MARKER,
   diffChangeMarker,
+  diffExcerptBlockOffset,
   findDiffExcerptInRows,
   formatDiffExcerpt,
   type DiffExcerptLine,
@@ -160,7 +161,7 @@ export function formatReviewSelectedRangeLabel<Line extends ReviewCommentLine>(
 
 /**
  * A queued comment moved onto the lines it quotes in a refreshed file's rows, with its range, excerpt and
- * label rewritten. Null when the quote is gone or did not move.
+ * label rewritten. Null when the quote is gone or nothing changed.
  */
 export function relocateReviewComment<
   Comment extends {
@@ -168,6 +169,7 @@ export function relocateReviewComment<
     readonly endIndex: number;
     readonly rangeLabel: string;
     readonly diff: string;
+    readonly blockOffset?: number;
     readonly label?: string;
   },
 >(
@@ -179,6 +181,7 @@ export function relocateReviewComment<
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
+    comment.blockOffset,
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -186,8 +189,10 @@ export function relocateReviewComment<
     formatDiffExcerpt(getSelectedReviewCommentLines(target)),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
+  const blockOffset = diffExcerptBlockOffset(lines, found.startIndex);
   if (
     diff === comment.diff &&
+    blockOffset === comment.blockOffset &&
     found.startIndex === comment.startIndex &&
     found.endIndex === comment.endIndex
   ) {
@@ -200,6 +205,7 @@ export function relocateReviewComment<
     ...found,
     rangeLabel,
     diff,
+    ...(blockOffset !== undefined ? { blockOffset } : {}),
     ...(comment.label?.endsWith(suffix)
       ? {
           label: sanitizeComposerContextLabel(
@@ -265,6 +271,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
+    blockOffset: isFile ? undefined : diffExcerptBlockOffset(target.lines, startIndex),
     rangeLabel,
     text,
     diff,
@@ -292,6 +299,7 @@ export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
     filePath: fields.filePath,
     startIndex: fields.startIndex,
     endIndex: fields.endIndex,
+    ...(fields.blockOffset !== undefined ? { blockOffset: fields.blockOffset } : {}),
     rangeLabel,
     text: fields.text,
     diff: fields.diff,

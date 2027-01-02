@@ -220,6 +220,7 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
       comment.filePath,
       comment.startIndex,
       comment.endIndex,
+      comment.blockOffset,
       comment.rangeLabel,
       comment.text,
       comment.diff,
@@ -563,6 +564,7 @@ function insertFileComments(
         comment.diff,
         comment.startIndex,
         comment.endIndex - comment.startIndex + 1,
+        comment.blockOffset,
       ).found ?? comment;
     if (found.startIndex >= file.lines.length) continue;
     const endIndex = Math.min(found.endIndex, file.lines.length - 1);

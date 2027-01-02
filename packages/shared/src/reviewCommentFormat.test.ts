@@ -52,6 +52,92 @@ describe("file quote diff", () => {
 });
 
 describe("relocateReviewComment", () => {
+  it("keeps a comment on its own copy of a repeated line when an edit elsewhere shifts the rows", () => {
+    const rows = (patch: ReadonlyArray<string>) => {
+      let oldLine = 0;
+      let newLine = 0;
+      return patch.map((text) => {
+        const header = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/.exec(text);
+        if (header) {
+          oldLine = Number(header[1]) + (header[2] === "0" ? 1 : 0);
+          newLine = Number(header[3]) + (header[4] === "0" ? 1 : 0);
+          return { kind: "hunk" as const };
+        }
+        const change = text[0] === "+" ? "add" : text[0] === "-" ? "delete" : "context";
+        const row = {
+          kind: "line" as const,
+          change,
+          oldLineNumber: change === "add" ? null : oldLine,
+          newLineNumber: change === "delete" ? null : newLine,
+          oldPosition: oldLine,
+          newPosition: newLine,
+          content: text.slice(1),
+        } as const;
+        if (change !== "add") oldLine += 1;
+        if (change !== "delete") newLine += 1;
+        return row;
+      });
+    };
+    const rowAfterRefresh = (startIndex: number, before: string[], after: string[]) => {
+      const comment = buildReviewCommentContextRecord(
+        {
+          sectionId: "working-tree",
+          sectionTitle: "Working tree",
+          filePath: "src/app.ts",
+          lines: rows(before).filter((row) => row.kind === "line"),
+          startIndex,
+          endIndex: startIndex,
+        },
+        "check this",
+      );
+      return (relocateReviewComment(comment, rows(after)) ?? comment).startIndex;
+    };
+
+    // A changed line above adds rows, so the first copy takes the second copy's row index.
+    expect(
+      rowAfterRefresh(
+        4,
+        ["@@ -80,4 +80,4 @@", "-a", "+dup", " }", "-b", "+dup", " }"],
+        [
+          "@@ -9,2 +9,2 @@",
+          "-m",
+          "+M",
+          " n",
+          "@@ -80,4 +80,4 @@",
+          "-a",
+          "+dup",
+          " }",
+          "-b",
+          "+dup",
+          " }",
+        ],
+      ),
+    ).toBe(7);
+    expect(
+      rowAfterRefresh(
+        3,
+        ["@@ -1,5 +1,3 @@", " a", " b", "-dup", "-dup", " c"],
+        ["@@ -1,5 +1,4 @@", " a", "+x", " b", "-dup", "-dup", " c"],
+      ),
+    ).toBe(4);
+    // The block moved and grew at its end: the first copy now has the saved new line.
+    expect(
+      rowAfterRefresh(
+        4,
+        ["@@ -1,4 +1,5 @@", " a", "-x", " b", "+dup", "+dup", " c"],
+        ["@@ -1,4 +1,7 @@", " a", " x", " b", "+dup", "+dup", "+tail", " c"],
+      ),
+    ).toBe(4);
+    // The base moved under adjacent deletions: the first copy now has both saved line numbers.
+    expect(
+      rowAfterRefresh(
+        4,
+        ["@@ -1,5 +1,4 @@", " a", "+x", " b", "-dup", "-dup", " c"],
+        ["@@ -1,6 +1,4 @@", " a", " x", " b", "-dup", "-dup", " c"],
+      ),
+    ).toBe(4);
+  });
+
   it("clamps relocated diffs and labels to schema limits when line numbers grow", () => {
     const isReviewCommentRecord = Schema.is(ReviewCommentContextRecord);
     const line = (lineNumber: number, content: string) => ({

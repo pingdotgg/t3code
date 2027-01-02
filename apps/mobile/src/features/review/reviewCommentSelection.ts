@@ -43,6 +43,7 @@ export interface ReviewInlineComment {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
+  readonly blockOffset?: number;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -356,6 +357,7 @@ export function parseReviewInlineComments(
       filePath: record.filePath,
       startIndex: record.startIndex,
       endIndex: record.endIndex,
+      ...(record.blockOffset !== undefined ? { blockOffset: record.blockOffset } : {}),
       rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
       text: record.text,
       diff: record.diff,

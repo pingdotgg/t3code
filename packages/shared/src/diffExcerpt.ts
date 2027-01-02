@@ -16,17 +16,53 @@ export function diffChangeMarker(change: DiffExcerptLine["change"]): string {
   return " ";
 }
 
+type PositionedLine = Pick<DiffExcerptLine, "change" | "content"> &
+  Partial<Pick<DiffExcerptLine, "oldLineNumber" | "newLineNumber" | "oldPosition" | "newPosition">>;
+
+/** The first row at or past `position`. Rows are in file order on both sides, so no scan. */
+function firstRowAt(
+  lines: ReadonlyArray<PositionedLine>,
+  side: "oldPosition" | "newPosition",
+  position: number,
+): number {
+  let low = 0;
+  let high = lines.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((lines[middle]![side] ?? 0) < position) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
 /**
- * Finds the rows a formatted excerpt quotes, preferring `nearIndex` and then the copy nearest it,
- * so a comment can follow its code after a refresh. Null when the quoted rows are gone.
- * A truncated excerpt holds only the first of the `expectedLineCount` rows it stands for, so the
- * match extends to that count, and copies with room for all of them win.
+ * How many rows of its block sit above a changed row: added rows share an old position, deleted
+ * rows a new one. An edit elsewhere can shift a repeated line onto the line numbers and row index
+ * its other copy had, so a comment stores this to tell the copies apart.
+ */
+export function diffExcerptBlockOffset(
+  lines: ReadonlyArray<PositionedLine>,
+  index: number,
+): number | undefined {
+  const line = lines[index];
+  if (line === undefined || line.change === "context") return undefined;
+  const side = line.change === "add" ? "oldPosition" : "newPosition";
+  const position = line[side];
+  return position === undefined ? undefined : index - firstRowAt(lines, side, position);
+}
+
+/**
+ * Finds the rows a formatted excerpt quotes after a refresh, or null when they are gone. With a hunk
+ * header and `blockOffset`, the copy at the saved old line wins, then the one at the saved new line:
+ * an edit elsewhere rarely moves both sides. Otherwise `nearIndex`, then the copy nearest it. A
+ * truncated excerpt spans `expectedLineCount` rows, and copies with room for all of them win.
  */
 export function findDiffExcerpt(
-  lines: ReadonlyArray<Pick<DiffExcerptLine, "change" | "content">>,
+  lines: ReadonlyArray<PositionedLine>,
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
+  blockOffset?: number,
 ): { startIndex: number; endIndex: number } | null {
   const truncated = excerpt.endsWith(DIFF_EXCERPT_TRUNCATION_MARKER);
   const body = truncated ? excerpt.slice(0, -DIFF_EXCERPT_TRUNCATION_MARKER.length) : excerpt;
@@ -50,6 +86,42 @@ export function findDiffExcerpt(
   };
   const span = truncated ? Math.max(quoted.length, expectedLineCount ?? 0) : quoted.length;
   const fitsSpan = (index: number) => index + span <= lines.length;
+  const anchored = findAnchored();
+  if (anchored >= 0) return { startIndex: anchored, endIndex: anchored + span - 1 };
+
+  function findAnchored(): number {
+    const header = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@\n([-+ ])/.exec(excerpt);
+    if (!header || lines[0]?.oldPosition === undefined) return -1;
+    const change = header[5] === "+" ? "add" : header[5] === "-" ? "delete" : "context";
+    // Comments saved before `blockOffset` existed keep the nearest-row search.
+    if (change !== "context" && blockOffset === undefined) return -1;
+    const offset = blockOffset ?? 0;
+    // A side with no lines names the line before the change.
+    const saved = {
+      old: Number(header[1]) + (header[2] === "0" ? 1 : 0),
+      new: Number(header[3]) + (header[4] === "0" ? 1 : 0),
+    };
+    const probe = (side: "old" | "new") => {
+      const position = saved[side];
+      let index: number;
+      if (change === (side === "old" ? "add" : "delete")) {
+        // The row does not consume this side, so its block starts at the saved position.
+        index = firstRowAt(lines, `${side}Position`, position) + offset;
+        const line = lines[index];
+        if (line?.change !== change || line[`${side}Position`] !== position) return -1;
+      } else {
+        // The row that consumes a line is the last one at its position.
+        index = firstRowAt(lines, `${side}Position`, position + 1) - 1;
+        if (lines[index]?.change !== change || lines[index]![`${side}LineNumber`] !== position) {
+          return -1;
+        }
+        if (change !== "context" && diffExcerptBlockOffset(lines, index) !== offset) return -1;
+      }
+      return fitsSpan(index) && matchesAt(index) ? index : -1;
+    };
+    const atOldLine = probe("old");
+    return atOldLine >= 0 ? atOldLine : probe("new");
+  }
   let match = nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex) ? nearIndex : -1;
   for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
     if (match >= 0 && fitsSpan(match) && !fitsSpan(index)) break;
@@ -82,6 +154,7 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   excerpt: string,
   nearIndex: number,
   expectedLineCount?: number,
+  blockOffset?: number,
 ): { readonly lines: ReadonlyArray<Line>; readonly found: DiffExcerptMatch | null } {
   let entry = rowsExcerptCache.get(rows);
   if (!entry) {
@@ -89,10 +162,10 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
     rowsExcerptCache.set(rows, entry);
   }
   const lines = entry.lines as ReadonlyArray<Line>;
-  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${excerpt}`;
+  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${blockOffset ?? ""}\n${excerpt}`;
   let found = entry.found.get(key);
   if (found === undefined) {
-    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount);
+    found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, blockOffset);
     entry.found.set(key, found);
   }
   return { lines, found };

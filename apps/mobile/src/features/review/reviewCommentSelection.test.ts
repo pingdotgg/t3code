@@ -73,6 +73,7 @@ describe("review comment serialization", () => {
         filePath: "apps/demo/src/main.ts",
         startIndex: 0,
         endIndex: 1,
+        blockOffset: 0,
         rangeLabel: "7",
         text: "Please keep this configurable.",
         diff: "@@ -7,1 +7,1 @@\n-const retryLimit = 2;\n+const retryLimit = 4;",

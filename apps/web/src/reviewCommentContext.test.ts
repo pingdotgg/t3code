@@ -339,6 +339,55 @@ describe("review comment context parsing", () => {
       "+dup",
     ]);
     expect(restoreDiffReviewCommentRange(unmoved, commentOn(3))).toEqual(at(3));
+
+    // An edit elsewhere can shift another copy of a repeated line onto the saved line or row.
+    const restored = (
+      side: "additions" | "deletions",
+      line: number,
+      name: string,
+      hunks: { before: string[]; after: string[] },
+    ) => {
+      const comment = buildDiffReviewComment({
+        id: "comment",
+        sectionId: "diff",
+        sectionTitle: "Diff",
+        filePath: "src/app.ts",
+        fileDiff: patch(`${name}-before`, hunks.before),
+        range: { start: line, side, end: line },
+        text: "check this",
+      })!;
+      return restoreDiffReviewCommentRange(patch(`${name}-after`, hunks.after), comment)?.start;
+    };
+    expect(
+      restored("additions", 4, "undo-deletion", {
+        before: ["@@ -1,7 +1,5 @@", "-g1", "-g2", " top", "-a", "+dup", " }", "-b", "+dup", " }"],
+        after: ["@@ -1,7 +1,7 @@", " g1", " g2", " top", "-a", "+dup", " }", "-b", "+dup", " }"],
+      }),
+    ).toBe(6);
+    expect(
+      restored("additions", 4, "shift-and-append", {
+        before: ["@@ -1,4 +1,5 @@", " a", "-x", " b", "+dup", "+dup", " c"],
+        after: ["@@ -1,4 +1,7 @@", " a", " x", " b", "+dup", "+dup", "+tail", " c"],
+      }),
+    ).toBe(5);
+    expect(
+      restored("additions", 81, "undo-and-append", {
+        before: ["@@ -10,1 +9,0 @@", "-x", "@@ -80,0 +80,2 @@", "+dup", "+dup"],
+        after: ["@@ -80,0 +81,3 @@", "+dup", "+dup", "+new"],
+      }),
+    ).toBe(82);
+    expect(
+      restored("additions", 3, "line-added-above", {
+        before: ["@@ -1,2 +1,4 @@", " a", "+dup", "+dup", " c"],
+        after: ["@@ -1,2 +1,5 @@", "+new", " a", "+dup", "+dup", " c"],
+      }),
+    ).toBe(4);
+    expect(
+      restored("deletions", 4, "insertion-committed", {
+        before: ["@@ -1,5 +1,4 @@", " a", "+x", " b", "-dup", "-dup", " c"],
+        after: ["@@ -1,6 +1,4 @@", " a", " x", " b", "-dup", "-dup", " c"],
+      }),
+    ).toBe(5);
   });
 
   it("relocates a patch comment onto CRLF working-tree lines", () => {

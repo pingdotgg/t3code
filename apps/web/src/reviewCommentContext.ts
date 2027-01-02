@@ -34,6 +34,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   filePath: Schema.String,
   startIndex: Schema.Number,
   endIndex: Schema.Number,
+  blockOffset: Schema.optional(Schema.Number),
   rangeLabel: Schema.String,
   text: Schema.String,
   diff: Schema.String,
@@ -49,6 +50,8 @@ export interface ReviewCommentContext {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
+  /** Rows of its added or deleted block above the first quoted row; tells repeated lines apart. */
+  readonly blockOffset?: number | undefined;
   readonly rangeLabel: string;
   readonly text: string;
   readonly diff: string;
@@ -502,6 +505,43 @@ export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange)
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
 
+/** `diffExcerptBlockOffset` for one row, read from the hunks so no other row is built. */
+function diffReviewBlockOffset(fileDiff: FileDiffMetadata, line: DiffExcerptLine): number | null {
+  if (line.change === "context") return null;
+  for (const hunk of fileDiff.hunks) {
+    let oldLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
+    let newLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
+    let deletedBlockStart = oldLineNumber;
+    let addedBlockStart = newLineNumber;
+    for (const segment of hunk.hunkContent) {
+      if (segment.type === "context") {
+        oldLineNumber += segment.lines;
+        newLineNumber += segment.lines;
+        deletedBlockStart = oldLineNumber;
+        addedBlockStart = newLineNumber;
+        continue;
+      }
+      if (segment.deletions > 0) {
+        const offset = (line.oldLineNumber ?? -1) - oldLineNumber;
+        if (line.change === "delete" && offset >= 0 && offset < segment.deletions) {
+          return line.oldPosition - deletedBlockStart;
+        }
+        oldLineNumber += segment.deletions;
+        addedBlockStart = newLineNumber;
+      }
+      if (segment.additions > 0) {
+        const offset = (line.newLineNumber ?? -1) - newLineNumber;
+        if (line.change === "add" && offset >= 0 && offset < segment.additions) {
+          return line.newPosition - addedBlockStart;
+        }
+        newLineNumber += segment.additions;
+        deletedBlockStart = oldLineNumber;
+      }
+    }
+  }
+  return null;
+}
+
 export function buildDiffReviewComment(input: {
   id: string;
   sectionId: string;
@@ -538,6 +578,7 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
+  const blockOffset = selectedLines[0] && diffReviewBlockOffset(input.fileDiff, selectedLines[0]);
   return {
     id: input.id,
     sectionId: input.sectionId,
@@ -545,6 +586,7 @@ export function buildDiffReviewComment(input: {
     filePath: input.filePath,
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
+    ...(typeof blockOffset === "number" ? { blockOffset } : {}),
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
     diff: formatDiffExcerpt(selectedLines),
@@ -601,19 +643,34 @@ function relocateDiffReviewCommentUncached(
   comment: ReviewCommentContext,
 ): ReviewCommentContext | null {
   const quoted = (diff: string) => diff.replace(/^@@.*(\n|$)/gm, "");
-  // Unmoved lines stay put, even when a repeated copy sits nearer the old row index.
   const inPlace = comment.selection
     ? buildDiffReviewComment({ ...comment, fileDiff, range: comment.selection })
     : null;
-  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) return inPlace;
+  if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) {
+    // Matching text at the saved line can be another copy of a repeated line that an edit
+    // elsewhere shifted there, so the row must also sit where it did on both sides. A comment
+    // saved before `blockOffset` existed cannot tell and keeps the line.
+    const savedWithoutOffset =
+      comment.blockOffset === undefined && inPlace.blockOffset !== undefined;
+    if (
+      savedWithoutOffset ||
+      (inPlace.diff === comment.diff && inPlace.blockOffset === comment.blockOffset)
+    ) {
+      return inPlace;
+    }
+  }
   const rows = buildDiffReviewLines(fileDiff, !fileDiff.isPartial);
   const found = findDiffExcerpt(
     rows,
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
+    comment.blockOffset,
   );
   if (!found) return null;
+  if (inPlace?.startIndex === found.startIndex && inPlace.endIndex === found.endIndex) {
+    return inPlace;
+  }
   const start = getDiffReviewSelectionPoint(rows[found.startIndex]!);
   const end = getDiffReviewSelectionPoint(rows[found.endIndex]!);
   if (!start || !end) return null;
