@@ -14022,6 +14022,73 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "a background subagent's tool request waits for the frame that starts the subagent",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({ runtimePolicy: { runtimeMode: "approval-required" } });
+        yield* h.startTurn("Audit in the background.");
+        yield* h.claude.emitAll([
+          F.assistantToolUse({
+            id: "toolu-race-outer",
+            name: "Agent",
+            input: { description: "Outer", prompt: "Audit" },
+          }),
+          subagentStarted({ taskId: "task-race-outer", toolUseId: "toolu-race-outer" }),
+          F.result({ result: "Auditing in the background." }),
+        ]);
+        yield* h.awaitTerminal(1);
+        const requestBash = (agentID: string) =>
+          h.claude
+            .requestToolPermission({
+              toolName: "Bash",
+              toolInput: { command: "rm -f stale.log" },
+              toolUseID: `${agentID}-command`,
+              agentID,
+            })
+            .pipe(Effect.forkScoped);
+
+        const unknown = yield* requestBash("task-never-started");
+        yield* TestClock.adjust("5 seconds");
+        assert.equal((yield* Fiber.join(unknown))?.behavior, "deny");
+
+        const permission = yield* requestBash("task-race-nested");
+        yield* TestClock.adjust("1 millis");
+        yield* h.startTurn("Unrelated follow-up.");
+        yield* TestClock.adjust("1 millis");
+        assert.isUndefined(permission.pollUnsafe());
+
+        yield* h.claude.emitAll([
+          F.assistantToolUse(
+            {
+              id: "toolu-race-nested",
+              name: "Agent",
+              input: { description: "Nested race", prompt: "Check" },
+            },
+            { parentToolUseId: "toolu-race-outer" },
+          ),
+          subagentStarted({
+            taskId: "task-race-nested",
+            toolUseId: "toolu-race-nested",
+            description: "Nested race",
+            spawnDepth: 2,
+          }),
+        ]);
+        const request = yield* h.harness.awaitRequest();
+        const nested = h.harness
+          .eventsOf("subagent.updated")
+          .findLast((e) => e.subagent.nativeTaskRef?.nativeId === "task-race-nested")?.subagent;
+        const node = h.harness
+          .eventsOf("node.updated")
+          .find((e) => e.node.id === request.nodeId)?.node;
+        assert.isNull(request.providerTurnId);
+        assert.isDefined(nested);
+        assert.equal(node?.parentNodeId, nested?.id);
+        yield* h.runtime.respondToRuntimeRequest({ requestId: request.id, decision: "accept" });
+        assert.equal((yield* Fiber.join(permission))?.behavior, "allow");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // Cancelling an approval ends the turn while Claude keeps its agents working.
   it.effect.each(["owner's turn", "follow-up"] as const)(
     "a cancelled %s neither drops a nested subagent nor leaves it running",

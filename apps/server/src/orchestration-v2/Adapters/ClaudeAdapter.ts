@@ -8639,6 +8639,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           turnChange = Deferred.makeUnsafe<void>();
           return Deferred.succeed(changed, undefined);
         });
+        let runningAgentsChange = Deferred.makeUnsafe<void>();
+        const announceRunningAgents = Effect.suspend(() => {
+          const changed = runningAgentsChange;
+          runningAgentsChange = Deferred.makeUnsafe<void>();
+          return Deferred.succeed(changed, undefined);
+        });
         const absorbedWakes = yield* Ref.make(new Set<string>());
         const heldProposedPlansByToolUseId = new Map<string, string>();
         const capturedPlanToolUseIds = new Set<string>();
@@ -11050,6 +11056,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return [true, new Map(current).set(input.taskId, subagent)] as const;
           });
           if (!accepted) return;
+          if (input.status === "running") yield* announceRunningAgents;
           if (isReopen) workflowStops.delete(input.taskId);
           if (input.nativeOutcome !== undefined) appliedSubagentOutcomes.add(input.nativeOutcome);
           if (existingSubagent !== undefined && input.status !== "running") {
@@ -13506,6 +13513,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return [true, new Map(current).set(taskId, coordinator)] as const;
           });
           if (!accepted) return;
+          yield* announceRunningAgents;
           yield* emitProviderEvent({
             type: "subagent.updated",
             driver: CLAUDE_PROVIDER,
@@ -13610,6 +13618,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (reopenedTerminalSubagent !== undefined) {
               // The replayed task_started finds the task running, so the old lifecycle's Stop goes here.
               workflowStops.delete(message.task_id);
+              yield* announceRunningAgents;
               isResumedSubagentTaskStarted =
                 reopenedTerminalSubagent.runToolUseId === message.tool_use_id;
             }
@@ -16864,6 +16873,23 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           return undefined;
         });
 
+        // Claude's request can overtake the frame that starts its agent. Only that start settles the
+        // wait, so a follow-up turn beginning meanwhile does not take the agent's approval.
+        const awaitBackgroundAgent = Effect.fnUntraced(
+          function* (agentId: string) {
+            while (true) {
+              const changed = runningAgentsChange;
+              const asker = yield* backgroundAgentAsking(agentId);
+              if (asker !== undefined) return asker;
+              yield* Deferred.await(changed);
+              // The frame that registers the agent also emits the node its approval hangs under.
+              yield* sdkMessageLock.withPermits(1)(Effect.void);
+            }
+          },
+          Effect.timeoutOption("5 seconds"),
+          Effect.map(Option.getOrUndefined),
+        );
+
         // Claude can start a turn on its own and ask before T3 opens the run that shows it. Asking in
         // that run keeps its card, answer, plan and stop where every other turn has them.
         const askerOf = Effect.fnUntraced(
@@ -16898,7 +16924,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 if (
                   wake === undefined ? agentId !== undefined || unoffered : wake.retired !== null
                 ) {
-                  return undefined;
+                  return agentId === undefined || holder === "turn"
+                    ? undefined
+                    : yield* awaitBackgroundAgent(agentId);
                 }
                 unoffered = wake === undefined;
               }
