@@ -3471,6 +3471,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.deepEqual(before.runs[0]?.modelSelection, savedSelection);
           assert.deepEqual(before.thread.launchedFrom, { threadId: scope.thread!.threadId });
           assert.equal(before.messages.length, 1);
+          assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
+          for (const conflicting of [
+            { ...request, threads: [{ ...request.threads[0]!, prompt: "Different work." }] },
+            request,
+          ]) {
+            const conflict = yield* service.createThreads(scope, conflicting).pipe(Effect.flip);
+            assert.equal(conflict.code, "invalid_request");
+            assert.include(conflict.message, "different prompt");
+          }
           const emptyRequest = { ...request, clientRequestId: "empty" };
           const empty = yield* service.createThreads(scope, emptyRequest);
           const raised = yield* service.createThreads(scope, {
@@ -3502,6 +3511,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             assert.notEqual(queued.runId, created.runId);
             const retry = (yield* service.createThreads(scope, batch)).threads[0]!;
             assert.equal(retry.runId, created.runId);
+            for (const conflicting of [
+              {
+                ...batch,
+                threads: [{ ...request.threads[0]!, prompt: "Different work." }],
+              },
+              { ...request, clientRequestId: batch.clientRequestId },
+            ]) {
+              const conflict = yield* service.createThreads(scope, conflicting).pipe(Effect.flip);
+              assert.equal(conflict.code, "invalid_request");
+              assert.include(conflict.message, "different prompt");
+            }
 
             // A steering restart keeps the run and puts the steering message in its place.
             const { runs } = yield* orchestrator.getThreadProjection(created.threadId);

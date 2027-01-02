@@ -13,6 +13,7 @@ describe("composer rich text markdown", () => {
       "unmatched **",
       "** spaced **",
       "\\*literal\\*",
+      '<input pattern=".*foo.*">',
     ]) {
       expect(parseInlineMarkdown(text)).toEqual([{ text, marks: [] }]);
     }

@@ -269,12 +269,13 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly peer?: typeof box;
   /** Receives the box's own orchestration, which holds the claims it lists. */
   readonly core?: Ref.Ref<Orchestrator.OrchestratorV2["Service"] | null>;
 }
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
-  servePeer(box, boxToolkitLayer(thread, options)).pipe(
+  servePeer(options?.peer ?? box, boxToolkitLayer(thread, options)).pipe(
     Effect.tap((peer) =>
       options?.defaultThreadEnvMode === undefined
         ? Effect.void
@@ -849,9 +850,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("No provider process needed"),
   };
+  const peer = options?.peer ?? box;
   const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
-    getEnvironmentId: Effect.succeed(box.environmentId),
-    getDescriptor: Effect.succeed(box),
+    getEnvironmentId: Effect.succeed(peer.environmentId),
+    getDescriptor: Effect.succeed(peer),
   });
   const layerBoxPeerLinks = PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
@@ -1813,6 +1815,43 @@ it.effect("the same key from another provider session is another task", () =>
       expect(second.taskId).not.toBe(first.taskId);
       expect(second.remoteChild.threadId).not.toBe(first.remoteChild.threadId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refuses reusing a clientRequestId on a different machine before launching there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { a } = yield* setupDelegation();
+      const otherPeer = descriptorOf("environment-other-box", "Other box", {
+        runScopedThreadWait: true,
+      });
+      const otherThread = yield* makeBoxThread;
+      const otherServer = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest));
+      const other = yield* serveBox(otherThread, { peer: otherPeer }).pipe(
+        Effect.provideContext(otherServer),
+      );
+      yield* linkTo(a.links, other, "full-access");
+
+      const first = yield* delegateToBox(a);
+      const conflict = yield* a.call("delegate_task", {
+        task: "Run the full suite on the box.",
+        target: {
+          environmentId: otherPeer.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        mode: "async",
+        clientRequestId: "suite-on-box",
+      });
+      expect(conflict.isError).toBe(true);
+      expect(JSON.stringify(conflict.content)).toContain("different task");
+      expect(yield* Ref.get(otherThread.launched)).toBeNull();
+
+      const retried = yield* delegateToBox(a);
+      expect(retried.taskId).toBe(first.taskId);
+      expect(retried.remoteChild.threadId).toBe(first.remoteChild.threadId);
+      expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

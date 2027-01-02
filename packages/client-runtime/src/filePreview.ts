@@ -24,9 +24,9 @@ export function externalFileMimeType(file: {
 }
 
 export function filePreviewResponseSize(
-  response: Pick<Response, "ok" | "status" | "headers">,
+  response: Pick<Response, "ok"> & Partial<Pick<Response, "status" | "headers">>,
 ): number | undefined {
-  if (!response.ok) return undefined;
+  if (!response.ok || !response.headers) return undefined;
   const encoding = response.headers.get("content-encoding");
   if (encoding && encoding.toLowerCase() !== "identity") return undefined;
   const value =
@@ -166,7 +166,7 @@ export async function downloadWithRetry<T>(
 
 /** Consume only a bounded prefix, even when a host ignores the requested HTTP range. */
 export async function readFilePreviewResponse(
-  response: Pick<Response, "ok" | "body"> & Partial<Pick<Response, "status">>,
+  response: Pick<Response, "ok" | "body"> & Partial<Pick<Response, "status" | "headers">>,
   signal: AbortSignal,
   sizeBytes = 0,
 ) {
@@ -204,7 +204,8 @@ export async function readFilePreviewResponse(
   }
   if (signal.aborted) throw translatableError(msg("Preview cancelled."));
   // React Native ends the body of a dropped connection without an error.
-  if (length < Math.min(sizeBytes, limit))
+  const expectedSize = Math.max(filePreviewResponseSize(response) ?? 0, sizeBytes);
+  if (length < Math.min(expectedSize, limit))
     throw translatableError(msg("The file could not be loaded. Reconnect and try again."));
   const bytes = new Uint8Array(length);
   let offset = 0;
