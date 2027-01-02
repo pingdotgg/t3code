@@ -8,6 +8,7 @@
     "./server/diffFileRevisions": "./src/server/diffFileRevisions.ts",
     "./server/discovery": "./src/server/discovery.ts",
     "./server/driver": "./src/server/driver.ts",
+    "./server/localMergeability": "./src/server/localMergeability.ts",
     "./server/mergeMessage": "./src/server/mergeMessage.ts",
     "./server/pullRequestUtils": "./src/server/pullRequestUtils.ts",
     "./server/pullRequestChecks": "./src/server/pullRequestChecks.ts",
