@@ -188,16 +188,18 @@ describe("mobile connection storage", () => {
     }).pipe(Effect.provide(PreferencesLayer)),
   );
 
-  it.effect("falls back to secure storage when SQLite cannot save preferences", () =>
+  it.effect("adds preferences saved while SQLite was unreadable to the stored ones", () =>
     Effect.gen(function* () {
-      mocks.setDatabaseFailures(true, true);
-      expect(yield* savePreferencesPatch({ baseFontSize: 19 })).toEqual({ baseFontSize: 19 });
-      const fallback = JSON.parse(mocks.getStoredValue("t3code.preferences.fallback") ?? "") as {
-        readonly payload: string;
-        readonly updatedAt: number;
-      };
-      expect(JSON.parse(fallback.payload)).toEqual({ baseFontSize: 19 });
-      expect(fallback.updatedAt).toEqual(expect.any(Number));
+      const hiddenNavigationTabs = ["issues"];
+      mocks.setPreferencesJson(JSON.stringify({ codeWordBreak: true, hiddenNavigationTabs }), 10);
+      mocks.setDatabaseFailures(true, false);
+      yield* savePreferencesPatch({ baseFontSize: 19, hiddenNavigationTabs: ["usage"] });
+      mocks.setDatabaseFailures(false, false);
+
+      const expected = { codeWordBreak: true, hiddenNavigationTabs, baseFontSize: 19 };
+      expect(yield* loadPreferences).toEqual(expected);
+      expect(JSON.parse(mocks.getPreferencesJson() ?? "")).toEqual(expected);
+      expect(mocks.getStoredValue("t3code.preferences.fallback")).toBeNull();
     }).pipe(Effect.provide(PreferencesLayer)),
   );
 
