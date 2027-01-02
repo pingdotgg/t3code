@@ -51,6 +51,7 @@ it.each([
   ],
   ["**_重要_**请 $x$", "Paragraph[**Emphasis[重要]**请 LatexMathInline[x]]"],
   ["调用**_foo**方法", "Paragraph[调用Strong[_foo]方法]"],
+  ["$_1$ 调用**foo_。**方法", "Paragraph[LatexMathInline[_1] 调用Strong[foo_。]方法]"],
   ["~~**_重要_**~~内容", "Paragraph[~~Strong[Emphasis[重要]]~~内容]"],
   [
     "请**https://example.com/a**\n\n`src/a.ts`",

@@ -71,7 +71,6 @@ it.each([
   "$x$ **注意。**请看 $y$",
   "**注意〜**OK",
   "cafe\u0301**（note）**",
-  "$_1$ 调用**foo_。**方法",
   "\\(x\\) **注意。**请看",
   "这是~~**「重要」**~~内容",
 ])("lets a CommonMark parser find the emphasis web finds in %s", (markdown) => {
