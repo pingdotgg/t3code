@@ -526,6 +526,40 @@ describe("isSnoozed", () => {
   });
 });
 
+describe("isAutoArchiveDue", () => {
+  it("archives only settled threads past the configured days and stays off when unset", () => {
+    const settledAt = at(-8 * DAY_MS);
+    expect(
+      ThreadSettlementService.isAutoArchiveDue({
+        settledAt,
+        nowMs: NOW_MS,
+        autoArchiveAfterDays: 7,
+      }),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isAutoArchiveDue({
+        settledAt: at(-7 * DAY_MS),
+        nowMs: NOW_MS,
+        autoArchiveAfterDays: 7,
+      }),
+    ).toBe(true);
+    expect(
+      ThreadSettlementService.isAutoArchiveDue({
+        settledAt: at(-6 * DAY_MS),
+        nowMs: NOW_MS,
+        autoArchiveAfterDays: 7,
+      }),
+    ).toBe(false);
+    expect(
+      ThreadSettlementService.isAutoArchiveDue({
+        settledAt,
+        nowMs: NOW_MS,
+        autoArchiveAfterDays: null,
+      }),
+    ).toBe(false);
+  });
+});
+
 describe("worktreeUsedByOtherThread", () => {
   it("waits for the last open thread in the worktree, not for children of a thread there", () => {
     const settling = ThreadId.make("thread-1");

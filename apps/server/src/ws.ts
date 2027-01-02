@@ -286,6 +286,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
 import * as StorageCleanup from "./storageCleanup.ts";
+import * as RemoteArchiveService from "./orchestration-v2/RemoteArchiveService.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
@@ -3548,6 +3549,7 @@ const layerWsRpc = (
         const npmRelease = yield* NpmRelease.NpmRelease;
         const config = yield* ServerConfig.ServerConfig;
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
+        const remoteArchive = yield* RemoteArchiveService.RemoteArchiveService;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const peerLinks = yield* PeerLinks.PeerLinks;
@@ -4401,6 +4403,10 @@ const layerWsRpc = (
             serverSelfUpdate.commitDesktopUpdate(input.requestId),
           [WS_METHODS.serverRunStorageCleanup]: () => storageCleanup.runNow,
           [WS_METHODS.serverGetStorageCleanupReport]: () => storageCleanup.reports,
+          [WS_METHODS.serverOffloadArchivedThread]: (input) =>
+            remoteArchive.offloadThread(input.threadId).pipe(Effect.as({ accepted: true })),
+          [WS_METHODS.serverRestoreRemoteArchivedThread]: (input) =>
+            remoteArchive.restoreThread(input.threadId).pipe(Effect.as({ accepted: true })),
           [WS_METHODS.serverGetDatabaseStorage]: () => databaseStorage.status,
           [WS_METHODS.serverReclaimDatabaseSpace]: () => databaseStorage.requestReclaim,
           [WS_METHODS.peerLinksList]: (_input) =>

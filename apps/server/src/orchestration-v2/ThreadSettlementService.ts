@@ -304,6 +304,18 @@ export function worktreeUsedByOtherThread(
   );
 }
 
+/** True once a thread has stayed settled for the configured number of days. */
+export function isAutoArchiveDue(input: {
+  readonly settledAt: DateTime.Utc;
+  readonly nowMs: number;
+  readonly autoArchiveAfterDays: number | null;
+}): boolean {
+  return (
+    input.autoArchiveAfterDays !== null &&
+    DateTime.toEpochMillis(input.settledAt) <= input.nowMs - input.autoArchiveAfterDays * DAY_MS
+  );
+}
+
 export function resolveAutoSettlementAt(input: {
   readonly thread: ProjectionStore.ProjectionSettlementCandidate;
   readonly pullRequest: SettlementPullRequest | null;
@@ -396,6 +408,16 @@ function autoSettlementConfigured(
   );
 }
 
+function autoArchiveConfigured(
+  settings: import("@t3tools/contracts/settings").ServerSettings,
+): boolean {
+  if (settings.sidebarAutoArchiveAfterDays !== null) return true;
+  return Object.values(settings.projectSettingsOverrides).some(
+    (entry) =>
+      entry.sidebarAutoArchiveAfterDays !== undefined && entry.sidebarAutoArchiveAfterDays !== null,
+  );
+}
+
 function autoSettlementSettingsKey(
   settings: import("@t3tools/contracts/settings").ServerSettings,
 ): string {
@@ -403,12 +425,14 @@ function autoSettlementSettingsKey(
     settings.sidebarAutoSettleOnMerge,
     settings.sidebarAutoSettleAfterDays,
     settings.sidebarAutoSettleKeepPullRequests,
+    settings.sidebarAutoArchiveAfterDays,
     Object.entries(settings.projectSettingsOverrides)
       .filter(
         ([, entry]) =>
           entry.sidebarAutoSettleOnMerge !== undefined ||
           entry.sidebarAutoSettleAfterDays !== undefined ||
-          entry.sidebarAutoSettleKeepPullRequests !== undefined,
+          entry.sidebarAutoSettleKeepPullRequests !== undefined ||
+          entry.sidebarAutoArchiveAfterDays !== undefined,
       )
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([projectId, entry]) => [
@@ -418,6 +442,9 @@ function autoSettlementSettingsKey(
           ? "inherit"
           : entry.sidebarAutoSettleAfterDays,
         entry.sidebarAutoSettleKeepPullRequests ?? "inherit",
+        entry.sidebarAutoArchiveAfterDays === undefined
+          ? "inherit"
+          : entry.sidebarAutoArchiveAfterDays,
       ]),
   ]);
 }
@@ -480,10 +507,50 @@ export const make = Effect.gen(function* () {
     if (mergedPullRequest !== null) yield* pauseQuietReads();
     const settings = yield* settingsService.getSettings;
     const automaticSettlementEnabled = autoSettlementConfigured(settings);
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    if (autoArchiveConfigured(settings)) {
+      const archiveCandidates = yield* projections.getAutoArchiveCandidates();
+      yield* Effect.forEach(
+        archiveCandidates,
+        (candidate) =>
+          Effect.gen(function* () {
+            const currentSettings = resolveProjectSettings(
+              yield* settingsService.getSettings,
+              candidate.projectId,
+            ).settings;
+            if (
+              !isAutoArchiveDue({
+                settledAt: candidate.settledAt,
+                nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+                autoArchiveAfterDays: currentSettings.sidebarAutoArchiveAfterDays,
+              })
+            ) {
+              return;
+            }
+            if (yield* terminals.hasActiveSubprocess({ threadId: candidate.id })) return;
+            const uuid = yield* random.uuidV4();
+            yield* orchestrator.dispatch({
+              type: "thread.archive",
+              commandId: CommandId.make(`server:auto-archive:${candidate.id}:${uuid}`),
+              threadId: candidate.id,
+              snapshotAt: candidate.updatedAt,
+            });
+          }).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning("automatic thread archive skipped", {
+                  threadId: candidate.id,
+                  cause: Cause.pretty(cause),
+                }),
+            ),
+          ),
+        { concurrency: 4, discard: true },
+      );
+    }
     const threads = yield* projections.getSettlementCandidates(threadId);
     if (threads.length === 0) return;
     let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
-    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     for (const [key, readAtMs] of quietOpenReadAt) {
       if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
     }

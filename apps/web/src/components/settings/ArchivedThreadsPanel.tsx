@@ -5,7 +5,16 @@ import { contextMenuSourceOf } from "../../contextMenuSource";
 
 import { settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import { Spinner } from "~/components/ui/spinner";
-import { ArchiveIcon, ArchiveX, CheckCheckIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
+import {
+  ArchiveIcon,
+  ArchiveX,
+  CheckCheckIcon,
+  Download,
+  SearchIcon,
+  Trash2Icon,
+  Upload,
+  XIcon,
+} from "lucide-react";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { presentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
@@ -24,6 +33,8 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
+import { serverEnvironment } from "../../state/server";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
 import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -51,6 +62,20 @@ const ARCHIVE_ACTIONS = [
     threadLabel: ({ title }: { title: string }) => msg`Unarchive ${{ title }}`,
     failureTitle: msg("Failed to unarchive thread"),
     Icon: ArchiveX,
+  },
+  {
+    action: "offload",
+    label: msg("Offload to remote"),
+    threadLabel: ({ title }: { title: string }) => msg`Offload ${{ title }} to remote storage`,
+    failureTitle: msg("Failed to offload thread"),
+    Icon: Upload,
+  },
+  {
+    action: "restore",
+    label: msg("Restore from remote"),
+    threadLabel: ({ title }: { title: string }) => msg`Restore ${{ title }} from remote storage`,
+    failureTitle: msg("Failed to restore thread"),
+    Icon: Download,
   },
   {
     action: "delete",
@@ -105,6 +130,12 @@ export function ArchivedThreadsPanel() {
   const m = useMessages();
   const { scope, groups: projectGroups, environments } = useSettingsScope();
   const { unarchiveThread, confirmAndDeleteThread } = useThreadActions();
+  const offloadRemote = useAtomCommand(serverEnvironment.offloadArchivedThread, {
+    reportFailure: false,
+  });
+  const restoreRemote = useAtomCommand(serverEnvironment.restoreRemoteArchivedThread, {
+    reportFailure: false,
+  });
   const pendingActionsRef = useRef(new Set<string>());
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -283,6 +314,39 @@ export function ArchivedThreadsPanel() {
     );
   };
 
+  const remoteStatus = (thread: ArchivedThread) => {
+    const remote = thread.remoteArchive;
+    if (remote == null) return null;
+    switch (remote.state) {
+      case "offloading":
+        return gt`Offloading…`;
+      case "restoring":
+        return gt`Restoring…`;
+      case "offloaded":
+        return gt`Stored remotely (${remote.protocol})`;
+      case "failed":
+        return remote.operation === "restore"
+          ? gt`Restore failed: ${remote.error}`
+          : gt`Offload failed: ${remote.error}`;
+    }
+  };
+
+  const actionsForThread = (thread: ArchivedThread): ReadonlyArray<ArchiveAction> => {
+    const state = thread.remoteArchive?.state;
+    const pendingRemote = state === "offloading" || state === "restoring";
+    const canRestore =
+      state === "offloaded" ||
+      (state === "failed" && thread.remoteArchive?.operation === "restore");
+    const canOffload =
+      state === undefined || (state === "failed" && thread.remoteArchive?.operation === "offload");
+    return [
+      ...(canRestore ? [] : ["unarchive" as const]),
+      ...(!pendingRemote && canOffload ? ["offload" as const] : []),
+      ...(canRestore ? ["restore" as const] : []),
+      "delete" as const,
+    ];
+  };
+
   const handleThreadAction = async (action: ArchiveAction, thread: ArchivedThread) => {
     const target = scopeThreadRef(thread.environmentId, thread.id);
     const key = scopedThreadKey(target);
@@ -292,6 +356,15 @@ export function ArchivedThreadsPanel() {
     pending.add(key);
     setPendingKeys(new Set(pending));
     const result = await settlePromise(async () => {
+      if (action === "offload" || action === "restore") {
+        const command = action === "offload" ? offloadRemote : restoreRemote;
+        const result = await command({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id },
+        });
+        if (result._tag === "Success") refreshArchivedThreads();
+        return result;
+      }
       const result = await (action === "unarchive"
         ? unarchiveThread(target)
         : confirmAndDeleteThread(target, thread.title));
@@ -314,18 +387,27 @@ export function ArchivedThreadsPanel() {
   ) => {
     const pending = pendingActionsRef.current;
     if (pending.has(scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))) return;
+    const actions = actionsForThread(thread);
     const result = await settlePromise(async () => {
       const clicked = await readLocalApi()?.contextMenu.show(
-        ARCHIVE_ACTIONS.map(({ action, label }) => ({
-          id: action,
-          label: m(label),
-          destructive: action === "delete",
-        })),
+        ARCHIVE_ACTIONS.filter(({ action }) => actions.includes(action)).map(
+          ({ action, label }) => ({
+            id: action,
+            label: m(label),
+            destructive: action === "delete",
+          }),
+        ),
         position,
         source,
       );
-      if (clicked === "unarchive" || clicked === "delete")
+      if (
+        clicked === "unarchive" ||
+        clicked === "delete" ||
+        clicked === "offload" ||
+        clicked === "restore"
+      ) {
         await handleThreadAction(clicked, thread);
+      }
     });
     reportFailure(result, gt`Archived thread action failed`);
   };
@@ -358,28 +440,36 @@ export function ArchivedThreadsPanel() {
                 <RelativeTime timestamp={thread.createdAt} />
               </Var>
             </T>
+            {remoteStatus(thread) === null ? null : (
+              <>
+                {" · "}
+                {remoteStatus(thread)}
+              </>
+            )}
           </span>
         }
         control={
           <div className="flex shrink-0 items-center gap-2">
-            {ARCHIVE_ACTIONS.map(({ action, label, threadLabel, Icon }) => (
-              <SharedTooltipTrigger
-                key={action}
-                render={
-                  <Button
-                    type="button"
-                    variant={action === "delete" ? "destructive-outline" : "outline"}
-                    size="icon-sm"
-                    aria-label={m(threadLabel({ title: thread.title }))}
-                    disabled={pendingKeys.has(threadKey)}
-                    onClick={() => void handleThreadAction(action, thread)}
-                  />
-                }
-                label={m(label)}
-              >
-                <Icon className="size-3.5" />
-              </SharedTooltipTrigger>
-            ))}
+            {ARCHIVE_ACTIONS.filter(({ action }) => actionsForThread(thread).includes(action)).map(
+              ({ action, label, threadLabel, Icon }) => (
+                <SharedTooltipTrigger
+                  key={action}
+                  render={
+                    <Button
+                      type="button"
+                      variant={action === "delete" ? "destructive-outline" : "outline"}
+                      size="icon-sm"
+                      aria-label={m(threadLabel({ title: thread.title }))}
+                      disabled={pendingKeys.has(threadKey)}
+                      onClick={() => void handleThreadAction(action, thread)}
+                    />
+                  }
+                  label={m(label)}
+                >
+                  <Icon className="size-3.5" />
+                </SharedTooltipTrigger>
+              ),
+            )}
           </div>
         }
       />

@@ -11,7 +11,7 @@ import {
   TextGeneratorConfig,
   UsageLimitSourceConfig,
   secretSettingsFields,
-  type ServerSettings,
+  ServerSettings,
 } from "@t3tools/contracts/settings";
 import {
   type SettingsSecretValue,
@@ -244,8 +244,14 @@ function mapSecretFieldGroups(
       ) as SimlockDeviceHostConfig,
   );
 
+  const topLevelSecrets = mapFields(
+    settings as unknown as Record<string, unknown>,
+    secretSettingsFields(ServerSettings),
+    (field) => `server-settings-${encode(field)}`,
+  ) as ServerSettings;
+
   return {
-    ...settings,
+    ...topLevelSecrets,
     cloudSpeechCredentials: mapFields(
       settings.cloudSpeechCredentials,
       voiceSecretFields,
@@ -332,8 +338,14 @@ export function withoutRedirectedSecrets(
       : entry;
   };
   const simlockHosts = new Map(current.simlockDeviceHosts.map((host) => [host.id, host]));
+  const remoteArchivePassword =
+    destination(current.remoteArchiveUrl) !== destination(next.remoteArchiveUrl) &&
+    kept(next.remoteArchivePassword, current.remoteArchivePassword)
+      ? ""
+      : next.remoteArchivePassword;
   return {
     ...next,
+    remoteArchivePassword,
     providerInstances: Object.fromEntries(
       Object.entries(next.providerInstances).map(([instanceId, instance]) => {
         const fields = providerSecretDestinations.get(instance.driver);

@@ -1425,6 +1425,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         "cloudSpeechCredentials.elevenlabs",
         "easDeviceHosts.[].accessToken",
         "simlockDeviceHosts.[].agentToken",
+        "remoteArchivePassword",
         "usageLimitSources.*.managementKey",
         "textGenerators.*.apiKey",
       ]);

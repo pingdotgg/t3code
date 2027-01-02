@@ -106,6 +106,7 @@ import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { PhoneAlertHoldSetting } from "./PhoneAlertHoldSetting";
+import { AutoArchiveSettingsSection, RemoteArchiveSettingsSection } from "./ArchiveSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -556,6 +557,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt`Auto-settle inactive threads`]
       : []),
+    ...(settings.sidebarAutoArchiveAfterDays !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveAfterDays
+      ? [gt`Auto-archive settled threads`]
+      : []),
     ...(settings.sidebarAutoSettleKeepPullRequests !==
     DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests
       ? [gt`Keep threads with a PR`]
@@ -772,6 +777,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       boringSidebarEnabled: DEFAULT_UNIFIED_SETTINGS.boringSidebarEnabled,
       boringSidebarMultilineRows: DEFAULT_UNIFIED_SETTINGS.boringSidebarMultilineRows,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
+      sidebarAutoArchiveAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoArchiveAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
@@ -2316,6 +2322,8 @@ export function ThreadsSettingsPanel() {
         />
       </SettingsSection>
 
+      {hasServerTargets ? <AutoArchiveSettingsSection /> : null}
+
       {hasServerTargets ? (
         <SettingsSection {...subsection("auto-settle")}>
           <SettingsRow
@@ -2416,6 +2424,8 @@ export function ThreadsSettingsPanel() {
           ) : null}
         </SettingsSection>
       ) : null}
+
+      {hasServerTargets ? <RemoteArchiveSettingsSection /> : null}
 
       <SettingsSection {...subsection("text-generation")}>
         <SettingsRow

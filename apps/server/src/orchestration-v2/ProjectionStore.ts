@@ -295,6 +295,13 @@ export type ProjectionThreadPullRequests = Pick<
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
 >;
 
+export type ProjectionAutoArchiveCandidate = {
+  readonly id: ThreadId;
+  readonly projectId: ProjectId;
+  readonly settledAt: DateTime.Utc;
+  readonly updatedAt: DateTime.Utc;
+};
+
 export type ProjectionSettlementCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
@@ -1184,6 +1191,10 @@ export interface ProjectionStoreV2Shape {
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
+  readonly getAutoArchiveCandidates: () => Effect.Effect<
+    ReadonlyArray<ProjectionAutoArchiveCandidate>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean; readonly watchCandidatesOnly?: boolean },
@@ -1729,6 +1740,7 @@ export function applyToProjection(
     case "thread.snoozed":
     case "thread.unsnoozed":
     case "thread.auto-settle-set":
+    case "thread.remote-archive-set":
     case "thread.pinned":
     case "thread.unpinned":
     case "thread.pin-reordered":
@@ -2188,6 +2200,7 @@ const SweepThread = OrchestrationV2AppThreadJsonSchema.mapFields((fields) => ({
   guestShare: fields.guestShare,
   pinnedAt: fields.pinnedAt,
   autoSettleDisabledAt: fields.autoSettleDisabledAt,
+  remoteArchive: fields.remoteArchive,
   snoozedUntil: fields.snoozedUntil,
   snoozedAt: fields.snoozedAt,
   lastSnoozeWakeAt: fields.lastSnoozeWakeAt,
@@ -2909,6 +2922,7 @@ export function threadShellFromProjection(
     pinnedAt: projection.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
+    remoteArchive: projection.thread.remoteArchive ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.captain ? { captain: projection.thread.captain } : {}),
@@ -3201,6 +3215,7 @@ function shellFromState(input: {
     pinnedAt: input.state.thread.pinnedAt ?? null,
 
     autoSettleDisabledAt: input.state.thread.autoSettleDisabledAt ?? null,
+    remoteArchive: input.state.thread.remoteArchive ?? null,
     pinOrderKey: input.state.thread.pinOrderKey ?? null,
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.captain ? { captain: input.state.thread.captain } : {}),
@@ -3734,6 +3749,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             case "thread.snoozed":
             case "thread.unsnoozed":
             case "thread.auto-settle-set":
+            case "thread.remote-archive-set":
             case "thread.pinned":
             case "thread.unpinned":
             case "thread.pin-reordered":
@@ -4825,6 +4841,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             event.type !== "thread.snoozed" &&
             event.type !== "thread.unsnoozed" &&
             event.type !== "thread.auto-settle-set" &&
+            event.type !== "thread.remote-archive-set" &&
             event.type !== "thread.pinned" &&
             event.type !== "thread.unpinned" &&
             event.type !== "thread.pin-reordered" &&
@@ -14840,6 +14857,50 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })));
 
+    const getAutoArchiveCandidates: ProjectionStoreV2Shape["getAutoArchiveCandidates"] = () =>
+      sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly updated_at: string;
+        readonly settled_at: string;
+      }>`
+        SELECT t.thread_id, t.project_id, t.updated_at,
+          json_extract(t.payload_json, '$.settledAt') AS settled_at
+        FROM orchestration_v2_projection_threads t
+        WHERE t.deleted_at IS NULL
+          AND t.archived_at IS NULL
+          AND CASE WHEN json_valid(t.payload_json) THEN
+            json_extract(t.payload_json, '$.settledAt') END IS NOT NULL
+          AND CASE WHEN json_valid(t.payload_json) THEN
+            json_extract(t.payload_json, '$.pinnedAt') END IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runs active
+            WHERE active.thread_id = t.thread_id
+              AND active.status IN ('preparing', 'starting', 'running', 'waiting')
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_runtime_requests request
+            WHERE request.thread_id = t.thread_id AND request.status = 'pending'
+          )
+        ORDER BY t.updated_at ASC, t.thread_id ASC
+      `.pipe(
+        Effect.map((rows) =>
+          rows.flatMap((row) => {
+            const settledAt = DateTime.make(row.settled_at);
+            if (Option.isNone(settledAt)) return [];
+            return [
+              {
+                id: ThreadId.make(row.thread_id),
+                projectId: ProjectId.make(row.project_id),
+                settledAt: settledAt.value,
+                updatedAt: DateTime.makeUnsafe(row.updated_at),
+              } satisfies ProjectionAutoArchiveCandidate,
+            ];
+          }),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const getOpenRemoteDelegatedTasks: ProjectionStoreV2Shape["getOpenRemoteDelegatedTasks"] = sql<{
       readonly thread_id: string;
       readonly subagent_id: string;
@@ -16500,6 +16561,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         beforeRead(id).pipe(
           Effect.andThen(getSettlementCandidates(id).pipe(NodeSqliteClient.readOnly)),
         ),
+      getAutoArchiveCandidates: independent(getAutoArchiveCandidates),
       getThreadsWithPullRequests: independent(getThreadsWithPullRequests),
       getThreadTitles: independent(getThreadTitles),
       getThreadLinkMetadata: independent(getThreadLinkMetadata),

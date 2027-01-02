@@ -1,4 +1,5 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import { RemoteArchiveProtocol } from "./remoteArchive.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -116,6 +117,16 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
+
+export const MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS = 1;
+export const MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS = 90;
+export const SidebarAutoArchiveAfterDays = Schema.Number.check(
+  Schema.isBetween({
+    minimum: MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
+    maximum: MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
+  }),
+);
+export type SidebarAutoArchiveAfterDays = typeof SidebarAutoArchiveAfterDays.Type;
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
@@ -1345,6 +1356,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "sidebarAutoSettleOnMerge",
   "sidebarAutoSettleAfterDays",
   "sidebarAutoSettleKeepPullRequests",
+  "sidebarAutoArchiveAfterDays",
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
   "speechProjectCustomWords",
@@ -1385,6 +1397,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
+  sidebarAutoArchiveAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoArchiveAfterDays)),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
   speechProjectCustomWords: Schema.optionalKey(SpeechCustomWords),
@@ -1421,6 +1434,7 @@ const NULLABLE_PROJECT_SETTINGS_OVERRIDES: ReadonlySet<ProjectScopedServerSettin
   "reviewGuideModelSelection",
   "pullRequestMergeMethod",
   "sidebarAutoSettleAfterDays",
+  "sidebarAutoArchiveAfterDays",
 ]);
 
 /** Free bytes from which a database is worth reclaiming, offline or by faster automatic shrinking. */
@@ -1659,6 +1673,19 @@ export const ServerSettings = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.NullOr(SidebarAutoSettleAfterDays).pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS)),
   ),
+  sidebarAutoArchiveAfterDays: Schema.NullOr(SidebarAutoArchiveAfterDays).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  remoteArchiveProtocol: Schema.NullOr(RemoteArchiveProtocol).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  remoteArchiveUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  remoteArchiveDirectory: TrimmedString.pipe(
+    Schema.withDecodingDefault(Effect.succeed("t3code-archives")),
+  ),
+  remoteArchiveUsername: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  remoteArchivePassword: SettingsSecretValue.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  remoteArchiveAutoOffload: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   compactIdleThreads: LegacyCompactIdleThreads.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
@@ -2464,6 +2491,13 @@ export const ServerSettingsPatch = Schema.Struct({
   easDeviceHosts: Schema.optionalKey(EasDeviceHostConfigs),
   simlockDeviceHosts: Schema.optionalKey(SimlockDeviceHostConfigs),
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
+  sidebarAutoArchiveAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoArchiveAfterDays)),
+  remoteArchiveProtocol: Schema.optionalKey(Schema.NullOr(RemoteArchiveProtocol)),
+  remoteArchiveUrl: Schema.optionalKey(TrimmedString),
+  remoteArchiveDirectory: Schema.optionalKey(TrimmedString),
+  remoteArchiveUsername: Schema.optionalKey(TrimmedString),
+  remoteArchivePassword: Schema.optionalKey(SettingsSecretValue),
+  remoteArchiveAutoOffload: Schema.optionalKey(Schema.Boolean),
   compactIdleThreads: Schema.optionalKey(LegacyCompactIdleThreads),
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),

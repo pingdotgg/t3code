@@ -65,6 +65,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { SecretSourceCheckResult } from "./settingsSecretValue.ts";
+import { RemoteArchiveError } from "./remoteArchive.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   ProviderAuthCancelInput,
@@ -668,6 +669,8 @@ export const WS_METHODS = {
   serverRemoveKeybinding: "server.removeKeybinding",
   serverRunStorageCleanup: "server.runStorageCleanup",
   serverGetStorageCleanupReport: "server.getStorageCleanupReport",
+  serverOffloadArchivedThread: "server.offloadArchivedThread",
+  serverRestoreRemoteArchivedThread: "server.restoreRemoteArchivedThread",
   serverGetDatabaseStorage: "server.getDatabaseStorage",
   serverReclaimDatabaseSpace: "server.reclaimDatabaseSpace",
   peerLinksList: "peerLinks.list",
@@ -1062,6 +1065,19 @@ const WsServerGetStorageCleanupReportRpc = Rpc.make(WS_METHODS.serverGetStorageC
   stream: true,
   error: EnvironmentAuthorizationError,
 });
+const WsServerOffloadArchivedThreadRpc = Rpc.make(WS_METHODS.serverOffloadArchivedThread, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: Schema.Struct({ accepted: Schema.Boolean }),
+  error: Schema.Union([RemoteArchiveError, EnvironmentAuthorizationError]),
+});
+const WsServerRestoreRemoteArchivedThreadRpc = Rpc.make(
+  WS_METHODS.serverRestoreRemoteArchivedThread,
+  {
+    payload: Schema.Struct({ threadId: ThreadId }),
+    success: Schema.Struct({ accepted: Schema.Boolean }),
+    error: Schema.Union([RemoteArchiveError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsServerGetDatabaseStorageRpc = Rpc.make(WS_METHODS.serverGetDatabaseStorage, {
   payload: Schema.Struct({}),
@@ -2873,6 +2889,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRemoveKeybindingRpc,
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
+  WsServerOffloadArchivedThreadRpc,
+  WsServerRestoreRemoteArchivedThreadRpc,
   WsServerGetDatabaseStorageRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,

@@ -1,10 +1,18 @@
 import { backgroundCompactionDescription } from "@t3tools/client-runtime/contract-labels";
-import { T, useGT, useMessages } from "gt-react-native";
+import { msg, T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import { type ServerSettingsPatch, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
+  type ServerSettingsPatch,
+  DEFAULT_SERVER_SETTINGS,
+} from "@t3tools/contracts/settings";
+import { ListInputRow } from "../../components/ui/ListInputRow";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
+import { useState } from "react";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { AutoSettleDaysField } from "./components/AutoSettleDaysField";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -109,6 +117,131 @@ export function SettingsLabsRouteScreen() {
 }
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+const AUTO_ARCHIVE_DEFAULT_DAYS = 30;
+
+const REMOTE_ARCHIVE_PROTOCOLS = [
+  { id: "off", label: msg("Off") },
+  { id: "webdav", label: msg("WebDAV") },
+  { id: "sftp", label: msg("SFTP") },
+  { id: "ftp", label: msg("FTP(S)") },
+  { id: "smb", label: msg("SMB (mounted path)") },
+] as const;
+
+function RemoteArchiveSettingsRows(props: {
+  readonly write: (patch: ServerSettingsPatch) => void;
+  readonly pending: boolean;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
+  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const projectMembers = selectedProject?.members.map((member) => member.project) ?? null;
+  const displayTargets = resolveMobileSettingsTargets(selectedTargets, projectMembers);
+  const reference = displayTargets[0]?.settings ?? null;
+  const [url, setUrl] = useState(reference?.remoteArchiveUrl ?? "");
+  const [directory, setDirectory] = useState(reference?.remoteArchiveDirectory ?? "");
+  const [username, setUsername] = useState(reference?.remoteArchiveUsername ?? "");
+  const [password, setPassword] = useState("");
+  if (reference === null) return null;
+  const protocol = reference.remoteArchiveProtocol;
+  const disabled = props.disabled || props.pending;
+  const configured =
+    typeof reference.remoteArchivePassword === "string" &&
+    reference.remoteArchivePassword.length > 0;
+  return (
+    <SettingsSection separated title={gt`Remote archive`}>
+      <SettingsSelectRow
+        icon="internaldrive"
+        label={gt`Destination`}
+        value={m(
+          REMOTE_ARCHIVE_PROTOCOLS.find((item) => item.id === (protocol ?? "off"))?.label ??
+            msg("Off"),
+        )}
+        actions={REMOTE_ARCHIVE_PROTOCOLS.map((item) => ({
+          id: item.id,
+          title: m(item.label),
+          state: item.id === (protocol ?? "off") ? ("on" as const) : undefined,
+        }))}
+        disabled={disabled}
+        onSelect={(id) =>
+          props.write({
+            remoteArchiveProtocol: id === "off" ? null : (id as "webdav" | "sftp" | "ftp" | "smb"),
+          })
+        }
+      />
+      {protocol === null ? null : (
+        <>
+          <ListInputRow
+            label={gt`Address`}
+            keyboard="url"
+            value={url}
+            onChangeText={setUrl}
+            onEndEditing={(value) => props.write({ remoteArchiveUrl: value })}
+            disabled={disabled}
+            placeholder={
+              protocol === "smb"
+                ? "/Volumes/archive"
+                : protocol === "webdav"
+                  ? "https://example.com/dav"
+                  : protocol === "sftp"
+                    ? "sftp://host:22"
+                    : "ftp://host:21"
+            }
+          />
+          <ListInputRow
+            label={gt`Folder`}
+            keyboard="verbatim"
+            value={directory}
+            onChangeText={setDirectory}
+            onEndEditing={(value) => props.write({ remoteArchiveDirectory: value })}
+            disabled={disabled}
+          />
+          {protocol === "smb" ? null : (
+            <>
+              <ListInputRow
+                label={gt`User name`}
+                keyboard="verbatim"
+                value={username}
+                onChangeText={setUsername}
+                onEndEditing={(value) => props.write({ remoteArchiveUsername: value })}
+                disabled={disabled}
+              />
+              <ListInputRow
+                label={gt`Password`}
+                secret
+                stored={configured}
+                value={password}
+                onChangeText={setPassword}
+                onSubmit={(value) => {
+                  props.write({ remoteArchivePassword: value });
+                  setPassword("");
+                }}
+                disabled={disabled}
+              />
+            </>
+          )}
+          <ScopedSwitchRow
+            icon="arrow.up.circle"
+            label={gt`Offload automatically`}
+            description={gt`When a thread is archived`}
+            state={{
+              ...settingSwitch(
+                displayTargets,
+                (settings) => settings.remoteArchiveAutoOffload,
+                managedSettingReason(displayTargets, ["remoteArchiveAutoOffload"], m),
+                m,
+              ),
+              disabled,
+            }}
+            saving={false}
+            onChange={(value) => props.write({ remoteArchiveAutoOffload: value })}
+          />
+        </>
+      )}
+    </SettingsSection>
+  );
+}
 
 /**
  * Usage-limit and auto-settle rows. The Threads page owns their writes, so they share its queue
@@ -149,6 +282,7 @@ export function AutoSettleSettingsRows(props: {
       autoResumeLimitedThreads?: boolean;
       snoozeLimitedThreads?: boolean;
       sidebarAutoSettleKeepPullRequests?: boolean;
+      sidebarAutoArchiveAfterDays?: number | null;
     },
   ) => props.write(patch);
 
@@ -175,6 +309,11 @@ export function AutoSettleSettingsRows(props: {
   /** The first count in use, so turning it on for the rest keeps what is already set. */
   const afterDays = inactiveDays[0] ?? AUTO_SETTLE_DEFAULT_DAYS;
   const settlesInactive = inactiveDays.length === displayTargets.length;
+  const archiveDays = displayTargets.flatMap(
+    ({ settings }) => settings.sidebarAutoArchiveAfterDays ?? [],
+  );
+  const archiveAfterDays = archiveDays[0] ?? AUTO_ARCHIVE_DEFAULT_DAYS;
+  const archivesInactive = archiveDays.length === displayTargets.length;
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
     inactiveDays.length > 0 &&
@@ -272,6 +411,49 @@ export function AutoSettleSettingsRows(props: {
             )
           : null}
       </SettingsSection>
+      <SettingsSection separated title={gt`Auto-archive`}>
+        <ScopedSwitchRow
+          icon="archivebox"
+          label={gt`Settled threads`}
+          description={gt`After days settled`}
+          state={{
+            ...settingSwitch(
+              displayTargets,
+              (settings) => settings.sidebarAutoArchiveAfterDays !== null,
+              managed("sidebarAutoArchiveAfterDays"),
+              m,
+            ),
+            disabled: disabledFor("sidebarAutoArchiveAfterDays"),
+          }}
+          saving={false}
+          onChange={(on) =>
+            writeToAll({ sidebarAutoArchiveAfterDays: on ? archiveAfterDays : null })
+          }
+        />
+        {archivesInactive ? (
+          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+            <View className="size-6" />
+            <Text textRole="body" className="flex-1 text-foreground">
+              {gt`Days before archive`}
+            </Text>
+            <AutoSettleDaysField
+              value={archiveAfterDays}
+              min={MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
+              max={MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
+              label={gt`Days before auto-archive`}
+              disabled={disabledFor("sidebarAutoArchiveAfterDays")}
+              onValueChange={(value) => writeToAll({ sidebarAutoArchiveAfterDays: value })}
+            />
+          </View>
+        ) : null}
+      </SettingsSection>
+      {!projectSelected ? (
+        <RemoteArchiveSettingsRows
+          write={(patch) => props.write(patch)}
+          pending={props.pending}
+          disabled={!canWriteSettings}
+        />
+      ) : null}
       {!props.pending && mismatches.length > 0 ? (
         <SettingsSection title={gt`Across environments`}>
           <View className="gap-3 p-4">

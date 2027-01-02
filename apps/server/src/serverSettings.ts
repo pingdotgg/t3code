@@ -871,6 +871,13 @@ const unreadableSettings = (
   defaultRuntimeMode: "approval-required",
   sidebarAutoSettleAfterDays: null,
   sidebarAutoSettleOnMerge: false,
+  sidebarAutoArchiveAfterDays: null,
+  remoteArchiveProtocol: null,
+  remoteArchiveUrl: "",
+  remoteArchiveDirectory: "t3code-archives",
+  remoteArchiveUsername: "",
+  remoteArchivePassword: "",
+  remoteArchiveAutoOffload: false,
   promptSuggestionsEnabled: false,
   telemetryTier: "off",
 });

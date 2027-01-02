@@ -16,7 +16,7 @@ import { AppBar, listSearchMode } from "../../components/ui/AppBar";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { useMemo, useRef, type ComponentProps } from "react";
-import { Platform, useWindowDimensions, View } from "react-native";
+import { Platform, Pressable, useWindowDimensions, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
@@ -182,6 +182,8 @@ function ArchivedThreadRow(props: {
   readonly isFirst: boolean;
   readonly isLast: boolean;
   readonly onDelete: () => void;
+  readonly onOffload: () => void;
+  readonly onRestore: () => void;
   readonly onSwipeableClose: (methods: SwipeableMethods) => void;
   readonly onSwipeableWillOpen: (methods: SwipeableMethods) => void;
   readonly simultaneousSwipeGesture?: ComponentProps<typeof ThreadSwipeable>["simultaneousWith"];
@@ -198,6 +200,24 @@ function ArchivedThreadRow(props: {
   const subtitle = [props.environmentLabel, props.thread.branch].filter((part): part is string =>
     Boolean(part),
   );
+  const remote = props.thread.remoteArchive;
+  const remoteBusy = remote?.state === "offloading" || remote?.state === "restoring";
+  const canRestore =
+    remote?.state === "offloaded" || (remote?.state === "failed" && remote.operation === "restore");
+  const canOffload =
+    remote == null || (remote.state === "failed" && remote.operation === "offload");
+  const remoteLabel =
+    remote?.state === "offloading"
+      ? gt`Offloading…`
+      : remote?.state === "restoring"
+        ? gt`Restoring…`
+        : remote?.state === "offloaded"
+          ? gt`Stored remotely`
+          : remote?.state === "failed"
+            ? remote.operation === "restore"
+              ? gt`Restore failed`
+              : gt`Offload failed`
+            : null;
   const rowContent = (swipeAccessibility?: ThreadSwipeAccessibility) => (
     <View
       accessible={swipeAccessibility !== undefined}
@@ -221,10 +241,48 @@ function ArchivedThreadRow(props: {
           >
             {props.thread.title}
           </Text>
+          {remoteBusy ? (
+            <AppActivityIndicator colorClassName="accent-icon-muted" />
+          ) : canRestore ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Restore ${{ title: props.thread.title }} from remote storage`}
+              hitSlop={10}
+              onPress={props.onRestore}
+              className="size-7 items-center justify-center active:opacity-70"
+            >
+              <SymbolView
+                name="arrow.down.circle"
+                size={18}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </Pressable>
+          ) : canOffload ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={gt`Offload ${{ title: props.thread.title }} to remote storage`}
+              hitSlop={10}
+              onPress={props.onOffload}
+              className="size-7 items-center justify-center active:opacity-70"
+            >
+              <SymbolView
+                name="arrow.up.circle"
+                size={18}
+                tintColorClassName="accent-icon-muted"
+                type="monochrome"
+              />
+            </Pressable>
+          ) : null}
           <Text className="min-w-[30px] text-right text-xs tabular-nums text-foreground-tertiary">
             <RelativeTime timestamp={props.thread.archivedAt ?? props.thread.updatedAt} />
           </Text>
         </View>
+        {remoteLabel !== null ? (
+          <Text className="text-2xs text-foreground-tertiary" numberOfLines={1}>
+            {remoteLabel}
+          </Text>
+        ) : null}
         {subtitle.length > 0 ? (
           <View className="flex-row items-center gap-1.5">
             <SymbolView
@@ -302,12 +360,14 @@ export function ArchivedThreadsScreen(props: {
   readonly sortOrder: ArchivedThreadSortOrder;
   readonly onDeleteThread: (thread: EnvironmentThreadShell) => void;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
+  readonly onOffloadThread: (thread: EnvironmentThreadShell) => void;
   readonly onRefresh: () => void;
+  readonly onRestoreThread: (thread: EnvironmentThreadShell) => void;
   readonly onSearchQueryChange: (query: string) => void;
   readonly onSortOrderChange: (sortOrder: ArchivedThreadSortOrder) => void;
   readonly onUnarchiveThread: (thread: EnvironmentThreadShell) => void;
 }) {
-  const { onDeleteThread, onUnarchiveThread } = props;
+  const { onDeleteThread, onOffloadThread, onRestoreThread, onUnarchiveThread } = props;
   const gt = useGT();
   const insets = useSafeAreaInsets();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -381,6 +441,8 @@ export function ArchivedThreadsScreen(props: {
         isFirst={item.isFirst}
         isLast={item.isLast}
         onDelete={() => onDeleteThread(item.thread)}
+        onOffload={() => onOffloadThread(item.thread)}
+        onRestore={() => onRestoreThread(item.thread)}
         onSwipeableClose={handleSwipeableClose}
         onSwipeableWillOpen={handleSwipeableWillOpen}
         onUnarchive={() => onUnarchiveThread(item.thread)}

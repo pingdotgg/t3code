@@ -18,7 +18,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { refreshArchivedThreadsForEnvironment } from "../archive/useArchivedThreadSnapshots";
 import { pinOrderKeyBetween } from "@t3tools/client-runtime/state/thread-sort";
 import { appAtomRegistry } from "../../state/atom-registry";
-import { environmentServerConfigsAtom } from "../../state/server";
+import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { startupListSettingsAtom } from "../../state/startup-shells";
 import { connectedEnvironmentIdsAtom } from "../../state/presentation";
 import { readEnvironmentScope, readEnvironmentScopeDenied } from "../../state/session";
@@ -1813,17 +1813,47 @@ export function useArchivedThreadListActions(
 ): {
   readonly unarchiveThread: (thread: EnvironmentThreadShell) => void;
   readonly confirmDeleteThread: (thread: EnvironmentThreadShell) => void;
+  readonly offloadThread: (thread: EnvironmentThreadShell) => void;
+  readonly restoreThread: (thread: EnvironmentThreadShell) => void;
 } {
   const m = useMessages();
   const handleCompleted = (_action: ThreadListAction, thread: EnvironmentThreadShell) => {
     onCompleted(thread);
   };
   const executeAction = useThreadActionExecutor(handleCompleted);
+  const offload = useAtomCommand(serverEnvironment.offloadArchivedThread, {
+    reportFailure: false,
+  });
+  const restore = useAtomCommand(serverEnvironment.restoreRemoteArchivedThread, {
+    reportFailure: false,
+  });
+  const runRemote = (kind: "offload" | "restore", thread: EnvironmentThreadShell) => {
+    void (async () => {
+      const command = kind === "offload" ? offload : restore;
+      const result = await command({
+        environmentId: thread.environmentId,
+        input: { threadId: thread.id },
+      });
+      if (result._tag === "Success") {
+        onCompleted(thread);
+        return;
+      }
+      Dialog.alert(
+        m(kind === "offload" ? msg("Failed to offload thread") : msg("Failed to restore thread")),
+        m(msg("The remote archive operation failed. Check Settings → Threads.")),
+      );
+    })();
+  };
   const unarchiveThread = (thread: EnvironmentThreadShell) => {
     void executeAction("unarchive", thread);
   };
   const confirmDeleteThread = (thread: EnvironmentThreadShell) =>
     confirmThreadDeletion(m, executeAction, thread);
 
-  return { unarchiveThread, confirmDeleteThread };
+  return {
+    unarchiveThread,
+    confirmDeleteThread,
+    offloadThread: (thread) => runRemote("offload", thread),
+    restoreThread: (thread) => runRemote("restore", thread),
+  };
 }

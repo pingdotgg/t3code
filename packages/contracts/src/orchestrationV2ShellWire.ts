@@ -117,6 +117,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   limitRecovery: "null",
   pinnedAt: "null",
   autoSettleDisabledAt: "null",
+  remoteArchive: "null",
   pinOrderKey: "null",
   activeOrderKey: "keep",
   activeOrderAt: "keep",

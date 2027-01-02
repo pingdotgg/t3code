@@ -675,6 +675,7 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.snoozed",
   "thread.unsnoozed",
   "thread.auto-settle-set",
+  "thread.remote-archive-set",
   "thread.pinned",
   "thread.unpinned",
   "thread.pin-reordered",

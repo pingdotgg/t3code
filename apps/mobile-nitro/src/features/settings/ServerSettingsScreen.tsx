@@ -29,7 +29,9 @@ import {
   type ServerSettingsPatch,
   codexMcpToolApprovalKey,
   DEFAULT_SERVER_SETTINGS,
+  MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
 } from "@t3tools/contracts/settings";
@@ -51,6 +53,7 @@ import { alert, dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import {
   ChoiceMenuRow,
+  FieldRow,
   Note,
   ScopedToggleRow,
   SETTINGS_SECTION_GAP,
@@ -65,7 +68,6 @@ import {
 } from "./EnvironmentPicker.tsx";
 import { ModelSettingRow } from "./ModelSettingRow.tsx";
 import {
-  clampAutoSettleDays,
   managedSettingReason,
   planAutoSettleSettingsSync,
   planMobileScopedSettingsClear,
@@ -108,6 +110,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
     "sidebarAutoSettleKeepPullRequests",
+    "sidebarAutoArchiveAfterDays",
     "textGenerationModelSelection",
     "threadTitleInstructions",
   ],
@@ -215,6 +218,33 @@ const SUBMODULE_CHOICES: ReadonlyArray<Choice<WorktreeSubmodules | null>> = [
 ];
 
 const AUTO_SETTLE_DEFAULT_DAYS = DEFAULT_SERVER_SETTINGS.sidebarAutoSettleAfterDays ?? 7;
+const AUTO_ARCHIVE_DEFAULT_DAYS = 30;
+
+const REMOTE_ARCHIVE_PROTOCOL_CHOICES: ReadonlyArray<
+  Choice<ServerSettings["remoteArchiveProtocol"]>
+> = [
+  { value: null, title: msg("Off"), description: msg("Keep archived threads on this machine.") },
+  {
+    value: "webdav",
+    title: msg("WebDAV"),
+    description: msg("Upload archives to a WebDAV server."),
+  },
+  {
+    value: "sftp",
+    title: msg("SFTP"),
+    description: msg("Upload archives over SSH file transfer."),
+  },
+  {
+    value: "ftp",
+    title: msg("FTP(S)"),
+    description: msg("Upload archives to an FTP or FTPS server."),
+  },
+  {
+    value: "smb",
+    title: msg("SMB (mounted path)"),
+    description: msg("Save archives to a mounted network share."),
+  },
+];
 
 /** "last" reuses the method last picked on the device. */
 const MERGE_METHOD_CHOICES: ReadonlyArray<{
@@ -235,11 +265,19 @@ function AutoSettleDaysField(props: {
   readonly value: number;
   readonly disabled: boolean;
   readonly onValueChange: (value: number) => void;
+  readonly min?: number;
+  readonly max?: number;
+  readonly label?: string;
+  readonly promptTitle?: string;
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const canDecrease = !props.disabled && props.value > MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
-  const canIncrease = !props.disabled && props.value < MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const min = props.min ?? MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const max = props.max ?? MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  const clamp = (value: number) =>
+    !Number.isFinite(value) ? min : Math.min(max, Math.max(min, Math.round(value)));
+  const canDecrease = !props.disabled && props.value > min;
+  const canIncrease = !props.disabled && props.value < max;
   const label = m(
     msg`${plural(
       { count: props.value },
@@ -252,21 +290,21 @@ function AutoSettleDaysField(props: {
   const enterDays = async () => {
     if (props.disabled) return;
     const raw = await prompt({
-      title: m(msg("Days before auto-settle")),
+      title: props.promptTitle ?? m(msg("Days before auto-settle")),
       initialValue: String(props.value),
       confirmText: m(msg("Save")),
     });
     if (raw === undefined) return;
     const parsed = Number(raw.trim());
     if (!Number.isFinite(parsed)) return;
-    const clamped = clampAutoSettleDays(parsed);
+    const clamped = clamp(parsed);
     if (clamped !== props.value) props.onValueChange(clamped);
   };
   return (
     <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
       <Pressable
         onPress={() => {
-          if (canDecrease) props.onValueChange(clampAutoSettleDays(props.value - 1));
+          if (canDecrease) props.onValueChange(clamp(props.value - 1));
         }}
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: theme.subtle, cornerRadius: 16, opacity: canDecrease ? 1 : 0.4 }}
@@ -291,7 +329,7 @@ function AutoSettleDaysField(props: {
       </Pressable>
       <Pressable
         onPress={() => {
-          if (canIncrease) props.onValueChange(clampAutoSettleDays(props.value + 1));
+          if (canIncrease) props.onValueChange(clamp(props.value + 1));
         }}
         layout={{ width: 32, height: 32, alignItems: "center", justifyContent: "center" }}
         style={{ background: theme.subtle, cornerRadius: 16, opacity: canIncrease ? 1 : 0.4 }}
@@ -632,6 +670,11 @@ export function ServerSettingsScreen() {
   /** The first count in use, so turning it on for the rest keeps what is already set. */
   const afterDays = inactiveDays[0] ?? AUTO_SETTLE_DEFAULT_DAYS;
   const settlesInactive = inactiveDays.length === autoSettleTargets.length;
+  const archiveDays = autoSettleTargets.flatMap(
+    ({ settings }) => settings.sidebarAutoArchiveAfterDays ?? [],
+  );
+  const archiveAfterDays = archiveDays[0] ?? AUTO_ARCHIVE_DEFAULT_DAYS;
+  const archivesInactive = archiveDays.length === autoSettleTargets.length;
   // An older environment would settle these threads anyway.
   const offersKeepPullRequests =
     inactiveDays.length > 0 &&
@@ -850,6 +893,136 @@ export function ServerSettingsScreen() {
                       autoSettleTargets,
                     )
                   : null}
+              </GroupedSection>
+            ) : null}
+            {autoSettleRef !== null ? (
+              <GroupedSection separated title={m(msg("Auto-archive"))}>
+                <ScopedToggleRow
+                  icon="archivebox"
+                  title={m(msg("Settled threads"))}
+                  description={m(msg("After days settled"))}
+                  state={{
+                    ...settingSwitch(
+                      autoSettleTargets,
+                      (settings) => settings.sidebarAutoArchiveAfterDays !== null,
+                      managed("sidebarAutoArchiveAfterDays"),
+                      m,
+                    ),
+                    disabled: disabledFor("sidebarAutoArchiveAfterDays"),
+                  }}
+                  saving={false}
+                  onChange={(on) =>
+                    write({ sidebarAutoArchiveAfterDays: on ? archiveAfterDays : null })
+                  }
+                />
+                {archivesInactive ? (
+                  <View
+                    layout={{
+                      flexDirection: "row",
+                      alignItems: "center",
+                      gap: 12,
+                      minHeight: 52,
+                      paddingLeft: 54,
+                      paddingRight: 18,
+                      paddingTop: 8,
+                      paddingBottom: 8,
+                    }}
+                  >
+                    <Text
+                      fontSize={17}
+                      color={theme.foreground}
+                      numberOfLines={1}
+                      layout={{ flex: 1 }}
+                    >
+                      {m(msg("Days before archive"))}
+                    </Text>
+                    <AutoSettleDaysField
+                      value={archiveAfterDays}
+                      min={MIN_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
+                      max={MAX_SIDEBAR_AUTO_ARCHIVE_AFTER_DAYS}
+                      promptTitle={m(msg("Days before auto-archive"))}
+                      disabled={disabledFor("sidebarAutoArchiveAfterDays")}
+                      onValueChange={(value) => write({ sidebarAutoArchiveAfterDays: value })}
+                    />
+                  </View>
+                ) : null}
+              </GroupedSection>
+            ) : null}
+            {!projectSelected && autoSettleRef !== null ? (
+              <GroupedSection
+                separated
+                title={m(msg("Remote archive"))}
+                footer={m(
+                  msg(
+                    "Offload archived threads to a remote server to free local storage. They stay restorable from Archive.",
+                  ),
+                )}
+              >
+                {choiceRow(
+                  "remoteArchiveProtocol",
+                  "externaldrive",
+                  m(msg("Destination")),
+                  REMOTE_ARCHIVE_PROTOCOL_CHOICES,
+                )}
+                {reference.settings.remoteArchiveProtocol !== null ? (
+                  <>
+                    <FieldRow
+                      key={`url:${reference.environment.environmentId}`}
+                      label={m(msg("Address"))}
+                      verbatim
+                      defaultValue={reference.settings.remoteArchiveUrl}
+                      placeholder={
+                        reference.settings.remoteArchiveProtocol === "smb"
+                          ? "/Volumes/archive"
+                          : reference.settings.remoteArchiveProtocol === "webdav"
+                            ? "https://example.com/dav"
+                            : reference.settings.remoteArchiveProtocol === "sftp"
+                              ? "sftp://host:22"
+                              : "ftp://host:21"
+                      }
+                      disabled={disabledFor("remoteArchiveUrl")}
+                      onChange={(text) => void write({ remoteArchiveUrl: text })}
+                    />
+                    <FieldRow
+                      key={`dir:${reference.environment.environmentId}`}
+                      label={m(msg("Folder"))}
+                      verbatim
+                      defaultValue={reference.settings.remoteArchiveDirectory}
+                      disabled={disabledFor("remoteArchiveDirectory")}
+                      onChange={(text) => void write({ remoteArchiveDirectory: text })}
+                    />
+                    {reference.settings.remoteArchiveProtocol === "smb" ? null : (
+                      <>
+                        <FieldRow
+                          key={`user:${reference.environment.environmentId}`}
+                          label={m(msg("User name"))}
+                          verbatim
+                          defaultValue={reference.settings.remoteArchiveUsername}
+                          disabled={disabledFor("remoteArchiveUsername")}
+                          onChange={(text) => void write({ remoteArchiveUsername: text })}
+                        />
+                        <FieldRow
+                          key={`password:${reference.environment.environmentId}`}
+                          label={m(msg("Password"))}
+                          secret
+                          stored={
+                            typeof reference.settings.remoteArchivePassword === "string" &&
+                            reference.settings.remoteArchivePassword.length > 0
+                          }
+                          defaultValue=""
+                          disabled={disabledFor("remoteArchivePassword")}
+                          onChange={(text) => void write({ remoteArchivePassword: text })}
+                        />
+                      </>
+                    )}
+                    {switchRow(
+                      "remoteArchiveAutoOffload",
+                      "arrow.up.circle",
+                      m(msg("Offload automatically")),
+                      m(msg("When a thread is archived")),
+                    )}
+                  </>
+                ) : null}
               </GroupedSection>
             ) : null}
             {!pending && autoSettleSync !== null && autoSettleSync.mismatches.length > 0 ? (

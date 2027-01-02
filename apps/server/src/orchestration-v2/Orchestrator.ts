@@ -1033,6 +1033,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.snooze":
     case "thread.unsnooze":
     case "thread.auto-settle.set":
+    case "thread.remote-archive.set":
     case "thread.pin":
     case "thread.unpin":
     case "thread.pin.reorder":
@@ -6279,6 +6280,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.snooze"
           | "thread.unsnooze"
           | "thread.auto-settle.set"
+          | "thread.remote-archive.set"
           | "thread.pin"
           | "thread.unpin"
           | "thread.pin.reorder"
@@ -6485,6 +6487,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is already archived.`,
       });
     }
+    if (
+      command.type === "thread.archive" &&
+      command.snapshotAt !== undefined &&
+      DateTime.toEpochMillis(thread.updatedAt) > DateTime.toEpochMillis(command.snapshotAt)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Thread ${command.threadId} changed before automatic archive.`,
+      });
+    }
     const archive =
       command.type === "thread.archive"
         ? yield* loadProjectionForCommand(
@@ -6524,6 +6537,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is not archived.`,
       });
+    }
+    if (command.type === "thread.unarchive" && thread.remoteArchive != null) {
+      const failedOffload =
+        thread.remoteArchive.state === "failed" && thread.remoteArchive.operation === "offload";
+      if (!failedOffload) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is stored remotely. Restore it before unarchiving.`,
+        });
+      }
+    }
+    if (command.type === "thread.remote-archive.set") {
+      if (command.remoteArchive !== null && thread.archivedAt === null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} is not archived and cannot be stored remotely.`,
+        });
+      }
     }
     if (
       (command.type === "thread.settle" ||
@@ -7172,10 +7205,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
               ) >
               MAX_OVERDUE_ARM_MS;
+          const failedOffload =
+            thread.remoteArchive?.state === "failed" &&
+            thread.remoteArchive.operation === "offload";
           return {
             ...thread,
             archivedAt: null,
             ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
+            ...(failedOffload ? { remoteArchive: null } : {}),
             updatedAt: now,
           };
         }
@@ -7248,6 +7285,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             autoSettleDisabledAt: command.enabled ? null : (thread.autoSettleDisabledAt ?? now),
             updatedAt: unchanged ? thread.updatedAt : now,
+          };
+        }
+        case "thread.remote-archive.set": {
+          return {
+            ...thread,
+            remoteArchive: command.remoteArchive,
+            updatedAt: now,
           };
         }
         case "thread.pin": {
@@ -7862,6 +7906,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.unsnoozed" as const;
         case "thread.auto-settle.set":
           return "thread.auto-settle-set" as const;
+        case "thread.remote-archive.set":
+          return "thread.remote-archive-set" as const;
         case "thread.pin":
           return "thread.pinned" as const;
         case "thread.unpin":
@@ -22340,6 +22386,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.snooze":
       case "thread.unsnooze":
       case "thread.auto-settle.set":
+      case "thread.remote-archive.set":
       case "thread.pin":
       case "thread.unpin":
       case "thread.pin.reorder":

@@ -148,15 +148,46 @@ function archivedGroups(input: {
 }
 
 async function runThreadAction(
-  action: "unarchive" | "delete",
+  action: "unarchive" | "delete" | "offload" | "restore",
   thread: EnvironmentThreadShell,
 ): Promise<boolean> {
   if (!readEnvironmentScope(thread.environmentId, AuthOrchestrationOperateScope)) return false;
-  const command = action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete;
-  const result = await runAtomCommand(appAtomRegistry, command, {
+  const target = {
     environmentId: thread.environmentId,
     input: { threadId: thread.id },
-  });
+  };
+  if (action === "offload" || action === "restore") {
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      action === "offload"
+        ? serverEnvironment.offloadArchivedThread
+        : serverEnvironment.restoreRemoteArchivedThread,
+      target,
+    );
+    if (result._tag === "Success") {
+      appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
+      return true;
+    }
+    const failure = squashAtomCommandFailure(result);
+    const message =
+      failure instanceof Error && failure.message.trim() !== ""
+        ? (errorDisplayMessage(failure, mNow) ?? failure.message)
+        : action === "offload"
+          ? mNow(msg("The thread could not be offloaded."))
+          : mNow(msg("The thread could not be restored."));
+    void showAlert(
+      action === "offload"
+        ? mNow(msg("Could not offload thread"))
+        : mNow(msg("Could not restore thread")),
+      message,
+    );
+    return false;
+  }
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    action === "unarchive" ? threadEnvironment.unarchive : threadEnvironment.delete,
+    target,
+  );
   if (result._tag === "Success") {
     appAtomRegistry.refresh(archivedSnapshotAtom(thread.environmentId));
     return true;
@@ -189,27 +220,93 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
   return confirmed && (await runThreadAction("delete", thread));
 }
 
+function remoteCanRestore(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.remoteArchive?.state === "offloaded" ||
+    (thread.remoteArchive?.state === "failed" && thread.remoteArchive.operation === "restore")
+  );
+}
+
+function remoteCanOffload(thread: EnvironmentThreadShell): boolean {
+  return (
+    thread.remoteArchive == null ||
+    (thread.remoteArchive.state === "failed" && thread.remoteArchive.operation === "offload")
+  );
+}
+
 async function openThreadActions(thread: EnvironmentThreadShell): Promise<void> {
-  const index = await chooseOption(thread.title, [
-    { title: mNow(msg({ context: "verb, swipe action" })`Unarchive`), selected: false },
-    { title: mNow(msg({ context: "verb, thread action" })`Delete`), selected: false },
-  ]);
-  if (index === 0) await runThreadAction("unarchive", thread);
-  else if (index === 1) await confirmDelete(thread);
+  const restore = remoteCanRestore(thread);
+  const offload = remoteCanOffload(thread);
+  const actions: ReadonlyArray<{
+    readonly action: "unarchive" | "offload" | "restore" | "delete";
+    readonly title: string;
+  }> = [
+    ...(restore
+      ? [{ action: "restore" as const, title: mNow(msg("Restore from remote")) }]
+      : [
+          {
+            action: "unarchive" as const,
+            title: mNow(msg({ context: "verb, swipe action" })`Unarchive`),
+          },
+        ]),
+    ...(!restore && offload
+      ? [{ action: "offload" as const, title: mNow(msg("Offload to remote")) }]
+      : []),
+    { action: "delete", title: mNow(msg({ context: "verb, thread action" })`Delete`) },
+  ];
+  const index = await chooseOption(
+    thread.title,
+    actions.map((entry) => ({ title: entry.title, selected: false })),
+  );
+  const chosen = index < 0 ? undefined : actions[index];
+  if (chosen === undefined) return;
+  if (chosen.action === "delete") await confirmDelete(thread);
+  else await runThreadAction(chosen.action, thread);
 }
 
 function swipeActions(
   thread: EnvironmentThreadShell,
   m: MessageResolver,
 ): ReadonlyArray<SwipeActionSpec> {
+  const restore = remoteCanRestore(thread);
+  const offload = remoteCanOffload(thread);
+  const pendingRemote =
+    thread.remoteArchive?.state === "offloading" || thread.remoteArchive?.state === "restoring";
   return [
-    {
-      id: "unarchive",
-      title: m(msg({ context: "verb, swipe action" })`Unarchive`),
-      accessibilityLabel: m(msg`Unarchive ${{ title: thread.title }}`),
-      systemImage: "arrow.uturn.backward",
-      tone: "primary",
-    },
+    ...(restore
+      ? [
+          {
+            id: "restore",
+            title: m(msg("Restore from remote")),
+            accessibilityLabel: m(msg`Restore ${{ title: thread.title }} from remote storage`),
+            systemImage: "arrow.down.circle",
+            tone: "primary" as const,
+          },
+        ]
+      : pendingRemote
+        ? []
+        : [
+            {
+              id: "unarchive",
+              title: m(msg({ context: "verb, swipe action" })`Unarchive`),
+              accessibilityLabel: m(msg`Unarchive ${{ title: thread.title }}`),
+              systemImage: "arrow.uturn.backward",
+              tone: "primary" as const,
+            },
+            ...(offload
+              ? [
+                  {
+                    id: "offload",
+                    title: m(msg("Offload to remote")),
+                    accessibilityLabel: m(
+                      msg`Offload ${{ title: thread.title }} to remote storage`,
+                    ),
+                    systemImage: "arrow.up.circle",
+                    tone: "primary" as const,
+                  },
+                ]
+              : []),
+          ]),
     {
       id: "delete",
       title: m(msg({ context: "verb, swipe action that deletes a thread" })`Delete`),
@@ -265,7 +362,9 @@ function ArchivedThreadRow(props: {
             resetKey={key}
             background={theme.groupedCard}
             onAction={async (id) => {
-              if (id === "unarchive") return runThreadAction("unarchive", thread);
+              if (id === "unarchive" || id === "offload" || id === "restore") {
+                return runThreadAction(id, thread);
+              }
               return confirmDelete(thread);
             }}
           >

@@ -14,6 +14,9 @@ allowBuilds:
   browser-tabs-lock: false
   bufferutil: false
   core-js: false
+  # ssh2 uses its pure JavaScript transport; the native speedups are optional.
+  cpu-features: false
+  ssh2: false
   # No install script since Electron 44; ensure:electron runs install.js.
   # Keep the key: pnpm fails installs that still record a removed `true`.
   electron: false

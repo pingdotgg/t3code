@@ -103,6 +103,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "sidebarAutoSettleOnMerge",
     "sidebarAutoSettleAfterDays",
     "sidebarAutoSettleKeepPullRequests",
+    "sidebarAutoArchiveAfterDays",
     "textGenerationModelSelection",
     "threadTitleInstructions",
   ],

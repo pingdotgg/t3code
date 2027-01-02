@@ -1652,6 +1652,22 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverRunStorageCleanup,
       concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
     }),
+    offloadArchivedThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:offload-archived-thread",
+      tag: WS_METHODS.serverOffloadArchivedThread,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
+    restoreRemoteArchivedThread: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:restore-remote-archived-thread",
+      tag: WS_METHODS.serverRestoreRemoteArchivedThread,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => `${environmentId}:${input.threadId}`,
+      },
+    }),
     prepareTriage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:prepare-triage",
       tag: WS_METHODS.serverPrepareTriage,

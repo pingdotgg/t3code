@@ -40,6 +40,7 @@ import { withVisibleDel } from "../../../orchestration-v2/ContextHandoffDelivery
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as RemoteArchiveService from "../../../orchestration-v2/RemoteArchiveService.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
@@ -625,6 +626,31 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return yield* threads
           .closeThread({ ...common, action: input.action, byOwnAgent })
           .pipe(Effect.mapError(dispatchFailure));
+      }
+      if (input.action === "offload_remote" || input.action === "restore_remote") {
+        const remoteArchive = yield* Effect.serviceOption(
+          RemoteArchiveService.RemoteArchiveService,
+        );
+        if (Option.isNone(remoteArchive)) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Remote archive storage is not available on this server.",
+          });
+        }
+        const run =
+          input.action === "offload_remote"
+            ? remoteArchive.value.offloadThread(projection.thread.id)
+            : remoteArchive.value.restoreThread(projection.thread.id);
+        yield* run.pipe(
+          Effect.mapError(
+            (error) =>
+              new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: error.message,
+              }),
+          ),
+        );
+        return { accepted: true as const };
       }
       let command: OrchestrationV2Command;
       switch (input.action) {
