@@ -955,6 +955,8 @@ export const make = Effect.gen(function* () {
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
+      // A captain and the threads in its worktree work on after it settles.
+      if (queued.captain != null) return yield* dequeue;
       const worktreePath = queued.worktreePath;
       if (worktreePath === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.

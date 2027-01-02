@@ -614,7 +614,8 @@ export function resolveT3McpToolDefinition(
   }
   if (
     name === "schedule_task" &&
-    (fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) != null
+    ((fields?.scheduledTaskId ?? asSummaryInput(fields?.args)?.scheduledTaskId) != null ||
+      (fields?.truncated === true && fields.scheduledTaskUpdate === true))
   ) {
     return T3_MCP_TOOLS.update_scheduled_task!;
   }

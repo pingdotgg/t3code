@@ -1396,8 +1396,11 @@ export const layerWithOptions = (
           status: releaseStatusFor(input.reason),
           ...(providerSession.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
           updatedAt: now,
+          // Idle threads share this record, and each turn that failed has its own error.
           lastError:
-            input.reason === "runtime_error" ? (input.detail ?? "Provider runtime failed.") : null,
+            input.reason === "runtime_error" && !input.entry.supportsMultipleProviderThreads
+              ? (input.detail ?? "Provider runtime failed.")
+              : null,
         };
         // The scope close runs outside the open lock, so the id may have reopened meanwhile. The
         // projection keeps one status per session id: only the latest open records its release,
@@ -1644,7 +1647,10 @@ export const layerWithOptions = (
         providerSessionId,
         providerThreadId,
         taskIds,
-      }: ReleasedProviderThread) {
+      }: Pick<
+        ReleasedProviderThread,
+        "threadId" | "providerSessionId" | "providerThreadId" | "taskIds"
+      >) {
         if (taskIds.size === 0) return;
         for (let attempt = 0; attempt < 3; attempt++) {
           const projection = yield* projectionStore.getThreadRecords(
@@ -3998,27 +4004,35 @@ export const layerWithOptions = (
             }
             // A query process can exit under a live session, after the run's last event.
             if (nativeEvent.type === "background_work.lost") {
-              return writeReleasedWorkNote(
-                {
-                  threadId: nativeEvent.threadId,
-                  providerSessionId: entry.runtime.providerSessionId,
-                  providerThreadId: nativeEvent.providerThreadId,
-                  lostTasks: nativeEvent.tasks,
-                  lostItems: [],
-                },
-                (taskId) =>
-                  entry.backgroundTaskRuns.ordinalOf(nativeEvent.providerThreadId, taskId),
-              ).pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterEventStreamError({
-                      driver: entry.runtime.driver,
-                      providerSessionId: entry.runtime.providerSessionId,
-                      raisedByT3: true,
-                      cause,
-                    }),
-                ),
-              );
+              // The old run may still be processing the empty roster. Clear the lost
+              // tasks before a continuation takes ownership and inherits stale work.
+              const released = {
+                threadId: nativeEvent.threadId,
+                providerSessionId: entry.runtime.providerSessionId,
+                providerThreadId: nativeEvent.providerThreadId,
+                taskIds: new Set(nativeEvent.tasks.map((task) => task.taskId)),
+                lostTasks: nativeEvent.tasks,
+                lostItems: [],
+              };
+              // Publish the cancellation and the roster together. Otherwise clearing
+              // the last awaited task can deliver its interim result to the parent.
+              return eventSink
+                .withProviderBatch(
+                  writeReleasedWorkNote(released, (taskId) =>
+                    entry.backgroundTaskRuns.ordinalOf(nativeEvent.providerThreadId, taskId),
+                  ).pipe(Effect.andThen(writeReleasedRosterEvents(released))),
+                )
+                .pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new ProviderAdapter.ProviderAdapterEventStreamError({
+                        driver: entry.runtime.driver,
+                        providerSessionId: entry.runtime.providerSessionId,
+                        raisedByT3: true,
+                        cause,
+                      }),
+                  ),
+                );
             }
             if (nativeEvent.type === "provider_thread.updated") {
               entry.backgroundTaskRuns.remember(nativeEvent.providerThread);
