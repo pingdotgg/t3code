@@ -701,10 +701,6 @@ function workflowApprovalRoutes(
   );
 }
 
-/** Node IDs stay cached after the first test. */
-const NODE_ID_QUERY = "PullRequestNodeId";
-const nodeIdAnswer = (id: string) => ({ data: { repository: { pullRequest: { id } } } });
-
 afterEach(() => {
   mockedExecute.mockReset();
   mockedMeta.mockReset();
@@ -743,12 +739,7 @@ it.effect(
             requests.push({ url: request.url, authorization: request.headers["authorization"] });
             const body = request.url.endsWith("/user")
               ? { id: 123, login: "same-account" }
-              : {
-                  data: {
-                    repository: { pullRequest: { id: "PR_1" } },
-                    addComment: { clientMutationId: null },
-                  },
-                };
+              : { data: { repository: { pullRequest: { id: "PR_1" } } } };
             return HttpClientResponse.fromWeb(
               request,
               new Response(encodeJson(body), { headers: { "content-type": "application/json" } }),
@@ -789,7 +780,7 @@ it.effect(
       expect(encodeJson([first, second])).not.toContain("restricted-credential");
       expect(
         requests
-          .filter((request) => request.url.endsWith("/graphql"))
+          .filter((request) => !request.url.endsWith("/user"))
           .map((request) => request.authorization),
       ).toEqual(["Bearer broad-credential", "Bearer broad-credential"]);
       expect(
@@ -3157,21 +3148,33 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
-  it.effect("sends a comment body as a variable, never inside the document", () =>
+  it.effect(
+    "comments by repository and number after reading the pull request, in one request",
+    () =>
+      Effect.gen(function* () {
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        route(...detailRoutes(coreResponse()));
+        yield* cli.getPullRequestDetail(pullRequestInput);
+        mockedExecute.mockClear();
+
+        yield* cli.commentOnPullRequest({ ...pullRequestInput, body: "Looks good." });
+
+        expect(mockedExecute.mock.calls).toHaveLength(1);
+        expect(restCallsTo("repos/acme/web/issues/7/comments")).toMatchObject([
+          { method: "POST", body: { body: "Looks good." } },
+        ]);
+      }),
+  );
+
+  it.effect("never comments on a number that is not a pull request", () =>
     Effect.gen(function* () {
-      route([NODE_ID_QUERY, nodeIdAnswer("PR_7")]);
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      route(["PullRequestNodeId", { data: { repository: { pullRequest: null } } }]);
 
-      yield* cli.commentOnPullRequest({
-        cwd: "/w",
-        repository: "acme/web",
-        host: "github.com",
-        number: 7,
-        body: "Looks good.",
-      });
+      const comment = cli.commentOnPullRequest({ ...pullRequestInput, number: 4242, body: "Hi" });
+      yield* Effect.flip(comment);
 
-      expect(variablesOf("addComment(")).toEqual([{ subjectId: "PR_7", body: "Looks good." }]);
-      expect(queryAt(mockedExecute.mock.calls.length - 1)).not.toContain("Looks good.");
+      expect(mockedExecute.mock.calls.map(([call]) => call.kind)).toEqual(["graphql"]);
     }),
   );
 
