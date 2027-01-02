@@ -1673,7 +1673,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
-  const captainLine = captainRowLine(thread, captainNeeds, m);
+  const nestedWorkers = useAtomValue(
+    thread.captain && !props.preview
+      ? environmentThreadShells.captainNestedWorkersAtom({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        })
+      : NO_CAPTAIN_WORKERS_ATOM,
+  );
+  const captainLine = captainRowLine(thread, captainNeeds, nestedWorkers, m);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>

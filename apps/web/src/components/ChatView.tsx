@@ -345,6 +345,7 @@ import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatc
 import {
   captainRequestThreadsAtom,
   environmentThreadDetails,
+  environmentThreadShells,
   runningCaptainAtom,
   threadEnvironment,
 } from "../state/threads";
@@ -530,6 +531,7 @@ import {
 } from "./ChatView.logic";
 
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_NESTED_WORKERS_ATOM = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
 const NO_RUNNING_CAPTAIN_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_CAPTAIN_COUNTS: CaptainCounts = { asks: false, needsYou: 0, working: 0 };
 const EMPTY_PROVIDERS: ServerProvider[] = [];
@@ -1309,10 +1311,15 @@ export default function ChatView(props: ChatViewProps) {
       ? captainRequestThreadsAtom(activeThreadRef)
       : NO_REQUEST_THREADS_ATOM,
   );
+  const captainNestedWorkers = useAtomValue(
+    activeCaptain !== null && activeThreadRef !== null
+      ? environmentThreadShells.captainNestedWorkersAtom(activeThreadRef)
+      : NO_NESTED_WORKERS_ATOM,
+  );
   const activeCaptainCounts =
     activeThreadShell === null
       ? NO_CAPTAIN_COUNTS
-      : captainCounts(activeThreadShell, captainRequestThreads);
+      : captainCounts(activeThreadShell, captainRequestThreads, captainNestedWorkers);
   const limitRecoveryRun =
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
@@ -2994,6 +3001,7 @@ export default function ChatView(props: ChatViewProps) {
     onOpenToolDiffStable,
     openChangesFromThreadPanelStable,
     openFileSurfaceStable,
+    openThreadPanelStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
     toggleThreadPanelStable,
@@ -4510,6 +4518,7 @@ export default function ChatView(props: ChatViewProps) {
                   captainWorking={isWorking}
                   captainCounts={activeCaptainCounts}
                   onShowCaptainActivity={showCaptainActivityStable}
+                  onShowCaptainThreads={embedded ? undefined : openThreadPanelStable}
                   citationRequest={citationRequest}
                   citationHistory={citationHistory}
                   onCiteAssistantText={citeAssistantTextStable}

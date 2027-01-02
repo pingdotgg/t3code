@@ -436,6 +436,7 @@ const sameIds = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
   (left.length === right.length && left.every((id, index) => id === right[index]));
 
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_NESTED_WORKERS_ATOM = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
 const NO_EXPANDED_ROWS: ReadonlyArray<string> = [];
 const NO_APPROVALS: ReadonlyArray<never> = [];
 
@@ -786,10 +787,15 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const captainRequestThreads = useAtomValue(
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
+  const captainNestedWorkers = useAtomValue(
+    isCaptain
+      ? environmentThreadShells.captainNestedWorkersAtom(threadRef)
+      : NO_NESTED_WORKERS_ATOM,
+  );
   const counts =
     shell === null
       ? { asks: false, needsYou: 0, working: 0 }
-      : captainCounts(shell, captainRequestThreads);
+      : captainCounts(shell, captainRequestThreads, captainNestedWorkers);
   const handoffClosesComposer = shell !== null && threadHandoffClosesComposer(shell.handoff);
   const canMoveThreads = useCanMoveThreads(environmentId);
   const canMoveWorkspace =

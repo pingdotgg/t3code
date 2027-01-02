@@ -43,6 +43,7 @@ export function ThreadTimeline({
   captainWorking,
   captainCounts,
   onShowCaptainActivity,
+  onShowCaptainThreads,
   ...timelineProps
 }: Omit<ComponentProps<typeof MessagesTimeline>, "timelineEntries"> & {
   /** Null until the thread's detail may load; see resolveThreadDetailRef. */
@@ -59,6 +60,8 @@ export function ThreadTimeline({
   captainWorking: boolean;
   captainCounts: CaptainCounts;
   onShowCaptainActivity: () => void;
+  /** Undefined where the chat has no thread details panel. */
+  onShowCaptainThreads: (() => void) | undefined;
 }) {
   const m = useMessages();
   const allTurnItems = useTimelineVisibleTurnItems(threadDetailRef);
@@ -113,7 +116,11 @@ export function ThreadTimeline({
             ? {
                 footer: (
                   <>
-                    <CaptainStatusLine status={status} onShowActivity={onShowCaptainActivity} />
+                    <CaptainStatusLine
+                      status={status}
+                      onShowActivity={onShowCaptainActivity}
+                      onShowThreads={onShowCaptainThreads}
+                    />
                     {timelineProps.footer}
                   </>
                 ),

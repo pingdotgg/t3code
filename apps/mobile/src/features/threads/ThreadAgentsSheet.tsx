@@ -26,6 +26,7 @@ import {
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   isOrchestrationV2WorkActive,
@@ -251,6 +252,7 @@ const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).p
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_NESTED_WORKERS_ATOM = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
 const NO_CAPTAIN_REQUESTS_ATOM = Atom.make<ReadonlyArray<CaptainRequest>>([]);
 const NO_EXCLUDED_CHILDREN = Atom.make(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
@@ -338,6 +340,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const requests = useAtomValue(captain ? captainRequestsAtom(target) : NO_CAPTAIN_REQUESTS_ATOM);
   const requestThreads = useAtomValue(
     captain ? captainRequestThreadsAtom(target) : NO_REQUEST_THREADS_ATOM,
+  );
+  const nestedWorkers = useAtomValue(
+    captain ? environmentThreadShells.captainNestedWorkersAtom(target) : NO_NESTED_WORKERS_ATOM,
   );
   const requestByThread = captainRequestsByThread(requests);
   const overview = deriveThreadSubagentsOverview({
@@ -532,7 +537,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const count = overview.liveCount;
   const title = captain ? gt`Threads` : gt`Agents`;
   const subtitle = captain
-    ? [captainCountsText(captainCounts(captain, requestThreads), messages), sharedModel?.label]
+    ? [
+        captainCountsText(captainCounts(captain, requestThreads, nestedWorkers), messages),
+        sharedModel?.label,
+      ]
         .filter((text) => text != null)
         .join(" · ") || undefined
     : hasLiveAgent

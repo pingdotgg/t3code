@@ -515,6 +515,7 @@ const NO_RUN_STOP_ATOM = Atom.make<RunStopPresentation | null>(null).pipe(
 );
 const NO_RUNNING_CAPTAIN_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_NESTED_WORKERS_ATOM = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
 const NOT_CATCHING_UP_ATOM = Atom.make(false).pipe(
   Atom.withLabel("mobile-thread-catching-up:empty"),
 );
@@ -797,6 +798,11 @@ function ThreadDetailBody(
     isCaptain && props.selectedThreadDetailRef !== null
       ? captainRequestThreadsAtom(props.selectedThreadDetailRef)
       : NO_REQUEST_THREADS_ATOM,
+  );
+  const captainNestedWorkers = useAtomValue(
+    isCaptain && props.selectedThreadDetailRef !== null
+      ? environmentThreadShells.captainNestedWorkersAtom(props.selectedThreadDetailRef)
+      : NO_NESTED_WORKERS_ATOM,
   );
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
@@ -2083,7 +2089,11 @@ function ThreadDetailBody(
                       {...feedProps}
                       pendingCreationMessage={props.pendingCreationMessage ?? null}
                       captainWorking={props.activeThreadBusy || props.activeWorkStartedAt !== null}
-                      captainCounts={captainCounts(props.selectedThread, captainRequestThreads)}
+                      captainCounts={captainCounts(
+                        props.selectedThread,
+                        captainRequestThreads,
+                        captainNestedWorkers,
+                      )}
                     />
                   )}
                 </McpServerIconsProvider>

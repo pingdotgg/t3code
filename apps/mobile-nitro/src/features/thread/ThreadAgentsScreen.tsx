@@ -95,6 +95,7 @@ const EMPTY_SUBAGENTS_SOURCE_ATOM = Atom.make<Pick<
 const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]);
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null);
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const NO_NESTED_WORKERS_ATOM = Atom.make<ReadonlyArray<ScopedThreadRef>>([]);
 const NO_CAPTAIN_REQUESTS_ATOM = Atom.make<ReadonlyArray<CaptainRequest>>([]);
 const NO_EXCLUDED_CHILDREN = Atom.make(null);
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
@@ -574,6 +575,11 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const requestThreads = useAtomValue(
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
+  const nestedWorkers = useAtomValue(
+    isCaptain
+      ? environmentThreadShells.captainNestedWorkersAtom(threadRef)
+      : NO_NESTED_WORKERS_ATOM,
+  );
   const requestByThread = useMemo(() => captainRequestsByThread(requests), [requests]);
   const sections = useMemo(
     () =>
@@ -700,7 +706,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const running = overview.liveCount;
   const subtitle =
     parent?.captain != null
-      ? [captainCountsText(captainCounts(parent, requestThreads), m), sharedModel?.label]
+      ? [
+          captainCountsText(captainCounts(parent, requestThreads, nestedWorkers), m),
+          sharedModel?.label,
+        ]
           .filter((text) => text != null)
           .join(" · ") || null
       : running > 0

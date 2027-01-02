@@ -2519,6 +2519,10 @@ it("a captain's status line counts the same working threads as its thread list",
       "2 threads working",
     ),
   );
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  await expect.element(page.getByTestId("captain-threads")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "2 threads working" }).click();
+  await expect.element(page.getByTestId("captain-threads")).toBeVisible();
 });
 
 // regression: #71667

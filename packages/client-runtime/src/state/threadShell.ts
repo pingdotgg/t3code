@@ -33,6 +33,7 @@ import { threadFamilyRead } from "./threadFamilies.ts";
 import { createListedThreadGroupsCache } from "./threadGroups.ts";
 import { isThreadWorking } from "./threadInbox.ts";
 import { hasUnseenPermissionDenial } from "./threadSettled.ts";
+import { shellSubagentStatus } from "./threadSubagents.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -1268,6 +1269,35 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`captain-workers:${key}`));
   });
 
+  const captainNestedWorkersAtomFamily = Atom.family((key: string) => {
+    const { environmentId, threadId: captainId } = parseThreadKey(key);
+    let previous: ReadonlyArray<ScopedThreadRef> = [];
+    return Atom.make((get) => {
+      const children = get(childrenByParentKeyAtom);
+      const seen = new Set<ThreadId>([captainId]);
+      const next: ScopedThreadRef[] = [];
+      for (const parentId of seen) {
+        for (const { thread } of children.get(threadKey({ environmentId, threadId: parentId })) ??
+          []) {
+          if (
+            thread.lineage.relationshipToParent !== "subagent" ||
+            thread.lineage.sideChat === true ||
+            seen.has(thread.id)
+          ) {
+            continue;
+          }
+          seen.add(thread.id);
+          if (parentId !== captainId && shellSubagentStatus(thread) === "running") {
+            next.push({ environmentId, threadId: thread.id });
+          }
+        }
+      }
+      if (sameData(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`captain-nested-workers:${key}`));
+  });
+
   // A parent's side chats. Rows read only ids, titles and whether one needs the user, so
   // streaming updates keep the old array.
   const sideChatsAtomFamily = Atom.family((key: string) => {
@@ -1798,6 +1828,9 @@ export function createEnvironmentThreadShellAtoms(input: {
     captainThreadInputsAtom: (ref: ScopedThreadRef) =>
       captainThreadInputsAtomFamily(threadKey(ref)),
     captainWorkersAtom: (ref: ScopedThreadRef) => captainWorkersAtomFamily(threadKey(ref)),
+    /** The threads at work below those a captain runs, as its thread list shows them. */
+    captainNestedWorkersAtom: (ref: ScopedThreadRef) =>
+      captainNestedWorkersAtomFamily(threadKey(ref)),
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),

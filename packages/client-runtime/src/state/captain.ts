@@ -871,11 +871,16 @@ export interface CaptainCounts {
   readonly working: number;
 }
 
-/** A thread that waits for the user is still running, so it is taken out of the working ones. */
+/**
+ * A thread that waits for the user is still running, so it is taken out of the working ones.
+ * `runningSubagentCount` has only the captain's own threads; `nested` are those at work below them.
+ */
 export function captainCounts(
   captain: Pick<EnvironmentThreadShell, "id" | "runningSubagentCount" | "hasPendingUserInput">,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
+  nested: ReadonlyArray<ScopedThreadRef>,
 ): CaptainCounts {
+  const waiting = threadKeys(needsYou);
   const held = needsYou.filter(
     (thread) =>
       (thread.lineage.parentThreadId === captain.id ||
@@ -885,7 +890,9 @@ export function captainCounts(
   return {
     asks: captain.hasPendingUserInput,
     needsYou: needsYou.length,
-    working: Math.max(0, (captain.runningSubagentCount ?? 0) - held),
+    working:
+      Math.max(0, (captain.runningSubagentCount ?? 0) - held) +
+      nested.filter((ref) => !waiting.has(threadKey(ref))).length,
   };
 }
 
@@ -979,10 +986,11 @@ export function captainRowStatus(
 export function captainRowLine(
   captain: Parameters<typeof captainCounts>[0] & Pick<EnvironmentThreadShell, "captain">,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
+  nested: ReadonlyArray<ScopedThreadRef>,
   resolve: M,
 ): { readonly text: string; readonly working: number } | null {
   if (!captain.captain) return null;
-  const counts = captainCounts(captain, needsYou);
+  const counts = captainCounts(captain, needsYou, nested);
   const { status } = captain.captain;
   if (status !== undefined) return { text: status, working: counts.working };
   const text = captainCountsText(counts, resolve);

@@ -1228,6 +1228,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const captainWorkers = useAtomValue(
     isCaptain ? environmentThreadShells.captainWorkersAtom(threadRef) : NO_CAPTAIN_WORKERS_ATOM,
   );
+  const nestedWorkers = useAtomValue(
+    isCaptain
+      ? environmentThreadShells.captainNestedWorkersAtom(threadRef)
+      : NO_CAPTAIN_WORKERS_ATOM,
+  );
   const work = captainWork(captainWorkers, captainNeeds);
   const { status, workingSince } = isCaptain
     ? captainRowStatus(resolvedStatus.status, thread, work)
@@ -1244,9 +1249,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // One-line rows have no room for it; their hover card has the status.
   const captainLine =
     isCaptainCard || (isCaptain && (variant === "folder-multiline" || variant === "outline"))
-      ? captainRowLine(thread, captainNeeds, messages)
+      ? captainRowLine(thread, captainNeeds, nestedWorkers, messages)
       : null;
-  const captainThreads = isCaptain ? captainCounts(thread, captainNeeds) : null;
+  const captainThreads = isCaptain ? captainCounts(thread, captainNeeds, nestedWorkers) : null;
   const captainCountsLabel = captainThreads ? captainCountsText(captainThreads, messages) : null;
   // The line under the title counts them in words while the captain has said nothing.
   const captainBadgeCount = (captainLine ?? captainThreads)?.working ?? 0;

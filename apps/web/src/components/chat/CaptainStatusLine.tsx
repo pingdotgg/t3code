@@ -9,6 +9,7 @@ import { InlineButton } from "../ui/button";
 export function CaptainStatusLine(props: {
   readonly status: CaptainStatus;
   readonly onShowActivity: () => void;
+  readonly onShowThreads: (() => void) | undefined;
 }) {
   const m = useMessages();
   const { status } = props;
@@ -41,23 +42,34 @@ export function CaptainStatusLine(props: {
       ) : null}
       {/* ThreadActivityAnnouncer speaks the turn. This region stays mounted so that its text is a
           change to it, which screen readers announce more reliably than a new region. */}
-      <span
-        role="status"
-        className={
-          status.kind === "threads" ? "flex h-4 items-center gap-1.5 tabular-nums" : undefined
-        }
-      >
-        {status.kind === "threads" ? (
-          <>
-            {status.needsYou ? (
-              <CircleHelpIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
-            ) : (
-              <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
-            )}
-            {status.label}
-          </>
-        ) : null}
+      <span role="status">
+        {status.kind !== "threads" ? null : props.onShowThreads ? (
+          <button
+            type="button"
+            onClick={props.onShowThreads}
+            className="flex h-4 cursor-pointer items-center gap-1.5 rounded-sm tabular-nums outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          >
+            <ThreadsStatus status={status} />
+          </button>
+        ) : (
+          <span className="flex h-4 items-center gap-1.5 tabular-nums">
+            <ThreadsStatus status={status} />
+          </span>
+        )}
       </span>
     </div>
+  );
+}
+
+function ThreadsStatus({ status }: { readonly status: CaptainStatus & { kind: "threads" } }) {
+  return (
+    <>
+      {status.needsYou ? (
+        <CircleHelpIcon aria-hidden className="size-3.5 shrink-0 text-warning" />
+      ) : (
+        <CircleDashedIcon aria-hidden className="size-3.5 shrink-0 text-info-foreground" />
+      )}
+      {status.label}
+    </>
   );
 }

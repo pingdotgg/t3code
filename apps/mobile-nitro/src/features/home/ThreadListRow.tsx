@@ -60,7 +60,7 @@ import {
   type SidebarRowLayout,
 } from "@t3tools/client-runtime/thread-row-layout";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
+import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
@@ -794,6 +794,8 @@ type CardContext = Pick<
   readonly captainNeeds?: ReadonlyArray<EnvironmentThreadShell>;
   /** The threads a captain has at work. */
   readonly captainWorkers?: ReadonlyArray<CaptainWorker>;
+  /** The threads at work below those. */
+  readonly nestedWorkers?: ReadonlyArray<ScopedThreadRef>;
 };
 
 type ThreadPrBadge = NonNullable<ReturnType<typeof threadPrBadge>>;
@@ -852,7 +854,12 @@ function renderCaptainLine(
   tone: ThreadRowTone,
   m: MessageResolver,
 ) {
-  const line = captainRowLine(thread, context.captainNeeds ?? NO_THREADS, m);
+  const line = captainRowLine(
+    thread,
+    context.captainNeeds ?? NO_THREADS,
+    context.nestedWorkers ?? NO_CAPTAIN_WORKERS,
+    m,
+  );
   if (line === null) return null;
   return (
     <View layout={layout}>
@@ -1396,8 +1403,16 @@ function ThreadListRowView(props: ThreadRowData) {
         })
       : NO_CAPTAIN_WORKERS_ATOM,
   );
+  const nestedWorkers = useAtomValue(
+    thread.captain
+      ? environmentThreadShells.captainNestedWorkersAtom({
+          environmentId: thread.environmentId,
+          threadId: thread.id,
+        })
+      : NO_CAPTAIN_WORKERS_ATOM,
+  );
   const context = thread.captain
-    ? { ...props.context, captainNeeds, captainWorkers }
+    ? { ...props.context, captainNeeds, captainWorkers, nestedWorkers }
     : props.context;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
