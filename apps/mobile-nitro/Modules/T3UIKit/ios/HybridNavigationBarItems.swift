@@ -498,6 +498,22 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       controller.presentingViewController != nil
       || controller.navigationController?.presentingViewController != nil
     let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
+    // A link can open a tab on one of its pages, and the tab's root is then pushed over that page
+    // before the page is removed. Search given to the bottom toolbar meanwhile never returns to
+    // the top bar, so a tab root waits for the transition before it takes its search.
+    var searchPlaceholder = self.searchPlaceholder
+    if railCompose, !isRootOfColumn, searchPlaceholder != nil, searchController == nil,
+      let coordinator = controller.transitionCoordinator
+    {
+      searchPlaceholder = nil
+      coordinator.animate(alongsideTransition: nil) { _ in
+        // After the navigator has settled its stack.
+        DispatchQueue.main.async { [weak self] in
+          self?.dirty = true
+          self?.applyIfNeeded()
+        }
+      }
+    }
     let isWorkspaceTabRoot =
       isRootOfColumn && columnInfo?.column != .secondary && !inInspector && !isPresentedModal
     let posture = ComposeTab.currentPosture()

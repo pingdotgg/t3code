@@ -38,6 +38,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   type EnvironmentProject,
   SYNCING_SHOW_DELAY_MS,
@@ -86,6 +87,8 @@ import { videoMimeType } from "@t3tools/shared/video";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
+import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import {
@@ -111,6 +114,8 @@ import {
 
 import { type MessageResolver, m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
 import { useIsFocused } from "../../lib/screenState.ts";
+import { currentAppState, onAppStateChange } from "../../platform/deviceSignals.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { reviewPrompt } from "../appStore/reviewPrompt.ts";
 import {
   SplitInspector,
@@ -129,6 +134,7 @@ import { appAtomRegistry } from "../../state/registry.ts";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import {
+  environmentSession,
   readEnvironmentScope,
   serverEnvironment,
   useEnvironmentScope,
@@ -149,7 +155,6 @@ import {
   threadSendsInFlightAtom,
   threadStateAtom,
   unconfirmedEnvironmentAtom,
-  visitThread,
 } from "../../state/threads.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { vcsEnvironment } from "../../state/vcs.ts";
@@ -515,6 +520,28 @@ function useSyncingMessages(threadRef: ScopedThreadRef, hasDetail: boolean) {
   return checkingIn && shown;
 }
 
+// apps/mobile's createScreenVisitTracker: a result that lands in the background or under another
+// screen is still unread, and its phone alert must go out.
+function createScreenVisitTracker(screen: {
+  readonly isFocused: () => boolean;
+  readonly addListener: (type: "focus" | "blur", listener: () => void) => () => void;
+}) {
+  return createThreadVisitTracker({
+    threadOpens: appThreadOpens,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
+    visit: threadEnvironment.visit,
+    viewingAtom: Atom.make((get) => {
+      const isViewed = () => screen.isFocused() && currentAppState() === "active";
+      const update = () => get.setSelf(isViewed());
+      get.addFinalizer(onAppStateChange(update));
+      get.addFinalizer(screen.addListener("focus", update));
+      get.addFinalizer(screen.addListener("blur", update));
+      return isViewed();
+    }).pipe(Atom.withLabel("nitro:thread-viewed")),
+  });
+}
+
 export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspectorPreviewProps }) {
   const theme = useTheme();
   const bottomInset = useBottomInset();
@@ -579,9 +606,19 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       threadRef,
       appAtomRegistry.get(composerSettingsAtom(threadRef)).modelSelection ?? null,
     );
-    if (result?._tag === "Failure" && isBackgroundWorkRefusal(squashAtomCommandFailure(result))) {
+    if (result?._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
+    const error = squashAtomCommandFailure(result);
+    if (isBackgroundWorkRefusal(error)) {
       showBackgroundWork();
+      return;
     }
+    // The composer already says that this connection cannot control the task.
+    const session = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
+    if (sessionDeniesScope(session, AuthOrchestrationOperateScope)) return;
+    void showAlert(
+      m(msg("Could not resume thread")),
+      errorDisplayMessage(error, m) ?? m(msg("Try again.")),
+    );
   };
 
   const projectId = shell?.projectId ?? thread?.projection.thread.projectId ?? null;
@@ -604,9 +641,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const projectTitle =
     useAtomValue(environmentProjects.projectsAtom, selectProjectTitle) ?? params.subtitle;
 
-  useEffect(() => {
-    void visitThread(threadRef);
-  }, [threadRef]);
+  // The tracker follows focus and the app state itself, so returning is not a new open, and a
+  // result that lands while the thread is on screen is read.
+  const [threadVisitTracker] = useState(() => createScreenVisitTracker(navigation));
+  useAtomMount(threadVisitTracker(inspectorPreview === undefined ? threadRef : null));
 
   const focused = useIsFocused();
   const shellRun = shell?.latestRun ?? null;
@@ -1404,7 +1442,13 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
             captainTitle={runningCaptain.title}
             onRemove={
               canOperate && canRemoveFromCaptain(shell.source, runningCaptain.id)
-                ? () => void moveThreadToCaptain(threadRef, { from: runningCaptain.id })
+                ? () =>
+                    void moveThreadToCaptain(threadRef, {
+                      from: {
+                        environmentId: runningCaptain.environmentId,
+                        threadId: runningCaptain.id,
+                      },
+                    })
                 : undefined
             }
             onOpenCaptain={() =>

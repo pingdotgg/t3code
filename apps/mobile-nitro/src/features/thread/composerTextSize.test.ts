@@ -40,4 +40,10 @@ describe("nextComposerTextSize", () => {
       ).expanded,
     ).toBe(true);
   });
+
+  it("expands for dictated text that is measured before the draft has it", () => {
+    const empty = { height: 23, expanded: false, inlineWidth: 120 };
+    const dictated = { width: 0, height: 138, viewWidth: 120 };
+    expect(nextComposerTextSize(empty, dictated, "", metrics).expanded).toBe(true);
+  });
 });

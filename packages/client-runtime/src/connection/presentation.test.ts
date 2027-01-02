@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { DesktopDiscoveredSshHost } from "@t3tools/contracts/ipc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Option from "effect/Option";
 
@@ -17,6 +18,7 @@ import {
   connectionStatusTitle,
   environmentMcpUrl,
   presentConnectionState,
+  unsavedSshHosts,
 } from "./presentation.ts";
 
 const TARGET = new BearerConnectionTarget({
@@ -157,5 +159,54 @@ describe("connection presentation", () => {
       "Approve this device on Mac mini. It shows code K7QM-2XFD.",
     );
     expect(connectionStatusTitle(awaitingApproval)).toBe("Waiting for approval");
+  });
+});
+
+describe("unsavedSshHosts", () => {
+  const base = { alias: "box", hostname: "box", username: null };
+  const known = (port: number, configuredPort?: number): DesktopDiscoveredSshHost => ({
+    ...base,
+    port,
+    ...(configuredPort === undefined ? {} : { configuredPort }),
+    source: "known-hosts",
+  });
+  const config = (configuredPort?: number): DesktopDiscoveredSshHost => ({
+    ...base,
+    hostname: "box.example",
+    port: null,
+    ...(configuredPort === undefined ? {} : { configuredPort }),
+    source: "ssh-config",
+  });
+  const saved = (port: number | null) => ({
+    ...base,
+    hostname: "box.example",
+    username: "dev",
+    port,
+  });
+
+  it.each([
+    ["a known_hosts sibling", [known(2222), known(2223)], 2222, [known(2223)]],
+    ["a sibling of the config port", [config(2222), known(2223)], 2222, [known(2223)]],
+    [
+      "the config host when its sibling is saved",
+      [config(2222), known(2223)],
+      2223,
+      [config(2222)],
+    ],
+    [
+      "only the sibling when the config port is unknown",
+      [config(), known(2223)],
+      2222,
+      [known(2223)],
+    ],
+    [
+      "only the sibling of a host saved without a port",
+      [known(2222, 2222), known(2223, 2222)],
+      null,
+      [known(2223, 2222)],
+    ],
+    ["nothing for a portless save when the config port is unknown", [known(2222)], null, []],
+  ] as const)("keeps %s", (_name, hosts, port, expected) => {
+    expect(unsavedSshHosts(hosts, [saved(port)])).toEqual(expected);
   });
 });
