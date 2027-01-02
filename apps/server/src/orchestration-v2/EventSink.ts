@@ -1309,7 +1309,7 @@ const layerBase: Layer.Layer<
           if (imported?.nativeThreadRef != null) {
             const owners = yield* sql`
               SELECT 1
-              FROM orchestration_v2_projection_provider_threads
+              FROM orchestration_v2_projection_provider_threads AS owner
               WHERE driver = ${imported.driver}
                 AND provider_instance_id = ${imported.providerInstanceId}
                 AND thread_id IS NOT ${imported.appThreadId}
@@ -1318,6 +1318,20 @@ const layerBase: Layer.Layer<
                     WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.nativeThreadRef.nativeId')
                   END
                 ) = ${imported.nativeThreadRef.nativeId}
+                -- An individually deleted thread still owns its session. After project removal
+                -- a new import can claim it once the old provider has finished detaching.
+                AND NOT EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads AS thread
+                  JOIN projection_projects AS project ON project.project_id = thread.project_id
+                  WHERE thread.thread_id = owner.thread_id
+                    AND thread.deleted_at IS NOT NULL AND project.deleted_at IS NOT NULL
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_effect_outbox AS job
+                      WHERE job.thread_id = thread.thread_id
+                        AND job.effect_type = 'provider-session.detach'
+                        AND job.status IN ('pending', 'running')
+                    )
+                )
               LIMIT 1
             `;
             if (owners.length > 0) return { committed: [], outcomes: [] };
