@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { type M, msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
+import { pullRequestReviewKey } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 
 import { RelativeTime } from "~/components/RelativeTime";
@@ -274,14 +275,7 @@ export function ReviewThreadCard({
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(hidden !== undefined || !thread.isResolved);
-  const replyKey = JSON.stringify([
-    environmentId,
-    reference.projectId,
-    reference.host ?? null,
-    reference.repository,
-    reference.number,
-    thread.id,
-  ]);
+  const replyKey = pullRequestReviewKey({ environmentId, ...reference }, thread.id);
   const { open: replying, edit } = useSyncExternalStore(
     subscribeOpenEditors,
     () => openEditors.get(replyKey) ?? NO_EDITORS,

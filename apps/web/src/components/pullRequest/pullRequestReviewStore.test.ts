@@ -67,6 +67,40 @@ describe("pull request review drafts", () => {
     }
   });
 
+  it("finds replies saved when their keys kept the repository's case", async () => {
+    const storageKey = "t3code:pull-request-review-drafts:v1";
+    const sharedStorage = createMemoryStorage();
+    sharedStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        version: 0,
+        state: {
+          drafts: {},
+          summaries: {},
+          commentBodies: {
+            '["mac","app","github.com","TanStack/query",7,"PRRT_Ab"]': "From the list",
+            '["mac","app","github.com","tanstack/query",7,"PRRT_Ab"]': "From a link",
+            '["mac","app",null,"TanStack/query",7,"PRRT_Cd"]': "No host",
+            '["app","github.com","tanstack/query",7]': "Comment",
+          },
+        },
+      }),
+    );
+    vi.stubGlobal("localStorage", sharedStorage);
+    vi.resetModules();
+    try {
+      const { usePullRequestReviewStore: store } = await import("./pullRequestReviewStore");
+      expect(store.getState().commentBodies).toEqual({
+        '["mac","app","github.com","tanstack/query",7,"PRRT_Ab"]': "From the list\n\nFrom a link",
+        '["mac","app","","tanstack/query",7,"PRRT_Cd"]': "No host",
+        '["app","github.com","tanstack/query",7]': "Comment",
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
+
   it("syncs review drafts across tabs without overwriting another tab's saves", async () => {
     const storageKey = "t3code:pull-request-review-drafts:v1";
     const sharedStorage = createMemoryStorage();

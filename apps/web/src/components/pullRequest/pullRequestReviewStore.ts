@@ -1,4 +1,8 @@
-import { pullRequestReviewRepository } from "@t3tools/client-runtime/pull-request-review-drafts";
+import {
+  currentPullRequestReviewKey,
+  joinDraftText,
+  pullRequestReviewRepository,
+} from "@t3tools/client-runtime/pull-request-review-drafts";
 import { type PullRequestRef, PullRequestReviewCommentDraft } from "@t3tools/contracts/pullRequest";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -80,9 +84,14 @@ function restoreReviewDrafts(persisted: unknown) {
   }
   const strings = (field: "summaries" | "commentBodies") => {
     const bodies: Record<string, string> = {};
-    for (const [key, body] of entries(field)) {
-      if (typeof body === "string") bodies[key] = body;
-      else setAside(field, key, body);
+    for (const [savedKey, body] of entries(field)) {
+      if (typeof body !== "string") {
+        setAside(field, savedKey, body);
+        continue;
+      }
+      // A reply saved before its key ignored case; the other keys here have another shape.
+      const key = currentPullRequestReviewKey(savedKey);
+      bodies[key] = Object.hasOwn(bodies, key) ? joinDraftText(bodies[key] ?? "", body) : body;
     }
     return bodies;
   };

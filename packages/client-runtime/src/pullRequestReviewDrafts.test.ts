@@ -89,7 +89,9 @@ describe("decodeReviewDrafts", () => {
           ...EMPTY_REVIEW_DRAFT,
           comment: "Reply",
         },
-        other: draft,
+        // Not this key's shape, so they stay as they are.
+        '["mac","App","github.com","TanStack/query",7,"PRRT_Ab","more"]': draft,
+        constructor: draft,
       },
     });
     const params = {
@@ -110,7 +112,8 @@ describe("decodeReviewDrafts", () => {
         ...EMPTY_REVIEW_DRAFT,
         comment: "Reply",
       },
-      other: draft,
+      '["mac","App","github.com","TanStack/query",7,"PRRT_Ab","more"]': draft,
+      constructor: draft,
     });
     // The saved result reads back unchanged.
     expect(decodeReviewDrafts(JSON.stringify({ version: 1, drafts: restored }))).toEqual(restored);

@@ -78,22 +78,31 @@ const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraf
 
 const decodeSavedKey = Schema.decodeUnknownOption(
   Schema.fromJsonString(
-    Schema.TupleWithRest(
-      Schema.Tuple([Schema.String, Schema.String, Schema.String, Schema.String, Schema.Number]),
-      [Schema.String],
-    ),
+    Schema.Tuple([
+      Schema.String,
+      Schema.String,
+      // Web saved a missing host as null.
+      Schema.NullOr(Schema.String),
+      Schema.String,
+      Schema.Number,
+      Schema.optionalKey(Schema.String),
+    ]),
   ),
 );
 
 /** The key `pullRequestReviewKey` gives now for one saved before it ignored case. */
-function currentReviewKey(key: string): string {
+export function currentPullRequestReviewKey(key: string): string {
   const saved = decodeSavedKey(key);
   if (Option.isNone(saved)) return key;
   const [environmentId, projectId, host, repository, number, discussionId] = saved.value;
-  return pullRequestReviewKey({ environmentId, projectId, host, repository, number }, discussionId);
+  return pullRequestReviewKey(
+    { environmentId, projectId, host: host ?? undefined, repository, number },
+    discussionId,
+  );
 }
 
-const joinText = (first: string, second: string) =>
+/** Joins two unsent texts for one pull request, so neither is lost. */
+export const joinDraftText = (first: string, second: string) =>
   first === second ? first : [first, second].filter(Boolean).join("\n\n");
 
 /** A missing file starts empty; one that does not decode throws, so callers never save over it. */
@@ -101,13 +110,13 @@ export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<str
   if (raw === undefined) return {};
   const drafts: Record<string, ReviewDraft> = {};
   for (const [savedKey, draft] of Object.entries(decodeDocument(raw).drafts)) {
-    const key = currentReviewKey(savedKey);
-    const other = drafts[key];
+    const key = currentPullRequestReviewKey(savedKey);
+    const other = Object.hasOwn(drafts, key) ? drafts[key] : undefined;
     // One pull request could have a draft for each spelling; both are unsent, so both are kept.
     drafts[key] = other
       ? {
-          summary: joinText(other.summary, draft.summary),
-          comment: joinText(other.comment, draft.comment),
+          summary: joinDraftText(other.summary, draft.summary),
+          comment: joinDraftText(other.comment, draft.comment),
           comments: [...other.comments, ...draft.comments],
         }
       : draft;
