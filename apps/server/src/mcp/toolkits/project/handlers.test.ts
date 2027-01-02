@@ -396,7 +396,7 @@ it.effect(
           readonly hostedAppUrl?: string;
           readonly refusedByCeiling?: true;
           readonly linked?: true;
-          readonly delegatedFrom?: OrchestrationV2DelegatedFrom;
+          readonly delegatedFrom?: Omit<OrchestrationV2DelegatedFrom, "claimId">;
         },
       ) {
         const { targeted, overrideModel, hostedAppUrl, refusedByCeiling, linked, ...input } =
