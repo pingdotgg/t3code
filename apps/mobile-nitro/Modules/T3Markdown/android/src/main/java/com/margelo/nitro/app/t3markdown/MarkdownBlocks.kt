@@ -18,12 +18,14 @@ import android.os.SystemClock
 import android.text.Layout
 import android.text.Selection
 import android.text.Spannable
+import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.AlignmentSpan
 import android.text.style.BackgroundColorSpan
 import android.util.TypedValue
 import android.view.ActionMode
@@ -176,12 +178,27 @@ internal class CodeSegment(
     paint.textSize = fontSizePx
     paint.color = color
     val width = ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
-    StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+    val body = if (proseLines) withLinesAtLeftEdge(text) else text
+    StaticLayout.Builder.obtain(body, 0, body.length, paint, width)
       .setIncludePad(false)
       .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
       .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
       .setTextDirection(if (proseLines) TextDirectionHeuristics.FIRSTSTRONG_LTR else TextDirectionHeuristics.LTR)
       .build()
+  }
+
+  /** Right-to-left lines would sit at the end of the longest line, which can be off screen. */
+  private fun withLinesAtLeftEdge(text: CharSequence): CharSequence {
+    val lines = SpannableString(text)
+    var start = 0
+    while (start < text.length) {
+      val end = text.indexOf('\n', start).let { if (it < 0) text.length else it + 1 }
+      if (TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, start, end - start)) {
+        lines.setSpan(AlignmentSpan.Standard(Layout.Alignment.ALIGN_OPPOSITE), start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+      }
+      start = end
+    }
+    return lines
   }
 
   override fun sameContent(other: MarkdownSegment): Boolean =
