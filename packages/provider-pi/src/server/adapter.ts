@@ -5971,9 +5971,19 @@ function piUiResponse(
     if (decision === "decline") return { confirmed: false };
     return { cancelled: true };
   }
-  const answer = answers?.[pending.questionId];
-  // RPC distinguishes empty dialog values from cancellation (undefined).
+  if (decision === "cancel" || decision === "decline" || answers === undefined) {
+    return { cancelled: true };
+  }
+  const answer = answers[pending.questionId];
   if (typeof answer === "string") return { value: answer };
+  // Pi input offers an empty string as a valid reply. Cancelling instead aborts
+  // the extension's entire questionnaire, including answers already submitted.
+  if (
+    pending.method === "input" &&
+    (Object.keys(answers).length === 0 || (Array.isArray(answer) && answer.length === 0))
+  ) {
+    return { value: "" };
+  }
   return { cancelled: true };
 }
 
