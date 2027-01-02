@@ -149,16 +149,15 @@ const runForReal = (
     );
     const exitCode = yield* child.exitCode;
     if (exitCode !== 0 && !input.allowNonZeroExit) {
-      const error = VcsProcessExitError.fromProcessExit(
+      return yield* VcsProcessExitError.fromProcessExit(
         context,
         { exitCode, stderr: stderr.text, stderrTruncated: stderr.truncated },
         input.classifyFailure?.(stderr.text) ?? "command-failed",
-        input.notFoundDetail === undefined ? undefined : { notFoundDetail: input.notFoundDetail },
+        {
+          ...(input.notFoundDetail === undefined ? {} : { notFoundDetail: input.notFoundDetail }),
+          failureDetail: input.failureDetail?.(stderr.text) ?? null,
+        },
       );
-      const failureDetail = input.failureDetail?.(stderr.text) ?? null;
-      return yield* failureDetail === null
-        ? error
-        : new VcsProcessExitError({ ...error, detail: failureDetail });
     }
     return {
       exitCode,

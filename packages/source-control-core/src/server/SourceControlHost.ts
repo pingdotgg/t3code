@@ -39,8 +39,8 @@ export interface SourceControlProcessInput {
   /** The error's detail when the command reports something it was asked for as missing. */
   readonly notFoundDetail?: string;
   /**
-   * Reads a message safe to show, such as the host's API reply, from stderr, to use as the error's
-   * detail on a nonzero exit. Null leaves the detail as it is. Raw stderr never becomes the detail.
+   * Reads a message safe to show, such as the host's API reply, from the stderr of a failure with
+   * no more specific kind. It becomes the error's detail, so never return raw stderr.
    */
   readonly failureDetail?: (stderr: string) => string | null;
   /**

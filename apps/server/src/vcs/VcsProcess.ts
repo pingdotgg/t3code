@@ -463,6 +463,7 @@ export const make = Effect.gen(function* () {
             failureKind === "command-failed" &&
             isTransientGitExit(result.stderr),
           ...(input.notFoundDetail === undefined ? {} : { notFoundDetail: input.notFoundDetail }),
+          failureDetail: input.failureDetail?.(result.stderr) ?? null,
         },
       );
       if (
@@ -475,10 +476,6 @@ export const make = Effect.gen(function* () {
           ...error,
           detail: GIT_INDEX_LOCKED_DETAIL,
         });
-      }
-      const failureDetail = input.failureDetail?.(result.stderr) ?? null;
-      if (failureDetail !== null) {
-        return yield* new VcsProcessExitError({ ...error, detail: failureDetail });
       }
       return yield* error;
     }

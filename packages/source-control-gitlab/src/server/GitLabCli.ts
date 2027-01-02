@@ -549,20 +549,31 @@ const classifyGlabFailure = (stderr: string): VcsProcessExitFailureKind | null =
   return null;
 };
 
-const GITLAB_API_DETAIL_PREFIX = "GitLab returned ";
-// glab ends an API failure with `<status> {message: <GitLab's reply>}`, after the request URL. Only
-// the reply is kept; a reply that names a URL, a password or a token is left out.
-const GITLAB_API_REPLY = /\b([45]\d\d) \{message: (.{1,300}?)\}(?=\.?(?: |$))/;
-const UNSAFE_REPLY = /:\/\/|@|authorization|bearer|glpat-|token|password|secret/i;
+const GITLAB_API_DETAIL_PREFIX = "GitLab returned";
+// `glab mr` ends with `<request URL>: 409 {message: [reply]}`. `glab api` prints
+// `glab: reply (HTTP 409)`, or `glab: map[message:[reply]]` when the reply is not plain text.
+const GLAB_MR_REPLY = /\b([45]\d\d) \{message: (.+)\}/;
+const GLAB_API_REPLY = /\bglab: (.+) \(HTTP ([45]\d\d)\)/;
+const GLAB_API_STRUCTURED_REPLY = /\bglab: map\[message:(.+)\]/;
+const MAX_REPLY_LENGTH = 300;
+const UNSAFE_REPLY = /:\/\/|@|authorization|bearer|\bgl[a-z]+-|token|password|secret/i;
 
 const glabFailureDetail = (stderr: string): string | null => {
-  // A not-found failure keeps its own sentence (notFoundDetail).
-  if (classifyGlabFailure(stderr) === "not-found") return null;
-  const match = GITLAB_API_REPLY.exec(stderr.replace(/\s+/g, " ").trim());
-  const [, status, reply] = match ?? [];
-  if (status === undefined || reply === undefined || UNSAFE_REPLY.test(reply)) return null;
-  const repeatsStatus = reply === status || reply.startsWith(`${status} `);
-  return `${GITLAB_API_DETAIL_PREFIX}${repeatsStatus ? reply : `${status}: ${reply}`}`;
+  const text = stderr.replace(/\s+/g, " ");
+  const mr = GLAB_MR_REPLY.exec(text);
+  const api = GLAB_API_REPLY.exec(text);
+  const status = mr?.[1] ?? api?.[2];
+  const reply = (mr?.[2] ?? api?.[1] ?? GLAB_API_STRUCTURED_REPLY.exec(text)?.[1])?.replace(
+    /^(?:map)?\[(.*)\]$/,
+    "$1",
+  );
+  if (reply === undefined || reply.length > MAX_REPLY_LENGTH || UNSAFE_REPLY.test(reply)) {
+    return null;
+  }
+  if (status === undefined) return `${GITLAB_API_DETAIL_PREFIX}: ${reply}`;
+  return reply === status || reply.startsWith(`${status} `)
+    ? `${GITLAB_API_DETAIL_PREFIX} ${reply}`
+    : `${GITLAB_API_DETAIL_PREFIX} ${status}: ${reply}`;
 };
 
 /**

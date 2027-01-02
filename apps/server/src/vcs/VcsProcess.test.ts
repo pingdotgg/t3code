@@ -504,20 +504,22 @@ describe("VcsProcess.run", () => {
     }).pipe(Effect.scoped, provideLive, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("uses the failureDetail reply as the error detail, never raw stderr", () =>
+  it.effect("uses failureDetail only for a failure with no more specific kind", () =>
     Effect.gen(function* () {
-      const stderr = "raw stderr https://u:pw@host/x";
-      const error = yield* run({
-        operation: "test.failure-detail",
-        command: "node",
-        args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", stderr],
-        cwd: process.cwd(),
-        failureDetail: (text) => (text.includes("raw") ? "Safe reply." : null),
-      }).pipe(Effect.flip);
+      const detailFor = (stderr: string) =>
+        run({
+          operation: "test.failure-detail",
+          command: "node",
+          args: ["-e", "process.stderr.write(process.argv[1]); process.exit(1)", stderr],
+          cwd: process.cwd(),
+          failureDetail: () => "Host reply.",
+        }).pipe(
+          Effect.flip,
+          Effect.map((error) => ("detail" in error ? error.detail : null)),
+        );
 
-      expect(error).toBeInstanceOf(VcsProcessExitError);
-      expect(error).toMatchObject({ detail: "Safe reply.", failureKind: "command-failed" });
-      expect(error.message).not.toContain("u:pw");
+      expect(yield* detailFor("merge refused")).toBe("Host reply.");
+      expect(yield* detailFor("401 Unauthorized")).toBe("Authentication failed.");
     }).pipe(provideLive),
   );
 

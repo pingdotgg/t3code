@@ -132,7 +132,11 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
     context: VcsProcessErrorContext,
     error: VcsProcessExitFailure,
     failureKind: VcsProcessExitFailureKind,
-    options?: { readonly retryable?: boolean; readonly notFoundDetail?: string },
+    options?: {
+      readonly retryable?: boolean;
+      readonly notFoundDetail?: string;
+      readonly failureDetail?: string | null;
+    },
   ) {
     const detail =
       failureKind === "authentication"
@@ -141,7 +145,7 @@ export class VcsProcessExitError extends Schema.TaggedError<VcsProcessExitError>
           ? "API rate limit exceeded."
           : failureKind === "not-found"
             ? (options?.notFoundDetail ?? "VCS resource not found.")
-            : "Process exited with a non-zero status.";
+            : (options?.failureDetail ?? "Process exited with a non-zero status.");
 
     return new VcsProcessExitError({
       ...context,

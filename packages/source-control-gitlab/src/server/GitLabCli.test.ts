@@ -211,59 +211,44 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 
-  it.effect("shows GitLab's API reply from glab's stderr, without the request URL", () =>
+  it.effect("shows only GitLab's reply from a failed command's stderr", () =>
     Effect.gen(function* () {
-      const stderr = [
-        "Failed to create merge request.",
-        "   ERROR  ",
-        "  Post https://gitlab.com/api/v4/projects/group%2Fproject/merge_requests: 422 {message:",
-        "  [Another open merge request already exists for this source branch: !7]}.",
-      ].join("\n");
-      mockedRun.mockImplementationOnce((input) =>
-        Effect.fail(
-          new VcsProcessExitError({
-            operation: "GitLabCli.execute",
-            command: "glab",
-            cwd: "/repo",
-            exitCode: 1,
-            detail: input.failureDetail?.(stderr) ?? "Process exited with a non-zero status.",
-            failureKind: "command-failed",
-          }),
-        ),
-      );
-
+      const exists = "Another open merge request already exists for this source branch: !7";
+      const generic = "GitLab CLI command failed.";
+      // Output of glab 1.124.0.
+      const cases = [
+        [
+          `   ERROR  \n  Put https://gitlab.com/api/v4/projects/g%2Fp/merge_requests/7: 409 {message: [Another open merge request already\n  exists for this source branch: !7]}.   \n`,
+          `GitLab CLI command failed: GitLab returned 409: ${exists}`,
+        ],
+        [
+          `glab: map[message:[${exists}]]\n`,
+          `GitLab CLI command failed: GitLab returned: ${exists}`,
+        ],
+        [
+          "glab: 403 Forbidden (HTTP 403)\n",
+          "GitLab CLI command failed: GitLab returned 403 Forbidden",
+        ],
+        ["Put https://gitlab.com/x: 422 {message: Invalid {hunter2} for password}.", generic],
+        ["glab: Cannot import https://u:hunter2@gitlab.com (HTTP 422)\n", generic],
+        ["dial tcp: lookup https://u:hunter2@gitlab.com: no such host\n", generic],
+      ] as const;
       const glab = yield* GitLabCli.GitLabCli;
-      const error = yield* glab.execute({ cwd: "/repo", args: ["mr", "create"] }).pipe(Effect.flip);
 
-      assert.strictEqual(
-        error.message,
-        "GitLab CLI failed in execute: GitLab CLI command failed: GitLab returned 422: [Another open merge request already exists for this source branch: !7]",
-      );
-    }),
-  );
-
-  it.effect("shows the generic sentence when glab's reply carries a password", () =>
-    Effect.gen(function* () {
-      const stderr =
-        "ERROR  GET https://gitlab.com/api/v4/user: 401 {message: 401 Unauthorized https://u:hunter2@gitlab.com}";
-      mockedRun.mockImplementationOnce((input) =>
-        Effect.fail(
-          new VcsProcessExitError({
-            operation: "GitLabCli.execute",
-            command: "glab",
-            cwd: "/repo",
-            exitCode: 1,
-            detail: input.failureDetail?.(stderr) ?? "Process exited with a non-zero status.",
-            failureKind: "command-failed",
-          }),
-        ),
-      );
-
-      const glab = yield* GitLabCli.GitLabCli;
-      const error = yield* glab.execute({ cwd: "/repo", args: ["api", "user"] }).pipe(Effect.flip);
-
-      assert.strictEqual(error.detail, "GitLab CLI command failed.");
-      assert.notInclude(error.message, "hunter2");
+      for (const [stderr, detail] of cases) {
+        mockedRun.mockImplementationOnce((input) =>
+          Effect.fail(
+            VcsProcessExitError.fromProcessExit(
+              { operation: input.operation, command: input.command, cwd: input.cwd },
+              { exitCode: 1, stderr, stderrTruncated: false },
+              "command-failed",
+              { failureDetail: input.failureDetail?.(stderr) ?? null },
+            ),
+          ),
+        );
+        const error = yield* glab.execute({ cwd: "/repo", args: [] }).pipe(Effect.flip);
+        assert.strictEqual(error.detail, detail);
+      }
     }),
   );
 
