@@ -111,7 +111,7 @@ import {
   resolveMarkdownMediaPreview,
   type ExpandedImagePreview,
 } from "./chat/ExpandedImagePreview";
-import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { LazyExpandedImageDialog } from "./chat/LazyExpandedImageDialog";
 import { markdownImageGallery, resolveMarkdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
 import { useFileCopy } from "./files/useFileCopy";
@@ -2814,7 +2814,7 @@ function ChatMarkdown({
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (
-        <ExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
+        <LazyExpandedImageDialog preview={localMediaPreview} onClose={closeLocalMediaPreview} />
       ) : null}
     </Root>
   );

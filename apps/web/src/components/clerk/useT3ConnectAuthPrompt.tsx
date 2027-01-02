@@ -2,7 +2,7 @@ import { useClerk } from "@clerk/react";
 
 import { isElectron } from "../../env";
 import { resolveClerkSignInProps } from "./authRedirect";
-import { retryClerkLoad } from "./clerkLoadFailure";
+import { retryClerkLoad } from "./retryClerkLoad";
 
 export function useT3ConnectAuthPrompt() {
   const clerk = useClerk();

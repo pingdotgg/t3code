@@ -2,7 +2,7 @@ import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
-import { Debouncer } from "@tanstack/react-pacer";
+import { Debouncer } from "../../lib/debounce";
 import {
   type SetStateAction,
   useLayoutEffect,
@@ -590,10 +590,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       if (liveFollowPaused && timelineAnchorMessageId === null) {
         // A moving list restarts the delay, so its own scroll to the end shows nothing on the
         // way. Growth under a still list must not, or a steady stream would never show it.
-        if (
-          !showScrollToBottom &&
-          (listMoved || !scroll.showScrollDebouncer.store.state.isPending)
-        ) {
+        if (!showScrollToBottom && (listMoved || !scroll.showScrollDebouncer.isPending)) {
           scroll.showScrollDebouncer.maybeExecute();
         }
       } else {

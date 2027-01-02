@@ -1,3 +1,7 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vite build-time plugin runs outside the Effect runtime.
+import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Vite build-time plugin runs outside the Effect runtime.
+import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import react from "@vitejs/plugin-react";
@@ -369,6 +373,88 @@ function wholeCjkFontsOnlyPlugin(): Plugin {
   };
 }
 
+// Every @pierre/diffs caller passes PREFERRED_HIGHLIGHTER ("highlights"), so its Shiki backend and the
+// hundreds of language chunks behind it are never loaded. Build only: unit tests still compare with Shiki.
+const SHIKI_BACKEND_IMPORT =
+  /const \{ ShikiHighlighter \} = await import\("\.(?:\/backends)?\/shiki(?:-[^"]+)?\.js"\);\s*return await ShikiHighlighter\.create\(resolvedType\);/;
+const SHIKI_LANGS_IMPORT = /const \{ bundledLanguages \} = await import\("shiki\/langs"\);/;
+function highlightsOnlyPlugin(): Plugin {
+  return {
+    name: "t3code:highlights-only",
+    apply: "build",
+    transform(code, id) {
+      if (
+        /[/\\]@pierre[/\\]diffs[/\\]dist[/\\](?:highlighter[/\\]shared_highlighter|worker[/\\]workerHandlers-[^/\\]+)\.js$/.test(
+          id,
+        )
+      ) {
+        const stripped = code.replace(
+          SHIKI_BACKEND_IMPORT,
+          `throw new Error(\`Unsupported highlighter backend in production build: \${resolvedType}\`);`,
+        );
+        if (stripped === code) this.warn(`found no Shiki backend import to drop in ${id}`);
+        return { code: stripped, map: null };
+      }
+      if (
+        /[/\\]@pierre[/\\]diffs[/\\]dist[/\\]highlighter[/\\]languages[/\\]resolveLanguage\.js$/.test(
+          id,
+        )
+      ) {
+        const stripped = code.replace(SHIKI_LANGS_IMPORT, "const bundledLanguages = {};");
+        if (stripped === code) this.warn(`found no Shiki langs import to drop in ${id}`);
+        return { code: stripped, map: null };
+      }
+      return undefined;
+    },
+  };
+}
+
+// Icons shared by several routes would each become a tiny chunk. Importing every icon the app names
+// through one module puts them in one chunk. `codeSplitting.groups` is no substitute: using it stops
+// Rolldown from merging other small chunks. The icon picker keeps its own lazy copy of the full set.
+const SHARED_ICONS_ID = "\0t3code:shared-lucide-icons";
+const ICON_PICKER_MODULE = "lucideIconByName.ts";
+function sharedLucideIconsPlugin(): Plugin {
+  const srcDir = NodePath.join(import.meta.dirname, "src");
+  return {
+    name: "t3code:shared-lucide-icons",
+    apply: "build",
+    enforce: "pre",
+    resolveId(source, importer) {
+      if (source !== "lucide-react" || !importer) return null;
+      if (importer === SHARED_ICONS_ID) return this.resolve(source, import.meta.filename);
+      if (/[/\\]node_modules[/\\]/.test(importer) || importer.endsWith(ICON_PICKER_MODULE))
+        return null;
+      return SHARED_ICONS_ID;
+    },
+    load(id) {
+      if (id !== SHARED_ICONS_ID) return null;
+      const names = new Set<string>();
+      for (const file of NodeFS.readdirSync(srcDir, { recursive: true, encoding: "utf8" })) {
+        if (!/\.tsx?$/.test(file) || /\.test\.|\.d\.ts$/.test(file)) continue;
+        if (file.endsWith(ICON_PICKER_MODULE)) continue;
+        const path = NodePath.join(srcDir, file);
+        // A watch build reloads this module when an edit starts using another icon.
+        this.addWatchFile(path);
+        const code = NodeFS.readFileSync(path, "utf8");
+        for (const [, specifiers] of code.matchAll(/import\s*\{([^}]+)\}\s*from "lucide-react"/g)) {
+          for (const specifier of specifiers!.split(",")) {
+            const name = specifier.trim().split(/\s+as\s+/)[0]!;
+            if (name !== "" && !name.startsWith("type ")) names.add(name);
+          }
+        }
+      }
+      const list = [...names].sort();
+      // Reading through an object ties every icon to this module; plain re-exports would split again.
+      return [
+        `import { ${list.map((name) => `${name} as _${name}`).join(", ")} } from "lucide-react";`,
+        `const icons = { ${list.map((name) => `${name}: _${name}`).join(", ")} };`,
+        ...list.map((name) => `export const ${name} = icons.${name};`),
+      ].join("\n");
+    },
+  };
+}
+
 // Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
 // a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
 function bundledDevStableNamesPlugin(): Plugin {
@@ -479,6 +565,8 @@ export default defineConfig(({ command, mode }) => {
       desktopFrontendPlugin(),
       chunkCycleGuardPlugin(),
       dropUnreferencedAssetsPlugin(),
+      highlightsOnlyPlugin(),
+      sharedLucideIconsPlugin(),
       wholeCjkFontsOnlyPlugin(),
       builtDev
         ? undefined
@@ -612,7 +700,7 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    worker: { format: "es", plugins: () => [wholeCjkFontsOnlyPlugin()] },
+    worker: { format: "es", plugins: () => [highlightsOnlyPlugin(), wholeCjkFontsOnlyPlugin()] },
     test: {
       ...testWorkerLimit(),
       projects: [
