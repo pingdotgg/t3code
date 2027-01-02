@@ -149,22 +149,30 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
   });
   // A new project is a folder named for it in the server's new-projects root, with a first commit.
   let created = 0;
-  const newProjects = answer(ctx.host, WS_METHODS.projectsCreateNew, ({ name }) => {
-    created += 1;
-    const workspaceRoot = getNewProjectPathPreview(
-      ctx.host.serverConfig.newProjectsRoot ?? "/projects",
-      name,
-    );
-    const row = project({
-      id: `new-${ctx.idPrefix}-${created}`,
-      title: name,
-      workspaceRoot,
-      createdAt: NOW,
-      updatedAt: NOW,
-    });
-    shell.setProject(row);
-    return { projectId: row.id, workspaceRoot };
-  });
+  const newProjects = answer(
+    ctx.host,
+    WS_METHODS.projectsCreateNew,
+    ({ name, useProjectsFolder }) => {
+      created += 1;
+      const { newProjectDestination, newProjectsRoot } = ctx.host.serverConfig;
+      // A client that previews the projects folder asks for it; older ones get the T3 root.
+      const workspaceRoot = getNewProjectPathPreview(
+        (useProjectsFolder === true ? newProjectDestination : undefined) ??
+          newProjectsRoot ??
+          "/projects",
+        name,
+      );
+      const row = project({
+        id: `new-${ctx.idPrefix}-${created}`,
+        title: name,
+        workspaceRoot,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      shell.setProject(row);
+      return { projectId: row.id, workspaceRoot };
+    },
+  );
   return {
     mutations,
     newProjects,

@@ -31,6 +31,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
 import { codex, provider, replay, thread } from "../testkit/FakeServer.ts";
+import { CODEX_ENCODED } from "../testkit/fixtures/ServerData.ts";
 import * as Timeline from "../testkit/fixtures/Timeline.ts";
 import * as Turns from "../testkit/fixtures/Turns.ts";
 import { showWholeLists } from "../testkit/Viewport.ts";
@@ -904,6 +905,45 @@ it.effect(
                 },
               },
             },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a subagent's account badge tells two accounts with the same initials apart, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: /Worked for/ }));
+      // "Codex Main" and "Codex Mobile" are both CM, so each takes letters of its own.
+      const subagent = HtmlLocator.role("button", { name: /^Open Subagent/ });
+      yield* play.expect(Locator.inside(subagent, Locator.text("MA", { exact: true }))).toExist();
+      yield* play
+        .expect(Locator.inside(subagent, Locator.text("CM", { exact: true })))
+        .toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: `/local/${THREAD}`,
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                provider({ ...CODEX_ENCODED, displayName: "Codex Main" }),
+                provider({
+                  ...CODEX_ENCODED,
+                  instanceId: "codex_mobile",
+                  driver: "codex",
+                  displayName: "Codex Mobile",
+                }),
+              ],
+            },
+            shell: {
+              threads: [thread({ id: THREAD, projectId: "proj-1", title: "Release notes" })],
+            },
+            threads: { timelines: { [THREAD]: { projection: Turns.subagentMessage } } },
           },
         }),
       ),

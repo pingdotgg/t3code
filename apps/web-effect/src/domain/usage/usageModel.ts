@@ -98,6 +98,11 @@ const UsagePreferences = Schema.Struct({
   hiddenProviders: Schema.optional(Schema.Array(UsageProviderKind)),
 });
 export const usagePreferences = storedJson("t3code:usage-page-preferences:v1", UsagePreferences);
+/** apps/web UsageLimitsPooled's own key, so both apps keep the same choice. */
+export const showOtherModelsPreference = storedJson(
+  "t3code:usage-limits:show-other-models",
+  Schema.Boolean,
+);
 export const DEFAULT_USAGE_PREFERENCES: typeof UsagePreferences.Type = {
   metric: "limits",
   windowDays: 30,
@@ -196,6 +201,10 @@ export const UsageModel = Schema.Struct({
   /** The reset last confirmed, which alone reads "Using…" while it runs. */
   redeemingCredit: Schema.NullOr(Schema.Struct({ account: Schema.String, key: Schema.String })),
   revealedEmails: Schema.Array(Schema.String),
+  /** apps/web's "Other models": Antigravity's untouched Claude and GPT windows are listed too. */
+  showOtherModels: Schema.Boolean,
+  /** The provider whose Limits menu is open. */
+  limitsMenu: Schema.NullOr(Schema.String),
   /** Agents switched off in the usage access question, by prompt key. */
   accessDeclined: Schema.Array(Schema.String),
 });
@@ -239,6 +248,9 @@ export const UsageMessage = UiSchema.TaggedEnum({
   RequestedCloseApplyMenu: {},
   PickedApplyTo: { value: Schema.String },
   ToggledRevealEmail: { account: Schema.String },
+  RequestedOpenLimitsMenu: { driver: Schema.String },
+  RequestedCloseLimitsMenu: {},
+  ToggledOtherModels: {},
   PressedUseCredit: {
     account: Schema.String,
     environmentId: EnvironmentId,

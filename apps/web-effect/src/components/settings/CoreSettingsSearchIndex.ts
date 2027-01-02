@@ -857,7 +857,7 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
   },
   {
     id: "add-project-starts-in",
-    title: msg("Add project starts in"),
+    title: msg("Projects folder"),
     to: "threads",
     scope: "environment-defaults",
     searchTerms: [msg("base directory folder browser path home")],

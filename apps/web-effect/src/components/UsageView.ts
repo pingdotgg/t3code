@@ -70,6 +70,7 @@ import {
   selectedKeys,
   connectedSelectedKeys,
   SaveUsagePreferences,
+  showOtherModelsPreference,
   usagePreferences,
   UsageEvents,
   UsageMessage,
@@ -606,6 +607,7 @@ const UsageViewBase = Html.component({
     headerSelect: null,
     openSegment: null,
     confirmingCredit: null,
+    limitsMenu: null,
   }),
 })
   .make({
@@ -631,6 +633,8 @@ const UsageViewBase = Html.component({
         creditStatus: null,
         redeemingCredit: null,
         revealedEmails: [],
+        showOtherModels: showOtherModelsPreference.readOr(false),
+        limitsMenu: null,
         accessDeclined: [],
       });
     },
@@ -979,6 +983,12 @@ const UsageViewBase = Html.component({
       PressedUseCredit: ($, { account, environmentId, choice }) =>
         $.evolve({ openSegment: null, confirmingCredit: { account, environmentId, choice } }),
       RequestedCloseCreditDialog: ($) => $.evolve({ confirmingCredit: null }),
+      RequestedOpenLimitsMenu: ($, { driver }) => $.evolve({ limitsMenu: driver }),
+      RequestedCloseLimitsMenu: ($) => $.evolve({ limitsMenu: null }),
+      ToggledOtherModels: ($) => {
+        const showOtherModels = !$.model.showOtherModels;
+        return $.evolve({ showOtherModels }).run(showOtherModelsPreference.save(showOtherModels));
+      },
       ToggledRevealEmail: ($, { account }) =>
         $.evolve({
           revealedEmails: (shown) =>
@@ -1480,6 +1490,8 @@ const UsageViewBase = Html.component({
                       redeeming: h.isRunning(RedeemResetCredit) ? model.redeemingCredit : null,
                       creditStatus: model.creditStatus,
                       revealedEmails: model.revealedEmails,
+                      showOtherModels: model.showOtherModels,
+                      limitsMenu: model.limitsMenu,
                     },
                     limitPresentations(limitSources, hiddenDrivers),
                     limitsError,

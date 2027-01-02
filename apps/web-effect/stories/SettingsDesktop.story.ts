@@ -411,6 +411,56 @@ it.effect(
 );
 
 it.effect(
+  "Tailscale HTTPS on another tailnet says it is paused, and follows a switch back, as apps/web (#64502, #69679)",
+  () => {
+    const endpoint = (id: string) => ({
+      id,
+      label: "Tailscale HTTPS",
+      provider: {
+        id: "tailscale",
+        label: "Tailscale",
+        kind: "private-network" as const,
+        isAddon: true,
+      },
+      httpBaseUrl: "https://studio.tail-home.ts.net/",
+      wsBaseUrl: "wss://studio.tail-home.ts.net/",
+      reachability: "private-network" as const,
+      compatibility: { hostedHttpsApp: "compatible" as const, desktopApp: "compatible" as const },
+      source: "desktop-addon" as const,
+      status: id.includes(":paused:") ? ("unavailable" as const) : ("available" as const),
+    });
+    let current = endpoint("tailscale-magicdns:paused:tail-home.ts.net");
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(
+          Locator.text("Paused. Turns back on when Tailscale is on tail-home.ts.net.", {
+            exact: false,
+          }),
+        )
+        .toExist();
+      current = endpoint("tailscale-magicdns:https://studio.tail-home.ts.net/");
+      yield* TestClock.adjust("30 seconds");
+      yield* play.expect(Locator.text("https://studio.tail-home.ts.net/")).toExist();
+      yield* play.expect(Locator.text("Paused.", { exact: false })).toHaveCount(0);
+    }).pipe(
+      Effect.provide(
+        desktopApp("/settings/access", {
+          getServerExposureState: async () => ({
+            mode: "local-only",
+            endpointUrl: null,
+            advertisedHost: null,
+            tailscaleServeEnabled: true,
+            tailscaleServePort: 443,
+          }),
+          getAdvertisedEndpoints: async () => [current],
+        }),
+      ),
+    );
+  },
+);
+
+it.effect(
   "Tailscale HTTPS sets up without Network access, before Tailscale is detected, as apps/web (#64023)",
   () =>
     Effect.gen(function* () {

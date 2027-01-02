@@ -34,7 +34,7 @@ it.effect(
       yield* play
         .expect(Locator.text("Days of inactivity before auto-settle", { exact: false }))
         .toBeAbsent();
-      yield* play.change(HtmlLocator.label("Add project base directory"), "~/code");
+      yield* play.change(HtmlLocator.label("Projects folder"), "~/code");
       yield* play.click(HtmlLocator.role("button", { name: "Remove snooze option 1" }));
       yield* play.click(HtmlLocator.role("button", { name: "Reset snooze options to default" }));
 

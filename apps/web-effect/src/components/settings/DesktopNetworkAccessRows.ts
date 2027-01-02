@@ -4,6 +4,7 @@ import * as Subscription from "effect/ui/Subscription";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import type * as View from "effect/ui/View";
+import { pausedTailscaleHttpsTailnet } from "@t3tools/client-runtime/environment-access";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import {
@@ -11,6 +12,8 @@ import {
   DesktopServerExposureStateSchema,
 } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -67,6 +70,8 @@ const isTailscaleHttps = (endpoint: AdvertisedEndpoint) =>
 
 const errorText = (error: DesktopHost.DesktopHostError, m: M, fallback: string) =>
   (error._tag === "DesktopHostCallError" ? thrownErrorMessage(error.cause, m) : null) ?? fallback;
+
+const TAILSCALE_REFRESH_MS = 30_000;
 
 const loadAccess = Effect.gen(function* () {
   const host = yield* DesktopHost.DesktopHost;
@@ -416,7 +421,24 @@ export const DesktopNetworkAccessRows = Html.component({
       // apps/web keeps the picked default in its UI state on this device.
       defaultKey: defaultEndpointKey.read(),
     }),
-    subscriptions: () => [
+    subscriptions: ({ model }) => [
+      // apps/web's useLiveRefresh: Tailscale can switch to another tailnet at any time, and nothing
+      // reports it. Reading it can prompt on macOS, so only while Tailscale HTTPS is on.
+      model.access?.exposure.tailscaleServeEnabled === true
+        ? Subscription.make(
+            "desktop-network-access-live",
+            Stream.fromSchedule(Schedule.spaced(TAILSCALE_REFRESH_MS)).pipe(
+              Stream.filter(
+                () => typeof document === "undefined" || document.visibilityState !== "hidden",
+              ),
+              Stream.mapEffect(() => Effect.option(loadAccess)),
+              Stream.filter(Option.isSome),
+              Stream.map((access): Msg =>
+                DesktopNetworkAccessRowsMessage.ReceivedNetworkAccess({ access: access.value }),
+              ),
+            ),
+          )
+        : null,
       Subscription.make(
         "desktop-network-access",
         Stream.fromEffect(
@@ -500,6 +522,7 @@ export const DesktopNetworkAccessRows = Html.component({
     view: (h, { access, error, busy, confirming, tailscaleSetup, expanded, defaultKey }) => {
       const m = messagesFor(h.reads.i18n.locale);
       const tailscale = access?.endpoints.find(isTailscaleHttps) ?? null;
+      const pausedFor = pausedTailscaleHttpsTailnet(tailscale);
       // Desktop skips Tailscale probing until Network access or Serve is on, to avoid macOS
       // prompts, so a missing endpoint then means unchecked, not unavailable.
       const canSetUpTailscale =
@@ -567,7 +590,11 @@ export const DesktopNetworkAccessRows = Html.component({
                 tailscale?.status === "available"
                   ? tailscale.httpBaseUrl
                   : access.exposure.tailscaleServeEnabled
-                    ? m(msg("Not connected"))
+                    ? pausedFor !== null
+                      ? m(
+                          msg`Paused. Turns back on when Tailscale is on ${{ tailnet: pausedFor }}.`,
+                        )
+                      : m(msg("Not connected"))
                     : canSetUpTailscale
                       ? m(
                           msg(

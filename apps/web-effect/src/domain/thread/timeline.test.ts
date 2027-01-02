@@ -760,6 +760,48 @@ it("moves a reply's footer below the tool work that followed it in its run, as a
   );
 });
 
+it("a steer after a reply that answered leaves no empty Worked row above it, as apps/web", () => {
+  const user = (ordinal: number, id: string, inputIntent: "turn_start" | "steer") =>
+    item(ordinal, {
+      id,
+      type: "user_message",
+      messageId: `msg-${id}`,
+      inputIntent,
+      text: id,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    });
+  const reply = (ordinal: number, id: string, text: string) =>
+    item(ordinal, {
+      id,
+      type: "assistant_message",
+      messageId: `msg-${id}`,
+      text,
+      streaming: false,
+    });
+  const rows = projectThreadSnapshot({
+    ...projection,
+    runs: [run("run-1", 1, "completed", "msg-prompt")],
+    messages: [message("msg-prompt", "run-1", "prompt")],
+    visibleTurnItems: [
+      user(0, "prompt", "turn_start"),
+      reply(
+        1,
+        "reply",
+        "The command writes a single line of JSON to standard output. Each line contains the command result, its exit status and any errors.",
+      ),
+      user(2, "steer", "steer"),
+      item(3, { id: "cmd-1", type: "command_execution", input: "ls", output: "", exitCode: 0 }),
+      reply(4, "final", "Done."),
+    ],
+  }).rows;
+  assert.deepStrictEqual(
+    rows.flatMap((row) => (row._tag === "TurnFold" ? [row.id] : [])),
+    ["fold:run-1:steer:steer"],
+  );
+});
+
 it("a stopped turn stays itemized until a newer run starts, then folds, as apps/web (#63910)", () => {
   const stopped = {
     ...projection,
@@ -1576,6 +1618,20 @@ it("locks the model picker to a started thread's provider unless its session can
   };
   assert.strictEqual(withSession(false), ProviderInstanceId.make("devReplay"));
   assert.isNull(withSession(true));
+});
+
+it("says a provider lock waits for the worktree while its run prepares one, as apps/web", () => {
+  const preparing = (type: "worktree" | "root") =>
+    projectThreadSnapshot({
+      ...projection,
+      runs: [
+        run("run-1", 1, "preparing", "msg-user", {
+          workspacePreparation: type === "worktree" ? { type, baseRef: "main" } : { type: "root" },
+        }),
+      ],
+    }).meta.providerSwitchAwaitsWorktree;
+  assert.isTrue(preparing("worktree"));
+  assert.isUndefined(preparing("root"));
 });
 
 it("marks a provider workflow thread's script message for the opening block", () => {

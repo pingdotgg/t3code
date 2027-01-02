@@ -5429,6 +5429,8 @@ const ThreadViewBase = Html.component({
                               model.editingQueuedRunId === null
                                 ? (meta?.lockedProvider ?? null)
                                 : null,
+                            providerSwitchAwaitsWorktree:
+                              meta?.providerSwitchAwaitsWorktree === true,
                             // A held pick has the traits picked with it; without them, another
                             // model starts without the thread's.
                             modelSelectionOptions:

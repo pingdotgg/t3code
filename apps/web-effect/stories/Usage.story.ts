@@ -258,3 +258,57 @@ it.effect(
       );
     }).pipe(Effect.provide(usageApp(answered))),
 );
+
+const antigravity = provider({
+  instanceId: "antigravity",
+  displayName: "Antigravity",
+  auth: { status: "authenticated", label: "Pro" },
+  usageLimits: {
+    checkedAt: "2026-11-26T12:00:00.000Z",
+    windows: [
+      { id: "gemini-weekly", kind: "weekly", label: "Gemini weekly", usedPercent: 40 },
+      // agy reports dust such as 0.0003% on quotas nobody has touched.
+      { id: "claude-weekly", kind: "weekly", label: "Claude weekly", usedPercent: 0.0003 },
+    ],
+  },
+});
+
+it.effect(
+  "Antigravity's untouched Claude limits wait behind Other models, a choice kept for apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Gemini weekly", { exact: false })).toExist();
+      yield* play.expect(Locator.text("Claude weekly", { exact: false })).toHaveCount(0);
+      yield* play.click(HtmlLocator.role("button", { name: "More actions for Antigravity" }));
+      yield* play.click(HtmlLocator.role("menuitemcheckbox", { name: "Other models" }));
+      yield* play.expect(Locator.text("Claude weekly", { exact: false })).toExist();
+      assert.strictEqual(
+        (yield* storedLocally).local?.["t3code:usage-limits:show-other-models"],
+        "true",
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/usage",
+            primary: {
+              serverConfig: {
+                providers: [replay, antigravity],
+                settings: {
+                  ...DEFAULT_SERVER_SETTINGS,
+                  providerInstances: {
+                    [ProviderInstanceId.make("antigravity")]: {
+                      driver: ProviderDriverKind.make("antigravity"),
+                      usageAccess: "allowed",
+                    },
+                  },
+                },
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

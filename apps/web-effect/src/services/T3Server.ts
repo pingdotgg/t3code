@@ -918,6 +918,8 @@ const make = Effect.gen(function* () {
     const client = yield* getClient;
     const result = yield* client[WS_METHODS.projectsCreateNew]({
       name: name.trim(),
+      // The path New project previews is the projects folder, as apps/web.
+      useProjectsFolder: true,
     }).pipe(
       Effect.mapError((cause) => new T3ServerRequestError({ operation: "createProject", cause })),
     );

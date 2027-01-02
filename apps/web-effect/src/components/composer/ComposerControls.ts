@@ -732,6 +732,7 @@ const ProviderRail = (
     readonly selected: PickerTab | null;
     /** The locked thread's driver; other drivers' tiles are disabled, after the rest. */
     readonly lockedDriver: string | null;
+    readonly awaitsWorktree: boolean;
     /** The provider whose selected model it no longer lists, so its tile stays selectable. */
     readonly unavailableProvider: ProviderInstanceId | null;
   },
@@ -755,9 +756,11 @@ const ProviderRail = (
             : options.m(provider.unavailableLabel);
         const locked = usable(provider)
           ? null
-          : options.m(
-              msg`${{ provider: provider.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
-            );
+          : options.awaitsWorktree
+            ? worktreeWaitLabel(options.m, provider.displayName)
+            : options.m(
+                msg`${{ provider: provider.displayName }} is unavailable in this thread. Start a new thread to switch providers.`,
+              );
         return {
           id: provider.instanceId,
           label: unavailable ?? locked ?? provider.displayName,
@@ -1260,6 +1263,8 @@ interface ModelPickerOptions {
    * instance of the same driver shows its models disabled.
    */
   readonly lockedInstance: ProviderInstanceId | null;
+  /** The lock lifts once the thread's worktree is set up, which the disabled rows say. */
+  readonly awaitsWorktree?: boolean;
   /** apps/web's resting phone composer draws the trigger at `xs`, its popup opening from the start. */
   readonly resting?: boolean;
 }
@@ -1443,14 +1448,23 @@ export const ModelPicker = (h: H, options: ModelPickerOptions) => {
   });
 };
 
+const worktreeWaitLabel = (m: Messages, provider: string) =>
+  m(msg`${{ provider }} is available once the thread's worktree is set up.`);
+
 const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelPickerOptions) => {
   // apps/web's getModelDisabledReason for a started thread that can't switch providers.
   const disabledReason = (row: ProviderModelOption) =>
-    lockedOut(row, options.lockedInstance)
-      ? options.m(
-          msg`${{ reason: options.m(msg("This thread does not support switching providers after it has started.")) }} Start a new thread to use this model.`,
-        )
-      : null;
+    !lockedOut(row, options.lockedInstance)
+      ? null
+      : options.awaitsWorktree === true
+        ? worktreeWaitLabel(
+            options.m,
+            options.providers.find((provider) => provider.instanceId === row.provider)
+              ?.displayName ?? row.provider,
+          )
+        : options.m(
+            msg`${{ reason: options.m(msg("This thread does not support switching providers after it has started.")) }} Start a new thread to use this model.`,
+          );
   const { rows, ungrouped, sections, legacy, legacyExpanded, searching, favoriteKeys } =
     visibleModelRows(options.modelOptions, {
       query: options.query,
@@ -1629,6 +1643,7 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                 providers: options.providers,
                 selected: searching ? null : options.pickerProvider,
                 lockedDriver,
+                awaitsWorktree: options.awaitsWorktree === true,
                 unavailableProvider,
               }),
               h.div

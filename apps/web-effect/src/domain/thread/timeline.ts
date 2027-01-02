@@ -54,6 +54,7 @@ import {
   deriveThreadQueueWorkflowState,
   hasPendingMergeBack,
   resolveActiveThreadRun,
+  threadProviderSwitchAwaitsWorktree,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -966,6 +967,8 @@ export const ThreadMeta = Schema.Struct({
    * (null while it can switch).
    */
   lockedProvider: Schema.NullOr(ProviderInstanceId),
+  /** The provider lock lifts once the thread's worktree is set up and its agent starts. */
+  providerSwitchAwaitsWorktree: Schema.optional(Schema.Boolean),
   /**
    * A started thread's provider instance and its session's driver (apps/web deriveLockedProvider
    * reads the catalog when there is no session); null before it starts.
@@ -4014,8 +4017,11 @@ export function projectThreadSnapshot(
         .filter(([entry, at]) => at >= hiddenEnd || kept.has(entry))
         .map(([entry]) => entry);
       const lead = part.breaks.at(-1);
+      const own = part.entries.map(([entry]) => entry);
       let foldId: string | null = null;
-      if (partIndex === 0) {
+      // apps/web: work a steer split off folds on its own, so the part before it folds only
+      // when it hid some too.
+      if (partIndex === 0 && (parts.length === 1 || hidden.some(foldsWork))) {
         foldId = `fold:${runId}`;
         rows.push(
           ThreadRow.TurnFold({
@@ -4024,7 +4030,8 @@ export function projectThreadSnapshot(
             createdAt: boundary ?? "",
             variant: latest?.status === "interrupted" ? "stopped" : "worked",
             ...foldWork(hidden),
-            ...agentsOf(body),
+            // Each fold counts the agents it holds, as apps/web.
+            ...agentsOf(own),
           }),
         );
       } else if (lead !== undefined && hidden.some(foldsWork)) {
@@ -4041,7 +4048,7 @@ export function projectThreadSnapshot(
             createdAt: lead.at,
             variant: "continued",
             ...foldWork(hidden),
-            ...agentsOf(body),
+            ...agentsOf(own),
           }),
         );
       }
@@ -4221,6 +4228,9 @@ export function projectThreadSnapshot(
         threadHasStarted(projection, runtime) && !threadSupportsProviderHandoff(projection)
           ? projection.thread.providerInstanceId
           : null,
+      ...(threadProviderSwitchAwaitsWorktree(projection)
+        ? { providerSwitchAwaitsWorktree: true }
+        : {}),
       providerStartups: Object.fromEntries(
         projection.providerSessions.map(({ providerInstanceId }) => {
           const startup = pendingProviderStartup(projection, providerInstanceId);

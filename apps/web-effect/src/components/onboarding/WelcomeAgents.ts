@@ -1413,17 +1413,27 @@ const StepBody = (
     }
     case "pasteCode": {
       const host = step.host ?? m(msg("the sign-in page"));
-      const title = StepTitle(h, done).children(m(msg("Paste the code")));
+      // Codex's browser sign-in ends on a localhost page, which a remote machine can't serve.
+      const redirect = provider.driver === "codex" && step.via.type === "complete";
+      const title = StepTitle(h, done).children(
+        redirect ? m(msg("Paste the URL from the sign-in tab")) : m(msg("Paste the code")),
+      );
       if (!current || auth?.flowId == null) return title;
       const via = step.via;
       return [
         title,
-        StepText(h).children(m(msg`${{ host }} shows a code when you finish. Paste it here.`)),
+        StepText(h).children(
+          redirect
+            ? m(msg("If the final localhost page does not load, paste its full URL here."))
+            : m(msg`${{ host }} shows a code when you finish. Paste it here.`),
+        ),
         via.type === "respond" && via.fields.length !== 1
           ? CredentialsForm(h, m, { instanceId, fields: via.fields, model, disabled })
           : CodeForm(h, m, {
               instanceId,
-              placeholder: m(msg`Code from ${{ host }}`),
+              placeholder: redirect
+                ? m(msg("Paste the URL from the sign-in tab"))
+                : m(msg`Code from ${{ host }}`),
               value: model.codes[instanceId] ?? "",
               disabled: disabled || auth.phase === "verifying",
             }),
