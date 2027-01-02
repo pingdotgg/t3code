@@ -224,6 +224,22 @@ function openInput(overrides: Partial<TerminalOpenInput> = {}): TerminalOpenInpu
   };
 }
 
+/** Emits PTY output and waits until the manager has processed it. */
+const emitQuery = Effect.fnUntraced(function* (
+  manager: TerminalManager.TerminalManager["Service"],
+  process: { emitData: (data: string) => void },
+  data: string,
+) {
+  const seen = yield* Deferred.make<void>();
+  const stop = yield* manager.subscribe((event) =>
+    event.type === "output" && event.data === data
+      ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+      : Effect.void,
+  );
+  process.emitData(data);
+  yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+});
+
 const historyLogPath = (logsDir: string, threadId = "thread-1") =>
   Effect.service(Path.Path).pipe(
     Effect.map(({ join }) => join(logsDir, `terminal_${Base64Url.encode(threadId)}.log`)),
@@ -889,7 +905,11 @@ it.layer(
       expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
       expect(other!.writes).toEqual([modeReply]);
 
+      // The reply that passed stays the answer after its viewer leaves; the next query needs one.
       stopFirst();
+      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
+      expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
+      yield* emitQuery(manager, shared!, "\x1b[?12$p");
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
@@ -899,55 +919,55 @@ it.layer(
 
   // An attached viewer can be asleep, or may have attached after the query: it must not cost the
   // program its only answer. Unanswered, PowerShell reads the next command as the cursor report.
-  it.effect("drops a second viewer's reply only while the first keeps answering", () =>
+  it.effect("passes one reply per query, from whichever viewer answers first", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
       const attach = (viewerId: string) =>
         manager.attachStream(openInput(), () => Effect.void, undefined, viewerId);
       const stopPhone = yield* attach("phone");
       const process = ptyAdapter.processes[0]!;
-      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
-      const cursorReply = "\x1b[4;8R";
-      const reply = (viewerId: string, kind: "reply" | "mobileReply") =>
+      const cursorQuery = "\x1b[6n";
+      const reply = (viewerId: string, data: string) =>
         manager.write(
           {
             threadId: "thread-1",
             terminalId: DEFAULT_TERMINAL_ID,
-            data: cursorReply,
-            [kind]: true,
+            data,
+            [viewerId === "phone" ? "mobileReply" : "reply"]: true,
           },
           viewerId,
         );
 
       // The desktop attaches after the query, so its snapshot has none and only the phone answers.
-      process.emitData("PS /a> \x1b[6n");
+      yield* emitQuery(manager, process, cursorQuery);
       const stopDesktop = yield* attach("desktop");
-      yield* Effect.addFinalizer(() => Effect.sync(() => (stopPhone(), stopDesktop())));
-      yield* reply("phone", "mobileReply");
-      expect(process.writes).toEqual([cursorReply]);
+      yield* Effect.addFinalizer(() => Effect.sync(stopPhone));
+      yield* reply("phone", "1");
+      expect(process.writes).toEqual(["1"]);
 
-      // Both answer the next query: one passes, whichever arrives first.
-      yield* TestClock.adjust("10 seconds");
-      yield* reply("desktop", "reply");
-      yield* reply("phone", "mobileReply");
-      yield* reply("desktop", "reply");
-      expect(process.writes).toEqual([cursorReply, cursorReply, cursorReply]);
+      // Both answer one query: the second answer is dropped however late, in either order.
+      yield* emitQuery(manager, process, cursorQuery);
+      yield* reply("desktop", "2");
+      yield* reply("phone", "2");
+      yield* emitQuery(manager, process, cursorQuery);
+      yield* reply("phone", "3");
+      yield* reply("desktop", "3");
+      expect(process.writes).toEqual(["1", "2", "3"]);
 
-      // The desktop sleeps with its socket open; the phone is the only one left to answer.
-      yield* TestClock.adjust("10 seconds");
-      yield* reply("phone", "mobileReply");
-      yield* manager.write(
-        { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data: "iHELLO" },
-        "phone",
-      );
-      expect(process.writes).toEqual([
-        cursorReply,
-        cursorReply,
-        cursorReply,
-        cursorReply,
-        "iHELLO",
-      ]);
-    }).pipe(Effect.provide(TestClock.layer())),
+      // The desktop answers, then sleeps with its socket open: the next query is the phone's.
+      yield* emitQuery(manager, process, cursorQuery);
+      yield* reply("desktop", "4");
+      yield* emitQuery(manager, process, cursorQuery);
+      yield* reply("phone", "5");
+      expect(process.writes).toEqual(["1", "2", "3", "4", "5"]);
+
+      // The desktop answers and closes its terminal before the phone's answer to the same query.
+      yield* emitQuery(manager, process, cursorQuery);
+      yield* reply("desktop", "6");
+      stopDesktop();
+      yield* reply("phone", "6");
+      expect(process.writes).toEqual(["1", "2", "3", "4", "5", "6"]);
+    }),
   );
 
   // Unanswered, PowerShell reads the commands typed later as the answer.
