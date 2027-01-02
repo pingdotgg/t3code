@@ -282,7 +282,7 @@ These gaps are the same in `v0.1.18` and stay open:
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
-After all batches, audit the other older gaps: 2,427 upstream commits from 2026-11-29 through `v0.1.17` are not in the tree, 2,022 of them fixes. Some were left out on purpose or do not apply; nobody has gone through them yet. To list them again, compare the `(#number)` in the upstream titles with the titles on `main`. One is known to matter: `c62790181d` (`#47089`), without which a failed browser stream that reports a long setup command throws, because a WebSocket close reason holds 123 bytes.
+The older gaps have been audited, not ported: 2,427 upstream commits from 2026-11-29 through `v0.1.17` whose titles are not on `main`, and 199 commits of this window without a verdict. 1,885 of them were read against this tree. 1,071 fix something that is still wrong here: 4 are high severity, 165 medium and 902 low. The rest are already present, superseded, or belong to features this fork does not have. 146 new features were not judged. High severity: `725a98df12` (`#46643`), `1235b0cbba` (`#53073`), `deec193ddb` (`#49301`) and `c77c2ea234` (`#49261`). Two checks are worth repeating in a later audit: whether upstream reverted a commit afterwards (`7235d1b449` looked like a high-severity gap and was reverted the same day by `8190a7f309`), and whether its code is still in the upstream head.
 
 Still open after batch 3:
 
@@ -353,7 +353,8 @@ Reintroducing these features requires an explicit port of the excluded changes a
 2. **Translations**: translation keys are hashes of the source text and differ between General Translation versions. Keep AgentVela's catalogs, run `vp run i18n:generate` in `apps/web` and `apps/mobile` to create the new key, copy upstream's translated strings in by source text for the retained locales (`de`, `en`, `es`, `fr`, `ja`, `ko`, `pt-BR`, `ru`, `sv`, `zh`), and drop `pl`. The Chinese catalogs say 会话 for a thread. Verify with `vp run i18n:check`.
 3. **MCP context budget**: run `vp test run apps/server/src/provider/AgentContextBudget.test.ts` and update `apps/server/src/provider/agentContextBudget.json` only for expected tool schema changes.
 4. **Migrations**: run `Migrations.test.ts` whenever a migration lands.
-5. **Changed checks**: put the Node version pinned in root `package.json` (`engines.node`) ahead of any older Node on `PATH`, then run:
+5. **CI on `main`**: after each push, read the result with `gh run list -R redwolf2019/AgentVela --workflow CI --branch main`. Name the repository, because `gh` otherwise picks `upstream`. Run `vp run knip:check` and the tests of `evals`, `oxlint-plugin-t3code` and `infra/*` too; a batch that runs only the tests of the files it touched misses them. CI was red for the whole `v0.1.18` sync for that reason.
+6. **Changed checks**: put the Node version pinned in root `package.json` (`engines.node`) ahead of any older Node on `PATH`, then run:
 
 ```sh
 CHECK_CHANGED_TIMEOUT=3300 vp run check:changed origin/main
