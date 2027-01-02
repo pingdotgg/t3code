@@ -686,6 +686,7 @@ fragment PullRequestActivityFields on PullRequest {
             avatarUrl
             user {
               login
+              avatarUrl
             }
           }
         }

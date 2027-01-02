@@ -70,6 +70,7 @@ import type { PullRequestActionSummaryBase } from "./pullRequestMutations.graphq
 import type {
   CheckContext,
   DeploymentReviewers,
+  GitActor,
   LabelCandidates,
   PullRequestActivity,
   PullRequestActivityLegacy,
@@ -536,15 +537,15 @@ function toRequestedTeam(raw: object | null | undefined): PullRequestActor | nul
     : { login, name: trimmed(team.teamName), avatarUrl: trimmed(team.teamAvatarUrl) };
 }
 
-function toCommitActor(raw: {
-  readonly name?: string | null | undefined;
-  readonly avatarUrl?: string | null | undefined;
-  readonly user?: { readonly login?: string | null | undefined } | null | undefined;
-}): PullRequestActor | null {
+function toCommitActor(raw: GitActor): PullRequestActor | null {
   const login = trimmed(raw.user?.login) ?? trimmed(raw.name);
   return login === null
     ? null
-    : { login, name: trimmed(raw.name), avatarUrl: trimmed(raw.avatarUrl) };
+    : {
+        login,
+        name: trimmed(raw.name),
+        avatarUrl: trimmed(raw.user?.avatarUrl) ?? trimmed(raw.avatarUrl),
+      };
 }
 
 function toState(raw: {

@@ -493,7 +493,10 @@ describe("pull request detail decoding", () => {
                           name: null,
                           avatarUrl: "https://avatars/a",
                           ...author,
-                          user: login === undefined ? null : { login },
+                          user:
+                            login === undefined
+                              ? null
+                              : { login, avatarUrl: "https://avatars/profile" },
                         }),
                       ),
                     },
