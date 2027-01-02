@@ -1409,6 +1409,13 @@ export function AppView(
           CommandPalette(h, {
             props: paletteProps(model.commandPaletteOpen && !paletteOpenInPopout(model)),
             onEmit: paletteMessageOf,
+            // apps/web's isCommandPaletteOpen: keys pressed while its first open loads the palette
+            // are the palette's, so nothing behind it, such as a question's digit, takes them.
+            fallback: () =>
+              h.dialog
+                .modal(model.commandPaletteOpen && !paletteOpenInPopout(model))
+                .attr("aria-label", m(msg("Command palette")))
+                .class("opacity-0 backdrop:bg-transparent"),
           }),
       )
   );
