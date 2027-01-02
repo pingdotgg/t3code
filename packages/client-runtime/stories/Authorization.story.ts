@@ -306,7 +306,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       const paired = {
         environmentId,
         label: "Away",
-        connectionId: "via-old-relay",
+        connectionId: "via-connect",
       };
       storage.targetsByEnv.get(environmentId)!.push(new BearerConnectionTarget(paired));
       storage.profiles.set(
@@ -337,7 +337,12 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         httpBaseUrl: "https://away.example.test",
         dpopEnabled: true,
       });
-      return Story.make({ name: "desktop-relay-migration", hosts: [local, other] })(
+      const late = Story.Host.define("saved-during-cleanup", {
+        label: "Late",
+        httpBaseUrl: "https://late.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({ name: "desktop-relay-migration", hosts: [local, other, late] })(
         Story.do(
           "load the old desktop catalog before discovery comes online",
           ({ storage, relay }) => {
@@ -365,7 +370,21 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         ),
         saveConnectPairing(other.environmentId),
         ...(catalog === "writable"
-          ? []
+          ? [
+              Story.do("another window saves an old relay during cleanup", ({ storage }) => {
+                storage.beforeRegistrationRemove = () =>
+                  Effect.sync(() => {
+                    storage.beforeRegistrationRemove = undefined;
+                    storage.targetsByEnv.set(late.environmentId, [
+                      new RelayConnectionTarget({
+                        environmentId: late.environmentId,
+                        label: "Late",
+                        relayUrl: "https://other.example.test",
+                      }),
+                    ]);
+                  });
+              }),
+            ]
           : [
               Story.Connection.injectStorageFault({
                 hook: "registrationRemove",
@@ -382,7 +401,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             local.environmentId,
           ]);
         }),
-        Auth.expectRegistryState({ absent: [other], removedTombstonesEmpty: true }),
+        Auth.expectRegistryState({ absent: [other, late], removedTombstonesEmpty: true }),
         Story.Relay.linkHost(other),
         Story.do("the current account can list both now", (state) => {
           state.relay.listFails = false;
@@ -390,7 +409,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
         Story.do("the new account does not inherit the old pairing", ({ storage }) => {
-          expect(storage.credentials.has("via-old-relay")).toBe(false);
+          expect(storage.credentials.has("via-connect")).toBe(false);
         }),
         Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
         // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
@@ -412,7 +431,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
 
   it.effect.each([
     "remote",
-    "now local",
+    "local during another pairing",
     "restart after takeover",
     "restart after grant",
     "restart after pin",
@@ -420,10 +439,12 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     "keeps other machines usable when startup cannot remove a migrated relay (%s)",
     (ownership) => {
       const isLocal = ownership !== "remote";
-      const restart = isLocal && ownership !== "now local";
-      const grant = ownership === "now local" || ownership === "restart after grant";
-      const pin = ownership === "now local" || ownership === "restart after pin";
-      const alreadyPinned = ownership === "restart after takeover";
+      const resaved = ownership === "local during another pairing";
+      const restart = isLocal && !resaved;
+      const grant = resaved || ownership === "restart after grant";
+      const pin = resaved || ownership === "restart after pin";
+      const alreadyPinned =
+        ownership === "restart after takeover" || ownership === "restart after grant";
       const local = Story.Host.define("local-machine", {
         label: "Local",
         httpBaseUrl: "https://local-machine.example.test",
@@ -433,6 +454,24 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         httpBaseUrl: "https://remote.example.test",
         dpopEnabled: true,
       });
+      const replacePairing = Story.do(
+        "a second window pairs on the current relay during cleanup",
+        ({ storage }) => {
+          storage.beforeRegistrationRemove = (environmentId) =>
+            Effect.sync(() => {
+              if (environmentId !== other.environmentId) return;
+              storage.beforeRegistrationRemove = undefined;
+              storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
+                environmentId,
+                label: "Office",
+              });
+              storage.credentials.set(
+                "via-connect",
+                new BearerConnectionCredential({ token: "new-pairing" }),
+              );
+            });
+        },
+      );
       const expectLocal = Story.Connection.expectEntry(other, {
         targetTag: "PrimaryConnectionTarget",
         ...(pin || alreadyPinned ? { pinned: true } : {}),
@@ -467,26 +506,31 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
         ...(isLocal
           ? [
+              ...(resaved ? [replacePairing] : []),
               Story.Client.setPlatformPrimary(other),
               Story.settle(2),
               ...(pin ? [Story.Connection.setPinned(other, true)] : []),
               ...(grant ? [Story.Connection.setPrRoutingPermission(other, "read")] : []),
             ]
           : []),
-        ...(restart
+        ...(resaved
           ? [
-              Story.Client.restart(),
-              Story.Client.awaitConnected(local, { minGeneration: 1 }),
-              expectLocal,
+              Story.Connection.expectStorage(other, {
+                bearerCredential: { connectionId: "via-connect", token: "new-pairing" },
+              }),
             ]
           : []),
+        ...(restart
+          ? [Story.Client.restart(), Story.Client.awaitConnected(local, { minGeneration: 1 })]
+          : []),
+        ...(isLocal ? [expectLocal] : []),
         Story.Relay.signOut(),
         ...(isLocal ? [expectLocal] : []),
         Story.do("drop the old account's routes when the write recovers", (state) => {
           expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(!isLocal);
           expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(pin || alreadyPinned);
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
-          expect(state.storage.credentials.has("via-old-relay")).toBe(false);
+          expect(state.storage.credentials.has("via-connect")).toBe(false);
         }),
         Story.Client.expectConnected(local),
       );
