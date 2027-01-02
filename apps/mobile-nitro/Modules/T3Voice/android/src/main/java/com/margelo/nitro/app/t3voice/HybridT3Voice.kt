@@ -109,7 +109,10 @@ class HybridT3Voice : HybridT3VoiceSpec() {
     }
   }
 
-  override fun configureRecordingSession(allowBluetooth: Boolean): Promise<Unit> {
+  override fun configureRecordingSession(
+    allowBluetooth: Boolean,
+    keepOtherAudio: Boolean,
+  ): Promise<Unit> {
     this.allowBluetooth = allowBluetooth
     return Promise.resolved(Unit)
   }

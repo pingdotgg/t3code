@@ -917,7 +917,7 @@ export function VoiceAdvancedScreen() {
     setDetectingMics(true);
     try {
       const voice = getNativeVoice();
-      await voice.configureRecordingSession(true);
+      await voice.configureRecordingSession(true, true);
       const inputs = voice.availableInputs();
       await voice.releaseRecording();
       const current = deviceMicrophoneOrder(readPreferences().microphones);
