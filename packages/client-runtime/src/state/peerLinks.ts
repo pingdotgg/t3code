@@ -354,7 +354,11 @@ export const threadHandoffClosesComposer = (
 const EXPIRY_WARNING_DAYS = 5;
 
 export type PeerLinkHealth =
-  | { readonly kind: "reachable"; readonly expiresInDays: number | null }
+  | {
+      readonly kind: "reachable";
+      readonly expiresInDays: number | null;
+      readonly sessionWarning?: string;
+    }
   | { readonly kind: "unreachable"; readonly detail: string | null }
   | { readonly kind: "failing"; readonly detail: string }
   | { readonly kind: "expired" };
@@ -369,9 +373,16 @@ export function peerLinkHealth(link: PeerLinkSummary, now: DateTime.Utc): PeerLi
     return { kind: "expired" };
   }
   if (link.status === "unreachable") return { kind: "unreachable", detail: link.lastError };
-  if (link.lastError !== null) return { kind: "failing", detail: link.lastError };
+  const warning = link.sessionWarning;
+  if (link.lastError !== null) {
+    return { kind: "failing", detail: warning ? `${link.lastError} ${warning}` : link.lastError };
+  }
   const days = Math.ceil(Duration.toDays(DateTime.distance(now, link.expiresAt)));
-  return { kind: "reachable", expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null };
+  return {
+    kind: "reachable",
+    expiresInDays: days <= EXPIRY_WARNING_DAYS ? days : null,
+    ...(warning ? { sessionWarning: warning } : {}),
+  };
 }
 
 /** A linked machine, and the environment that can get a pairing code from it. */

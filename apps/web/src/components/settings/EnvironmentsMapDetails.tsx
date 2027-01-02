@@ -49,7 +49,7 @@ export const accessLevel = (access: AuthMcpClientAccess) => ACCESS_LEVELS.indexO
 export function healthTone(health: PeerLinkHealth): string {
   if (health.kind === "expired" || health.kind === "failing") return "text-destructive";
   if (health.kind === "unreachable") return "text-muted-foreground";
-  return health.expiresInDays === null ? "text-foreground/70" : "text-warning";
+  return linkNeedsAttention(health) ? "text-warning" : "text-foreground/70";
 }
 
 export function healthLabel(health: PeerLinkHealth, gt: GT): string {
@@ -60,16 +60,20 @@ export function healthLabel(health: PeerLinkHealth, gt: GT): string {
       return gt`Not answering`;
     case "failing":
       return gt({ context: "status of a link between two machines" })`Failing`;
-    case "reachable":
-      return health.expiresInDays === null
-        ? gt`Reachable`
-        : gt`${plural(
-            { days: health.expiresInDays },
-            {
-              one: part`Expires in ${{ days: health.expiresInDays }} day`,
-              other: part`Expires in ${{ days: health.expiresInDays }} days`,
-            },
-          )}`;
+    case "reachable": {
+      const status =
+        health.expiresInDays === null
+          ? gt`Reachable`
+          : gt`${plural(
+              { days: health.expiresInDays },
+              {
+                one: part`Expires in ${{ days: health.expiresInDays }} day`,
+                other: part`Expires in ${{ days: health.expiresInDays }} days`,
+              },
+            )}`;
+      const warning = health.sessionWarning?.replace(/\.$/, "");
+      return warning ? `${status} · ${warning}` : status;
+    }
   }
 }
 
@@ -109,7 +113,7 @@ export function HealthGlyph({ health }: { health: PeerLinkHealth }) {
   if (health.kind === "unreachable") {
     return <span aria-hidden className="size-2 rounded-full border border-muted-foreground" />;
   }
-  return health.expiresInDays === null ? (
+  return !linkNeedsAttention(health) ? (
     <span aria-hidden className="size-2 rounded-full bg-success forced-colors:border-4" />
   ) : (
     <ClockAlertIcon aria-hidden className={cn("size-3", tone)} />
@@ -337,7 +341,7 @@ function LinkButton({
         </span>
         <span
           className={cn(
-            "flex shrink-0 items-center gap-1.5",
+            "flex shrink-0 items-center gap-1.5 max-lg:max-w-48",
             attention ? healthTone(edge.health) : "text-muted-foreground",
           )}
         >
@@ -580,12 +584,12 @@ function MemberButton({
       ) : (
         <span
           className={cn(
-            "flex shrink-0 items-center gap-1.5",
+            "flex shrink-0 items-center gap-1.5 max-lg:max-w-48",
             attention ? healthTone(worst.health) : "text-muted-foreground",
           )}
         >
           <HealthGlyph health={worst.health} />
-          {healthLabel(worst.health, gt)}
+          <span className="truncate">{healthLabel(worst.health, gt)}</span>
         </span>
       )}
     </button>

@@ -315,7 +315,7 @@ export const linkTroubleRank = (health: PeerLinkHealth) =>
       ? 1
       : health.kind === "unreachable"
         ? 2
-        : health.expiresInDays === null
+        : !linkNeedsAttention(health)
           ? 4
           : 3;
 
@@ -380,7 +380,9 @@ export function fleetSummary(graph: FleetGraph): {
 
 /** Whether a link wants the user's attention: anything but reachable with time left. */
 export const linkNeedsAttention = (health: PeerLinkHealth) =>
-  health.kind !== "reachable" || health.expiresInDays !== null;
+  health.kind !== "reachable" ||
+  health.expiresInDays !== null ||
+  health.sessionWarning !== undefined;
 
 const ACCESS_ORDER = AuthMcpClientAccess.literals;
 /**

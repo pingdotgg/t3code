@@ -85,18 +85,21 @@ export function peerLinkStatusText(health: PeerLinkHealth, resolve: M = mSource)
       return health.detail ?? resolve(msg("Not answering right now."));
     case "failing":
       return health.detail;
-    case "reachable":
-      return health.expiresInDays === null
-        ? resolve(msg("Reachable"))
-        : resolve(
-            msg`${plural(
-              { days: health.expiresInDays },
-              {
-                one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
-                other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
-              },
-            )}`,
-          );
+    case "reachable": {
+      const status =
+        health.expiresInDays === null
+          ? resolve(msg("Reachable"))
+          : resolve(
+              msg`${plural(
+                { days: health.expiresInDays },
+                {
+                  one: part`Expires in ${{ days: health.expiresInDays }} day. Link it again to renew.`,
+                  other: part`Expires in ${{ days: health.expiresInDays }} days. Link it again to renew.`,
+                },
+              )}`,
+            );
+      return health.sessionWarning ? `${status} · ${health.sessionWarning}` : status;
+    }
   }
 }
 
