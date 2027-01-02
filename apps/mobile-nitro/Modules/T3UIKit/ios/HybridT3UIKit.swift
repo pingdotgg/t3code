@@ -154,7 +154,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func alert(title: String, message: String, buttons: [AlertButton]) throws -> any Promise<Double> {
     return .async { @MainActor in
-      guard let presenter = topViewController() else { return -1 }
+      guard let presenter = await alertPresenter() else { return -1 }
       return await withCheckedContinuation { (continuation: CheckedContinuation<Double, Never>) in
         let alert = UIAlertController(
           title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)

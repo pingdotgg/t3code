@@ -386,6 +386,19 @@ private func presenterViewController() -> UIViewController? {
   return top
 }
 
+/// Where an alert can show. A picker reports its files before it has left the screen, and UIKit drops
+/// an alert presented on a controller that is going away, such as one saying a file is too large.
+@MainActor
+func alertPresenter() async -> UIViewController? {
+  for _ in 0..<100 {
+    guard let top = topViewController(),
+      top.isBeingDismissed || top is UIDocumentPickerViewController || top is PHPickerViewController
+    else { break }
+    try? await Task.sleep(for: .milliseconds(20))
+  }
+  return topViewController()
+}
+
 /// The pickers report a swipe-down dismissal as an empty pick or a cancel.
 private final class PhotoPickerDelegate: NSObject, PHPickerViewControllerDelegate {
   private var onFinish: (([PHPickerResult]) -> Void)?
