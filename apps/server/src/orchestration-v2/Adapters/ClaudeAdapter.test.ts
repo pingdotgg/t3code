@@ -5010,6 +5010,18 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       assert.equal(commentSteer?.message.content, comment);
       assert.equal(commentSteer?.priority, "next");
       assert.isTrue(commentSteer?.client_composed);
+      // Claude ignores leading whitespace when it looks for a slash command.
+      for (const indented of [
+        "    // Halve the step.\n    // Then test it.",
+        `  ${path}\n  ${path}`,
+      ]) {
+        yield* h.steerTurn(turn, indented);
+        const indentedSteer = h.claude.offers().at(-1);
+        assert.equal(indentedSteer?.message.content, indented);
+        assert.isTrue(indentedSteer?.client_composed);
+      }
+      yield* h.steerTurn(turn, `  /review ${path}\n  ${path}`);
+      assert.isUndefined(h.claude.offers().at(-1)?.client_composed);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
