@@ -16,8 +16,7 @@ const SHELL_WORD =
 // A whole word that names one, so a number inside `--subject "Release 20"` does not. Of the
 // hosts' close commands Azure and AWS select one with a flag, so `--subject=2026` and
 // `--body=<pull request URL>` are option text.
-const NAMED_CHANGE_REQUEST =
-  /^(?:--(?:id|pull-request-id)=)?#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
+const NAMED_CHANGE_REQUEST = /^#?(\d+)$|^(?!-)\S*\/(?:pulls?|merge_requests)\/(\d+)\/?$/u;
 // Codex runs a command as `<shell> -lc <script>`, quoting the script in pieces such as
 // `"gh pr merge --body \"it's done"'!"'`, so the words are read from the script the shell gets.
 const SHELL_WRAPPER = /^\S+ -l?c ((?:"(?:\\[\s\S]|[^"\\])*"|'[^']*')+)$/u;
@@ -36,7 +35,10 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
           ([, double, single]) => double?.replace(/\\([\\"$`])/gu, "$1") ?? single,
         ).join("");
   const named = new Set<number>();
-  for (const { changeRequestCloseCommand: close } of sourceControlDefinitions.definitions) {
+  for (const {
+    changeRequestCloseIdFlag: idFlag,
+    changeRequestCloseCommand: close,
+  } of sourceControlDefinitions.definitions) {
     if (close === undefined) continue;
     for (const match of command.matchAll(new RegExp(close.source, `${close.flags}g`))) {
       // From the match's start, since Azure's match runs through `--id` to `--status`.
@@ -55,13 +57,18 @@ export function changeRequestsClosedBy(input: string): ReadonlySet<number> | "an
         // A comment ends the command.
         if (bare !== undefined && /^#(?!\d+$)/u.test(bare)) break;
         const word = double ?? single ?? bare?.replace(/\\([\s\S])|["']/gu, "$1") ?? "";
-        const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
-        if (number !== undefined && (expectsId || word.startsWith("--"))) {
-          target = number;
-          break;
+        if (idFlag !== undefined) {
+          if (expectsId || word.startsWith(idFlag + "=")) {
+            const value = expectsId ? word : word.slice(idFlag.length + 1);
+            target = NAMED_CHANGE_REQUEST.exec(value)?.[1];
+            break;
+          }
+          expectsId = word === idFlag;
+          continue;
         }
-        expectsId = word === "--pull-request-id" || word === "--id";
-        target ??= number ?? url;
+        const [, number, url] = NAMED_CHANGE_REQUEST.exec(word) ?? [];
+        target = number ?? url;
+        if (target !== undefined) break;
       }
       if (target === undefined) return "any";
       named.add(Number(target));

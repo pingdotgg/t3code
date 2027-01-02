@@ -196,7 +196,7 @@ export function findCachedPullRequestSummary(
 ): PullRequestListEntry | PullRequestSummary | null {
   const targetHost = target.host?.trim().toLowerCase() || undefined;
   const repoKey = (host: string, repo: string) =>
-    sourceControlClients.canonicalRepositoryKey(`${host.trim()}/${repo.trim()}`.toLowerCase());
+    sourceControlClients.canonicalRepositoryKey(`${host.trim()}/${repo.trim()}`);
   const matches = (c: Pick<PullRequestListEntry, "host" | "repository" | "number" | "url">) => {
     if (c.number !== target.number) return false;
     const host = c.host.trim().toLowerCase();

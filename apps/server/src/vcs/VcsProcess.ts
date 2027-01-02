@@ -253,9 +253,8 @@ export const serverGitConfigEnv = (
 ) => {
   if (profile === undefined) return gitConfigEntriesEnv(env, SERVER_GIT_CONFIG, platform);
   if (profile === null) return gitConfigEntriesEnv(env, blockedConfig, platform);
-  const selected = profile || env.AWS_PROFILE;
-  return selected
-    ? { ...gitConfigEntriesEnv(env, namedConfig, platform), T3_CODECOMMIT_PROFILE: selected }
+  return profile
+    ? { ...gitConfigEntriesEnv(env, namedConfig, platform), T3_CODECOMMIT_PROFILE: profile }
     : gitConfigEntriesEnv(env, defaultConfig, platform);
 };
 

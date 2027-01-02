@@ -4190,6 +4190,7 @@ export const make = Effect.gen(function* () {
       readonly refresh: boolean;
       readonly retryFailure?: boolean | undefined;
       readonly freshGitState: boolean;
+      readonly confirmTerminal?: boolean | undefined;
       readonly includeHeadRepository?: boolean | undefined;
     },
   ) {
@@ -4325,7 +4326,9 @@ export const make = Effect.gen(function* () {
     }
     // A recent merge can hide an open PR into another base outside the status window.
     const open =
-      options.includeHeadRepository && cached.bounded
+      cached.bounded &&
+      (options.includeHeadRepository ||
+        (options.confirmTerminal !== false && options.freshGitState))
         ? yield* withBackgroundPermit(findOpenPr(cacheCwd, cached.headContext))
         : null;
     const latest =
@@ -4402,6 +4405,7 @@ export const make = Effect.gen(function* () {
     const pullRequest = yield* lookupBranchPullRequest(cacheCwd, branch, {
       refresh,
       retryFailure: options?.retryFailure,
+      confirmTerminal: options?.confirmTerminal,
       freshGitState,
       includeHeadRepository: options?.includeHeadRepository,
     });

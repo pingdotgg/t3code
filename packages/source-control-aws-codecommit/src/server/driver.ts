@@ -29,28 +29,49 @@ export const makeInstance = Effect.all({
       AWS_SECRET_ACCESS_KEY: Redacted.make(""),
       AWS_SESSION_TOKEN: Redacted.make(""),
       AWS_SECURITY_TOKEN: Redacted.make(""),
+      AWS_WEB_IDENTITY_TOKEN_FILE: Redacted.make(""),
+      AWS_ROLE_ARN: Redacted.make(""),
+      AWS_ROLE_SESSION_NAME: Redacted.make(""),
     };
-    return Effect.fn("CodeCommit.agentEnvironment")(
-      function* (cwd: string) {
-        const { profile, region } = yield* cli.configuration;
-        const remote = yield* git.resolvePrimaryRemoteName(cwd);
-        const url = yield* git.readConfigValue(cwd, "remote." + remote + ".url");
-        const target = url && remoteTarget(url);
-        if (!target) return profile ? clearedKeys : {};
+    return Effect.fn("CodeCommit.agentEnvironment")(function* (
+      cwd: string,
+    ): Effect.fn.Return<Readonly<Record<string, Redacted.Redacted<string>>>> {
+      const config = yield* cli.configuration.pipe(Effect.option);
+      if (Option.isNone(config)) {
         return {
-          ...(profile
-            ? {
-                AWS_PROFILE: Redacted.make(profile),
-                AWS_DEFAULT_PROFILE: Redacted.make(profile),
-                ...clearedKeys,
-                ...(yield* roleEnvironment(profile)),
-              }
-            : {}),
-          AWS_REGION: Redacted.make(target.region || region),
+          ...clearedKeys,
+          ...RoleCredentials.unavailableProfileEnvironment("t3-codecommit-invalid-settings"),
         };
-      },
-      Effect.orElseSucceed(() => clearedKeys),
-    );
+      }
+      const { profile, region } = config.value;
+      const remoteUrl = yield* git.resolvePrimaryRemoteName(cwd).pipe(
+        Effect.flatMap((remote) => git.readConfigValue(cwd, "remote." + remote + ".url")),
+        Effect.option,
+      );
+      if (Option.isNone(remoteUrl) || !remoteUrl.value) {
+        return profile
+          ? {
+              ...clearedKeys,
+              ...RoleCredentials.unavailableProfileEnvironment(
+                "t3-codecommit-remote-lookup-failed",
+              ),
+            }
+          : {};
+      }
+      const target = remoteTarget(remoteUrl.value);
+      if (!target) return profile ? clearedKeys : {};
+      return {
+        ...(profile
+          ? {
+              AWS_PROFILE: Redacted.make(profile),
+              AWS_DEFAULT_PROFILE: Redacted.make(profile),
+              ...clearedKeys,
+              ...(yield* roleEnvironment(profile)),
+            }
+          : {}),
+        AWS_REGION: Redacted.make(target.region || region),
+      };
+    });
   }),
   discovery: Effect.gen(function* () {
     const host = yield* SourceControlHost;

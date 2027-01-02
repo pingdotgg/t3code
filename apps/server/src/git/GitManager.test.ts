@@ -1092,7 +1092,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("checks beyond bounded status results before cleaning up a merged branch", () =>
+  it.effect("checks beyond bounded status results before settling a merged branch", () =>
     Effect.gen(function* () {
       const cwd = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(cwd);
@@ -1112,17 +1112,15 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       const { manager, providerCalls } = yield* makeManager({
         providerScenario: {
           headBranchProbe: () => ({ headSelectors: [branch], limit: 10, scanLimit: 10 }),
-          prListSequence: [
-            [merged],
-            [
-              {
-                ...merged,
-                number: 2,
-                url: "https://github.com/team/repo/pull/2",
-                baseRefName: "release",
-                state: "open",
-              },
-            ],
+          prListSequence: [[merged]],
+          prListOtherwise: [
+            {
+              ...merged,
+              number: 2,
+              url: "https://github.com/team/repo/pull/2",
+              baseRefName: "release",
+              state: "open",
+            },
           ],
         },
       });
@@ -1130,13 +1128,16 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         (yield* manager.branchPullRequest({ cwd, branch }, { confirmTerminal: false }))?.state,
       ).toBe("merged");
       expect(
+        (yield* manager.branchPullRequest({ cwd, branch }, { freshGitState: true }))?.state,
+      ).toBe("open");
+      expect(
         (yield* manager.branchPullRequest({ cwd, branch }, { includeHeadRepository: true }))?.state,
       ).toBe("open");
       expect(
         providerCalls.flatMap((call) =>
           call.operation === "listChangeRequests" ? [call.state] : [],
         ),
-      ).toEqual(["all", "open"]);
+      ).toEqual(["all", "open", "open"]);
     }),
   );
 

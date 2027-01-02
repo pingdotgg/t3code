@@ -135,8 +135,11 @@ export function pullRequestObservationReference(
     ? sourceControlClients.get(identity.provider).repositorySelector?.(identity)
     : undefined;
   if (selector !== undefined && !reference.repository.includes("/")) {
+    const repositoryHost = reference.host ?? host ?? undefined;
     if (
-      selector?.toLowerCase() !== reference.repository.toLowerCase() ||
+      selector === null ||
+      sourceControlClients.repositorySpelling(repositoryHost, selector) !==
+        sourceControlClients.repositorySpelling(repositoryHost, reference.repository) ||
       (reference.host !== undefined && reference.host.toLowerCase() !== host)
     )
       return reference;

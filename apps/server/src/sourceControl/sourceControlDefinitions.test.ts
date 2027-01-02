@@ -50,6 +50,11 @@ it.each([
     'aws --cli-connect-timeout 60 codecommit merge-pull-request-by-squash --pull-request-id="19"',
     [19],
   ],
+  [
+    'aws --cli-read-timeout 60 codecommit merge-pull-request-by-squash --pull-request-id "$PR_ID"',
+    "any",
+  ],
+  ['gh pr merge 19 --subject "--id=22"', [19]],
   ["gh pr merge 19 --squash", [19]],
   ['/bin/zsh -lc "gh pr merge 19"', [19]],
   ["gh pr close https://github.com/o/r/pull/19 && gh pr merge 20", [19, 20]],
@@ -87,8 +92,10 @@ it("matches regional CodeCommit remotes and console links without changing the r
   const definition = sourceControlDefinitions.findByRepositoryKey(key)!;
   expect(definition.kind).toBe("aws-codecommit");
   expect(key).toBe(host + "/v1/repos/MyRepo");
+  expect(sourceControlDefinitions.repositorySpelling(undefined, "Acme/Web")).toBe("acme/web");
+  expect(sourceControlDefinitions.repositorySpelling(host, "MyRepo")).toBe("MyRepo");
   expect(sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl.toLowerCase())).not.toBe(key);
-  const input = { host, repository: "v1/repos/myrepo", remoteUrl };
+  const input = { host, repository: "v1/repos/MyRepo", remoteUrl };
   const url = definition.changeRequestUrl({ ...input, number: 7 })!;
   expect(url).toContain("/repositories/MyRepo/pull-requests/7/");
   const parsed = definition.parseChangeRequestUrl(new URL(url))!;

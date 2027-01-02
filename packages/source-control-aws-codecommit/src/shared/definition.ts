@@ -80,18 +80,10 @@ function keyOf(key: string) {
   return region && name ? gitHost(region) + "/v1/repos/" + name : null;
 }
 
-function linkTarget(host: string, path: string, remoteUrl?: string) {
+function linkTarget(host: string, path: string) {
   const region = regionOf(host);
   const name = repositoryName(path);
-  if (!region || !name) return null;
-  const remote = remoteUrl && remoteTarget(remoteUrl);
-  return {
-    region,
-    name:
-      remote && remote.region === region && remote.repository.toLowerCase() === name.toLowerCase()
-        ? remote.repository
-        : name,
-  };
+  return region && name ? { region, name } : null;
 }
 function consoleRegion(url: URL) {
   if (url.protocol !== "https:" || url.port) return null;
@@ -161,14 +153,14 @@ export const definition = defineSourceControl({
     const value = displayName || name || "";
     return repositoryName(value);
   },
-  changeRequestUrl: ({ host, repository, number, remoteUrl }) => {
-    const target = linkTarget(host, repository, remoteUrl);
+  changeRequestUrl: ({ host, repository, number }) => {
+    const target = linkTarget(host, repository);
     return target && Number.isSafeInteger(number) && number > 0
       ? consoleUrl(target.region, target.name, `pull-requests/${number}/details`)
       : null;
   },
-  commitUrl: ({ host, repository, sha, remoteUrl }) => {
-    const target = linkTarget(host, repository, remoteUrl);
+  commitUrl: ({ host, repository, sha }) => {
+    const target = linkTarget(host, repository);
     return target ? consoleUrl(target.region, target.name, `commit/${sha}`) : null;
   },
   parseCommitUrl: (url) => {
@@ -189,6 +181,7 @@ export const definition = defineSourceControl({
   changeRequestUrlFromReferenceAutolink: () => null,
   changeRequestActions: new Set(["close", "merge"] as const),
   checkoutCommand: () => null,
+  changeRequestCloseIdFlag: "--pull-request-id",
   changeRequestCloseCommand:
     /\baws(?:[ \t]+--(?:(?:profile|region|output|query|endpoint-url|ca-bundle|cli-read-timeout|cli-connect-timeout|cli-binary-format|color)(?:=|[ \t]+)(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|"']+)|debug|no-verify-ssl|no-paginate|no-sign-request|no-cli-pager|(?:no-)?cli-auto-prompt))*[ \t]+codecommit[ \t]+(?:merge-pull-request-by-(?:fast-forward|squash|three-way)\b|update-pull-request-status\b(?=[^;&|\n]*--pull-request-status(?:=|[ \t]+)["']?CLOSED\b))/u,
   authorProfileUrl: () => null,

@@ -356,6 +356,8 @@ export interface SourceControlDefinition {
    * sends T3 no notification of its own. Absent for a host with no such CLI.
    */
   readonly changeRequestCloseCommand?: RegExp;
+  /** Set when the CLI takes its change request number through a named option. */
+  readonly changeRequestCloseIdFlag?: string;
   /**
    * Matches a shell command that opens a change request with this host's CLI and prints its URL
    * on a line of its own. Absent for a host with no such CLI.
@@ -797,6 +799,7 @@ export interface SourceControlDefinitionRegistry {
   readonly recognizeRemote: (remoteUrl: string) => SourceControlProviderInfo | null;
   /** `normalizeGitRemoteUrl`, in the spelling the remote's host uses on the web. */
   readonly repositoryKeyFromRemote: (remoteUrl: string) => string;
+  readonly repositorySpelling: (host: string | undefined, repository: string) => string;
   readonly canonicalRepositoryKey: (key: string) => string;
   /** The host that has more than one spelling of `key`, if any does. */
   readonly findByRepositoryKey: (key: string) => SourceControlDefinition | undefined;
@@ -864,8 +867,8 @@ export function makeSourceControlDefinitionRegistry(
   const canonicalKeyPath = (key: string) => {
     const slash = key.indexOf("/");
     return slash < 0
-      ? key
-      : `${key.slice(0, slash)}/${canonicalRepositoryPath(key.slice(slash + 1))}`;
+      ? key.toLowerCase()
+      : `${key.slice(0, slash).toLowerCase()}/${canonicalRepositoryPath(key.slice(slash + 1))}`;
   };
   const repositoryKeyOwner = (written: string) => {
     const key = canonicalKeyPath(written);
@@ -1039,6 +1042,14 @@ export function makeSourceControlDefinitionRegistry(
         if (spelled != null) return spelled;
       }
       return key;
+    },
+    repositorySpelling: (host, repository) => {
+      const lower = repository.toLowerCase();
+      return host &&
+        lower !== repository &&
+        repositoryKeyOwner(`${host}/${repository}`)?.definition.caseSensitiveRepositoryNames
+        ? repository
+        : lower;
     },
     canonicalRepositoryKey: (key) => repositoryKeyOwner(key)?.canonical ?? canonicalKeyPath(key),
     findByRepositoryKey: (key) => repositoryKeyOwner(key)?.definition,

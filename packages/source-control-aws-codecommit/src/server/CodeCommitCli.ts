@@ -8,7 +8,6 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { isMissingExecutable } from "@t3tools/source-control-core/server/discovery";
-import { readSourceControlHostSettings } from "@t3tools/source-control-core/shared/definition";
 
 import { definition, settings as settingsSchema } from "../shared/definition.ts";
 
@@ -72,12 +71,9 @@ export class CodeCommitCli extends Context.Service<CodeCommitCli>()(
       const configuration = host.settings.get.pipe(
         Effect.flatMap((value) => {
           const saved = value.sourceControlHosts[definition.kind];
-          const config = readSourceControlHostSettings(settingsSchema, saved);
-          // Never silently switch accounts if a saved profile or region is malformed.
-          if (
-            (saved?.profile !== undefined && saved.profile !== config.profile) ||
-            (saved?.region !== undefined && saved.region !== config.region)
-          )
+          const config = Schema.decodeOption(settingsSchema)(saved ?? {});
+          // Never silently switch accounts if saved settings are malformed.
+          if (config._tag === "None")
             return Effect.fail(
               new CodeCommitCliError({
                 operation: "settings",
@@ -86,7 +82,7 @@ export class CodeCommitCli extends Context.Service<CodeCommitCli>()(
                 detail: "Check the AWS profile and region in source control settings.",
               }),
             );
-          return Effect.succeed(config);
+          return Effect.succeed(config.value);
         }),
       );
       const run = Effect.fn("CodeCommitCli.run")(function* (input: CodeCommitCommandInput) {

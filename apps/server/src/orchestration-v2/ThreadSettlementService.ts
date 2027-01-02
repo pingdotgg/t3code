@@ -782,7 +782,7 @@ export const make = Effect.gen(function* () {
       // that would settle it is confirmed against fresh git state.
       const remembered = yield* git.branchPullRequest(
         { cwd, branch: thread.branch },
-        { refresh, confirmTerminal: false },
+        { refresh, confirmTerminal: refresh },
       );
       noPullRequestRechecks.record(key, nowMs, remembered !== null);
       const result = yield* branchSettlementResult(remembered, explicitlyLinked);

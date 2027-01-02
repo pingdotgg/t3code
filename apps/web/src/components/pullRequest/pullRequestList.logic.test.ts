@@ -17,12 +17,14 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   matchesPullRequestFilters,
+  matchingSelectedPullRequestUrl,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
   pullRequestStatsBatches,
   pullRequestStatsKeysToRequest,
   mergePullRequestDiffStats,
+  pullRequestDiffStatKey,
   partitionPullRequestsWithPriority,
   pullRequestAuthorChoices,
   rankPullRequestMatches,
@@ -706,6 +708,83 @@ describe("findProjectForRepository", () => {
         selectedEnvironmentId: "env-connecting",
       }),
     ).toBeUndefined();
+  });
+
+  it("matches CodeCommit repositories case-sensitively while keeping GitHub case-insensitive", () => {
+    const codeCommitHost = "git-codecommit.eu-west-1.amazonaws.com";
+    const codeCommitProject = (id: string, name: string) => ({
+      id,
+      environmentId: ENV_1,
+      repositoryIdentity: {
+        canonicalKey: `${codeCommitHost}/v1/repos/${name}`,
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: `https://${codeCommitHost}/v1/repos/${name}`,
+        },
+        provider: SourceControlProviderKind.make("aws-codecommit"),
+        displayName: name,
+      },
+    });
+    const githubProject = {
+      id: "gh",
+      environmentId: ENV_1,
+      repositoryIdentity: {
+        canonicalKey: "github.com/acme/api",
+        locator: { source: "git-remote" as const, remoteName: "origin", remoteUrl: "" },
+        provider: SourceControlProviderKind.make("github"),
+        displayName: "Acme/Api",
+      },
+    };
+    const upper = codeCommitProject("cc-upper", "MyRepo");
+    const lower = codeCommitProject("cc-lower", "myrepo");
+    const projects = [upper, lower, githubProject];
+
+    expect(findProjectForRepository(projects, { host: codeCommitHost, repository: "myrepo" })).toBe(
+      lower,
+    );
+    expect(findProjectForRepository(projects, { host: codeCommitHost, repository: "MyRepo" })).toBe(
+      upper,
+    );
+    expect(findProjectForRepository(projects, { repository: "myrepo" })).toBe(lower);
+    expect(
+      findProjectForRepository(projects, { host: codeCommitHost, repository: "MYREPO" }),
+    ).toBeUndefined();
+    expect(findProjectForRepository(projects, { host: "github.com", repository: "ACME/API" })).toBe(
+      githubProject,
+    );
+    expect(
+      pullRequestDiffStatKey({
+        environmentId: ENV_1,
+        projectId: "cc-upper",
+        host: codeCommitHost,
+        repository: "MyRepo",
+        number: 7,
+      }),
+    ).not.toBe(
+      pullRequestDiffStatKey({
+        environmentId: ENV_1,
+        projectId: "cc-upper",
+        host: codeCommitHost,
+        repository: "myrepo",
+        number: 7,
+      }),
+    );
+    const lowerUrl =
+      "https://eu-west-1.console.aws.amazon.com/codesuite/codecommit/repositories/myrepo/pull-requests/7/details?region=eu-west-1";
+    expect(
+      matchingSelectedPullRequestUrl({ selectedUrl: lowerUrl, repository: "MyRepo", number: 7 }),
+    ).toBeUndefined();
+    expect(
+      matchingSelectedPullRequestUrl({ selectedUrl: lowerUrl, repository: "myrepo", number: 7 }),
+    ).toBe(lowerUrl);
+    expect(
+      matchingSelectedPullRequestUrl({
+        selectedUrl: "https://github.com/Acme/Api/pull/42",
+        repository: "acme/api",
+        number: 42,
+      }),
+    ).toBe("https://github.com/Acme/Api/pull/42");
   });
 });
 

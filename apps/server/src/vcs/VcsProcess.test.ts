@@ -647,9 +647,12 @@ it.effect("scopes the selected CodeCommit helper to AWS even with an exact regio
     expect((yield* fill(host)).stdout).toContain("username=sandbox");
     expect((yield* fill("example.org")).stdout).toContain("username=existing");
     expect(
-      VcsProcess.serverGitConfigEnv({ AWS_PROFILE: "inherited" }, "linux", "")
-        .T3_CODECOMMIT_PROFILE,
-    ).toBe("inherited");
+      VcsProcess.serverGitConfigEnv(
+        { AWS_PROFILE: "inherited", AWS_ACCESS_KEY_ID: "ambient" },
+        "linux",
+        "",
+      ).T3_CODECOMMIT_PROFILE,
+    ).toBeUndefined();
   }).pipe(
     Effect.provide(
       Layer.mergeAll(layerLive, NodeServices.layer, ServerSettingsService.layerTest()),

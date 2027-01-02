@@ -28,6 +28,7 @@ import {
   findProjectForRepository,
   findScopedProject,
   matchesPullRequestFilters,
+  matchingSelectedPullRequestUrl,
   readPullRequestDiffStat,
   pullRequestEntryKey,
   pullRequestEntryViewer,
@@ -154,15 +155,11 @@ export function usePullRequestScope(
     .map(({ environmentId, projectIds }) => `${environmentId}#${projectIds?.join("+") ?? "*"}`)
     .join("|");
   // The URL is user-controlled and stands in for the PR link until detail loads.
-  const selectedLink = search.selectedUrl
-    ? sourceControlClients.parseChangeRequestUrl(search.selectedUrl)?.link
-    : undefined;
-  const selectedUrl =
-    selectedLink !== undefined &&
-    selectedLink.number === search.number &&
-    selectedLink.repository.toLowerCase() === search.repository?.toLowerCase()
-      ? search.selectedUrl
-      : undefined;
+  const selectedUrl = matchingSelectedPullRequestUrl({
+    selectedUrl: search.selectedUrl,
+    repository: search.repository,
+    number: search.number,
+  });
   const linkedSelection =
     search.repository && search.number && selectedProject
       ? {

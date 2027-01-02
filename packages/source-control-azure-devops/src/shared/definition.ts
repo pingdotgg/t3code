@@ -158,6 +158,7 @@ export const definition = defineSourceControl({
   ] as const),
   checkoutCommand: ({ number }) => `az repos pr checkout --id ${number}`,
   // Completing or abandoning is a status change, the same `update` this package runs.
+  changeRequestCloseIdFlag: "--id",
   changeRequestCloseCommand:
     /\baz\s+repos\s+pr\s+update\b[^;&|]*--status[\s=]+["']?(?:completed|abandoned)\b/u,
   authorProfileUrl: () => null,

@@ -70,6 +70,7 @@
   "795d518c8f085157": ["Instala ", ["fj"], " 0.6 o posterior desde ", ["fjUrl"], " y ejecuta ", ["fjLogin"], ", o instala ", ["gt"], " 2.0 o posterior desde ", ["gtUrl"], " y ejecuta ", ["gtLogin"], " para cada servidor de Forgejo o Gitea."],
   "b7670144df114730": ["Instala la CLI de GitCafe con ", ["install"], " y ejecuta ", ["login"], ", guarda un token en Ajustes o define ", ["variable"], " en el servidor."],
   "95195e5e89d4070e": ["Instala la CLI de TanStack Source con ", ["install"], " y ejecuta ", ["login"], ", guarda un token en Ajustes o define ", ["variable"], " en el servidor."],
+  "b59c66b6621cdb39": "Instala AWS CLI v2 y configura un perfil con acceso a CodeCommit.",
   "178bd873eaeb52d1": "Activado",
   "bb037186150844ec": "Desactivado",
   "a279312cbf1d834e": "En espera en el hilo original",

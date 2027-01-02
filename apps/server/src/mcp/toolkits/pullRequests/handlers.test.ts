@@ -1234,6 +1234,43 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         expect(projectAsked).toMatchObject([
           { host: "github.com", repository: "t3tools/t3code", number: 55282 },
         ]);
+
+        // CodeCommit linked PR matching preserves repository casing while GitHub stays case-insensitive.
+        const ccHost = "git-codecommit.eu-west-1.amazonaws.com";
+        const ccUpper = {
+          ...linked,
+          host: ccHost,
+          repository: "v1/repos/MyRepo",
+          number: 7,
+          url: "https://eu-west-1.console.aws.amazon.com/codesuite/codecommit/repositories/MyRepo/pull-requests/7/details?region=eu-west-1",
+        };
+        const ccLower = {
+          ...linked,
+          host: ccHost,
+          repository: "v1/repos/myrepo",
+          number: 7,
+          url: "https://eu-west-1.console.aws.amazon.com/codesuite/codecommit/repositories/myrepo/pull-requests/7/details?region=eu-west-1",
+        };
+        const ccAsked: Array<PullRequestRef> = [];
+        const ccHarness = yield* makeHarness({
+          project: { ...makeProject(), repositoryIdentity: null },
+          thread: makeThread([ccUpper, ccLower, linked]),
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => ccAsked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+          },
+        });
+        yield* ccHarness.call("pull_request_read", { repository: "v1/repos/MyRepo", number: 7 });
+        yield* ccHarness.call("pull_request_read", { repository: "myrepo", number: 7 });
+        yield* ccHarness.call("pull_request_read", {
+          repository: "PingDotGG/T3Code",
+          number: 55282,
+        });
+        expect(ccAsked).toMatchObject([
+          { host: ccHost, repository: "v1/repos/MyRepo", number: 7 },
+          { host: ccHost, repository: "v1/repos/myrepo", number: 7 },
+          { host: "github.com", repository: "pingdotgg/t3code", number: 55282 },
+        ]);
       }),
     );
 

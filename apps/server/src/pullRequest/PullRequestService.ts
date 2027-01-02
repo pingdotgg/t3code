@@ -494,13 +494,7 @@ function parseListCursor(raw: string): ListCursor | null {
   };
 }
 
-function repositorySpelling(host: string | undefined, repository: string) {
-  if (host === undefined || repository === repository.toLowerCase()) return repository;
-  return sourceControlDefinitions.findByRepositoryKey(`${host}/${repository}`)
-    ?.caseSensitiveRepositoryNames
-    ? repository
-    : repository.toLowerCase();
-}
+const { repositorySpelling } = sourceControlDefinitions;
 
 function listCursorKey(host: string, repository: string): string {
   return `${host} ${repositorySpelling(host, repository)}`;

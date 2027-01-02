@@ -396,6 +396,27 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
   }),
 );
 
+it.effect("preserves the exact CodeCommit repository for number and name targets", () =>
+  Effect.gen(function* () {
+    const host = "git-codecommit.us-east-1.amazonaws.com";
+    const repository = "v1/repos/MyRepo";
+    const checkout = project({
+      id: "p1",
+      title: "web",
+      workspaceRoot: "/w",
+      host,
+      repository,
+      provider: "aws-codecommit",
+      remoteUrl: `https://${host}/${repository}`,
+    });
+    for (const name of [undefined, "MyRepo", "myrepo"]) {
+      const target = yield* resolveTarget({ number: 7, repository: name }, checkout);
+      expect(target.repository).toBe("v1/repos/" + (name ?? "MyRepo"));
+      expect(target.url).toContain("/repositories/" + (name ?? "MyRepo") + "/");
+    }
+  }),
+);
+
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
