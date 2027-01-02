@@ -215,10 +215,11 @@ class GlobalVoiceSession {
     if (focused) focusedOwners.add(ownerKey);
     else focusedOwners.delete(ownerKey);
     // A send never fires into a draft the user has left.
-    const pending = this.snapshot.pendingSend;
-    const dropsSend = !focused && pending?.ownerKey === ownerKey;
-    this.publish({ ...this.snapshot, focusedOwners, pendingSend: dropsSend ? null : pending });
-    if (dropsSend && pending.committed) this.announceFinished();
+    const pendingSend =
+      !focused && this.snapshot.pendingSend?.ownerKey === ownerKey
+        ? null
+        : this.snapshot.pendingSend;
+    this.publish({ ...this.snapshot, focusedOwners, pendingSend });
   }
 
   start(requested: VoiceInputTarget): Promise<void> {
@@ -268,14 +269,7 @@ class GlobalVoiceSession {
   }
 
   cancelPendingSend(ownerKey: string): void {
-    const pending = this.snapshot.pendingSend;
-    if (pending?.ownerKey !== ownerKey) return;
-    this.setPendingSend(null);
-    if (pending.committed) this.announceFinished();
-  }
-
-  private announceFinished(): void {
-    t3Platform().announceForAccessibility(m(msg("Voice input finished")));
+    if (this.snapshot.pendingSend?.ownerKey === ownerKey) this.setPendingSend(null);
   }
 
   cancel(ownerKey?: string | null): void {
@@ -364,11 +358,10 @@ class GlobalVoiceSession {
       readDraft: () => this.target?.readDraft() ?? null,
       commitDraft: (text, selection) => this.target?.commitDraft(text, selection),
       onDraftCommitted: () => {
+        t3Platform().announceForAccessibility(m(msg("Voice input finished")));
         const pending = this.snapshot.pendingSend;
         if (pending !== null && pending.ownerKey === this.target?.ownerKey) {
           this.snapshot = { ...this.snapshot, pendingSend: { ...pending, committed: true } };
-        } else {
-          this.announceFinished();
         }
       },
       onStateChange: (state) => this.handleStateChange(state),

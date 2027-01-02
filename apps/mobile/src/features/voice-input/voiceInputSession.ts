@@ -149,7 +149,7 @@ export class VoiceInputSession {
       },
       onDraftCommitted: () => {
         if (this.pendingSend?.ownerKey === this.ownerKey) this.pendingSend.committed = true;
-        else dependencies.announceFinished();
+        dependencies.announceFinished();
       },
     });
   }

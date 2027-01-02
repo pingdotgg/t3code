@@ -333,7 +333,6 @@ export class VoiceInputSession {
         }
       },
       onDraftCommitted: () => {
-        if (this.pendingSubmission?.ownerKey === this.target?.ownerKey) return;
         void getMessages().then((m) => announce(m(msg("Voice input finished")), "voice-input"));
       },
       onStateChange: (state) => {
