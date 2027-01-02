@@ -633,7 +633,7 @@ describe("Antigravity tool results", () => {
       }
       expect(toolCall.status).toBe("completed");
       expect(acpToolCallDiffPatch(toolCall.data.content)).toBe(
-        `--- ${path}\n+++ ${path}\n@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`,
+        `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -10,1 +10,1 @@\n-const target = 10;\n+const target = 100;\n`,
       );
     }
     // Full-access edits arrive path-only; no hunk is offered instead of the tool's status text.
