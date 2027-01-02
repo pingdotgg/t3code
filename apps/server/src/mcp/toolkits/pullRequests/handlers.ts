@@ -864,10 +864,9 @@ const make = Effect.gen(function* () {
       known !== undefined
         ? { url: known.url, repository: known.repository, number: known.number }
         : { number: input.number, repository: targetRepository };
-    const target =
-      input.number === undefined
-        ? yield* branchTarget(thread, project)
-        : yield* resolveTarget(named, project);
+    const target = namesPullRequest(input)
+      ? yield* resolveTarget(named, project)
+      : yield* branchTarget(thread, project);
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
