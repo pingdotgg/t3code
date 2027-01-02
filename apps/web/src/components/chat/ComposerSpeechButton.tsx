@@ -86,7 +86,7 @@ type SpeechControlsProps = {
   size?: "default" | "compact" | undefined;
   /**
    * Errors, a model download and transcript cleanup report in `ComposerSpeechNotice`, floating
-   * beside this control, so the control keeps one size in every state: the size of the Send
+   * above the composer, so the control keeps one size in every state: the size of the Send
    * button it sits next to.
    */
   floatingStatus?: boolean | undefined;
@@ -174,7 +174,7 @@ export function ComposerSpeechControls(
   props: SpeechControlsProps & { onCancel(): void; onSkipPostProcessing(): void },
 ) {
   const gt = useGT();
-  // With a floating status, ComposerSpeechNotice shows (and clears) the note instead.
+  // With a floating status, ComposerSpeechNotice shows the note and its owner clears it.
   const heardNothing = useQuietNoSpeech(
     props.floatingStatus ? IDLE_VOICE_STATE : props.state,
     props.onCancel,
@@ -223,7 +223,7 @@ export function ComposerSpeechControls(
   );
 }
 
-/** A first-use model download, reported where the mic sits until dictation can start. */
+/** A first-use model download, reported above the composer until dictation can start. */
 function ComposerSpeechDownload(props: {
   progress: NonNullable<DownloadProgress>;
   onCancel(): void;
@@ -340,7 +340,7 @@ export function ComposerSpeechNotice(props: {
   const gt = useGT();
   const m = useMessages();
   const { phase } = props.state;
-  const heardNothing = useQuietNoSpeech(props.state, props.onCancel);
+  const heardNothing = phase === "error" && props.state.errorCode === "no-speech";
 
   const content =
     phase === "idle" && props.download ? (
@@ -383,8 +383,9 @@ export function ComposerSpeechNotice(props: {
       </VoiceInputPill>
     ) : null;
   // The capsules are translucent; this backs them so text under the notice does not show through.
+  // In a short window the notice can lie over the header, whose drag region would take its clicks.
   return content ? (
-    <div className="absolute end-0 bottom-full z-20 mb-2 w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg">
+    <div className="pointer-events-auto w-max max-w-[min(22rem,100%)] rounded-full bg-popover shadow-lg [-webkit-app-region:no-drag]">
       {content}
     </div>
   ) : null;

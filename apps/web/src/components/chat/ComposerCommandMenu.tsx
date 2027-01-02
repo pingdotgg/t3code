@@ -128,6 +128,8 @@ const MAX_PLAIN_ROWS = 50;
 /** Whether the highlighted row's description tooltip was closed. Only that row reads it. */
 const DescriptionDismissedContext = createContext(false);
 
+const DICTATION_PILL_ABOVE_MENU =
+  '[data-composer-drawer-layer="true"] [data-chat-composer-dictation-pill="true"]';
 const HIDDEN_BY_MODAL = '[aria-hidden="true"], [inert]';
 
 function isOwnFocusTarget(list: HTMLElement, listId: string, node: EventTarget | null) {
@@ -201,6 +203,8 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
     const list = listRef.current;
     const composerForm = props.composerFormRef.current;
     if ((list && path.includes(list)) || (composerForm && path.includes(composerForm))) return;
+    // Closing the menu moves the dictation pill, which would drop a press on its buttons.
+    if (event.target instanceof Element && event.target.closest(DICTATION_PILL_ABOVE_MENU)) return;
     props.onDismiss();
   });
 
