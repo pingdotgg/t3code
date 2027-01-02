@@ -17,6 +17,8 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { PullRequestOperationError, type PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,6 +26,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -35,6 +39,7 @@ import {
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PendingSettleScripts from "./PendingSettleScripts.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -590,6 +595,145 @@ it.effect("a shared branch lookup settles only threads that linked the PR before
         store.getThread(id).pipe(Effect.map((thread) => thread.settledAt !== null)),
       );
       assert.deepEqual(settled, [owner, missingTime, stack]);
+    }).pipe(Effect.provide(dependencies));
+  }),
+);
+
+it.effect("a scheduled sweep waits before it reads a pull request that failed to load again", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const projectId = ProjectId.make("project:settlement");
+    const merge = yield* Deferred.make<void>();
+    const mergeHandled = yield* Deferred.make<void>();
+    const reads: Array<number> = [];
+    const readStarted = yield* Queue.unbounded<number>();
+    const readable = new Set<number>();
+    const mergedAt = DateTime.formatIso(now);
+    const reference = (number: number) => ({
+      projectId,
+      repository: "owner/repository",
+      number,
+      url: pullRequestLink(number).url,
+    });
+    const dependencies = Layer.mergeAll(
+      PendingSettleScripts.layer,
+      gitManagerTestLayer(),
+      pullRequestServiceTestLayer({
+        summary: ({ number }) =>
+          Effect.suspend(() => {
+            reads.push(number);
+            Queue.offerUnsafe(readStarted, number);
+            return readable.has(number)
+              ? Effect.succeed({
+                  ...reference(number),
+                  provider: SourceControlProviderKind.make("github"),
+                  title: "Change",
+                  state: "merged",
+                  headBranch: "feature",
+                  baseBranch: "main",
+                  updatedAt: mergedAt,
+                  mergedAt,
+                } satisfies PullRequestSummary)
+              : Effect.fail(
+                  new PullRequestOperationError({
+                    operation: "summary",
+                    detail: "No project serves this repository.",
+                  }),
+                );
+          }),
+        subscribeMerges: Effect.succeed(
+          Stream.fromEffect(
+            Deferred.await(merge).pipe(Effect.as({ ...reference(2), mergedAt })),
+          ).pipe(Stream.concat(Stream.fromEffectDrain(Deferred.succeed(mergeHandled, undefined)))),
+        ),
+      }),
+    ).pipe(
+      Layer.provideMerge(
+        makeMcpTestBaseLayer({
+          settings: { sidebarAutoSettleOnMerge: true, sidebarAutoSettleAfterDays: 30 },
+        }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const fs = yield* FileSystem.FileSystem;
+      yield* projects.create({
+        projectId,
+        commandId: CommandId.make("settlement:failed-read-project"),
+        title: "Project",
+        workspaceRoot: yield* fs.makeTempDirectoryScoped(),
+      });
+      const create = (number: number) =>
+        createThread(`failed-read-${number}`, {
+          branch: null,
+          branchPullRequest: reference(number),
+        });
+      const scheduled = yield* create(1);
+      const merged = yield* create(2);
+      const closedInShell = yield* create(3);
+      const settled = (threadId: ThreadId) =>
+        store.getThread(threadId).pipe(Effect.map((thread) => thread.settledAt !== null));
+      const service = yield* ThreadSettlementService.make;
+      const passMinute = TestClock.adjust("1 minute").pipe(Effect.andThen(service.drain));
+      yield* service.start();
+      yield* Queue.takeN(readStarted, 3);
+      yield* service.drain;
+      assert.deepEqual(reads.toSorted(), [1, 2, 3]);
+
+      for (let minute = 1; minute < 4; minute++) yield* passMinute;
+      assert.deepEqual(reads.toSorted(), [1, 2, 3]);
+
+      // A merge or close the agent ran in its shell is read at once.
+      readable.add(3);
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:failed-read-shell-merge"),
+            type: "turn-item.updated",
+            threadId: closedInShell,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:failed-read-shell-merge"),
+              threadId: closedInShell,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              type: "command_execution",
+              status: "completed",
+              title: null,
+              startedAt: old,
+              completedAt: old,
+              updatedAt: old,
+              input: "gh pr merge 3",
+            },
+          },
+        ],
+      });
+      assert.equal(yield* Queue.take(readStarted), 3);
+      yield* service.drain;
+      assert.deepEqual(reads.toSorted(), [1, 2, 3, 3]);
+      assert.isTrue(yield* settled(closedInShell));
+      assert.isFalse(yield* settled(scheduled));
+
+      // Five minutes after the failure, a scheduled sweep reads it again and settles it.
+      readable.add(1);
+      yield* passMinute;
+      yield* passMinute;
+      yield* Queue.takeN(readStarted, 2);
+      yield* service.drain;
+      assert.isTrue(yield* settled(scheduled));
+      assert.isFalse(yield* settled(merged));
+
+      // A merge event settles its thread without a read, while that read is still waiting.
+      yield* Deferred.succeed(merge, undefined);
+      yield* Deferred.await(mergeHandled);
+      assert.isTrue(yield* settled(merged));
     }).pipe(Effect.provide(dependencies));
   }),
 );

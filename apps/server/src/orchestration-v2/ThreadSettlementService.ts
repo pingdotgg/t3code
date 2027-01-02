@@ -439,6 +439,9 @@ export const make = Effect.gen(function* () {
   // Each summary read can be a host CLI process (one `az` per read on Azure DevOps), so a quiet
   // open pull request is read on the sync reactor's quiet cadence rather than every sweep.
   const quietOpenReadAt = new Map<string, number>();
+  // A pull request that could not be read, for example because its remote was removed, waits as long
+  // before a scheduled sweep tries it again. A merge, a shell close and its thread's events do not wait.
+  const failedReadAt = new Map<string, number>();
   const quietReadKey = (reference: {
     readonly projectId: string;
     readonly repository: string;
@@ -451,6 +454,7 @@ export const make = Effect.gen(function* () {
   const pauseQuietReads = Effect.fn("ThreadSettlementServiceV2.pauseQuietReads")(function* () {
     quietPausedAtMs = DateTime.toEpochMillis(yield* DateTime.now);
     quietOpenReadAt.clear();
+    failedReadAt.clear();
   });
   const terminals = yield* TerminalManager.TerminalManager;
   const projectScripts = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
@@ -484,8 +488,10 @@ export const make = Effect.gen(function* () {
     if (threads.length === 0) return;
     let projectShells = threadId === undefined ? yield* projectStore.listShells() : [];
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-    for (const [key, readAtMs] of quietOpenReadAt) {
-      if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) quietOpenReadAt.delete(key);
+    for (const readAt of [quietOpenReadAt, failedReadAt]) {
+      for (const [key, readAtMs] of readAt) {
+        if (nowMs - readAtMs >= QUIET_SYNC_INTERVAL_MS) readAt.delete(key);
+      }
     }
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
@@ -709,10 +715,22 @@ export const make = Effect.gen(function* () {
           reference.projectId === mergedPullRequest.projectId &&
           reference.repository.toLowerCase() === mergedPullRequest.repository.toLowerCase() &&
           reference.number === mergedPullRequest.number;
+        const readKey = quietReadKey(reference);
+        if (
+          mergedPullRequest === null &&
+          threadId === undefined &&
+          failedReadAt.has(readKey) &&
+          !group.some((member) => shellClosedThreads.has(member.id))
+        ) {
+          return undefined;
+        }
+        const recordFailedRead = Effect.sync(() => {
+          if (nowMs - quietPausedAtMs >= QUIET_SYNC_INTERVAL_MS) failedReadAt.set(readKey, nowMs);
+        });
         if (!matchesMerge && !projects.has(reference.projectId)) {
+          yield* recordFailedRead;
           return yield* Effect.die(new Error("linked pull request project not found"));
         }
-        const readKey = quietReadKey(reference);
         const shellClosed =
           group.filter((member) => shellClosedThreads.delete(member.id)).length > 0;
         if (shellClosed) quietOpenReadAt.delete(readKey);
@@ -725,14 +743,17 @@ export const make = Effect.gen(function* () {
               closedAt: null,
               mergedAt: mergedPullRequest.mergedAt,
             } satisfies SettlementPullRequest)
-          : yield* pullRequests.summary(
-              {
-                projectId: reference.projectId,
-                repository: reference.repository,
-                number: reference.number,
-              },
-              { recoverTransientFailure: false, bypassCache: shellClosed },
-            );
+          : yield* pullRequests
+              .summary(
+                {
+                  projectId: reference.projectId,
+                  repository: reference.repository,
+                  number: reference.number,
+                },
+                { recoverTransientFailure: false, bypassCache: shellClosed },
+              )
+              .pipe(Effect.tapError(() => recordFailedRead));
+        failedReadAt.delete(readKey);
         if (
           "updatedAt" in summary &&
           summary.state === "open" &&
