@@ -13,6 +13,8 @@ interface ScreenErrorBoundaryProps {
   readonly children: ReactNode;
   /** A new value draws the screen again after a failure. */
   readonly resetKey: unknown;
+  /** Leaves a screen that has nothing to go back to. */
+  readonly onClose?: (() => void) | undefined;
 }
 
 interface ScreenErrorBoundaryState {
@@ -47,19 +49,29 @@ export class ScreenErrorBoundary extends Component<
   override render() {
     const { failure } = this.state;
     if (failure === null) return this.props.children;
-    return <ScreenFailure error={failure.error} retry={this.retry} />;
+    return <ScreenFailure error={failure.error} retry={this.retry} onClose={this.props.onClose} />;
   }
 }
 
 /** A navigator's `screenLayout`: guards each of its screens on its own. */
-export function guardedScreenLayout(props: {
-  readonly children: ReactNode;
-  readonly route: { readonly params?: object | undefined };
-}) {
-  return <ScreenErrorBoundary resetKey={props.route.params}>{props.children}</ScreenErrorBoundary>;
+export function guardScreens(onClose?: () => void) {
+  return (props: {
+    readonly children: ReactNode;
+    readonly route: { readonly params?: object | undefined };
+  }) => (
+    <ScreenErrorBoundary resetKey={props.route.params} onClose={onClose}>
+      {props.children}
+    </ScreenErrorBoundary>
+  );
 }
 
-function ScreenFailure(props: { readonly error: unknown; readonly retry: () => void }) {
+export const guardedScreenLayout = guardScreens();
+
+function ScreenFailure(props: {
+  readonly error: unknown;
+  readonly retry: () => void;
+  readonly onClose: (() => void) | undefined;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation();
@@ -89,6 +101,8 @@ function ScreenFailure(props: { readonly error: unknown; readonly retry: () => v
             <Button label={m(msg("Close"))} tone="text" onPress={pane.close} />
           ) : navigation.canGoBack() ? (
             <Button label={m(msg("Go back"))} tone="text" onPress={() => navigation.goBack()} />
+          ) : props.onClose !== undefined ? (
+            <Button label={m(msg("Close"))} tone="text" onPress={props.onClose} />
           ) : null}
         </View>
       </View>

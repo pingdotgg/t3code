@@ -35,6 +35,8 @@ export interface InspectorPaneSpec {
   readonly title: string;
   /** Whether the inspector column's native navigation bar shows for this pane. Defaults to `true`. */
   readonly headerShown?: boolean;
+  /** A new value draws the pane again after it failed. Defaults to the route's parameters. */
+  readonly resetKey?: string;
   readonly render: () => ReactNode;
 }
 

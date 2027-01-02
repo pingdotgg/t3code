@@ -10,7 +10,7 @@ import {
 } from "nitro-ui-navigation";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { guardedScreenLayout } from "../../navigation/ScreenErrorBoundary.tsx";
+import { guardScreens } from "../../navigation/ScreenErrorBoundary.tsx";
 import { PresentedGroup } from "../../navigation/createSheetStackNavigator.tsx";
 import { activeNavigationRouteAtom } from "../../navigation/rootNavigation.ts";
 import type { SettingsRoutes } from "../../routes.ts";
@@ -53,12 +53,13 @@ export function WelcomeCoordinator() {
   // Once dismissed, a return from a link or removing the last computer must not reopen Welcome.
   if (visible !== false && decision !== undefined && decision !== visible) setVisible(decision);
   if (!visible) return null;
+  const dismiss = () => setVisible(false);
 
   // Keep pairing above Welcome, even when Settings would open it in a split detail column.
   return (
-    <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={() => setVisible(false)}>
+    <PresentedGroup presentation="fullScreenModal" detents={[]} onDismiss={dismiss}>
       <NavigationContainer>
-        <Stack.Navigator initialRouteName="Welcome" screenLayout={guardedScreenLayout}>
+        <Stack.Navigator initialRouteName="Welcome" screenLayout={guardScreens(dismiss)}>
           <Stack.Screen name="Welcome" component={Welcome} options={{ headerShown: false }} />
           <Stack.Screen
             name="AddEnvironment"

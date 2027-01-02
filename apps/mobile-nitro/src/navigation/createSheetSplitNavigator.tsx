@@ -645,7 +645,9 @@ function SheetSplitNavigator({
                     <InspectorPaneContext.Provider
                       value={{ active, presentedInSheet, close: hideInspector, closeAndRun }}
                     >
-                      <ScreenErrorBoundary resetKey={focusedDescriptor.route.params}>
+                      <ScreenErrorBoundary
+                        resetKey={pane.resetKey ?? focusedDescriptor.route.params}
+                      >
                         <View layout={{ flex: 1 }}>{pane.render()}</View>
                       </ScreenErrorBoundary>
                     </InspectorPaneContext.Provider>
