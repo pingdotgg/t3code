@@ -1572,7 +1572,7 @@ function WorkRowDetail(props: {
       <ToolOutputImages
         environmentId={threadRef.environmentId}
         resources={outputImages}
-        width={embedWidth - 28}
+        width={Math.max(0, embedWidth - 32)}
       />
       {lines.map((line) => (
         <DetailText key={line} text={line} tone="foreground" />

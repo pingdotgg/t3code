@@ -138,6 +138,7 @@ export function ToolOutputImages(props: {
   return resources.map((resource, index) => (
     <Pressable
       key={resource.index}
+      layout={{ alignSelf: "flex-start" }}
       accessibilityTitle={title}
       onPress={() =>
         openImagePreview(navigation, {
