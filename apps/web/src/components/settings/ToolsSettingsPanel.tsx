@@ -1166,7 +1166,9 @@ function AgentMcpServerRows({
           const added = isAgentMcpServerInT3(server, configs);
           const unsupported = server.transport === undefined;
           const off = isAgentMcpServerOff(ownSettings, server.name);
-          const quiet = added || unsupported || off;
+          const nativeDisabled =
+            server.sources.length > 0 && server.sources.every((source) => source.disabled === true);
+          const quiet = added || unsupported || off || nativeDisabled;
           const compactSources = formatAgentSourcesCompact(server.sources);
           const detailSources = formatAgentSourcesDetail(server.sources);
           const summary =
