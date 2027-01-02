@@ -109,6 +109,13 @@ async function saveFavorites(
     );
   const before = registry.get(settingsAtom);
   const sentOn = connectionOf(saves);
+  const resends = choices[0]?.revision != null;
+  const wait = () => {
+    for (const choice of choices) choice.waiting = true;
+    resendOnReconnect(saves, choices, sentOn, release);
+  };
+  // A save tried before the first connection fails as not permitted, not as disconnected.
+  if (resends && sentOn !== null && sentOn.phase !== "connected") return wait();
   const result = await save(patch);
   if (result?._tag === "Success") {
     const saved = result.value.favorites ?? [];
@@ -119,11 +126,8 @@ async function saveFavorites(
     });
     return landed ? releaseOnNewerSettings(registry, settingsAtom, before, release) : release();
   }
-  if (!result || !isFavoriteConnectionFailure(result) || choices[0]?.revision == null) {
-    return release();
-  }
-  for (const choice of choices) choice.waiting = true;
-  resendOnReconnect(saves, choices, sentOn, release);
+  if (resends && result && isFavoriteConnectionFailure(result)) wait();
+  else release();
 }
 
 /**
