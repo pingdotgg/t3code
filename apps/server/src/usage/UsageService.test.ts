@@ -3505,10 +3505,35 @@ describe("UsageService", () => {
 
         // A truncated index must leave even deleted transcripts available and the base intact.
         yield* Effect.promise(() => NodeFSP.truncate(index, 64));
-        const fallback = yield* UsageService.make;
+        const fs = yield* FileSystem.FileSystem;
+        let fail = true;
+        const fallback = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) =>
+              fail && to === cachePath ? Effect.die("snapshot locked") : fs.rename(from, to),
+          }),
+        );
         assert.deepStrictEqual((yield* fallback.readSummary(WINDOW)).buckets, copied.buckets);
+
+        // A full save replaces the snapshot while the old offsets are still in use.
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            Array.from({ length: 24 }, (_, i) => claudeLine(i + 30, 1)).join(""),
+          ),
+        );
+        assert.strictEqual(totalOutputTokens(yield* fallback.readSummary(WINDOW)), 44);
         yield* fallback.awaitPersisted;
         yield* Effect.promise(() => checkScanDelta(cachePath, base));
+        assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(index))).size, 64);
+        fail = false;
+        yield* fallback.awaitPersisted;
+        assert.strictEqual(totalOutputTokens(yield* fallback.readSummary(HOURLY)), 44);
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        const replaced = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* replaced.readSummary(WINDOW)), 44);
+        yield* replaced.awaitPersisted;
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
@@ -3848,7 +3873,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("keeps daily rollups when a rates refresh returns the same prices", () =>
+  it.effect("keeps daily rollups when a rates refresh only changes an unused price", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
       const { transcript, settings, home } = yield* setup;
@@ -3858,10 +3883,10 @@ describe("UsageService", () => {
       );
       const fable = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
       const other = { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 };
-      // Same prices in a different key order, then a real price change.
+      // Only the unused price changes first, then the price for this file.
       const documents = [
         { "claude-fable-5": fable, "other-model": other },
-        { "other-model": other, "claude-fable-5": fable },
+        { "other-model": { ...other, output_cost_per_token: 3e-6 }, "claude-fable-5": fable },
         { "claude-fable-5": { ...fable, output_cost_per_token: 1e-4 }, "other-model": other },
       ];
       let fetchCount = 0;

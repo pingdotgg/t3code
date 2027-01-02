@@ -48,6 +48,8 @@ export const LEGACY_SCAN_CACHE_FILE_NAMES = [
 
 const SPEEDS: readonly UsageSpeed[] = ["standard", "fast", "ultrafast"];
 
+export type SavedRollup = readonly [context: string, totals: PreAggregatedFileRollup];
+
 export interface CachedFile {
   readonly size: number;
   readonly mtimeMs: number;
@@ -58,9 +60,7 @@ export interface CachedFile {
   readonly indexed?: {
     readonly count: number;
     readonly read: () => CachedFile;
-    readonly rollup?: PreAggregatedFileRollup;
-    readonly context: string;
-    readonly reprice: () => readonly UsageRecord[];
+    readonly saved: SavedRollup | undefined;
   };
   readonly records: readonly UsageRecord[];
   /** Unterminated tail records stay separate because incremental parsing rereads them. */

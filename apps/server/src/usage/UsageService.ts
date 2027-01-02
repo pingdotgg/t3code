@@ -1,6 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure usage summary builder.
 import * as NodeCrypto from "node:crypto";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Hold the indexed snapshot open for the lifetime of the service.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Read individual ranges while opening or building the usage index.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeBuffer from "node:buffer";
 import {
@@ -40,7 +40,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TxReentrantLock from "effect/TxReentrantLock";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -79,7 +81,7 @@ import {
   isUnlistedModel,
   parseRateTable,
   type RateTable,
-  sameRateTable,
+  lookupRate,
 } from "./usagePricing.ts";
 import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
 import {
@@ -111,6 +113,7 @@ import {
   encodeIndex,
   openIndex,
   readIndex,
+  snapshotReader,
   type ScanIndex,
   SCAN_INDEX_FILE_NAME,
 } from "./usageScanIndex.ts";
@@ -473,7 +476,7 @@ export const make = Effect.gen(function* () {
       }
     }
   };
-  let visitIndexed: ReturnType<typeof openIndex>["visit"] | undefined;
+  let visitIndexed: Awaited<ReturnType<typeof openIndex>>["visit"] | undefined;
   const restoreKeys = (path: string) => {
     const entry = fileCache.get(path);
     if (!entry?.indexed || getFileMeta(entry).uniqueDedupeKeys.length) return;
@@ -615,8 +618,12 @@ export const make = Effect.gen(function* () {
       })),
       Effect.catchCause(() => Effect.succeed({ size: 0, mtimeMs: 0 })),
     );
-  const writeCacheFile = (filePath: string, contents: string | Iterable<string>) =>
-    writeFileStringAtomically({ filePath, contents }).pipe(
+  const writeCacheFile = (
+    filePath: string,
+    contents: string | Iterable<string>,
+    beforeRename = Effect.void,
+  ) =>
+    writeFileStringAtomically({ filePath, contents, beforeRename }).pipe(
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
@@ -653,8 +660,6 @@ export const make = Effect.gen(function* () {
     ));
   let rates: RateTable = new Map();
   let ratesVersion = 0;
-  // Persisted daily totals must match the price table across restarts and identical refreshes.
-  let rollupRatesVersion: string | undefined;
   let persistedRatesVersion = 0;
   let ratesFileUpdatedSinceBoot = false;
   let ratesFetchedAtMs: number | null = null;
@@ -690,7 +695,6 @@ export const make = Effect.gen(function* () {
       Effect.map((saved) => {
         const parsed = parseRateTable(saved.document);
         if (parsed.size === 0) return;
-        if (!sameRateTable(rates, parsed)) rollupRatesVersion = undefined;
         rates = parsed;
         ratesVersion += 1;
         persistedRatesVersion = ratesVersion;
@@ -713,7 +717,6 @@ export const make = Effect.gen(function* () {
       return;
     }
 
-    if (!sameRateTable(rates, fetched.parsed)) rollupRatesVersion = undefined;
     rates = fetched.parsed;
     ratesVersion += 1;
     ratesFileUpdatedSinceBoot = true;
@@ -1065,6 +1068,8 @@ export const make = Effect.gen(function* () {
   let base: ReturnType<typeof scanCacheBase> | undefined;
   const indexPath = path.join(config.stateDir, SCAN_INDEX_FILE_NAME);
   let pendingLayout: ScanLayout | ScanIndex | undefined;
+  const snapshotLock = yield* TxReentrantLock.make();
+  let readIndexed: ReturnType<typeof snapshotReader> | undefined;
   let firstRead: { input: UsageSummaryInput; settings: ServerSettingsValue } | undefined;
   const rateModelResolver = (provider: UsageProviderKind, model: string) =>
     providerRateModels.get(provider)?.(model);
@@ -1077,13 +1082,6 @@ export const make = Effect.gen(function* () {
     priceOverrides = createOverrideRateTable(settings.usagePriceOverrides),
   ) => {
     const filter = modelAliases.size ? input.modelFilter : undefined;
-    const priceKey =
-      encodeUsageRecordKey([
-        (rollupRatesVersion ??= hashCacheDiscriminator(encodeUsageRecordKey([...rates]))),
-        settings.usagePriceOverrides,
-        settings.usageModelAliases,
-        filter ?? null,
-      ]) + "\0";
     const options = {
       timeZone: input.timeZone,
       rates,
@@ -1093,17 +1091,42 @@ export const make = Effect.gen(function* () {
       ...(filter ? { modelFilter: filter } : {}),
     };
     const toDay = makeUsageDayFormatter(input.timeZone);
+    // A change to an unrelated public price must not invalidate every saved total.
+    const prices = new Map<string, string>();
+    const priceKey = (entry: CachedFile) => {
+      let key = "";
+      for (const { model, rateModel } of getFileMeta(entry).models) {
+        const id =
+          rateModel === undefined
+            ? entry.provider + ":" + model
+            : encodeUsageRecordKey([entry.provider, model, rateModel]);
+        let digest = prices.get(id);
+        if (!digest) {
+          const alias = modelAliases.get(model);
+          const target = alias ?? model;
+          const fallback =
+            alias === undefined ? rateModel : rateModelResolver(entry.provider, target);
+          digest = hashCacheDiscriminator(
+            encodeUsageRecordKey([
+              alias,
+              filter,
+              priceOverrides.get(target.trim()),
+              lookupRate(options.rates, target),
+              fallback === undefined ? null : lookupRate(options.rates, fallback),
+            ]),
+          );
+          prices.set(id, digest);
+        }
+        key += digest;
+      }
+      return key + "\0";
+    };
     return {
       priceKey,
-      context: priceKey + input.timeZone,
+      timeZone: input.timeZone,
       toDay,
       build: (entry: CachedFile) =>
-        preAggregateFileRecords(
-          entry.indexed?.reprice() ?? entry.records,
-          options,
-          toDay,
-          entry.sessionId,
-        ),
+        preAggregateFileRecords(entry.records, options, toDay, entry.sessionId),
     };
   };
   const withinOneDay = (toDay: (time: number) => string | null, day: string, meta: FileMeta) => {
@@ -1117,7 +1140,7 @@ export const make = Effect.gen(function* () {
     }
     return true;
   };
-  const summarize = (entry: CachedFile, rollup?: PreAggregatedFileRollup) => {
+  const summarize = (entry: CachedFile, daily?: ReturnType<typeof dailyRollup>) => {
     if (entry.sessionId !== undefined || entry.tailRecords.length) return;
     const meta = getFileMeta(entry);
     if (
@@ -1137,39 +1160,40 @@ export const make = Effect.gen(function* () {
       sessionIds: meta.sessionIds,
       minTimestampMs: meta.minTimestampMs,
       maxTimestampMs: meta.maxTimestampMs,
-      ...(rollup ? { rollup } : {}),
+      saved: daily
+        ? ([daily.priceKey(entry) + daily.timeZone, daily.build(entry)] as const)
+        : (fileRollupCache.get(entry)?.entries().next().value ?? entry.indexed?.saved),
     };
   };
-  let lastRollupContext = "";
-  // The last flush can still read the old snapshot. Only a successful replacement takes
-  // ownership of the new descriptor, and only when no in-flight scan holds the old one.
-  let backingFile: NodeFSP.FileHandle | undefined;
-  let indexFile: NodeFSP.FileHandle | undefined;
-  const closeFile = (file: NodeFSP.FileHandle) => Effect.promise(() => file.close());
-  yield* Effect.addFinalizer(() => (backingFile ? closeFile(backingFile) : Effect.void));
-  yield* Effect.addFinalizer(() => (indexFile ? closeFile(indexFile) : Effect.void));
   const withSnapshot = <A, E>(use: (file: NodeFSP.FileHandle) => Effect.Effect<A, E>) =>
     Effect.acquireUseRelease(
       Effect.promise(() => NodeFSP.open(scanCachePath, "r")),
       use,
-      (file) => (file === backingFile ? Effect.void : closeFile(file)),
+      (file) => Effect.promise(() => file.close()),
     );
   const prepareIndex = (fd: number, index: ScanIndex) =>
-    openIndex(fd, index, transcriptFormats, (entry, summary) => {
-      fileMetaCache.set(entry, {
-        minTimestampMs: summary.minTimestampMs,
-        maxTimestampMs: summary.maxTimestampMs,
-        uniqueDedupeKeys: [],
-        hasDedupeKey: true,
-        allHaveDedupeKey: true,
-        hasInternalDuplicateKey: false,
-        hasUnresolvedTier: false,
-        sessionIds: summary.sessionIds,
-        models: summary.models,
-        isolatedAtCollisionVersion: -1,
-        isolated: true,
-      });
-    });
+    openIndex(
+      fd,
+      index,
+      scanCachePath,
+      (path) => readIndexed!(path),
+      transcriptFormats,
+      (entry, summary) => {
+        fileMetaCache.set(entry, {
+          minTimestampMs: summary.minTimestampMs,
+          maxTimestampMs: summary.maxTimestampMs,
+          uniqueDedupeKeys: [],
+          hasDedupeKey: true,
+          allHaveDedupeKey: true,
+          hasInternalDuplicateKey: false,
+          hasUnresolvedTier: false,
+          sessionIds: summary.sessionIds,
+          models: summary.models,
+          isolatedAtCollisionVersion: -1,
+          isolated: true,
+        });
+      },
+    );
   const loadIndex = (layout?: ScanLayout) =>
     withSnapshot((file) =>
       Effect.gen(function* () {
@@ -1179,76 +1203,62 @@ export const make = Effect.gen(function* () {
           yield* loadSavedRates;
           const daily = dailyRollup(input, settings);
           index = yield* Effect.promise(() =>
-            buildIndex(file.fd, layout, daily.context, transcriptFormats, (entry) =>
-              summarize(entry, daily.build(entry)),
-            ),
+            buildIndex(file.fd, layout, transcriptFormats, (entry) => summarize(entry, daily)),
           );
         } else {
-          indexFile = yield* Effect.promise(() => NodeFSP.open(indexPath, "r"));
-          index = readIndex(file.fd, indexFile.fd);
+          index = readIndex(file.fd, yield* fileSystem.readFileString(indexPath));
         }
         if (!index) return;
-        const opened = prepareIndex(file.fd, index);
-        backingFile = file;
+        const opened = yield* Effect.promise(() => prepareIndex(file.fd, index));
+        readIndexed = opened.read;
         if (layout) pendingLayout = index;
         return opened;
       }),
     ).pipe(Effect.catchCause(() => Effect.undefined));
-  const saveIndex = (layout: ScanLayout, snapshot: NonNullable<typeof base>) =>
-    withSnapshot((file) =>
-      Effect.gen(function* () {
-        const version = fileCacheVersion;
-        const context = lastRollupContext;
-        const built = yield* Effect.promise(() =>
-          buildIndex(
-            file.fd,
-            layout,
-            context,
-            transcriptFormats,
-            (entry) => {
-              if (!snapshot.includes(entry) || !isIsolatedCachedFile(entry)) return;
-              return summarize(
-                entry,
-                entry.indexed?.context === context
-                  ? entry.indexed.rollup
-                  : fileRollupCache.get(entry)?.get(context),
-              );
-            },
-            fileCache,
-          ),
-        );
-        if (!built) return;
-        if (version !== fileCacheVersion || inflightScans.size) return "retry";
-        const opened = prepareIndex(file.fd, built);
-        // A formerly isolated file can now have a copy. Read it before releasing its snapshot.
-        for (const [path, entry] of fileCache) {
-          if (entry.indexed && !opened.snapshot.files.get(path)?.indexed) {
-            const raw = entry.indexed.read();
-            fileCache.set(path, raw);
-            snapshot.register(raw);
+  const saveIndex = Effect.fn("UsageService.saveIndex")(
+    (layout: ScanLayout, snapshot: NonNullable<typeof base>) =>
+      withSnapshot((file) =>
+        Effect.gen(function* () {
+          const version = fileCacheVersion;
+          const built = yield* Effect.promise(() =>
+            buildIndex(
+              file.fd,
+              layout,
+              transcriptFormats,
+              (entry) => {
+                if (!snapshot.includes(entry) || !isIsolatedCachedFile(entry)) return;
+                return summarize(entry);
+              },
+              fileCache,
+            ),
+          );
+          if (!built) return;
+          const opened = yield* Effect.promise(() => prepareIndex(file.fd, built));
+          if (version !== fileCacheVersion || inflightScans.size) return "retry";
+          // A formerly isolated file can now have a copy.
+          for (const [path, entry] of fileCache) {
+            if (entry.indexed && !opened.snapshot.files.get(path)?.indexed) {
+              const raw = entry.indexed.read();
+              fileCache.set(path, raw);
+              snapshot.register(raw);
+            }
           }
-        }
-        for (const [path, compact] of opened.snapshot.files) {
-          if (!compact.indexed) continue;
-          fileCache.set(path, compact);
-          snapshot.register(compact);
-        }
-        // Rebuild the small remainder instead of deleting every indexed key individually.
-        visitIndexed = undefined;
-        claudeRecords.clear();
-        dedupeKeyCounts.clear();
-        for (const entry of fileCache.values()) trackRecords(entry);
-        visitIndexed = opened.visit;
-        const old = backingFile;
-        backingFile = file;
-        if (indexFile) {
-          yield* closeFile(indexFile);
-          indexFile = undefined;
-        }
-        if (old) yield* closeFile(old);
-        yield* writeCacheFile(indexPath, encodeIndex(file.fd, built));
-      }),
-    ).pipe(Effect.catchCause(() => Effect.void));
+          for (const [path, compact] of opened.snapshot.files) {
+            if (!compact.indexed) continue;
+            fileCache.set(path, compact);
+            snapshot.register(compact);
+          }
+          // Rebuild the small remainder instead of deleting every indexed key individually.
+          visitIndexed = undefined;
+          claudeRecords.clear();
+          dedupeKeyCounts.clear();
+          for (const entry of fileCache.values()) trackRecords(entry);
+          visitIndexed = opened.visit;
+          readIndexed = opened.read;
+          return built;
+        }),
+      ).pipe(Effect.catchCause(() => Effect.void)),
+  );
   let scanCacheLoaded = false;
   const unmergedLegacyPaths = new Set<string>();
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
@@ -1279,10 +1289,6 @@ export const make = Effect.gen(function* () {
       );
       let loadedIndex = yield* loadIndex();
       if (!loadedIndex) {
-        if (indexFile) {
-          yield* closeFile(indexFile);
-          indexFile = undefined;
-        }
         const layout: ScanLayout = { ranges: new Map() };
         yield* readDocument(scanCachePath, layout);
         if (layout.header) loadedIndex = yield* loadIndex(layout);
@@ -1360,7 +1366,14 @@ export const make = Effect.gen(function* () {
       }
       // A change can collide with an indexed entry later in walk order.
       for (const [path, entry] of decoded) fileCache.set(path, entry);
-      for (const entry of fileCache.values()) trackRecords(entry);
+      let tracked = 0;
+      for (const entry of fileCache.values()) {
+        trackRecords(entry);
+        if (!entry.indexed && (tracked += entry.records.length) >= 16384) {
+          yield* Effect.yieldNow;
+          tracked = 0;
+        }
+      }
       fileCacheVersion += fileCache.size;
       if (current && !cacheDirty) persistedFileCacheVersion = fileCacheVersion;
       firstRead = undefined;
@@ -1585,9 +1598,21 @@ export const make = Effect.gen(function* () {
           sources: Object.fromEntries(sourceCache),
           coveredSince: Object.fromEntries(coveredSince),
         });
-        yield* writeCacheFile(changes === undefined ? scanCachePath : changesPath, contents);
+        if (layout && visitIndexed) {
+          // Reads can continue while encoding. Only the rename and offset swap need exclusivity.
+          const lock = TxReentrantLock.writeLock(snapshotLock).pipe(
+            Effect.asVoid,
+            Scope.provide(yield* Effect.scope),
+          );
+          yield* writeCacheFile(scanCachePath, contents, lock);
+          if ([...fileCache.values()].some((entry) => entry.indexed)) {
+            readIndexed = snapshotReader(scanCachePath, layout, transcriptFormats);
+          } else {
+            readIndexed = visitIndexed = undefined;
+          }
+        } else yield* writeCacheFile(changes === undefined ? scanCachePath : changesPath, contents);
         base = snapshot;
-        if (!changes) pendingLayout = layout;
+        if (layout) pendingLayout = layout;
         persistedFileCacheVersion = snapshotFileCacheVersion;
         if (changes === undefined) {
           yield* fileSystem.remove(changesPath).pipe(Effect.ignore);
@@ -1595,6 +1620,7 @@ export const make = Effect.gen(function* () {
           yield* fileSystem.remove(indexPath).pipe(Effect.ignore);
         }
       }).pipe(
+        Effect.scoped,
         Effect.andThen(
           Effect.suspend(() => {
             if (supersededFilesRemoved) return Effect.void;
@@ -1611,17 +1637,15 @@ export const make = Effect.gen(function* () {
     }
     // Keep the layout visible while building. A concurrent scan schedules the next
     // flush on exit, even if it finishes before the build notices a version change.
-    if (pendingLayout && base && scanCacheLoaded && !inflightScans.size) {
-      if ("lookup" in pendingLayout) {
-        const index = pendingLayout;
+    if (pendingLayout && base && !cacheDirty && scanCacheLoaded && !inflightScans.size) {
+      const ready =
+        "lookup" in pendingLayout ? pendingLayout : yield* saveIndex(pendingLayout, base);
+      if (ready !== "retry") {
         pendingLayout = undefined;
-        if (backingFile)
-          yield* writeCacheFile(indexPath, encodeIndex(backingFile.fd, index)).pipe(
+        if (ready)
+          yield* Effect.suspend(() => writeCacheFile(indexPath, encodeIndex(ready))).pipe(
             Effect.ignoreCause,
           );
-      } else {
-        const result = yield* saveIndex(pendingLayout, base);
-        if (result !== "retry") pendingLayout = undefined;
       }
     }
     if (
@@ -2723,23 +2747,24 @@ export const make = Effect.gen(function* () {
     }
     const crossFileSessions = sharedSessions(allFiles);
 
-    if (daily) lastRollupContext = daily.context;
     let rollupsBuilt = 0;
     const getOrBuildRollup = (
       entry: CachedFile,
       daily: ReturnType<typeof dailyRollup>,
     ): PreAggregatedFileRollup => {
-      const { context: rollupContextKey, toDay, priceKey } = daily;
-      const indexed = entry.indexed;
-      if (indexed?.rollup && indexed.context === rollupContextKey) return indexed.rollup;
+      const { toDay } = daily;
+      const priceKey = daily.priceKey(entry);
+      const rollupContextKey = priceKey + daily.timeZone;
+      const indexed = entry.indexed?.saved;
+      if (indexed && indexed[0] === rollupContextKey) return indexed[1];
       let byContext = fileRollupCache.get(entry);
       const existing = byContext?.get(rollupContextKey);
       if (existing !== undefined) return existing;
       // A new zone often just relabels a file. Only reuse the total when every
       // occupied time slot stays in one local day under both calendars.
-      if (indexed?.context.startsWith(priceKey)) {
-        const saved = indexed.rollup;
-        if (saved && saved.rawDays.length === 1) {
+      if (indexed && indexed[0].startsWith(priceKey)) {
+        const saved = indexed[1];
+        if (saved.rawDays.length === 1) {
           const meta = getFileMeta(entry);
           const day = toDay(meta.minTimestampMs);
           if (day && day === toDay(meta.maxTimestampMs) && withinOneDay(toDay, day, meta)) {
@@ -3075,7 +3100,10 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional).pipe(
+        yield* TxReentrantLock.withReadLock(
+          snapshotLock,
+          readWindow(input, settings, provisional),
+        ).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) || pendingLayout ? schedulePersist : Effect.void),

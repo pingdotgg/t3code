@@ -5,13 +5,13 @@ import * as NodeZlib from "node:zlib";
 import * as NodeTimersPromises from "node:timers/promises";
 
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
-import type { TranscriptUsageFormat, UsageRecord } from "@t3tools/provider-core/server/usage";
-import type { PreAggregatedFileRollup } from "./usageAggregation.ts";
+import type { TranscriptUsageFormat } from "@t3tools/provider-core/server/usage";
 import {
   makeScanFileDecoder,
   type CachedFile,
   type ScanCache,
   type ScanLayout,
+  type SavedRollup,
 } from "./usageScanCache.ts";
 
 // Bump when changing the scan decoder or how records are priced and aggregated.
@@ -19,69 +19,54 @@ export const SCAN_INDEX_FILE_NAME = "usage-scan-index-v1";
 
 type Formats = ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>;
 type Summary = Pick<CachedFile, "provider" | "size" | "mtimeMs" | "malformedRecords"> & {
-  readonly series?: readonly [offset: number, length: number, checksum: number];
+  readonly saved: SavedRollup | undefined;
   readonly recordCount: number;
   readonly minTimestampMs: number;
   readonly maxTimestampMs: number;
   readonly models: readonly { readonly model: string; readonly rateModel?: string }[];
   readonly sessionIds: readonly string[];
-  readonly rollup?: PreAggregatedFileRollup;
 };
 type Row = readonly [path: string, offset: number, length: number, summary: Summary | null];
 
 export interface ScanIndex {
+  readonly identity: string;
   readonly header: object & { readonly baseId?: string };
   readonly rows: readonly Row[];
-  readonly context: string;
   readonly lookup: Float64Array;
-  readonly series: Buffer | { readonly file: number; readonly start: number };
 }
 
-function snapshotIdentity(stat: NodeFS.BigIntStats) {
+function snapshotIdentity(file: number | string) {
+  const stat =
+    typeof file === "number"
+      ? NodeFS.fstatSync(file, { bigint: true })
+      : NodeFS.statSync(file, { bigint: true });
   return [stat.dev, stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join("/");
 }
 
-function checksum(fd: number, data: string) {
-  const identity = snapshotIdentity(NodeFS.fstatSync(fd, { bigint: true }));
+function checksum(identity: string, data: string) {
   return NodeCrypto.createHash("sha256").update(identity).update(data).digest("hex");
 }
 
-// Only read the optional time series when another time zone splits a day.
-const LENGTH_DIGITS = 12;
-const PREFIX_SIZE = LENGTH_DIGITS + 64; // SHA-256 in hex
-
-export function encodeIndex(fd: number, { lookup, series, ...data }: ScanIndex) {
-  if (!Buffer.isBuffer(series)) throw new Error("Cannot rewrite an open usage index");
+export function encodeIndex({ identity, lookup, ...data }: ScanIndex) {
   const payload = JSON.stringify({
     ...data,
     keys: Buffer.from(lookup.buffer, lookup.byteOffset, lookup.byteLength).toString("base64"),
   });
-  return [
-    String(Buffer.byteLength(payload)).padStart(LENGTH_DIGITS, "0"),
-    checksum(fd, payload),
-    payload,
-    series.toString(),
-  ];
+  return [checksum(identity, payload), payload];
 }
 
-export function readIndex(fd: number, file: number) {
-  const length = Number(read(file, 0, LENGTH_DIGITS));
-  if (
-    !Number.isSafeInteger(length) ||
-    length < 0 ||
-    length + PREFIX_SIZE > NodeFS.fstatSync(file).size
-  )
-    return;
-  const payload = read(file, PREFIX_SIZE, length);
-  if (checksum(fd, payload) !== read(file, LENGTH_DIGITS, 64)) return;
-  const { keys, ...data } = JSON.parse(payload) as Omit<ScanIndex, "series" | "lookup"> & {
+export function readIndex(fd: number, contents: string) {
+  const payload = contents.slice(64);
+  const identity = snapshotIdentity(fd);
+  if (checksum(identity, payload) !== contents.slice(0, 64)) return;
+  const { keys, ...data } = JSON.parse(payload) as Omit<ScanIndex, "lookup" | "identity"> & {
     keys: string;
   };
   const raw = Buffer.from(keys, "base64");
   return {
     ...data,
+    identity,
     lookup: new Float64Array(raw.buffer, raw.byteOffset, raw.byteLength / 8),
-    series: { file, start: PREFIX_SIZE + length },
   };
 }
 
@@ -102,71 +87,9 @@ function keyHash(key: string, files: number) {
   return NodeZlib.crc32(key) * extra + (NodeZlib.crc32(key.slice(0, key.length >>> 1)) % extra);
 }
 
-// Preserve the exact addition order on a day boundary. A prefix sum or merging
-// sub-day totals would move the final bits of unrounded costs.
-function pack(records: readonly UsageRecord[], start: number) {
-  const templates: UsageRecord[] = [];
-  const data = new Uint32Array(records.length * 8);
-  let n = 0;
-  let previous: UsageRecord | undefined;
-  for (const r of records) {
-    if (
-      !previous ||
-      r.model !== previous.model ||
-      r.speed !== previous.speed ||
-      r.sessionId !== previous.sessionId ||
-      r.rateModel !== previous.rateModel ||
-      r.reportedCostUsd !== previous.reportedCostUsd ||
-      r.modelCalls !== previous.modelCalls
-    ) {
-      templates.push({ ...r, dedupeKey: null });
-      previous = r;
-    }
-    if (start + (r.timestampMs - start) !== r.timestampMs) return;
-    const t = r.totals;
-    for (const x of [
-      r.timestampMs - start,
-      t.uncachedInputTokens,
-      t.cachedInputTokens,
-      t.cacheCreationTokens,
-      t.outputTokens,
-      t.reasoningTokens,
-      r.cacheCreation1hTokens ?? 0,
-      templates.length - 1,
-    ]) {
-      if (x >>> 0 !== x) return;
-      data[n++] = x;
-    }
-  }
-  return { templates, data: NodeZlib.zstdCompressSync(data).toString("base64") };
-}
-
-function unpack(series: NonNullable<ReturnType<typeof pack>>, start: number) {
-  const bytes = NodeZlib.zstdDecompressSync(Buffer.from(series.data, "base64"));
-  const v = new Uint32Array(bytes.buffer, bytes.byteOffset, bytes.length / 4);
-  const records: UsageRecord[] = [];
-  for (let i = 0; i < v.length; i += 8) {
-    const t = series.templates[v[i + 7]!]!;
-    records.push({
-      ...t,
-      timestampMs: start + v[i]!,
-      cacheCreation1hTokens: v[i + 6]!,
-      totals: {
-        uncachedInputTokens: v[i + 1]!,
-        cachedInputTokens: v[i + 2]!,
-        cacheCreationTokens: v[i + 3]!,
-        outputTokens: v[i + 4]!,
-        reasoningTokens: v[i + 5]!,
-      },
-    });
-  }
-  return records;
-}
-
 export async function buildIndex(
   fd: number,
   layout: ScanLayout,
-  context: string,
   formats: Formats,
   summarize: (entry: CachedFile, path: string) => Summary | undefined,
   current?: ScanCache,
@@ -182,13 +105,13 @@ export async function buildIndex(
   const decode = makeScanFileDecoder(header, formats);
   if (!decode || ranges.size * 2 ** 32 > Number.MAX_SAFE_INTEGER) return;
   const rows: Row[] = [];
-  const chunks: Float64Array[] = [];
+  // Partition by the high eight bits. Sort each range separately so a large
+  // history never needs one uninterrupted sort of millions of keys.
+  const groups = Array.from({ length: 256 }, (): number[] => []);
   const referenced = new Set<string>();
-  const blobs: Buffer[] = [];
-  let size = 0;
   let count = 0;
   let batch = 0;
-  // Project one file at a time. During import there is no decoded snapshot in memory.
+  // Import one file at a time. The decoder never holds the whole snapshot.
   for (const [path, [offset, length]] of ranges) {
     const raw = current
       ? undefined
@@ -203,40 +126,19 @@ export async function buildIndex(
       for (const row of raw.r)
         if (row.length === 3 && typeof row[0] === "string") referenced.add(row[0]);
     }
-    const hashes = new Float64Array(
-      raw ? raw.r.length + raw.t.length : (summary?.recordCount ?? 0),
-    );
-    let i = 0;
     const key = (id: unknown) => {
-      if (typeof id === "string")
-        hashes[i++] = keyHash(id, ranges.size) * ranges.size + rows.length;
+      if (typeof id !== "string") return;
+      const value = keyHash(id, ranges.size) * ranges.size + rows.length;
+      groups[Math.floor(value / 2 ** 45)]!.push(value);
+      count++;
     };
-    const records = entry && summary ? entry.records : [];
     if (raw) {
       for (const row of raw.r) key(row[8]);
       for (const row of raw.t) key(row[8]);
     } else if (entry && summary) {
-      for (const record of records) key(record.dedupeKey);
+      for (const record of entry.records) key(record.dedupeKey);
     }
-    chunks.push(hashes.subarray(0, i));
-    count += i;
-    const series =
-      summary &&
-      entry &&
-      Math.floor(summary.minTimestampMs / 900000) !== Math.floor(summary.maxTimestampMs / 900000)
-        ? pack(records, summary.minTimestampMs)
-        : undefined;
-    const blob = series && Buffer.from(JSON.stringify(series));
-    if (summary && blob && blob.length < length) {
-      blobs.push(blob);
-      rows.push([
-        path,
-        offset,
-        length,
-        { ...summary, series: [size, blob.length, NodeZlib.crc32(blob)] },
-      ]);
-      size += blob.length;
-    } else rows.push([path, offset, length, summary ?? null]);
+    rows.push([path, offset, length, summary ?? null]);
     if (count - batch >= 16_384) {
       await NodeTimersPromises.setImmediate();
       batch = count;
@@ -248,12 +150,14 @@ export async function buildIndex(
   if (!count) return;
   const lookup = new Float64Array(count);
   let offset = 0;
-  for (const chunk of chunks) {
-    lookup.set(chunk, offset);
-    offset += chunk.length;
+  for (const group of groups) {
+    if (!group.length) continue;
+    lookup.set(group, offset);
+    lookup.subarray(offset, offset + group.length).sort();
+    offset += group.length;
+    await NodeTimersPromises.setImmediate();
   }
   // Keep possible copies on the exact path. A hash collision only costs a raw read.
-  lookup.sort();
   for (let i = 1; i < count; i++) {
     const previous = lookup[i - 1]!;
     const next = lookup[i]!;
@@ -265,7 +169,7 @@ export async function buildIndex(
       }
     }
   }
-  return { header, rows, context, lookup, series: Buffer.concat(blobs) };
+  return { header, rows, lookup, identity: snapshotIdentity(fd) };
 }
 
 class IndexedFile implements CachedFile {
@@ -292,57 +196,61 @@ class IndexedFile implements CachedFile {
   }
 }
 
-export function openIndex(
+// Never keep a handle to a snapshot between reads. Windows must be able to replace it.
+// A full save publishes new offsets and intern tables together under the scan lock.
+export function snapshotReader(
+  file: string,
+  layout: ScanLayout,
+  formats: Formats,
+  identity = snapshotIdentity(file),
+) {
+  const decode = makeScanFileDecoder(layout.header, formats);
+  return (path: string) => {
+    const range = layout.ranges.get(path);
+    if (!range || !decode) throw new Error("Missing indexed usage entry");
+    const fd = NodeFS.openSync(file, "r");
+    try {
+      if (snapshotIdentity(fd) !== identity) throw new Error("Usage snapshot changed");
+      const entry = decode(JSON.parse(read(fd, ...range)));
+      if (!entry) throw new Error("Invalid usage snapshot");
+      return entry;
+    } finally {
+      NodeFS.closeSync(fd);
+    }
+  };
+}
+
+export async function openIndex(
   fd: number,
-  { header, rows, context, lookup, series }: ScanIndex,
+  { header, rows, lookup, identity }: ScanIndex,
+  file: string,
+  readFile: (path: string) => CachedFile,
   formats: Formats,
   register: (entry: CachedFile, summary: Summary) => void,
 ) {
   const indexed: ScanCache = new Map();
-  const decodeFile = makeScanFileDecoder(header, formats);
+  const layout: ScanLayout = { header, ranges: new Map() };
   const decodeShared = makeScanFileDecoder(header, formats, indexed);
-  if (!decodeFile || !decodeShared || !header.baseId) throw new Error("Invalid usage snapshot");
-  const paths: string[] = [];
+  if (!decodeShared || !header.baseId) throw new Error("Invalid usage snapshot");
   for (const [path, offset, length, summary] of rows) {
-    paths.push(path);
-    const load = () => JSON.parse(read(fd, offset, length)) as unknown;
+    if (indexed.size && indexed.size % 1024 === 0) await NodeTimersPromises.setImmediate();
+    layout.ranges.set(path, [offset, length]);
     if (summary === null) {
-      const raw = decodeShared(load());
+      const raw = decodeShared(JSON.parse(read(fd, offset, length)));
       if (!raw) throw new Error("Invalid usage snapshot");
       indexed.set(path, raw);
       continue;
     }
-    const decode = () => {
-      const entry = decodeFile(load());
-      if (!entry || entry.records.length !== summary.recordCount)
-        throw new Error("Invalid usage snapshot");
-      return entry;
-    };
     const entry = new IndexedFile(summary, {
       count: summary.recordCount,
-      read: decode,
-      reprice: () => {
-        if (summary.series) {
-          const [offset, length, digest] = summary.series;
-          try {
-            const text = Buffer.isBuffer(series)
-              ? series.toString("utf8", offset, offset + length)
-              : read(series.file, series.start + offset, length);
-            if (NodeZlib.crc32(text) === digest)
-              return unpack(JSON.parse(text), summary.minTimestampMs);
-          } catch {
-            // A bad optional block never invalidates the authoritative snapshot.
-          }
-        }
-        return decode().records;
-      },
-      context,
-      ...(summary.rollup ? { rollup: summary.rollup } : {}),
+      read: () => readFile(path),
+      saved: summary.saved,
     });
     register(entry, summary);
     indexed.set(path, entry);
   }
 
+  const paths = [...indexed.keys()];
   const visit = (key: string, match: (path: string) => void) => {
     const first = keyHash(key, paths.length) * paths.length;
     let lo = 0;
@@ -357,6 +265,7 @@ export function openIndex(
     }
   };
   return {
+    read: snapshotReader(file, layout, formats, identity),
     document: header,
     snapshot: { files: indexed, paths, id: header.baseId, order: undefined, complete: true },
     visit,
