@@ -33,6 +33,8 @@ import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -240,6 +242,7 @@ interface SentRecord {
   readonly replies: Map<string, SentReply>;
   /** One media request reads replies at a time, so a page full of images reads each once. */
   readonly reading: Semaphore.Semaphore;
+  readonly watcher: Fiber.Fiber<void>;
 }
 
 /** The thread record an event carries, for the share and the view. */
@@ -567,29 +570,68 @@ const make = Effect.gen(function* () {
 
   // The image replies each share's guest stream has sent, in its opening snapshot or live, so an
   // image loads while the guest's page can show its reply, inherited ones included. Never holds
-  // reply text, which would grow with the thread. A share with an open stream keeps its record;
-  // past the limit, closed ones are dropped.
+  // reply text, which would grow with the thread. A guest who disconnects may come back, so a
+  // record goes when its share ends or, past the limit, when it has no open stream.
   const sentImageReplies = new Map<GuestShareId, SentRecord>();
-  const sentRecord = (shareId: GuestShareId) => {
+  const runWatcher = yield* FiberSet.makeRuntime<never, void>();
+  /** Drops a share's record once the share ends, with or without a guest connected. */
+  // Untraced: it waits for up to the day a share lives.
+  const forgetAtShareEnd = Effect.fnUntraced(
+    function* (threadId: ThreadId, shareId: GuestShareId) {
+      // Lets the caller store the record first: for a share that already ended, this deletes it.
+      yield* Effect.yieldNow;
+      const endsShare = endsShareFor(shareId);
+      // Subscribed before the read below, so an end between the two is not missed.
+      const ended = yield* orchestrator.streamReactorEvents("lifecycle").pipe(
+        Stream.filter((event) => event.threadId === threadId && endsShare(event)),
+        Stream.runHead,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
+      const share = thread.guestShare;
+      if (share?.id === shareId && thread.archivedAt === null && thread.deletedAt === null) {
+        const now = yield* DateTime.now;
+        yield* Fiber.join(ended).pipe(
+          Effect.timeoutOption(
+            Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(now)),
+          ),
+        );
+      }
+      sentImageReplies.delete(shareId);
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+  const sentRecord = (threadId: ThreadId, shareId: GuestShareId) => {
     let record = sentImageReplies.get(shareId);
     if (record === undefined) {
-      record = { openStreams: 0, replies: new Map(), reading: Semaphore.makeUnsafe(1) };
+      record = {
+        openStreams: 0,
+        replies: new Map(),
+        reading: Semaphore.makeUnsafe(1),
+        watcher: runWatcher(forgetAtShareEnd(threadId, shareId)),
+      };
       sentImageReplies.set(shareId, record);
       for (const [id, other] of sentImageReplies) {
         if (sentImageReplies.size <= SHARED_THREAD_REPLIES_LIMIT) break;
-        if (other.openStreams === 0 && id !== shareId) sentImageReplies.delete(id);
+        if (other.openStreams > 0 || id === shareId) continue;
+        sentImageReplies.delete(id);
+        other.watcher.interruptUnsafe();
       }
     }
     return record;
   };
-  const rememberSent = (shareId: GuestShareId, items: Iterable<OrchestrationV2TurnItem>) => {
+  const rememberSent = (
+    threadId: ThreadId,
+    shareId: GuestShareId,
+    items: Iterable<OrchestrationV2TurnItem>,
+  ) => {
     for (const item of items) {
       if (item.type !== "assistant_message") continue;
       const key = `${item.threadId}\u0000${item.id}`;
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, {
+        sentRecord(threadId, shareId).replies.set(key, {
           threadId: item.threadId,
           itemId: item.id,
           imagePaths: null,
@@ -658,7 +700,8 @@ const make = Effect.gen(function* () {
         ),
         Stream.map((item) => {
           if (endsShare(item.event)) return item;
-          if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
+          if (item.event.type === "turn-item.updated")
+            rememberSent(thread.id, share.id, [item.event.payload]);
           return item.event.type === "turn-item.updated"
             ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
             : item;
@@ -667,10 +710,6 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    const endShare = () => {
-      sentImageReplies.delete(share.id);
-      return ended;
-    };
     const bounded = buildBoundedThreadProjection({
       snapshotSequence: snapshot.snapshotSequence,
       projection: projectThreadProjectionForWire({
@@ -709,7 +748,7 @@ const make = Effect.gen(function* () {
       Stream.drop(1),
       Stream.map((item): ReadonlyArray<GuestStreamEvent> => {
         if (item.kind === "event") {
-          if (endsShare(item.event)) return [endShare()];
+          if (endsShare(item.event)) return [ended];
           const updated = threadOf(item.event);
           const view = updated === null ? null : viewOf(updated);
           if (view !== null) {
@@ -729,7 +768,7 @@ const make = Effect.gen(function* () {
     ];
     const events = Stream.fromIterable(opening).pipe(
       Stream.concat(
-        Stream.merge(live, Stream.fromEffect(Effect.map(untilExpiry, endShare)), {
+        Stream.merge(live, Stream.fromEffect(Effect.as(untilExpiry, ended)), {
           haltStrategy: "either",
         }),
       ),
@@ -751,10 +790,11 @@ const make = Effect.gen(function* () {
     return Stream.unwrap(
       Effect.acquireRelease(
         Effect.sync(() => {
-          const record = sentRecord(share.id);
+          const record = sentRecord(thread.id, share.id);
           record.openStreams += 1;
           // Register before `dedupeBodies` blanks matching assistant reply text on the wire.
           rememberSent(
+            thread.id,
             share.id,
             bounded.projection.visibleTurnItems.map((row) => row.item),
           );
@@ -834,6 +874,7 @@ const make = Effect.gen(function* () {
       .getThreadHistoryPage(thread.id, cursor)
       .pipe(Effect.mapError(() => unavailable));
     rememberSent(
+      thread.id,
       share.id,
       page.items.map((row) => row.item),
     );
