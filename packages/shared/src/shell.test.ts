@@ -40,7 +40,7 @@ import {
   resolveCommandPaths,
   resolveSpawnCommand,
   resolveWindowsEnvironment,
-  runsGitWithoutConsole,
+  windowsGitSpawnOptions,
   SpawnExecutableResolution,
   WindowsPathRegistry,
   WindowsShellEnvironment,
@@ -539,7 +539,7 @@ effectIt.layer(NodeServices.layer)("withPathScanIndex", (it) => {
   );
 });
 
-describe("runsGitWithoutConsole", () => {
+describe("windowsGitSpawnOptions", () => {
   const git = "C:\\Program Files\\Git\\ucrt64\\bin\\git.exe";
 
   it.each([
@@ -551,21 +551,30 @@ describe("runsGitWithoutConsole", () => {
     [["rev-parse", "--symbolic-full-name", "a@{upstream}", "refs/remotes/origin/HEAD"], true],
     [["rev-parse", "--verify", "--quiet", "--symbolic-full-name", "HEAD^{tree}"], false],
     [["for-each-ref", "--format=%(refname)%00%(upstream:short)", "refs/heads/a", "refs/b"], true],
-    [["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", "refs/heads"], true],
     [["for-each-ref", "--format=%(HEAD)%(contents)", "refs/heads"], false],
     [["for-each-ref", "--format=%(upstream:track)", "refs/heads"], false],
     [["for-each-ref", "--format=%(refname)", "--contains", "HEAD"], false],
   ])("Git for Windows %j without a console: %s", (args, expected) => {
-    expect(runsGitWithoutConsole("win32", git, args)).toBe(expected);
+    expect(windowsGitSpawnOptions("win32", git, args, () => true)).toEqual(
+      expected ? { detached: true, windowsHide: true } : {},
+    );
+  });
+
+  it.each([
+    ["-C", "C:\\repo", "rev-parse", "--is-inside-work-tree", "--show-toplevel", "--git-common-dir"],
+    ["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", "refs/heads"],
+  ])("shares a windowless console without detaching Git for %s", (...args) => {
+    expect(windowsGitSpawnOptions("win32", git, args, () => true)).toEqual({ windowsHide: false });
+    expect(windowsGitSpawnOptions("win32", git, args, () => false)).toEqual({});
   });
 
   it.each([
     ["win32", "C:\\Program Files\\Git\\cmd\\git.exe"],
     ["linux", git],
   ] as const)("keeps the console on %s for %s", (platform, executable) => {
-    expect(runsGitWithoutConsole(platform, executable, ["rev-parse", "--show-toplevel"])).toBe(
-      false,
-    );
+    expect(
+      windowsGitSpawnOptions(platform, executable, ["rev-parse", "--show-toplevel"], () => true),
+    ).toEqual({});
   });
 });
 

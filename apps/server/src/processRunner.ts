@@ -13,7 +13,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shell";
+import { resolveSpawnCommand, windowsGitSpawnOptions } from "@t3tools/shared/shell";
+import { hasWindowlessConsole } from "./process/windowsJob.ts";
 import {
   collectUint8StreamText,
   decodeUtf8,
@@ -343,9 +344,12 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
             ...options,
             shell: spawnCommand.shell,
             ...(!spawnCommand.shell &&
-            runsGitWithoutConsole(hostPlatform, spawnCommand.command, spawnCommand.args)
-              ? { detached: true, windowsHide: true }
-              : {}),
+              windowsGitSpawnOptions(
+                hostPlatform,
+                spawnCommand.command,
+                spawnCommand.args,
+                hasWindowlessConsole,
+              )),
           }),
     )
     .pipe(

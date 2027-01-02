@@ -1607,7 +1607,7 @@ const GIT_ARGUMENTS = new Map([
   // Only fields git fills from the ref or config. `upstream:track` and `contents` read objects.
   [
     "--format=<ref-fields>",
-    /^--format=(?:%\((?:refname|objectname|upstream|worktreepath)(?::(?:short|remotename|remoteref|l?strip=\d))?\)|%\(HEAD\)|%00|[ \t])+$/,
+    /^--format=(?:%\((?:refname|objectname|upstream|worktreepath)(?::(?:short|remotename|remoteref|l?strip=\d))?\)|%00|[ \t])+$/,
   ],
 ]);
 
@@ -1617,13 +1617,8 @@ const CONSOLE_FREE_GIT_READS = [
   "rev-parse --git-path index",
   "rev-parse --git-common-dir",
   "rev-parse --show-toplevel",
-  "rev-parse --is-inside-work-tree --show-toplevel --git-common-dir",
   "rev-parse --git-common-dir --show-toplevel",
-  "rev-parse --git-common-dir --show-toplevel --absolute-git-dir",
   "rev-parse --path-format=absolute --git-path index --git-common-dir --show-toplevel",
-  // Read HEAD as a ref only. Peeling it with ^{commit} or ^{tree} can start a lazy fetch.
-  "rev-parse --path-format=absolute --git-common-dir --git-path index --show-toplevel --show-prefix --verify --quiet HEAD",
-  "rev-parse --path-format=absolute --git-path index --git-common-dir --show-toplevel --symbolic-full-name --verify --quiet HEAD",
   "rev-parse --symbolic-full-name <ref>",
   "rev-parse --symbolic-full-name <ref> refs/remotes/origin/HEAD",
   "rev-parse --verify --quiet --symbolic-full-name <ref>",
@@ -1646,6 +1641,16 @@ const CONSOLE_FREE_GIT_READS = [
   "var GIT_CONFIG_SYSTEM",
 ].map((form) => form.split(" "));
 
+// These probes can share the server's windowless console. Keep them in Node's
+// kill-on-close job so a blocked Git exits even if the server crashes.
+const SHARED_CONSOLE_GIT_READS = [
+  "rev-parse --is-inside-work-tree --show-toplevel --git-common-dir",
+  "rev-parse --git-common-dir --show-toplevel --absolute-git-dir",
+  "rev-parse --path-format=absolute --git-common-dir --git-path index --show-toplevel --show-prefix --verify --quiet HEAD",
+  "rev-parse --path-format=absolute --git-path index --git-common-dir --show-toplevel --symbolic-full-name --verify --quiet HEAD",
+  ["for-each-ref", "--format=%(HEAD)%(objectname) %(refname)", "*", "..."],
+].map((form) => (typeof form === "string" ? form.split(" ") : form));
+
 function matchesGitRead(form: ReadonlyArray<string>, args: ReadonlyArray<string>): boolean {
   const repeats = form.at(-1) === "...";
   const parts = repeats ? form.slice(0, -1) : form;
@@ -1656,25 +1661,36 @@ function matchesGitRead(form: ReadonlyArray<string>, args: ReadonlyArray<string>
   });
 }
 
-export function runsGitWithoutConsole(
+export function windowsGitSpawnOptions(
   platform: NodeJS.Platform,
   executable: string,
   args: ReadonlyArray<string>,
-): boolean {
-  if (platform !== "win32") return false;
+  hasWindowlessConsole: () => boolean,
+): Pick<NodeChildProcess.SpawnOptions, "windowsHide" | "detached"> {
+  if (platform !== "win32") return {};
   const { basename, dirname } = NodePath.win32;
   const bin = dirname(executable);
   const build = basename(dirname(bin)).toLowerCase();
   if (basename(executable).toLowerCase() !== "git.exe" || basename(bin).toLowerCase() !== "bin") {
-    return false;
+    return {};
   }
-  if (!GIT_FOR_WINDOWS_BUILDS.some((candidate) => candidate === build)) return false;
+  if (!GIT_FOR_WINDOWS_BUILDS.some((candidate) => candidate === build)) return {};
   // These only choose the repository.
   let rest = args;
   if (rest[0] === "-C") rest = rest.slice(2);
   if (rest[0] === "--git-dir") rest = rest.slice(2);
   else if (rest[0] === "--git-dir=.") rest = rest.slice(1);
-  return CONSOLE_FREE_GIT_READS.some((form) => matchesGitRead(form, rest));
+  if (CONSOLE_FREE_GIT_READS.some((form) => matchesGitRead(form, rest))) {
+    return { detached: true, windowsHide: true };
+  }
+  // windowsHide creates another hidden console. Inherit only when no window can appear.
+  if (
+    SHARED_CONSOLE_GIT_READS.some((form) => matchesGitRead(form, rest)) &&
+    hasWindowlessConsole()
+  ) {
+    return { windowsHide: false };
+  }
+  return {};
 }
 
 export const resolveSpawnCommand = Effect.fnUntraced(function* (

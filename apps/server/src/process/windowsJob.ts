@@ -34,6 +34,15 @@ const call = (funcName: string, params: ReadonlyArray<bigint | number>, returnsH
   }) as bigint | number;
 };
 
+/** CREATE_NO_WINDOW gives the server a console with no window. A detached server has neither. */
+export function hasWindowlessConsole(): boolean {
+  try {
+    return call("GetConsoleCP", [], false) !== 0 && call("GetConsoleWindow", [], true) === 0n;
+  } catch {
+    return false;
+  }
+}
+
 /** Calls `funcName(handle, ...outs)` with each buffer as an out-parameter; returns what it wrote. */
 const callWithBuffers = (funcName: string, handle: bigint, buffers: ReadonlyArray<Buffer>) => {
   const { DataType, arrayConstructor, createPointer, load, restorePointer, unwrapPointer } =
