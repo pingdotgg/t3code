@@ -1,6 +1,9 @@
 import { isMacPlatform } from "@t3tools/shared/keybindings";
-import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Redacted from "effect/Redacted";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -14,10 +17,11 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
 import { AppNoDeps } from "../src/components/App.ts";
+import { DraftPendingKeys } from "../src/components/composer/pendingKeys.ts";
 import { AppRoute } from "../src/routes.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
 import { project, refusal, thread } from "../testkit/FakeServer.ts";
-import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 
 const threeThreads = [
   thread({
@@ -449,5 +453,54 @@ it.effect(
       yield* play.keydown(target, "Enter");
       yield* play.expect(HtmlLocator.label("Thread title")).toBeAbsent();
       assert.strictEqual(router.location().url, "/local/thread-2");
+    }).pipe(Effect.provide(sidebarApp)),
+);
+
+it.effect(
+  "a modified key on a draft row, or a modified F2 after clicking the open row, neither opens nor renames, as apps/web (#69249)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const title = HtmlLocator.label("Thread title");
+      // Clicking the open thread's row arms F2 on the page to rename it; only a plain F2 does.
+      const pressF2 = (modifier: { readonly [key: string]: boolean } = {}) =>
+        TestGlobalEvents.fire("document", "keydown", { key: "F2", code: "F2", ...modifier });
+      yield* play.click(row("Try Effect UI"));
+      for (const modifier of [{ shift: true }, { ctrl: true }, { alt: true }, { meta: true }]) {
+        yield* pressF2(modifier);
+        yield* play.expect(title).toBeAbsent();
+      }
+      yield* pressF2();
+      yield* play.expect(title).toExist();
+      yield* play.keydown(title, "Escape");
+
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const key = `new:${projectKey({ environmentId: PRIMARY_ENVIRONMENT_ID, projectId: ProjectId.make("proj-1") })}`;
+      registry.set(DraftPendingKeys.family(key), [
+        {
+          id: 1,
+          name: "OPENAI_API_KEY",
+          value: Redacted.make("sk-fake-0123456789"),
+          text: Redacted.make("OPENAI_API_KEY=sk-fake-0123456789"),
+        },
+      ]);
+      const draftRow = HtmlLocator.role("button", { name: /^API key, Unsent draft/ });
+      const before = router.location().url;
+      for (const [key, modifier] of [
+        ["Enter", { shift: true }],
+        ["Enter", { ctrl: true }],
+        [" ", { alt: true }],
+        [" ", { meta: true }],
+      ] as const) {
+        yield* play.keydown(draftRow, key, modifier);
+        yield* play.expectIgnored();
+      }
+      assert.strictEqual(router.location().url, before);
+      // A plain Enter opens it, asking where the new thread goes.
+      const palette = HtmlLocator.role("dialog");
+      yield* play.expect(palette).toBeAbsent();
+      yield* play.keydown(draftRow, "Enter");
+      yield* play.expect(palette).toExist();
     }).pipe(Effect.provide(sidebarApp)),
 );
