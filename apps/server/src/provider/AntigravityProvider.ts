@@ -262,7 +262,9 @@ interface AntigravityProviderState {
   readonly authResetRevision: number;
   readonly supportsAudioInput: boolean;
   readonly runtimeModesEmail: string | undefined;
-  readonly modeOwnerChangeRevision: number;
+  /** In-memory identity across read failures, cleared when usage access is withdrawn. */
+  readonly lastObservedEmail: string | undefined;
+  readonly accountChangeRevision: number;
   readonly usageRevocationRevision: number;
 }
 
@@ -316,25 +318,31 @@ const RUNTIME_MODES_WITH_AUTO = [
 ] as const;
 const RUNTIME_MODES_WITHOUT_AUTO = RUNTIME_MODES_WITH_AUTO.filter((mode) => mode !== "auto");
 
+function observedAccountChanged(state: AntigravityProviderState, email: string | undefined) {
+  return (
+    email !== undefined && (state.runtimeModesEmail ?? state.lastObservedEmail ?? email) !== email
+  );
+}
+
 function recordAccountObservation(
   state: AntigravityProviderState,
   draft: ServerProviderDraft,
   authRevision = state.authRevision,
 ): AntigravityProviderState {
   const email = draft.auth.email?.toLowerCase();
-  if (
-    state.runtimeModesEmail === undefined ||
-    email === undefined ||
-    state.runtimeModesEmail === email
-  ) {
-    return { ...state, draft, authRevision };
-  }
+  const next = {
+    ...state,
+    draft,
+    authRevision,
+    lastObservedEmail: email ?? state.lastObservedEmail,
+  };
+  if (!observedAccountChanged(state, email)) return next;
   const resetRevision = state.authRevision + 1;
   return {
-    ...state,
+    ...next,
     authRevision: resetRevision,
     runtimeModesEmail: undefined,
-    modeOwnerChangeRevision: resetRevision,
+    accountChangeRevision: resetRevision,
     draft: { ...draft, supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO },
   };
 }
@@ -384,7 +392,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     authResetRevision: 0,
     supportsAudioInput: false,
     runtimeModesEmail: options.rememberedRuntimeModes?.accountEmail,
-    modeOwnerChangeRevision: 0,
+    lastObservedEmail: undefined,
+    accountChangeRevision: 0,
     usageRevocationRevision: 0,
   });
   // Skills from the registry's last scan of each folder. A folder without them stays pending so it is scanned.
@@ -504,12 +513,16 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               // An older health check or session must not relabel these windows.
               cliRead ? state.authRevision + 1 : state.authRevision,
             );
-            return [next.runtimeModesEmail !== state.runtimeModesEmail, next] as const;
-          }).pipe(Effect.tap((cleared) => (cleared ? saveRuntimeModes : Effect.void))),
+            return [next.accountChangeRevision !== state.accountChangeRevision, next] as const;
+          }).pipe(
+            Effect.tap((cleared) => (cleared ? saveRuntimeModes : Effect.void)),
+            Effect.andThen(publishUsage),
+            // A health check publishes the limits of a new account together with its address.
+            Effect.andThen(republishUsageInScope),
+            // The read can finish after access is withdrawn.
+            Effect.when(usageAccess),
+          ),
         ),
-        Effect.andThen(publishUsage),
-        // A health check publishes the limits of a new account together with its address.
-        Effect.andThen(republishUsageInScope),
         // The access-change refresh clears and publishes denied state together.
         Effect.when(usageAccess),
       ),
@@ -543,31 +556,38 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     yield* resetUsage;
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const denied = { checkedAt, windows: [], needsUsageAccess: true } as const;
-    const changed = yield* SubscriptionRef.modifySome(metadata, (state) => {
-      if (state.draft.usageLimits?.needsUsageAccess) return [false, Option.none()] as const;
+    const draft = yield* SubscriptionRef.modifySome(metadata, (state) => {
+      if (state.draft.usageLimits?.needsUsageAccess) return [undefined, Option.none()] as const;
       // The address is read with usage access, so it goes with it.
       const { email, ...auth } = state.draft.auth;
       const { supportedRuntimeModes } = state.draft;
       const dropSavedModes = email !== undefined && email.toLowerCase() !== state.runtimeModesEmail;
       const authRevision = state.authRevision + 1;
+      const draft = {
+        ...state.draft,
+        auth,
+        supportedRuntimeModes: dropSavedModes ? RUNTIME_MODES_WITHOUT_AUTO : supportedRuntimeModes,
+        usageLimits: denied,
+      };
       return [
-        true,
+        draft,
         Option.some({
           ...state,
-          ...(dropSavedModes ? { authRevision, usageRevocationRevision: authRevision } : {}),
+          authRevision,
+          usageRevocationRevision: authRevision,
           runtimeModesEmail: undefined,
-          draft: {
-            ...state.draft,
-            auth,
-            supportedRuntimeModes: dropSavedModes
-              ? RUNTIME_MODES_WITHOUT_AUTO
-              : supportedRuntimeModes,
-            usageLimits: denied,
-          },
+          lastObservedEmail: undefined,
+          draft,
         }),
       ] as const;
     });
-    if (changed) yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied);
+    if (draft) {
+      yield* (yield* Deferred.await(managedProvider)).applyUsageLimits(denied, (snapshot) => ({
+        ...snapshot,
+        auth: { ...snapshot.auth, email: undefined },
+        supportedRuntimeModes: draft.supportedRuntimeModes,
+      }));
+    }
     yield* rememberRuntimeModes;
   });
 
@@ -659,7 +679,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const checked = applyCheck(state);
       const stored = deferFailure && state.draft.status === "ready" ? state : checked;
       return [
-        [checked, stored.runtimeModesEmail !== state.runtimeModesEmail] as const,
+        [checked, stored.accountChangeRevision !== state.accountChangeRevision] as const,
         stored === state ? Option.none() : Option.some(stored),
       ];
     });
@@ -746,11 +766,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const supportsTextGeneration = yield* options.supportsTextGeneration;
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const sessionEmail = yield* readAccountEmail;
-    const startedEmail = (startup ? startup.accountEmail : before.draft.auth.email)?.toLowerCase();
+    const startedEmail = startup ? startup.accountEmail : before.lastObservedEmail;
     const readEmail = sessionEmail?.toLowerCase();
     const observedEmail = startup?.observedEmail?.toLowerCase();
+    const firstEmail = observedEmail ?? startup?.accountEmail;
+    const finalEmail = readEmail ?? startup?.accountEmail;
     const switchedDuringStart =
-      observedEmail !== undefined && readEmail !== undefined && observedEmail !== readEmail;
+      firstEmail !== undefined && finalEmail !== undefined && firstEmail !== finalEmail;
     const offeredRuntimeModes =
       !switchedDuringStart &&
       antigravitySessionMode("auto", parseSessionModeState(started.sessionSetupResult)) === "auto"
@@ -761,25 +783,23 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const publishedEmail = draft.auth.email?.toLowerCase();
       const freshRead = state.authRevision === before.authRevision;
       const sameStartupRevision = state.authRevision === authRevision;
-      const modeOwnerChanged = state.modeOwnerChangeRevision > authRevision;
+      const accountChangedSinceStart = state.accountChangeRevision > authRevision;
       // A fresh handshake can confirm the account that health or quota just identified.
       const confirmedStartup =
-        (sameStartupRevision || modeOwnerChanged) &&
+        (sameStartupRevision || accountChangedSinceStart) &&
         fresh &&
         freshRead &&
         publishedEmail !== undefined &&
         observedEmail === publishedEmail &&
         readEmail === publishedEmail;
-      const startupEmail =
-        (confirmedStartup ? observedEmail : undefined) ??
-        startedEmail ??
-        (sameStartupRevision ? readEmail : undefined);
-      const staleModes =
-        state.usageRevocationRevision > authRevision ||
-        (modeOwnerChanged && !confirmedStartup) ||
+      const startupEmail = startedEmail ?? (sameStartupRevision ? readEmail : undefined);
+      const staleAccount =
+        accountChangedSinceStart ||
         (publishedEmail !== undefined &&
           (startupEmail !== publishedEmail ||
             (!freshRead && readEmail !== undefined && readEmail !== publishedEmail)));
+      const staleModes =
+        state.usageRevocationRevision > authRevision || (staleAccount && !confirmedStartup);
       // Access can be revoked while this session reads the address.
       const email = draft.usageLimits?.needsUsageAccess
         ? undefined
@@ -809,7 +829,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         modeEmail ??
         (!draft.usageLimits?.needsUsageAccess &&
         state.authRevision === authRevision &&
-        publishedEmail === startedEmail
+        state.lastObservedEmail === startedEmail
           ? observedEmail
           : undefined) ??
         publishedEmail;
@@ -824,12 +844,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       const commands =
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
+      const nextAuthRevision = state.authRevision + 1;
       const next = {
         ...state,
         runtimeModesEmail: supportedRuntimeModes?.includes("auto")
           ? (modeEmail ?? (canRetainModes ? state.runtimeModesEmail : undefined))
           : undefined,
-        authRevision: state.authRevision + 1,
+        lastObservedEmail: knownEmail ?? state.lastObservedEmail,
+        accountChangeRevision: observedAccountChanged(state, knownEmail)
+          ? nextAuthRevision
+          : state.accountChangeRevision,
+        authRevision: nextAuthRevision,
         supportsAudioInput,
         draft: {
           ...draft,
@@ -890,7 +915,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     resumeSessionId?: string,
   ) {
     const startup = yield* SubscriptionRef.get(metadata).pipe(
-      Effect.map(({ authRevision, draft }) => ({ authRevision, accountEmail: draft.auth.email })),
+      Effect.map(({ authRevision, lastObservedEmail }) => ({
+        authRevision,
+        accountEmail: lastObservedEmail,
+      })),
     );
     const observedEmail = yield* readAccountEmail;
     const started = yield* start;
@@ -969,6 +997,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       authResetRevision: state.authRevision + 1,
       supportsAudioInput: false,
       runtimeModesEmail: undefined,
+      lastObservedEmail: undefined,
       draft: {
         ...state.draft,
         auth: {
@@ -1068,6 +1097,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
           return {
             ...state,
             runtimeModesEmail: undefined,
+            lastObservedEmail: undefined,
             authRevision: state.authRevision + 1,
             authResetRevision: state.authRevision + 1,
             draft: { ...draft, supportedRuntimeModes: RUNTIME_MODES_WITHOUT_AUTO },
