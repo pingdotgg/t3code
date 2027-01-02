@@ -46,6 +46,24 @@ const MERGED_PULL = {
   mergedBy: "alice",
 };
 
+const OPEN_ROWS = [true, false, null, undefined].map((conflicts, index) => ({
+  number: 53 - index,
+  title: "Row",
+  state: "open",
+  draft: false,
+  author: "bob",
+  head: "f",
+  createdAt: 9_000 - index,
+  ...(conflicts === undefined ? {} : { base: "main", buckets: { conflicts } }),
+}));
+/** Source keeps no buckets for most closed pull requests. */
+const CLOSED_ROWS = [63, 62].map((number) => ({
+  ...OPEN_ROWS[0],
+  number,
+  state: "closed",
+  buckets: null,
+}));
+
 const FILES = {
   baseSha: "b".repeat(40),
   headSha: "c".repeat(40),
@@ -81,8 +99,17 @@ const RESPONSES: Record<string, unknown> = {
     commits: [],
   },
   "/repos/acme/web/pulls?state=closed": { items: [MERGED_PULL, CLOSED_PULL], next: null },
+  "/repos/acme/web/pulls?state=open": { items: OPEN_ROWS, next: null },
+  "/repos/acme/web/pulls?reviewRequested=%40me&state=open": { items: [OPEN_ROWS[0]], next: "2" },
+  "/repos/acme/web/pulls?reviewRequested=%40me&state=open&cursor=2": {
+    items: [OPEN_ROWS[2]],
+    next: null,
+  },
+  "/repos/acme/web/pulls?author=bob&state=closed": { items: CLOSED_ROWS, next: null },
+  "/repos/acme/web/pulls?author=bob&reviewRequested=%40me&state=closed": { items: [], next: null },
   "/repos/acme/web/pulls/43": CLOSED_PULL,
   "/repos/acme/web/pulls/44": MERGED_PULL,
+  "/repos/acme/web/pulls/50": { ...PRIVATE_PULL, number: 50, reviewRequests: ["alice"] },
   "/user": { username: "alice" },
 };
 
@@ -153,6 +180,43 @@ describe("TanStackSourcePullRequestProvider.listChangeRequests", () => {
         listed.items.map((item) => [item.number, item.state]),
         [[43, "closed"]],
       );
+    }),
+  );
+
+  it.effect("reads in full only the rows that lack a base or conflicts", () =>
+    Effect.gen(function* () {
+      const { listChangeRequests } = yield* provider;
+      const list = (state: "open" | "closed", author?: string) =>
+        listChangeRequests({
+          host: HOST,
+          repository: "acme/web",
+          cwd: "/repo",
+          state,
+          involvement: "all",
+          viewer: "alice",
+          limit: 10,
+          filters: author === undefined ? undefined : { author },
+        }).pipe(
+          Effect.map(({ items }) =>
+            items.map((item) => [
+              item.number,
+              item.baseBranch,
+              item.mergeability,
+              item.reviewRequestLogins.includes("alice"),
+            ]),
+          ),
+        );
+      // The stub dies on any detail read but 50's.
+      assert.deepStrictEqual(yield* list("open"), [
+        [53, "main", "conflicting", true],
+        [52, "main", "mergeable", false],
+        [51, "main", "unknown", true],
+        [50, "main", "unknown", true],
+      ]);
+      assert.deepStrictEqual(yield* list("closed", "bob"), [
+        [63, "main", "unknown", false],
+        [62, "main", "unknown", false],
+      ]);
     }),
   );
 });

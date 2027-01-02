@@ -32,6 +32,10 @@ export const SourcePull = Schema.Struct({
   head: Schema.String,
   createdAt: EpochMillis,
   visibility: Schema.optional(Schema.String),
+  base: Schema.optional(Schema.String),
+  buckets: Schema.optional(
+    Schema.NullOr(Schema.Struct({ conflicts: Schema.optional(Schema.NullOr(Schema.Boolean)) })),
+  ),
 });
 export type SourcePull = typeof SourcePull.Type;
 
@@ -276,10 +280,9 @@ interface RepositoryOnHost {
   readonly host: string;
 }
 
-/** List rows name no base; the caller fills it from the detail read or the stack. */
+/** A list row may name no base; the caller then reads the detail. */
 export function toChangeRequest(
   pull: SourcePull & {
-    readonly base?: string | undefined;
     readonly reviewRequests?: ReadonlyArray<string> | undefined;
   },
   target: RepositoryOnHost,
@@ -299,7 +302,8 @@ export function toChangeRequest(
     additions: 0,
     deletions: 0,
     createdAt,
-    // Source reports no update time; creation is the latest it can vouch for.
+    // A detail has no update time, and the newest copy of a pull request wins by it, so a row's
+    // own time would keep a later detail out.
     updatedAt: createdAt,
     reviewRequestLogins: pull.reviewRequests ?? [],
     labels: toLabels(pull.labels),
