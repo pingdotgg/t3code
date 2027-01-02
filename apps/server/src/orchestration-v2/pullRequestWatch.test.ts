@@ -1246,15 +1246,15 @@ The guide gains a section called Failed checks.
     assert.deepEqual(anHourLater(watch({ headSha: "aaaaaaaaaa" }), withoutChecks).flat(), []);
   });
 
-  it("stops waiting when running checks disappear from the same head", () => {
-    const host = { capabilities: capabilities(false) };
-    const running = evaluatePullRequestWatch(
-      watch(),
-      detail({ ...host, checks: [check("legacy-ci", "pending")] }),
-      noRemarks,
-    ).next;
-    assert.isTrue(running.checksPending);
-    assert.deepEqual(anHourLater(running, detail({ ...host, checks: [] })).flat(), ["no-checks"]);
+  it("stops waiting when running checks disappear, unless the host can hide a failed read", () => {
+    const afterEmptyReads = (checksAlwaysReport: boolean) => {
+      const host = { capabilities: capabilities(checksAlwaysReport) };
+      const pending = detail({ ...host, checks: [check("legacy-ci", "pending")] });
+      const running = evaluatePullRequestWatch(watch(), pending, noRemarks).next;
+      return anHourLater(running, detail({ ...host, checks: [] })).flat();
+    };
+    assert.deepEqual(afterEmptyReads(true), ["no-checks"]);
+    assert.deepEqual(afterEmptyReads(false), []);
   });
 
   it("tells an agent that holds its thread until merge that no checks reported on any host", () => {

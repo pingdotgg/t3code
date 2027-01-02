@@ -419,14 +419,16 @@ export function evaluatePullRequestWatch(
   const awaiting = changes.some((change) => change.kind === "checks-passed") ? held : newlyAwaiting;
   if (awaiting.length > 0) changes.push({ kind: "checks-awaiting-approval", checks: awaiting });
 
-  // Checks can register late on any host, so a head without any waits for them, also when running
-  // ones disappeared. Running out of time is news only where a host always reports checks, checks
-  // ran before, or the watch holds its thread until merge: elsewhere there may be none.
+  // Checks can register late on any host, so a new head without any waits for them. Running ones
+  // that disappear start the wait only where a host always reports checks: others can answer a
+  // failed read with an empty list. Running out of time is news there, when checks ran before, or
+  // when the watch holds its thread until merge.
   const awaitedBefore =
     headMoved || watch.awaitingBaseline === "all"
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ??
-        (watch.checksExpected || pullRequestWatchChecksRunning(watch)
+        (watch.checksExpected ||
+        (detail.capabilities.checksAlwaysReport === true && pullRequestWatchChecksRunning(watch))
           ? DateTime.formatIso(DateTime.makeUnsafe(now))
           : null));
   let checksAwaitedSince = checks.length > 0 ? null : awaitedBefore;
