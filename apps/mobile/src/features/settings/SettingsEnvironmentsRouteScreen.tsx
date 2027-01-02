@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
+import { cloudEnvironmentDiscoveryState } from "@t3tools/client-runtime/cloud-environment-presentation";
 import { groupEnvironments } from "@t3tools/client-runtime/environment-page";
 import { pullRequestRoutingSummary } from "@t3tools/client-runtime/pull-request-routing-options";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -93,8 +94,19 @@ export function SettingsEnvironmentsRouteScreen() {
   );
 
   const { relayDiscovery } = controller;
-  const listError = signedIn && !relayDiscovery.isRefreshing ? relayDiscovery.error : null;
-  const loading = signedIn && relayDiscovery.isRefreshing && available.length === 0;
+  const accountState = cloudEnvironmentDiscoveryState({
+    hasRows: available.length > 0,
+    refreshing: signedIn && relayDiscovery.isRefreshing,
+    // A list that loaded before the connection dropped still stands.
+    offline: signedIn && relayDiscovery.isOffline && !relayDiscovery.isListed,
+    hasError: signedIn && relayDiscovery.error !== null,
+  });
+  const listError =
+    accountState === "offline"
+      ? gt`You appear to be offline.`
+      : signedIn && !relayDiscovery.isRefreshing
+        ? relayDiscovery.error
+        : null;
   const showListError = () => {
     if (listError === null) return;
     const traceId = relayDiscovery.errorTraceId;
@@ -139,7 +151,7 @@ export function SettingsEnvironmentsRouteScreen() {
             ) : undefined
           }
         >
-          {environments.length === 0 && available.length === 0 && listError === null && !loading ? (
+          {environments.length === 0 && accountState === "empty" ? (
             <NoEnvironments onAdd={add} />
           ) : null}
           <UpdateAllServersSection />
@@ -156,7 +168,7 @@ export function SettingsEnvironmentsRouteScreen() {
               {others.map(row)}
             </SettingsSection>
           )}
-          {available.length === 0 && listError === null && !loading ? null : (
+          {accountState === "empty" ? null : (
             <SettingsSection separated title={gt`On your ${{ product: "T3 Connect" }} account`}>
               {available.map((entry) => (
                 <AvailableEnvironmentRow
@@ -165,7 +177,7 @@ export function SettingsEnvironmentsRouteScreen() {
                   onAdd={() => controller.connectRelayEnvironment(entry.environment)}
                 />
               ))}
-              {loading ? (
+              {accountState === "loading" ? (
                 <ListActionRow label={gt`Looking for machines…`} loading onPress={() => {}} />
               ) : null}
               {listError === null ? null : (

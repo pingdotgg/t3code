@@ -271,7 +271,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const requestThreads = useAtomValue(captainRequestThreadsAtom(threadRef));
   const requestByThread = captainRequestsByThread(requests);
 
-  const { rows } = deriveThreadSubagentsOverview({
+  const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells,
@@ -280,21 +280,28 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
-  const models = new Map(
-    rows.map((row) => [
-      row.key,
-      captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
-    ]),
-  );
+  const listed = groupCaptainThreads(overview.rows, requestThreads, environmentId);
+  let threadCount = 0;
+  const models = new Map<string, CaptainThreadModel | null>();
+  for (const members of listed.values()) {
+    threadCount += members.length;
+    for (const row of members) {
+      models.set(
+        row.key,
+        captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
+      );
+    }
+  }
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
-  const groups = groupCaptainThreads(
-    folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
-    requestThreads,
-    environmentId,
-  );
+  const matches = (row: ThreadSubagentOverviewRow) =>
+    foldSearchQuery(rowTitle(row)).includes(folded);
+  const groups =
+    folded === ""
+      ? listed
+      : new Map(CAPTAIN_THREAD_GROUPS.map((group) => [group, listed.get(group)!.filter(matches)]));
   const busy =
-    rows.some((row) => row.active) ||
+    overview.rows.some((row) => row.active) ||
     projection?.runs.some((run) =>
       ["preparing", "starting", "running", "waiting"].includes(run.status),
     ) === true;
@@ -343,16 +350,16 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h3 className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
             {gt`${plural(
-              { count: rows.length },
+              { count: threadCount },
               {
-                one: part`${{ count: rows.length }} thread`,
-                other: part`${{ count: rows.length }} threads`,
+                one: part`${{ count: threadCount }} thread`,
+                other: part`${{ count: threadCount }} threads`,
               },
             )}`}
           </h3>
           {sharedModel === null ? null : <ModelName model={sharedModel} />}
         </div>
-        {rows.length >= SEARCH_FROM ? (
+        {threadCount >= SEARCH_FROM || query !== null ? (
           <SharedTooltipTrigger
             render={
               <Button
@@ -412,7 +419,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
           />
         </div>
       )}
-      {rows.length === 0 ? (
+      {threadCount === 0 ? (
         <p className="px-4.5 pt-0.5 pb-3 text-xs text-muted-foreground">
           {familyRead === "failed" ? (
             <Button

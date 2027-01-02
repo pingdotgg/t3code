@@ -1474,7 +1474,11 @@ export const layer = Layer.effect(
             graceAnchorMs + MAX_OVERDUE_ARM_MS - (yield* Clock.currentTimeMillis);
           if (armed || remainingGraceMs >= 0) {
             yield* threadManagement
-              .streamStoredEventsFrom({ threadId, afterSequence: waitFromSequence })
+              .streamStoredEventsFrom({
+                threadId,
+                afterSequence: waitFromSequence,
+                lifecycleOnly: true,
+              })
               .pipe(
                 Stream.filter(
                   ({ event }) =>
@@ -1499,18 +1503,20 @@ export const layer = Layer.effect(
           (updated[0] ?? stillThisRun).retrying === 1 &&
           latestExecutedRun(runs)?.id === run.id
         ) {
-          yield* threadManagement.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
-            Stream.filter(
-              ({ event }) =>
-                event.type === "thread.deleted" ||
-                event.type === "run.created" ||
-                (event.type === "run.updated" &&
-                  event.payload.id === run.id &&
-                  event.payload.status !== "failed"),
-            ),
-            Stream.runHead,
-            Effect.timeoutOption(RUN_OUTCOME_WAIT_MS),
-          );
+          yield* threadManagement
+            .streamStoredEventsFrom({ threadId, afterSequence, lifecycleOnly: true })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "thread.deleted" ||
+                  event.type === "run.created" ||
+                  (event.type === "run.updated" &&
+                    event.payload.id === run.id &&
+                    event.payload.status !== "failed"),
+              ),
+              Stream.runHead,
+              Effect.timeoutOption(RUN_OUTCOME_WAIT_MS),
+            );
           continue;
         }
         return yield* finished;
