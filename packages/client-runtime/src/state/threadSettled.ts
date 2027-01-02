@@ -6,6 +6,7 @@ import {
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
 
+import { toAsciiDigits } from "../asciiDigits.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadRunSummary } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -528,8 +529,8 @@ export type CustomSnoozeInput =
 export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string | null {
   let wake: Date;
   if (input.mode === "duration") {
-    // Accept a decimal comma ("1,5") from free-text input, like the other typed number fields.
-    const amount = Number(input.amount.trim().replace(",", "."));
+    // Accept a decimal comma ("1,5") or Arabic decimal mark, like the other typed number fields.
+    const amount = Number(toAsciiDigits(input.amount.trim()).replace(/[,\u066b]/, "."));
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const unitMs = { minutes: 60_000, hours: HOUR_MS, days: 24 * HOUR_MS }[input.unit];
     wake = new Date(now.getTime() + amount * unitMs);

@@ -1,4 +1,5 @@
 import { msg } from "gt-react";
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import type { UsageModelPriceOverride } from "@t3tools/contracts/settings";
 
 export const USAGE_PRICE_FIELDS = [
@@ -27,10 +28,14 @@ export function usagePriceForm(model = "", price?: UsageModelPriceOverride): Usa
   };
 }
 
+function asciiRate(text: string): string {
+  return toAsciiDigits(text.trim()).replace(/[,\u066b]/, ".");
+}
+
 /** Allow decimal/exponent edits and all deletions, including temporarily invalid values; saving validates
  * the result. */
 export function isUsagePriceEdit(previous: string, next: string): boolean {
-  if (/^\s*(?:\d*[.,]?\d*|(?:\d+[.,]?\d*|[.,]\d+)e[+-]?\d*)\s*$/i.test(next)) return true;
+  if (/^(?:\d*\.?\d*|(?:\d+\.?\d*|\.\d+)e[+-]?\d*)$/i.test(asciiRate(next))) return true;
   if (next.length >= previous.length) return false;
   let start = 0;
   while (start < next.length && next[start] === previous[start]) start++;
@@ -39,7 +44,7 @@ export function isUsagePriceEdit(previous: string, next: string): boolean {
 
 /** `undefined` for a blank rate, `null` for text that is not a non-negative number. */
 export function parseUsagePriceRate(text: string): number | null | undefined {
-  const raw = text.trim().replace(",", ".");
+  const raw = asciiRate(text);
   if (raw === "") return undefined;
   if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(raw)) return null;
   const value = Number(raw);

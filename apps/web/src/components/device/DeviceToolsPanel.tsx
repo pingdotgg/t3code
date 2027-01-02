@@ -1,3 +1,4 @@
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DevicePermission, DeviceSummary, DeviceTextSize } from "@t3tools/contracts/device";
 import { ChevronDown, X } from "lucide-react";
@@ -464,6 +465,10 @@ function SubmitRow(props: {
   );
 }
 
+function parseCoordinate(text: string): number {
+  return Number(toAsciiDigits(text).replace("\u066b", "."));
+}
+
 function LocationSection(props: {
   readonly disabled: boolean;
   readonly canClear: boolean;
@@ -474,7 +479,7 @@ function LocationSection(props: {
   const m = useMessages();
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
-  const parsed = { latitude: Number(latitude), longitude: Number(longitude) };
+  const parsed = { latitude: parseCoordinate(latitude), longitude: parseCoordinate(longitude) };
   const valid =
     latitude.trim() !== "" &&
     longitude.trim() !== "" &&
