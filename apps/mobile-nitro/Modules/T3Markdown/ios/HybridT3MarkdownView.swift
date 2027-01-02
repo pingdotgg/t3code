@@ -73,6 +73,9 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
+  var mathJson: String = ""
+  var mathScrollKey: String = ""
+
   var literalMath: Bool = false {
     didSet {
       guard literalMath != oldValue else { return }
@@ -116,6 +119,17 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     view.onLinkMenuAction = listener.map { listener in { url, id in listener.callAndForget(url, id) } }
   }
 
+  func citationText() throws -> String {
+    view.citationText
+  }
+
+  func setOnCite(label: String, listener: (any Callback<(String, Double, Double), Void>)?) throws {
+    view.citeLabel = label
+    view.onCite = listener.map { listener in
+      { text, start, end in listener.callAndForget(text, start, end) }
+    }
+  }
+
   func setOnImagePress(listener: (any Callback<(String), Void>)?) throws {
     view.onImagePress = listener.map { listener in { url in listener.callAndForget(url) } }
   }
@@ -132,7 +146,7 @@ final class HybridT3MarkdownView: HybridT3MarkdownViewSpec {
     }
   }
 
-  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double) throws {
+  func prewarm(markdown: String, styleJson: String, linksJson: String, width: Double, mathJson: String) throws {
     T3NitroMarkdownView.prewarm(
       markdown: markdown,
       styleJSON: styleJson,

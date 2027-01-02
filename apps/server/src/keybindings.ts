@@ -1,4 +1,5 @@
 import {
+  KeybindingCommand,
   KeybindingRule,
   KeybindingsConfigError,
   KeybindingShortcut,
@@ -6,10 +7,13 @@ import {
   MAX_KEYBINDINGS_COUNT,
   ResolvedKeybindingRule,
   ResolvedKeybindingsConfig,
+} from "@t3tools/contracts/keybindings";
+import {
+  type KeybindingsInvalidEntryIssue,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
   ServerConfigIssue,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
 import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -106,33 +110,59 @@ function defaultKeybinding(command: KeybindingRule["command"], key: string): Key
 
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
-  readonly alongside: KeybindingRule;
-  readonly rule: KeybindingRule;
-  readonly replaceAlongsideWith?: KeybindingRule;
+  readonly match: KeybindingRule;
+  /** Skips commands with any saved rule besides `match`, since the user changed those. */
+  readonly onlyStock?: true;
+  readonly add?: KeybindingRule;
+  readonly replaceWith?: KeybindingRule;
 }> = [
   {
+    id: "thread.next:ctrl+tab",
+    match: { key: "ctrl+tab", command: "thread.recent.next", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:ctrl+shift+tab",
+    match: { key: "ctrl+shift+tab", command: "thread.recent.previous", when: "isDesktop" },
+    replaceWith: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  // Stable releases before 0.1.17 never had the thread.recent.* defaults above, and 0.1.17 recorded
+  // those IDs without adding Ctrl+Tab, so these need their own.
+  {
+    id: "thread.next:add-ctrl+tab",
+    match: defaultKeybinding("thread.next", "mod+shift+]"),
+    onlyStock: true,
+    add: defaultKeybinding("thread.next", "ctrl+tab"),
+  },
+  {
+    id: "thread.previous:add-ctrl+shift+tab",
+    match: defaultKeybinding("thread.previous", "mod+shift+["),
+    onlyStock: true,
+    add: defaultKeybinding("thread.previous", "ctrl+shift+tab"),
+  },
+  {
     id: "composer.sendBackground:mod+enter",
-    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
-    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
+    match: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    add: defaultKeybinding("composer.sendBackground", "mod+enter"),
   },
   {
     id: "thread.steerQueuedMessage:ctrl+enter",
-    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
-    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
+    match: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    add: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
   // Saved configs keep the old Cmd+Shift+3/4 defaults, which macOS takes for screenshots; they
   // would also outrank the new Mac rule as the shortcut the Usage page shows.
   {
     id: "usage.period.month:mod+alt+3",
-    alongside: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
-    rule: defaultKeybinding("usage.period.month", "mod+alt+3"),
-    replaceAlongsideWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
+    match: { key: "mod+shift+3", command: "usage.period.month", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.month", "mod+alt+3"),
+    replaceWith: defaultKeybinding("usage.period.month", "mod+shift+3"),
   },
   {
     id: "usage.period.quarter:mod+alt+4",
-    alongside: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
-    rule: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
-    replaceAlongsideWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
+    match: { key: "mod+shift+4", command: "usage.period.quarter", when: "usagePageOpen" },
+    add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
+    replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
 ];
 
@@ -153,7 +183,7 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
   return leftContext === rightContext;
 }
 
-function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
+function keybindingRuleFromInput(input: KeybindingRule): KeybindingRule {
   return input.when === undefined
     ? { key: input.key, command: input.command }
     : { key: input.key, command: input.command, when: input.when };
@@ -229,11 +259,52 @@ function malformedConfigIssue(detail: string): ServerConfigIssue {
   };
 }
 
-function invalidEntryIssue(index: number, detail: string): ServerConfigIssue {
+const isKeybindingCommand = Schema.is(KeybindingCommand);
+
+function rawEntryFields(entry: unknown): NonNullable<KeybindingsInvalidEntryIssue["entry"]> {
+  if (!Predicate.isObject(entry)) return {};
+  const { key, command, when } = entry as Record<string, unknown>;
   return {
-    kind: "keybindings.invalid-entry",
-    index,
-    message: trimIssueMessage(detail),
+    ...(typeof key === "string" ? { key } : {}),
+    ...(typeof command === "string" ? { command } : {}),
+    ...(typeof when === "string" ? { when } : {}),
+  };
+}
+
+// Schema errors list every valid command, so name the bad field instead.
+function invalidEntryIssue(index: number, raw: unknown): KeybindingsInvalidEntryIssue {
+  const entry = rawEntryFields(raw);
+  const issue = { kind: "keybindings.invalid-entry", index, entry } as const;
+  if (entry.key === undefined || entry.command === undefined) {
+    return { ...issue, message: "A keybinding needs a key and a command." };
+  }
+  // Before the command: `entry` leaves this `when` out, and clients must know it is incomplete.
+  if (Predicate.hasProperty(raw, "when") && entry.when === undefined) {
+    return {
+      ...issue,
+      invalidField: "when",
+      message: `Invalid "when" condition for ${entry.command}.`,
+    };
+  }
+  if (!isKeybindingCommand(entry.command)) {
+    return {
+      ...issue,
+      invalidField: "command",
+      message: `Unknown command ${JSON.stringify(entry.command)}.`,
+    };
+  }
+  const withoutWhen = decodeKeybindingRuleExit({ key: entry.key, command: entry.command });
+  if (withoutWhen._tag === "Failure" || compileResolvedKeybindingRule(withoutWhen.value) === null) {
+    return {
+      ...issue,
+      invalidField: "key",
+      message: `Invalid key ${JSON.stringify(entry.key)} for ${entry.command}.`,
+    };
+  }
+  return {
+    ...issue,
+    invalidField: "when",
+    message: `Invalid "when" condition for ${entry.command}.`,
   };
 }
 
@@ -378,26 +449,26 @@ const make = Effect.gen(function* () {
     for (const [index, entry] of decodedEntries.value.entries()) {
       const decodedRule = decodeKeybindingRuleExit(entry);
       if (decodedRule._tag === "Failure") {
-        const detail = Cause.pretty(decodedRule.cause);
-        issues.push(invalidEntryIssue(index, detail));
+        const issue = invalidEntryIssue(index, entry);
+        issues.push(issue);
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
           index,
           entry,
-          error: detail,
+          error: issue.message,
         });
         continue;
       }
 
       const resolvedRule = decodeResolvedKeybindingFromConfigExit(decodedRule.value);
       if (resolvedRule._tag === "Failure") {
-        const detail = Cause.pretty(resolvedRule.cause);
-        issues.push(invalidEntryIssue(index, detail));
+        const issue = invalidEntryIssue(index, entry);
+        issues.push(issue);
         yield* Effect.logWarning("ignoring invalid keybinding entry", {
           path: keybindingsConfigPath,
           index,
           entry,
-          error: detail,
+          error: issue.message,
         });
         continue;
       }
@@ -484,16 +555,16 @@ const make = Effect.gen(function* () {
     return configState;
   });
 
-  const revalidateAndEmit = upsertSemaphore.withPermits(1)(
-    Effect.gen(function* () {
-      const previousState = yield* Ref.get(lastEmittedStateRef);
-      const configState = yield* reloadConfigState;
-      if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
-        yield* emitChange(configState);
-      }
-      return configState;
-    }),
-  );
+  const reloadAndEmitIfChanged = Effect.gen(function* () {
+    const previousState = yield* Ref.get(lastEmittedStateRef);
+    const configState = yield* reloadConfigState;
+    if (!(previousState && isSameKeybindingsConfigState(previousState, configState))) {
+      yield* emitChange(configState);
+    }
+    return configState;
+  });
+
+  const revalidateAndEmit = upsertSemaphore.withPermits(1)(reloadAndEmitIfChanged);
 
   const syncDefaultKeybindingsOnStartup = upsertSemaphore.withPermits(1)(
     Effect.gen(function* () {
@@ -523,7 +594,6 @@ const make = Effect.gen(function* () {
             issues: runtimeConfig.issues,
           },
         );
-        yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
         return;
       }
       const customConfig = runtimeConfig.keybindings;
@@ -553,16 +623,26 @@ const make = Effect.gen(function* () {
         }
         missingDefaults.push(defaultRule);
       }
-      for (const { alongside, rule } of pendingLateDefaults) {
+      const matchedDefaults = pendingLateDefaults.filter(
+        ({ match, onlyStock }) =>
+          customConfig.some((entry) => isSameKeybindingRule(entry, match)) &&
+          !(
+            onlyStock &&
+            customConfig.some(
+              (entry) => entry.command === match.command && !isSameKeybindingRule(entry, match),
+            )
+          ),
+      );
+      for (const { add } of matchedDefaults) {
         if (
-          customConfig.some((entry) => isSameKeybindingRule(entry, alongside)) &&
+          add &&
           !customConfig.some(
             (entry) =>
-              hasSameShortcutContext(entry, rule) ||
-              isSameKeybindingRule(entry, { ...rule, when: "false" }),
+              hasSameShortcutContext(entry, add) ||
+              isSameKeybindingRule(entry, { ...add, when: "false" }),
           )
         ) {
-          missingDefaults.push(rule);
+          missingDefaults.push(add);
         }
       }
       for (const conflict of shortcutConflictWarnings) {
@@ -600,20 +680,21 @@ const make = Effect.gen(function* () {
           commands: skippedDefaults.map((rule) => rule.command),
         });
       }
-      if (defaultsToAppend.length > 0) {
-        const appendedReplacements = pendingLateDefaults.filter(
-          (late) => late.replaceAlongsideWith && defaultsToAppend.includes(late.rule),
-        );
+      const replacements = matchedDefaults.filter(
+        ({ add, replaceWith }) => replaceWith && (!add || defaultsToAppend.includes(add)),
+      );
+      if (defaultsToAppend.length > 0 || replacements.length > 0) {
         // With no issues every entry decoded, so the written-back raw entries line up by index.
         const updatedConfig = customConfig.map(
           (entry, index) =>
-            appendedReplacements.find((late) => isSameKeybindingRule(entry, late.alongside))
-              ?.replaceAlongsideWith ?? runtimeConfig.entries[index],
+            replacements.find((late) => isSameKeybindingRule(entry, late.match))?.replaceWith ??
+            runtimeConfig.entries[index],
         );
         yield* writeConfigAtomically([...defaultsToAppend, ...updatedConfig]);
+        yield* reloadAndEmitIfChanged;
       }
       const settledLateDefaults = pendingLateDefaults.filter(
-        (late) => !skippedDefaults.includes(late.rule),
+        (late) => !late.add || !skippedDefaults.includes(late.add),
       );
       if (settledLateDefaults.length > 0) {
         yield* recordAppliedMigrations([
@@ -621,7 +702,6 @@ const make = Effect.gen(function* () {
           ...settledLateDefaults.map((late) => late.id),
         ]);
       }
-      yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
     }),
   );
 
@@ -748,10 +828,13 @@ const make = Effect.gen(function* () {
 
     const startup = Effect.gen(function* () {
       yield* startWatcher;
-      yield* syncDefaultKeybindingsOnStartup;
-      yield* Cache.invalidate(resolvedConfigCache, resolvedConfigCacheKey);
-      const initialState = yield* loadConfigStateFromCacheOrDisk;
+      const initialState = yield* reloadConfigState;
       yield* Ref.set(lastEmittedStateRef, initialState);
+      // Its synced file writes can take tens of milliseconds; clients get what it adds as a change.
+      yield* syncDefaultKeybindingsOnStartup.pipe(
+        Effect.ignoreCause({ log: true }),
+        Effect.forkIn(watcherScope),
+      );
     });
 
     const startupExit = yield* Effect.exit(startup);
@@ -843,10 +926,28 @@ const make = Effect.gen(function* () {
       upsertSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
-          const target = keybindingRuleFromInput(input);
-          const nextConfig = customConfig.filter(
-            ({ rule }) => !rule || !isSameKeybindingRule(rule, target),
-          );
+          const target = decodeKeybindingRuleExit({
+            key: input.key,
+            command: input.command,
+            when: input.when,
+          });
+          const validTarget =
+            target._tag === "Success" &&
+            decodeResolvedKeybindingFromConfigExit(target.value)._tag === "Success"
+              ? target.value
+              : null;
+          const nextConfig = customConfig.filter(({ value, rule }) => {
+            if (validTarget) return !rule || !isSameKeybindingRule(rule, validTarget);
+            if (rule) return true;
+            return !(
+              Predicate.isObject(value) &&
+              Predicate.hasProperty(value, "key") &&
+              value.key === input.key &&
+              Predicate.hasProperty(value, "command") &&
+              value.command === input.command &&
+              (Predicate.hasProperty(value, "when") ? value.when : undefined) === input.when
+            );
+          });
           yield* writeConfigAtomically(nextConfig.map(({ value }) => value));
           return yield* reloadAndEmit;
         }),

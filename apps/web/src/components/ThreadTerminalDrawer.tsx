@@ -29,17 +29,16 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
-  TerminalProcessChangedError,
-  type TerminalWriteInput,
-  type ContextMenuItem,
-  type ProviderInstanceId,
-  type ResolvedKeybindingsConfig,
-  type ScopedThreadRef,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuItem } from "@t3tools/contracts/ipc";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { TerminalProcessChangedError, type TerminalWriteInput } from "@t3tools/contracts/terminal";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
@@ -61,12 +60,13 @@ import {
   GhosttyTerminalSurface,
   type GhosttyTerminalSurfaceOptions,
   type TerminalFindMatch,
-} from "~/terminal/ghostty/surface";
+} from "@t3tools/terminal-ghostty/surface";
+import { webGhosttyHost } from "~/terminal/ghostty/host";
 import { formatThreadFindCount } from "./chat/threadFind";
 import { FindBar } from "./FindBar";
-import { type GhosttyColor, type GhosttyTheme } from "~/terminal/ghostty/core";
+import { type GhosttyColor, type GhosttyTheme } from "@t3tools/terminal-ghostty/core";
 import { useOpenInPreferredEditor } from "../editorPreferences";
-import { isTerminalUrl, resolveTerminalLinkTarget } from "../terminal-links";
+import { isTerminalUrl, resolveTerminalLinkTarget } from "@t3tools/terminal-ghostty/links";
 import {
   isDiffToggleShortcut,
   isTerminalClearShortcut,
@@ -95,13 +95,14 @@ import { useLocalStorage } from "../hooks/useLocalStorage";
 import { attachedTerminalSessionAtom } from "../state/terminalSessions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { serverEnvironment } from "../state/server";
+import { hasCommandForKeyDown } from "../shortcuts/dispatcher";
 import { previewEnvironment } from "../state/preview";
 import { readEnvironmentScope } from "../state/session";
 import { terminalEnvironment } from "../state/terminal";
 import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
-import { terminalInputWriter } from "./terminal/terminalInputWriter";
+import { isLegacyPlainWriteAbort, terminalInputWriter } from "./terminal/terminalInputWriter";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -117,6 +118,8 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../appearanceFonts";
+import { isPressMove } from "~/lib/pressPointer";
+import { shallow } from "zustand/shallow";
 
 const MIN_DRAWER_HEIGHT = 180;
 const MAX_DRAWER_HEIGHT_RATIO = 0.75;
@@ -350,7 +353,8 @@ function terminalFontOptions(family: string, size: number): { family?: string; s
   return trimmed.length > 0 ? { family: trimmed, size } : { size };
 }
 
-export function terminalThemeFromApp(mountElement?: HTMLElement | null): GhosttyTheme {
+/** The CSS values a terminal theme is made from, cheap to compare before converting them. */
+function readTerminalThemeInputs(mountElement?: HTMLElement | null) {
   const drawerSurface =
     mountElement?.closest("[data-thread-terminal-drawer]") ??
     document.querySelector("[data-thread-terminal-drawer]") ??
@@ -376,41 +380,74 @@ export function terminalThemeFromApp(mountElement?: HTMLElement | null): Ghostty
     drawerStyles.color,
     normalizeComputedColor(bodyStyles.color, fallbackForeground),
   );
-  const terminalBackground = readThemeColor(
-    themeStyles,
-    "--terminal-background",
-    readThemeColor(rootThemeStyles, "--terminal-background", background),
-  );
-  const terminalForeground = readThemeColor(
-    themeStyles,
-    "--terminal-foreground",
-    readThemeColor(rootThemeStyles, "--terminal-foreground", foreground),
-  );
-  const terminalCursor = readThemeColor(
-    themeStyles,
-    "--terminal-cursor",
-    isDark ? "rgb(180, 203, 255)" : "rgb(38, 56, 78)",
-  );
-  const terminalSelection = readThemeColor(
-    themeStyles,
-    "--terminal-selection-background",
-    isDark ? "rgba(180, 203, 255, 0.25)" : "rgba(37, 63, 99, 0.2)",
-  );
+  return {
+    isDark,
+    background: readThemeColor(
+      themeStyles,
+      "--terminal-background",
+      readThemeColor(rootThemeStyles, "--terminal-background", background),
+    ),
+    foreground: readThemeColor(
+      themeStyles,
+      "--terminal-foreground",
+      readThemeColor(rootThemeStyles, "--terminal-foreground", foreground),
+    ),
+    cursor: readThemeColor(
+      themeStyles,
+      "--terminal-cursor",
+      isDark ? "rgb(180, 203, 255)" : "rgb(38, 56, 78)",
+    ),
+    selectionBackground: readThemeColor(
+      themeStyles,
+      "--terminal-selection-background",
+      isDark ? "rgba(180, 203, 255, 0.25)" : "rgba(37, 63, 99, 0.2)",
+    ),
+  };
+}
+
+function terminalThemeFromInputs({
+  isDark,
+  background,
+  foreground,
+  cursor,
+  selectionBackground,
+}: ReturnType<typeof readTerminalThemeInputs>): GhosttyTheme {
   return {
     background: parseTerminalColor(
-      terminalBackground,
+      background,
       isDark ? { r: 14, g: 18, b: 24 } : { r: 255, g: 255, b: 255 },
     ),
     foreground: parseTerminalColor(
-      terminalForeground,
+      foreground,
       isDark ? { r: 237, g: 241, b: 247 } : { r: 28, g: 33, b: 41 },
     ),
     cursor: parseTerminalColor(
-      terminalCursor,
+      cursor,
       isDark ? { r: 180, g: 203, b: 255 } : { r: 38, g: 56, b: 78 },
     ),
     palette: TERMINAL_PALETTES[isDark ? "dark" : "light"],
-    selectionBackground: terminalSelection,
+    selectionBackground,
+  };
+}
+
+export function terminalThemeFromApp(mountElement?: HTMLElement | null): GhosttyTheme {
+  return terminalThemeFromInputs(readTerminalThemeInputs(mountElement));
+}
+
+/**
+ * The mount's current theme, and a `sync` that re-themes a surface only when a color changed.
+ * Root class and style also change for scroll locks and the like, which leave the colors alone.
+ */
+export function trackTerminalTheme(mount: HTMLElement) {
+  let inputs = readTerminalThemeInputs(mount);
+  return {
+    theme: terminalThemeFromInputs(inputs),
+    sync: (surface: GhosttyTerminalSurface) => {
+      const nextInputs = readTerminalThemeInputs(mount);
+      if (shallow(inputs, nextInputs)) return;
+      inputs = nextInputs;
+      surface.setTheme(terminalThemeFromInputs(nextInputs));
+    },
   };
 }
 
@@ -582,9 +619,10 @@ function TerminalSessionViewport({
     setFind((current) => ({ ...current, open: true, focusId: current.focusId + 1 }));
   const openFind = useEffectEvent(showFind);
   const metadataThreadRef = useContext(FileMetadataThreadContext);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
-  const hostname = serverConfig?.hostname;
-  const homeDirectory = serverConfig?.homeDirectory;
+  const configAtom = serverEnvironment.configValueAtom(environmentId);
+  const hostname = useAtomValue(configAtom, (config) => config?.hostname);
+  const homeDirectory = useAtomValue(configAtom, (config) => config?.homeDirectory);
+  const availableEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
   const readHostname = useEffectEvent(() => hostname);
   const readHomeDirectory = useEffectEvent(() => homeDirectory);
   const linkMetadataQueries = (hoveredLink ?? []).map((text) =>
@@ -639,7 +677,7 @@ function TerminalSessionViewport({
   });
   const openInPreferredEditor = useOpenInPreferredEditor(
     environmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
     worktreePath ?? cwd,
   );
   const openTerminalPath = useEffectEvent((target: string) => openInPreferredEditor(target));
@@ -795,8 +833,10 @@ function TerminalSessionViewport({
 
     const setup = async (): Promise<(() => void) | null> => {
       const setupFont = terminalFontRef.current;
+      const trackedTheme = trackTerminalTheme(mount);
       const terminalOptions = withLiveVisibility(visibleRef, {
-        theme: terminalThemeFromApp(mount),
+        host: webGhosttyHost,
+        theme: trackedTheme.theme,
         font: terminalFontOptions(setupFont.family, setupFont.size),
         onData: (data) => handleData(data),
         onBinary: (data) =>
@@ -809,7 +849,6 @@ function TerminalSessionViewport({
         onLinkActivate: (text, event) => handleLinkActivate(text, event),
         canActivateLink: (text) => canActivateTerminalLink(text),
         validateLink: (text) => validateTerminalLink(text),
-        linkFolder: cwd,
         onLinkHover: (text, ...fallbacks) =>
           setHoveredLink(text !== null && !isTerminalUrl(text) ? [text, ...fallbacks] : null),
         // Surface listeners start before WASM loading finishes and the terminal handler exists.
@@ -824,7 +863,7 @@ function TerminalSessionViewport({
       }
       terminal.setVisible(visibleRef.current);
       // Re-read theme changes during WASM loading, before the observer was installed.
-      terminal.setTheme(terminalThemeFromApp(mount));
+      trackedTheme.sync(terminal);
       setupTerminal = terminal;
       terminalRef.current = terminal;
       terminal.input.setAttribute("data-workspace-focus-default", "");
@@ -881,14 +920,6 @@ function TerminalSessionViewport({
           );
         }),
       );
-      if (
-        hasTerminalWriteAccess() &&
-        visibleRef.current &&
-        mount.contains(mount.ownerDocument.activeElement)
-      ) {
-        terminal.focus();
-      }
-
       const clearSelectionAction = () => {
         selectionActionRequestIdRef.current += 1;
       };
@@ -993,7 +1024,7 @@ function TerminalSessionViewport({
 
       const showTerminalContextMenu = async (event: MouseEvent) => {
         if (!localApi || !terminalRef.current) return;
-        // Prevent default before awaits; native menus offer a permanently disabled Paste over the canvas.
+        // Prevent default before awaits; Electron's text menu offers a permanently disabled Paste over the canvas.
         event.preventDefault();
         clearSelectionAction();
         const selectionAction = readSelectionAction();
@@ -1125,15 +1156,20 @@ function TerminalSessionViewport({
             const expectedPid = session.supportsConditionalWrites ? session.pid : undefined;
             const pidGuard = expectedPid === undefined ? {} : { expectedPid };
             if (!bracketed) {
-              // Only releases the server's hold, which also ends when that process exits.
+              // A full resync advances lifecycleVersion even when the same PTY still holds the paste.
               if (terminalRef.current === terminal) {
                 const current = appAtomRegistry.get(terminalSessionAtom);
-                if (current.version > 0 && current.lifecycleVersion !== lifecycleVersion) {
-                  return true;
+                if (current.version > 0) {
+                  if (current.status === "closed" || current.status === "exited") return true;
+                  if (current.pid !== null && current.pid !== session.pid) return true;
                 }
               }
-              await writeInputChunk("", undefined, { plainWrite: "abort", ...pidGuard });
-              return true;
+              const result = await writeInputChunk("", undefined, {
+                plainWrite: "abort",
+                ...pidGuard,
+              });
+              if (result._tag === "Success" || isLegacyPlainWriteAbort(result)) return true;
+              return isTerminalProcessChanged(squashAtomCommandFailure(result));
             }
             if (!canWriteInput()) return false;
             if (!session.supportsConditionalWrites) {
@@ -1203,7 +1239,8 @@ function TerminalSessionViewport({
           isTerminalCycleShortcut(event, currentKeybindings, options) ||
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
-          isThreadNavigationShortcut(event, currentKeybindings, options)
+          isThreadNavigationShortcut(event, currentKeybindings, options) ||
+          hasCommandForKeyDown(event)
         ) {
           return false;
         }
@@ -1300,9 +1337,7 @@ function TerminalSessionViewport({
       }
 
       const themeObserver = new MutationObserver(() => {
-        const activeTerminal = terminalRef.current;
-        if (!activeTerminal) return;
-        activeTerminal.setTheme(terminalThemeFromApp(containerRef.current));
+        if (terminalRef.current) trackedTheme.sync(terminalRef.current);
       });
       themeObserver.observe(document.documentElement, {
         attributes: true,
@@ -1320,6 +1355,15 @@ function TerminalSessionViewport({
         }
       }, 30);
       setupCleanups.push(() => window.clearTimeout(fitTimer));
+
+      // Focusing can synchronously emit input through onData.
+      if (
+        hasTerminalWriteAccess() &&
+        visibleRef.current &&
+        mount.contains(mount.ownerDocument.activeElement)
+      ) {
+        terminal.focus();
+      }
 
       const cleanups = setupCleanups;
       setupCleanups = [];
@@ -1605,6 +1649,7 @@ function TerminalSplitPanes({
         return (
           <div
             key={terminalId}
+            data-active-terminal={terminalId === activeTerminalId ? "" : undefined}
             className={`min-h-0 min-w-0 ${
               splitDirection === "vertical"
                 ? "border-t first:border-t-0"
@@ -1796,6 +1841,7 @@ export default function ThreadTerminalDrawer({
   // pointerup. The custom property outranks the rendered height while it is set.
   const resizeStateRef = useRef<{
     pointerId: number;
+    pointerType: string;
     startY: number;
     startHeight: number;
     height: number;
@@ -1996,6 +2042,7 @@ export default function ThreadTerminalDrawer({
     event.currentTarget.setPointerCapture(event.pointerId);
     resizeStateRef.current = {
       pointerId: event.pointerId,
+      pointerType: event.pointerType,
       startY: event.clientY,
       startHeight: drawerHeight,
       height: drawerHeight,
@@ -2005,7 +2052,7 @@ export default function ThreadTerminalDrawer({
 
   const handleResizePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const resizeState = resizeStateRef.current;
-    if (!resizeState || resizeState.pointerId !== event.pointerId) return;
+    if (!resizeState || !isPressMove(resizeState, event)) return;
     event.preventDefault();
     const clampedHeight = clampDrawerHeight(
       resizeState.startHeight + (resizeState.startY - event.clientY),

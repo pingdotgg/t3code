@@ -1,14 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
-import { ProjectIconColor } from "@t3tools/contracts";
+import { ProjectIconColor } from "@t3tools/contracts/project";
 import {
   DEFAULT_MOBILE_THEME_ID,
+  findCustomMobileTheme,
+  PROJECT_ICON_COLORS,
   flattenThemeColor,
   getMobileThemeVariables,
+  iconTileColor,
   type MobileThemeAppearance,
   type MobileThemeVariables,
   themeColorWithAlpha,
   themeColorWithContrast,
 } from "@t3tools/shared/mobileTheme";
+import type { ThemeDefinition } from "@t3tools/shared/themePalettes";
 import { useSyncExternalStore } from "react";
 import { Platform } from "nitro-ui-core";
 import { Appearance } from "nitro-ui-renderer";
@@ -113,6 +117,7 @@ function applyAndroidThemeVariables(
     "--color-header-foreground": variables["--color-drawer-foreground"],
     "--color-drawer": screen,
     "--color-grouped-card": groupedCard,
+    "--color-icon-tile": iconTileColor(groupedCard, variables["--color-subtle-strong"]),
     "--color-composer-surface": themeColorWithAlpha(
       groupedCard,
       appearance === "dark" ? 0.94 : 0.96,
@@ -157,10 +162,15 @@ function withVisibleSelection(variables: MobileThemeVariables): MobileThemeVaria
 }
 
 /** apps/mobile's theme tokens for a color theme, under the names Nitro's components use. */
-function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
+function buildTheme(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+) {
   const baseVariables = getMobileThemeVariables(
     themeId === "material-you" ? DEFAULT_MOBILE_THEME_ID : themeId,
     appearance,
+    customThemes,
   );
   const systemPalettes = themeId === "material-you" ? readSystemColorPalettes() : null;
   const resolved =
@@ -213,6 +223,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     borderSubtle: v["--color-border-subtle"],
     secondaryFill: v["--color-secondary"],
     secondaryFillForeground: v["--color-secondary-foreground"],
+    secondaryFillBorder: v["--color-secondary-border"],
     separator: v["--color-separator"],
     dotSeparator: v["--color-dot-separator"],
     subtle: v["--color-subtle"],
@@ -224,6 +235,9 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     dangerBorder: v["--color-danger-border"],
     primary: v["--color-primary"],
     switchActiveTrack: v["--color-switch-active-track"],
+    switchActiveThumb: v["--color-switch-active-thumb"],
+    switchInactiveTrack: v["--color-switch-inactive-track"],
+    switchInactiveThumb: v["--color-switch-inactive-thumb"],
     primaryForeground: v["--color-primary-foreground"],
     prominentAction: v["--color-prominent-action"],
     prominentActionForeground: v["--color-prominent-action-foreground"],
@@ -240,6 +254,7 @@ function buildTheme(themeId: ThemeId, appearance: MobileThemeAppearance) {
     glassSurface: v["--color-glass-surface"],
     cardAlt: v["--color-card-alt"],
     subtleStrong: v["--color-subtle-strong"],
+    iconTile: v["--color-icon-tile"],
     splitSelection: themeColorWithAlpha(
       v["--color-foreground"],
       appearance === "dark" ? 0.14 : 0.08,
@@ -257,11 +272,32 @@ export type Theme = ReturnType<typeof buildTheme>;
 
 const cache = new Map<string, Theme>();
 
-export function themeFor(themeId: ThemeId, appearance: MobileThemeAppearance): Theme {
+const customCache = new WeakMap<ThemeDefinition, Map<MobileThemeAppearance, Theme>>();
+
+/** Themes are kept by id, and added ones by their definition, which an edit replaces. */
+export function themeFor(
+  themeId: ThemeId,
+  appearance: MobileThemeAppearance,
+  customThemes: ReadonlyArray<ThemeDefinition>,
+): Theme {
+  const custom = findCustomMobileTheme(themeId, customThemes);
+  if (custom !== undefined) {
+    let themes = customCache.get(custom);
+    if (themes === undefined) {
+      themes = new Map();
+      customCache.set(custom, themes);
+    }
+    let theme = themes.get(appearance);
+    if (theme === undefined) {
+      theme = buildTheme(themeId, appearance, customThemes);
+      themes.set(appearance, theme);
+    }
+    return theme;
+  }
   const key = `${themeId}:${appearance}`;
   let theme = cache.get(key);
   if (theme === undefined) {
-    theme = buildTheme(themeId, appearance);
+    theme = buildTheme(themeId, appearance, customThemes);
     cache.set(key, theme);
   }
   return theme;
@@ -304,30 +340,9 @@ export function useTheme(): Theme {
   const themeId = useAtomValue(preferencesAtom, (preferences) =>
     appearance === "dark" ? preferences.darkThemeId : preferences.lightThemeId,
   );
-  return themeFor(themeId, appearance);
+  const customThemes = useAtomValue(preferencesAtom, (preferences) => preferences.customThemes);
+  return themeFor(themeId, appearance, customThemes);
 }
-
-// apps/mobile's project monogram colors: Tailwind 500, on a 15% tint of itself.
-const PROJECT_ICON_COLORS: Record<ProjectIconColor, string> = {
-  gray: "#6b7280",
-  red: "#ef4444",
-  orange: "#f97316",
-  amber: "#f59e0b",
-  yellow: "#eab308",
-  lime: "#84cc16",
-  green: "#22c55e",
-  emerald: "#10b981",
-  teal: "#14b8a6",
-  cyan: "#06b6d4",
-  sky: "#0ea5e9",
-  blue: "#3b82f6",
-  indigo: "#6366f1",
-  violet: "#8b5cf6",
-  purple: "#a855f7",
-  fuchsia: "#d946ef",
-  pink: "#ec4899",
-  rose: "#f43f5e",
-};
 
 /** apps/mobile's projectMonogramColor: a stable hue from the project's name. */
 function projectMonogramColor(title: string): ProjectIconColor {
@@ -340,12 +355,36 @@ function projectMonogramColor(title: string): ProjectIconColor {
   return ProjectIconColor.literals[index] ?? "blue";
 }
 
+/** A project chip's colours; `opacity` fades the chip's tint along with a dimmed row. */
 export function projectChipColors(
   title: string,
   color?: ProjectIconColor,
+  opacity = 1,
 ): { background: string; foreground: string } {
   const foreground = PROJECT_ICON_COLORS[color ?? projectMonogramColor(title)];
-  return { background: `${foreground}26`, foreground };
+  return { background: colorWithAlpha(foreground, Math.round(0x26 * opacity) / 255), foreground };
+}
+
+const alphaColors = new Map<number, Map<string, string>>();
+
+/**
+ * A colour at an opacity from 0 to 1, for tints drawn while rendering. Results are kept, so a
+ * list row asking again allocates nothing.
+ */
+export function colorWithAlpha(color: string, alpha: number): string {
+  let byColor = alphaColors.get(alpha);
+  if (byColor === undefined) {
+    byColor = new Map();
+    alphaColors.set(alpha, byColor);
+  }
+  let result = byColor.get(color);
+  if (result === undefined) {
+    // Label colours come from the forge, so the set of colours is open-ended.
+    if (byColor.size > 256) byColor.clear();
+    result = themeColorWithAlpha(color, alpha);
+    byColor.set(color, result);
+  }
+  return result;
 }
 
 /** Short icon-only bar on the screen surface: a quiet tonal pill, muted icons, full-contrast selection. */

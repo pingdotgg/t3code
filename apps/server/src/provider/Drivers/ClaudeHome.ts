@@ -1,6 +1,8 @@
-import type { ClaudeSettings, ProviderInstanceEnvironment } from "@t3tools/contracts";
+import type { ProviderInstanceEnvironment } from "@t3tools/contracts/providerInstance";
+import type { ClaudeSettings } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
@@ -10,6 +12,7 @@ import {
 } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { fromLenientJson } from "@t3tools/shared/schemaJson";
 
 import { parseGitfileTarget } from "../../project/worktreeContainer.ts";
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
@@ -78,6 +81,9 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const baseEnvironment: NodeJS.ProcessEnv = {
     ...hostEnvironment,
     CLAUDE_CODE_ENTRYPOINT: "t3-code",
+    // Undocumented. Without it Claude Code does not declare MCP Apps support to MCP servers, and
+    // servers that check for it leave out their app-only tools.
+    CLAUDE_CODE_MCP_APPS_HOST: "1",
   };
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
@@ -131,8 +137,7 @@ const mainCheckoutRoot = Effect.fnUntraced(function* (checkout: string) {
 });
 
 // Claude Code keeps .claude/settings.local.json at the repository root, or in cwd outside a
-// repository, on Windows, or when the root is home. Its owner check is skipped, so callers must
-// stay safe when Claude Code ignores the root file.
+// repository, on Windows, or when the root is home or its ownership cannot be verified.
 export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirectory")(function* (
   cwd: string,
 ) {
@@ -145,10 +150,96 @@ export const claudeLocalSettingsDirectory = Effect.fn("claudeLocalSettingsDirect
       .pipe(Effect.orElseSucceed(() => false));
     if (isCheckout) {
       const root = yield* mainCheckoutRoot(directory);
-      return root === (yield* HostProcess.HomeDirectory) ? cwd : root;
+      const uid = yield* HostProcess.UserId;
+      if (root === cwd || root === (yield* HostProcess.HomeDirectory) || uid === undefined)
+        return cwd;
+      // Claude checks the directory itself and the two entries within it. Only .claude is optional.
+      const local = path.join(root, ".claude");
+      for (const entry of [root, path.join(root, ".git"), local]) {
+        const stat = entry === root ? fileSystem.stat(entry) : fileSystem.lstat(entry);
+        const owned = yield* stat.pipe(
+          Effect.match({
+            onFailure: (error) => entry === local && error.reason._tag === "NotFound",
+            onSuccess: (info) => Option.contains(info.uid, uid),
+          }),
+        );
+        if (!owned) return cwd;
+      }
+      return root;
     }
     if (path.dirname(directory) === directory) return cwd;
   }
+});
+
+export const decodeClaudeEnvSettings = Schema.decodeUnknownOption(
+  fromLenientJson(
+    Schema.StructWithRest(
+      Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
+      [Schema.Record(Schema.String, Schema.Unknown)],
+    ),
+  ),
+);
+
+// Highest precedence first, including the main checkout's local settings for linked worktrees.
+export const claudeProjectSettingsPaths = Effect.fn("claudeProjectSettingsPaths")(function* (
+  cwd: string | null,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  sources?: readonly string[],
+) {
+  if (cwd === null) return [];
+  const project =
+    sources === undefined || sources.includes("project")
+      ? [path.join(cwd, ".claude", "settings.json")]
+      : [];
+  if (sources !== undefined && !sources.includes("local")) return project;
+  const local = yield* claudeLocalSettingsDirectory(cwd).pipe(
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+    Effect.provideService(Path.Path, path),
+  );
+  return [
+    path.join(local, ".claude", "settings.local.json"),
+    ...(local === cwd ? [] : [path.join(cwd, ".claude", "settings.local.json")]),
+    ...project,
+  ];
+});
+
+// Only identify the credential. Project env must never be applied to machine-wide probes.
+export const readClaudeProjectOAuthToken = Effect.fn("readClaudeProjectOAuthToken")(function* (
+  cwd: string | null,
+  fileSystem: FileSystem.FileSystem,
+  path: Path.Path,
+  sources: readonly string[],
+) {
+  for (const file of yield* claudeProjectSettingsPaths(cwd, fileSystem, path, sources)) {
+    const raw = yield* fileSystem.readFileString(file).pipe(Effect.orElseSucceed(() => undefined));
+    if (raw === undefined) continue;
+    const settings = decodeClaudeEnvSettings(raw);
+    const token =
+      settings._tag === "Some" ? settings.value.env?.CLAUDE_CODE_OAUTH_TOKEN : undefined;
+    if (typeof token === "string") return token;
+  }
+  return undefined;
+});
+
+// Only keys use the real path: the spawn keeps the literal path, which names the Keychain login.
+const canonicalClaudeHomePath = Effect.fn("canonicalClaudeHomePath")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
+  return yield* fileSystem
+    .realPath(resolvedHomePath)
+    .pipe(Effect.orElseSucceed(() => resolvedHomePath));
+});
+
+/** Names the login, which lives in the home. Signing in or out stops every session under this key. */
+export const makeClaudeCredentialKey = Effect.fn("makeClaudeCredentialKey")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  environment?: NodeJS.ProcessEnv,
+): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
+  return `claude:home:${yield* canonicalClaudeHomePath(config, environment)}`;
 });
 
 export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationGroupKey")(
@@ -157,13 +248,20 @@ export const makeClaudeContinuationGroupKey = Effect.fn("makeClaudeContinuationG
     environment?: NodeJS.ProcessEnv,
   ): Effect.fn.Return<string, never, Path.Path | FileSystem.FileSystem> {
     const fileSystem = yield* FileSystem.FileSystem;
-    const resolvedHomePath = yield* resolveClaudeHomePath(config, environment);
-    // Two instances that reach one Claude home through a symlink share sessions, so they can resume.
-    // Only the key uses the real path: the spawn keeps the literal path, which names the Keychain login.
-    const canonicalHomePath = yield* fileSystem
-      .realPath(resolvedHomePath)
-      .pipe(Effect.orElseSucceed(() => resolvedHomePath));
-    return `claude:home:${canonicalHomePath}`;
+    const path = yield* Path.Path;
+    // Resuming needs only the session files, so instances whose homes or `projects` folders are linked
+    // to one place can resume each other's sessions even when each keeps its own login.
+    const sessionsPath = yield* fileSystem
+      .realPath(path.join(yield* resolveClaudeHomePath(config, environment), "projects"))
+      .pipe(
+        // A new home has no `projects` folder until its first session.
+        Effect.catch(() =>
+          canonicalClaudeHomePath(config, environment).pipe(
+            Effect.map((home) => path.join(home, "projects")),
+          ),
+        ),
+      );
+    return `claude:sessions:${sessionsPath}`;
   },
 );
 

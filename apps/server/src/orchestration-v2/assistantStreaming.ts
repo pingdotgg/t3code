@@ -1,4 +1,5 @@
-import type { ResponseStreamingMode } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ResponseStreamingMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 // List fences can open at any indentation; closers may be at most three spaces deeper.
@@ -200,6 +201,12 @@ function streamedMessage(event: ProviderAdapter.ProviderAdapterEvent): StreamedM
   return null;
 }
 
+export function streamedThreadId(event: ProviderAdapter.ProviderAdapterEvent): ThreadId | null {
+  if (event.type === "message.updated") return event.message.threadId;
+  if (event.type === "turn_item.updated") return event.turnItem.threadId;
+  return null;
+}
+
 function withText(
   event: ProviderAdapter.ProviderAdapterEvent,
   text: string,
@@ -211,6 +218,23 @@ function withText(
   )
     return { ...event, turnItem: { ...event.turnItem, text } };
   return event;
+}
+
+// Well above any real marker, so a long reply is never trimmed or matched on each snapshot.
+const BROWSER_COMPLETE_MAX_LENGTH = 1_000;
+const BROWSER_COMPLETE_START = '::browser-complete{title="';
+const BROWSER_COMPLETE_PATTERN = /^::browser-complete\{title="(?:[^"\\\n]|\\.)*"\}$/;
+const PARTIAL_BROWSER_COMPLETE_PATTERN =
+  /^::browser-complete\{title="(?:[^"\\\n]|\\.)*(?:"\}?|\\)?$/;
+
+// OpenAI's Computer Use plugin has agents send this as a whole message after each stretch of
+// work. It signals the client that the activity ended and is not part of the reply.
+function isBrowserComplete({ text, streaming }: StreamedMessage): boolean {
+  if (text.length > BROWSER_COMPLETE_MAX_LENGTH) return false;
+  const line = text.trim();
+  if (!streaming) return BROWSER_COMPLETE_PATTERN.test(line);
+  if (line === "") return false;
+  return BROWSER_COMPLETE_START.startsWith(line) || PARTIAL_BROWSER_COMPLETE_PATTERN.test(line);
 }
 
 /**
@@ -250,6 +274,7 @@ export function makeAssistantStreamingFilter(
     const message = streamedMessage(event);
     if (!message) return { delivered: event };
     const key = `${event.type}:${message.id}`;
+    if (isBrowserComplete(message)) return { delivered: null, key, track: null };
     if (!message.streaming) return { delivered: event, key, track: null };
     if (mode === "turn") return { delivered: null };
     const previous = tracks.get(key);
@@ -261,7 +286,14 @@ export function makeAssistantStreamingFilter(
         text: delivered,
         at: previous?.at ?? Number.NEGATIVE_INFINITY,
         held: message.text !== delivered ? event : null,
-        dueAt: now + idleFlushMs,
+        // Continuous reasoning may never pause or reach a paragraph break. Keep the first
+        // pending deadline while replacing the snapshot it will deliver.
+        dueAt:
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "reasoning" &&
+          previous?.held
+            ? previous.dueAt
+            : now + idleFlushMs,
         scan,
       },
     });
@@ -284,6 +316,31 @@ export function makeAssistantStreamingFilter(
       },
     };
   };
+  const takeHeld = (
+    now: number,
+    isReleased: (event: ProviderAdapter.ProviderAdapterEvent, dueAt: number) => boolean,
+  ): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> => {
+    const released: Array<ProviderAdapter.ProviderAdapterEvent> = [];
+    if (nextDueAt === null) return released;
+    nextDueAt = null;
+    for (const [key, current] of tracks) {
+      const event = current.held;
+      if (event === null) continue;
+      if (!isReleased(event, current.dueAt)) {
+        if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
+        continue;
+      }
+      released.push(event);
+      tracks.set(key, {
+        text: streamedMessage(event)?.text ?? current.text,
+        at: now,
+        held: null,
+        dueAt: now,
+        scan: current.scan,
+      });
+    }
+    return released;
+  };
   return {
     filter(
       event: ProviderAdapter.ProviderAdapterEvent,
@@ -301,26 +358,9 @@ export function makeAssistantStreamingFilter(
       plan(event, now).delivered === null,
     nextIdleFlushAt: (): number | null => nextDueAt,
     /** Returns the held snapshots due by `now` and counts them as delivered. */
-    takeIdleFlushes(now: number): ReadonlyArray<ProviderAdapter.ProviderAdapterEvent> {
-      const due: Array<ProviderAdapter.ProviderAdapterEvent> = [];
-      nextDueAt = null;
-      for (const [key, current] of tracks) {
-        const event = current.held;
-        if (event === null) continue;
-        if (current.dueAt > now) {
-          if (nextDueAt === null || current.dueAt < nextDueAt) nextDueAt = current.dueAt;
-          continue;
-        }
-        due.push(event);
-        tracks.set(key, {
-          text: streamedMessage(event)?.text ?? current.text,
-          at: now,
-          held: null,
-          dueAt: now,
-          scan: current.scan,
-        });
-      }
-      return due;
-    },
+    takeIdleFlushes: (now: number) => takeHeld(now, (_, dueAt) => dueAt <= now),
+    /** Returns everything held for `threadId`, due or not, and counts it as delivered. */
+    takeThread: (threadId: ThreadId, now: number) =>
+      takeHeld(now, (event) => streamedThreadId(event) === threadId),
   };
 }

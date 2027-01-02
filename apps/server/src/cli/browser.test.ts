@@ -1,7 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as Effect from "effect/Effect";
@@ -12,8 +12,8 @@ import * as PlatformError from "effect/PlatformError";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
-import { ChildProcessSpawner } from "effect/process";
+import * as Command from "effect/cli/Command";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as PreviewBrowserHost from "../preview/PreviewBrowserHost.ts";
@@ -35,11 +35,13 @@ const notFound = (method: string, path: string) =>
  * A French-locale Ubuntu host with the browser installed and a system font: either the userns
  * restriction on, or the restriction off and the browser missing libasound.
  */
-const runSetupAsRoot = (input: {
+const runSetup = (input: {
   readonly profile: string | undefined;
   readonly missingAudioLibrary?: boolean;
+  readonly nonroot?: boolean;
+  readonly launchError?: string;
 }) => {
-  const environment = { SUDO_USER: "me", LC_ALL: "fr_FR.UTF-8" };
+  const environment = { SUDO_USER: input.nonroot ? undefined : "me", LC_ALL: "fr_FR.UTF-8" };
   const files = new Map([
     [USERNS_RESTRICTION, input.missingAudioLibrary ? "0\n" : "1\n"],
     [BROWSER, ""],
@@ -81,21 +83,29 @@ const runSetupAsRoot = (input: {
           ? "error while loading shared libraries: libasound.so.2: cannot open shared object file\n"
           : "Chrome 154\n";
       }
-      if (name === "apt-cache" && args[1] === "libasound2") {
+      if (name === "apt-cache") {
         const locale = options.env?.LC_ALL ?? environment.LC_ALL;
-        output = locale === "C" ? "Candidate: 1.2.8-1\n" : "Candidat : 1.2.8-1\n";
+        const field = locale === "C" ? "Candidate:" : "Candidat :";
+        output = args
+          .slice(1)
+          .map((pkg) => `${pkg}:\n  ${field} ${pkg === "libasound2" ? "1.2.8-1" : "(none)"}\n`)
+          .join("");
       }
+      const launching = args.includes("about:blank");
+      const stderr = launching ? (input.launchError ?? "") : "";
+      if (launching) output = stderr ? "" : "<html><head></head><body></body></html>";
+      const code = ChildProcessSpawner.ExitCode(stderr ? 1 : 0);
       return ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
-        exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+        exitCode: Effect.succeed(code),
+        exitStatus: Effect.succeed({ _tag: "Exited", code }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
         stdin: Sink.drain,
         stdout: Stream.make(new TextEncoder().encode(output)),
-        stderr: Stream.empty,
-        all: Stream.make(new TextEncoder().encode(output)),
+        stderr: Stream.make(new TextEncoder().encode(stderr)),
+        all: Stream.make(new TextEncoder().encode(output + stderr)),
         getInputFd: () => Sink.drain,
         getOutputFd: () => Stream.empty,
       });
@@ -110,7 +120,9 @@ const runSetupAsRoot = (input: {
     return {
       output: (yield* TestConsole.logLines).join("\n"),
       profile: files.get(PreviewBrowserHost.APPARMOR_PROFILE_PATH),
+      launches: commands.filter((command) => command.includes("about:blank")),
       loads: commands.filter((command) => command.startsWith("apparmor_parser")),
+      aptCacheCalls: commands.filter((command) => command.startsWith("apt-cache ")),
       audioPackages: commands
         .find((command) => command.startsWith("apt-get install "))
         ?.split(" ")
@@ -118,7 +130,7 @@ const runSetupAsRoot = (input: {
     };
   }).pipe(
     Effect.provideService(HostProcess.Platform, "linux"),
-    Effect.provideService(HostProcess.UserId, 0),
+    Effect.provideService(HostProcess.UserId, input.nonroot ? 1000 : 0),
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -135,6 +147,46 @@ const runSetupAsRoot = (input: {
 };
 
 const LOAD = `apparmor_parser -r ${PreviewBrowserHost.APPARMOR_PROFILE_PATH}`;
+const PROBE = `${BROWSER} --headless --dump-dom about:blank`;
+
+it.effect.each([true, false])(
+  "reports a blocked sandbox despite an installed profile (nonroot: %s)",
+  (nonroot) =>
+    Effect.gen(function* () {
+      const result = yield* runSetup({
+        profile: PreviewBrowserHost.APPARMOR_PROFILE,
+        nonroot,
+        launchError: "[FATAL] No usable sandbox!",
+      });
+      expect(result.output).not.toContain("ready");
+      expect(result.output).not.toContain("browser setup");
+      expect(result.output).toContain("container's host");
+      expect(result.output).toContain(PreviewBrowserHost.APPARMOR_PROFILE_PATH);
+      expect(result.loads).toEqual(nonroot ? [] : [LOAD]);
+      expect(result.launches).toEqual([nonroot ? PROBE : `runuser -u me -- ${PROBE}`]);
+    }),
+);
+
+it.effect("reports ready when the same nonroot browser starts with its sandbox", () =>
+  Effect.gen(function* () {
+    const result = yield* runSetup({ profile: PreviewBrowserHost.APPARMOR_PROFILE, nonroot: true });
+    expect(result.output).toContain("This host is ready for T3's browser.");
+    expect(result.launches).toEqual([PROBE]);
+    expect(result.loads).toEqual([]);
+  }),
+);
+
+it.effect("does not mistake an unrelated Chrome failure for readiness or a sandbox denial", () =>
+  Effect.gen(function* () {
+    const result = yield* runSetup({
+      profile: PreviewBrowserHost.APPARMOR_PROFILE,
+      nonroot: true,
+      launchError: "Failed to create a temporary directory",
+    });
+    expect(result.output).toContain("Could not verify");
+    expect(result.output).not.toMatch(/ready|container|browser setup/);
+  }),
+);
 
 it.effect.each([
   {
@@ -145,11 +197,26 @@ it.effect.each([
   },
 ])("t3 browser setup as root $label", (input) =>
   Effect.gen(function* () {
-    const result = yield* runSetupAsRoot({ profile: input.profile });
+    const result = yield* runSetup({ profile: input.profile });
     expect(result.loads).toEqual([LOAD]);
     expect(result.profile).toBe(input.written);
     expect(result.output).toContain(input.said);
     expect(result.output).toContain("This host is ready for T3's browser.");
+  }),
+);
+
+it.effect("t3 browser setup asks apt once, only about libraries with a t64 alternative", () =>
+  Effect.gen(function* () {
+    const result = yield* runSetup({
+      profile: PreviewBrowserHost.APPARMOR_PROFILE,
+      missingAudioLibrary: true,
+    });
+    expect(result.aptCacheCalls).toEqual([
+      `apt-cache policy ${PreviewBrowserHost.DEBIAN_PACKAGES.filter((names) => names.length > 1)
+        .flat()
+        .join(" ")}`,
+    ]);
+    expect(result.audioPackages).toEqual(["libasound2"]);
   }),
 );
 

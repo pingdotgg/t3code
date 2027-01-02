@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
@@ -19,6 +19,31 @@ export class ThreadSyncError extends Schema.TaggedError<ThreadSyncError>()("Thre
 
 export type EnvironmentThreadStatus = "empty" | "cached" | "synchronizing" | "live" | "deleted";
 
+/** What the end of a thread's timeline says while its messages load or sync. */
+export type ThreadSyncPhase = "loading" | "syncing" | "failed";
+
+export function resolveThreadSyncPhase(input: {
+  readonly detailExists: boolean;
+  readonly shellExists: boolean;
+  readonly status: EnvironmentThreadStatus;
+  readonly hasError: boolean;
+}): ThreadSyncPhase | null {
+  if (!input.shellExists) {
+    return null;
+  }
+
+  switch (input.status) {
+    case "empty":
+    case "cached":
+    case "synchronizing":
+      if (input.hasError) return "failed";
+      return input.detailExists ? "syncing" : "loading";
+    case "deleted":
+    case "live":
+      return null;
+  }
+}
+
 export interface EnvironmentThreadState {
   readonly data: Option.Option<OrchestrationV2ThreadProjection>;
   readonly status: EnvironmentThreadStatus;
@@ -30,6 +55,17 @@ export interface EnvironmentThreadState {
   readonly history: ThreadHistoryMeta;
   /** The last server sequence `data` reflects, so readers can tell a write has landed without searching paged-out history. */
   readonly sequence: number;
+  /** A thread reopened from memory reads "live" before its sync has answered. Set until it does. */
+  readonly unconfirmed?: true | undefined;
+}
+
+/** Whether a sync is under way that can still add messages newer than `data`. */
+export function isThreadCatchingUp(
+  state: Pick<EnvironmentThreadState, "status" | "unconfirmed">,
+): boolean {
+  return (
+    state.status === "synchronizing" || (state.status === "live" && state.unconfirmed === true)
+  );
 }
 
 export const EMPTY_ENVIRONMENT_THREAD_STATE: EnvironmentThreadState = {

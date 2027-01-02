@@ -1,3 +1,4 @@
+import { resolveBrowserAddressEdit } from "@t3tools/client-runtime/browser-address-edit";
 import { isDarkThemeColor, themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
@@ -8,6 +9,7 @@ import { Text, TextInput, View } from "nitro-ui-renderer";
 import { useMessages } from "../../i18n/messages.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -37,16 +39,17 @@ export function BrowserChrome(props: {
   readonly bar: BrowserBarProps;
   readonly children: ReactNode;
 }) {
-  const insets = useSafeArea("top", "left", "right", "bottom");
+  const insets = useSafeArea("top", "left", "right");
+  const bottomInset = useBottomInset();
   const theme = useTheme();
-  const surface = props.bar.pageColor || theme.sheet;
+  const surface = props.bar.pageColor || theme.sheetSolid;
   return (
     <View
       layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}
       style={{ background: surface }}
     >
       <BrowserBar {...props.bar} surface={surface} topInset={insets.top} />
-      <View layout={{ flex: 1, paddingBottom: insets.bottom }}>{props.children}</View>
+      <View layout={{ flex: 1, paddingBottom: bottomInset }}>{props.children}</View>
     </View>
   );
 }
@@ -104,11 +107,11 @@ function BrowserBar(
             multiline
             defaultValue={props.url}
             placeholder={m(msg("Enter a URL"))}
-            // Return submits instead of adding a line.
+            // Return submits instead of adding a line; pasted line breaks are stripped.
             onBeforeTextChange={(edit) => {
-              if (!edit.proposedText.includes("\n")) return edit.proposedText;
-              props.onSubmit(edit.text);
-              return edit.text;
+              const result = resolveBrowserAddressEdit(edit);
+              if (result.submit !== null) props.onSubmit(result.submit);
+              return result.nextText;
             }}
             layout={{ flex: 1, height: FIELD_HEIGHT, paddingTop: 12, paddingBottom: 10 }}
           />

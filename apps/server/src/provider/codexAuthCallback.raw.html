@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>__title__ · T3 Code</title>
+    __refresh__
+    <style>
+      :root {
+        font-family:
+          ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        color: #18181b;
+        background: #fafafa;
+        color-scheme: light dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        padding: 24px;
+      }
+      main {
+        width: 100%;
+        max-width: 440px;
+        background: #fff;
+        border: 1px solid #e4e4e7;
+        border-radius: 20px;
+        padding: 32px;
+        box-shadow: 0 12px 40px #00000008;
+      }
+      .brand {
+        font-size: 18px;
+        letter-spacing: -0.5px;
+        margin-bottom: 36px;
+        color: #71717a;
+      }
+      .brand strong {
+        color: #18181b;
+      }
+      .status {
+        width: 40px;
+        height: 40px;
+        border-radius: 50%;
+        display: grid;
+        place-items: center;
+        background: #ecfdf5;
+        color: #059669;
+        margin-bottom: 20px;
+      }
+      .status.failure {
+        background: #fef2f2;
+        color: #dc2626;
+      }
+      h1 {
+        font-size: 24px;
+        font-weight: 600;
+        letter-spacing: -0.7px;
+        line-height: 1.25;
+        margin: 0 0 12px;
+      }
+      p {
+        font-size: 15px;
+        line-height: 1.6;
+        color: #71717a;
+        margin: 0;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        margin-top: 28px;
+        padding: 10px 16px;
+        border-radius: 8px;
+        background: #2563eb;
+        color: white;
+        font-size: 14px;
+        font-weight: 500;
+        text-decoration: none;
+      }
+      a:focus-visible {
+        outline: 3px solid #93c5fd;
+        outline-offset: 3px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color: #fafafa;
+          background: #09090b;
+        }
+        main {
+          background: #18181b;
+          border-color: #27272a;
+          box-shadow: 0 12px 40px #0003;
+        }
+        .brand,
+        p {
+          color: #a1a1aa;
+        }
+        .brand strong {
+          color: #fafafa;
+        }
+        .status {
+          background: #064e3b;
+          color: #34d399;
+        }
+        .status.failure {
+          background: #450a0a;
+          color: #f87171;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="brand"><strong>T3</strong> Code</div>
+      <div class="status __status__" aria-hidden="true">
+        <svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="__icon__" />
+        </svg>
+      </div>
+      <h1>__title__</h1>
+      <p>__description__</p>
+      __link__
+    </main>
+    <script nonce="__nonce__">
+      history.replaceState(null, "", "/auth/callback");
+    </script>
+  </body>
+</html>

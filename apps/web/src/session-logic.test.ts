@@ -6,20 +6,22 @@ import {
   CheckpointScopeId,
   NodeId,
   PlanId,
-  ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-  type OrchestrationV2PlanArtifact,
-  type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ExecutionNode,
-  type OrchestrationV2Run,
-  type OrchestrationV2RunAttempt,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2PlanArtifact,
+  OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2Run,
+  OrchestrationV2RunAttempt,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { deriveMessagesTimelineRows } from "./components/chat/MessagesTimeline.logic";
 import * as DateTime from "effect/DateTime";
@@ -222,7 +224,11 @@ describe("V2 session presentation", () => {
     const targets = (
       ordinals: ReadonlyArray<number>,
       checkpoints: ReadonlyArray<ReturnType<typeof checkpoint>>,
-      options: { threadStartCheckpointAvailable?: boolean; unsettledRunId?: RunId } = {},
+      options: {
+        threadStartCheckpointAvailable?: boolean;
+        unsettledRunId?: RunId;
+        availableRevertTurnCounts?: ReadonlyMap<RunId, number>;
+      } = {},
     ) =>
       Object.fromEntries(
         deriveRevertTurnCountByUserMessageId({
@@ -230,6 +236,7 @@ describe("V2 session presentation", () => {
           checkpoints,
           threadStartCheckpointAvailable: options.threadStartCheckpointAvailable ?? true,
           unsettledRunId: options.unsettledRunId ?? null,
+          availableRevertTurnCounts: options.availableRevertTurnCounts,
         }),
       );
 
@@ -318,6 +325,19 @@ describe("V2 session presentation", () => {
           }),
         ),
       ).toEqual({ "user-1": 0, "user-3": 2 });
+    });
+
+    it("keeps the turns that a captain's chat leaves out", () => {
+      // Turns 2 and 3 were started by the captain's threads.
+      expect(targets([1, 4], [checkpoint(1), checkpoint(2), checkpoint(3), checkpoint(4)])).toEqual(
+        { "user-1": 0, "user-4": 3 },
+      );
+      // The same when turn 4 failed to start: it has a checkpoint, but nothing goes back to it.
+      expect(
+        targets([1, 4], [checkpoint(1), checkpoint(2), checkpoint(3), checkpoint(4)], {
+          availableRevertTurnCounts: new Map([1, 2, 3].map((ordinal) => [runId(ordinal), ordinal])),
+        }),
+      ).toEqual({ "user-4": 3 });
     });
 
     it("hides edit when the predecessor is unavailable or the run is unsettled", () => {
@@ -1388,6 +1408,66 @@ describe("incremental v2 timeline entries", () => {
     const restoredMessage = restored.entries.at(-1)!;
     if (restoredMessage.kind !== "message") throw new Error("Expected assistant entry");
     expect(restoredMessage.message.attachments?.[0]).not.toHaveProperty("previewUrl");
+  });
+
+  it("reuses exact unchanged work entries when a turn end rebuilds every entry", () => {
+    const fixture = makeStreamingTimelineFixture("Partial");
+    const notification: OrchestrationV2ProjectedTurnItem = {
+      position: 2,
+      visibility: "local",
+      sourceThreadId: fixture.threadId,
+      sourceItemId: TurnItemId.make("history-notification"),
+      item: {
+        ...fixture.base("history-notification", fixture.historyRunId, 2),
+        type: "notification",
+        source: { kind: "delegated_task", taskIds: [NodeId.make("task-1")] },
+        outcome: "unknown",
+        summary: "Delegated task finished",
+      },
+    };
+    const visibleTurnItems = fixture.visibleTurnItems.toSpliced(2, 0, notification);
+    const input = {
+      visibleTurnItems,
+      optimisticMessages: [],
+      locale: "en-US",
+    };
+    const previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+    const settled = visibleTurnItems.map((row) => {
+      if (row.item.type === "assistant_message" && row.item.streaming) {
+        return { ...row, item: { ...row.item, streaming: false, status: "completed" as const } };
+      }
+      return row.item.id === "live-work" ? { ...row, item: { ...row.item } } : row;
+    });
+    const workEntry = (entries: ReadonlyArray<TimelineEntry>, id: string) => {
+      const entry = entries.find((candidate) => candidate.id === id);
+      if (entry?.kind !== "work") throw new Error(`Expected work entry ${id}`);
+      return entry.entry;
+    };
+
+    const nextInput = { ...input, visibleTurnItems: settled };
+    const next = deriveTimelineEntriesFromVisibleTurnItemsWithState(nextInput, previous);
+    expect(next.entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(nextInput));
+    expect(workEntry(next.entries, "history-work")).toBe(
+      workEntry(previous.entries, "history-work"),
+    );
+    expect(workEntry(next.entries, "history-notification")).toBe(
+      workEntry(previous.entries, "history-notification"),
+    );
+    // A same-ID item with a new row is projected again, never matched by ID.
+    expect(workEntry(next.entries, "live-work")).not.toBe(workEntry(previous.entries, "live-work"));
+
+    const relocalizedInput = {
+      ...nextInput,
+      locale: "fr",
+      visibleTurnItems: fixture.visibleTurnItems,
+    };
+    const relocalized = deriveTimelineEntriesFromVisibleTurnItemsWithState(relocalizedInput, next);
+    expect(relocalized.entries).toEqual(
+      deriveTimelineEntriesFromVisibleTurnItems(relocalizedInput),
+    );
+    expect(workEntry(relocalized.entries, "history-work")).not.toBe(
+      workEntry(next.entries, "history-work"),
+    );
   });
 
   it("appends committed items in canonical order even when their timestamps go backwards", () => {

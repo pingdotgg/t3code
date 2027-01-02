@@ -2,26 +2,23 @@ import { deriveProviderInstanceConfigMap } from "../provider/ProviderInstanceReg
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
-  EventId,
   TERMINAL_BRACKETED_PASTE_START,
   TERMINAL_BRACKETED_PASTE_END,
-  type TerminalWriteInput,
-  ProjectId,
-  ThreadId,
   TerminalCwdNotFoundError,
   TerminalAttachStreamEvent,
-  type TerminalEvent,
-  type TerminalOpenInput,
-  ProviderDriverKind,
-  ProviderInstanceId,
   retainedTerminalHistory,
-  SecretProviderId,
   terminalSequenceEnd,
   terminalSequenceStateAfter,
-} from "@t3tools/contracts";
+  type TerminalWriteInput,
+  type TerminalEvent,
+  type TerminalOpenInput,
+} from "@t3tools/contracts/terminal";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as FfiRs from "ffi-rs";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
@@ -474,7 +471,7 @@ it("stops holding a control sequence that outgrows its limit", () => {
       history: `\u001b\\${lineBreaks}\n\u001b[31m`,
     },
   ]) {
-    let held = "";
+    let held: TerminalManager.PendingHistorySequence = "";
     let visible = "";
     const feed = (data: string) => {
       const sanitized = TerminalManager.sanitizeTerminalHistoryChunk(held, data);
@@ -897,6 +894,59 @@ it.layer(
       yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
+    }),
+  );
+
+  // Unanswered, PowerShell reads the commands typed later as the answer.
+  it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
+    Effect.gen(function* () {
+      let programRuns = false;
+      const programSeen = yield* Deferred.make<void>();
+      const { logsDir, manager, ptyAdapter } = yield* createManager(5, {
+        shellResolver: () => "/usr/bin/pwsh",
+        processTable: Effect.suspend(() =>
+          programRuns
+            ? Effect.as(Deferred.succeed(programSeen, undefined), [
+                { pid: 2, ppid: 9000, name: "pwsh" },
+              ])
+            : Effect.succeed([]),
+        ),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(yield* historyLogPath(logsDir), "\u001b[32mold\u001b[0m\r\n");
+      yield* manager.open(openInput({ cols: 10, rows: 5 }));
+      const process = ptyAdapter.processes[0]!;
+      const writes = yield* Queue.unbounded<string>();
+      process.write = (data) => void Queue.offerUnsafe(writes, String(data));
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+
+      yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6");
+      yield* emitAndWait("n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[4;8R");
+      // PowerShell redraws typed input with absolute moves; the reading starts after the last one.
+      yield* emitAndWait("\u001b[2;8H\u001b[93mx\u001b[0m\r\n日本\r\nPS /a> \u001b[6n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[4;8R");
+
+      const stop = yield* manager.attachStream(openInput(), () => Effect.void, undefined, "viewer");
+      yield* emitAndWait("\r\nPS /b> \u001b[6n");
+      stop();
+      yield* emitAndWait("\u001b[?1049h\u001b[6n");
+      yield* emitAndWait("\u001b[?1049l\r\nPS /c> \u001b[6n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[6;8R");
+      programRuns = true;
+      yield* emitAndWait("\r\nask \u001b[6n");
+      yield* Deferred.await(programSeen);
+      yield* Effect.yieldNow;
+      expect(yield* Queue.size(writes)).toBe(0);
     }),
   );
 
@@ -2281,20 +2331,64 @@ it.layer(
     }),
   );
 
-  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
+  it.effect.each([
+    {
+      name: "drops the npm prefix of the nvm Node that started T3",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/.nvm/versions/node/v22",
+      kept: false,
+    },
+    {
+      name: "drops the npm prefix of the Homebrew Node that started T3",
+      platform: "darwin" as const,
+      execPath: "/opt/homebrew/Cellar/node/26.15.1_2/bin/node",
+      prefix: "/opt/homebrew",
+      kept: false,
+    },
+    {
+      name: "keeps an npm prefix the user set",
+      platform: "linux" as const,
+      execPath: "/home/user/.nvm/versions/node/v22/bin/node",
+      prefix: "/home/user/custom-prefix",
+      kept: true,
+    },
+  ])("$name", ({ platform, execPath, prefix, kept }) =>
     Effect.gen(function* () {
-      // launchd and systemd start the background service with no LANG or LC_*.
       const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
-      });
+        env: { npm_node_execpath: execPath, npm_config_prefix: prefix },
+      }).pipe(Effect.provide(layerWithHostPlatform(platform)));
       yield* manager.open(openInput());
       const env = ptyAdapter.spawnInputs[0]?.env;
-      expect(env).toBeDefined();
-      if (!env) return;
+      expect(env?.npm_config_prefix).toBe(kept ? prefix : undefined);
+    }),
+  );
 
-      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
-      expect(characterLocale).toMatch(/UTF-?8/i);
-    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
+  it.effect.each([
+    ["darwin", false, "en_US.UTF-8"],
+    ["linux", true, "C.UTF-8"],
+    ["linux", false, undefined],
+  ] as const)(
+    "a %s server with no locale, C.UTF-8 installed: %s, gives terminal shells %s",
+    ([platform, installed, expected]) =>
+      Effect.gen(function* () {
+        // launchd and systemd start the background service with no LANG or LC_*.
+        const fs = yield* FileSystem.FileSystem;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { PATH: "/usr/bin:/bin" },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (path) =>
+              path === "/usr/lib/locale/C.utf8/LC_CTYPE"
+                ? Effect.succeed(installed)
+                : fs.exists(path),
+          }),
+        );
+        yield* manager.open(openInput());
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+        expect(ptyAdapter.spawnInputs[0]?.env.LC_CTYPE).toBe(expected);
+      }).pipe(Effect.provide(layerWithHostPlatform(platform))),
   );
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>
@@ -2443,6 +2537,85 @@ it.layer(
     ),
   );
 
+  it.effect.each([
+    { name: "keeps an inherited SQLite home", host: { CODEX_SQLITE_HOME: "/db" }, expected: "/db" },
+    { name: "points a shadow home at the shared databases", host: {}, expected: "shared" },
+  ])("$name in a Codex shadow terminal", ({ host, expected }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: host,
+        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            deriveProviderInstanceConfigMap,
+            serverSettings,
+            path,
+            rawProviderInstanceId,
+            env,
+          }).pipe(Effect.provideService(HostProcess.Environment, host)),
+      });
+
+      yield* manager.open(
+        openInput({ providerInstanceId: ProviderInstanceId.make("codex_shadow") }),
+      );
+
+      const env = ptyAdapter.spawnInputs[0]?.env;
+      expect(env?.CODEX_HOME).toBe(path.resolve("/shadow"));
+      expect(env?.CODEX_SQLITE_HOME).toBe(
+        expected === "shared" ? path.resolve("/shared") : expected,
+      );
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_shadow")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: { homePath: "/shared", shadowHomePath: "/shadow" },
+            },
+          },
+        }),
+      ),
+    ),
+  );
+
+  it.effect("passes an inherited relative CODEX_HOME through to a direct Codex terminal", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const host = { CODEX_HOME: "./.codex" };
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        env: host,
+        resolveProviderInstanceEnvironment: (rawProviderInstanceId, env) =>
+          TerminalManager.resolveProviderInstanceTerminalEnvironment({
+            deriveProviderInstanceConfigMap,
+            serverSettings,
+            path,
+            rawProviderInstanceId,
+            env,
+          }).pipe(Effect.provideService(HostProcess.Environment, host)),
+      });
+
+      yield* manager.open(
+        openInput({ providerInstanceId: ProviderInstanceId.make("codex_direct") }),
+      );
+
+      expect(ptyAdapter.spawnInputs[0]?.env.CODEX_HOME).toBe("./.codex");
+      expect(ptyAdapter.spawnInputs[0]?.env).not.toHaveProperty("CODEX_SQLITE_HOME");
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex_direct")]: {
+              driver: ProviderDriverKind.make("codex"),
+              config: {},
+            },
+          },
+        }),
+      ),
+    ),
+  );
+
   it.effect(
     "keeps a running terminal when only the order of unset provider variables changes",
     () =>
@@ -2497,7 +2670,7 @@ it.layer(
         ["linux", "/bin/bash", undefined],
         ["win32", "C:\\Program Files\\Git\\bin\\bash.exe", ["--login", "-i"]],
         ["win32", "C:/Program Files/Git/bin/bash.exe", ["--login", "-i"]],
-        ["darwin", "/bin/zsh", ["-o", "nopromptsp"]],
+        ["darwin", "/bin/zsh", ["-l", "-o", "nopromptsp"]],
         ["linux", "/bin/zsh", ["-o", "nopromptsp"]],
         ["linux", "/opt/team\\zsh", undefined],
         ["win32", "pwsh.exe", POWERSHELL_ARGS],
@@ -2507,6 +2680,20 @@ it.layer(
         }).pipe(Effect.provide(layerWithHostPlatform(platform)));
         yield* manager.open(openInput());
         expect.soft(ptyAdapter.spawnInputs[0]?.args, `${platform} ${shell}`).toEqual(args);
+      }
+    }),
+  );
+
+  it.effect("starts zsh as a login shell on macOS so ~/.zprofile is read", () =>
+    Effect.gen(function* () {
+      for (const shell of ["/bin/zsh", "/opt/homebrew/bin/zsh"]) {
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellResolver: () => shell,
+        }).pipe(Effect.provide(layerWithHostPlatform("darwin")));
+        yield* manager.open(openInput());
+        const args = ptyAdapter.spawnInputs[0]?.args ?? [];
+        expect.soft(args, shell).toContain("-l");
+        expect.soft(args, shell).toEqual(expect.arrayContaining(["-o", "nopromptsp"]));
       }
     }),
   );
@@ -2940,6 +3127,51 @@ it.layer(
       yield* emitAndWait("done");
       recovered.push(...(yield* pullUntil(web, output("done"))));
       expect(recovered.some(output(query))).toBe(false);
+    }),
+  );
+
+  it.effect.each([
+    { writer: "no viewer", resent: false },
+    { writer: "a refused caller", resent: true },
+    { writer: "an unattached viewer", resent: true },
+  ])("a write from $writer leaves a missed query to resend: $resent", ({ writer, resent }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+      const pullUntil = Effect.fnUntraced(function* <E>(
+        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+        done: (event: TerminalAttachStreamEvent) => boolean,
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        while (!events.some(done)) events.push(...(yield* pull));
+        return events;
+      });
+
+      const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
+      yield* web;
+      // Overflow the web stream so it misses the query that follows.
+      yield* publishPastOutputBudget(manager, process);
+      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      yield* mobile;
+      process.emitData(query);
+      yield* pullUntil(mobile, isOutput(query));
+
+      const write = { threadId: input.threadId, terminalId: input.terminalId, data: "ls\r" };
+      if (writer === "a refused caller") {
+        expect(yield* manager.writeAuthorized(write, Effect.succeed(false))).toBe(false);
+      } else {
+        yield* manager.write(write, writer === "no viewer" ? undefined : "unattached");
+      }
+
+      const recovered = yield* pullUntil(web, (event) => event.type === "snapshot");
+      process.emitData("done");
+      recovered.push(...(yield* pullUntil(web, isOutput("done"))));
+      expect(recovered.some(isOutput(query))).toBe(resent);
     }),
   );
 

@@ -2,6 +2,11 @@
 
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { webContents as electronWebContents } from "electron";
+
+import trackCompositionScript from "./trackComposition.js?raw";
+import saveHostFocusScript from "./saveHostFocus.js?raw";
+import restoreHostFocusScript from "./restoreHostFocus.js?raw";
 
 const FOCUS_ROUTED_INPUT = new Set([
   "Input.insertText",
@@ -140,25 +145,37 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
   debuggee.sendCommand("Runtime.releaseObject", { objectId }, sessionId).catch(() => {});
 };
 
-const HOST_COMPOSITION = "globalThis.__t3PreviewComposition";
-
 /** A first press may arrive mid-composition, before we have ever captured focus. */
 export const trackHostComposition = (host: Electron.WebContents) =>
-  host.executeJavaScript(`(() => {
-    const finish = () => {
-      ${HOST_COMPOSITION}?.resolve();
-      delete ${HOST_COMPOSITION};
-    };
-    document.addEventListener("compositionstart", () => {
-      finish();
-      ${HOST_COMPOSITION} = Promise.withResolvers();
-    }, true);
-    document.addEventListener("compositionend", finish, true);
-    document.addEventListener("blur", finish, true);
-  })()`);
+  host.executeJavaScript(trackCompositionScript);
 
-/** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
-const HOST_FOCUS = "globalThis.__t3PreviewFocus";
+/**
+ * A page that saw no focus event does not report its field again, so the system input method stays
+ * off. Any change to the field's input state is reported: flip its keyboard hint for two frames.
+ */
+const REPORT_FIELD_AGAIN = `(async () => {
+  let field = document.activeElement;
+  while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
+  if (!field?.matches(":read-write") || globalThis.__t3PreviewReporting) return;
+  globalThis.__t3PreviewReporting = true;
+  const hint = field.getAttribute("inputmode");
+  const flipped = hint === "search" ? "text" : "search";
+  try {
+    field.setAttribute("inputmode", flipped);
+    // A tab hidden meanwhile draws no frames; the timer ends the wait there.
+    await new Promise((done) => {
+      requestAnimationFrame(() => requestAnimationFrame(done));
+      setTimeout(done, 1000);
+    });
+  } finally {
+    // The page may have set its own hint by now.
+    if (field.getAttribute("inputmode") === flipped) {
+      if (hint === null) field.removeAttribute("inputmode");
+      else field.setAttribute("inputmode", hint);
+    }
+    delete globalThis.__t3PreviewReporting;
+  }
+})()`;
 
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
@@ -170,50 +187,30 @@ const sendPointerPress = async (
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
-  await host.executeJavaScript(`(async () => {
-    const composition = ${HOST_COMPOSITION};
-    if (composition) {
-      const field = document.activeElement;
-      let timer;
-      try {
-        await Promise.race([composition.promise, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Text composition is still active. Retry the pointer action.")), 3000);
-        })]);
-      } finally {
-        clearTimeout(timer);
-      }
-      if (document.activeElement !== field || ${HOST_COMPOSITION}) {
-        throw new Error("The active input changed. Retry the pointer action.");
-      }
-    }
-    const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
-    const active = document.activeElement;
-    let pressed = false;
-    try {
-      pressed = active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId());
-    } catch {}
-    if (!pressed) {
-      state.saved = active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
-    }
-    state.presses.push(${webContents.id});
-  })()`);
+  await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
       // Membership check: a host reload starts a new state without this press.
-      await host.executeJavaScript(`(() => {
-        const state = ${HOST_FOCUS};
-        const index = state ? state.presses.indexOf(${webContents.id}) : -1;
-        if (index < 0) return;
-        state.presses.splice(index, 1);
-        if (state.presses.length === 0) delete ${HOST_FOCUS};
-        const current = document.activeElement;
-        try {
-          if (state.saved?.isConnected && current?.tagName === "WEBVIEW" &&
-              current.getWebContentsId() === ${webContents.id}) state.saved.focus({ preventScroll: true });
-        } catch {}
-      })()`);
+      const personPage: unknown = await host.executeJavaScript(
+        restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
+      );
+      if (typeof personPage === "number") {
+        // webview.focus() would blur a field inside a frame. A press without a button, outside
+        // the page, moves the keyboard too, and the page sees no event. Open DevTools hold the
+        // page's debugger, so there it is not sent and the keys go to the app.
+        const page = electronWebContents.fromId(personPage);
+        page?.debugger
+          .sendCommand("Input.dispatchMouseEvent", {
+            type: "mousePressed",
+            x: -1,
+            y: -1,
+            button: "none",
+          })
+          .then(() => page.focusedFrame?.executeJavaScript(REPORT_FIELD_AGAIN))
+          .catch(() => {});
+      }
     }
   }
 };
@@ -589,7 +586,10 @@ export const sendPageCommand = async (
       beforeDispatch,
     );
   }
-  if (sessionId !== undefined) return debuggee.sendCommand(method, params, sessionId);
+  if (sessionId !== undefined) {
+    beforeDispatch?.();
+    return debuggee.sendCommand(method, params, sessionId);
+  }
   // Electron's debugger routes Page.reload on a webview to its embedder window.
   if (method === "Page.reload") {
     if (params["ignoreCache"] === true) webContents.reloadIgnoringCache();
@@ -601,6 +601,7 @@ export const sendPageCommand = async (
     return {};
   }
   if (!FOCUS_ROUTED_INPUT.has(method) || webContents.focusedFrame) {
+    beforeDispatch?.();
     return debuggee.sendCommand(method, params);
   }
   // Direct input reaches only the page's process; insertText crashes when a cross-site frame has focus.

@@ -4,7 +4,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import { ListFilterMenu } from "../layout/workspace/ListFilterMenu";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   HomeListFilterMenuEnvironment,
   HomeListFilterMenuProject,
@@ -81,6 +81,7 @@ export function ThreadListFilters(props: {
           ...props.projects.map((project) => ({
             id: JSON.stringify(project.key),
             title: project.label,
+            ...(project.offline ? { subtitle: gt({ context: "connection status" })`Offline` } : {}),
             state: project.key === props.selectedProjectKey ? ("on" as const) : ("off" as const),
           })),
         ]}

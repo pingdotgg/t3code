@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
+import type { ModelCapabilities } from "@t3tools/contracts/model";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import {
   applyClaudePromptEffortPrefix,
   buildExplicitProviderOptionSelectionsFromDescriptors,
+  compatibleProviderOptionSelections,
   createModelCapabilities,
   createModelSelection,
   getProviderOptionDescriptors,
@@ -11,6 +13,8 @@ import {
   modelSelectionsEqual,
   pickModelSelection,
   withImplicitFastModeDefault,
+  DEFAULT_VARIANT_CHOICE_ID,
+  getProviderOptionCurrentValue,
 } from "./model.ts";
 
 const codexCaps: ModelCapabilities = createModelCapabilities({
@@ -48,6 +52,40 @@ describe("descriptor helpers", () => {
         { id: "fastMode", value: true },
       ]),
     ).toEqual([{ id: "fastMode", value: true }]);
+  });
+
+  it("moves an option that cannot run with the picked one to its nearest value", () => {
+    const thinkingOff = [{ id: "thinking", value: false }];
+    const descriptors = [
+      {
+        id: "effort",
+        label: "Effort",
+        type: "select" as const,
+        options: [
+          { id: "low", label: "Low", isDefault: true },
+          { id: "high", label: "High" },
+          { id: "xhigh", label: "Extra High", conflictsWith: thinkingOff },
+          { id: "max", label: "Max", conflictsWith: thinkingOff },
+        ],
+      },
+      { id: "thinking", label: "Thinking", type: "boolean" as const, currentValue: true },
+    ];
+    const max = { id: "effort", value: "max" };
+    const both = [max, ...thinkingOff];
+    expect(compatibleProviderOptionSelections(descriptors, both, [max])).toEqual([
+      max,
+      { id: "thinking", value: true },
+    ]);
+    expect(compatibleProviderOptionSelections(descriptors, both, thinkingOff)).toEqual([
+      { id: "effort", value: "high" },
+      ...thinkingOff,
+    ]);
+    expect(
+      getProviderOptionDescriptors({
+        caps: { optionDescriptors: descriptors },
+        selections: both,
+      }).map((descriptor) => descriptor.currentValue),
+    ).toEqual(["max", true]);
   });
 
   it("dispatches an old Ultracode effort as Extra High with the Ultracode toggle", () => {
@@ -118,6 +156,32 @@ describe("descriptor helpers", () => {
       instanceId: "codex",
       model: "gpt-5.4",
     });
+  });
+});
+
+describe("getProviderOptionCurrentValue", () => {
+  it("selects the catalog's Default choice when OpenCode reports its default variant", () => {
+    const selection = {
+      instanceId: ProviderInstanceId.make("opencode"),
+      model: "opencode/deepseek-v4.1-flash-free",
+    };
+    expect(
+      getProviderOptionCurrentValue(
+        {
+          id: "variant",
+          label: "Reasoning",
+          type: "select",
+          options: [
+            { id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" },
+            { id: "low", label: "Low" },
+            { id: "high", label: "High" },
+          ],
+          currentValue: DEFAULT_VARIANT_CHOICE_ID,
+        },
+        selection,
+        { ...selection, options: [{ id: "variant", value: "default" }] },
+      ),
+    ).toBe(DEFAULT_VARIANT_CHOICE_ID);
   });
 });
 

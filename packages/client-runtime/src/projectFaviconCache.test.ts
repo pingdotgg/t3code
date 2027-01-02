@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
   createProjectFaviconCache,
@@ -101,6 +101,60 @@ describe("persistent project favicon cache", () => {
     expect(cache.peek(target)).toBe(fresh);
     expect(cache.peek({ ...target, cwd: "/old-0" })).toBeNull();
     expect(cache.peek({ ...target, cwd: "/old-1" })).toBe(image);
+  });
+
+  it.each(["environment", "all"] as const)(
+    "gives no icon, and saves none, that was asked for before a clear (%s)",
+    async (scope) => {
+      const { storage, load, records, cache: lastLaunch } = fixture();
+      await lastLaunch.resolve(target, url, signal());
+      await lastLaunch.flush();
+      expect(records.size).toBe(1);
+      load.mockClear();
+      const read = Promise.withResolvers<void>();
+      const cache = createProjectFaviconCache({
+        storage: { ...storage, list: () => read.promise.then(storage.list) },
+        load,
+      });
+      // A launch asks for the icons before storage answers.
+      const asked = [null, url].map((value) => cache.resolve(target, value, signal()));
+      // Lets them get as far as that read.
+      await Promise.resolve();
+      const clear = () =>
+        scope === "all" ? cache.clearAll() : cache.clearEnvironment(target.environmentId);
+      const cleared = [clear(), clear()];
+      read.resolve();
+      expect(await Promise.all(asked)).toEqual([null, null]);
+      await Promise.all(cleared);
+      await cache.flush();
+      expect(load).not.toHaveBeenCalled();
+      expect(cache.peek(target)).toBeNull();
+      expect(records.size).toBe(0);
+    },
+  );
+
+  it("saves no icon that was asked for between two clears", async () => {
+    const { cache, load, records } = fixture();
+    const first = cache.clearEnvironment(target.environmentId);
+    const asked = cache.resolve(target, url, signal());
+    const other = cache.resolve(
+      { ...target, environmentId: EnvironmentId.make("other") },
+      url,
+      signal(),
+    );
+    const second = cache.clearEnvironment(target.environmentId);
+    expect(await asked).toBeNull();
+    // The clears are not about this one.
+    expect(await other).toBe(image);
+    await Promise.all([first, second]);
+    await cache.flush();
+    expect(load).toHaveBeenCalledOnce();
+    expect([...records.values()].map(({ environmentId }) => environmentId)).toEqual(["other"]);
+
+    // One that starts during the last clear waits for it and then loads.
+    const last = cache.clearEnvironment(target.environmentId);
+    expect(await cache.resolve(target, url, signal())).toBe(image);
+    await last;
   });
 
   it("evicts a stale cached icon when the replacement exceeds cache limits while keeping it on transient failures", async () => {

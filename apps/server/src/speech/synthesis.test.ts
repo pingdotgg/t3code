@@ -213,7 +213,12 @@ it.effect("lists ElevenLabs voices by name and sends its key only in its own hea
   Effect.gen(function* () {
     const upstream = vi.fn<typeof fetch>(async (url) =>
       String(url).includes("/v2/voices")
-        ? Response.json({ voices: [{ voice_id: "voice-123", name: "Rachel" }] })
+        ? Response.json({
+            // A page of 100 library voices passes 1 MiB, mostly in fields the catalog ignores.
+            voices: [
+              { voice_id: "voice-123", name: "Rachel", description: "x".repeat(1.5 * 1024 * 1024) },
+            ],
+          })
         : String(url).endsWith("/v1/models")
           ? Response.json([
               {
@@ -505,6 +510,24 @@ it.effect.each(["xai", "openrouter"] as const)(
           expect(new Headers(upstream.mock.calls.at(-1)?.[1]?.headers).get("authorization")).toBe(
             "Bearer speech-key",
           );
+          for (const [status, expectedError] of [
+            [400, "Grok TTS rejected the API key. Check its permissions and billing."],
+            [429, "Grok TTS reached a usage limit. Try again later."],
+          ] as const) {
+            upstream.mockResolvedValueOnce(new Response("private upstream diagnostic", { status }));
+            expect(yield* service.synthesisModels("xai")).toMatchObject({
+              apiKeyProvider: "xai",
+              defaultModel: "grok-tts",
+              models: [],
+              error: expectedError,
+            });
+          }
+          upstream.mockResolvedValueOnce(
+            new Response("private upstream diagnostic", { status: 400 }),
+          );
+          expect(yield* Effect.flip(synthesize(provider, request))).toMatchObject({
+            reason: "unavailable",
+          });
         }
         if (provider === "openrouter") {
           upstream.mockResolvedValueOnce(

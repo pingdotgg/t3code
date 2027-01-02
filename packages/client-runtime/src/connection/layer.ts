@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -121,38 +122,29 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the T3 Connect account lists, so a signed-in client
- * connects to all of them. A listing saves only in the relay generation it started in, so a
- * listing still in memory does not undo the sign-out cleanup.
+ * connects to all of them, and drops the T3 Connect routes of those it no longer lists. Each state
+ * carries the relay generation captured when its refresh started, so a listing queued across
+ * sign-out changes nothing.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    // Unset until a listing starts here: what discovery already holds may predate a sign-out.
-    let listingGeneration: number | undefined;
     let asked = false;
     const scope = yield* Effect.scope;
     yield* SubscriptionRef.changes(discovery.state).pipe(
-      // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
-      // generation it started in and a sign-out cleanup in between still rejects it.
-      Stream.mapEffect(
+      Stream.runForEach(
         Effect.fnUntraced(function* (current) {
           if (!asked) {
             // The first state replays what discovery holds. Discovery lists only on request, and
             // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
-            yield* discovery.refresh.pipe(Effect.forkIn(scope));
-          } else if (!current.listed && current.refreshing) {
-            // Only a refresh that starts. A reset or an offline update is not a new listing.
-            listingGeneration = yield* registry.relayGeneration;
+            yield* discovery.relist.pipe(Effect.forkIn(scope));
+            return;
           }
-          return { current, generation: listingGeneration };
-        }),
-      ),
-      Stream.buffer({ capacity: "unbounded" }),
-      Stream.runForEach(
-        Effect.fnUntraced(function* ({ current, generation }) {
+          const generation = current.relayGeneration;
           if (!current.listed || generation === undefined) return;
+          yield* registry.dropUnlisted(current.environments, { adopt: generation });
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
             const environmentId = environment.environmentId;
@@ -192,7 +184,16 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /**
+     * Leaves machines that are connected out of the T3 Connect status checks at launch, on a
+     * return to the app and after an outage. A page that shows the tunnel of a machine reached
+     * directly asks about it with `RelayEnvironmentDiscovery.check`.
+     */
+    readonly skipConnectedStatusChecks?: boolean;
   };
+
+// Then a machine that is still connecting is checked beside its attempt.
+const CONNECT_SETTLE_TIMEOUT = "3 seconds";
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerDriver = ConnectionDriver.layer.pipe(
@@ -206,9 +207,36 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));
   const layerOnboarding = ConnectionOnboarding.layer.pipe(Layer.provide(layerRegistry));
+  const layerDiscovery = Layer.effect(
+    RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+    Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      return yield* RelayEnvironmentDiscovery.make({
+        readRelayGeneration: registry.relayGeneration,
+        ...(options.skipConnectedStatusChecks === true
+          ? {
+              isConnected: Effect.fnUntraced(function* (environmentId: EnvironmentId) {
+                const saved = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+                // The account's list still offers one that is only paired directly.
+                if (saved?.enabled !== true || !hasRelayRoute(saved)) return false;
+                return yield* registry.stateChanges(environmentId).pipe(
+                  Stream.filter((state) => state.phase !== "connecting"),
+                  Stream.runHead,
+                  Effect.timeoutOption(CONNECT_SETTLE_TIMEOUT),
+                  Effect.map((state) =>
+                    Option.exists(Option.flatten(state), ({ phase }) => phase === "connected"),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                );
+              }),
+            }
+          : {}),
+      });
+    }),
+  ).pipe(Layer.provide(layerRegistry));
   const layerConnectionServices = Layer.mergeAll(
     layerRegistry,
-    RelayEnvironmentDiscovery.layer,
+    layerDiscovery,
     layerOnboarding,
     ConnectionResolver.layer,
   );
@@ -246,7 +274,9 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
     Layer.provideMerge(layerServerConfigSubscription),
     Layer.provideMerge(
       RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+        options.directWebSocketHeaders === undefined
+          ? {}
+          : { directWebSocketHeaders: options.directWebSocketHeaders },
       ),
     ),
   );

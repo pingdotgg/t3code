@@ -1,15 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
-  ANTIGRAVITY_DEFAULT_MODEL,
-  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   EnvironmentId,
-  ProviderInstanceId,
-  type ScheduledTask,
   ScheduledTaskId,
-  type ServerConfig,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
+import { cannotInheritWebhookSettings } from "@t3tools/client-runtime/scheduled-task-webhook";
 
 import {
   changeDraftProject,
@@ -17,7 +15,6 @@ import {
   editDraft,
   hasScheduledTaskDraftChanges,
   rebaseScheduledTaskEditorSession,
-  scheduledTaskDefaultModel,
   unbindDraftFromThread,
 } from "./scheduledTaskDraft.ts";
 import { scheduleFromDraft } from "./scheduledTaskForm.ts";
@@ -108,43 +105,6 @@ describe("scheduledTaskDraft", () => {
     });
   });
 
-  it("keeps a default model saved as the alias of the provider's default", () => {
-    const antigravity = ProviderInstanceId.make("antigravity");
-    const saved = {
-      instanceId: antigravity,
-      model: ANTIGRAVITY_DEFAULT_MODEL,
-      options: [{ id: "thought_level", value: "high" }],
-    };
-    const config = {
-      settings: {
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultModelSelection: saved,
-        providerInstances: { [antigravity]: { driver: "antigravity", enabled: true } },
-      },
-      providers: [
-        {
-          instanceId: antigravity,
-          driver: "antigravity",
-          enabled: true,
-          installed: true,
-          auth: { status: "authenticated" },
-          models: [
-            { slug: "gemini-3.8-flash", name: "Flash", isCustom: false, capabilities: null },
-            {
-              slug: "gemini-4-carbon",
-              name: "Carbon",
-              isCustom: false,
-              isDefault: true,
-              aliases: [ANTIGRAVITY_DEFAULT_MODEL],
-              capabilities: null,
-            },
-          ],
-        },
-      ],
-    } as unknown as ServerConfig;
-    expect(scheduledTaskDefaultModel(config, null)).toEqual(saved);
-  });
-
   it("detects draft changes accurately", () => {
     const initial = createDraft(projectA, selection);
     expect(hasScheduledTaskDraftChanges(initial, { ...initial })).toBe(false);
@@ -177,6 +137,25 @@ describe("scheduledTaskDraft", () => {
       prompt: "Check all open tickets",
       title: "Review issues",
       enabled: false,
+    });
+  });
+
+  it("keeps a value put back to what the form opened with once it was changed elsewhere", () => {
+    const opened = editorSession(task);
+    const elsewhere = {
+      ...task,
+      title: "Morning report",
+      runtimeMode: "approval-required",
+    } satisfies ScheduledTask;
+    const edited = rebaseScheduledTaskEditorSession(
+      { ...opened, draft: { ...opened.draft, title: "Team summary" } },
+      elsewhere,
+    );
+    const restored = { ...edited, draft: { ...edited.draft, title: opened.draft.title } };
+    // Any task's run sends the list again.
+    expect(rebaseScheduledTaskEditorSession(restored, { ...elsewhere }).draft).toMatchObject({
+      title: opened.draft.title,
+      runtimeMode: "approval-required",
     });
   });
 
@@ -276,9 +255,68 @@ describe("scheduledTaskDraft", () => {
         },
       },
     };
-    expect(scheduleFromDraft(reverted.draft.schedule)).toMatchObject({
+    // A later update of another field must not take the restored values for untouched ones.
+    const renamed = rebaseScheduledTaskEditorSession(reverted, { ...remote, title: "Renamed" });
+    expect(scheduleFromDraft(renamed.draft.schedule)).toMatchObject({
       dedupe: { replayKey: "{{headers.delivery-id}}" },
       filters: [{ path: "body.action", op: "equals", value: "opened" }],
     });
+  });
+
+  it("saves the webhook settings the form shows after the schedule type changed elsewhere", () => {
+    const filters = [{ path: "body.action", op: "equals", value: "opened" }] as const;
+    const dedupe = { replayKey: "{{headers.delivery-id}}" };
+    const webhook = {
+      ...task,
+      schedule: { type: "webhook", signature: null, filters, dedupe },
+    } satisfies ScheduledTask;
+    const toSave = (session: ReturnType<typeof editorSession>, live: ScheduledTask) => {
+      const rebased = rebaseScheduledTaskEditorSession(session, live);
+      return scheduleFromDraft(
+        rebased.draft.schedule,
+        cannotInheritWebhookSettings(rebased.base.schedule.mode, live.schedule.type),
+      );
+    };
+
+    // The server dropped the filters and key with the webhook, so leaving them out loses them.
+    const openedWebhook = editorSession(webhook);
+    const aged = {
+      ...openedWebhook,
+      draft: {
+        ...openedWebhook.draft,
+        schedule: { ...openedWebhook.draft.schedule, maxDeliveryAgeMinutes: "5" },
+      },
+    };
+    expect(toSave(aged, task)).toMatchObject({ maxDeliveryAgeMinutes: 5, filters, dedupe });
+    // Still a webhook on both sides: untouched settings stay out, so the server keeps its own.
+    expect(toSave(aged, webhook)).toStrictEqual({
+      type: "webhook",
+      signature: null,
+      maxDeliveryAgeMinutes: 5,
+    });
+
+    // Switched to a blank webhook here while another device saved a populated one: blanks clear it.
+    const openedInterval = editorSession(task);
+    const switched = {
+      ...openedInterval,
+      draft: {
+        ...openedInterval.draft,
+        schedule: { ...openedInterval.draft.schedule, mode: "webhook" as const },
+      },
+    };
+    expect(toSave(switched, webhook)).toMatchObject({ filters: [], dedupe: {} });
+    // Typed to match that webhook: still sent, since it may be gone when the save arrives.
+    const typed = {
+      ...switched,
+      draft: {
+        ...switched.draft,
+        schedule: {
+          ...switched.draft.schedule,
+          replayKey: dedupe.replayKey,
+          filters: editDraft(webhook).schedule.filters,
+        },
+      },
+    };
+    expect(toSave(typed, webhook)).toMatchObject({ filters, dedupe });
   });
 });

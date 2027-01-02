@@ -1,12 +1,10 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import {
-  IssueTrackerKind,
-  type OrchestrationProjectShell,
-  ProjectId,
-  type RepositoryIdentity,
-  SourceControlProviderKind,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type {
   IssueTrackerApi,
   TrackerIssueDetail,
@@ -26,11 +24,13 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { StepReferences } from "./runReferences.ts";
+import * as forgeApi from "./forgeApi.ts";
 import * as WorkflowForge from "./WorkflowForge.ts";
 import type { ReferenceInput } from "./WorkflowStore.ts";
 
 const projectId = ProjectId.make("project-1");
 const TIMESTAMP = "2026-07-01T00:00:00.000Z";
+const HEAD_SHA = "1".repeat(40);
 
 const ME_APP: RepositoryIdentity = {
   canonicalKey: "github.com/me/app",
@@ -64,7 +64,7 @@ const changeRequestDetail: ProviderChangeRequestDetail = {
   body: "",
   baseBranch: "main",
   headBranch: "fix/minutes",
-  headSha: "1".repeat(40),
+  headSha: HEAD_SHA,
   state: "merged",
   isDraft: false,
   mergeability: "mergeable",
@@ -135,7 +135,11 @@ const fakeGithubTracker: IssueTrackerApi = {
   setState: () => Effect.void,
 };
 
-const makeForge = (workspaceRoot: string) =>
+const makeForge = (
+  workspaceRoot: string,
+  listIssues?: IssueService.IssueService["Service"]["list"],
+  onRunAction?: (input: { readonly expectedHeadSha?: string | undefined }) => void,
+) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const prHarness = yield* makePullRequestServiceHarness({
@@ -143,7 +147,7 @@ const makeForge = (workspaceRoot: string) =>
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
             getChangeRequest: () => Effect.succeed(changeRequestDetail),
-            runAction: () => Effect.void,
+            runAction: (input) => Effect.sync(() => onRunAction?.(input)),
           }),
         ],
       });
@@ -169,8 +173,17 @@ const makeForge = (workspaceRoot: string) =>
           ),
         ),
       );
+      const issuesLayer =
+        listIssues === undefined
+          ? issueServiceLayer
+          : Layer.effect(
+              IssueService.IssueService,
+              Effect.map(IssueService.IssueService, (real) =>
+                IssueService.IssueService.of({ ...real, list: listIssues }),
+              ),
+            ).pipe(Layer.provide(issueServiceLayer));
       return WorkflowForge.layer.pipe(
-        Layer.provide(Layer.mergeAll(issueServiceLayer, prHarness.layer, projectServiceLayer)),
+        Layer.provide(Layer.mergeAll(issuesLayer, prHarness.layer, projectServiceLayer)),
       );
     }),
   );
@@ -231,5 +244,81 @@ it.effect("what a step does through the forge is kept against it, one key per th
         number: 7,
       });
     }).pipe(Effect.provide(makeForge(workspaceRoot)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+const issueListResult = {
+  entries: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("github"),
+      host: "github.com",
+      scope: "me/app",
+      key: "3",
+      displayKey: "#3",
+      title: "Issue 3",
+      url: "https://github.com/me/app/issues/3",
+      author: null,
+      state: { category: "open" as const, name: "open" },
+      createdAt: TIMESTAMP,
+      updatedAt: TIMESTAMP,
+      closedAt: null,
+      assignees: [],
+      labels: [],
+      commentCount: 0,
+    },
+  ],
+  errors: [
+    {
+      projectId,
+      projectTitle: "App",
+      tracker: IssueTrackerKind.make("linear"),
+      host: "linear.app",
+      scope: "ENG",
+      message: "Linear unavailable",
+    },
+  ],
+  trackers: [],
+  viewers: {},
+  nextCursors: {},
+};
+
+it.effect("an issue listing missing a tracker scope says it is incomplete", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    let current = issueListResult;
+    yield* Effect.gen(function* () {
+      const { issues } = yield* WorkflowForge.WorkflowForge;
+      const partial = yield* issues.listPage({ project: workspaceRoot });
+      assert.isTrue(partial.incomplete);
+      assert.lengthOf(partial.entries, 1);
+      assert.lengthOf(yield* issues.list({ project: workspaceRoot }), 1);
+
+      current = { ...issueListResult, errors: [] };
+      assert.isFalse((yield* issues.listPage({ project: workspaceRoot })).incomplete);
+    }).pipe(Effect.provide(makeForge(workspaceRoot, () => Effect.succeed(current))));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("pullRequests.act pins merges to expectedHeadSha", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-workflow-forge-" });
+    const seen: Array<string | undefined> = [];
+    const pr = { project: workspaceRoot, url: "https://github.com/Me/App/pull/7" };
+    yield* Effect.gen(function* () {
+      assert.throws(() => forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: undefined }));
+      const moved = yield* Effect.flip(
+        forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: "0".repeat(40) }),
+      );
+      assert.include(String(moved.cause), HEAD_SHA);
+      assert.lengthOf(seen, 0);
+      yield* forgeApi.pullRequests.act(pr, "merge", { expectedHeadSha: HEAD_SHA });
+      assert.deepStrictEqual(seen, [HEAD_SHA]);
+    }).pipe(
+      Effect.provide(makeForge(workspaceRoot, undefined, (i) => seen.push(i.expectedHeadSha))),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

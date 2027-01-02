@@ -63,6 +63,8 @@ function casing(raw: string, edit: number): string {
 }
 
 const QUOTE_CLOSERS = "\"'”’)]}";
+const WORD_WITH_COMMA = /^[\p{L}\p{M}\p{N}'’]+\.?,$/u;
+const INITIALS_WITH_COMMA = /^(?:\p{L}\.){2,},$/u;
 
 function punctuation(core: string, sep: string, edit: number, next: string | undefined) {
   if (edit === 0 || (next === undefined && (edit === 7 || edit === 8))) return { core, sep };
@@ -277,41 +279,43 @@ function render(
     const nextCore = next === undefined ? undefined : items[next]!.core;
     const right = next ?? actions.length;
     const seam = right > i + 1;
-    const features = new Float32Array(131);
-    features.set(Array.from(logits[i]!.left), 0);
-    if (next !== undefined) features.set(Array.from(logits[next]!.right), 64);
-    features[128] = seam ? 1 : 0;
-    features[129] =
-      atom.core.endsWith(",") ||
-      containsAny(atom.trailingSep, DASHES) ||
-      atom.trailingSep.includes("--")
+    const hasRawPunct = rawPunct(atom.core, atom.trailingSep);
+    const locked = surfaceLocked(core) || run.some((a) => surfaceLocked(a.core));
+    let punct = 0;
+    if (!locked && (seam || (punctuated ? hasRawPunct : !hasRawPunct))) {
+      const features = new Float32Array(131);
+      features.set(logits[i]!.left, 0);
+      if (next !== undefined) features.set(logits[next]!.right, 64);
+      features[128] = seam ? 1 : 0;
+      features[129] =
+        atom.core.endsWith(",") ||
+        containsAny(atom.trailingSep, DASHES) ||
+        atom.trailingSep.includes("--")
+          ? 1
+          : 0;
+      features[130] = items
+        .slice(i + 1, right)
+        .some((a) => endsWithAny(trimEndChars(a.core, QUOTE_CLOSERS), ".?!"))
         ? 1
         : 0;
-    features[130] = items
-      .slice(i + 1, right)
-      .some((a) => endsWithAny(trimEndChars(a.core, QUOTE_CLOSERS), ".?!"))
-      ? 1
-      : 0;
-    const hasRawPunct = rawPunct(atom.core, atom.trailingSep);
-    const scores = pair.weight.map((row, edit) => {
-      let sum = -0;
-      for (let k = 0; k < 131; k += 1) sum = Math.fround(sum + Math.fround(row[k]! * features[k]!));
-      const allowed =
-        edit === 0 ||
-        (punctuated
-          ? (seam || hasRawPunct) && edit >= 1 && edit <= 4
-          : seam || (!hasRawPunct && edit >= 2 && edit <= 4));
-      return allowed && !(next === undefined && (edit === 7 || edit === 8))
-        ? Math.fround(pair.bias[edit]! + sum)
-        : Number.NEGATIVE_INFINITY;
-    });
-    const locked = surfaceLocked(core) || run.some((a) => surfaceLocked(a.core));
-    let punct = locked
-      ? 0
-      : winner(
-          scores,
-          punctuated && !seam ? decode.minNonseamPunctEditProb : decode.minPunctEditProb,
-        );
+      const scores = pair.weight.map((row, edit) => {
+        const allowed =
+          edit === 0 ||
+          (punctuated
+            ? (seam || hasRawPunct) && edit >= 1 && edit <= 4
+            : seam || (!hasRawPunct && edit >= 2 && edit <= 4));
+        if (!allowed || (next === undefined && (edit === 7 || edit === 8)))
+          return Number.NEGATIVE_INFINITY;
+        let sum = -0;
+        for (let k = 0; k < 131; k += 1)
+          sum = Math.fround(sum + Math.fround(row[k]! * features[k]!));
+        return Math.fround(pair.bias[edit]! + sum);
+      });
+      punct = winner(
+        scores,
+        punctuated && !seam ? decode.minNonseamPunctEditProb : decode.minPunctEditProb,
+      );
+    }
     if (
       !seam &&
       !hasRawPunct &&
@@ -334,6 +338,21 @@ function render(
         items.slice(deletedFrom, start).some((a) => startsUppercaseLetter(a.core))
       )
         caseEdit = 1;
+    }
+    // Final fillers take the comma before them along and leave their end mark: "test it, uh." is
+    // "test it."
+    if (
+      next === undefined &&
+      seam &&
+      (punct === 0 || punct === 2) &&
+      (INITIALS_WITH_COMMA.test(core) || (!locked && WORD_WITH_COMMA.test(core))) &&
+      actions.slice(i + 1).every((action) => action === "filler")
+    ) {
+      const fillers = items.slice(i + 1).map((filler) => filler.core);
+      const mark = fillers.join("").match(/[.?!]/g)?.at(-1) ?? "";
+      core = core.slice(0, -1);
+      if (mark !== "." || !core.endsWith(".")) core += mark;
+      punct = 0;
     }
     const trailing = next === undefined && seam ? items.at(-1)!.trailingSep : atom.trailingSep;
     const edited = punctuation(casing(core, caseEdit), trailing, punct, nextCore);
@@ -377,11 +396,10 @@ export function decodeLine(
     settings.minSpanProb,
   );
   const actions = states.map(actionOf);
-  const paired = states.map((state) => state >= 11);
   const restored = enforce(
     atoms.items.map((atom) => atom.core),
     actions,
-    paired,
+    states,
     terms,
   );
   actions.forEach((action, i) => {

@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
-import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { Atom, AsyncResult } from "effect/reactivity";
+import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
+import { sanitizeNewRefName } from "@t3tools/shared/git";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
@@ -10,6 +12,7 @@ import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
+import { formatQueryError } from "../../../state/forge.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
@@ -28,7 +31,8 @@ import {
 } from "./threadGit.ts";
 
 const PAGE_SIZE = 100;
-const NO_PAGES = Atom.make<ReadonlyArray<AsyncResult.AsyncResult<unknown, unknown>>>([]);
+const FIRST_PAGE: ReadonlyArray<number | undefined> = [undefined];
+const NO_PAGES = Atom.make(summarizeBranchRefPages<unknown>([]));
 
 /** apps/mobile's GitBranchesSheet: a new branch, a new worktree, or an existing local branch. */
 export function GitBranchesScreen() {
@@ -57,50 +61,58 @@ export function GitBranchesScreen() {
     );
   }, [cwd, threadRef.environmentId]);
 
-  const [cursors, setCursors] = useState<ReadonlyArray<number | undefined>>([undefined]);
+  const targetKey = cwd === null ? null : JSON.stringify([threadRef.environmentId, cwd]);
+  const [pagination, setPagination] = useState<{
+    readonly targetKey: string | null;
+    readonly cursors: ReadonlyArray<number | undefined>;
+  }>({ targetKey, cursors: FIRST_PAGE });
+  const cursors = pagination.targetKey === targetKey ? pagination.cursors : FIRST_PAGE;
   const pagesAtom = useMemo(
     () =>
       cwd === null
         ? NO_PAGES
         : Atom.make((get) =>
-            cursors.map((cursor) =>
-              get(
-                vcsEnvironment.listRefs({
-                  environmentId: threadRef.environmentId,
-                  input: {
-                    cwd,
-                    refKind: "local",
-                    limit: PAGE_SIZE,
-                    ...(cursor === undefined ? {} : { cursor }),
-                  },
-                }),
+            summarizeBranchRefPages(
+              cursors.map((cursor) =>
+                get(
+                  vcsEnvironment.listRefs({
+                    environmentId: threadRef.environmentId,
+                    input: {
+                      cwd,
+                      refKind: "local",
+                      limit: PAGE_SIZE,
+                      ...(cursor === undefined ? {} : { cursor }),
+                    },
+                  }),
+                ),
               ),
             ),
           ),
     [cursors, cwd, threadRef.environmentId],
   );
-  const pages = useAtomValue(pagesAtom).flatMap((result) => {
-    const page = AsyncResult.getOrElse(result, () => null) as {
-      readonly refs: ReadonlyArray<VcsRef>;
-      readonly nextCursor: number | null;
-    } | null;
-    return page === null ? [] : [page];
-  });
-  const seen = new Map<string, VcsRef>();
-  for (const page of pages) for (const ref of page.refs) if (!ref.isRemote) seen.set(ref.name, ref);
-  const branches = [...seen.values()];
-  const nextCursor = pages.at(-1)?.nextCursor ?? null;
-  const loading = pages.length === 0;
+  const pages = useAtomValue(pagesAtom);
+  const error = pages.failed !== undefined ? formatQueryError(pages.failed.cause, m) : null;
+  const branches = useMemo(
+    () => (pages.data?.refs ?? []).filter((ref) => !ref.isRemote),
+    [pages.data],
+  );
+  const nextCursor = pages.data?.nextCursor ?? null;
+  const loading = pages.loadingInitial;
+  const loadingMore = pages.loadingMore;
 
-  const currentBranch = git.status?.refName ?? target?.branch ?? null;
+  const currentBranch = resolveCheckoutBranch(
+    git.status,
+    branches.find((branch) => branch.current)?.name ?? target?.branch ?? null,
+  );
   const [newBranch, setNewBranch] = useState("");
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
-  const worktreeBaseBranch = baseOverride ?? currentBranch ?? "main";
+  const defaultBaseBranch = currentBranch ?? target?.branch ?? "main";
+  const worktreeBaseBranch = baseOverride ?? defaultBaseBranch;
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");
 
   const finish = (result: unknown) => {
-    if (result !== null) returnToThread(navigation, threadRef);
+    if (result !== null && navigation.isFocused()) returnToThread(navigation, threadRef);
   };
 
   return (
@@ -109,7 +121,12 @@ export function GitBranchesScreen() {
       <ScrollPage lazy gap={24} paddingTop={16} paddingBottom={24} paddingHorizontal={16}>
         <View key="branch" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New branch"))}>
-            <FieldRow placeholder="feature/mobile-polish" defaultValue="" onChange={setNewBranch} />
+            <FieldRow
+              verbatim
+              placeholder="feature/mobile-polish"
+              defaultValue=""
+              onChange={setNewBranch}
+            />
           </GroupedSection>
           <Button
             label={m(msg("Create & checkout"))}
@@ -118,7 +135,7 @@ export function GitBranchesScreen() {
             fullWidth
             disabled={!allowed || newBranch.trim().length === 0}
             onPress={() => {
-              const branch = sanitizeFeatureBranchName(newBranch.trim());
+              const branch = sanitizeNewRefName(newBranch);
               if (branch.length === 0 || target === null) return;
               dismissKeyboard();
               void createThreadBranch(target, branch).then(finish);
@@ -128,12 +145,13 @@ export function GitBranchesScreen() {
         <View key="worktree" layout={{ gap: 12 }}>
           <GroupedSection title={m(msg("New worktree"))}>
             <FieldRow
-              key={currentBranch ?? ""}
+              key={defaultBaseBranch}
               placeholder="main"
               defaultValue={worktreeBaseBranch}
               onChange={setBaseOverride}
             />
             <FieldRow
+              verbatim
               placeholder="feature/mobile-thread"
               defaultValue=""
               onChange={setWorktreeBranch}
@@ -161,12 +179,13 @@ export function GitBranchesScreen() {
           title={m(msg("Existing branches"))}
           {...(loading
             ? { footer: m(msg("Loading branches...")) }
-            : branches.length === 0
-              ? { footer: m(msg("No local branches found.")) }
+            : error !== null || branches.length === 0
+              ? { footer: error ?? m(msg("No local branches found.")) }
               : {})}
         >
           {branches.map((branch) => {
-            const elsewhere = branch.worktreePath !== null && branch.worktreePath !== cwd;
+            const elsewhere =
+              !branch.current && branch.worktreePath !== null && branch.worktreePath !== cwd;
             return (
               <ChoiceRow
                 key={branch.name}
@@ -196,7 +215,18 @@ export function GitBranchesScreen() {
             label={m(msg("Load more"))}
             icon="arrow.down.circle"
             fullWidth
-            onPress={() => setCursors((current) => [...current, nextCursor])}
+            disabled={loadingMore}
+            onPress={() => {
+              if (targetKey === null) return;
+              setPagination((current) => {
+                const currentCursors =
+                  current.targetKey === targetKey ? current.cursors : FIRST_PAGE;
+                return {
+                  targetKey,
+                  cursors: appendBranchPageCursor(currentCursors, nextCursor),
+                };
+              });
+            }}
           />
         )}
       </ScrollPage>

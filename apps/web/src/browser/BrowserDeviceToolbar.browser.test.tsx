@@ -1,17 +1,23 @@
-import type { PreviewViewportSetting } from "@t3tools/contracts";
+import type { PreviewViewportPresetId, PreviewViewportSetting } from "@t3tools/contracts/preview";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
 
-function Viewport({ width = 1920, height = 1080 }: { width?: number; height?: number }) {
-  const [setting, setSetting] = useState<PreviewViewportSetting>({
-    _tag: "freeform",
-    width,
-    height,
-  });
+function Viewport({
+  width = 1920,
+  height = 1080,
+  presetId,
+}: {
+  width?: number;
+  height?: number;
+  presetId?: PreviewViewportPresetId;
+}) {
+  const [setting, setSetting] = useState<PreviewViewportSetting>(
+    presetId ? { _tag: "preset", presetId, width, height } : { _tag: "freeform", width, height },
+  );
   const [aspectRatio, setAspectRatio] = useState<number | null>(width / height);
   if (setting._tag === "fill") throw new Error("Expected fixed viewport");
   return (
@@ -68,4 +74,30 @@ it("keeps another client's resize when an untouched field loses focus", async ()
   (screen.getByRole("button", { name: "Leave toolbar" }).element() as HTMLButtonElement).focus();
   await expect.element(input).toHaveValue(1024);
   expect(onChange).not.toHaveBeenCalled();
+});
+
+it("applies a typed size when Enter is pressed", async () => {
+  await using screen = await render(<Viewport width={1280} height={720} />);
+  const input = screen.getByRole("spinbutton", { name: "Viewport width" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "1024{Enter}");
+  await expect.element(input).toHaveFocus();
+  await expect
+    .element(screen.getByRole("status", { name: "Saved viewport" }))
+    .toHaveTextContent("1024 × 576");
+});
+
+it("keeps a typed size when switching a preset to Responsive", async () => {
+  await using screen = await render(<Viewport presetId="iphone-se" width={375} height={667} />);
+  const input = screen.getByRole("spinbutton", { name: "Viewport width" });
+  const preset = screen.getByRole("combobox", { name: "Browser device preset" });
+  await userEvent.clear(input);
+  await userEvent.type(input, "750");
+  await preset.click();
+  await page.getByRole("option", { name: "Responsive" }).click();
+  await expect.element(preset).toHaveTextContent("Responsive");
+  await expect.element(input).toHaveValue(750);
+  await expect
+    .element(screen.getByRole("status", { name: "Saved viewport" }))
+    .toHaveTextContent("750 × 1334");
 });

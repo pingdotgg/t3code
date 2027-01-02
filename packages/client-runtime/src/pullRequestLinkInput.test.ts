@@ -46,6 +46,7 @@ describe("resolveLinkPullRequestInput", () => {
     ["https://bitbucket.org/acme/web/pull-requests/42", "bitbucket.org"],
     ["https://github.acme.test/acme/web/pull/42", "github.acme.test"],
     ["https://git.acme.test/acme/web/-/merge_requests/42", "git.acme.test"],
+    ["http://git.acme.test:3000/acme/web/pulls/42", "git.acme.test:3000"],
   ])("links supported host URL %s without a thread project", (url, host) => {
     expect(
       resolveLinkPullRequestInput({
@@ -88,6 +89,19 @@ describe("resolveLinkPullRequestInput", () => {
     });
   });
 
+  it("keeps a self-hosted forge's port when resolving a bare number", () => {
+    const url = "http://git.acme.test:3000/acme/web/pulls/42";
+    expect(
+      resolveLinkPullRequestInput({
+        reference: "#42",
+        project: { ...project, webUrl: () => url },
+        hasProject: () => true,
+      }),
+    ).toEqual({
+      link: { host: "git.acme.test:3000", repository: "acme/web", number: 42, url },
+    });
+  });
+
   it("links a URL from another repository on a host with a project", () => {
     expect(
       resolveLinkPullRequestInput({
@@ -122,6 +136,13 @@ describe("parsePullRequestReference", () => {
     expect(parsePullRequestReference("gh co 42")).toBe("42");
   });
 
+  it("skips gh pr checkout options that only affect the local checkout", () => {
+    expect(parsePullRequestReference("gh pr checkout 42 --force")).toBe("42");
+    expect(
+      parsePullRequestReference('gh pr checkout -b feature --worktree "/work trees/7" 42'),
+    ).toBe("42");
+  });
+
   it("accepts cafe pr checkout commands with numbers and GitCafe URLs", () => {
     expect(parsePullRequestReference("cafe pr checkout #42")).toBe("42");
     expect(parsePullRequestReference("cafe pr checkout https://git.cafe/acme/api/pulls/7")).toBe(
@@ -141,7 +162,25 @@ describe("parsePullRequestReference", () => {
     ).toBeNull();
   });
 
+  it("rejects gh pr checkout commands that select another repository", () => {
+    expect(parsePullRequestReference("gh pr checkout 42 --repo acme/other")).toBeNull();
+  });
+
   it("rejects non-pull-request input", () => {
     expect(parsePullRequestReference("feature/my-branch")).toBeNull();
+  });
+
+  it.each([
+    "#0",
+    "gh pr checkout 0",
+    "9007199254740992",
+    "https://github.com/acme/web/pull/0",
+    "https://gitlab.com/acme/web/-/merge_requests/0",
+  ])("rejects %s, which names no pull request", (input) => {
+    expect(parsePullRequestReference(input)).toBeNull();
+  });
+
+  it("accepts the largest safe pull request number", () => {
+    expect(parsePullRequestReference("9007199254740991")).toBe("9007199254740991");
   });
 });

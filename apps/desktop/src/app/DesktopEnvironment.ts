@@ -3,7 +3,7 @@ import type {
   DesktopAppStageLabel,
   DesktopRuntimeArch,
   DesktopRuntimeInfo,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/ipc";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -45,6 +45,7 @@ export class DesktopEnvironment extends Context.Service<
     readonly resourcesPath: string;
     readonly homeDirectory: string;
     readonly appDataDirectory: string;
+    readonly userDataDirectoryOverride: string | undefined;
     readonly baseDir: string;
     readonly configuredT3Home: Option.Option<string>;
     readonly stateDir: string;
@@ -199,8 +200,11 @@ const make = Effect.fn("desktop.environment.make")(function* (
     resourcesPath,
     homeDirectory,
     appDataDirectory,
+    userDataDirectoryOverride: isDevelopment
+      ? Option.getOrUndefined(config.userDataDirectoryOverride)
+      : undefined,
     baseDir,
-    configuredT3Home: config.t3Home,
+    configuredT3Home: Option.as(config.t3Home, baseDir),
     stateDir,
     desktopSettingsPath: path.join(stateDir, "desktop-settings.json"),
     clientSettingsPath: path.join(stateDir, CLIENT_SETTINGS_FILE_NAME),
@@ -255,20 +259,19 @@ const make = Effect.fn("desktop.environment.make")(function* (
         return Option.none();
       }
 
-      const trimmedPath = initialPath.trim();
-      if (trimmedPath.length === 0) {
+      if (initialPath.trim().length === 0) {
         return Option.none();
       }
 
-      if (trimmedPath === "~") {
+      if (initialPath === "~") {
         return Option.some(homeDirectory);
       }
 
-      if (trimmedPath.startsWith("~/") || trimmedPath.startsWith("~\\")) {
-        return Option.some(path.join(homeDirectory, trimmedPath.slice(2)));
+      if (initialPath.startsWith("~/") || initialPath.startsWith("~\\")) {
+        return Option.some(path.join(homeDirectory, initialPath.slice(2)));
       }
 
-      return Option.some(path.resolve(trimmedPath));
+      return Option.some(path.resolve(initialPath));
     },
     resolveResourcePathCandidates: (fileName) => [
       path.join(input.dirname, "../resources", fileName),

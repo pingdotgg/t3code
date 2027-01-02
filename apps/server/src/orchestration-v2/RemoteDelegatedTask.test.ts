@@ -1,24 +1,26 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
+  CheckpointId,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2DelegatedFrom,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2DelegatedFrom } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -29,6 +31,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { remoteQuestionMessagePrefix } from "../peer/remoteQuestion.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 // A delegated task whose child runs in a linked environment is recorded on
@@ -244,6 +247,127 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     }),
   );
 
+  // It already runs there, so an old run that no longer decodes must not leave it untracked.
+  it.effect("is recorded when a finished run of its parent cannot be read", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      const parent = yield* seedLiveThread("broken-history");
+      const now = yield* DateTime.now;
+      const { runs } = yield* orchestrator.getThreadProjection(parent.threadId);
+      const finishedRunId = RunId.make("run:broken-history:finished");
+      yield* sink.write({
+        commandId: CommandId.make("command:seed:broken-history:finished"),
+        events: [
+          {
+            id: EventId.make("event:seed-run:broken-history:finished"),
+            type: "run.updated",
+            threadId: parent.threadId,
+            runId: finishedRunId,
+            providerInstanceId: instanceId,
+            occurredAt: now,
+            payload: {
+              ...runs[0]!,
+              id: finishedRunId,
+              ordinal: 2,
+              rootNodeId: null,
+              status: "completed",
+              completedAt: now,
+            },
+          },
+        ],
+      });
+      yield* sql`UPDATE orchestration_v2_projection_runs SET payload_json = '{}'
+        WHERE run_id = ${finishedRunId}`;
+
+      const recorded = yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:broken-history"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run the suite there.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+        completionWake: "always",
+      });
+      assert.isTrue(recorded.storedEvents.some(({ event }) => event.type === "subagent.updated"));
+    }),
+  );
+
+  it.effect("keeps its failed parent failed when a cancel withdraws its question", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const parent = yield* seedLiveThread("cancelled-question");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:cancelled-question"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run the suite there.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+        completionWake: "always",
+      });
+      const taskId = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!.id;
+      const messageId = MessageId.make(`${remoteQuestionMessagePrefix(taskId)}request`);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "agent",
+        creationSource: "server",
+        commandId: CommandId.make("command:remote-question:cancelled-question"),
+        threadId: parent.threadId,
+        messageId,
+        text: "Delegated task has an open question.",
+        notification: {
+          source: { kind: "delegated_task", taskIds: [taskId] },
+          outcome: "updated",
+          summary: "Delegated task has a question",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+      });
+      const now = yield* DateTime.now;
+      const { runs } = yield* orchestrator.getThreadProjection(parent.threadId);
+      yield* sink.write({
+        events: runs.map((run) => ({
+          id: EventId.make(`event:failed:cancelled-question:${run.id}`),
+          type: "run.updated",
+          threadId: parent.threadId,
+          runId: run.id,
+          providerInstanceId: instanceId,
+          occurredAt: now,
+          payload:
+            run.id === parent.runId
+              ? { ...run, status: "failed", completedAt: now }
+              : { ...run, queueHeld: true },
+        })),
+      });
+
+      yield* TestClock.adjust("1 second");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.complete",
+        commandId: CommandId.make("command:remote-complete:cancelled-question"),
+        parentThreadId: parent.threadId,
+        taskId,
+        status: "cancelled",
+        result: "Cancelled.",
+        stoppedThere: "stopped",
+      });
+      const settled = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.equal(
+        settled.runs.find((run) => run.userMessageId === messageId)?.status,
+        "cancelled",
+      );
+      assert.equal((yield* orchestrator.getThreadShell(parent.threadId))?.status, "failed");
+    }),
+  );
+
   it.effect("wakes its parent with the result when it completes there", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -319,6 +443,168 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
       assert.equal(archived.subagents[0]?.result, task?.result);
       assert.equal(archived.subagents[0]?.completionDelivery?.state, "disposed");
       assert.isNull(archived.runs[0]?.delegatedCompletion?.delivery);
+    }),
+  );
+  it.effect("keeps a parent run that settled between its result's read and commit", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parent = yield* seedLiveThread("settles-mid-result");
+      yield* orchestrator.dispatch({
+        type: "delegated_task.remote.request",
+        commandId: CommandId.make("command:remote-delegate:settles-mid-result"),
+        parentThreadId: parent.threadId,
+        parentRunId: parent.runId,
+        parentNodeId: parent.rootNodeId,
+        task: "Run the suite there.",
+        driver: ProviderDriverKind.make("remote"),
+        modelSelection,
+        remoteChild,
+        completionWake: "always",
+      });
+      const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+      const task = projection.subagents[0]!;
+      const run = projection.runs.find((candidate) => candidate.id === parent.runId)!;
+      const checkpointId = CheckpointId.make("checkpoint:settles-mid-result");
+      const commit = sink.commitCommand;
+      let settled = false;
+      yield* Effect.acquireUseRelease(
+        Effect.sync(() =>
+          vi.spyOn(sink, "commitCommand").mockImplementation((input) =>
+            Effect.gen(function* () {
+              if (!settled && input.commandType === "delegated_task.remote.complete") {
+                settled = true;
+                // The parent's turn ends after the result read its run.
+                yield* commit({
+                  commandId: CommandId.make("command:checkpoint:settles-mid-result"),
+                  threadId: parent.threadId,
+                  commandType: "checkpoint.capture",
+                  acceptedAt: now,
+                  effects: [],
+                  events: [
+                    {
+                      id: EventId.make("event:settles-mid-result:settled"),
+                      type: "run.updated",
+                      threadId: parent.threadId,
+                      runId: parent.runId,
+                      occurredAt: now,
+                      payload: { ...run, status: "completed", completedAt: now, checkpointId },
+                    },
+                  ],
+                });
+              }
+              return yield* commit(input);
+            }),
+          ),
+        ),
+        () =>
+          orchestrator.dispatch({
+            type: "delegated_task.remote.complete",
+            commandId: CommandId.make("command:remote-complete:settles-mid-result"),
+            parentThreadId: parent.threadId,
+            taskId: task.id,
+            status: "completed",
+            result: "All 412 tests pass on the box.",
+            stoppedThere: "ran-out",
+          }),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      assert.isTrue(settled);
+      const after = (yield* orchestrator.getThreadProjection(parent.threadId)).runs.find(
+        (candidate) => candidate.id === parent.runId,
+      )!;
+      assert.deepEqual(
+        { status: after.status, completedAt: after.completedAt, checkpointId: after.checkpointId },
+        { status: "completed", completedAt: now, checkpointId },
+      );
+      assert.deepEqual(after.delegatedCompletion?.delivery?.taskIds, [task.id]);
+    }),
+  );
+
+  it.effect("is released only while its claim names the given parent", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("mcp:launch:claimed");
+      const delegatedFrom = {
+        environmentId: EnvironmentId.make("environment:laptop"),
+        threadId: ThreadId.make("thread:claimed-parent"),
+        title: "Claimed parent",
+      };
+      const sender = {
+        ...delegatedFrom,
+        threadId: ThreadId.make("thread:sender"),
+        title: "Sender",
+      };
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkOrigin: { sessionId: "link", label: "Laptop" },
+        delegatedFrom,
+        commandId: CommandId.make(threadId),
+        threadId,
+        projectId: ProjectId.make("project:remote-delegated-task"),
+        title: "Worker",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      yield* (yield* EventSink.EventSinkV2).write({
+        events: [
+          {
+            id: EventId.make("event:seed-message:claimed"),
+            type: "message.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: MessageId.make(threadId),
+              threadId,
+              runId: null,
+              nodeId: null,
+              createdBy: "agent",
+              creationSource: "mcp",
+              linkedSender: { ...sender, receiverLabel: "Box" },
+              role: "user",
+              text: "Start.",
+              attachments: [],
+              streaming: false,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("command:settle:claimed"),
+        threadId,
+      });
+      const before = yield* projections.getThread(threadId);
+      assert.equal(before.settledOverride, "settled");
+      yield* TestClock.adjust("1 hour");
+      const release = (name: string, claim: Partial<typeof delegatedFrom> = {}) =>
+        orchestrator.dispatch({
+          type: "thread.delegated-from.release",
+          commandId: CommandId.make(`command:release:${name}`),
+          threadId,
+          environmentId: claim.environmentId ?? delegatedFrom.environmentId,
+          parentThreadId: claim.threadId ?? delegatedFrom.threadId,
+        });
+
+      yield* release("other-parent", { threadId: sender.threadId });
+      yield* release("other-environment", { environmentId: remoteChild.environmentId });
+      assert.deepEqual(yield* projections.getThread(threadId), before);
+
+      yield* release("match");
+      const { delegatedFrom: _claim, ...kept } = before;
+      assert.deepEqual(yield* projections.getThread(threadId), { ...kept, launchedFrom: sender });
+      // Releasing it again changes nothing.
+      assert.equal((yield* release("again")).storedEvents.length, 0);
     }),
   );
 });
