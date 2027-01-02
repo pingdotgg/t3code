@@ -232,6 +232,18 @@ describe("CodexAdapter assistant message streaming", () => {
       yield* TestClock.adjust("50 millis");
       yield* Effect.yieldNow;
       assert.equal((yield* Ref.get(updates)).length, 2);
+
+      // If interrupted, the final snapshot must include text received after the first flush.
+      const held = { turnId: "turn-2", itemId: "message-3", onlyFirstSnapshot: true };
+      for (const delta of ["first", " and last"]) {
+        yield* coalescer.append({ ...held, delta });
+        yield* TestClock.adjust("50 millis");
+      }
+      yield* coalescer.flushTurn(held.turnId);
+      assert.deepEqual((yield* Ref.get(updates)).slice(2), [
+        { turnId: "turn-2", itemId: "message-3", text: "first", completed: false },
+        { turnId: "turn-2", itemId: "message-3", text: "first and last", completed: true },
+      ]);
     }),
   );
 });
@@ -1270,6 +1282,68 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("asks a required MCP form choice in Full access and returns the picked value", () =>
+    Effect.gen(function* () {
+      const replies: unknown[] = [];
+      const codexResolves = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "mcp-form-choice",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const ask = (message: string) =>
+                controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "deploys",
+                  mode: "form",
+                  message,
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      decision: {
+                        type: "string",
+                        oneOf: [
+                          { const: "apply", title: "Apply this change" },
+                          { const: "cancel", title: "Cancel" },
+                        ],
+                      },
+                    },
+                    required: ["decision"],
+                  },
+                });
+              replies.push(yield* ask("Apply the first change?"));
+              replies.push(yield* ask("Apply the second change?"));
+              // The protocol interrupts the handler when Codex resolves its own request.
+              const resolvedByCodex = yield* ask("Apply the third change?").pipe(Effect.forkChild);
+              yield* Deferred.await(codexResolves);
+              yield* Fiber.interrupt(resolvedByCodex);
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Apply both changes.", {
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const first = yield* turn.awaitRequest();
+      assert.equal(first.kind, "user_input");
+      assert.isEmpty(replies);
+      yield* turn.respond({ requestId: first.id, answers: { decision: "apply" } });
+      const second = yield* turn.awaitRequest((request) => request.id !== first.id);
+      yield* turn.respond({ requestId: second.id, answers: { decision: "cancel" } });
+      yield* turn.awaitRequest((request) => request.id !== first.id && request.id !== second.id);
+      yield* Deferred.succeed(codexResolves, undefined);
+      yield* turn.awaitTerminal();
+      assert.deepEqual(replies, [
+        { action: "accept", content: { decision: "apply" } },
+        { action: "accept", content: { decision: "cancel" } },
+      ]);
+      const asked = harness.turnItems().filter((item) => item.type === "user_input_request");
+      assert.equal(new Set(asked.map((item) => item.id)).size, 3);
+      assert.equal(asked.at(-1)?.status, "cancelled");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each([
     { runtimeMode: "full-access" as const, turnIdKind: "present" as const },
     { runtimeMode: "auto-accept-edits" as const, turnIdKind: "null" as const },
@@ -1534,6 +1608,12 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       requeuedIfUnread: true,
       end: "completed" as const,
     },
+    {
+      codex: "records it, then fails the request after Stop",
+      recorded: true,
+      rejected: true,
+      end: "interrupted" as const,
+    },
   ])("a steer stays pending until Codex records it: Codex $codex", (scenario) =>
     Effect.gen(function* () {
       const steerMessageId = MessageId.make("message-steer-delivery");
@@ -1594,9 +1674,9 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
           ...("requeuedIfUnread" in scenario ? { requeuedIfUnread: true } : {}),
         })
         .pipe(Effect.exit);
-      assert.equal(Exit.isFailure(steered), scenario.rejected);
+      assert.equal(Exit.isFailure(steered), scenario.rejected && !scenario.recorded);
       assert.equal((yield* turn.awaitTerminal()).status, scenario.end);
-      if (scenario.recorded) {
+      if (scenario.recorded && scenario.end === "completed") {
         const suggestion = yield* harness.awaitEventOf("prompt_suggestion.updated");
         assert.equal(suggestion.runId, turn.runId);
       }
@@ -2997,10 +3077,33 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
 
   it.effect("compacts Codex with the native RPC and completes the compaction turn", () =>
     Effect.gen(function* () {
-      const { harness, thread } = yield* openCodexHarness({
+      const { harness, thread, controller } = yield* openCodexHarness({
         scenario: "native-compaction",
+        models: Effect.succeed([
+          {
+            slug: "gpt-switched-to",
+            name: "GPT",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "serviceTier",
+                  label: "Service Tier",
+                  type: "select",
+                  options: [{ id: "default", label: "Standard" }],
+                  currentValue: "default",
+                },
+              ],
+            },
+          },
+        ]),
         client: {
           onRequest: (method, params, ctrl, fallback) => {
+            if ((params as { readonly model?: string }).model === "gpt-refused") {
+              return Effect.fail(
+                codexRpcError(method, -32600, "Invalid request: unknown variant `x`, expected `y`"),
+              );
+            }
             if (method !== "thread/compact/start") return fallback();
             const threadId = (params as { readonly threadId: string }).threadId;
             return ctrl
@@ -3050,8 +3153,16 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         },
       });
-      const turn = yield* thread.compact("/compact");
+      const turn = yield* thread.compact("/compact", {
+        modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-switched-to" },
+      });
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      // The compact request names no model, so the switched one has to reach the thread first.
+      const [settings, compact] = controller.requests().slice(-2);
+      assert.equal(settings?.method, "thread/settings/update");
+      assert.propertyVal(settings?.params, "model", "gpt-switched-to");
+      assert.propertyVal(settings?.params, "serviceTier", "default");
+      assert.equal(compact?.method, "thread/compact/start");
       const items = harness
         .eventsOf("turn_item.updated")
         .flatMap((event) => (event.turnItem.type === "compaction" ? [event.turnItem] : []));
@@ -3062,7 +3173,112 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       assert.equal(items[1]?.beforeTokenCount, 175_000);
       assert.equal(items[1]?.afterTokenCount, 19_000);
       assert.equal(items[0]?.id, items[1]?.id);
+
+      // A refused setting is not a Codex without the request, so nothing compacts on the old model.
+      yield* thread
+        .compact("/compact", {
+          modelSelection: { ...CODEX_TEST_MODEL_SELECTION, model: "gpt-refused" },
+        })
+        .pipe(Effect.flip);
+      assert.equal(controller.requests().at(-1)?.method, "thread/settings/update");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps a compaction Codex starts after Stop from ending the next message", () =>
+    Effect.gen(function* () {
+      const asked = yield* Deferred.make<void>();
+      const answer = yield* Deferred.make<void>();
+      const compactionEnded = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "late-compaction-after-stop",
+        client: {
+          onRequest: (method, params, ctrl, fallback) => {
+            // Codex handles one thread's requests in order.
+            if (method === "turn/start")
+              return Deferred.await(compactionEnded).pipe(Effect.andThen(fallback()));
+            if (method !== "thread/compact/start") return fallback();
+            const threadId = (params as { readonly threadId: string }).threadId;
+            const turnId = "late-compact-turn";
+            // Codex keeps going when nobody waits for its answer anymore.
+            return ctrl
+              .schedule(
+                Deferred.await(answer).pipe(
+                  Effect.andThen(ctrl.emitTurnStarted({ threadId, turnId })),
+                  Effect.andThen(ctrl.completeTurn({ threadId, turnId, status: "completed" })),
+                  Effect.andThen(Deferred.succeed(compactionEnded, undefined)),
+                ),
+              )
+              .pipe(
+                Effect.andThen(Deferred.succeed(asked, undefined)),
+                Effect.andThen(Deferred.await(compactionEnded)),
+                Effect.as({}),
+              );
+          },
+        },
+      });
+      const compaction = yield* thread.compact().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(asked);
+      yield* Fiber.interrupt(compaction);
+      const next = yield* thread
+        .turn("Next question.")
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(answer, undefined);
+      assert.equal((yield* Fiber.join(next)).terminal.status, "completed");
+      assert.notInclude(
+        harness
+          .eventsOf("provider_turn.updated")
+          .map((event) => event.providerTurn.nativeTurnRef?.nativeId),
+        "late-compact-turn",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["Next question.", "/compact"])(
+    "fails only the start that waits when Codex never starts a stopped compaction (%s)",
+    (text) =>
+      Effect.gen(function* () {
+        const asked = yield* Deferred.make<void>();
+        const { harness, thread, controller, nativeThreadId } = yield* openCodexHarness({
+          scenario: "stopped-compaction-never-starts",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/compact/start"
+                ? Deferred.succeed(asked, undefined).pipe(Effect.andThen(Effect.never))
+                : fallback(),
+          },
+        });
+        const compaction = yield* thread
+          .compact()
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(asked);
+        yield* Fiber.interrupt(compaction);
+        const sent = controller.requests().length;
+        const next = yield* (text === "/compact" ? thread.compact() : thread.startTurn(text)).pipe(
+          Effect.exit,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("5 minutes");
+        assert.isEmpty(
+          controller
+            .requests()
+            .slice(sent)
+            .filter(({ method }) => method === "turn/start" || method === "thread/compact/start"),
+        );
+        assert.isTrue(Exit.isFailure(yield* Fiber.join(next)));
+        const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-healthy") });
+        assert.equal((yield* other.turn("Still there?")).terminal.status, "completed");
+        // A start after the limit is still the stopped compaction, and the thread works again.
+        const late = { threadId: nativeThreadId(), turnId: "late-compact-turn" };
+        yield* controller.emitTurnStarted(late);
+        yield* controller.completeTurn({ ...late, status: "interrupted" });
+        assert.equal((yield* thread.turn("And now?")).terminal.status, "completed");
+        assert.notInclude(
+          harness
+            .eventsOf("provider_turn.updated")
+            .map((event) => event.providerTurn.nativeTurnRef?.nativeId),
+          late.turnId,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([
