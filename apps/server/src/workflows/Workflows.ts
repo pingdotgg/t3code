@@ -262,6 +262,26 @@ export const disabled = Workflows.of({
   sweep: Effect.void,
 });
 
+const refuseUnstarted = Effect.fn("Workflows.unstarted")(function* () {
+  return yield* new WorkflowInputError({
+    problem:
+      "The workflow engine did not start. Look under Definitions on the Workflows page for the reason.",
+  });
+});
+
+/** The service when no engine could start: a request that needs one is refused. */
+export const unstarted = Workflows.of({
+  ...disabled,
+  start: refuseUnstarted,
+  signal: refuseUnstarted,
+  answer: refuseUnstarted,
+  resume: refuseUnstarted,
+  cancel: refuseUnstarted,
+  withdraw: refuseUnstarted,
+  storeSet: refuseUnstarted,
+  storeDelete: refuseUnstarted,
+});
+
 /** What `watch` sends, as the whole list every time: for a client that did not ask for changes. */
 export const wholeLists = (updates: Stream.Stream<WorkflowRunsUpdate>) =>
   updates.pipe(

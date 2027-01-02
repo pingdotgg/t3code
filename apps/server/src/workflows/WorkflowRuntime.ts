@@ -494,10 +494,21 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       const restored = yield* build(previous, []);
       if (Exit.isSuccess(restored)) {
         running = previous;
-        yield* Deferred.succeed(next, Context.get(restored.value, Workflows.Workflows));
+        const service = Context.get(restored.value, Workflows.Workflows);
+        // With nothing to bring back, no workflow is registered, though the files define some.
+        yield* Deferred.succeed(
+          next,
+          previous.length === 0 && definitions.length > 0
+            ? {
+                ...service,
+                start: Workflows.unstarted.start,
+                resume: Workflows.unstarted.resume,
+              }
+            : service,
+        );
       } else {
         // Nobody may be left waiting on an engine that never came up.
-        yield* Deferred.succeed(next, Workflows.disabled);
+        yield* Deferred.succeed(next, Workflows.unstarted);
       }
       return `The workflow engine did not start: ${text(Cause.squash(built.cause))}`;
     },
