@@ -278,13 +278,13 @@ export const make = Effect.gen(function* () {
     run: (
       linear: typeof client,
     ) => Effect.Effect<A, GraphQLClientError.GraphQLClientError, LinearToken>,
-    options: { readonly token?: string | undefined; readonly creates?: true } = {},
+    options: { readonly token?: string | undefined; readonly writes?: true } = {},
   ): Effect.fn.Return<A, IssueTrackerError> {
     yield* Effect.annotateCurrentSpan({ "linear.operation": operation });
     const key = options.token ?? (yield* storedToken(operation));
     const request = run(client);
-    // A create cut short may still land, and a workflow that resumes its failed step would repeat it.
-    return yield* (options.creates ? request : Effect.timeout(request, REQUEST_TIMEOUT)).pipe(
+    // A write cut short may still land, and a workflow that resumes its failed step would repeat it.
+    return yield* (options.writes ? request : Effect.timeout(request, REQUEST_TIMEOUT)).pipe(
       Effect.catch((error) =>
         Cause.isTimeoutError(error)
           ? Effect.fail(unreachable(operation, error))
@@ -379,7 +379,7 @@ export const make = Effect.gen(function* () {
     );
 
   const createIssue: LinearApi["Service"]["createIssue"] = (input) =>
-    call("createIssue", (linear) => linear.T3IssueCreate({ input }), { creates: true }).pipe(
+    call("createIssue", (linear) => linear.T3IssueCreate({ input }), { writes: true }).pipe(
       Effect.flatMap(({ issueCreate }) =>
         issueCreate.success && issueCreate.issue !== null
           ? Effect.succeed(issueCreate.issue)
@@ -388,27 +388,30 @@ export const make = Effect.gen(function* () {
     );
 
   const updateIssue: LinearApi["Service"]["updateIssue"] = (identifier, input) =>
-    call("updateIssue", (linear) => linear.T3IssueUpdate({ id: identifier, input })).pipe(
-      Effect.flatMap(({ issueUpdate }) => applied("updateIssue", issueUpdate)),
-    );
+    call("updateIssue", (linear) => linear.T3IssueUpdate({ id: identifier, input }), {
+      writes: true,
+    }).pipe(Effect.flatMap(({ issueUpdate }) => applied("updateIssue", issueUpdate)));
 
   const createComment: LinearApi["Service"]["createComment"] = (input) =>
-    call("createComment", (linear) => linear.T3CommentCreate({ input }), { creates: true }).pipe(
+    call("createComment", (linear) => linear.T3CommentCreate({ input }), { writes: true }).pipe(
       Effect.flatMap(({ commentCreate }) => applied("createComment", commentCreate)),
     );
 
   const createReaction: LinearApi["Service"]["createReaction"] = (input) =>
-    call("createReaction", (linear) =>
-      linear.T3ReactionCreate({
-        input:
-          input.commentId === undefined
-            ? { issueId: input.issueId ?? null, emoji: input.emoji }
-            : { commentId: input.commentId, emoji: input.emoji },
-      }),
+    call(
+      "createReaction",
+      (linear) =>
+        linear.T3ReactionCreate({
+          input:
+            input.commentId === undefined
+              ? { issueId: input.issueId ?? null, emoji: input.emoji }
+              : { commentId: input.commentId, emoji: input.emoji },
+        }),
+      { writes: true },
     ).pipe(Effect.flatMap(({ reactionCreate }) => applied("createReaction", reactionCreate)));
 
   const deleteReaction: LinearApi["Service"]["deleteReaction"] = (id) =>
-    call("deleteReaction", (linear) => linear.T3ReactionDelete({ id })).pipe(
+    call("deleteReaction", (linear) => linear.T3ReactionDelete({ id }), { writes: true }).pipe(
       Effect.flatMap(({ reactionDelete }) => applied("deleteReaction", reactionDelete)),
     );
 

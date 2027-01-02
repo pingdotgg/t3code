@@ -8,7 +8,10 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as TestClock from "effect/testing/TestClock";
 import { IssueTrackerKind } from "@t3tools/contracts/issue";
-import type { StandaloneIssueTrackerApi } from "@t3tools/source-control-core/server/IssueTracker";
+import type {
+  IssueTrackerError,
+  StandaloneIssueTrackerApi,
+} from "@t3tools/source-control-core/server/IssueTracker";
 import * as IssueTrackerHost from "@t3tools/source-control-core/server/IssueTrackerHost";
 
 import * as LinearApi from "./LinearApi.ts";
@@ -430,23 +433,66 @@ describe("LinearIssueTracker", () => {
     }),
   );
 
-  it.effect("waits for a slow create, which a workflow would otherwise resume and repeat", () =>
+  // A workflow resumes a failed step by itself, so a write cut short would be made again.
+  it.effect("waits for a slow write, whatever it changes", () =>
     Effect.gen(function* () {
-      const { tracker } = fakeLinear(
-        {
-          T3Issue: () => ({ issue: bareDetail("ENG-7") }),
-          T3CommentCreate: () => ({ commentCreate: { success: true } }),
-        },
-        "lin_api_stored",
-        (operation) => (operation === "T3CommentCreate" ? Effect.sleep("1 minute") : Effect.void),
-      );
-      const api = yield* tracker;
-      const comment = yield* Effect.forkChild(
-        api.comment({ ...target, key: "ENG-7", body: "Hello" }),
-        { startImmediately: true },
-      );
-      yield* TestClock.adjust("1 minute");
-      yield* Fiber.join(comment);
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      const on = { ...target, key: "ENG-7" };
+      const writes: Record<
+        string,
+        (api: Required<StandaloneIssueTrackerApi>) => Effect.Effect<unknown, IssueTrackerError>
+      > = {
+        T3IssueCreate: (api) =>
+          api.create({ ...target, title: "New", body: "", labels: [], assignees: [] }),
+        T3CommentCreate: (api) => api.comment({ ...on, body: "Hello" }),
+        T3IssueUpdate: (api) => api.setState({ ...on, state: "Done" }),
+        T3ReactionCreate: (api) => api.setReaction({ ...on, content: "heart", reacted: true }),
+        T3ReactionDelete: (api) => api.setReaction({ ...on, content: "rocket", reacted: false }),
+      };
+      for (const [write, run] of Object.entries(writes)) {
+        const { tracker, requests } = fakeLinear(
+          {
+            T3Issue: () => ({ issue: bareDetail("ENG-7") }),
+            T3Team: () => ({
+              teams: {
+                nodes: [
+                  {
+                    id: "team_eng",
+                    key: "ENG",
+                    name: "Engineering",
+                    states: { nodes: [], pageInfo },
+                    labels: { nodes: [], pageInfo },
+                    members: { nodes: [], pageInfo },
+                    templates: { nodes: [] },
+                  },
+                ],
+              },
+              issueLabels: { nodes: [], pageInfo },
+            }),
+            T3Viewer: () => ({
+              viewer: JULIUS,
+              organization: { urlKey: "acme" },
+              teams: { nodes: [] },
+            }),
+            T3IssueReactions: () => ({
+              issue: { reactions: [{ id: "mine", emoji: "rocket", user: JULIUS }] },
+            }),
+            T3IssueCreate: () => ({
+              issueCreate: { success: true, issue: { identifier: "ENG-8", url: "https://x" } },
+            }),
+            T3CommentCreate: () => ({ commentCreate: { success: true } }),
+            T3IssueUpdate: () => ({ issueUpdate: { success: true } }),
+            T3ReactionCreate: () => ({ reactionCreate: { success: true } }),
+            T3ReactionDelete: () => ({ reactionDelete: { success: true } }),
+          },
+          "lin_api_stored",
+          (operation) => (operation === write ? Effect.sleep("1 minute") : Effect.void),
+        );
+        const fiber = yield* Effect.forkChild(run(yield* tracker), { startImmediately: true });
+        yield* TestClock.adjust("1 minute");
+        yield* Fiber.join(fiber);
+        expect(requests.map(({ operation }) => operation)).toContain(write);
+      }
     }),
   );
 
