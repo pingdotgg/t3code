@@ -48,9 +48,15 @@ it.each([false, true])(
 );
 
 it.each([
-  ["preparation", "storage", /disk|storage|space/i],
-  ["transcription", "storage", /disk|storage|space/i],
-] as const)("preserves an actionable %s error: %s", async (phase, code, expected) => {
+  ["preparation", "storage", /disk|storage|space/i, {}],
+  [
+    "transcription",
+    "storage",
+    /disk|storage|space/i,
+    { errorCode: "transcription-failed", hasRetainedRetry: true },
+  ],
+  ["transcription", "no-speech", /no speech/i, { errorCode: "no-speech" }],
+] as const)("preserves an actionable %s error: %s", async (phase, code, expected, details) => {
   vi.resetAllMocks();
   resetVoiceInputGlobalsForTests();
   mocks.checkAvailability.mockResolvedValue(true);
@@ -69,6 +75,7 @@ it.each([
   };
   const prepareToRecordAsync = vi.fn(async () => {});
   const controller = new VoiceInputController({
+    retryFailedRecording: true,
     recorder: {
       uri: "file:///acceptance.m4a",
       prepareToRecordAsync,
@@ -87,9 +94,14 @@ it.each([
   await controller.start();
   if (phase === "transcription") await controller.stop();
 
-  expect(controller.currentState).toMatchObject({ phase: "error", errorAction: "retry" });
+  expect(controller.currentState).toEqual({
+    phase: "error",
+    errorAction: "retry",
+    error: expect.stringMatching(expected),
+    i18nMessage: expect.anything(),
+    ...details,
+  });
   expect(commit).not.toHaveBeenCalled();
   expect(draft.text).toBe("Preserved draft.");
-  expect(controller.currentState.error).toMatch(expected);
   expect(prepareToRecordAsync).toHaveBeenCalledTimes(phase === "preparation" ? 0 : 1);
 });
