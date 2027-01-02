@@ -504,6 +504,20 @@ export function toConversation(input: {
         })
         .toSorted((left, right) => left.createdAt.localeCompare(right.createdAt)),
     };
+    // The flat list is what a PR watch reads, and the UI prefers its copy over the thread's.
+    // A finding is a review comment: an open general thread's root is one, its replies are not.
+    for (const entry of thread.comments) {
+      if (entry.body.trim().length === 0) continue;
+      comments.push({
+        ...entry,
+        kind:
+          anchor || (entry.id === thread.id && !thread.isResolved)
+            ? "review-comment"
+            : "issue-comment",
+        path: anchor?.path ?? null,
+        reviewState: null,
+      });
+    }
     if (anchor) {
       reviewThreads.push({
         ...thread,

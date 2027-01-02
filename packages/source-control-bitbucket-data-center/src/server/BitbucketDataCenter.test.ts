@@ -12,6 +12,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 
+import { type Comment, toConversation } from "./bitbucketDataCenterJson.ts";
 import { driver } from "./driver.ts";
 import { withGitPrefixes } from "./gitPatchPrefixes.ts";
 
@@ -291,5 +292,40 @@ it("rewrites Bitbucket's patch prefixes in headers only", () => {
     " kept",
     "--- src://quoted in a removed line",
     'diff --git "a/\\303\\244" "b/\\303\\244"',
+  ]);
+});
+
+it("lists every comment flat as well as in its thread, for PR watches", () => {
+  const comment = (id: number, comments: ReadonlyArray<Comment> = []): Comment => ({
+    id,
+    version: 0,
+    text: `comment ${id}`,
+    author: { name: "grace", slug: "grace" },
+    createdDate: id,
+    updatedDate: id,
+    comments,
+  });
+  const activity = (id: number, root: Comment) => ({
+    id,
+    action: "COMMENTED",
+    createdDate: id,
+    user: { name: "grace" },
+    comment: root,
+  });
+  const { comments } = toConversation({
+    activities: [
+      { ...activity(2, comment(3)), commentAnchor: { path: "a.ts", line: 2 } },
+      activity(1, comment(1, [comment(2)])),
+      activity(3, { ...comment(4), threadResolved: true }),
+    ],
+    viewer: "mo",
+    baseUrl: BASE,
+    pullRequestUrl: `${BASE}/pr/7`,
+  });
+  expect(comments.map(({ id, kind, path }) => [id, kind, path])).toEqual([
+    ["1", "review-comment", null],
+    ["2", "issue-comment", null],
+    ["3", "review-comment", "a.ts"],
+    ["4", "issue-comment", null],
   ]);
 });
