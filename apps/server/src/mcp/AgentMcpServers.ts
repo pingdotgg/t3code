@@ -348,6 +348,14 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       instance.id,
     );
   }
+  // fx keeps its profile in FX_HOME when set, else in the instance's own ~/.fx.
+  const fxFiles = new InstanceFiles();
+  fxFiles.add(path.join(dir("FX_HOME", ".fx"), "mcp.json"));
+  for (const instance of enabledInstances(providerInstances, "fx")) {
+    const profile =
+      variable(instance, "FX_HOME") || path.join(variable(instance, "HOME") || home, ".fx");
+    fxFiles.add(path.join(profile, "mcp.json"), instance.id);
+  }
   // What a thread's agy loads: its profile links or copies this file from the instance's home.
   const antigravityFiles = new InstanceFiles();
   for (const instance of enabledInstances(providerInstances, "antigravity")) {
@@ -429,13 +437,11 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       parse: parseMcpServersJson,
       namesOnly: true as const,
     }),
-    {
+    ...fxFiles.files({
       agent: "fx",
       driver: ProviderDriverKind.make("fx"),
-      path: path.join(dir("FX_HOME", ".fx"), "mcp.json"),
       parse: parseMcpServersJson,
-      instanceIds: instanceIds("fx"),
-    },
+    }),
     ...openCodeFiles.files({
       agent: "OpenCode",
       driver: ProviderDriverKind.make("opencode"),

@@ -434,6 +434,8 @@ it.effect("names each instance's own servers, so two instances of one agent stay
     });
     const slack = { mcpServers: { slack: { command: "slack-mcp" } } };
     yield* write("work/.gemini/config/mcp_config.json", slack);
+    yield* write(".fx/mcp.json", slack);
+    yield* write("fx-b/mcp.json", { mcpServers: {} });
     yield* write("opencode-a/opencode.json", {
       mcp: { slack: { type: "local", command: ["slack-mcp"] }, old: { type: "local" } },
     });
@@ -468,6 +470,8 @@ it.effect("names each instance's own servers, so two instances of one agent stay
                 [ProviderInstanceId.make("codex")]: { ...instance("codex"), enabled: false },
                 [ProviderInstanceId.make("agy_work")]: instance("antigravity", "HOME", "work"),
                 [ProviderInstanceId.make("agy_home")]: instance("antigravity", "HOME", "private"),
+                [ProviderInstanceId.make("fx")]: instance("fx"),
+                [ProviderInstanceId.make("fx_b")]: instance("fx", "FX_HOME", "fx-b"),
                 [ProviderInstanceId.make("opencode_a")]: instance(
                   "opencode",
                   "OPENCODE_CONFIG_DIR",
@@ -488,6 +492,8 @@ it.effect("names each instance's own servers, so two instances of one agent stay
     assert.deepStrictEqual(of("claudeAgent"), ["here", "notes"]);
     assert.deepStrictEqual(of("agy_work"), ["slack"]);
     assert.deepStrictEqual(of("agy_home"), []);
+    assert.deepStrictEqual(of("fx"), ["slack"]);
+    assert.deepStrictEqual(of("fx_b"), []);
     assert.deepStrictEqual(of("opencode_a"), ["slack"]);
     assert.deepStrictEqual(of("opencode_b"), []);
     // A disabled instance runs no thread, so nothing is read for it.
