@@ -44,6 +44,12 @@ it("shows RTF small caps, as apps/web (#68837)", () => {
   expect(style).toContain("[data-rtf-small-caps]{font-variant-caps:small-caps}");
 });
 
+it("keeps RTF Symbol glyphs as written under all caps, as apps/web (#70727)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("data-rtf-symbol");
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain("[data-rtf-symbol]{text-transform:none;font-variant-caps:normal}");
+});
+
 it("letters an OpenDocument list aa, bb, cc after z, as apps/web (#69537)", () => {
   const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
   expect(style).toContain(
