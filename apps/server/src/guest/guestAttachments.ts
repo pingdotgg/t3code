@@ -36,6 +36,12 @@ export interface GuestAttachmentDraft {
 /** Bytes of the file the signature check reads. */
 export const GUEST_UPLOAD_HEADER_BYTES = 12;
 
+/** Image-bearing replies kept per guest share (LRU) while its stream is open. */
+export const SHARED_THREAD_REPLIES_PER_SHARE_LIMIT = 256;
+
+/** Total unparsed reply characters retained per guest share before older unparsed replies evict. */
+export const SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT = 4 * 1024 * 1024;
+
 const startsWith = (header: Uint8Array, bytes: ReadonlyArray<number>, offset = 0) =>
   bytes.every((byte, index) => header[offset + index] === byte);
 const ascii = (text: string) => Array.from(text, (character) => character.charCodeAt(0));
@@ -73,7 +79,12 @@ export function guestHostImageType(path: string): string | null {
  * Whether an agent reply shows the image at `path`, so the guest already sees it. `imageSources`
  * lets the caller reuse a reply's parse across requests.
  */
-export function repliesShowImage<Reply extends { readonly text: string }>(
+export function repliesShowImage<
+  Reply extends {
+    readonly text?: string | undefined;
+    readonly sources?: ReadonlyArray<string> | undefined;
+  },
+>(
   path: string,
   replies: ReadonlyArray<Reply>,
   imageSources: (reply: Reply) => ReadonlyArray<string>,
@@ -81,7 +92,8 @@ export function repliesShowImage<Reply extends { readonly text: string }>(
   // Parsing is the slow part; a reply with no image syntax shows no image.
   return replies.some(
     (reply) =>
-      (reply.text.includes("![") || /<img/i.test(reply.text)) &&
+      (reply.sources !== undefined ||
+        (reply.text !== undefined && (reply.text.includes("![") || /<img/i.test(reply.text)))) &&
       imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
   );
 }

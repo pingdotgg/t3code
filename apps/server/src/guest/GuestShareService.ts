@@ -88,6 +88,8 @@ import {
   type GuestUpload,
   matchesImageSignature,
   repliesShowImage,
+  SHARED_THREAD_REPLIES_PER_SHARE_LIMIT,
+  SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT,
 } from "./guestAttachments.ts";
 
 const SIGNING_SECRET_NAME = "guest-share-signing-key";
@@ -230,8 +232,14 @@ export class GuestShareService extends Context.Service<
 
 /** A reply a guest's stream sent, with its image sources once a media request parsed them. */
 interface SentReply {
-  readonly text: string;
+  text?: string | undefined;
   sources?: ReadonlyArray<string>;
+}
+
+interface SentShareRecord {
+  openStreams: number;
+  unparsedTextChars: number;
+  readonly replies: Map<string, SentReply>;
 }
 
 /** The thread record an event carries, for the share and the view. */
@@ -559,23 +567,32 @@ const make = Effect.gen(function* () {
 
   // The image replies each share's guest stream has sent, in its opening snapshot or live, so an
   // image loads while the guest's page can show its reply, inherited ones included. Keyed by
-  // share, so a new link on the thread starts empty. A share with an open stream keeps its
-  // record; past the limit, closed ones are dropped.
-  const sentImageReplies = new Map<
-    GuestShareId,
-    { openStreams: number; readonly replies: Map<string, SentReply> }
-  >();
+  // share, so a new link on the thread starts empty. Each share keeps a bounded LRU of replies
+  // (by count and unparsed text size), and closed shares are trimmed past the outer limit.
+  const sentImageReplies = new Map<GuestShareId, SentShareRecord>();
+  const trimClosedShares = (keep?: GuestShareId) => {
+    for (const [id, other] of sentImageReplies) {
+      if (sentImageReplies.size <= SHARED_THREAD_REPLIES_LIMIT) break;
+      if (other.openStreams === 0 && id !== keep) sentImageReplies.delete(id);
+    }
+  };
   const sentRecord = (shareId: GuestShareId) => {
     let record = sentImageReplies.get(shareId);
     if (record === undefined) {
-      record = { openStreams: 0, replies: new Map() };
+      record = { openStreams: 0, unparsedTextChars: 0, replies: new Map() };
       sentImageReplies.set(shareId, record);
-      for (const [id, other] of sentImageReplies) {
-        if (sentImageReplies.size <= SHARED_THREAD_REPLIES_LIMIT) break;
-        if (other.openStreams === 0 && id !== shareId) sentImageReplies.delete(id);
-      }
+      trimClosedShares(shareId);
+    } else {
+      sentImageReplies.delete(shareId);
+      sentImageReplies.set(shareId, record);
     }
     return record;
+  };
+  const removeSentReply = (record: SentShareRecord, key: string) => {
+    const existing = record.replies.get(key);
+    if (existing === undefined) return;
+    if (existing.text !== undefined) record.unparsedTextChars -= existing.text.length;
+    record.replies.delete(key);
   };
   const rememberSent = (shareId: GuestShareId, items: Iterable<OrchestrationV2TurnItem>) => {
     for (const item of items) {
@@ -584,9 +601,27 @@ const make = Effect.gen(function* () {
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, { text: item.text });
+        const record = sentRecord(shareId);
+        removeSentReply(record, key);
+        record.replies.set(key, { text: item.text });
+        record.unparsedTextChars += item.text.length;
+        while (record.replies.size > SHARED_THREAD_REPLIES_PER_SHARE_LIMIT) {
+          removeSentReply(record, record.replies.keys().next().value!);
+        }
+        if (record.unparsedTextChars > SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT) {
+          for (const [candidateKey, candidate] of record.replies) {
+            if (
+              record.unparsedTextChars <= SHARED_THREAD_REPLY_TEXT_CHARS_LIMIT ||
+              candidateKey === key
+            ) {
+              break;
+            }
+            if (candidate.text !== undefined) removeSentReply(record, candidateKey);
+          }
+        }
       } else {
-        sentImageReplies.get(shareId)?.replies.delete(key);
+        const record = sentImageReplies.get(shareId);
+        if (record !== undefined) removeSentReply(record, key);
       }
     }
   };
@@ -648,7 +683,10 @@ const make = Effect.gen(function* () {
             item.kind === "event",
         ),
         Stream.map((item) => {
-          if (endsShare(item.event)) return item;
+          if (endsShare(item.event)) {
+            sentImageReplies.delete(share.id);
+            return item;
+          }
           if (item.event.type === "turn-item.updated") rememberSent(share.id, [item.event.payload]);
           return item.event.type === "turn-item.updated"
             ? { ...item, event: { ...item.event, payload: guestTurnItem(item.event.payload) } }
@@ -716,9 +754,16 @@ const make = Effect.gen(function* () {
     ];
     const events = Stream.fromIterable(opening).pipe(
       Stream.concat(
-        Stream.merge(live, Stream.fromEffect(Effect.as(untilExpiry, ended)), {
-          haltStrategy: "either",
-        }),
+        Stream.merge(
+          live,
+          Stream.fromEffect(
+            untilExpiry.pipe(
+              Effect.tap(() => Effect.sync(() => sentImageReplies.delete(share.id))),
+              Effect.as(ended),
+            ),
+          ),
+          { haltStrategy: "either" },
+        ),
       ),
       Stream.takeUntil((event) => event.type === "ended"),
       // Unlinking T3 Connect closes it quietly, so a tunnel that comes back on the same host
@@ -750,6 +795,7 @@ const make = Effect.gen(function* () {
         (record) =>
           Effect.sync(() => {
             record.openStreams -= 1;
+            if (record.openStreams === 0) trimClosedShares();
           }),
       ).pipe(Effect.andThen(viewers.view(thread.id)), Effect.as(events)),
     );
@@ -903,21 +949,48 @@ const make = Effect.gen(function* () {
     const { share } = yield* authorize(session, "session");
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
-    if (sent.length === 0) return yield* unavailable;
+    const before = sentImageReplies.get(share.id);
+    if (before === undefined || before.replies.size === 0) return yield* unavailable;
     const { chatMarkdownImageSources } = yield* Effect.promise(
       () => import("@t3tools/shared/markdownPipeline"),
     );
-    // Each sent reply is parsed once, on the first request that needs it.
-    if (
-      !repliesShowImage(
-        path,
-        sent,
-        (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
-      )
-    ) {
+    const record = sentImageReplies.get(share.id);
+    if (record === undefined || record.replies.size === 0) return yield* unavailable;
+    // Scan newest first so freshly streamed images match without parsing older replies.
+    // Each sent reply is parsed once, then its full body is released.
+    const entries = [...record.replies.entries()];
+    let matchedKey: string | undefined;
+    let matchedReply: SentReply | undefined;
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const [entryKey, reply] = entries[index]!;
+      if (
+        repliesShowImage(path, [reply], (candidate) => {
+          if (candidate.sources !== undefined) return candidate.sources;
+          const sources = chatMarkdownImageSources(candidate.text ?? "");
+          candidate.sources = sources;
+          if (candidate.text !== undefined) {
+            record.unparsedTextChars -= candidate.text.length;
+            candidate.text = undefined;
+          }
+          if (sources.length === 0 && record.replies.get(entryKey) === candidate) {
+            record.replies.delete(entryKey);
+          }
+          return sources;
+        })
+      ) {
+        matchedKey = entryKey;
+        matchedReply = reply;
+        break;
+      }
+    }
+    if (matchedKey === undefined || matchedReply === undefined) {
       return yield* unavailable;
     }
+    if (record.replies.get(matchedKey) === matchedReply) {
+      record.replies.delete(matchedKey);
+      record.replies.set(matchedKey, matchedReply);
+    }
+    if (sentImageReplies.get(share.id) === record) sentRecord(share.id);
     // The bytes must be the image the name says, as for a guest's own upload.
     const header = yield* fileSystem.open(path, { flag: "r" }).pipe(
       Effect.flatMap((file) => file.readAlloc(GUEST_UPLOAD_HEADER_BYTES)),
