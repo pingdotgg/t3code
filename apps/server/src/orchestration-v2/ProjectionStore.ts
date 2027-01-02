@@ -273,6 +273,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "limitRecovery"
   | "snoozedUntil"
   | "lineage"
+  | "captain"
 > & {
   /**
    * Set when the latest run is a continuation refused with no later reset, or sent early and
@@ -2205,6 +2206,7 @@ const LimitRecoveryThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     settledOverride,
     limitRecovery,
     snoozedUntil,
+    captain,
   }) => ({
     id,
     lineage,
@@ -2214,6 +2216,7 @@ const LimitRecoveryThread = OrchestrationV2AppThreadJsonSchema.mapFields(
     settledOverride,
     limitRecovery,
     snoozedUntil,
+    captain,
   }),
 );
 const decodeLimitRecoveryThread = Schema.decodeUnknownEffect(
@@ -8115,7 +8118,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       AND julianday(r.completed_at) > julianday(${DateTime.formatIso(options.now)}, '-7 days')))`
                 : sql`(${laterReset} OR (${refusedContinuation} AND c3.run_id IS NULL))
             AND t.archived_at IS NULL
-            AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            -- A captain works on while settled.
+            AND (json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+              OR json_extract(t.payload_json, '$.captain') IS NOT NULL)
             AND json_extract(t.payload_json, '$.handoff.state') IS NOT 'departed'
             AND (
               (
@@ -8164,7 +8169,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
                     AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
                     AND (
-                      json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                      (json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                        AND json_extract(parent.payload_json, '$.captain') IS NULL)
                       OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
                       OR parent.deleted_at IS NOT NULL
                     )
@@ -8248,6 +8254,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
             lineage: thread.lineage,
+            ...(thread.captain ? { captain: thread.captain } : {}),
           });
         }
         return candidates;

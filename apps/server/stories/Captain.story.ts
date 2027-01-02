@@ -881,6 +881,46 @@ describe("Spec: Captains", () => {
       );
     });
 
+    it.effect.each(["at work", "waiting for the reset"])(
+      "a captain settled %s goes on after a usage limit, and so do its threads",
+      (when) => {
+        const worker = Thread.ref("captain-worker");
+        const limit = {
+          class: "usage_limit",
+          message: "Usage limit reached",
+          resetInMs: 60 * 60_000,
+        } as const;
+        const settle = Story.when(Thread.settle(captain));
+        return Story.make({
+          name: "captain-settled-limit",
+          settings: {
+            captainsEnabled: true,
+            autoResumeLimitedThreads: true,
+            snoozeLimitedThreads: true,
+          },
+          providers: { codex: { driver: "codex" } },
+        })(
+          ...startCaptain,
+          Story.when(Thread.send(captain, "fix the login crash")),
+          Story.turnStarts(captain),
+          Story.when(Thread.delegate(captain, "fix it", { as: worker })),
+          Story.turnStarts(worker),
+          ...(when === "at work" ? [settle] : []),
+          Story.emit(Provider.turnFailed(captain, limit)),
+          Story.emit(Provider.turnFailed(worker, limit)),
+          Story.advance("1 minute"),
+          ...(when === "at work" ? [] : [settle]),
+          Story.advance("1 hour"),
+          Story.turnStarts(captain, /Continue where you left off/),
+          Story.turnStarts(worker, /Continue where you left off/),
+          Story.projection(captain, ({ thread }) => {
+            assert.strictEqual(thread.settledOverride, "settled");
+            assert.isNull(thread.snoozedUntil);
+          }),
+        );
+      },
+    );
+
     it.effect("a captain settled at work goes on after T3 restarts", () =>
       Story.make({
         name: "captain-settled-restart",

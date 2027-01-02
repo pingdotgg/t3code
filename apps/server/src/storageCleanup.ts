@@ -241,7 +241,7 @@ function heldForLimitRecovery(
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
     thread.archivedAt !== null ||
-    thread.settledOverride === "settled"
+    (thread.settledOverride === "settled" && thread.captain == null)
   )
     return false;
   const stoppedAtMs = DateTime.toEpochMillis(

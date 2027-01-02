@@ -61,7 +61,7 @@ function UsageLimitRecoveryCardContent(props: {
   const nowMs = useNowAfter(thread.snoozedUntil ? Date.parse(thread.snoozedUntil) : null);
   const resetAt = threadLimitNoticeResetAt(thread, nowMs);
   const canSchedule =
-    thread.settledOverride !== "settled" &&
+    (thread.settledOverride !== "settled" || thread.captain != null) &&
     resetAt !== null &&
     Date.parse(resetAt) >
       Date.parse(
