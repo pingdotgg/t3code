@@ -1,3 +1,4 @@
+import * as NodeEvents from "node:events";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts/managedPolicy";
@@ -12,13 +13,18 @@ import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import type * as Electron from "electron";
 
-const { focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+const { execFile, focusedWebContents, ownerWindow } = vi.hoisted(() => ({
+  execFile: vi.fn(),
   focusedWebContents: vi.fn(),
   ownerWindow: vi.fn(),
 }));
 vi.mock("electron", () => ({
   webContents: { getFocusedWebContents: focusedWebContents },
   BrowserWindow: { fromWebContents: ownerWindow },
+}));
+vi.mock("node:child_process", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:child_process")>()),
+  execFile,
 }));
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -40,8 +46,10 @@ import {
   probeRemoteEditors,
   readMedia,
   syncHtmlFullscreen,
+  takeWslImagePaste,
   toLocalBackendPath,
 } from "./window.ts";
+import { trackWslImagePaste } from "../../window/WslImagePaste.ts";
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {
   executablePath: "wsl.exe",
@@ -425,6 +433,32 @@ describe("readMedia", () => {
       assert.isTrue(cancelled);
       // The stream pulls once to fill its queue before anyone reads.
       assert.isAtMost(pulls, 1);
+    }),
+  );
+});
+
+describe("takeWslImagePaste", () => {
+  it.effect("reads the Windows clipboard while a preview is mounted", () =>
+    Effect.gen(function* () {
+      const png = Buffer.from("png");
+      execFile.mockImplementation((_file, _args, _options, done) => done(null, png));
+      const host = Object.assign(new NodeEvents.EventEmitter(), { hostWebContents: null });
+      trackWslImagePaste(host as unknown as Electron.WebContents);
+      focusedWebContents.mockReturnValue({ hostWebContents: host });
+      const pressPaste = () =>
+        host.emit("before-input-event", {}, { type: "keyDown", control: true, key: "v" });
+
+      assert.isNull(yield* takeWslImagePaste.handler(undefined));
+      pressPaste();
+      assert.strictEqual(yield* takeWslImagePaste.handler(undefined), png);
+
+      // Another window took the focus while the clipboard was read.
+      pressPaste();
+      execFile.mockImplementation((_file, _args, _options, done) => {
+        focusedWebContents.mockReturnValue({ hostWebContents: null });
+        done(null, png);
+      });
+      assert.isNull(yield* takeWslImagePaste.handler(undefined));
     }),
   );
 });

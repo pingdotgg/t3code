@@ -500,10 +500,15 @@ export const takeWslImagePaste = DesktopIpc.makeIpcMethod({
   payload: Schema.Void,
   result: Schema.NullOr(Schema.Uint8Array),
   handler: Effect.fn("desktop.ipc.window.takeWslImagePaste")(function* () {
-    const focused = Electron.webContents.getFocusedWebContents();
+    // With a preview mounted, Electron returns its guest whenever the window around it is focused.
+    const focusedWindowContents = () => {
+      const focused = Electron.webContents.getFocusedWebContents();
+      return focused?.hostWebContents ?? focused;
+    };
+    const focused = focusedWindowContents();
     if (!focused) return null;
     const png = yield* Effect.promise(() => WslImagePaste.takeWslImagePaste(focused));
-    return focused === Electron.webContents.getFocusedWebContents() ? png : null;
+    return focused === focusedWindowContents() ? png : null;
   }),
 });
 
