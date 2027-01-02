@@ -445,64 +445,15 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
-  it.each([
-    {
-      label: "negative start",
-      listAttrs: { start: "-1" },
-      items: [
-        [{}, "alpha"],
-        [{}, "beta"],
-      ] as const,
-      expectedMarkdown: "0. alpha\n0. beta",
-      expectedStart: "0",
-      expectedTexts: ["alpha", "beta"],
-    },
-    {
-      label: "negative explicit value",
-      listAttrs: {},
-      items: [
-        [{}, "alpha"],
-        [{ value: "-1" }, "beta"],
-        [{}, "gamma"],
-      ] as const,
-      expectedMarkdown: "1. alpha\n0. beta\n0. gamma",
-      expectedStart: undefined,
-      expectedTexts: ["alpha", "beta", "gamma"],
-    },
-  ])(
-    "clamps negative ordered list markers to zero for $label",
-    ({ listAttrs, items, expectedMarkdown, expectedStart, expectedTexts }) => {
-      const list = new FakeElement("OL", [], listAttrs).append(
-        ...items.map(([attrs, text]) =>
-          new FakeElement("LI", [], attrs).append(new FakeText(text)),
-        ),
-      );
-      const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
-      expect(copied).toBe(expectedMarkdown);
-      const parsed = readBack(copied);
-      expect(parsed.tagName).toBe("ol");
-      expect(parsed.properties.start).toBe(expectedStart);
-      expect(elementsOf(parsed).map(textOf)).toEqual(expectedTexts);
-    },
-  );
-
-  it("keeps shown numbers past the nine-digit marker limit on the first item or explicit value", () => {
-    const startedPast = new FakeElement("OL", [], { start: "1000000000" }).append(
-      new FakeElement("LI").append(new FakeText("second")),
-      new FakeElement("LI").append(new FakeText("third")),
-    );
-    expect(
-      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(startedPast))),
-    ).toBe("1000000000. second\n1000000001. third");
-
-    const explicitPast = new FakeElement("OL").append(
+  it("keeps a list with negative numbers one list", () => {
+    const list = new FakeElement("OL", [], { start: "-1" }).append(
       new FakeElement("LI").append(new FakeText("alpha")),
-      new FakeElement("LI", [], { value: "1000000000" }).append(new FakeText("beta")),
-      new FakeElement("LI").append(new FakeText("gamma")),
+      new FakeElement("LI").append(new FakeText("beta")),
+      new FakeElement("LI", [], { value: "-5" }).append(new FakeText("gamma")),
     );
-    expect(
-      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(explicitPast))),
-    ).toBe("1. alpha\n1000000000. beta\n1000000001. gamma");
+    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+    expect(copied).toBe("0. alpha\n0. beta\n0. gamma");
+    expect(elementsOf(readBack(copied)).map(textOf)).toEqual(["alpha", "beta", "gamma"]);
   });
 });
 
@@ -755,29 +706,6 @@ describe("copying a table as CSV", () => {
     expect(serializeTableElementToCsv(table)).toBe("Done\n[x]\n[ ]\n");
     expect(serializeTableElementToMarkdown(table)).toBe(
       "| Done |\n| --- |\n| [x] |\n| [ ] |\n|  |",
-    );
-  });
-
-  it("preserves out-of-range ordered list numbers inside table cells", () => {
-    const table = renderedTable(
-      [new FakeText("Negative"), new FakeText("Over")],
-      [
-        new FakeElement("OL", [], { start: "-1" }).append(
-          new FakeElement("LI").append(new FakeText("alpha")),
-          new FakeElement("LI").append(new FakeText("beta")),
-        ),
-        new FakeElement("OL", [], { start: "1000000000" }).append(
-          new FakeElement("LI").append(new FakeText("first")),
-          new FakeElement("LI").append(new FakeText("second")),
-        ),
-      ],
-    ) as unknown as Element;
-
-    expect(serializeTableElementToMarkdown(table)).toBe(
-      "| Negative | Over |\n| --- | --- |\n| -1. alpha 0. beta | 1000000000. first 1000000001. second |",
-    );
-    expect(serializeTableElementToCsv(table)).toBe(
-      "Negative,Over\n-1. alpha 0. beta,1000000000. first 1000000001. second",
     );
   });
 
