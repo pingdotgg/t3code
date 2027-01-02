@@ -162,6 +162,24 @@ it("keeps recording through repeated keys and chords the desktop cannot save", a
   );
 });
 
+it("allows recording and installing Ctrl+Shift+2 with default T3 keybindings", async () => {
+  using _env = setup();
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Control>}{Shift>}2{/Shift}{/Control}");
+  expect(screen.alert()).toBeNull();
+  expect(screen.button("Review changes")?.disabled).toBe(false);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(false);
+  await screen.click("Review changes");
+  expect(bridge.previewSnapShotConfig).toHaveBeenCalledExactlyOnceWith({
+    operation: "install",
+    chooseFile: false,
+    shortcut: "ctrl+shift+2",
+  });
+  expect(screen.button("Save shortcut")?.disabled).toBe(false);
+  await screen.click("Save shortcut");
+  expect(bridge.applySnapShotConfig).toHaveBeenCalledExactlyOnceWith(preview.id);
+});
+
 it("blocks installing Shift+F6 while T3 uses it", async () => {
   using _env = setup();
   await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
@@ -174,6 +192,67 @@ it("blocks installing Shift+F6 while T3 uses it", async () => {
   expect(screen.button("Remove shortcut…")?.disabled).toBe(false);
   expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
   expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+});
+
+it("blocks applying an existing conflicting Shift+F6 preview without recording", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Shift+F6 { spawn "gdbus"; }\n    Shift+F9 { spawn "gdbus"; }\n}\n',
+    after: 'binds {\n    Shift+F6 { spawn "gdbus"; }\n}\n',
+    shortcut: "Shift+F6",
+  });
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.click("Review changes");
+  expect(screen.alert()?.textContent).toBe(
+    'T3 Code already uses this for "Focus Previous Workspace Area".',
+  );
+  expect(screen.button("Save shortcut")?.disabled).toBe(true);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(false);
+  expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+  await screen.click("Cancel");
+  expect(screen.alert()).toBeNull();
+});
+
+it("clears a rejected draft after removing an existing shortcut", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Ctrl+Shift+2 { spawn "gdbus"; }\n}\n',
+    after: "binds {\n}\n",
+    operation: "remove",
+  });
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Shift>}{F6}{/Shift}");
+  expect(screen.button("Review changes")?.disabled).toBe(true);
+  await screen.click("Remove shortcut…");
+  expect(screen.alert()).toBeNull();
+  await screen.click("Remove shortcut");
+  expect(screen.alert()).toBeNull();
+  expect(screen.container.textContent).toContain("Shortcut removed.");
+  expect(screen.button("Review changes")?.disabled).toBe(false);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(false);
+});
+
+it("keeps the removal error visible when a stale remove preview fails with a conflicting draft", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Ctrl+Shift+2 { spawn "gdbus"; }\n}\n',
+    after: "binds {\n}\n",
+    operation: "remove",
+  });
+  bridge.applySnapShotConfig.mockRejectedValue(
+    new Error("Your config changed since this preview. Nothing was saved."),
+  );
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Shift>}{F6}{/Shift}");
+  await screen.click("Remove shortcut…");
+  await screen.click("Remove shortcut");
+  expect(screen.alert()?.textContent).toBe(
+    "Couldn't save your shortcut. Review the changes and try again.",
+  );
+  expect(screen.advanced().textContent).toContain("Your config changed since this preview.");
 });
 
 it("allows previewing and saving Shift+F6 once remapped in T3", async () => {

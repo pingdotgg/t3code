@@ -1,9 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { canWhenClauseMatch } from "@t3tools/client-runtime/keybinding-when";
 import type {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
   DesktopSnapShotState,
 } from "@t3tools/contracts/ipc";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { isModifierPairShortcut, type SnapShotKeyChord } from "@t3tools/contracts/settings";
 import { isCaptureConfigShortcut, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
@@ -32,6 +34,23 @@ const withExplicitCtrl = (shortcut: SnapShotKeyChord): SnapShotKeyChord => ({
   modKey: false,
 });
 
+function parseCaptureShortcut(value: string | null | undefined) {
+  const trimmed = value?.trim();
+  return trimmed ? parseKeybindingShortcut(trimmed.replace(/super/gi, "meta")) : null;
+}
+
+function captureConfigConflict(
+  shortcut: string | null | undefined,
+  keybindings: ResolvedKeybindingsConfig,
+) {
+  const parsed = parseCaptureShortcut(shortcut);
+  if (!parsed) return null;
+  const bindings = keybindings.filter((binding) =>
+    canWhenClauseMatch(binding.whenAst, { usagePageOpen: false }),
+  );
+  return snapShotKeybindingConflict(parsed, bindings);
+}
+
 export function CaptureShortcutConfig({
   state,
   disabled = false,
@@ -54,7 +73,11 @@ export function CaptureShortcutConfig({
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   const [preview, setPreview] = useState<DesktopCaptureConfigPreview | null>(null);
   const [result, setResult] = useState<DesktopCaptureConfigApplied | null>(null);
-  const [error, setError] = useState<{ message: string; detail?: string } | null>(null);
+  const [error, setError] = useState<{
+    message: string;
+    detail?: string;
+    operation?: "install" | "remove";
+  } | null>(null);
   const [working, setWorking] = useState<"reading" | "writing" | null>(null);
   const [keys, setKeys] = useState<string | null>(null);
   const [customFile, setCustomFile] = useState(false);
@@ -63,22 +86,19 @@ export function CaptureShortcutConfig({
   const niri = state.linuxBackend === "niri";
   const desktop = niri ? "Niri" : "Hyprland";
   const shortcutKeys = (keys ?? preview?.shortcut)?.trim();
-  const recordedKeys = keys?.trim() ?? "";
-  const recordedShortcut = recordedKeys
-    ? parseKeybindingShortcut(recordedKeys.replace(/super/gi, "meta"))
-    : null;
-  const recordedConflict = recordedShortcut
-    ? snapShotKeybindingConflict(recordedShortcut, keybindings)
-    : null;
-  const conflictMessage = recordedConflict
-    ? gt`T3 Code already uses this for "${{ command: commandLabel(recordedConflict, messages) }}".`
+  const recordedConflict = captureConfigConflict(keys, keybindings);
+  const previewConflict =
+    preview?.operation === "install" ? captureConfigConflict(preview.shortcut, keybindings) : null;
+  const installConflict = recordedConflict ?? previewConflict;
+  const conflictMessage = installConflict
+    ? gt`T3 Code already uses this for "${{ command: commandLabel(installConflict, messages) }}".`
     : null;
   const alertMessage =
-    preview?.operation === "remove" ? error?.message : (conflictMessage ?? error?.message);
+    error?.operation === "remove" || preview?.operation === "remove"
+      ? error?.message
+      : (conflictMessage ?? error?.message);
   const recorder = useSnapShotShortcutRecorder({
-    shortcut: shortcutKeys
-      ? (parseKeybindingShortcut(shortcutKeys.replace(/super/gi, "meta")) ?? DEFAULT_SHORTCUT)
-      : DEFAULT_SHORTCUT,
+    shortcut: parseCaptureShortcut(shortcutKeys) ?? DEFAULT_SHORTCUT,
     disabled: busy,
     allowModifierPairs: false,
     validate: (shortcut) =>
@@ -131,17 +151,21 @@ export function CaptureShortcutConfig({
       setError({
         message: gt`Couldn't prepare the changes. Check Advanced for help.`,
         ...(cause instanceof Error ? { detail: cause.message } : {}),
+        operation,
       });
     }
     end();
   };
   const apply = async () => {
-    if (actionBusy || !preview || !bridge || (preview.operation === "install" && recordedConflict))
+    if (actionBusy || !preview || !bridge || (preview.operation === "install" && installConflict))
       return;
     begin("writing");
     const saved = await settlePromise(async () => {
       const applied = await bridge.applySnapShotConfig(preview.id);
       setResult(applied);
+      if (preview.operation === "remove") {
+        setKeys(null);
+      }
       await onSaved?.();
       if (!applied.warning && preview.operation === "install" && onComplete) {
         toastManager.add({
@@ -157,6 +181,7 @@ export function CaptureShortcutConfig({
       setError({
         message: gt`Couldn't save your shortcut. Review the changes and try again.`,
         ...(cause instanceof Error ? { detail: cause.message } : {}),
+        operation: preview.operation,
       });
       setPreview(null);
     }
@@ -222,7 +247,7 @@ export function CaptureShortcutConfig({
                 disabled={
                   actionBusy ||
                   (preview.operation === "install" &&
-                    (state.shortcutActionRegistered === false || recordedConflict !== null))
+                    (state.shortcutActionRegistered === false || installConflict !== null))
                 }
                 aria-busy={working === "writing"}
                 onClick={() => void apply()}
