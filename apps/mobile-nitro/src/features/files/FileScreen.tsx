@@ -369,7 +369,7 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
           ) : props.view === "audio" ? (
             <AudioFilePreview url={url} />
           ) : props.view === "system" ? (
-            <SystemFilePreview url={url} name={props.title} />
+            <SystemFilePreview url={url} name={props.title} canChange />
           ) : props.view === "epub" ? (
             <EpubFilePreview url={url} name={props.title} />
           ) : (

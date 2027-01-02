@@ -130,8 +130,13 @@ const SYSTEM_VIEWER_MAX_BYTES = 50 * 1024 * 1024;
  * apps/mobile's native document viewer: a file this app cannot draw is downloaded and handed to
  * Quick Look or another app. The native call reports no dismissal, so the screen stays behind it.
  */
-export function SystemFilePreview(props: { readonly url: string | null; readonly name: string }) {
-  const { url, name } = props;
+export function SystemFilePreview(props: {
+  readonly url: string | null;
+  readonly name: string;
+  /** A file on the host can change, so each Open downloads it again. An attachment cannot. */
+  readonly canChange?: boolean;
+}) {
+  const { url, name, canChange = false } = props;
   const m = useMessages();
   const [directory] = useState(() => `attachment-previews/${randomUUID()}`);
   const [state, setState] = useState<"opening" | "opened" | { readonly error: string | null }>(
@@ -147,7 +152,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
       try {
         // Open pressed again: the first download stays cached until this screen unmounts.
         // The directory holds only that file; its size is 0 once the system has evicted it.
-        if (cached.current === path) {
+        if (!canChange && cached.current === path) {
           const size = await t3Platform()
             .cacheFilesSize(directory)
             .catch(() => 0);
@@ -159,7 +164,11 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
           }
           cached.current = null;
         }
-        const response = await platformFetch(url, { signal: controller.signal });
+        // The host lets this URL be cached for an hour, and Nitro's fetch has no cache option.
+        const source = canChange
+          ? `${url}${url.includes("?") ? "&" : "?"}revision=${randomUUID()}`
+          : url;
+        const response = await platformFetch(source, { signal: controller.signal });
         if (!response.ok)
           throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
         const bytes = await readBoundedResponseBytes(response, SYSTEM_VIEWER_MAX_BYTES, () =>
@@ -180,7 +189,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
       }
     })();
     return () => controller.abort();
-  }, [opening, url, directory, path, name, m]);
+  }, [opening, url, directory, path, name, canChange, m]);
   useEffect(
     () => () =>
       void t3Platform()
