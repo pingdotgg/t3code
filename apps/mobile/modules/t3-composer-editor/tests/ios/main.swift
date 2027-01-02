@@ -303,7 +303,6 @@ private let pasteEditor = ComposerTextView()
 private let pasteProvider = ImmediateImageProvider(image: image)
 private var pastedImages: [[String]] = []
 pasteEditor.text = "Keep this draft"
-pasteEditor.onPasteImages = { pastedImages.append($0) }
 pasteEditor.paste(itemProviders: [pasteProvider])
 
 for readOnly in [true, false] {
@@ -360,8 +359,10 @@ private var pendingDeltas: [Int] = []
 private let deferredEditor = ComposerTextView()
 deferredEditor.onPasteImagesPending = { pendingDeltas.append($0) }
 
-// Inline provider completion places the attachment callback before this main-queue check.
-DispatchQueue.main.async {
+// The image is encoded and written off the main thread, so the checks wait for its batch.
+pasteEditor.onPasteImages = { urls in
+  check(Thread.isMainThread, "A pasted batch must be reported on the main thread")
+  pastedImages.append(urls)
   check(pastedImages.count == 1, "An accepted provider-based paste must emit exactly one attachment batch")
   check(pastedImages[0].count == 1, "One pasted image must produce one attachment")
   guard let url = URL(string: pastedImages[0][0]),
