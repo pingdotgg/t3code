@@ -2420,6 +2420,77 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("reports the shells a worker crash took in one lost-work event", () =>
+    Effect.gen(function* () {
+      const wakes: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      let report: (event: CursorAgentSdk.CursorBackgroundShellEvent) => Effect.Effect<void> = () =>
+        Effect.void;
+      const { threadId, harness, thread } = yield* openCursorHarness({
+        continuationRequests: {
+          offer: (request) => Effect.sync(() => wakes.push(request)),
+          take: Effect.never,
+        },
+        onSend: Effect.fn("CursorLostShells.onSend")(function* ({ input, agentId, runId }) {
+          report = input.onBackgroundShell!;
+          for (const id of ["1", "2", "3"]) {
+            yield* report({
+              type: "started",
+              id,
+              pid: undefined,
+              command: `sleep ${id}`,
+              stop: () => {},
+            });
+          }
+          return {
+            agentId,
+            runId,
+            wait: Effect.succeed(cursorRunResult("finished", { id: runId })),
+            cancel: Effect.void,
+          };
+        }),
+      });
+      const { turn } = yield* thread.turn("hi");
+      const providerThread = thread.currentProviderThread();
+      yield* harness.session.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["2", "3"],
+        awaited: true,
+      });
+      // A shell the user was already stopping is not lost.
+      yield* harness.session.stopTask!({ providerThread, taskId: "3" });
+
+      yield* report({ type: "lost", ids: ["1", "2", "3"] });
+
+      const lost = yield* harness.awaitEventOf("background_work.lost");
+      assert.equal(lost.threadId, threadId);
+      assert.equal(lost.providerThreadId, providerThread.id);
+      assert.deepStrictEqual(lost.tasks, [
+        {
+          taskId: "1",
+          kind: "command",
+          command: "sleep 1",
+          description: "sleep 1",
+          runId: turn.runId,
+        },
+        {
+          taskId: "2",
+          kind: "command",
+          command: "sleep 2",
+          description: "sleep 2",
+          awaited: true,
+          runId: turn.runId,
+        },
+      ]);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (event) =>
+          event.sessionScoped === true && event.providerThread.pendingBackgroundTasks?.length === 0,
+      );
+      assert.isFalse(yield* harness.session.hasPendingBackgroundWork!);
+      assert.lengthOf(wakes, 0);
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("forks a thread into an independent copy that keeps its history on rewind", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

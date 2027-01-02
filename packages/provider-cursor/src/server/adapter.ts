@@ -1258,6 +1258,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             readonly stop: () => void;
             awaited: boolean;
             needsUserAction: boolean;
+            stopping: boolean;
           }
         >();
         // Runs a Stop ended; a shell they started that is reported only afterwards is stopped too.
@@ -1383,15 +1384,43 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           const providerThreadId = turnInput.providerThread.id;
           if (shell.type === "started") {
             if (stoppedRuns.has(turnInput.runId)) return shell.stop();
-            backgroundShells.set(shell.id, {
+            const started = {
               providerThreadId,
               runId: turnInput.runId,
               pid: shell.pid,
               command: shell.command,
-              stop: shell.stop,
+              stop: () => {
+                started.stopping = true;
+                shell.stop();
+              },
               awaited: false,
               needsUserAction: false,
+              stopping: false,
+            };
+            backgroundShells.set(shell.id, started);
+            return yield* publishBackgroundShells(providerThreadId);
+          }
+          if (shell.type === "lost") {
+            const lostIds = new Set(shell.ids);
+            const tasks = (
+              withBackgroundShells(turnInput.providerThread).pendingBackgroundTasks ?? []
+            ).flatMap((task) => {
+              const started = backgroundShells.get(task.taskId);
+              return lostIds.has(task.taskId) && started !== undefined && !started.stopping
+                ? [{ ...task, runId: started.runId }]
+                : [];
             });
+            for (const id of lostIds) backgroundShells.delete(id);
+            // The server wakes the thread for awaited work and notes the rest for its next turn.
+            if (tasks.length > 0) {
+              yield* emitProviderEvent({
+                type: "background_work.lost",
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                threadId: turnInput.threadId,
+                providerThreadId,
+                tasks,
+              });
+            }
             return yield* publishBackgroundShells(providerThreadId);
           }
           const started = backgroundShells.get(shell.id);
