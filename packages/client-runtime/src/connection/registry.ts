@@ -1,7 +1,11 @@
 import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
-import { translatableDetail } from "../errors/translatable.ts";
+import {
+  messageFromError,
+  translatableDetail,
+  translatableMessage,
+} from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -297,7 +301,7 @@ export const make = Effect.gen(function* () {
         (error) =>
           new Persistence.ConnectionPersistenceError({
             operation,
-            message: error.message,
+            ...messageFromError(error),
           }),
       ),
     );
@@ -795,8 +799,11 @@ export const make = Effect.gen(function* () {
       pinned: (yield* storage.listPinned).includes(environmentId),
     }).pipe(
       Effect.mapError(
-        ({ message }) =>
-          new Persistence.ConnectionPersistenceError({ operation: "register-connection", message }),
+        (error) =>
+          new Persistence.ConnectionPersistenceError({
+            operation: "register-connection",
+            ...messageFromError(error),
+          }),
       ),
     );
   });
@@ -804,7 +811,7 @@ export const make = Effect.gen(function* () {
   const changedDuringCleanup = () =>
     new Persistence.ConnectionPersistenceError({
       operation: "remove-connection",
-      message: "The saved connection changed during relay cleanup.",
+      ...translatableMessage(msg("The saved connection changed during relay cleanup.")),
     });
 
   // Another window may have replaced a deferred machine's routes. On sign-out,

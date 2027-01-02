@@ -3658,6 +3658,7 @@
   "279a88b41264b2ee": "Las preferencias de enrutamiento de pull requests no están disponibles en este cliente.",
   "6321741d2a855181": "Este entorno no tiene un endpoint de conexión guardado.",
   "d1e6755c9ba29266": ["Esa dirección dice ser ", ["host"], ", que ya está guardado. Añádela como ruta desde los ajustes de ese entorno."],
+  "f02abfbb0cabfbf6": "La conexión guardada cambió durante la limpieza del relay.",
   "dbd54874f8c4c135": "El orden de rutas debe incluir cada ruta guardada una vez.",
   "35ae3cbd471897be": ["El perfil de conexión ", ["connectionId"], " no es una conexión bearer."],
   "da5aa1c1c5cb3638": ["El perfil de conexión ", ["connectionId"], " no es una conexión SSH."],
