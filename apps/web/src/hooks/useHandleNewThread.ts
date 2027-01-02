@@ -233,7 +233,6 @@ export function createNewThreadHandler(router: AnyRouter) {
       : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
-      options?.modelSelection ??
       resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,
         carrySelection: carryModelSelection,
@@ -373,14 +372,13 @@ export function createNewThreadHandler(router: AnyRouter) {
           !isDraftAlreadyOpen ||
           !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
         ) {
-          applyStickyState(emptyStoredDraftThread.draftId);
-          const modelSelectionOverride = resolveModelSelectionOverride(
-            emptyStoredDraftThread.draftId,
-          );
+          applyStickyState(emptyStoredDraftThread.draftId, options?.modelSelection);
+          const modelSelectionOverride = options?.modelSelection
+            ? null
+            : resolveModelSelectionOverride(emptyStoredDraftThread.draftId);
           if (modelSelectionOverride) {
             setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
               replaceOptions: true,
-              explicit: options?.modelSelection !== undefined,
             });
           }
         }
@@ -478,13 +476,12 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
       });
-      applyStickyState(draftId);
-      const modelSelectionOverride = resolveModelSelectionOverride(draftId);
+      applyStickyState(draftId, options?.modelSelection);
+      const modelSelectionOverride = options?.modelSelection
+        ? null
+        : resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, {
-          replaceOptions: true,
-          explicit: options?.modelSelection !== undefined,
-        });
+        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
       }
       seedPrompt(draftId);
       seedCaptain(draftId, false);

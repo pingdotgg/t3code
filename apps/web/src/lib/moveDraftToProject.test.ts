@@ -45,6 +45,19 @@ vi.mock("../state/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../state/entities")>()),
   readProjects: () => [current, addedWithDefault],
 }));
+const destination = vi.hoisted(() => ({
+  providers: [] as ReadonlyArray<object>,
+  startsSeveralModels: true,
+}));
+vi.mock("../state/environments", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/environments")>()),
+  readEnvironmentProviders: () => destination.providers,
+  readEnvironment: () => ({
+    serverConfig: {
+      environment: { capabilities: { requiredWorktreeBootstrap: destination.startsSeveralModels } },
+    },
+  }),
+}));
 vi.mock("./retargetDraftWorkspace", () => ({
   retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
 }));
@@ -73,7 +86,19 @@ const addedWithDefault = { ...added, defaultModelSelection: projectDefault };
 const currentRef = scopeProjectRef(environmentId, current.id);
 const addedRef = scopeProjectRef(environmentId, added.id);
 
+const provider = (instanceId: string, model: string) => ({
+  instanceId,
+  driver: instanceId,
+  enabled: true,
+  installed: true,
+  status: "ready",
+  auth: { status: "authenticated" },
+  models: [{ slug: model, name: model, isCustom: false, capabilities: null }],
+});
+
 beforeEach(() => {
+  destination.providers = [];
+  destination.startsSeveralModels = true;
   destinationWorkspace.read = null;
   voiceInput.ownerKey = null;
   pendingKeys.ownerKey = null;
@@ -182,7 +207,8 @@ describe("moveDraftToProject", () => {
   });
 });
 
-it("keeps the models picked on an empty draft when its project changes", async () => {
+it("keeps the models picked on an empty draft when its new project can use them", async () => {
+  destination.providers = [provider("claudeAgent", "picked"), provider("codex", "project-default")];
   const openDraft = createNewThreadHandler(
     createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() }),
   );
@@ -211,6 +237,19 @@ it("keeps the models picked on an empty draft when its project changes", async (
   expect(modelIn(opened!.draftId)).toEqual(picked);
   expect(store.getComposerDraft(opened!.draftId)?.modelSelectionExplicit).toBe(true);
   expect(appAtomRegistry.get(selectionsFor(opened!.draftId))).toEqual(several);
+
+  // A selection this server cannot start would be hidden in the picker but still block the send.
+  destination.startsSeveralModels = false;
+  await openProjectDraftFrom(draftId, addedRef, openDraft);
+  expect(modelIn(opened!.draftId)).toEqual(picked);
+  expect(appAtomRegistry.get(selectionsFor(opened!.draftId))).toBeNull();
+
+  destination.startsSeveralModels = true;
+  destination.providers = [provider("claudeAgent", "other"), provider("codex", "project-default")];
+  await openProjectDraftFrom(draftId, addedRef, openDraft);
+  expect(modelIn(opened!.draftId)).toEqual(projectDefault);
+  expect(store.getComposerDraft(opened!.draftId)?.modelSelectionExplicit).toBeUndefined();
+  expect(appAtomRegistry.get(selectionsFor(opened!.draftId))).toBeNull();
 });
 
 it("moves only drafts without their own workspace onto a changed default", async () => {
