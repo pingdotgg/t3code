@@ -2553,8 +2553,8 @@ function FilePreviewPanelContent({
               workspaceRoot={cwd}
               alt={relativePath}
               workspaceMutationId={
-                isSvg
-                  ? withRefreshRevision(workspaceMutationId, svgWriteRevision ?? 0)
+                isSvg && svgWriteRevision
+                  ? `${workspaceMutationId ?? ""}:write:${svgWriteRevision}`
                   : workspaceMutationId
               }
               refreshRevision={fileRefreshRevision}
