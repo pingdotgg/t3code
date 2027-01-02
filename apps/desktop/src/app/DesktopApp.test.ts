@@ -96,6 +96,7 @@ interface StubbedDesktop {
   readonly registerLinuxUrlHandler: Effect.Effect<void>;
   readonly initializeSnapShot?: Effect.Effect<void>;
   readonly startBackend?: Effect.Effect<void>;
+  readonly quitting?: Ref.Ref<boolean>;
   readonly backends?: ReadonlyArray<{ readonly stop: () => Effect.Effect<void> }>;
   readonly flushRendererHistory?: Effect.Effect<void>;
   readonly tokenRequested?: Deferred.Deferred<void>;
@@ -106,7 +107,7 @@ interface StubbedDesktop {
 
 const runStubbedDesktop = (stub: StubbedDesktop) =>
   Effect.gen(function* () {
-    const quitting = yield* Ref.make(false);
+    const quitting = stub.quitting ?? (yield* Ref.make(false));
     const runApp = DesktopApp.program
       .pipe(
         Effect.provide(NodeCrypto.layer),
@@ -380,11 +381,14 @@ it.effect.each([false])(
 it.effect("quits while the backend is still being prepared", () =>
   Effect.gen(function* () {
     const preparing = yield* Deferred.make<void>();
+    const quitting = yield* Ref.make(false);
+    const events: string[] = [];
     const app = yield* runStubbedDesktop({
       localEnvironmentEnabled: true,
       environment: {},
       fileSystem: FileSystem.layerNoop({}),
-      record: () => Effect.void,
+      record: (event) => Effect.sync(() => events.push(event)),
+      quitting,
       windowStarted: yield* Deferred.make<void>(),
       registerLinuxUrlHandler: Effect.void,
       // A WSL preflight can install a runtime for minutes before the backend spawns.
@@ -392,9 +396,12 @@ it.effect("quits while the backend is still being prepared", () =>
     });
     yield* Deferred.await(preparing);
     const shutdown = yield* DesktopShutdown.DesktopShutdown;
+    yield* Ref.set(quitting, true);
     yield* shutdown.request;
-    yield* Fiber.await(app);
+    yield* Fiber.join(app);
     assert.isTrue(yield* shutdown.isComplete);
+    assert.notInclude(events, "token");
+    assert.notInclude(events, "window");
   }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
 
