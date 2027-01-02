@@ -26,6 +26,7 @@ import type {
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -3278,6 +3279,109 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
       );
       assert.equal((yield* projections.getThread(threadId)).settledOverride, "settled");
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("auto-settle looks the thread up once and keeps a newer provider write", () => {
+  // Provided only to the command under test, so background reactions count on the default.
+  const ThreadReads = Context.Reference<{ count: number; duringChecks: Effect.Effect<void> }>(
+    "test/ThreadReads",
+    { defaultValue: () => ({ count: 0, duringChecks: Effect.void }) },
+  );
+  const layer = makeTestLayer((store) => ({
+    ...store,
+    getThread: (threadId) =>
+      Effect.flatMap(ThreadReads, (reads) => {
+        reads.count += 1;
+        return store.getThread(threadId);
+      }),
+    getThreadRecords: (threadId, parts, filter) =>
+      Effect.flatMap(ThreadReads, ({ duringChecks }) =>
+        Effect.andThen(
+          filter?.includeRestartContinuations ? duringChecks : Effect.void,
+          store.getThreadRecords(threadId, parts, filter),
+        ),
+      ),
+  }));
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:settle-reads");
+    yield* finishedThreadToSettle(threadId, false);
+    const before = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+    const snapshotAt = before.thread.updatedAt;
+    const activeProviderThreadId = ProviderThreadId.make("provider-thread:settle-reads:newer");
+    // A provider can write its thread without the command lock, between the checks and the settle.
+    const providerWrite = projections.apply({
+      id: EventId.make("event:settle-reads:newer-provider-thread"),
+      type: "provider-thread.updated",
+      threadId,
+      occurredAt: snapshotAt,
+      payload: { ...before.providerThreads[0]!, id: activeProviderThreadId, status: "idle" },
+    });
+    const reads = { count: 0, duringChecks: Effect.orDie(providerWrite) };
+    yield* orchestrator
+      .dispatch({
+        type: "thread.auto-settle",
+        commandId: CommandId.make("settle-reads"),
+        threadId,
+        snapshotAt,
+      })
+      .pipe(Effect.provideService(ThreadReads, reads));
+    // The one read is the freshness check.
+    assert.equal(reads.count, 1);
+    assert.deepInclude(yield* projections.getThread(threadId), {
+      activeProviderThreadId,
+      settledOverride: "settled",
+    });
+  }).pipe(Effect.provide(layer));
+});
+
+it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
+  "%s keeps a provider thread written just before it loads its records",
+  (type) => {
+    const loading = Deferred.makeUnsafe<void>();
+    const written = Deferred.makeUnsafe<void>();
+    const layer = makeTestLayer((store) => ({
+      ...store,
+      getThreadRecords: (threadId, parts, filter) =>
+        // Of the loads here, only the settlement one asks for rolled-back runs.
+        (filter?.runStatuses?.includes("rolled_back")
+          ? Effect.andThen(Deferred.succeed(loading, undefined), Deferred.await(written))
+          : Effect.void
+        ).pipe(Effect.andThen(store.getThreadRecords(threadId, parts, filter))),
+    }));
+    return Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:settle-race");
+      yield* finishedThreadToSettle(threadId, false);
+      const before = yield* projections.getThreadRecords(threadId, ["providerThreads"]);
+      const snapshotAt = before.thread.updatedAt;
+      const activeProviderThreadId = ProviderThreadId.make("provider-thread:settle-race:newer");
+      // Provider events are written from their own fiber without the command lock.
+      yield* Deferred.await(loading).pipe(
+        Effect.andThen(
+          projections.apply({
+            id: EventId.make("event:settle-race:newer-provider-thread"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: snapshotAt,
+            payload: { ...before.providerThreads[0]!, id: activeProviderThreadId, status: "idle" },
+          }),
+        ),
+        Effect.andThen(Deferred.succeed(written, undefined)),
+        Effect.forkChild,
+      );
+      const base = { commandId: CommandId.make("settle-race"), threadId };
+      yield* orchestrator.dispatch(
+        type === "thread.settle" ? { type, ...base } : { type, ...base, snapshotAt },
+      );
+      assert.deepInclude(yield* projections.getThread(threadId), {
+        activeProviderThreadId,
+        settledOverride: "settled",
+      });
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 it.effect("background work blocks settling when an automatic message is queued after it", () =>
