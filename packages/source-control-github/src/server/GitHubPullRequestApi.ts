@@ -523,7 +523,7 @@ const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 const LIST_STATES: Record<PullRequestListState, ReadonlyArray<"OPEN" | "CLOSED" | "MERGED">> = {
   all: ["OPEN", "CLOSED", "MERGED"],
   open: ["OPEN"],
-  closed: ["CLOSED", "MERGED"],
+  closed: ["CLOSED"],
   merged: ["MERGED"],
 };
 

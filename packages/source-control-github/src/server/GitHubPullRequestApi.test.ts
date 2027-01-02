@@ -2201,6 +2201,9 @@ layer("GitHubPullRequestApi.layer", (it) => {
 
       expect(batch.items.map((item) => item.number)).toEqual([1, 2]);
       expect(searchOfCall(1)).toBeUndefined();
+      // Merged rows would consume the fallback's scan limit before it reached older closed ones.
+      const listing = mockedExecute.mock.calls[1]?.[0];
+      expect(listing?.kind === "graphql" && listing.variables?.["states"]).toEqual(["CLOSED"]);
       assert.isFalse(batch.continues);
     }),
   );
