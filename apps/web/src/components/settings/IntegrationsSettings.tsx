@@ -60,7 +60,6 @@ import { cn, randomUUID } from "~/lib/utils";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { deviceEnvironment, useDeviceState } from "~/state/device";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
-import { useAnyComputerUse } from "~/state/computer";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
 import {
@@ -1697,16 +1696,20 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   );
 }
 
-/** Computer Use groups the three surfaces agents control; without it each is a plain page. */
-function BrowserSurfaceHeader() {
+export function BrowserSettingsPanel() {
+  const subsection = useSettingsSubsection();
+  const searchableSetting = useSearchableSetting();
   const gt = useGT();
+  const desktopOnly = !isElectron;
+  const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
   const scope = useSettingsScope();
   const environmentId = scope.environment?.environmentId ?? null;
   const settings = useScopedSettings();
   const externalBrowser = useExternalBrowserSnapshot(environmentId);
   const pairedCount = externalBrowser?.hosts.length ?? 0;
+
   return (
-    <>
+    <SettingsPageContainer>
       <SurfaceRoutingStrip active="browser" />
       <SurfaceStatusCard
         surface="browser"
@@ -1729,22 +1732,6 @@ function BrowserSurfaceHeader() {
                 : gt`Built-in browser for web pages and previews.`
         }
       />
-    </>
-  );
-}
-
-export function BrowserSettingsPanel() {
-  const subsection = useSettingsSubsection();
-  const searchableSetting = useSearchableSetting();
-  const gt = useGT();
-  const showsExternalBrowsers = useAnyExternalBrowsersEnabled();
-  const desktopOnly = !isElectron;
-  const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
-  const computerUse = useAnyComputerUse();
-
-  return (
-    <SettingsPageContainer>
-      {computerUse ? <BrowserSurfaceHeader /> : null}
       <SettingsSection id="browser-agent-access" title={gt`Agent access`}>
         <AgentBrowserAccessSetting />
       </SettingsSection>
@@ -1785,7 +1772,7 @@ export function BrowserSettingsPanel() {
   );
 }
 
-function DevicesSurfaceHeader() {
+export function DevicesSettingsPanel() {
   const gt = useGT();
   const scope = useSettingsScope();
   const environmentId = scope.environment?.environmentId ?? null;
@@ -1802,7 +1789,7 @@ function DevicesSurfaceHeader() {
         : "attention";
 
   return (
-    <>
+    <SettingsPageContainer>
       <SurfaceRoutingStrip active="device" />
       <SurfaceStatusCard
         surface="device"
@@ -1819,15 +1806,6 @@ function DevicesSurfaceHeader() {
         title={gt`Devices`}
         description={gt`Control and stream iOS Simulators and Android Emulators in the Device panel.`}
       />
-    </>
-  );
-}
-
-export function DevicesSettingsPanel() {
-  const computerUse = useAnyComputerUse();
-  return (
-    <SettingsPageContainer>
-      {computerUse ? <DevicesSurfaceHeader /> : null}
       <DeviceIntegrationSettings />
     </SettingsPageContainer>
   );

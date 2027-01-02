@@ -769,8 +769,13 @@ export function ServerSettingsScreen() {
               )}
             </GroupedSection>
             <ExternalBrowsersSection page={settingsPage} />
-            {!projectSelected && displayTargets.some(({ settings }) => settings.enableCua) ? (
+            {!projectSelected ? (
               <GroupedSection title={m(msg("Computer use"))}>
+                {toggle(
+                  "enableCua",
+                  m(msg("Enable Computer Use")),
+                  m(msg("Let agents inspect and drive native apps on this machine.")),
+                )}
                 {toggle(
                   "allowRemoteComputerControl",
                   m(msg("Allow linked environments")),

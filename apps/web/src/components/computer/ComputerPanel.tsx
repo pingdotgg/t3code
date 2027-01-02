@@ -8,6 +8,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatCleanAppName } from "@t3tools/contracts/computer";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { PreviewAnnotationPayload } from "@t3tools/contracts/ipc";
+import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {
   ActivityIcon,
@@ -18,6 +19,7 @@ import {
   PictureInPicture2,
   PlayIcon,
   SendHorizontalIcon,
+  SettingsIcon,
   SquareIcon,
   XIcon,
 } from "lucide-react";
@@ -37,7 +39,7 @@ import { type ComposerImageAttachment, useComposerDraftStore } from "~/composerD
 import { randomUUID } from "~/lib/utils";
 import { COMPUTER_MINI_PLAYER_SOURCE, usePreviewMiniPlayerStore } from "~/previewMiniPlayerStore";
 import { useRightPanelStore } from "~/rightPanelStore";
-import { computerEnvironment, useComputerSnapshot } from "~/state/computer";
+import { computerEnvironment, useComputerSnapshot, useComputerUseEnabled } from "~/state/computer";
 import { useEnvironmentScope } from "~/state/session";
 import {
   buildSurfaceMediaInputUrl,
@@ -115,7 +117,7 @@ export function ComputerPanel({
   const [annotationNote, setAnnotationNote] = useState("");
   const [attachingAnnotation, setAttachingAnnotation] = useState(false);
 
-  const enabled = snapshot?.enabled === true;
+  const enabled = useComputerUseEnabled(environmentId);
   const host = snapshot?.host;
   const control = snapshot?.control;
   const hasPendingApproval = (snapshot?.pendingApprovals.length ?? 0) > 0;
@@ -583,6 +585,26 @@ export function ComputerPanel({
       ...(modifiers.length > 0 ? { modifiers } : {}),
     });
   };
+
+  if (!enabled) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+        <div className="flex size-10 items-center justify-center rounded-xl border border-border/80 bg-card">
+          <MonitorIcon className="size-5 text-muted-foreground" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-medium text-foreground">{gt`Computer Use is off`}</h3>
+          <p className="max-w-xs text-xs text-muted-foreground">
+            {gt`Turn it on in Settings → Control to let agents view and control desktop apps.`}
+          </p>
+        </div>
+        <Button size="xs" variant="outline" render={<Link to="/settings/computer" />}>
+          <SettingsIcon className="size-3.5" />
+          <span>{gt`Open Control Settings`}</span>
+        </Button>
+      </div>
+    );
+  }
 
   if (snapshot === null) {
     return (

@@ -24,17 +24,6 @@ export function useComputerUseEnabled(environmentId: EnvironmentId): boolean {
   return useAtomValue(computerEnvironment.enabled(environmentId));
 }
 
-const anyComputerUseAtom = Atom.make((get) =>
-  [...get(environmentPresentations.serverConfigsAtom).values()].some(
-    ({ settings }) => settings.enableCua,
-  ),
-);
-
-/** Whether any environment has Computer Use on; its settings page and grouping exist only then. */
-export function useAnyComputerUse(): boolean {
-  return useAtomValue(anyComputerUseAtom);
-}
-
 export function useComputerSnapshot(
   environmentId: EnvironmentId | null,
 ): ComputerStateSnapshot | null {

@@ -561,8 +561,19 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <ExternalBrowsersSection />
-                {!projectSelected && displayTargets.some(({ settings }) => settings.enableCua) ? (
+                {projectSelected ? null : (
                   <SettingsSection title={gt`Computer use`}>
+                    <SettingsSwitchRow
+                      icon="square.grid.2x2"
+                      label={gt`Enable Computer Use`}
+                      subtitle={managedSubtitle(
+                        "enableCua",
+                        gt`Let agents inspect and drive native apps on this machine.`,
+                      )}
+                      value={uniform("enableCua")}
+                      disabled={disabledFor("enableCua")}
+                      onValueChange={(value) => write({ enableCua: value })}
+                    />
                     <SettingsSwitchRow
                       icon="link"
                       label={gt`Allow linked environments`}
@@ -571,11 +582,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         gt`Let agents on other linked machines control native apps here with approval.`,
                       )}
                       value={uniform("allowRemoteComputerControl")}
-                      disabled={disabledFor("allowRemoteComputerControl")}
+                      disabled={disabledFor("allowRemoteComputerControl") || !uniform("enableCua")}
                       onValueChange={(value) => write({ allowRemoteComputerControl: value })}
                     />
                   </SettingsSection>
-                ) : null}
+                )}
                 <AutoSettleSettingsRows write={write} pending={pendingWrites > 0} />
                 <SettingsSection
                   separated

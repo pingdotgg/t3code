@@ -8,7 +8,7 @@ Turn on **Settings → Labs → Your own browsers** for each environment whose a
 
 ## Install the extension
 
-In **Settings → Browser → Your browsers**, choose **Install extension** next to a browser on this computer. For any other browser, open **Other ways to pair**, pick the environment, and choose **Install extension**. On the environment's machine, T3 Code unpacks the extension and shows the folder. For another machine, it shows a command to run there and a link to the `.zip`.
+In **Settings → Control → Browser → Your browsers**, choose **Install extension** next to a browser on this computer. For any other browser, open **Other ways to pair**, pick the environment, and choose **Install extension**. On the environment's machine, T3 Code unpacks the extension and shows the folder. For another machine, it shows a command to run there and a link to the `.zip`.
 
 Then load it:
 
@@ -99,4 +99,4 @@ Safari has neither protection, so it serves an environment only while the switch
 ## Disconnect
 
 - **A thread**: choose **Use built-in preview** in the thread's Browser panel to return the thread to the built-in browser. The mobile app offers it on any thread that uses one of your browsers.
-- **A browser**: choose **Manage** next to it in **Settings → Browser**, then **Disconnect** next to an environment. On the mobile app, choose **Disconnect** in **Settings → Threads → Your browsers**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.
+- **A browser**: choose **Manage** next to it in **Settings → Control → Browser**, then **Disconnect** next to an environment. On the mobile app, choose **Disconnect** in **Settings → Threads → Your browsers**. Paired browsers are also listed in **Settings → Sharing & access**, marked **Browser extension**. A browser you disconnect does not pair again on its own, even when it opens T3 Code: pair it again from **Settings → Control → Browser** or its popup. **Remove** in the extension's popup is remembered the same way for T3 Code on this computer. It only makes the browser forget the environment: its pairing stays listed in **Settings → Sharing & access**, and threads that use it show the browser as offline, until you revoke it there or its access runs out.

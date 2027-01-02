@@ -84,7 +84,6 @@ export interface SettingsSearchItem {
   readonly externalBrowsersOnly?: boolean;
   /** Listed only while the hidden Labs section shows. */
   readonly hiddenOnly?: boolean;
-  readonly computerUseOnly?: boolean;
   readonly agentFeedbackOnly?: boolean;
   readonly textGeneratorsOnly?: boolean;
   readonly secondary?: boolean;
@@ -105,7 +104,6 @@ export interface SettingsSearchAvailability {
   readonly hasDeleteOldToolCallsEnvironment?: boolean;
   readonly hasExternalBrowsersEnvironment?: boolean;
   readonly hiddenSettingsVisible?: boolean;
-  readonly computerUseEnabled?: boolean;
   readonly hasAgentFeedbackEnvironment?: boolean;
   /** An environment without a provider allow-list, which hides text generators. */
   readonly hasTextGeneratorsEnvironment?: boolean;
@@ -179,8 +177,6 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/tools",
       "/settings/threads",
       "/settings/computer",
-      "/settings/browser",
-      "/settings/devices",
       "/settings/scheduled-tasks",
     ],
   },
@@ -199,34 +195,15 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
   },
 ];
 
-const navGroupsWithout = (...hidden: ReadonlyArray<SettingsPath>) =>
-  ALL_SETTINGS_NAV_GROUPS.map((group) => ({
-    ...group,
-    paths: group.paths.filter((path) => !hidden.includes(path)),
-  }));
-
-/** Computer Use groups Browser and Devices under its own entry. Without it they stand alone. */
-const COMPUTER_USE_GROUPED_PATHS = ["/settings/browser", "/settings/devices"] as const;
-
 /** Built once, so the sidebar gets a stable list. */
-const NAV_GROUPS = {
-  standard: navGroupsWithout("/settings/secrets", "/settings/computer"),
-  computerUse: navGroupsWithout("/settings/secrets", ...COMPUTER_USE_GROUPED_PATHS),
-  secrets: navGroupsWithout("/settings/computer"),
-  secretsAndComputerUse: navGroupsWithout(...COMPUTER_USE_GROUPED_PATHS),
-};
+const NAV_GROUPS_WITHOUT_SECRETS = ALL_SETTINGS_NAV_GROUPS.map((group) => ({
+  ...group,
+  paths: group.paths.filter((path) => path !== "/settings/secrets"),
+}));
 
-/**
- * Sidebar groups. Secrets shows only when some environment's server enables secret providers, and
- * Control only while Computer Use is on in one.
- */
-export function settingsNavGroups(shows: {
-  readonly secrets: boolean;
-  readonly computerUse: boolean;
-}) {
-  if (shows.secrets)
-    return shows.computerUse ? NAV_GROUPS.secretsAndComputerUse : NAV_GROUPS.secrets;
-  return shows.computerUse ? NAV_GROUPS.computerUse : NAV_GROUPS.standard;
+/** Sidebar groups. Secrets shows only when some environment's server enables secret providers. */
+export function settingsNavGroups(hasSecretProvidersEnvironment: boolean) {
+  return hasSecretProvidersEnvironment ? ALL_SETTINGS_NAV_GROUPS : NAV_GROUPS_WITHOUT_SECRETS;
 }
 
 export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
@@ -727,13 +704,6 @@ const SETTINGS_ROWS = [
       msg({ context: "settings section about creating worktrees" })`Creation`,
       msg("fast worktree checkout clone apfs copy-on-write cache macos speed"),
     ],
-  },
-  {
-    id: "computer-use",
-    title: msg("Computer Use"),
-    to: "/settings/labs",
-    scope: "environment-defaults",
-    searchTerms: [msg("beta cua desktop native apps screen mouse keyboard control")],
   },
   {
     id: "delete-old-tool-calls",
@@ -1495,12 +1465,19 @@ const SETTINGS_ROWS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "computer-enable",
+    title: msg("Enable Computer Use"),
+    to: "/settings/computer",
+    targetId: "computer-enable",
+    scope: "environment",
+    searchTerms: [msg("computer use cua desktop native apps automatic install driver")],
+  },
+  {
     id: "computer-default-profile",
     title: msg("Default permission profile"),
     to: "/settings/computer",
     targetId: "computer-default-profile",
     scope: "environment",
-    computerUseOnly: true,
     searchTerms: [
       msg("preset pre-approve system wide watch click type full control ask computer use"),
     ],
@@ -1511,7 +1488,6 @@ const SETTINGS_ROWS = [
     to: "/settings/computer",
     targetId: "computer-remote-control",
     scope: "environment",
-    computerUseOnly: true,
     searchTerms: [msg("remote computer control peer link tailscale t3 connect")],
   },
   {
@@ -1520,7 +1496,6 @@ const SETTINGS_ROWS = [
     to: "/settings/computer",
     targetId: "computer-macos-permissions",
     scope: "environment",
-    computerUseOnly: true,
     macOnly: true,
     desktopOnly: true,
     searchTerms: [msg("screen recording accessibility tcc permission helper")],
@@ -2332,7 +2307,6 @@ export function filterAvailableSettingsSearchItems(
       (!item.deleteOldToolCallsOnly || availability.hasDeleteOldToolCallsEnvironment === true) &&
       (!item.externalBrowsersOnly || availability.hasExternalBrowsersEnvironment === true) &&
       (!item.hiddenOnly || availability.hiddenSettingsVisible === true) &&
-      (!item.computerUseOnly || availability.computerUseEnabled === true) &&
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true),

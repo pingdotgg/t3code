@@ -14,7 +14,6 @@ import { usePeerLinkHosts } from "~/state/peerLinks";
 import { useAnyExternalBrowsersEnabled } from "~/state/preview";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
-import { useAnyComputerUse } from "~/state/computer";
 import { isWslSettingsRowVisible } from "./ConnectionsSettings.logic";
 import { isProviderSettingsEnvironmentAvailable } from "@t3tools/client-runtime/provider-instance-settings";
 import {
@@ -69,7 +68,6 @@ export function useAvailableSettingsSearchItems() {
         environment.serverConfig.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ) === true;
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
-  const computerUseEnabled = useAnyComputerUse();
   const showsHiddenSettings = useClientSettings(hiddenSettingsVisible);
   const hasThreadAutoSettlement =
     getThreadAutoSettlementSearchAvailability(environments).eligibleEnvironmentIds.length > 0;
@@ -105,7 +103,6 @@ export function useAvailableSettingsSearchItems() {
     hasDeleteOldToolCallsEnvironment,
     hasExternalBrowsersEnvironment,
     hiddenSettingsVisible: showsHiddenSettings,
-    computerUseEnabled,
     hasAgentFeedbackEnvironment,
     hasTextGeneratorsEnvironment,
     hasPrimaryEnvironment: primaryEnvironmentId !== null,

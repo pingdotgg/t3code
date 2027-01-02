@@ -554,7 +554,6 @@ function settingsSections(input: {
             ...(input.hiddenSettings ? [msg("Fold background updates")] : []),
             msg("Delete old tool calls"),
             msg("Your own browsers"),
-            msg("Computer Use"),
           ],
           open: openPage("Labs"),
         },

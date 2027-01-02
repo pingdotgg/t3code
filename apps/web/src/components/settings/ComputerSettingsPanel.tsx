@@ -8,7 +8,6 @@ import type { CuaInstallStatus } from "@t3tools/contracts/cua";
 import type { DesktopMacPermissionStates } from "@t3tools/contracts/ipc";
 import { type ComputerDefaultPreset, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { Link } from "@tanstack/react-router";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import { CheckIcon, DownloadIcon, RefreshCwIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
@@ -62,6 +61,7 @@ const UNCHECKED_MAC_PERMISSIONS: DesktopMacPermissionStates = {
 const resolveInstallSummary = (
   connected: boolean,
   hasSnapshot: boolean,
+  enabled: boolean,
   running: boolean,
   install: CuaInstallStatus | undefined,
   failure: string | undefined,
@@ -78,6 +78,13 @@ const resolveInstallSummary = (
       tone: "off",
       badge: gt`Disconnected`,
       description: gt`Connect to this environment to manage Computer Use.`,
+    };
+  }
+  if (!enabled) {
+    return {
+      tone: "off",
+      badge: gt`Off`,
+      description: gt`Turn on Computer Use below to let agents see and control desktop apps.`,
     };
   }
   if (!hasSnapshot) {
@@ -241,7 +248,7 @@ export function ComputerSettingsPanel() {
       const next = await window.desktopBridge!.getMacPermissionStates();
       const ready = next.screenRecording === "granted" && next.accessibility === "granted";
       // The server keeps the last start failure until something retries, so retry once grants apply.
-      if (ready && permissionsReadyRef.current !== true && host?.failure !== undefined) {
+      if (ready && permissionsReadyRef.current !== true && enabled && host?.failure !== undefined) {
         void retryDriver();
       }
       permissionsReadyRef.current = ready;
@@ -266,6 +273,7 @@ export function ComputerSettingsPanel() {
   const summary = resolveInstallSummary(
     environmentId !== null,
     snapshot !== null,
+    enabled,
     host?.running === true,
     host?.install,
     host?.failure,
@@ -354,26 +362,6 @@ export function ComputerSettingsPanel() {
     }
   };
 
-  if (!enabled) {
-    return (
-      <SettingsPageContainer>
-        <SurfaceRoutingStrip active="computer" />
-        <SurfaceStatusCard
-          surface="computer"
-          tone="off"
-          badgeLabel={gt`Off`}
-          title={gt`Computer Use`}
-          description={gt`Turn on Computer Use in Settings → Labs to let agents see and control desktop apps.`}
-          action={
-            <Button size="xs" variant="outline" render={<Link to="/settings/labs" />}>
-              {gt`Open Labs`}
-            </Button>
-          }
-        />
-      </SettingsPageContainer>
-    );
-  }
-
   return (
     <SettingsPageContainer>
       <SurfaceRoutingStrip active="computer" />
@@ -386,7 +374,7 @@ export function ComputerSettingsPanel() {
         description={summary.description}
         progress={summary.progress}
         action={
-          macPermissionsSummary === "restart-required" ? (
+          enabled && macPermissionsSummary === "restart-required" ? (
             <Button size="xs" disabled={relaunching} onClick={() => void handleRelaunch()}>
               <RotateCwIcon className="size-3.5" />
               <span>{gt`Restart T3 Code`}</span>
@@ -421,6 +409,35 @@ export function ComputerSettingsPanel() {
         description={gt`Let agents see and control native apps on this machine.`}
       >
         <SettingsRow
+          {...searchableSetting("computer-enable")}
+          serverScoped
+          settingKeys={["enableCua"]}
+          title={gt`Enable Computer Use`}
+          description={gt`Let agents interact with desktop apps. Websites still use the browser.`}
+          resetAction={
+            enabled !== DEFAULT_SERVER_SETTINGS.enableCua ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset Computer Use`}
+                onClick={() =>
+                  void updateSettings({ enableCua: DEFAULT_SERVER_SETTINGS.enableCua })
+                }
+              />
+            ) : null
+          }
+          control={
+            <ScopedSwitch
+              settingKeys={["enableCua"]}
+              checked={enabled}
+              disabled={!canConfigure}
+              onCheckedChange={(checked) => {
+                void updateSettings({ enableCua: checked });
+              }}
+              aria-label={gt`Enable Computer Use`}
+            />
+          }
+        />
+
+        <SettingsRow
           {...searchableSetting("computer-default-profile")}
           serverScoped
           settingKeys={["computerDefaultPreset"]}
@@ -441,7 +458,7 @@ export function ComputerSettingsPanel() {
           control={
             <Select
               value={defaultPreset}
-              disabled={!canManageAccess}
+              disabled={!canManageAccess || !enabled}
               onValueChange={(value) => {
                 if (value === "ask" || value === "view" || value === "act" || value === "full") {
                   void updateSettings({ computerDefaultPreset: value });
@@ -485,7 +502,7 @@ export function ComputerSettingsPanel() {
             <ScopedSwitch
               settingKeys={["allowRemoteComputerControl"]}
               checked={allowRemote}
-              disabled={!canManageAccess}
+              disabled={!canManageAccess || !enabled}
               onCheckedChange={(checked) => {
                 void updateSettings({ allowRemoteComputerControl: checked });
               }}
@@ -602,15 +619,17 @@ export function ComputerSettingsPanel() {
         </SettingsSection>
       ) : null}
 
-      <SurfaceGrantsSection
-        environmentId={environmentId}
-        surface="computer"
-        grants={grants}
-        availableApps={snapshot?.apps}
-        title={gt`Per-app overrides`}
-        description={gt`Give specific apps higher permissions than the default profile above, or revoke saved permissions.`}
-        emptyMessage={gt`No per-app overrides yet. All apps follow your default permission profile above.`}
-      />
+      {enabled ? (
+        <SurfaceGrantsSection
+          environmentId={environmentId}
+          surface="computer"
+          grants={grants}
+          availableApps={snapshot?.apps}
+          title={gt`Per-app overrides`}
+          description={gt`Give specific apps higher permissions than the default profile above, or revoke saved permissions.`}
+          emptyMessage={gt`No per-app overrides yet. All apps follow your default permission profile above.`}
+        />
+      ) : null}
 
       {recentJournal.length > 0 ? (
         <SettingsSection

@@ -42,7 +42,6 @@ export function LabsSettingsPanel() {
         <WorkflowsRow />
         <ExternalBrowsersRow />
         <BackgroundCompactionRow />
-        <ComputerUseRow />
         {isElectron && !isMacPlatform(navigator.platform) ? <KeepRunningInTrayRow /> : null}
         <DeleteOldToolCallsRow />
       </SettingsSection>
@@ -359,29 +358,6 @@ function BackgroundCompactionRow() {
             updateSettings({ backgroundCompactionEnabled: Boolean(checked) })
           }
           aria-label={gt`Background compaction`}
-        />
-      }
-    />
-  );
-}
-
-function ComputerUseRow() {
-  const searchableSetting = useSearchableSetting();
-  const settings = useScopedSettings();
-  const updateSettings = useUpdateScopedSettings();
-  const gt = useGT();
-  return (
-    <SettingsRow
-      serverScoped
-      {...searchableSetting("computer-use")}
-      settingKeys={["enableCua"]}
-      description={gt`Let agents see and control desktop apps.`}
-      control={
-        <ScopedSwitch
-          settingKeys={["enableCua"]}
-          checked={settings.enableCua}
-          onCheckedChange={(checked) => updateSettings({ enableCua: Boolean(checked) })}
-          aria-label={gt`Computer Use`}
         />
       }
     />

@@ -121,12 +121,6 @@ export function SettingsLabsRouteScreen() {
           setting="backgroundCompactionEnabled"
           description={m(backgroundCompactionDescription)}
         />
-        <MachineBetaSection
-          title={gt`Computer Use`}
-          icon="desktopcomputer"
-          setting="enableCua"
-          description={gt`Let agents see and control desktop apps.`}
-        />
         {connected ? null : (
           <Text className="px-2 text-sm text-foreground-muted">
             {gt`Connect an environment to try its betas.`}
@@ -394,8 +388,7 @@ type MachineBetaSetting =
   | "deleteOldToolCalls"
   | "threadGroupsEnabled"
   | "externalBrowsersEnabled"
-  | "backgroundCompactionEnabled"
-  | "enableCua";
+  | "backgroundCompactionEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 function MachineBetaSection({
