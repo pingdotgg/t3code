@@ -26,64 +26,36 @@ login nor a socket handshake authorizes an RPC. Check each method in
 - Saving project scripts requires both `settings:write` and
   `orchestration:operate` on every path. Keep gate scripts out of MCP scheduling.
 
-## The encrypted tunnel and host keys
+## Encrypted tunnel and host keys
 
-A relay or tunnel that terminates TLS (T3 Connect's tunnel, Cloudflare, a reverse proxy) would
-otherwise read every token, prompt and file. Desktop and mobile clients, and environments calling
-a [linked environment](./05_remote.md#peer-links), therefore reach a remote environment through [`/api/e2e/tunnel`](../../apps/server/src/e2ee/E2eeTunnel.ts): each WebSocket
-carries one TLS connection that the environment terminates itself, then hands to its own HTTP
-listener as an accepted connection.
+A hop that terminates TLS (Connect's tunnel, Cloudflare, a proxy) would read every token and prompt.
+Native clients and [linked environments](05_remote.md#peer-links) therefore reach a remote host
+through [`/api/e2e/tunnel`](../../apps/server/src/e2ee/E2eeTunnel.ts): each WebSocket carries one TLS
+connection, which the host terminates and hands to its own HTTP listener.
 
-- **Connections, not requests.** Encrypting each request would mean wrapping every way a client
-  makes one: fetch, sockets, images, players, WebViews, uploads. Each one missed would leak.
-  Instead the client runs a loopback forwarder ([desktop main process](../../apps/desktop/src/e2ee/DesktopE2eeTunnel.ts),
-  native module on mobile), and its base URL points at `127.0.0.1`. Everything above it runs
-  unchanged, so new features are covered without thinking about it.
-- **A pinned key, not a certificate authority.** The environment keeps an ML-DSA-65 key in its secret
-  store and signs a throwaway certificate with it at startup. Clients pin the hash of its public
-  key and ignore chain, name and expiry, so nothing needs renewing. The forwarder reads nothing
-  from the device until the handshake proves that key, so a wrong key never sees a byte.
-- **Post-quantum only, with no fallback.** Both ends offer one key exchange (X25519MLKEM768) and one
-  signature (ML-DSA-65). Traffic recorded at a hop today must stay unreadable if elliptic curves
-  fall, and changing the key's algorithm later would show every device a changed key. Platform TLS
-  can't do both, so the mobile apps bundle OpenSSL and Conscrypt.
-- **The request is still `http://127.0.0.1:<port>`.** The environment treats tunnel connections as
-  unencrypted HTTP, because that is the URL the client addressed and signed its DPoP proofs for.
-  A decrypted connection has no addresses, and a relay's headers stay on the outer upgrade, so code
-  asking where a request came from must read
-  [`tunnelOrigin`](../../apps/server/src/e2ee/tunnelConnections.ts), or a relayed client looks local.
-- **How a device learns the pin.** A pairing link carries it (`#token=…&kp=…`), and that wins: it
-  came from the environment itself. It is kept only once that pairing succeeds. Without one, the device trusts the pin the descriptor
-  advertises on first contact, and keeps it per environment once a handshake proves it. For T3 Connect, the approval code also
-  covers the pin (see [T3 Connect](./06_t3-connect.md)). The pin outlives
-  removing the environment, so a hop can't get a new key trusted by making the user add it again.
-- **No pin means no connection, except over Tailscale.** A descriptor without a pin looks the same
-  whether the environment predates tunnels or a relay stripped it, so a native client refuses it
-  on any route but loopback and the tailnet instead of falling back to plaintext. Environments
-  update more often than clients, so the cost lands where updating is easiest.
-- **The device's end is plaintext on loopback.** Anything that can divert or take over that address
-  reads it, so no proxy may carry loopback requests (Android and Node's `NODE_USE_ENV_PROXY` would),
-  and a client checks that its forwarder still holds the port before a request that carries a token.
-- **A changed key blocks the connection.** A device whose stored pin differs from the one
-  advertised stops with `host-identity-changed`. A reinstalled environment and a hop in the middle
-  look identical from the device, so it never decides alone: it shows the offered key's
-  fingerprint, the environment shows its own under Sharing & access, and "Trust new identity"
-  stores the new pin only when the user chooses. A new pairing link replaces it too.
-- **Each connect proves the key first.** Opening the forwarder runs one handshake with nothing sent
-  over it. A host that passes on the real descriptor but answers the tunnel with another key then
-  blocks the connection as `host-key-unverified`, with no trust action: there is no new key to
-  trust, only something in the middle.
-- **Browsers are out of scope.** A page cannot run a forwarder, and whoever serves its JavaScript
-  could read its keys. Browser traffic stays as safe as the hops it crosses; see
-  [SECURITY.md](../../SECURITY.md).
-- **"Require encryption" turns browsers away.** With `requireEncryptedConnections`, a
-  [router middleware](../../apps/server/src/e2ee/E2eeTunnel.ts) refuses requests that arrived
-  any other way than the tunnel, this machine or the tailnet, except the tunnel, the descriptor
-  and the relay's own routes. cloudflared connects from loopback, so relayed requests are told
-  apart by Cloudflare's headers. The descriptor advertises the switch, so a client that cannot
-  tunnel stops before it sends a code or a token. Unreadable settings count as on. Another local
-  proxy looks like this machine as well, so any forwarding header rules that exemption out unless it
-  names a loopback client. Turning the switch on closes the connections it would refuse.
+- Tunnel connections, not requests. Wrapping each fetch, image, player and WebView would leak the one
+  that was missed. Clients point their base URL at a loopback [forwarder](../../apps/desktop/src/e2ee/DesktopE2eeTunnel.ts)
+  instead. Anything that sends a credential must use that address, never the host's own.
+- Offer only X25519MLKEM768 and ML-DSA-65. Recorded traffic must stay unreadable if elliptic curves
+  fall, and a later change of key algorithm would show every device a changed key. Platform TLS can't
+  do both, so the mobile apps bundle OpenSSL and Conscrypt.
+- Pin the hash of the host's public key. Ignore chain, name and expiry. Prove the key with a handshake
+  before reading anything from the device or storing a pin.
+- Trust a pairing link's pin (`kp`) first, then the stored one, then the descriptor's on first contact.
+  Keep the pin when an environment is removed, or a hop could get a new key trusted on re-adding.
+- A changed key blocks until the user compares fingerprints and trusts it. A reinstall and a hop in the
+  middle look the same. A host that advertises the known key but answers with another gets no trust action.
+- Refuse a host without a pin except over loopback and the tailnet. A relay can strip it from the
+  descriptor, so an older host and an attack look the same.
+- The host sees `http://127.0.0.1:<port>`, which DPoP proofs sign. The connection has no addresses.
+  Read [`tunnelOrigin`](../../apps/server/src/e2ee/tunnelConnections.ts) for the client's, or a relayed
+  client looks local.
+- The device's end is plaintext on loopback. Keep proxies off loopback requests (Android and Node's
+  `NODE_USE_ENV_PROXY` would use them). A stopped forwarder frees its port for any app, so check that
+  it still listens before sending a token.
+- Browsers can't run a forwarder. `requireEncryptedConnections` refuses them everywhere but this machine
+  and the tailnet. Local proxies look like this machine, so any forwarding header that names another
+  client counts as remote. Unreadable settings count as on.
 
 ## Non-standard principals
 

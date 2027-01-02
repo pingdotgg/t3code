@@ -2,10 +2,7 @@ import {
   type EnvironmentConnectionPresentation,
   trustHostKeyPrompt,
 } from "@t3tools/client-runtime/connection";
-import {
-  END_TO_END_ENCRYPTION_DOCS_URL,
-  type GuestLinksEncryptionSwitch,
-} from "@t3tools/client-runtime/guest-links-encryption";
+import { END_TO_END_ENCRYPTION_DOCS_URL } from "@t3tools/client-runtime/guest-links-encryption";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
@@ -62,12 +59,10 @@ export async function showEncryptionKeys(
 }
 
 /**
- * Asks which switch gives way when guest links and Require encryption would both be on; null when
+ * Asks whether guest links stay on when Require encryption is turned on; null when
  * canceled. Android alerts hold three buttons, so the docs link is behind the Encryption keys row.
  */
-export async function chooseGuestLinksEncryption(
-  turningOn: GuestLinksEncryptionSwitch,
-): Promise<"keep-both" | "turn-off-other" | null> {
+export async function chooseGuestLinksEncryption(): Promise<"keep-both" | "turn-off-other" | null> {
   const pressed = await showAlert(
     m(msg("Guest links aren't end-to-end encrypted")),
     m(
@@ -77,12 +72,7 @@ export async function chooseGuestLinksEncryption(
     ),
     [
       { title: m(msg("Cancel")), style: "cancel" },
-      {
-        title:
-          turningOn === "require-encryption"
-            ? m(msg("Turn off guest links"))
-            : m(msg("Turn off Require encryption")),
-      },
+      { title: m(msg("Turn off guest links")) },
       { title: m(msg("Keep both on")) },
     ],
   );

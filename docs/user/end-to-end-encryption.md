@@ -51,7 +51,7 @@ there is no option to trust it. Try another network, or check the proxy or relay
   browser can't hold the machine's key the way the apps do. Its connection is still encrypted on the
   way, like any website over HTTPS, but a relay in between, such as T3 Connect, handles it as
   regular web traffic. Use the desktop or mobile app when that matters to you.
-- **[Guest links](./guest-links.md)**, for the same reason: a guest opens them in a browser.
+- **[Guest links](./remote-access.md#guest-links)**, for the same reason: a guest opens them in a browser.
 - **What a machine says about itself before you connect**: its name, ID, version, and whether it
   requires encryption. Something in between can read this and could change it. The time and size of your traffic are visible too, as with any connection.
 - **Machines running an older T3 Code, over Tailscale.** The apps refuse to reach an older
@@ -68,6 +68,6 @@ connection itself.
 If you forward a port yourself, for example with `ssh -R`, its traffic looks like it comes from the
 machine itself, so this setting does not stop it.
 
-[Guest links](./guest-links.md) can stay on with it. Turning on one while the other is on asks
+[Guest links](./remote-access.md#guest-links) can stay on with it. Turning on one while the other is on asks
 whether to keep both. If you do, guest links are the only connections from other networks that
 aren't end-to-end encrypted.

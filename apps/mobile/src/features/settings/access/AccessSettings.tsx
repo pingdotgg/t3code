@@ -247,7 +247,6 @@ function AccessSwitch(props: {
     const environments = state.writes(on);
     if (id === "encryption" && on && encryptionNeedsGuestLinksChoice(settings, environments)) {
       return confirmGuestLinksEncryption(
-        "require-encryption",
         (choice) => void save(environments, on, choice === "turn-off-other"),
         messages,
       );

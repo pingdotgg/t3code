@@ -1289,11 +1289,17 @@ describe("Spec: Encrypted tunnel", () => {
     httpBaseUrl: relayUrl,
     aliasOrigins: [movedRelayUrl, lan.httpBaseUrl, ...forwarders.values()],
     dpopEnabled: true,
+    capabilities: { repositoryIdentity: true, connectSessionRenewal: true },
   });
   /** `answersAnotherKey` are addresses whose tunnel no longer reaches this host. */
-  const tunnelled = (name: string, answersAnotherKey: ReadonlySet<string> = new Set()) => {
+  const tunnelled = (
+    name: string,
+    answersAnotherKey: ReadonlySet<string> = new Set(),
+    connection?: { readonly directWebSocketHeaders: "dpop" },
+  ) => {
     const story = Story.make({
       name,
+      ...(connection === undefined ? {} : { connection }),
       initialCloudAccount: { accountId: "account-1" },
       hosts: [box],
       extraLayer: Layer.succeed(ClientCapabilities.E2eeTunnel, {
@@ -1326,27 +1332,44 @@ describe("Spec: Encrypted tunnel", () => {
     Story.Client.awaitConnected(box, { minGeneration: 1 }),
   ];
 
-  it.effect("sends no credential outside the tunnel over T3 Connect or a learned LAN address", () =>
-    tunnelled("tunnel-all-routes")(
-      ...connect,
-      Auth.setRelayDpop(box, { expiresInMs: 120_000 }),
-      Story.Connection.pushDiscovery(box, {
-        directEndpoints: [{ httpBaseUrl: lan.httpBaseUrl, kind: "lan" }],
-      }),
-      Story.Client.awaitConnected(box, { minGeneration: 2 }),
-      Story.HttpAuth.respond(box, "session", { kind: "unauthenticated-once-then-ok" }),
-      Story.HttpAuth.fetch(box, "session", { auth: "current-prepared" }),
-      Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
-      Auth.setRelayDpop(box, { expiresInMs: -1_000 }),
-      Story.advance("3600 seconds"),
-      Story.do("only descriptor reads left the tunnel", (state) =>
-        Effect.gen(function* () {
-          const prepared = yield* state.currentPrepared(box.environmentId);
-          expect(prepared).toMatchObject({
-            httpBaseUrl: expect.stringContaining("127.0.0.1:4103"),
-            addressHttpBaseUrl: expect.stringContaining("192.168.1.88"),
-            e2eeTunnelPin: pin,
-          });
+  it.effect.each([
+    { socket: "a ticket", connection: undefined },
+    { socket: "headers", connection: { directWebSocketHeaders: "dpop" } },
+  ] as const)(
+    "sends no credential outside the tunnel, with $socket for the socket",
+    ({ connection, socket }) =>
+      tunnelled(`tunnel-all-routes-${socket}`, undefined, connection)(
+        ...connect,
+        Auth.setRelayDpop(box, { expiresInMs: 120_000 }),
+        Story.Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: lan.httpBaseUrl, kind: "lan" }],
+        }),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Story.HttpAuth.respond(box, "session", { kind: "unauthenticated-once-then-ok" }),
+        Story.HttpAuth.fetch(box, "session", { auth: "current-prepared" }),
+        Story.HttpAuth.expectSuccess(Story.HttpAuth.SESSION),
+        Auth.setRelayDpop(box, { expiresInMs: -1_000 }),
+        Story.advance("3600 seconds"),
+        Story.do("the connection uses the tunnel", (state) =>
+          Effect.gen(function* () {
+            expect(yield* state.currentPrepared(box.environmentId)).toMatchObject({
+              httpBaseUrl: expect.stringContaining("127.0.0.1:4103"),
+              addressHttpBaseUrl: expect.stringContaining("192.168.1.88"),
+              e2eeTunnelPin: pin,
+            });
+            expect(
+              state.host(box).sockets.some(({ url }) => !new URL(url).searchParams.has("wsTicket")),
+            ).toBe(connection !== undefined);
+          }),
+        ),
+        // The host renews it then, which takes the saved token and the account's own.
+        Auth.setRelay(box, { connectFault: { kind: "unavailable" } }),
+        Auth.setRelayDpop(box, { expiresInMs: -1_000 }),
+        Auth.startAttempt(box, { as: "outage", kind: "dpop" }),
+        Story.settle(),
+        Story.advance("12 seconds"),
+        Auth.expectAttempt("outage", { sharedToken: { count: 1 } }),
+        Story.do("only descriptor reads left the tunnel", (state) => {
           const host = state.host(box);
           const outside = host.httpRequests.filter(
             ({ url }) => new URL(url).hostname !== "127.0.0.1",
@@ -1354,16 +1377,18 @@ describe("Spec: Encrypted tunnel", () => {
           expect(new Set(outside.map(({ pathname }) => pathname))).toEqual(
             new Set(["/.well-known/t3/environment"]),
           );
-          expect(host.sockets.map(({ url }) => new URL(url).hostname)).not.toContain(
-            "192.168.1.88",
+          expect(new Set(host.sockets.map(({ url }) => new URL(url).hostname))).toEqual(
+            new Set(["127.0.0.1"]),
           );
-          expect(host.sockets.every(({ url }) => new URL(url).hostname === "127.0.0.1")).toBe(true);
-          expect(
-            host.httpRequests.filter(({ pathname }) => pathname === "/oauth/token").length,
-          ).toBeGreaterThan(1);
+          const renewals = host.httpRequests.filter(
+            ({ body, pathname }) =>
+              pathname === "/oauth/token" && new URLSearchParams(body ?? "").has("account_token"),
+          );
+          expect(renewals.map(({ url }) => new URL(url).origin)).toContain(
+            forwarders.get(relayUrl),
+          );
         }),
       ),
-    ),
   );
 
   it.effect("mints again when a cached T3 Connect address now answers with another key", () => {
