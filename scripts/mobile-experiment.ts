@@ -283,11 +283,14 @@ function reportAgain(directory: string) {
 async function hosts() {
   const ref = values["hosts-ref"] ?? "HEAD";
   const machines = await startHosts(hostOptions(await git("rev-parse", `${ref}^{commit}`), true));
-  for (const host of machines.hosts)
-    NodeProcess.stdout.write(`${await host.pairUrl(`http://${lanAddress()}:${host.port}`)}\n`);
-  log("Press Ctrl-C to stop them and delete their data.");
-  await interrupt.promise.catch(() => {});
-  await machines.stop();
+  try {
+    for (const host of machines.hosts)
+      NodeProcess.stdout.write(`${await host.pairUrl(`http://${lanAddress()}:${host.port}`)}\n`);
+    log("Press Ctrl-C to stop them and delete their data.");
+    await interrupt.promise.catch(() => {});
+  } finally {
+    await machines.stop();
+  }
 }
 
 async function main() {

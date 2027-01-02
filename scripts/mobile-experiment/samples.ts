@@ -29,7 +29,8 @@ export interface Sample {
   readonly reached: number;
   readonly configHits: number;
   readonly configMisses: number;
-  /** The machines that missed, where the recording can tell. */
+  /** Which machines hit and missed, where the recording can tell. */
+  readonly hitBy: ReadonlyArray<string>;
   readonly missedBy: ReadonlyArray<string>;
   readonly requests: number;
   readonly sockets: number;
@@ -122,16 +123,17 @@ function countConfigs(js: ReadonlyArray<Event>) {
   const origins = new Map(js.filter(named("ws:open")).map((event) => [event.s, event.origin]));
   const routes = new Map(js.filter(named("route")).map((event) => [event.origin, str(event.env)]));
   const seen = new Set<unknown>();
+  const hitBy: string[] = [];
   const missedBy: string[] = [];
-  let hits = 0;
   for (const event of js) {
     if (event.e !== "ws:frame" || seen.has(event.s) || !requests.has(`${event.s}:${event.id}`))
       continue;
     seen.add(event.s);
-    if ("snapshotUnchanged" in ((event.kinds ?? {}) as object)) hits += 1;
-    else missedBy.push(routes.get(origins.get(event.s)) ?? "unknown");
+    const machine = routes.get(origins.get(event.s)) ?? "unknown";
+    const hit = "snapshotUnchanged" in ((event.kinds ?? {}) as object);
+    (hit ? hitBy : missedBy).push(machine);
   }
-  return { hits, missedBy };
+  return { hitBy, missedBy };
 }
 
 export function readSample(recording: Recording, expected: Expected): Sample {
@@ -204,8 +206,9 @@ export function readSample(recording: Recording, expected: Expected): Sample {
     missing,
     machines,
     reached: Math.min(...read.map(({ reached }) => reached)),
-    configHits: config.hits,
+    configHits: config.hitBy.length,
     configMisses: config.missedBy.length,
+    hitBy: config.hitBy,
     missedBy: config.missedBy,
     requests: js.filter(named("ws:request")).length,
     sockets: js.filter(named("ws:open")).length,

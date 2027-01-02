@@ -330,12 +330,21 @@ function iphone({ hardwareProperties }: ConnectedIphone): Phone {
         await copy("from", appId, `Documents/${FOLDER}/${path}`, file);
         return NodeFS.readFileSync(file, "utf8");
       }).catch(() => null),
-    // devicectl cannot delete a file. Without a request the recorder does nothing, once the app that
-    // still has the last one in memory is gone.
+    // devicectl cannot delete a file. An empty request is none, once the app that still has the last
+    // one in memory is gone.
     remove: async (appId) => {
       await write(appId, "request.json", "{}");
-      await start("--terminate-existing", appId);
-      await start("com.apple.Preferences");
+      const { runningProcesses } = (await devicectl("device", "info", "processes", ...device)) as {
+        readonly runningProcesses: ReadonlyArray<{
+          readonly executable?: string;
+          readonly processIdentifier: number;
+        }>;
+      };
+      for (const { executable, processIdentifier } of runningProcesses) {
+        if (executable?.endsWith("/T3CodeDev.app/T3CodeDev") !== true) continue;
+        const pid = ["--pid", String(processIdentifier), "--kill"];
+        await devicectl("device", "process", "terminate", ...device, ...pid);
+      }
     },
     launch: (appId, url) =>
       start("--terminate-existing", ...(url === undefined ? [] : ["--payload-url", url]), appId),

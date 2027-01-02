@@ -179,8 +179,9 @@ export async function runExperiment(options: RunOptions) {
       const old = oldMachines(sample);
       if (old.length > options.oldHosts)
         return `The machines run different T3 versions: ${[...new Set(Object.values(sample.versions))].join(", ")}.`;
-      const checked = sample.configHits + sample.configMisses - old.length;
-      const missed = sample.missedBy.filter((environmentId) => !old.includes(environmentId)).length;
+      const isChecked = (environmentId: string) => !old.includes(environmentId);
+      const missed = sample.missedBy.filter(isChecked).length;
+      const checked = missed + sample.hitBy.filter(isChecked).length;
       // Machines change their own config now and then. From another commit, nearly all of them miss.
       return missed > Math.ceil(checked / 3)
         ? `${missed} of ${checked} machines resent their whole config.`

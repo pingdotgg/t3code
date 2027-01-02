@@ -163,15 +163,15 @@ async function freePort(): Promise<number> {
 export async function startHosts(options: HostsOptions) {
   const { commit, count, threads, delays, lan } = options;
   const root = await checkout(commit);
-  NodeFS.mkdirSync(NodePath.join(root, "scripts/mobile-experiment"), { recursive: true });
-  NodeFS.copyFileSync(
-    NodePath.join(import.meta.dirname, "seed.ts"),
-    NodePath.join(root, "scripts/mobile-experiment/seed.ts"),
-  );
   const release = await acquireLock("seed", `pid ${NodeProcess.pid}`);
   const indexes = Array.from({ length: count }, (_, index) => index);
   let seeds: Seed[];
   try {
+    NodeFS.mkdirSync(NodePath.join(root, "scripts/mobile-experiment"), { recursive: true });
+    NodeFS.copyFileSync(
+      NodePath.join(import.meta.dirname, "seed.ts"),
+      NodePath.join(root, "scripts/mobile-experiment/seed.ts"),
+    );
     seeds = await inParallel(indexes, 4, (index) => seedHost(root, commit, threads, index));
   } finally {
     release();
