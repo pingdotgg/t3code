@@ -318,6 +318,15 @@ interface OpenBlock {
   publishedFor?: ThreadState["subagent"];
 }
 
+/** A user Stop met a lost event stream, so work the gap hid is found and stopped once it is back. */
+interface StopSweep {
+  readonly owner: OrchestrationV2ProviderThread["appThreadId"];
+  /** The turn that was stopped. A later turn owns what it launches. */
+  readonly turn: ActiveTurn | undefined;
+  started: boolean;
+  readonly done: Deferred.Deferred<void>;
+}
+
 interface ThreadState {
   readonly sessionId: string;
   providerThread: OrchestrationV2ProviderThread;
@@ -359,6 +368,9 @@ interface ThreadState {
   stoppedEndAhead: boolean;
   /** Execution starts seen; lets a check that awaited OpenCode notice a run that began meanwhile. */
   starts: number;
+  /** User Stops still being carried out. */
+  stopsInFlight: number;
+  stopSweep?: StopSweep;
   /** Sends cut off before OpenCode queued them, by ID. True once it queued one after its turn ended. */
   readonly abortedSends: Map<string, boolean>;
   /** Where OpenCode runs the session. The agent can move it away from the thread's own cwd. */
@@ -826,6 +838,10 @@ const executionFailure = (error: EventOf<"session.execution.failed">["data"]["er
   });
 
 const INTERRUPT_TIMEOUT = 10_000;
+/** A stopped run can launch work until it ends, so a sweep repeats until nothing of the thread runs. */
+const STOP_SWEEP_PASSES = 6;
+const STOP_SWEEP_SPACING = "1 second";
+const STOP_SWEEP_TIMEOUT = "30 seconds";
 const INSTRUCTIONS_KEY = "t3-code";
 const RECONNECT_ATTEMPTS = 5;
 const RECONNECT_DELAY = Duration.seconds(2);
@@ -1328,6 +1344,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       lateStart: false,
       stoppedEndAhead: false,
       starts: 0,
+      stopsInFlight: 0,
       abortedSends: new Map(),
       directory,
       directoryInvalidation: undefined,
@@ -5212,6 +5229,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
 
     // Terminal events are volatile; reconnects lose events and restarted servers cannot end lost executions.
     let streamFailure: string | undefined;
+    /** Event streams lost so far; tells a Stop that one was lost and reopened while it ran. */
+    let outages = 0;
     /** While reconnecting: the new stream is open, so nothing OpenCode does from here on is missed. */
     let resubscribed = false;
     let reconnected = yield* Deferred.make<void>();
@@ -5236,6 +5255,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       streamFailure = message;
       yield* Deferred.succeed(reconnected, undefined);
       for (const state of threads.values()) {
+        if (state.stopSweep !== undefined) yield* Deferred.succeed(state.stopSweep.done, undefined);
         const failure = makeProviderFailure({ message, class: "transport_error" });
         yield* finishTurn(state, { status: "failed", failure }, "broken");
       }
@@ -5912,6 +5932,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.gen(function* () {
             turnWaiting = yield* Deferred.make<void>();
             streamFailure = "The OpenCode event stream was lost. Reconnecting.";
+            outages += 1;
             resubscribed = false;
             yield* lock.withPermit(
               Effect.forEach(
@@ -5956,6 +5977,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 for (const state of threads.values()) {
                   const turn = state.active;
                   if (turn?.heldEnd?.marker !== undefined) yield* reconcileSteers(state, turn);
+                  yield* startStopSweep(state);
                 }
               }),
             );
@@ -7123,6 +7145,194 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (owned()) yield* stopStrays(state);
     });
 
+    // Stop reaches only the work known when it is pressed, and a lost stream hides launches. This
+    // finds them and repeats Stop's own pass, off the reconnect, so no other thread waits for it.
+    const sweepStopped = Effect.fn("OpenCode2Adapter.sweepStopped")(function* (
+      state: ThreadState,
+      sweep: StopSweep,
+    ) {
+      // Another thread can import the session. A later turn, or this one going on after a Stop
+      // that found nothing to end, owns what it launches.
+      const owned = () =>
+        threads.get(state.sessionId) === state &&
+        ownedBy(state.sessionId, sweep.owner) &&
+        (state.active === undefined || (state.active === sweep.turn && state.active.interrupted));
+      const below = new Map<string, boolean>();
+      const parents = new Map<string, string | undefined>();
+      const cancelled = new Set<string>();
+      /** Whether a session T3 has not loaded descends from the stopped thread. */
+      const isBelow = Effect.fnUntraced(function* (sessionId: string) {
+        const path: Array<string> = [];
+        let result = false;
+        for (let current: string | undefined = sessionId; current !== undefined;) {
+          const owner = ownerOf(current) ?? strays.get(current);
+          const known =
+            owner === undefined ? below.get(current) : sessionsOf(state).includes(owner);
+          if (known !== undefined) {
+            result = known;
+            break;
+          }
+          path.push(current);
+          const info: Session.Info | undefined = yield* client.session
+            .get({ sessionID: Session.ID.make(current) })
+            .pipe(
+              Effect.timeout(INVENTORY_TIMEOUT),
+              Effect.catchTags({ SessionNotFoundError: () => Effect.undefined }),
+            );
+          parents.set(current, info?.parentID);
+          current = info?.parentID;
+        }
+        for (const id of path) below.set(id, result);
+        return result;
+      });
+      const pass = Effect.gen(function* () {
+        const active = yield* client.session.active().pipe(Effect.timeout(ACTIVE_CHECK_TIMEOUT));
+        const loaded: Array<ThreadState> = [];
+        const unloaded: Array<string> = [];
+        for (const sessionId of Object.keys(active)) {
+          const session = threads.get(sessionId);
+          if (session !== undefined) {
+            if (session !== state && sessionsOf(state).includes(session)) loaded.push(session);
+          } else if (yield* isBelow(sessionId)) {
+            unloaded.push(sessionId);
+          }
+        }
+        yield* recoverShells(state).pipe(Effect.ignore({ log: true }));
+        yield* placeRemainingShells([state]);
+        const scripts =
+          compareSemverVersions(connection.version, "2.3.1") < 0
+            ? []
+            : (yield* connection
+                .runningScripts(state.sessionId, true)
+                .pipe(Effect.timeout(INVENTORY_TIMEOUT))).data.filter(
+                (job) => !cancelled.has(job.id),
+              );
+        const loose: Array<string> = [];
+        const found = yield* lock.withPermit(
+          Effect.sync(() => {
+            if (!owned()) return false;
+            const sessions = sessionsOf(state);
+            for (const job of scripts) {
+              const caller = threads.get(job.sessionID);
+              if (caller === undefined) loose.push(job.id);
+              else if (sessions.includes(caller)) caller.scriptJobs.add(job.id);
+            }
+            // Stopped as strays: no call of a turn tracks them, and their reports must start no run.
+            for (const childId of unloaded) {
+              const parent = announced.get(childId)?.parentID ?? parents.get(childId);
+              announced.delete(childId);
+              childOwners.delete(childId);
+              strays.set(childId, state);
+              threads.get(parent ?? "")?.stoppedChildren.add(childId);
+            }
+            return (
+              state.sessionId in active ||
+              loaded.length > 0 ||
+              unloaded.length > 0 ||
+              scripts.length > 0 ||
+              [...shells.values()].some((shell) => shell.running && sessions.includes(shell.state))
+            );
+          }),
+        );
+        if (!found) return true;
+        for (const id of loose) {
+          cancelled.add(id);
+          yield* connection
+            .cancelScript(id)
+            .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.ignore({ log: true }));
+        }
+        // A subagent that woke unseen has neither a running call nor a known run for Stop to end.
+        for (const session of loaded) {
+          if (!owned()) break;
+          if (
+            busy.has(session.sessionId) ||
+            session.subagent === undefined ||
+            isOrchestrationV2WorkActive(session.subagent.call.status)
+          )
+            continue;
+          yield* client.session
+            .interrupt({ sessionID: Session.ID.make(session.sessionId) })
+            .pipe(
+              Effect.catchTags({ SessionNotFoundError: () => Effect.void }),
+              Effect.timeout(INTERRUPT_TIMEOUT),
+              Effect.ignore({ log: true }),
+            );
+        }
+        if (owned()) yield* stopBackground(state, sweep.owner, state.active?.stoppedJobs);
+        return false;
+      });
+      for (let passes = 0; passes < STOP_SWEEP_PASSES; passes += 1) {
+        if (passes > 0) yield* Effect.sleep(STOP_SWEEP_SPACING);
+        if (streamFailure !== undefined) yield* Deferred.await(reconnected);
+        if (!owned()) return;
+        const clean = yield* pass.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not look for work an OpenCode Stop missed.", cause).pipe(
+              Effect.as(false),
+            ),
+          ),
+        );
+        if (clean) return;
+      }
+      yield* Effect.logWarning("OpenCode still ran work of a stopped thread after a reconnect.");
+    });
+
+    const startStopSweep = Effect.fnUntraced(function* (state: ThreadState) {
+      const sweep = state.stopSweep;
+      if (
+        sweep === undefined ||
+        sweep.started ||
+        state.stopsInFlight > 0 ||
+        streamFailure !== undefined
+      )
+        return;
+      sweep.started = true;
+      yield* sweepStopped(state, sweep).pipe(
+        Effect.timeout(STOP_SWEEP_TIMEOUT),
+        Effect.ignore({ log: true }),
+        Effect.ensuring(
+          Effect.suspend(() => {
+            if (state.stopSweep === sweep) delete state.stopSweep;
+            return Deferred.succeed(sweep.done, undefined);
+          }),
+        ),
+        Effect.forkIn(sessionScope),
+      );
+    });
+
+    /** Runs a user Stop, and has a sweep follow it if the event stream was lost at any point of it. */
+    const sweepingAfter = <A, E, R>(
+      { providerThread, requestRuntimeRestart }: ProviderAdapter.ProviderAdapterInterruptInput,
+      stop: Effect.Effect<A, E, R>,
+    ) =>
+      Effect.suspend(() => {
+        const sessionId = providerThread.nativeThreadRef?.nativeId ?? "";
+        const state = threads.get(sessionId);
+        const owner = providerThread.appThreadId;
+        if (state === undefined || requestRuntimeRestart !== true || !ownedBy(sessionId, owner)) {
+          return stop;
+        }
+        const before = outages;
+        const turn = state.active;
+        state.stopsInFlight += 1;
+        const note = () => {
+          if (streamFailure === undefined && outages === before) return;
+          if (state.stopSweep === undefined || state.stopSweep.started) {
+            state.stopSweep = { owner, turn, started: false, done: Deferred.makeUnsafe<void>() };
+          }
+        };
+        note();
+        return stop.pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              note();
+              state.stopsInFlight -= 1;
+              return startStopSweep(state);
+            }),
+          ),
+        );
+      });
+
     const listSkills = (location: { readonly directory: string }) =>
       client.skill.list({ location }).pipe(
         Effect.timeout(INVENTORY_TIMEOUT),
@@ -7556,6 +7766,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (streamFailure !== undefined) {
             yield* Deferred.succeed(turnWaiting, undefined);
             yield* Deferred.await(reconnected).pipe(Effect.timeout(RECONNECT_WAIT), Effect.ignore);
+          }
+          // What a sweep finds running belongs to the stopped turn only until this one launches work.
+          const sweep = threads.get(
+            turnInput.providerThread.nativeThreadRef?.nativeId ?? "",
+          )?.stopSweep;
+          if (sweep !== undefined) {
+            yield* Deferred.await(sweep.done).pipe(
+              Effect.timeout(STOP_SWEEP_TIMEOUT),
+              Effect.ignore,
+            );
           }
           // Before the turn is announced: Stop can cancel a start only until then.
           if (
@@ -8096,7 +8316,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }
         },
         (effect, interruptInput) =>
-          effect.pipe(
+          sweepingAfter(interruptInput, effect).pipe(
             Effect.mapError((cause) =>
               isProviderAdapterError(cause)
                 ? cause

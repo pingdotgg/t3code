@@ -271,10 +271,16 @@ export const make: Effect.Effect<OpenCode2Client["Service"], never, HttpClient.H
             }),
             runningScripts: Effect.fn("OpenCode2Client.runningScripts")(function (
               sessionID: string,
+              descendants?: boolean,
             ) {
               return authenticated
                 .get(`${baseUrl}/api/experimental/job`, {
-                  urlParams: { sessionID, kind: "codemode", status: "running" },
+                  urlParams: {
+                    sessionID,
+                    kind: "codemode",
+                    status: "running",
+                    ...(descendants === true ? { descendants: "true" } : {}),
+                  },
                 })
                 .pipe(
                   Effect.flatMap(HttpClientResponse.filterStatusOk),

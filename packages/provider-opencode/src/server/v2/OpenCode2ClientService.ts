@@ -100,8 +100,10 @@ export interface OpenCode2Api {
   readonly shellJobs?: (
     sessionID: string,
   ) => Effect.Effect<typeof ShellJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;
+  /** `descendants` also lists the scripts of the session's subagents, at any depth. */
   readonly runningScripts: (
     sessionID: string,
+    descendants?: boolean,
   ) => Effect.Effect<typeof ScriptJobs.Type, HttpClientError.HttpClientError | Schema.SchemaError>;
   readonly cancelScript: (id: string) => Effect.Effect<void, HttpClientError.HttpClientError>;
   readonly imageJobs: (
