@@ -2269,6 +2269,16 @@ const make = Effect.gen(function* () {
         )
       )
         return true;
+      // Settling cancels queued automatic runs, except a captain's. Archiving checks the queue itself.
+      const waitsForQueue = input.action === "settle" && records.thread.captain == null;
+      // Queued PR notices keep an older ordinal while later messages run ahead of them.
+      if (
+        waitsForQueue &&
+        records.runs.some(
+          (candidate) => candidate.status === "queued" && candidate.ordinal < run.ordinal,
+        )
+      )
+        return false;
       // A message removed from the queue, or moved into this turn by Send now, leaves a run that
       // never started. It did nothing, so it does not supersede the request.
       const following = records.runs.filter(
@@ -2295,8 +2305,8 @@ const make = Effect.gen(function* () {
           return true;
         }
         if (
-          following.some(
-            (candidate) => candidate.status !== "queued" && !isTerminalRunStatus(candidate.status),
+          following.some((candidate) =>
+            candidate.status === "queued" ? waitsForQueue : !isTerminalRunStatus(candidate.status),
           )
         )
           return false;
