@@ -434,6 +434,10 @@ it("never rules out a message whose rendered text has the query", () => {
     ["请看**/tmp/app.ts**的实现", "看app.ts"],
     ["`src/foo.ts`の変更 and `lib/foo.ts`", "srcの変更"],
     ["foo` /tmp/bar `", "foobar"],
+    ["`src/main.ts#L10C1-L12C3`を確認", "L10–12を確認"],
+    ['![資料](/tmp/report.pdf "資料")の修正', "report.pdfの修正"],
+    ["![資料][1]の修正\n\n[1]: /tmp/report.pdf", "report.pdfの修正"],
+    ["<p>見 <img src=/tmp/report.pdf alt=x>の修正</p>", "report.pdfの修正"],
     ["Use ＄design now", "Design Tool"],
     ["na&iuml;ve", "naïve"],
   ] as const) {
@@ -452,8 +456,9 @@ it("never rules out a message whose rendered text has the query", () => {
       " ",
     ),
     ..."src/foo.ts lib/foo.ts /tmp/bar.ts ~/foo.ts ../foo.ts:12:3 C:\\tmp\\foo.ts".split(" "),
-    ..."[foo.ts](lib/foo.ts) ![foo](a.png) \\*foo <br> ( , | - #".split(" "),
+    ..."[foo.ts](lib/foo.ts) ![foo](/tmp/a.png) \\*foo <br> ( , | - #".split(" "),
     "my dir/foo.ts",
+    '![foo](/tmp/a.png "my title")',
   ];
   for (let run = 0; run < 400; run++) {
     const text = `${Array.from({ length: 5 }, () => {

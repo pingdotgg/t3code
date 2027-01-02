@@ -379,16 +379,17 @@ function markdownThreadFindText(
   return segments;
 }
 
-// Rendering adds text only for these: entities, percent escapes, footnote numbers and citations.
-const ADDS_TEXT = /&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:/i;
+// Rendering adds text for entities, percent escapes, footnote numbers and citations. `#L1C2-L3C4`
+// shows `L1–3`, and an unquoted HTML attribute can end at a plain space.
+const ADDS_TEXT =
+  /&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:|#L\d+(?:C\d+)?[-\u2013]L?\d+C\d|<(?:a|img)\s[^<>]*=\s*[^\s"'<>]/i;
 const foldMarks = (text: string) =>
   foldThreadSearchCase(text.normalize("NFD")).replace(/\p{M}+/gu, "");
-/** Words with `|` for punctuation between them. Code spans drop spaces next to their backticks. */
+/** The words, with `|` between them where rendering may hide text: anywhere but at plain spaces. */
 const sourceWords = (text: string) =>
-  foldMarks(text)
-    .replace(/\s+/g, " ")
-    .replace(/ ?` ?/g, "`")
-    .replace(/[^\s\p{L}\p{N}]+/gu, "|");
+  `|${foldMarks(text)
+    .replace(/[\t ]+/g, " ")
+    .replace(/[^\p{L}\p{N}]{2,}|[^\p{L}\p{N} ]/gu, "|")}|`;
 
 /** The words of a message's Markdown source, or `undefined` where rendering adds other text. */
 export function threadFindSourceWords(
@@ -413,13 +414,13 @@ export function threadFindSourceWords(
 
 /**
  * Tells from {@link threadFindSourceWords} whether the rendered text can hold `query`, so a search
- * parses only those messages. Otherwise rendering only drops text, and what it drops starts and
- * ends with punctuation. So each rendered word is part of a source word, or is joined from source
- * words that touch punctuation where they meet, as in `[foo](url)**bar**`.
+ * parses only those messages. Otherwise rendering only drops text, and never part of a word or just
+ * a plain space. So each rendered word is part of a source word, or is joined from source words
+ * with more than a plain space beside them where they meet, as in `[foo](url "title")**bar**`.
  */
 export function threadFindSourceFilter(query: string, folders: readonly (string | undefined)[]) {
   // A file chip can show the names of parent folders.
-  const folderWords = `|${sourceWords(folders.join("|"))}|`;
+  const folderWords = sourceWords(folders.join("|"));
   const queryWords = (foldMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
     // It also turns `:12:3` into `L12:C3`.
     (word) => !/^[lc](?:\d|$)/.test(word),
