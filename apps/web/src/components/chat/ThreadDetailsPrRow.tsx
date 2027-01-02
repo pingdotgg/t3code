@@ -1,3 +1,4 @@
+import { useAtomMount } from "@effect/atom-react";
 import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
@@ -20,9 +21,11 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useState, type MouseEvent as ReactMouseEvent } from "react";
 
 import type { ComposerThreadTarget } from "~/composerDraftStore";
+import { useIntentTarget } from "~/hooks/useIntentTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
@@ -85,6 +88,8 @@ import {
   THREAD_DETAILS_PANEL_SPLIT_SEPARATOR_CLASS,
 } from "./threadDetailsPanelStyles";
 
+const NO_INTENT_ATOM = Atom.make(undefined);
+
 // A null checks response is settled; polling cannot find checks.
 const isSettledWithoutChecks = (result: AsyncResult.AsyncResult<unknown, unknown>) =>
   result._tag === "Success" && result.value === null;
@@ -101,6 +106,7 @@ export function ThreadDetailsPrRow({
   onActed,
   onStopWatching,
   composerTarget,
+  listed = false,
 }: {
   environmentId: EnvironmentId;
   pr: ThreadPr;
@@ -114,6 +120,8 @@ export function ThreadDetailsPrRow({
   onStopWatching?: (() => void) | undefined;
   /** Fix and Resolve write here instead of checking the pull request out in a new thread. */
   composerTarget?: ComposerThreadTarget | undefined;
+  /** One of the thread's other pull requests: once merged, not read again after each turn. */
+  listed?: boolean;
 }) {
   const gt = useGT();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
@@ -132,10 +140,20 @@ export function ThreadDetailsPrRow({
   const detailAtom =
     reference === null
       ? null
-      : pullRequestEnvironment.detail({
+      : pullRequestEnvironment[listed ? "listedDetail" : "detail"]({
           environmentId,
           input: { ...reference, allowStale: false },
         });
+  // A merged listed row holds its detail; its card and a click should show the current one.
+  const [intent, setIntent] = useIntentTarget<true>(() => listed);
+  useAtomMount(
+    intent === null || reference === null
+      ? NO_INTENT_ATOM
+      : pullRequestEnvironment.detail({
+          environmentId,
+          input: { ...reference, allowStale: false },
+        }),
+  );
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
@@ -143,7 +161,10 @@ export function ThreadDetailsPrRow({
     serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
-      ? pullRequestEnvironment.checks({ environmentId, input: reference })
+      ? pullRequestEnvironment[listed ? "listedChecks" : "checks"]({
+          environmentId,
+          input: reference,
+        })
       : null;
   const checksData = useEnvironmentQuerySelector(checksAtom, selectEnvironmentQueryData);
   const checksSettledEmpty = useEnvironmentQuerySelector(checksAtom, isSettledWithoutChecks);
@@ -570,8 +591,20 @@ export function ThreadDetailsPrRow({
           size="sm"
           part={wrap ? "title" : part}
           aria-label={openAriaLabel}
-          onPointerEnter={preloadPullRequestDetailPanel}
-          onFocus={preloadPullRequestDetailPanel}
+          onPointerEnter={() => {
+            preloadPullRequestDetailPanel();
+            setIntent(true);
+          }}
+          onPointerLeave={(event) => {
+            if (event.currentTarget !== document.activeElement) setIntent(null);
+          }}
+          onFocus={() => {
+            preloadPullRequestDetailPanel();
+            setIntent(true);
+          }}
+          onBlur={(event) => {
+            if (!event.currentTarget.matches(":hover")) setIntent(null);
+          }}
           onClick={onOpen}
           onAuxClick={onOpen}
         />

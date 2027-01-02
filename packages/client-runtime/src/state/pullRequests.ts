@@ -43,6 +43,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import * as Clock from "effect/Clock";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -68,6 +69,7 @@ import type { PullRequestRefreshLog } from "./pullRequestRefreshes.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { canPerformPullRequestAction } from "../pullRequestActions.ts";
+import { hasUnfinishedPullRequestChecks } from "../pullRequestChecks.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
@@ -96,6 +98,8 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
+/** Bounds how long a listed merged pull request can show a title that was edited on the host. */
+const LISTED_DETAIL_MAX_AGE_MS = 30 * 60_000;
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
@@ -1590,9 +1594,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   const activity = (target: Parameters<typeof heldActivity>[0]) =>
     activityReaders(heldActivity(target));
   const detailAnswerAtoms = Atom.family((_key: string) =>
-    Atom.make<{ readonly value: PullRequestDetail; readonly version: number } | null>(null).pipe(
-      Atom.setIdleTTL(5 * 60_000),
-    ),
+    Atom.make<{
+      readonly value: PullRequestDetail;
+      readonly version: number;
+      readonly at: number;
+    } | null>(null).pipe(Atom.setIdleTTL(5 * 60_000)),
   );
   const detailAnswers = normalizePullRequestQuery((target) =>
     detailAnswerAtoms(JSON.stringify(target)),
@@ -1613,11 +1619,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         refreshIntervalMs: 65_000,
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
-          Effect.sync(() => {
+          Effect.map(Clock.currentTimeMillis, (at) => {
             // Cache reads bypass onAnswer, and server freshness stays separate from local readbacks.
             registry.update(detailAnswers(target), (previous) => ({
               value,
               version: (previous?.version ?? 0) + 1,
+              at,
             }));
             for (const node of registry.getNodes().keys()) {
               if (typeof node !== "string")
@@ -1698,6 +1705,51 @@ export function createPullRequestEnvironmentAtoms<R, E>(
   );
   const detailReadVersion = normalizePullRequestQuery((target) =>
     detailReadVersions([detail(target), detailAnswers(target)]),
+  );
+  // Null while the pull request still has to be read: nothing final yet, or too long ago.
+  const settledDetails = Atom.family((answer: ReturnType<typeof detailAnswers>) =>
+    Atom.make((get) => {
+      const latest = get(answer);
+      if (
+        latest === null ||
+        latest.value.state !== "merged" ||
+        hasUnfinishedPullRequestChecks(latest.value.checks)
+      )
+        return null;
+      // oxlint-disable-next-line effecttsgo/global-date -- Runs in an atom, outside an Effect runtime.
+      const remainingMs = latest.at + LISTED_DETAIL_MAX_AGE_MS - Date.now();
+      if (remainingMs <= 0) return null;
+      // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
+      const handle = setTimeout(() => get.refreshSelf(), remainingMs);
+      get.addFinalizer(() => clearTimeout(handle));
+      return latest;
+    }),
+  );
+  const listedDetails = Atom.family((source: ReturnType<typeof detail>) =>
+    Atom.family((answer: ReturnType<typeof detailAnswers>) =>
+      Atom.readable(
+        (get): Atom.Type<typeof source> => {
+          const settled = get(settledDetails(answer));
+          if (settled !== null)
+            return AsyncResult.success(settled.value, { timestamp: settled.at });
+          const live = get(source);
+          const latest = get(answer);
+          // The query's own cache is gone by the time a settled answer is read again.
+          return latest !== null && Option.isNone(AsyncResult.value(live))
+            ? AsyncResult.success(latest.value, { waiting: live.waiting, timestamp: latest.at })
+            : live;
+        },
+        (refresh) => refresh(source),
+      ),
+    ),
+  );
+  /**
+   * Detail for a row in a list of linked pull requests. A merged one lets go of its query, so
+   * hundreds of rows do not all read the host again after every turn. It still follows the
+   * answers of any view that reads `detail`.
+   */
+  const listedDetail = normalizePullRequestQuery((target) =>
+    listedDetails(detail(target))(detailAnswers(target)),
   );
   const previewPersistence = persistQuery(PullRequestPreview);
   const previewQuery = (label: string) =>
@@ -1926,6 +1978,31 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       },
     ),
   );
+  const listedChecksReaders = Atom.family((source: ReturnType<typeof checks>) =>
+    Atom.family((answer: ReturnType<typeof detailAnswers>) =>
+      Atom.readable(
+        (get): Atom.Type<typeof source> => {
+          const settled = get(settledDetails(answer));
+          if (settled === null) return get(source);
+          if (settled.value.checks.length > 0) return AsyncResult.initial();
+          // A host whose checks could not be read also answers a detail with none.
+          const held = get.once(source);
+          return held._tag === "Success" &&
+            !held.waiting &&
+            !hasUnfinishedPullRequestChecks(held.value?.checks ?? [])
+            ? held
+            : get(source);
+        },
+        (refresh) => refresh(source),
+      ),
+    ),
+  );
+  /** The checks beside `listedDetail`, read only while that has none or is not final. */
+  const listedChecks = normalizePullRequestQuery((target) =>
+    listedChecksReaders(checks(target))(
+      detailAnswers({ ...target, input: { ...target.input, allowStale: false } }),
+    ),
+  );
   const acceptEdit = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
@@ -2016,6 +2093,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     }),
     detail,
     detailReadVersion,
+    listedDetail,
+    listedChecks,
     preview,
     previewCard,
     checks,

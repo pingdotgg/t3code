@@ -1,9 +1,27 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestRef } from "@t3tools/contracts/pullRequest";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { expect, it } from "@effect/vitest";
+import { vi } from "vite-plus/test";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { AVAILABLE_CONNECTION_STATE, PrimaryConnectionTarget } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+import * as PullRequestRefreshes from "./pullRequestRefreshes.ts";
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
+  createPullRequestEnvironmentAtoms,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
@@ -596,3 +614,146 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
     false,
   );
 });
+
+it.effect("a list's merged rows are read again on demand or with age, not after each turn", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+    const environmentId = EnvironmentId.make("environment");
+    const projectId = ProjectId.make("project");
+    const target = new PrimaryConnectionTarget({
+      environmentId,
+      label: "Environment",
+      httpBaseUrl: "https://environment.example.test",
+      wsBaseUrl: "wss://environment.example.test",
+    });
+    const reads = yield* Queue.unbounded<string>();
+    const refreshLog = yield* SubscriptionRef.make(EMPTY_PULL_REQUEST_REFRESH_LOG);
+    let title = "Old";
+    const pullRequests = {
+      merged: { number: 1, state: "merged", checks: [{ status: "success" }] },
+      opened: { number: 2, state: "merged", checks: [{ status: "success" }] },
+      open: { number: 3, state: "open", checks: [{ status: "success" }] },
+      awaitingApproval: { number: 4, state: "merged", checks: [{ status: "action-required" }] },
+      withoutChecks: { number: 5, state: "merged", checks: [] },
+    };
+    // Like a socket, never answers while the query atom still builds.
+    const answer = <A>(read: string, value: () => A) =>
+      Queue.offer(reads, read).pipe(
+        Effect.andThen(Effect.promise(() => Promise.resolve())),
+        Effect.map(value),
+      );
+    const session = {
+      initialConfig: Effect.succeed({ environment: { capabilities: {} } }),
+      client: {
+        [WS_METHODS.pullRequestsDetail]: ({ number }: PullRequestRef) =>
+          answer(`detail ${number}`, () => ({
+            ...Object.values(pullRequests).find((pullRequest) => pullRequest.number === number),
+            title,
+          })),
+        [WS_METHODS.pullRequestsChecks]: ({ number }: PullRequestRef) =>
+          answer(`checks ${number}`, () => ({
+            state: "merged",
+            checks: [{ status: "success" }],
+          })),
+      },
+    };
+    const supervisor = {
+      target,
+      state: yield* SubscriptionRef.make({
+        ...AVAILABLE_CONNECTION_STATE,
+        desired: true,
+        phase: "connected",
+        generation: 1,
+      }),
+      session: yield* SubscriptionRef.make(Option.some(session)),
+    } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"];
+    const provide = Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+    const atoms = createPullRequestEnvironmentAtoms(
+      Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, {
+            entries: yield* SubscriptionRef.make(new Map([[environmentId, { target }]])),
+            run: (_: EnvironmentId, effect: Effect.Effect<unknown>) => provide(effect),
+            followStream: (_: EnvironmentId, stream: Stream.Stream<unknown>) =>
+              Stream.provideService(
+                stream,
+                EnvironmentSupervisor.EnvironmentSupervisor,
+                supervisor,
+              ),
+            stateChanges: () => SubscriptionRef.changes(supervisor.state),
+          } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]),
+          Layer.succeed(PullRequestRefreshes.PullRequestRefreshes, {
+            logs: () => SubscriptionRef.changes(refreshLog),
+          } as unknown as PullRequestRefreshes.PullRequestRefreshes["Service"]),
+          Layer.succeed(
+            PullRequestDiffLoader.PullRequestDiffLoader,
+            {} as PullRequestDiffLoader.PullRequestDiffLoader["Service"],
+          ),
+        ),
+      ),
+    );
+    const registry = AtomRegistry.make({
+      scheduleTask: (task) => {
+        let cancelled = false;
+        queueMicrotask(() => {
+          if (!cancelled) task();
+        });
+        return () => {
+          cancelled = true;
+        };
+      },
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+    const of = (number: number) => ({
+      environmentId,
+      input: { projectId, host: "github.com", repository: "acme/web", number, allowStale: false },
+    });
+    const settled = <A, E>(atom: Atom.Atom<AsyncResult.AsyncResult<A, E>>) =>
+      AtomRegistry.getResult(registry, atom, { suspendOnWaiting: true });
+    const rows = Object.values(pullRequests).map(({ number }) => atoms.listedDetail(of(number)));
+    const mergedRow = rows[0]!;
+    const openedRow = rows[1]!;
+    const opened = atoms.detail(of(2));
+    const recoveredChecks = atoms.listedChecks(of(5));
+    for (const atom of [...rows, opened, atoms.listedChecks(of(1)), recoveredChecks])
+      registry.mount(atom);
+    yield* Effect.forEach([...rows, opened, recoveredChecks], settled);
+    expect((yield* Queue.takeAll(reads)).toSorted()).toEqual([
+      "checks 1",
+      "checks 5",
+      "detail 1",
+      "detail 2",
+      "detail 3",
+      "detail 4",
+      "detail 5",
+    ]);
+
+    // Drain the microtask removal of the queries the merged rows let go of.
+    yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
+
+    title = "Renamed by the agent";
+    yield* SubscriptionRef.update(refreshLog, (log) =>
+      appendPullRequestRefreshLog(log, { revision: 1, reason: "turn", scope: { projectId } }),
+    );
+    const afterTurn = yield* Queue.takeN(reads, 3);
+    expect(afterTurn.toSorted()).toEqual(["detail 2", "detail 3", "detail 4"]);
+    expect((yield* settled(opened)).title).toBe(title);
+    expect((yield* settled(openedRow)).title).toBe(title);
+    expect((yield* settled(mergedRow)).title).toBe("Old");
+    expect((yield* settled(recoveredChecks))?.checks).toHaveLength(1);
+    expect(yield* Queue.clear(reads)).toEqual([]);
+
+    // Resting on the row reads the live detail beside it.
+    const leave = registry.mount(atoms.detail(of(1)));
+    expect(yield* Queue.take(reads)).toBe("detail 1");
+    yield* settled(atoms.detail(of(1)));
+    expect((yield* settled(mergedRow)).title).toBe(title);
+    leave();
+
+    title = "Renamed again";
+    vi.advanceTimersByTime(30 * 60_000);
+    while ((yield* Queue.take(reads)) !== "detail 1");
+    expect((yield* settled(mergedRow)).title).toBe(title);
+  }),
+);

@@ -147,9 +147,13 @@ it.effect("reads maintainer edits and changes them through the update command", 
   }),
 );
 
-it.effect.each(["notes", "web"] as const)(
-  "shows a description an agent of a project without a remote edited during its turn (%s ref)",
-  (refProject) =>
+it.effect.each([
+  ["notes", "open"],
+  ["web", "open"],
+  ["web", "merged"],
+] as const)(
+  "shows a description an agent of a project without a remote edited during its turn (%s ref, %s)",
+  ([refProject, state]) =>
     Effect.gen(function* () {
       let body = "Old description";
       const service = yield* makeService({
@@ -159,7 +163,7 @@ it.effect.each(["notes", "web"] as const)(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            getChangeRequest: () => Effect.sync(() => hostedChangeRequest(body)),
+            getChangeRequest: () => Effect.sync(() => ({ ...hostedChangeRequest(body), state })),
           }),
         ],
       });

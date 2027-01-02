@@ -30,12 +30,13 @@ export function resolvePullRequestDetailChecks(
   };
 }
 
+/** A check awaiting approval can still run. */
+export const hasUnfinishedPullRequestChecks = (checks: ReadonlyArray<PullRequestCheck>): boolean =>
+  checks.some((check) => check.status === "pending" || check.status === "action-required");
+
 /** Checks still running are worth a tighter poll than a settled head. */
 export function pullRequestChecksRefreshIntervalMs(
   checks: ReadonlyArray<PullRequestCheck>,
 ): number {
-  return checks.length === 0 ||
-    checks.some((check) => check.status === "pending" || check.status === "action-required")
-    ? 45_000
-    : 60_000;
+  return checks.length === 0 || hasUnfinishedPullRequestChecks(checks) ? 45_000 : 60_000;
 }
