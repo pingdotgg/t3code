@@ -95,7 +95,7 @@ export function LinkedThread(props: {
   const gt = useGT();
   const m = useMessages();
   const via = useEnvironmentLabel(surface.viaEnvironmentId) ?? gt`this environment`;
-  const { view, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
+  const { view, syncing, error, retry } = useLinkedThreadView(panelRef, surface, props.visible);
   const [turnItemSource] = useState(() => linkedThreadItemSource(surface));
   const label = surface.label;
   const projection = view?.thread.projection ?? null;
@@ -175,7 +175,7 @@ export function LinkedThread(props: {
       {gt`Open this thread on ${{ label }} to see this visual.`}
     </p>
   ));
-  const working = projection !== null && isLinkedThreadWorking(projection);
+  const working = isLinkedThreadWorking(projection, failure);
   const historyControls: MessagesTimelineHistoryControls | undefined =
     view === null || view.thread.historyCursor === null
       ? undefined
@@ -230,6 +230,8 @@ export function LinkedThread(props: {
           // No ":" so the timeline finds no environment thread behind the key.
           threadKey={`linked-${encodeURIComponent(surface.id)}`}
           projection={projection}
+          syncing={syncing}
+          stale={failure !== null}
           historyControls={historyControls}
           turnItemSource={turnItemSource}
           attachmentUrls={noAttachmentUrls}

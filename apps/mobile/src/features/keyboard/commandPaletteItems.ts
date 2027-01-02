@@ -3,7 +3,7 @@ import { insertLead } from "@t3tools/client-runtime/state/thread-search";
 import {
   foldSearchQuery,
   isMessagePhraseMatch,
-  isWholeNameMatch,
+  isNamePhraseMatch,
   PALETTE_SECONDARY_LIMIT,
   PALETTE_THREAD_LIMIT,
   rankSearchGroups,
@@ -19,6 +19,7 @@ export interface CommandPaletteItem {
   readonly key: string;
   readonly kind: "action" | "project" | "thread";
   readonly project?: EnvironmentProject;
+  readonly offline?: boolean | undefined;
   readonly title: string;
   readonly detail?: string;
   readonly searchTerms: ReadonlyArray<string>;
@@ -43,7 +44,8 @@ export interface CommandPaletteResult extends CommandPaletteItem {
 }
 
 /**
- * Whole names and exact message phrases precede weaker matches, as in the web palette.
+ * Names holding the whole query, then exact message phrases, precede weaker matches,
+ * as in the web palette.
  */
 export function filterCommandPaletteItems(
   items: ReadonlyArray<CommandPaletteItem>,
@@ -87,7 +89,7 @@ export function filterCommandPaletteItems(
         )
       : [],
   );
-  const wholeNames: CommandPaletteResult[] = [];
+  const namePhrases: CommandPaletteResult[] = [];
   const ranked: CommandPaletteResult[] = [];
   for (const { group, ranked: entries } of groups) {
     const limit =
@@ -101,8 +103,8 @@ export function filterCommandPaletteItems(
       (left, right) => Number(left.item.secondary ?? false) - Number(right.item.secondary ?? false),
     )) {
       if (remaining === 0) break;
-      const wholeName = !item.secondary && phraseKeys.size > 0 && isWholeNameMatch(match.quality);
-      if (!wholeName && phraseKeys.has(item.key)) continue;
+      const namePhrase = !item.secondary && phraseKeys.size > 0 && isNamePhraseMatch(match.quality);
+      if (!namePhrase && phraseKeys.has(item.key)) continue;
       const matchHint = match.explain?.();
       const result = {
         ...item,
@@ -110,13 +112,13 @@ export function filterCommandPaletteItems(
         ...(matchHint ? { matchHint } : {}),
         ...(match.contextOnly ? { contextOnly: true } : {}),
       };
-      (wholeName ? wholeNames : ranked).push(result);
+      (namePhrase ? namePhrases : ranked).push(result);
       remaining -= 1;
     }
   }
   if (actionsOnly || messageMatchKeys.length === 0) return ranked;
 
-  const listed = new Set([...wholeNames, ...ranked].map((item) => item.key));
+  const listed = new Set([...namePhrases, ...ranked].map((item) => item.key));
   const threadByKey = new Map(
     items.filter((item) => item.kind === "thread").map((item) => [item.key, item]),
   );
@@ -132,9 +134,9 @@ export function filterCommandPaletteItems(
   const lead = ranked.some((item) => item.contextOnly)
     ? fromMessages.find((item) => item.key === leadKey)
     : undefined;
-  if (lead === undefined) return [...wholeNames, ...phrases, ...ranked, ...fromMessages];
+  if (lead === undefined) return [...namePhrases, ...phrases, ...ranked, ...fromMessages];
   return [
-    ...wholeNames,
+    ...namePhrases,
     ...phrases,
     ...insertLead(ranked, { ...lead, leads: true }, (item) => item.contextOnly === true),
     ...fromMessages.filter((item) => item !== lead),

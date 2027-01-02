@@ -20,8 +20,18 @@ export function WorkLogBlock({
   );
 }
 
-export function WorkLogRows({ children }: { children: ReactNode }) {
-  return <View className="gap-px">{children}</View>;
+export function WorkLogRows({
+  children,
+  onLayout,
+}: {
+  children: ReactNode;
+  onLayout?: ComponentProps<typeof View>["onLayout"];
+}) {
+  return (
+    <View className="gap-px" onLayout={onLayout}>
+      {children}
+    </View>
+  );
 }
 
 export function WorkLogIconSlot({ children }: { children: ReactNode }) {

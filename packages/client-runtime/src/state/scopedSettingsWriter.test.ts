@@ -202,12 +202,27 @@ describe("scoped settings writer", () => {
       expect(await failures(settings, reset, settings)).toBe(1);
     });
 
-    it("accepts a revoke, which no saved setting mirrors", async () => {
-      const { write } = writer({ update: async () => DEFAULT_SERVER_SETTINGS });
-      const result = await write([server], (current) =>
-        planEnvironmentPatches(current, () => ({ revokeCodexMcpToolApprovals: [] })),
-      );
-      expect(result.failedEnvironments).toEqual([]);
+    it("reports a tool approval revoke only when the server kept the approval", async () => {
+      const approval = {
+        projectId,
+        instanceId: ProviderInstanceId.make("codex"),
+        server: "t3-code" as const,
+        tool: "read_file",
+      };
+      const settings = { ...DEFAULT_SERVER_SETTINGS, codexMcpToolApprovals: [approval] };
+      const revoke = async (kept: boolean) => {
+        const { write } = writer({
+          update: async ({ input }) =>
+            kept ? settings : applyServerSettingsPatch(settings, input.patch),
+          copy: () => settings,
+        });
+        const result = await write([environment("Server", settings)], (current) =>
+          planEnvironmentPatches(current, () => ({ revokeCodexMcpToolApprovals: [approval] })),
+        );
+        return result.failedEnvironments.length;
+      };
+      expect(await revoke(false)).toBe(0);
+      expect(await revoke(true)).toBe(1);
     });
   });
 
@@ -378,6 +393,38 @@ describe("scoped settings writer", () => {
         enableAgentBrowserAccess: false,
         removeAgentCreditsOnMerge: true,
       });
+    });
+
+    it("keeps a reopened model picker on the latest choice until newer settings arrive", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const replies: ServerSettings[] = [];
+      const { registry, write } = writer({
+        update: async ({ input }) => {
+          const saved = applyServerSettingsPatch(replies.at(-1) ?? copy, input.patch);
+          replies.push(saved);
+          return saved;
+        },
+        copy: () => copy,
+      });
+      const model = { instanceId: ProviderInstanceId.make("codex"), model: "gpt" };
+      const pick = (defaultModelSelection: typeof model | null) =>
+        write([environment("Server", copy)], (current) =>
+          planScopedSettingsPatch(checkout, current, { defaultModelSelection }),
+        );
+      const shown = () =>
+        applyPendingScopedWrites(
+          [environment("Server", copy)],
+          registry.get(pendingScopedWritesAtom),
+        )[0]!.serverConfig.settings.projectSettingsOverrides[projectId]?.defaultModelSelection;
+
+      const first = pick(model);
+      const second = pick(null);
+      expect(shown()).toBeNull();
+      await Promise.all([first, second]);
+      expect(shown()).toBeNull();
+      // Another client picks the model this one just left.
+      copy = replies[0]!;
+      expect(shown()).toEqual(model);
     });
 
     it("shows every queued edit, and drops an earlier edit once its save fails", async () => {

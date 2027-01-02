@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
@@ -64,19 +65,23 @@ function phaseStatusLabel(phase: SubagentWorkflowGroup["phases"][number]) {
 }
 
 function WorkflowMemberRow({
+  environmentId,
   member,
   providerInstanceId,
   provider,
   providers,
   providerEntries,
+  anyInstanceBadge,
   driver,
   onOpen,
 }: {
+  environmentId: EnvironmentId;
   member: RuntimeSubagent;
   providerInstanceId: ProviderInstanceId;
   provider: ServerProvider | undefined;
   providers: ReadonlyArray<ServerProvider> | undefined;
   providerEntries: ReadonlyArray<ProviderInstanceEntry>;
+  anyInstanceBadge: boolean;
   driver: ProviderDriverKind | undefined;
   onOpen: (threadId: string, intent: SideThreadOpenIntent) => void;
 }) {
@@ -102,6 +107,7 @@ function WorkflowMemberRow({
             driver={driver}
             provider={provider}
             providerEntries={providerEntries}
+            anyInstanceBadge={anyInstanceBadge}
             status={member.status}
           />
           <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
@@ -110,7 +116,7 @@ function WorkflowMemberRow({
           <span className="sr-only">{member.status}</span>
           {member.cached || member.startedAt ? (
             <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
-              <WorkflowMemberElapsed member={member} />
+              <WorkflowMemberElapsed environmentId={environmentId} member={member} />
             </span>
           ) : null}
         </TooltipTrigger>
@@ -124,7 +130,7 @@ function WorkflowMemberRow({
             provider={provider}
             providers={providers}
             driver={driver}
-            elapsed={<WorkflowMemberElapsed member={member} />}
+            elapsed={<WorkflowMemberElapsed environmentId={environmentId} member={member} />}
             status={member.status}
             result={member.result ?? member.error}
             progress={member.progress}
@@ -136,24 +142,28 @@ function WorkflowMemberRow({
 }
 
 export function ThreadLineageWorkflowRow({
+  environmentId,
   group,
   header,
   providerInstanceId,
   provider,
   providers,
   providerEntries,
+  anyInstanceBadge,
   driver,
   onOpenThread,
   onStop,
   stopping,
   stopDisabled,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly group: SubagentWorkflowGroup;
   readonly header: ReactNode;
   readonly providerInstanceId: ProviderInstanceId;
   readonly provider: ServerProvider | undefined;
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
+  readonly anyInstanceBadge: boolean;
   readonly driver: ProviderDriverKind | undefined;
   readonly onOpenThread: (threadId: string, intent: SideThreadOpenIntent) => void;
   readonly onStop?: (() => void) | undefined;
@@ -251,7 +261,7 @@ export function ThreadLineageWorkflowRow({
                         )}`}
                       </span>
                       <span className="shrink-0 text-2xs font-normal tabular-nums empty:hidden">
-                        <AgentElapsed agent={phaseElapsed(phase)} />
+                        <AgentElapsed environmentId={environmentId} agent={phaseElapsed(phase)} />
                       </span>
                     </>
                   }
@@ -262,12 +272,14 @@ export function ThreadLineageWorkflowRow({
                   <ul className="m-0 list-none p-0">
                     {phase.members.map((member) => (
                       <WorkflowMemberRow
+                        environmentId={environmentId}
                         key={member.id}
                         member={member}
                         providerInstanceId={providerInstanceId}
                         provider={provider}
                         providers={providers}
                         providerEntries={providerEntries}
+                        anyInstanceBadge={anyInstanceBadge}
                         driver={driver}
                         onOpen={onOpenThread}
                       />
@@ -279,12 +291,14 @@ export function ThreadLineageWorkflowRow({
           })}
           {group.unphasedMembers.map((member) => (
             <WorkflowMemberRow
+              environmentId={environmentId}
               key={member.id}
               member={member}
               providerInstanceId={providerInstanceId}
               provider={provider}
               providers={providers}
               providerEntries={providerEntries}
+              anyInstanceBadge={anyInstanceBadge}
               driver={driver}
               onOpen={onOpenThread}
             />

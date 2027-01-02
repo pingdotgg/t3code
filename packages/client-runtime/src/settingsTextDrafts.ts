@@ -1,6 +1,6 @@
 /** Text typed into the fields of a settings page and not saved yet. */
 export interface SettingsTextDrafts<Key extends string> {
-  /** What the text is saved to: another selection drops what was typed for the last one. */
+  /** What the text is saved to. The page saves it before another selection replaces it. */
   readonly targetsKey: string;
   readonly texts: Partial<
     Record<
@@ -46,6 +46,25 @@ export function withSettingsTextDraft<Key extends string>(
     drafts?.targetsKey === targetsKey ? drafts.texts : {};
   const over = new Set(texts[key]?.over).add(edit.over);
   return { targetsKey, texts: { ...texts, [key]: { text: edit.text, over: [...over] } } };
+}
+
+/**
+ * Notes the texts of a save, so a server that reports one back late does not count as someone
+ * else's change over what was typed since.
+ */
+export function withSentTexts<Key extends string>(
+  drafts: SettingsTextDrafts<Key>,
+  patch: Partial<Record<Key, string>>,
+): SettingsTextDrafts<Key> {
+  const texts = { ...drafts.texts };
+  for (const key of Object.keys(patch) as Key[]) {
+    const draft = texts[key];
+    const sent = patch[key];
+    if (draft !== undefined && sent !== undefined) {
+      texts[key] = { ...draft, over: [...new Set(draft.over).add(sent)] };
+    }
+  }
+  return { ...drafts, texts };
 }
 
 /** Drops the texts of `sent` once `patch` is saved, but not one typed while the save ran. */

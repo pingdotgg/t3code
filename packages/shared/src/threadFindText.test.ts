@@ -1,5 +1,10 @@
 import { expect, it } from "vite-plus/test";
-import { searchableMessageSegments, searchablePlanSegments } from "./threadFindText.ts";
+import {
+  searchableMessageSegments,
+  searchablePlanSegments,
+  threadFindSourceFilter,
+  threadFindSourceWords,
+} from "./threadFindText.ts";
 
 it("skips the footnotes label that only screen readers get", () => {
   const text = "Release notes are out.[^1]\n\n[^1]: Footnotes live here.";
@@ -343,12 +348,16 @@ it.each([
   ],
   ["See [docs](x) now", ["See docs now"], ["See docs now"]],
   ["See [docs] now\n\n[docs]: x", ["See docs now"], ["See docs now"]],
-])("keeps literal brackets in %j and still parses links", (text, user, assistant) => {
-  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
-  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
-    assistant,
-  );
-});
+  ['Try :codex-followup[Run]{prompt="retry"}', ["Try Run"], ["Try Run"]],
+])(
+  "keeps literal brackets in %j and still parses links and directives",
+  (text, user, assistant) => {
+    expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+    expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+      assistant,
+    );
+  },
+);
 
 it.each([
   ["+12 ms\n-3 ms", ["+12 ms", " -3 ms"], ["+12 ms -3 ms"]],
@@ -403,4 +412,60 @@ it("keeps inline and prose drive paths as written on a host that cannot open the
   expect(searchableMessageSegments(message, "/work", [], undefined, true)).toEqual([
     "Open app.ts · C:/work · L42, a.md and app.ts · work/src.",
   ]);
+});
+
+it("never rules out a message whose rendered text has the query", () => {
+  const skills = [{ name: "design", displayName: "Design Tool" }];
+  const render = (text: string) =>
+    searchableMessageSegments(
+      { role: "assistant", text, streaming: false },
+      "/work/app",
+      skills,
+      undefined,
+      true,
+      "/home/ada",
+    )!.join("\n");
+  const canShow = (text: string, query: string) => {
+    const words = threadFindSourceWords({ role: "assistant", text, context: undefined }, skills);
+    return words === undefined || threadFindSourceFilter(query, ["/work/app", "/home/ada"])(words);
+  };
+  for (const [text, query] of [
+    ["[東京](https://example.com)[大学](https://example.com)", "東京大学"],
+    ["请看**/tmp/app.ts**的实现", "看app.ts"],
+    ["`src/foo.ts`の変更 and `lib/foo.ts`", "srcの変更"],
+    ["foo` /tmp/bar `", "foobar"],
+    ["`src/main.ts#L10C1-L12C3`を確認", "L10–12を確認"],
+    ['![資料](/tmp/report.pdf "資料")の修正', "report.pdfの修正"],
+    ["![資料][1]の修正\n\n[1]: /tmp/report.pdf", "report.pdfの修正"],
+    ["<p>見 <img src=/tmp/report.pdf alt=x>の修正</p>", "report.pdfの修正"],
+    ["Use ＄design now", "Design Tool"],
+    ["na&iuml;ve", "naïve"],
+  ] as const) {
+    expect(render(text)).toContain(query);
+    expect(canShow(text, query), query).toBe(true);
+  }
+  expect(canShow("**foo** [bar](https://example.com)", "absent")).toBe(false);
+
+  let seed = 1;
+  const pick = <T>(items: readonly T[]) => {
+    seed = (seed * 48_271) % 2_147_483_647;
+    return items[seed % items.length]!;
+  };
+  const pieces = [
+    ..."foo bar2 東京 café [foo](https://a.test) [大学][1] <b>bar</b> <https://a.test/foo>".split(
+      " ",
+    ),
+    ..."src/foo.ts lib/foo.ts /tmp/bar.ts ~/foo.ts ../foo.ts:12:3 C:\\tmp\\foo.ts".split(" "),
+    ..."[foo.ts](lib/foo.ts) ![foo](/tmp/a.png) \\*foo <br> ( , | - #".split(" "),
+    "my dir/foo.ts",
+    '![foo](/tmp/a.png "my title")',
+  ];
+  for (let run = 0; run < 400; run++) {
+    const text = `${Array.from({ length: 5 }, () => {
+      const mark = pick(["", "**", "_", "~~", "`", "`` "]);
+      return mark + pick(pieces) + [...mark].toReversed().join("") + pick(["", "", " ", "\n"]);
+    }).join("")}\n\n[1]: https://a.test`;
+    for (const word of render(text).match(/[\p{L}\p{N}]+/gu) ?? [])
+      expect(canShow(text, word.slice(pick([0, 1, 2]))), `${word} in ${text}`).toBe(true);
+  }
 });

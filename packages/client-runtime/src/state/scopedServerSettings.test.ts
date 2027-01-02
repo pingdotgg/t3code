@@ -3,20 +3,20 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
+import { scopedSettingsAreMixed } from "../scopedSettings.ts";
+import { settingAvailability } from "../settingSwitch.ts";
 import {
   listProjectOverrides,
   planAutoSettleSettingsSync,
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
-  settingAvailability,
   settingsFilterScope,
-  type ScopedSettingsEnvironment,
   toggleSettingsEnvironment,
 } from "./scopedServerSettings.ts";
 
@@ -625,15 +625,14 @@ describe("environments that refuse a setting", () => {
   });
 
   it("disables a control only when every environment refuses", () => {
-    const some = [laptop, locked].map((environment: ScopedSettingsEnvironment) => ({
-      environment,
-    }));
-    expect(settingAvailability(some, ["defaultAutoPull"], canWrite)).toEqual({
+    const some = resolveScopedSettingsTargets(all, [laptop, locked]);
+    const access = { checkouts: null, canWrite };
+    expect(settingAvailability(some, ["defaultAutoPull"], access, mSource)).toEqual({
       targets: [some[0]],
       disabled: false,
       note: "Can't change Server",
     });
-    expect(settingAvailability(some.slice(1), ["defaultAutoPull"], canWrite)).toEqual({
+    expect(settingAvailability(some.slice(1), ["defaultAutoPull"], access, mSource)).toEqual({
       targets: [some[1]],
       disabled: true,
       note: "Managed by Example Corp.",

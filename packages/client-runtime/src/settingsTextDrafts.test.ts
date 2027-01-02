@@ -3,6 +3,7 @@ import { expect, it } from "vite-plus/test";
 import {
   forgetSavedTextDrafts,
   readSettingsTextDrafts,
+  withSentTexts,
   withSettingsTextDraft,
 } from "./settingsTextDrafts.ts";
 
@@ -33,6 +34,9 @@ it("keeps text typed while saves run, whether they fail or not, and forgets a sa
   const second = type(first, "fix/", "feat/");
   const third = type(second, "chore/", "fix/");
   expect(patchOver(third, "t3")).toEqual({ prefix: "chore/" });
+  // A save the server has not reported yet still shows the old value; its late report is ours.
+  const late = type(withSentTexts(type(null, "feat/", "t3"), { prefix: "feat/" }), "fix/", "t3");
+  expect(patchOver(late, "feat/")).toEqual({ prefix: "fix/" });
   const saved = forgetSavedTextDrafts(second, first, { prefix: "feat/" });
   expect(patchOver(saved, "feat/")).toEqual({ prefix: "fix/" });
   // Another device puts the old value back; leaving the page must not send the text again.
