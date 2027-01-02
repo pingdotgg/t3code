@@ -23,6 +23,9 @@ import {
   McpAppUpdateModelContextInput,
 } from "./mcpApps.ts";
 import {
+  CaptainLinkedThreadError,
+  CaptainLinkedThreadInput,
+  CaptainLinkedThreadResult,
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -673,6 +676,7 @@ export const WS_METHODS = {
   threadHandoffStart: "threadHandoff.start",
   threadHandoffCancel: "threadHandoff.cancel",
   threadHandoffAdopt: "threadHandoff.adopt",
+  captainsMoveLinkedThread: "captains.moveLinkedThread",
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
@@ -1124,6 +1128,12 @@ const WsThreadHandoffAdoptRpc = Rpc.make(WS_METHODS.threadHandoffAdopt, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: Schema.Struct({}),
   error: Schema.Union([ThreadHandoffError, EnvironmentAuthorizationError]),
+});
+
+const WsCaptainsMoveLinkedThreadRpc = Rpc.make(WS_METHODS.captainsMoveLinkedThread, {
+  payload: CaptainLinkedThreadInput,
+  success: CaptainLinkedThreadResult,
+  error: Schema.Union([CaptainLinkedThreadError, EnvironmentAuthorizationError]),
 });
 
 const WsServerReclaimDatabaseSpaceRpc = Rpc.make(WS_METHODS.serverReclaimDatabaseSpace, {
@@ -2868,6 +2878,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksNamesRpc,
   WsThreadHandoffOptionsRpc,
   WsThreadHandoffStartRpc,
+  WsCaptainsMoveLinkedThreadRpc,
   WsThreadHandoffCancelRpc,
   WsThreadHandoffAdoptRpc,
   WsPeerLinksLinkRpc,

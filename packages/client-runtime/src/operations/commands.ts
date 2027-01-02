@@ -194,8 +194,14 @@ export interface SetThreadCaptainInput extends ThreadCommandInput {
 }
 
 export interface AssignThreadCaptainInput extends ThreadCommandInput {
-  /** The captain to move it to, or the one to take it back from. */
-  readonly move: { readonly to: ThreadId } | { readonly from: ThreadId };
+  /**
+   * The captain to move it to, or the one to take it back from. `release` ends a takeover by a
+   * captain on another machine, which that machine could not do itself.
+   */
+  readonly move:
+    | { readonly to: ThreadId }
+    | { readonly from: ThreadId }
+    | { readonly release: string | undefined };
 }
 
 interface StartThreadBootstrap {
@@ -1012,7 +1018,12 @@ export const assignThreadCaptain = Effect.fn("EnvironmentCommands.assignThreadCa
     threadId: input.threadId,
     ...("to" in input.move
       ? { captainThreadId: input.move.to }
-      : { captainThreadId: null, expectedCaptainThreadId: input.move.from }),
+      : "from" in input.move
+        ? { captainThreadId: null, expectedCaptainThreadId: input.move.from }
+        : {
+            captainThreadId: null,
+            ...(input.move.release === undefined ? {} : { expectedClaimId: input.move.release }),
+          }),
   });
 });
 

@@ -537,16 +537,15 @@ export function startThreadNotifications(
     let restingCount = 0;
     for (const rawThread of threads) {
       const sideChat = rawThread.lineage.sideChat === true;
-      if (
+      const underParent =
         !sideChat &&
         isShownUnderParent(
           { environmentId, threadId: rawThread.id },
           rawThread.lineage,
           delegatedUnderParent,
-        )
-      ) {
-        continue;
-      }
+        );
+      // A captain on another machine does not hear of turns it did not start, such as a schedule's.
+      if (underParent && rawThread.delegatedFrom?.claimId === undefined) continue;
       const prior = previous.get(rawThread.id);
       let newResult = false;
       if (sideChat && prior === undefined) {
@@ -574,11 +573,12 @@ export function startThreadNotifications(
         sideChat ? { ...thread, pendingGuestMessageCount: 0 } : thread,
       );
       if (status === "ready" && thread.latestRun?.status === "failed") status = "failed";
-      // A side chat's requests notify through its parent.
+      // Requests of a side chat, and of a captain's thread, notify through its parent.
       const needsAttention =
         status === "failed" ||
         status === "limited" ||
         (!sideChat &&
+          !underParent &&
           (status === "input" ||
             status === "action" ||
             status === "request" ||

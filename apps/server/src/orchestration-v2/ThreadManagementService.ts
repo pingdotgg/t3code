@@ -86,7 +86,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { isRunBy } from "./captain.ts";
+import { holdsClaim, isRunBy } from "./captain.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { isDirectUserMessage, providerTurnCapabilities } from "./CommandPolicy.ts";
@@ -292,6 +292,8 @@ export interface ThreadManagementInterruptInput {
   readonly reason?: string;
   /** The thread whose agent asked for the stop. */
   readonly stoppedBy?: OrchestrationV2ThreadReference;
+  /** Stops nothing once the linked captain this names no longer runs the thread. */
+  readonly expectedClaimId?: string;
 }
 
 export type ThreadManagementInterruptResult =
@@ -2383,6 +2385,7 @@ const make = Effect.gen(function* () {
         runId: explicitRun.id,
         ...(input.reason === undefined ? {} : { reason: input.reason }),
         ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+        ...(input.expectedClaimId === undefined ? {} : { expectedClaimId: input.expectedClaimId }),
       });
       if (result.dispatch !== undefined) {
         return { type: "interrupt_requested", run: result.run, dispatch: result.dispatch } as const;
@@ -2431,6 +2434,7 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         threadId: input.threadId,
         runId: explicitRun.id,
+        ...(input.expectedClaimId === undefined ? {} : { expectedClaimId: input.expectedClaimId }),
       });
     }
     const interruptibleRun = latestActiveRun(
@@ -2458,6 +2462,7 @@ const make = Effect.gen(function* () {
       runId: interruptibleRun.id,
       ...(input.reason === undefined ? {} : { reason: input.reason }),
       ...(input.stoppedBy === undefined ? {} : { stoppedBy: input.stoppedBy }),
+      ...(input.expectedClaimId === undefined ? {} : { expectedClaimId: input.expectedClaimId }),
     });
   });
 
@@ -2919,7 +2924,9 @@ const make = Effect.gen(function* () {
   )(function* (input, walk) {
     const { failures } = walk;
     const requestedAt = input.requestedAt ?? DateTime.formatIso(yield* DateTime.now);
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const { subagents, thread } = yield* orchestrator.getThreadRecords(input.threadId, [
+      "subagents",
+    ]);
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
@@ -3018,6 +3025,8 @@ const make = Effect.gen(function* () {
       // A task in a linked environment ends here; its follower then stops it there.
       // One with its result keeps it, but its thread there may run follow-up work.
       if (task.remoteChild === undefined) continue;
+      const { claimId } = task.remoteChild;
+      if (claimId !== undefined && !holdsClaim(thread, claimId)) continue;
       if (task.result !== null) {
         walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
         continue;

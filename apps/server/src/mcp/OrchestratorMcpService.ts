@@ -3204,6 +3204,18 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  /** For a linked captain: the takeover the thread is under now, so it learns when it lost one. */
+  const captainClaimFor = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+  ) {
+    if (scope.client?.linked !== true) return {};
+    const shell = yield* threadManagement
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(() => failure("orchestration_error", "The thread could not be read.")));
+    return { captainClaimId: shell?.delegatedFrom?.claimId ?? null };
+  });
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
@@ -4984,6 +4996,7 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
+        ...(yield* captainClaimFor(scope, input.threadId)),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
         ...(input.mode === "queue" &&
         !input.freshContext &&
@@ -5120,9 +5133,33 @@ const make = Effect.gen(function* () {
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
         ...(failureCode == null ? {} : { failureCode }),
+        ...(yield* captainClaimFor(scope, input.threadId)),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
+      const expectedClaimId = scope.captainClaimId;
+      // Each stop below is refused under the thread's lock once the claim is gone.
+      const claimReleased = {
+        threadId: input.threadId,
+        runId: null,
+        status: "claim_released",
+      } satisfies OrchestratorMcpThreadInterruptResult;
+      const isReleased =
+        expectedClaimId === undefined
+          ? Effect.succeed(false)
+          : captainClaimFor(scope, input.threadId).pipe(
+              Effect.map((current) => current.captainClaimId !== expectedClaimId),
+            );
+      if (yield* isReleased) return claimReleased;
+      const orReleased = <A, E, R>(stop: Effect.Effect<A, E, R>) =>
+        stop.pipe(
+          Effect.asSome,
+          Effect.catch((error) =>
+            Effect.flatMap(isReleased, (released) =>
+              released ? Effect.succeedNone : Effect.fail(error),
+            ),
+          ),
+        );
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
@@ -5146,7 +5183,7 @@ const make = Effect.gen(function* () {
             ),
           );
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-        const stopped = yield* Effect.gen(function* () {
+        const outcome = yield* Effect.gen(function* () {
           const stopped = yield* threadManagement.dispatch({
             type: "thread.stop",
             commandId,
@@ -5155,6 +5192,7 @@ const make = Effect.gen(function* () {
             stopDelegatedTasks: false,
             reason,
             ...(stoppedBy === undefined ? {} : { stoppedBy }),
+            ...(expectedClaimId === undefined ? {} : { expectedClaimId }),
           });
           // A retry with the same clientRequestId repeats only the stops that failed.
           yield* threadManagement.stopDelegatedTasks({
@@ -5180,7 +5218,10 @@ const make = Effect.gen(function* () {
                   ),
             ),
           ),
+          orReleased,
         );
+        if (Option.isNone(outcome)) return claimReleased;
+        const stopped = outcome.value;
         // The run this stop interrupted, from its own events, so a retry
         // reports the same run even if another has started since. Stop also
         // holds queued runs and marks runs it could not interrupt, with no
@@ -5212,8 +5253,9 @@ const make = Effect.gen(function* () {
           followRestart,
           reason: agentStopReason(input.reason),
           ...(stoppedBy === undefined ? {} : { stoppedBy }),
+          ...(expectedClaimId === undefined ? {} : { expectedClaimId }),
         });
-      const result = yield* interrupt(false).pipe(
+      const interrupted = yield* interrupt(false).pipe(
         // A run that a restart cut off is stopped where it continues, as its wait follows it.
         Effect.filterOrElse(
           (stopped) => input.runId === undefined || stopped.type !== "already_terminal",
@@ -5227,7 +5269,10 @@ const make = Effect.gen(function* () {
                 `Unable to interrupt thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
               ),
         ),
+        orReleased,
       );
+      if (Option.isNone(interrupted)) return claimReleased;
+      const result = interrupted.value;
       if (result.type === "no_active_run") {
         return {
           threadId: input.threadId,

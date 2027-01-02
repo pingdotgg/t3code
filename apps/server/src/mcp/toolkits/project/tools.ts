@@ -246,7 +246,10 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom).annotateKey({ linkOnly: true }),
+    // A launch is a task of its parent. Only a captain's takeover has a claim.
+    delegatedFrom: Schema.optional(
+      OrchestrationV2DelegatedFrom.mapFields(Struct.omit(["claimId"])),
+    ).annotateKey({ linkOnly: true }),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin).annotateKey({ linkOnly: true }),
   }),

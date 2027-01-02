@@ -1227,6 +1227,14 @@ export interface ProjectionStoreV2Shape {
   readonly listThreadsDelegatedFrom: (
     environmentId: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  /** Undeleted threads with a takeover in a linked environment that is not settled. */
+  readonly listUnsettledLinkedThreads: Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly linkedThreads: NonNullable<OrchestrationV2AppThread["linkedThreads"]>;
+    }>,
+    ProjectionStoreV2Error
+  >;
   /**
    * Which of `childThreadIds` a task of this parent runs in. Null when that cannot be told: the
    * parent is missing or deleted, or one of its task rows cannot be read.
@@ -14771,6 +14779,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const listUnsettledLinkedThreads: ProjectionStoreV2Shape["listUnsettledLinkedThreads"] =
+      sql<ThreadPayloadRow>`
+        SELECT payload_json, updated_at FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+          AND (instr(payload_json, '"state":"taking"') > 0
+            OR instr(payload_json, '"state":"returning"') > 0)
+      `.pipe(
+        Effect.flatMap((rows) =>
+          Effect.forEach(rows, (row) => Effect.option(decodeThreadRow(row))),
+        ),
+        Effect.map((decoded) =>
+          decoded.flatMap((thread) =>
+            Option.isSome(thread) && thread.value.linkedThreads !== undefined
+              ? [{ threadId: thread.value.id, linkedThreads: thread.value.linkedThreads }]
+              : [],
+          ),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const findRecordedRemoteChildren: ProjectionStoreV2Shape["findRecordedRemoteChildren"] =
       Effect.fn("ProjectionStore.findRecordedRemoteChildren")(
         function* (parentThreadId, childThreadIds) {
@@ -16311,6 +16339,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getWorktreeUse: readOnReader(getWorktreeUse),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
+      listUnsettledLinkedThreads: listUnsettledLinkedThreads.pipe(NodeSqliteClient.readOnly),
       listThreadsDelegatedFrom: readOnReader(listThreadsDelegatedFrom),
       findRecordedRemoteChildren: readOnReader(findRecordedRemoteChildren),
       hasRecoveredDelegationClaims: readOnReader(hasRecoveredDelegationClaims),

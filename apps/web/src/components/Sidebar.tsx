@@ -150,8 +150,11 @@ import {
   captainMenuState,
   captainOfMenu,
   groupThreadsFor,
+  linkedCaptainOf,
 } from "@t3tools/client-runtime/state/captain";
 import {
+  captainRefOf,
+  readCaptainClaims,
   readCaptains,
   readCaptainsFor,
   threadRefsOf,
@@ -2317,7 +2320,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         viewport?.bottom ?? Number.POSITIVE_INFINITY,
       );
       if (isOverMoveTarget(point.y, { top, height: bottom - top }, from)) {
-        const moving = groupSection === undefined ? threads : groupThreadsFor(dragged, captain);
+        const moving =
+          groupSection === undefined
+            ? threads
+            : groupThreadsFor(dragged, captain, readCaptainClaims());
         return moving.length > 0 && canOperateThreads(moving)
           ? { captain, threads: moving, row: target.row }
           : null;
@@ -2408,7 +2414,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     const captainMove = resolveCaptainMove(point);
     if (captainMove) {
       clearSelection();
-      moveToCaptain(threadRefsOf(captainMove.threads), { to: captainMove.captain.id });
+      void moveToCaptain(threadRefsOf(captainMove.threads), {
+        to: captainRefOf(captainMove.captain),
+      });
       return true;
     }
     const folderMove = resolveFolderMove(point);
@@ -3401,7 +3409,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       const captain = captainOfMenu(clicked.value, readCaptainsFor(selectedThreads));
       if (captain) {
         clearSelection();
-        moveToCaptain(threadRefsOf(selectedThreads), { to: captain.id });
+        void moveToCaptain(threadRefsOf(selectedThreads), { to: captainRefOf(captain) });
         return;
       }
       if (joined || clicked.value === "group" || clicked.value === "ungroup") {
@@ -3654,6 +3662,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   readEnvironmentCaptainsEnabled(thread.environmentId),
                 ),
                 captains: readCaptainsFor([thread]),
+                // Listed here only when its captain on another machine is gone.
+                canLeaveCaptain: linkedCaptainOf(thread) !== null,
                 branch: thread.branch ?? null,
                 isPinned,
                 isSettled,
@@ -3716,7 +3726,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         }
         const captain = captainOfMenu(clicked.value, readCaptainsFor([thread]));
         if (captain) {
-          moveToCaptain([threadRef], { to: captain.id });
+          void moveToCaptain([threadRef], { to: captainRefOf(captain) });
           return;
         }
         switch (clicked.value) {
@@ -3729,6 +3739,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "ungroup":
             void setThreadGroups(ungrouped([thread]));
             return;
+          case "leave-captain": {
+            const captain = linkedCaptainOf(thread);
+            if (captain) void moveToCaptain([threadRef], { from: captain });
+            return;
+          }
           case "make-captain":
           case "end-captain":
             void setThreadCaptain(threadRef, clicked.value === "make-captain");
@@ -4476,7 +4491,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 readCaptains().some(
                                   (captain) =>
                                     canOperateThreads([captain]) &&
-                                    groupThreadsFor(outline.members, captain).length > 0,
+                                    groupThreadsFor(outline.members, captain, readCaptainClaims())
+                                      .length > 0,
                                 ))
                             }
                             timestampFormat={timestampFormat}
