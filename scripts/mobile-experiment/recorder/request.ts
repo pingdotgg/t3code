@@ -19,6 +19,8 @@ export interface RecorderRequest {
   readonly dropOnReturn: boolean;
   /** The thread that must be current, by the first 8 characters of its id. */
   readonly thread: string | null;
+  /** Saved machines to remove first, by environment id. */
+  readonly forget: ReadonlyArray<string>;
   /** Pairing links to add before the recording ends. */
   readonly pair: ReadonlyArray<string>;
 }

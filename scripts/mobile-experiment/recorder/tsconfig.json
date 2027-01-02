@@ -5,6 +5,9 @@
     "types": ["node"],
     "rootDirs": ["..", "../../../apps/mobile/src"],
     "paths": {
+      "@t3tools/client-runtime/state/runtime": [
+        "../../../packages/client-runtime/src/state/runtime.ts"
+      ],
       "expo-file-system": ["../../../apps/mobile/node_modules/expo-file-system"],
       "react-native": ["../../../apps/mobile/node_modules/react-native/types_generated"]
     }

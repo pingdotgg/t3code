@@ -10,7 +10,7 @@ import type { Phone } from "./phones.ts";
 import type { RecorderRequest } from "./recorder/request.ts";
 import { analyze, type Plan, type Run } from "./report.ts";
 import { parseEvents, readSample, type Sample } from "./samples.ts";
-import { acquireLock, log, wait } from "./system.ts";
+import { acquireLock, log, sleep, wait } from "./system.ts";
 
 export const SCENARIOS = {
   cold: { metric: "allCurrentVisible", returns: 0 },
@@ -97,8 +97,10 @@ export async function runExperiment(options: RunOptions) {
     };
 
     /** Starts the app once and returns its recording's sample. */
-    const start = async (build: Build, name: string, pair: ReadonlyArray<string> = []) => {
-      const warmUp = pair.length > 0;
+    const start = async (build: Build, name: string, pair: ReadonlyArray<string> | null = null) => {
+      // A launch that changes the saved machines measures nothing.
+      const warmUp = pair !== null;
+      const pause = pair?.length === 0 ? sleep : wait;
       const returns = warmUp ? 0 : SCENARIOS[scenario].returns;
       const expire = scenario === "expired" && !warmUp;
       const [environmentId, threadId] = (warmUp ? null : options.thread)?.split("/") ?? [];
@@ -107,12 +109,13 @@ export async function runExperiment(options: RunOptions) {
         run,
         bundle: build.bundle,
         variant: build.arm.variant,
-        machines: warmUp ? pair.length : state.reachable,
+        machines: pair?.length ?? state.reachable,
         holdSeconds: warmUp ? 120 : options.holdSeconds,
         expire,
         dropOnReturn: returns > 0,
         thread: threadId?.slice(0, 8) ?? null,
-        pair,
+        forget: pair === null ? [] : (hosts ?? []).map((host) => host.environmentId),
+        pair: pair ?? [],
       };
       if (expire && hosts === null) {
         // T3 Connect's session token lasts a minute, so a launch sooner than that still has one.
@@ -129,7 +132,7 @@ export async function runExperiment(options: RunOptions) {
         const limit = Date.now() + (request.holdSeconds + 20) * 1_000;
         while (Date.now() < limit) {
           // Each look runs a command on the phone, so there are few of them.
-          await wait(phone.platform === "ios-simulator" ? 300 : 2_000);
+          await pause(phone.platform === "ios-simulator" ? 300 : 2_000);
           if (await phone.read(appId, `${run}/done-${window}`)) return true;
         }
         return false;
@@ -145,7 +148,7 @@ export async function runExperiment(options: RunOptions) {
       const js = await phone.read(appId, `${run}/js.jsonl`);
       await phone.leave();
       // The app saves what it received once it is in the background, and the next start ends it.
-      await wait(3_000);
+      await pause(3_000);
       const expected = {
         request,
         bundle: build.app.bundles[build.bundle]!,
@@ -298,8 +301,16 @@ export async function runExperiment(options: RunOptions) {
           notes.push(`${phone.id}: could not ${what}: ${String(error)}`);
         });
       };
-      if (touched && hosts !== null)
+      if (touched && hosts !== null) {
+        // iOS keeps an app's keychain, and so its machines, when the app is removed.
+        const installed = builds.find((build) => build.app.file === state.installed);
+        if (phone.platform !== "android" && installed !== undefined)
+          await undo("forget the test machines", async () => {
+            const { js } = await start(installed, "forget", []);
+            if (!js.some((event) => event.e === "done")) throw new Error("the app did not answer");
+          });
         await undo("remove the test app", () => phone.uninstall(appId));
+      }
       if (touched && hosts === null) {
         await undo("remove the recordings", () => phone.remove(appId));
         if (before === null)

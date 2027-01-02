@@ -17,6 +17,7 @@ import { environmentShell } from "../state/shell";
 import { FOLDER, record, request, takeEvents } from "./early";
 import { PART_PREFIX, summarizeFrame } from "./frames";
 import { BUNDLE } from "./identity";
+import type { RecorderRequest } from "./request";
 
 /** Long enough after the last machine for what the launch still does to land in the recording. */
 const SETTLE_MS = 1_000;
@@ -101,7 +102,7 @@ const machines = new Set<EnvironmentId>();
 const live = new Set<string>();
 const connected = new Set<string>();
 let threadFresh = false;
-let pairing = request?.pair.length ?? 0;
+let changing = (request?.forget.length ?? 0) > 0;
 
 let watchConnection: ((environmentId: EnvironmentId) => void) | null = null;
 
@@ -241,7 +242,7 @@ function finish(timedOut: boolean) {
 }
 
 function checkDone() {
-  if (ending || request === null || pairing > 0 || watchConnection === null) return;
+  if (ending || request === null || changing || watchConnection === null) return;
   if (request.thread !== null && !threadFresh) return;
   const current = [...live].filter((env) => connected.has(env)).length;
   if (current < Math.max(1, request.machines || machines.size)) return;
@@ -277,14 +278,30 @@ AppState.addEventListener("change", (state) => {
   }
 });
 
-async function pairMachines(links: ReadonlyArray<string>) {
+/** Changes the saved machines. Only runs with test machines ask for it, and only for their own. */
+async function changeMachines({ forget, pair }: RecorderRequest) {
+  const { runAtomCommand } =
+    require("@t3tools/client-runtime/state/runtime") as typeof import("@t3tools/client-runtime/state/runtime");
+  for (const id of forget) {
+    if (![...machines].some((machine) => machine === id)) continue;
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id as EnvironmentId, {
+      label: "mobile:experiment",
+    });
+    record("forgot", { env: short(id) });
+  }
+  if (pair.length === 0) {
+    ending = true;
+    clearTimeout(limit);
+    finish(false);
+    return;
+  }
   const { pairEnvironment } =
     require("../state/use-remote-environment-registry") as typeof import("../state/use-remote-environment-registry");
-  for (const link of links) {
+  for (const link of pair) {
     const outcome = await pairEnvironment(link);
     record("paired", { ok: outcome.ok, error: outcome.error });
-    pairing -= 1;
   }
+  changing = false;
   checkDone();
 }
 
@@ -294,6 +311,6 @@ queueMicrotask(() => watch(environmentCatalog.catalogValueAtom, onCatalog));
 // App's modules load in one task right after startup, so this timer runs once they are in.
 setTimeout(() => {
   watchApp();
-  if (request !== null && request.pair.length > 0) void pairMachines(request.pair);
-  checkDone();
+  if (request !== null && request.forget.length > 0) void changeMachines(request);
+  else checkDone();
 }, 250);

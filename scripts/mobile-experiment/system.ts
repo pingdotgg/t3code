@@ -19,8 +19,9 @@ export const log = (message: string) => void NodeProcess.stderr.write(`${message
 /** Rejects when the user stops the command. */
 export const interrupt = Promise.withResolvers<never>();
 interrupt.promise.catch(() => {});
-export const wait = (ms: number) =>
-  Promise.race([NodeTimersPromises.setTimeout(ms), interrupt.promise]);
+export const wait = (ms: number) => Promise.race([sleep(ms), interrupt.promise]);
+/** For putting things back, which goes on after the user stopped the command. */
+export const sleep = (ms: number): Promise<void> => NodeTimersPromises.setTimeout(ms);
 
 export interface ExecOptions {
   readonly cwd?: string;
