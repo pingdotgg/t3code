@@ -155,7 +155,7 @@ const wslDistroFamily = (distroName: string): string | undefined => {
 export class AnalyticsService extends Context.Service<
   AnalyticsService,
   {
-    /** This host's tier and any lock or pause. */
+    /** This host's tier and any lock or pause. A new object after each change, else the same one. */
     readonly status: Effect.Effect<ServerTelemetryStatus>;
     /** Emits the status now and after each change, for clients that show it. */
     readonly statusChanges: Stream.Stream<ServerTelemetryStatus>;
