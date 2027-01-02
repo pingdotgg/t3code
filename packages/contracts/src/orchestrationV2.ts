@@ -1494,6 +1494,8 @@ const PendingBackgroundTaskFields = {
   needsUserAction: Schema.optional(Schema.Literal(true)),
   /** When `needsUserAction` was last turned on, stamped by the projection. */
   needsUserActionAt: Schema.optional(IsoDateTime),
+  /** The work ended and only the wake that reports it is still owed. */
+  ended: Schema.optional(Schema.Literal(true)),
 };
 
 export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(

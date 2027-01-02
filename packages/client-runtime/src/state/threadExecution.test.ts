@@ -585,6 +585,7 @@ describe("deriveThreadPendingBackgroundTasks", () => {
               pendingBackgroundTasks: [
                 { taskId: "child-session-1", kind: "subagent" },
                 { taskId: "child-session-2", kind: "subagent" },
+                { taskId: "child-session-ended", kind: "subagent", ended: true },
               ],
             },
           ],

@@ -541,6 +541,7 @@ describe("deriveRunningSubagentCount", () => {
             pendingBackgroundTasks: [
               { taskId: "native-1", kind: "subagent" },
               { taskId: "native-only", kind: "subagent" },
+              { taskId: "awaiting-wake", kind: "subagent", ended: true },
               { taskId: "watch-1", kind: "monitor" },
             ],
           },
