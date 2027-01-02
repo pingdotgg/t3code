@@ -2561,6 +2561,7 @@ const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...(changeRequest.checksUnavailable ? { checksUnavailable: true } : {}),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -4095,10 +4096,20 @@ const make = Effect.gen(function* () {
       const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
-      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
+      if (detail.value.value.checksUnavailable) return yield* read;
+      const {
+        state,
+        checks,
+        headSha,
+        baseBranch,
+        observedAt = askedAt,
+        workflowApprovalsRequired,
+      } = detail.value.value;
       return {
         state,
         checks,
+        ...(headSha === undefined ? {} : { headSha }),
+        baseBranch,
         observedAt,
         [checksAskedAt]: askedAt,
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
@@ -4189,6 +4200,7 @@ const make = Effect.gen(function* () {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
             if (
+              !value.checksUnavailable &&
               (value.provider === "github" ||
                 (value.provider === "azure-devops" && value.checks.length > 0)) &&
               value.observedAt !== undefined &&
@@ -4197,6 +4209,8 @@ const make = Effect.gen(function* () {
               yield* Cache.set(checksCache, key, {
                 state: value.state,
                 checks: value.checks,
+                ...(value.headSha === undefined ? {} : { headSha: value.headSha }),
+                baseBranch: value.baseBranch,
                 observedAt: value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
@@ -4222,7 +4236,11 @@ const make = Effect.gen(function* () {
     {
       capacity: DETAIL_CACHE_CAPACITY,
       timeToLive: (exit) =>
-        Exit.isSuccess(exit) ? detailTimeToLive(exit.value.state) : Duration.zero,
+        Exit.isFailure(exit)
+          ? Duration.zero
+          : exit.value.checksUnavailable
+            ? CHECKS_CACHE_TTL
+            : detailTimeToLive(exit.value.state),
     },
   );
   const summaryFromDetail = (
@@ -4326,6 +4344,18 @@ const make = Effect.gen(function* () {
     const key = refCacheKey(input);
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
     const read = Cache.get(detailCache, key).pipe(
+      Effect.map((value) => {
+        if (!value.checksUnavailable || value.headSha === undefined) return value;
+        const previous = lastGoodDetail.peek(key);
+        // Keep previously read rows and their original observation time for the same revision.
+        if (previous?.headSha !== value.headSha || previous.baseBranch !== value.baseBranch) {
+          return value;
+        }
+        const checksObservedAt = previous.checksUnavailable
+          ? previous.checksObservedAt
+          : previous.observedAt;
+        return { ...value, checks: previous.checks, checksObservedAt };
+      }),
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -5053,11 +5083,13 @@ const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
-      project.api.getChangeRequestChecks === undefined
-        ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+    const readChecks: Effect.Effect<
+      Pick<ProviderChangeRequestDetail, "checks">,
+      PullRequestProviderError
+    > = project.api.getChangeRequestChecks === undefined
+      ? project.api.getChangeRequest(ref)
+      : project.api.getChangeRequestChecks(ref);
+    const { checks } = yield* readChecks.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined

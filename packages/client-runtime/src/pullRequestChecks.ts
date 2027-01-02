@@ -10,11 +10,33 @@ export function resolvePullRequestDetailChecks(
   checksAreNewer: boolean,
 ): PullRequestDetail | null {
   if (detail === null || checks === null) return detail;
+  // A fallback overview may already describe a different revision than a checks poll.
+  if (
+    detail.checksUnavailable &&
+    (detail.headSha === undefined ||
+      checks.headSha !== detail.headSha ||
+      checks.baseBranch !== detail.baseBranch)
+  ) {
+    return detail;
+  }
   const newer =
     detail.observedAt !== undefined && checks.observedAt !== undefined
       ? checks.observedAt >= detail.observedAt
       : checksAreNewer;
-  if (!newer) return detail;
+  if (detail.checksUnavailable) {
+    const retainedAt = detail.checksObservedAt;
+    const replacesRetained =
+      retainedAt === undefined
+        ? newer || detail.checks.length === 0
+        : checks.observedAt !== undefined && checks.observedAt >= retainedAt;
+    if (!replacesRetained) return detail;
+  }
+  if (!newer) {
+    // An earlier checks read can update retained rows without confirming current checks or PR state.
+    return detail.checksUnavailable && checks.state === detail.state
+      ? { ...detail, checks: checks.checks, checksObservedAt: checks.observedAt }
+      : detail;
+  }
   // Older servers omit the count. Their check rows can still confirm that nothing needs approval.
   const workflowApprovalsRequired =
     checks.workflowApprovalsRequired ??
@@ -26,6 +48,7 @@ export function resolvePullRequestDetailChecks(
     ...detail,
     state: detail.state === "merged" ? "merged" : checks.state,
     checks: checks.checks,
+    ...(detail.checksUnavailable ? { checksUnavailable: false, checksObservedAt: undefined } : {}),
     ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
   };
 }

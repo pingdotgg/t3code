@@ -128,6 +128,7 @@ import {
   toPullRequestCommitStats,
   toPullRequestCheckContextsPage,
   toPullRequestCore,
+  decodeReadOnlyPullRequestDetail,
   toPullRequestFilesViewedPage,
   toPullRequestFileStatsPage,
   toPullRequestHeads,
@@ -175,7 +176,9 @@ import {
   tailLogLines,
   type ProviderAcrossListCursor,
   type ProviderChangeRequestActivity,
+  type ProviderChangeRequestDetail,
   type ProviderRemarkCursor,
+  type ProviderRepositoryRef,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
   type ProviderArtifacts,
@@ -747,6 +750,10 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly host: string;
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApiError>;
+
+    readonly getPullRequestRestDetail: (
+      input: ProviderRepositoryRef & { readonly number: number },
+    ) => Effect.Effect<ProviderChangeRequestDetail, GitHubPullRequestApiError>;
 
     /** The state and checks alone, or null when answering takes the whole detail. */
     readonly getPullRequestChecks: (input: {
@@ -3042,6 +3049,17 @@ export const make = Effect.gen(function* () {
     pullRequestEvents: yield* GitHubPullRequestEvents.make,
 
     getPullRequestDetail,
+    getPullRequestRestDetail: Effect.fn("GitHubPullRequestApi.getPullRequestRestDetail")(
+      function (input) {
+        const { owner, name } = parseRepositorySelector(input.repository);
+        return restRead({
+          ...input,
+          operation: "getPullRequestRestDetail",
+          path: `repos/${owner}/${name}/pulls/${input.number}`,
+          decode: (raw) => decodeReadOnlyPullRequestDetail(raw, owner),
+        });
+      },
+    ),
     getPullRequestChecks,
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
       function (input) {

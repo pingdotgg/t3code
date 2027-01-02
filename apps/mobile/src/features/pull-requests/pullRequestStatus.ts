@@ -124,9 +124,19 @@ export function isFailingCheck(check: PullRequestCheck) {
 }
 
 export function pullRequestChecksSummary(
-  pr: Pick<PullRequestDetail, "checks">,
+  pr: Pick<PullRequestDetail, "checks" | "checksUnavailable">,
   resolve: MessageResolver = mSource,
 ) {
+  if (pr.checksUnavailable) {
+    const label = resolve(msg({ context: "provider status" })`Unavailable`);
+    return {
+      label,
+      title: resolve(msg({ context: "CI checks row" })`Checks`),
+      count: label,
+      icon: "minus",
+      tint: "accent-icon-muted",
+    } as const;
+  }
   const failed = pr.checks.filter(isFailingCheck).length;
   const required = pr.checks.filter((check) => check.status === "action-required").length;
   const pending = pr.checks.filter((check) => check.status === "pending").length;

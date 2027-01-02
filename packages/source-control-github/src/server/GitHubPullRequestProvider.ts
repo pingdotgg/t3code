@@ -614,9 +614,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
+        Effect.map(({ state, checks, headSha, baseBranch, workflowApprovalsRequired }) => ({
           state,
           checks,
+          ...(headSha == null ? {} : { headSha }),
+          ...(baseBranch === undefined ? {} : { baseBranch }),
           ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
         })),
         Effect.mapError(fail("getChangeRequestChecks")),
@@ -653,6 +655,18 @@ export const make = Effect.gen(function* () {
             ? {}
             : { behindBy: pullRequest.comparison.behindBy }),
         })),
+        Effect.catchIf(
+          (error) =>
+            (error._tag === "GitHubApiRateLimitError" ||
+              error._tag === "SourceControlRateLimitPausedError") &&
+            error.resource === "graphql",
+          (error) =>
+            SourceControlRateLimit.Interactive.pipe(
+              Effect.flatMap((interactive) =>
+                interactive ? cli.getPullRequestRestDetail(input) : Effect.fail(error),
+              ),
+            ),
+        ),
         Effect.mapError(fail("getChangeRequest")),
       ),
 

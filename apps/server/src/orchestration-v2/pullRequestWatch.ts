@@ -240,6 +240,7 @@ export function evaluatePullRequestWatch(
     | "capabilities"
     | "headSha"
     | "checks"
+    | "checksUnavailable"
     | "mergeability"
     | "viewer"
     | "author"
@@ -267,8 +268,11 @@ export function evaluatePullRequestWatch(
   // below runs.
   let checksPending = headMoved ? false : (watch.checksPending ?? watch.checksAwaitedSince != null);
   // An unavailable approval read cannot establish success or that no checks exist.
-  const unread = detail.checks.some((check) => check.placeholder === true);
-  const checks = detail.checks.filter((check) => check.placeholder !== true);
+  const unread =
+    detail.checksUnavailable || detail.checks.some((check) => check.placeholder === true);
+  const checks = detail.checksUnavailable
+    ? []
+    : detail.checks.filter((check) => check.placeholder !== true);
   const { failed, newlyFailed } = orderedFailures(checks, failedChecks, failedAttemptIds);
   const held = checks.filter((check) => check.status === "action-required");
   const unfinished = checks.filter((check) => check.status === "pending" || held.includes(check));
@@ -545,7 +549,8 @@ export function evaluatePullRequestWatch(
           ...(watch.checksUnknown && { checksUnknown: true }),
         }),
       checksAwaitedSince,
-      checksPending,
+      // A rerun clears the answer. An unread reply cannot replace it with a settled one.
+      ...(unread && watch.checksPending === undefined && !checksPending ? {} : { checksPending }),
       ...(checksExpected && { checksExpected }),
       ...(watch.until !== undefined && { until: watch.until }),
     },

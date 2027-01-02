@@ -742,6 +742,10 @@ export const PullRequestDetail = Schema.Struct({
   reviewers: Schema.Array(PullRequestActor),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
+  /** Current checks could not be read. Any listed rows are from an earlier observation. */
+  checksUnavailable: Schema.optional(Schema.Boolean),
+  /** When the retained checks were read, independently of the detail metadata. */
+  checksObservedAt: Schema.optional(Schema.Finite),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),
   baseComparison: Schema.optional(PullRequestBaseComparison),
@@ -766,6 +770,8 @@ export type PullRequestDetail = typeof PullRequestDetail.Type;
 
 export const PullRequestChecks = Schema.Struct({
   observedAt: Schema.optional(Schema.Finite),
+  headSha: Schema.optional(TrimmedNonEmptyString),
+  baseBranch: Schema.optional(GitRefName),
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
