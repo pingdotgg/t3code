@@ -366,7 +366,9 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
             textField.smartQuotesType = .no
             textField.smartDashesType = .no
             textField.smartInsertDeleteType = .no
-            textField.textContentType = UITextContentType(rawValue: "")
+            // With an empty type, iOS can pair two masked fields as a new password and its
+            // confirmation, and clear the first when the second's strong password prompt is dismissed.
+            textField.textContentType = field.secure ? .oneTimeCode : UITextContentType(rawValue: "")
             textField.addAction(validate, for: .editingChanged)
             guard field.secure else { return }
             let reveal = UIButton(type: .system)
