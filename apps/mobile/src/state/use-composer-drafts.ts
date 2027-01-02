@@ -750,14 +750,22 @@ let loadPromise: Promise<void> | null = null;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 let persistRetryNeeded = false;
 const persistenceQueue = new SerializedAsyncQueue();
-const reportDraftSave = createDraftSaveReporter(() => {
+function alertDraftNotSaved(reason: string): void {
   void Promise.all([getMessages(), import("../components/ui/Dialog")]).then(([m, Dialog]) =>
-    Dialog.alert(
-      m(msg("Draft not saved")),
-      m(msg("Storage may be full. Copy your text before you close T3 Code.")),
-    ),
+    Dialog.alert(m(msg("Draft not saved")), m(reason)),
   );
-});
+}
+const reportDraftSave = createDraftSaveReporter(() =>
+  alertDraftNotSaved(msg("Storage may be full. Copy your text before you close T3 Code.")),
+);
+// Saving waits for the saved drafts, so a failed load also stops every save.
+const reportDraftLoad = createDraftSaveReporter(() =>
+  alertDraftNotSaved(
+    msg(
+      "Your saved drafts could not be read. Copy your text, then restart T3 Code or install the latest update.",
+    ),
+  ),
+);
 
 export function resetComposerDraftsLoadState(): void {
   loadPromise = null;
@@ -1016,25 +1024,43 @@ async function getComposerDraftsFile() {
   return new File(directory, COMPOSER_DRAFTS_FILE);
 }
 
+const EMPTY_PERSISTED_STATE: ReturnType<typeof decodePersistedComposerState> = {
+  drafts: {},
+  unreadableDrafts: [],
+  stickyModelSelection: null,
+  modelOptionMemory: {},
+  cloudDrafts: { accountId: null, signedOut: {} },
+};
+
+const hasSchemaVersion = Schema.is(Schema.Struct({ schemaVersion: Schema.Number }));
+
+function readPersistedComposerState(raw: string): ReturnType<typeof decodePersistedComposerState> {
+  let document: unknown;
+  try {
+    document = JSON.parse(raw);
+    return decodePersistedComposerState(document);
+  } catch (cause) {
+    // Another version's file is intact, and the build that wrote it can still read it.
+    if (hasSchemaVersion(document) && document.schemaVersion !== COMPOSER_DRAFTS_SCHEMA_VERSION) {
+      throw cause;
+    }
+    // No later start can read a damaged file, so the next save has to replace it.
+    console.warn("[composer-drafts] saved drafts are damaged; starting without them", cause);
+    return EMPTY_PERSISTED_STATE;
+  }
+}
+
 async function loadPersistedComposerState(): Promise<
   ReturnType<typeof decodePersistedComposerState>
 > {
   let operation: ComposerDraftPersistenceError["operation"] = "open";
   try {
     const file = await getComposerDraftsFile();
-    if (!file.exists) {
-      return {
-        drafts: {},
-        unreadableDrafts: [],
-        stickyModelSelection: null,
-        modelOptionMemory: {},
-        cloudDrafts: { accountId: null, signedOut: {} },
-      };
-    }
+    if (!file.exists) return EMPTY_PERSISTED_STATE;
     operation = "read";
     const raw = await file.text();
     operation = "decode";
-    return decodePersistedComposerState(JSON.parse(raw) as unknown);
+    return readPersistedComposerState(raw);
   } catch (cause) {
     throw new ComposerDraftPersistenceError({
       operation,
@@ -1359,7 +1385,8 @@ export function schedulePersistComposerState(): void {
         // Failed debounces leave no timer; final flush must retry after reading persisted ownership.
         persistRetryNeeded = true;
         console.warn("[composer-drafts] failed to persist drafts", error);
-        reportDraftSave(false);
+        const loaded = appAtomRegistry.get(composerDraftsLoadedAtom);
+        (loaded ? reportDraftSave : reportDraftLoad)(false);
       }
     });
   }, PERSIST_DEBOUNCE_MS);
@@ -1401,6 +1428,7 @@ export function ensureComposerDraftsLoaded(): void {
       });
     }
     appAtomRegistry.set(composerDraftsLoadedAtom, true);
+    reportDraftLoad(true);
   });
   loadPromise = loading;
   void loading.catch((cause) => {

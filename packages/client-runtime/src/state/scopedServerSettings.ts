@@ -1,9 +1,10 @@
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import {
   ClientSettingsSchema,
-  globalIdleCompaction,
   idleCompactionPatch,
+  MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+  MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   ServerSettings,
   type ClientSettingsPatch,
@@ -12,38 +13,75 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
-import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
-import { patchProjectOverrides } from "@t3tools/client-runtime/scoped-settings";
-import {
-  createSettingsSaveQueue,
-  droppedSettingKeys,
-} from "@t3tools/client-runtime/settings-save-queue";
-import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
-import { environmentWorktreeCleanupPatch } from "@t3tools/client-runtime/worktree-cleanup-settings";
 import {
   clearProjectSettingsOverrides,
   resolveProjectSettings,
   type ProjectSettingSource,
 } from "@t3tools/shared/projectSettings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Equal from "effect/Equal";
-import * as Cause from "effect/Cause";
-import * as Atom from "effect/reactivity/Atom";
-import { type M, mSource, getMessages, msg } from "gt-react";
+import { type M, mSource, msg } from "gt-i18n";
 
-import { resolveVersionMismatch } from "../../versionSkew";
-import type { ResolvedSettingsScope } from "./settingsScope";
+import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import { patchProjectOverrides } from "../scopedSettings.ts";
+import { type SettingAccess, settingBlock, type SettingChange } from "../settingSwitch.ts";
+import { environmentWorktreeCleanupPatch } from "../worktreeCleanupSettings.ts";
+import { isSettingsConfigPending, supportsSharedSettingsSync } from "./sharedSettings.ts";
 
 export type ScopedSettingsPatch = ServerSettingsPatch & ClientSettingsPatch;
 
-interface ScopedSettingsEnvironment {
+export interface ScopedSettingsEnvironment {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly connection: { readonly phase: EnvironmentConnectionPhase };
   readonly serverConfig: {
     readonly settings: ServerSettings;
     readonly environment?: { readonly serverVersion: string };
+    readonly managedPolicy?: ManagedPolicySummary | undefined;
   } | null;
+}
+
+interface SettingsScopeMember {
+  readonly environmentId: EnvironmentId;
+  readonly id: ProjectId;
+  /** Finds the checkout's t3.json, for a client that reads those files. */
+  readonly physicalProjectKey?: string;
+}
+
+/** What a settings page edits: environments, or one project's checkouts on them. */
+export type SettingsScope = {
+  readonly environmentIds: readonly EnvironmentId[];
+  readonly members: readonly SettingsScopeMember[];
+} & (
+  | { readonly kind: "all" | "project" | "checkout" }
+  | { readonly kind: "environment"; readonly label: string }
+  | { readonly kind: "unavailable"; readonly message: string }
+);
+
+/** The scope of exactly these targets, such as the ones a setting can be changed on. */
+export const settingsTargetsScope = (
+  targets: readonly Pick<ScopedSettingsTarget, "environmentId" | "projectId">[],
+  projectSelected: boolean,
+): SettingsScope => ({
+  kind: projectSelected ? "project" : "all",
+  environmentIds: [...new Set(targets.map(({ environmentId }) => environmentId))],
+  members: targets.flatMap(({ environmentId, projectId }) =>
+    projectSelected && projectId !== null ? [{ environmentId, id: projectId }] : [],
+  ),
+});
+
+/** The scope of a filter that selects environments and optionally a project; null means none. */
+export function settingsFilterScope(
+  environments: readonly Pick<ScopedSettingsEnvironment, "environmentId">[],
+  members: readonly SettingsScopeMember[] | null,
+): SettingsScope {
+  const selectedIds = environments.map((environment) => environment.environmentId);
+  if (members === null) return { kind: "all", environmentIds: selectedIds, members: [] };
+  const selected = members.filter((member) => selectedIds.includes(member.environmentId));
+  return {
+    kind: "project",
+    environmentIds: [...new Set(selected.map((member) => member.environmentId))],
+    members: selected,
+  };
 }
 
 const SERVER_KEYS = new Set<string>(Object.keys(ServerSettings.fields));
@@ -54,88 +92,9 @@ export function isProjectScopedSettingKey(key: string): key is ProjectScopedServ
   return PROJECT_SCOPED_KEYS.has(key);
 }
 
-export function isConnectedWithConfig(
-  environment: Pick<ScopedSettingsEnvironment, "connection" | "serverConfig">,
-) {
-  return environment.connection.phase === "connected" && environment.serverConfig !== null;
-}
-
-/**
- * A server save shown before its environment pushes the new settings back. It applies while in
- * flight, and after success only until that environment's settings change from `settledOver`.
- */
-export interface PendingScopedWrite {
-  readonly save: object;
-  readonly environmentId: EnvironmentId;
-  readonly patch: ServerSettingsPatch;
-  /** Until the save is sent, its patch is planned again over the saves queued before it. */
-  readonly plan?:
-    | ((environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan)
-    | undefined;
-  readonly settledOver?: ServerSettings;
-}
-
-export const pendingScopedWritesAtom = Atom.make<readonly PendingScopedWrite[]>([]).pipe(
-  Atom.keepAlive,
-  Atom.withLabel("web-settings:pending-scoped-writes"),
-);
-
-const pendingWriteApplies = (write: PendingScopedWrite, settings: ServerSettings | undefined) =>
-  settings !== undefined && (write.settledOver === undefined || write.settledOver === settings);
-
-/** Settles one environment's write: a failure or an already-pushed result drops it. */
-export function settlePendingScopedWrites(
-  writes: readonly PendingScopedWrite[],
-  target: Pick<PendingScopedWrite, "save" | "environmentId">,
-  readSettings: (environmentId: EnvironmentId) => ServerSettings | undefined,
-  saved?: ServerSettings,
-): readonly PendingScopedWrite[] {
-  return writes.flatMap((write) => {
-    const current = readSettings(write.environmentId);
-    if (write.save !== target.save || write.environmentId !== target.environmentId) {
-      return pendingWriteApplies(write, current) ? [write] : [];
-    }
-    if (saved === undefined || current === undefined || Equal.equals(current, saved)) return [];
-    return [{ ...write, settledOver: current }];
-  });
-}
-
-export function applyPendingScopedWrites<T extends ScopedSettingsEnvironment>(
-  environments: readonly T[],
-  writes: readonly PendingScopedWrite[],
-): readonly T[] {
-  if (writes.length === 0) return environments;
-  return environments.map((environment) => {
-    const config = environment.serverConfig;
-    if (config === null) return environment;
-    const settings = writes.reduce(
-      (current, write) =>
-        write.environmentId === environment.environmentId &&
-        pendingWriteApplies(write, config.settings)
-          ? applyServerSettingsPatch(
-              current,
-              write
-                .plan?.([{ ...environment, serverConfig: { ...config, settings: current } }])
-                .serverWrites.find((next) => next.environmentId === write.environmentId)?.patch ??
-                write.patch,
-            )
-          : current,
-      config.settings,
-    );
-    if (settings === config.settings) return environment;
-    // Legacy servers read `compactIdleThreads`, so project the mode back onto it.
-    const { idleCompaction: _mode, ...legacy } = settings;
-    const projected =
-      config.settings.idleCompaction === undefined
-        ? { ...legacy, ...idleCompactionPatch(config.settings, globalIdleCompaction(settings)) }
-        : settings;
-    return { ...environment, serverConfig: { ...config, settings: projected } };
-  });
-}
-
 /** The representative supplies display values, never the set of write targets. */
 export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnvironment>(
-  scope: ResolvedSettingsScope,
+  scope: SettingsScope,
   available: readonly T[],
   primaryEnvironmentId: EnvironmentId | null,
 ) {
@@ -143,7 +102,7 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
   const environments = available.filter((environment) =>
     selectedIds.has(environment.environmentId),
   );
-  const connectedEnvironments = environments.filter(isConnectedWithConfig);
+  const connectedEnvironments = environments.filter(supportsSharedSettingsSync);
   const environment =
     connectedEnvironments.find((candidate) => candidate.environmentId === primaryEnvironmentId) ??
     connectedEnvironments[0] ??
@@ -152,7 +111,11 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
   return { environments, connectedEnvironments, environment, configPending };
 }
 
-export interface ScopedSettingsTarget {
+/** One value of each setting on the page: an environment's, or a project's checkout on it. */
+export interface ScopedSettingsTarget<
+  E extends ScopedSettingsEnvironment = ScopedSettingsEnvironment,
+> {
+  readonly environment: E;
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly projectId: ProjectId | null;
@@ -160,12 +123,12 @@ export interface ScopedSettingsTarget {
   readonly sources: Readonly<Record<ProjectScopedServerSettingKey, ProjectSettingSource>>;
 }
 
-export function resolveScopedSettingsTargets(
-  scope: ResolvedSettingsScope,
-  connectedEnvironments: readonly ScopedSettingsEnvironment[],
+export function resolveScopedSettingsTargets<E extends ScopedSettingsEnvironment>(
+  scope: SettingsScope,
+  connectedEnvironments: readonly E[],
   // A member absent here has no file tier yet; null is a missing or invalid file.
   projectFiles?: ReadonlyMap<string, T3ProjectFile | null>,
-): readonly ScopedSettingsTarget[] {
+): readonly ScopedSettingsTarget<E>[] {
   const byId = new Map(
     connectedEnvironments.map((environment) => [environment.environmentId, environment]),
   );
@@ -173,13 +136,17 @@ export function resolveScopedSettingsTargets(
     return scope.members.flatMap((member) => {
       const environment = byId.get(member.environmentId);
       if (!environment?.serverConfig) return [];
-      const projectFile = projectFiles?.get(member.physicalProjectKey);
+      const projectFile =
+        member.physicalProjectKey === undefined
+          ? undefined
+          : projectFiles?.get(member.physicalProjectKey);
       const resolved =
         projectFile === undefined
           ? resolveProjectSettings(environment.serverConfig.settings, member.id)
           : resolveProjectSettings(environment.serverConfig.settings, member.id, null, projectFile);
       return [
         {
+          environment,
           environmentId: member.environmentId,
           label: environment.label,
           projectId: member.id,
@@ -193,6 +160,7 @@ export function resolveScopedSettingsTargets(
     environment.serverConfig
       ? [
           {
+            environment,
             environmentId: environment.environmentId,
             label: environment.label,
             projectId: null,
@@ -204,31 +172,15 @@ export function resolveScopedSettingsTargets(
   );
 }
 
-export function scopedSettingsTargetMember(
-  scope: ResolvedSettingsScope,
+export function scopedSettingsTargetMember<Scope extends SettingsScope>(
+  scope: Scope,
   target: Pick<ScopedSettingsTarget, "environmentId" | "projectId">,
-) {
+): Scope["members"][number] | undefined {
   if (scope.kind !== "project" && scope.kind !== "checkout") return undefined;
   return scope.members.find(
     (member) => member.environmentId === target.environmentId && member.id === target.projectId,
   );
 }
-
-/** `scope` with only the environments or checkouts in `targets`. */
-export const narrowSettingsScope = (
-  scope: ResolvedSettingsScope,
-  targets: readonly ScopedSettingsTarget[],
-): ResolvedSettingsScope => ({
-  ...scope,
-  environmentIds: scope.environmentIds.filter((id) =>
-    targets.some((target) => target.environmentId === id),
-  ),
-  members: scope.members.filter((member) =>
-    targets.some(
-      (target) => target.environmentId === member.environmentId && target.projectId === member.id,
-    ),
-  ),
-});
 
 export type ScopedSettingSource = ProjectSettingSource | "mixed";
 
@@ -248,7 +200,106 @@ export function scopedSettingsSource(
         : "environment";
 }
 
-interface ScopedServerWrite {
+/** The value all targets share, or null when they differ. */
+export function uniformMobileSetting<K extends keyof ServerSettings>(
+  targets: readonly Pick<ScopedSettingsTarget, "settings">[],
+  key: K,
+): ServerSettings[K] | null {
+  const reference = targets[0];
+  if (!reference) return null;
+  const value = reference.settings[key];
+  return targets.every((target) => Equal.equals(target.settings[key], value)) ? value : null;
+}
+
+interface SettingsWriteLimits {
+  /** Whether this connection may change settings there. Leaves out what a policy locks, too. */
+  readonly canWrite?: SettingAccess["canWrite"];
+  /** Why a target can't use a setting's new value, such as a model it lacks, or null when it can. */
+  readonly refuses?: (
+    target: Pick<ScopedSettingsTarget, "environmentId" | "projectId">,
+    change: SettingChange,
+  ) => string | null;
+}
+
+/**
+ * Splits `changes`, one per setting, by target. A server refuses a whole write for one locked
+ * setting, so each target gets only what it allows.
+ */
+function splitRefusedSettings(
+  scope: SettingsScope,
+  environments: readonly ScopedSettingsEnvironment[],
+  changes: ReadonlyMap<string, SettingChange>,
+  { canWrite, refuses }: SettingsWriteLimits,
+  m: M,
+) {
+  const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
+  const targets =
+    canWrite === undefined && refuses === undefined
+      ? []
+      : connectedEnvironments.flatMap((environment) =>
+          (scope.kind === "project" || scope.kind === "checkout"
+            ? scope.members
+                .filter((member) => member.environmentId === environment.environmentId)
+                .map((member) => member.id)
+            : [null]
+          ).map((projectId) => ({ environment, projectId })),
+        );
+  const leftOut = targets.flatMap(({ environment, projectId }) => {
+    const { environmentId, label } = environment;
+    const refused = [...changes].flatMap(([key, change]) => {
+      const reason =
+        (canWrite === undefined ? null : settingBlock(environment, change, canWrite, m)) ??
+        refuses?.({ environmentId, projectId }, change) ??
+        null;
+      return reason === null ? [] : [{ key, reason }];
+    });
+    return refused[0] === undefined
+      ? []
+      : [
+          {
+            environmentId,
+            projectId,
+            label,
+            settings: refused.map(({ key }) => key),
+            reason: refused[0].reason,
+          },
+        ];
+  });
+  const allows = (environmentId: EnvironmentId, projectId: ProjectId | null, key: string) =>
+    !leftOut.some(
+      (entry) =>
+        entry.environmentId === environmentId &&
+        entry.projectId === projectId &&
+        entry.settings.includes(key),
+    );
+  const reaches = (environmentId: EnvironmentId, projectId: ProjectId | null) =>
+    [...changes.keys()].some((key) => allows(environmentId, projectId, key));
+  return {
+    leftOut,
+    allows,
+    connectedEnvironments: connectedEnvironments.filter(({ environmentId }) =>
+      reaches(environmentId, null),
+    ),
+    members: scope.members.filter((member) => reaches(member.environmentId, member.id)),
+  };
+}
+
+export interface ScopedSettingsPlan {
+  readonly clientPatch: ClientSettingsPatch;
+  readonly hasClientWrite: boolean;
+  readonly serverWrites: readonly ScopedServerWrite[];
+  /** The settings a target didn't get, and why: a policy, this connection's access or `refuses`. */
+  readonly leftOut: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId | null;
+    readonly label: string;
+    readonly settings: readonly string[];
+    readonly reason: string;
+  }[];
+  readonly unavailableReason: string | null;
+}
+
+export interface ScopedServerWrite {
   readonly environmentId: EnvironmentId;
   readonly label: string;
   readonly serverVersion: string | undefined;
@@ -257,19 +308,22 @@ interface ScopedServerWrite {
 }
 
 function projectOverrideWrites(
-  scope: Extract<ResolvedSettingsScope, { kind: "project" | "checkout" }>,
+  members: readonly SettingsScopeMember[],
   environments: readonly ScopedSettingsEnvironment[],
-  update: (settings: ServerSettings, projectId: ProjectId) => ProjectSettingsOverrides | null,
+  update: (
+    settings: ServerSettings,
+    member: SettingsScopeMember,
+  ) => ProjectSettingsOverrides | null,
 ): ScopedServerWrite[] {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
   const writes = new Map<EnvironmentId, ScopedServerWrite>();
-  for (const member of scope.members) {
+  for (const member of members) {
     const environment = byId.get(member.environmentId);
     if (!environment?.serverConfig || environment.connection.phase !== "connected") {
       continue;
     }
     const settings = environment.serverConfig.settings;
-    const entry = update(settings, member.id);
+    const entry = update(settings, member);
     const existing = writes.get(member.environmentId);
     writes.set(member.environmentId, {
       environmentId: member.environmentId,
@@ -294,23 +348,42 @@ function forDestination(previous: ServerSettings, patch: ServerSettingsPatch): S
   return { ...rest, ...idleCompactionPatch(previous, idleCompaction) };
 }
 
+/**
+ * With `canWrite` or `refuses`, each target gets only the settings it allows, and `leftOut` names
+ * the rest. Without them, the server refuses a write that holds a locked one.
+ */
 export function planScopedSettingsPatch(
-  scope: ResolvedSettingsScope,
+  scope: SettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   patch: ScopedSettingsPatch,
-  options?: { readonly deviceOnly?: boolean },
+  options?: SettingsWriteLimits & { readonly deviceOnly?: boolean },
   m: M = mSource,
-) {
+): ScopedSettingsPlan {
   const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
   const refusesClientKeys = isProjectScope && options?.deviceOnly !== true;
   const clientKeys = Object.keys(patch).filter(
     (key) => CLIENT_KEYS.has(key) && !SERVER_KEYS.has(key),
   );
-  const serverPatch = Object.fromEntries(
+  const wholePatch = Object.fromEntries(
     Object.entries(patch).filter(([key]) => SERVER_KEYS.has(key)),
   ) as ServerSettingsPatch;
-  const serverKeys = Object.keys(serverPatch);
-  const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
+  const serverKeys = Object.keys(wholePatch);
+  const { leftOut, allows, connectedEnvironments, members } = splitRefusedSettings(
+    scope,
+    environments,
+    new Map(
+      Object.entries(wholePatch).map(([key, value]) => [
+        key,
+        { [key]: value } as ServerSettingsPatch,
+      ]),
+    ),
+    options ?? {},
+    m,
+  );
+  const patchFor = (environmentId: EnvironmentId, projectId: ProjectId | null) =>
+    Object.fromEntries(
+      Object.entries(wholePatch).filter(([key]) => allows(environmentId, projectId, key)),
+    ) as ServerSettingsPatch;
   // Client settings are stored per device, so a project has nowhere to keep an override.
   const unscopableKeys = isProjectScope
     ? [
@@ -327,8 +400,8 @@ export function planScopedSettingsPatch(
       : isProjectScope
         ? unscopableKeys.length > 0
           ? []
-          : projectOverrideWrites(scope, environments, (settings, projectId) =>
-              patchProjectOverrides(settings, projectId, serverPatch),
+          : projectOverrideWrites(members, environments, (settings, { environmentId, id }) =>
+              patchProjectOverrides(settings, id, patchFor(environmentId, id)),
             )
         : scope.kind === "all" || scope.kind === "environment"
           ? connectedEnvironments.flatMap((environment) => {
@@ -342,7 +415,10 @@ export function planScopedSettingsPatch(
                   previous,
                   patch: forDestination(
                     previous,
-                    environmentWorktreeCleanupPatch(previous, serverPatch),
+                    environmentWorktreeCleanupPatch(
+                      previous,
+                      patchFor(environment.environmentId, null),
+                    ),
                   ),
                 },
               ];
@@ -357,16 +433,18 @@ export function planScopedSettingsPatch(
         ? scope.message
         : unscopableKeys.length > 0
           ? m(msg("This setting is environment-wide and cannot be overridden by a project."))
-          : isProjectScope
-            ? m(
-                msg(
-                  "Connect the selected checkouts, or update their environments, to save a project override.",
-                ),
-              )
-            : scope.kind === "environment"
-              ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
-              : m(msg("Connect an environment to save this setting."));
-  return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
+          : leftOut[0] !== undefined
+            ? leftOut[0].reason
+            : isProjectScope
+              ? m(
+                  msg(
+                    "Connect the selected checkouts, or update their environments, to save a project override.",
+                  ),
+                )
+              : scope.kind === "environment"
+                ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
+                : m(msg("Connect an environment to save this setting."));
+  return { clientPatch, hasClientWrite, serverWrites, leftOut, unavailableReason };
 }
 
 /** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
@@ -416,30 +494,44 @@ function clearProjectOverrideField(
 }
 
 export function planScopedSettingsClear(
-  scope: ResolvedSettingsScope,
+  scope: SettingsScope,
   environments: readonly ScopedSettingsEnvironment[],
   keys: readonly ProjectScopedServerSettingKey[],
-  field?: SettingField,
+  options?: SettingsWriteLimits & { readonly field?: SettingField | undefined },
   m: M = mSource,
-) {
+): ScopedSettingsPlan {
+  const { leftOut, allows, members } = splitRefusedSettings(
+    scope,
+    environments,
+    new Map(keys.map((key) => [key, [key]])),
+    options ?? {},
+    m,
+  );
   const serverWrites =
     scope.kind === "project" || scope.kind === "checkout"
-      ? projectOverrideWrites(scope, environments, (settings, projectId) =>
-          clearProjectOverrideField(settings, projectId, keys, field),
+      ? projectOverrideWrites(members, environments, (settings, { environmentId, id }) =>
+          clearProjectOverrideField(
+            settings,
+            id,
+            keys.filter((key) => allows(environmentId, id, key)),
+            options?.field,
+          ),
         )
       : [];
   return {
-    clientPatch: {} as ClientSettingsPatch,
+    clientPatch: {},
     hasClientWrite: false,
     serverWrites,
+    leftOut,
     unavailableReason:
       serverWrites.length > 0
         ? null
-        : m(
+        : (leftOut[0]?.reason ??
+          m(
             msg(
               "Connect the selected checkouts, or update their environments, to reset this override.",
             ),
-          ),
+          )),
   };
 }
 
@@ -485,7 +577,7 @@ export function planProjectOverridesClear(
   keys: readonly ProjectScopedServerSettingKey[],
   field?: SettingField,
   m: M = mSource,
-) {
+): ScopedSettingsPlan {
   const byId = new Map(environments.map((environment) => [environment.environmentId, environment]));
   const writes = new Map<EnvironmentId, ScopedServerWrite>();
   for (const { environmentId, projectId } of entries) {
@@ -508,152 +600,71 @@ export function planProjectOverridesClear(
   }
   const serverWrites = [...writes.values()];
   return {
-    clientPatch: {} as ClientSettingsPatch,
+    clientPatch: {},
     hasClientWrite: false,
     serverWrites,
+    leftOut: [],
     unavailableReason:
       serverWrites.length > 0 ? null : m(msg("Connect the environments to reset these overrides.")),
   };
 }
 
-type ScopedSettingsPlan = ReturnType<typeof planScopedSettingsPatch>;
-
-type ScopedSettingsPersistServer = (input: {
-  environmentId: EnvironmentId;
-  input: { patch: ServerSettingsPatch };
-}) => Promise<{
-  readonly _tag: "Success" | "Failure";
-  readonly cause?: Cause.Cause<unknown>;
-  readonly value?: ServerSettings;
-}>;
-
-export async function persistScopedSettingsPatch(
-  plan: ScopedSettingsPlan,
-  persistServer: ScopedSettingsPersistServer,
-  persistClient: (patch: ClientSettingsPatch) => void,
-) {
-  return persistScopedSettingsPlan(
-    plan,
-    async (write) => ({
-      write,
-      result: await persistServer({
-        environmentId: write.environmentId,
-        input: { patch: write.patch },
-      }),
-    }),
-    persistClient,
-  );
-}
-
-/** Saves to one environment run in order, each planned from the newest settings held for it. */
-export function createScopedSettingsWriter(
-  readSettings: (environmentId: EnvironmentId) => ServerSettings | null,
-) {
-  const queueSave = createSettingsSaveQueue(readSettings);
-  return (
-    environments: readonly ScopedSettingsEnvironment[],
-    plan: (environments: readonly ScopedSettingsEnvironment[]) => ScopedSettingsPlan,
-    persistServer: ScopedSettingsPersistServer,
-    persistClient: (patch: ClientSettingsPatch) => void,
-  ) =>
-    persistScopedSettingsPlan(
-      plan(environments),
-      async (planned) => {
-        const { environmentId } = planned;
-        let write = planned;
-        const result = await queueSave(
-          environmentId,
-          (settings) => {
-            const replanned =
-              settings === null ? null : plan(withSettings(environments, environmentId, settings));
-            write =
-              replanned?.serverWrites.find((next) => next.environmentId === environmentId) ??
-              planned;
-            return write.patch;
-          },
-          (patch) => persistServer({ environmentId, input: { patch } }),
-        );
-        return { write, result };
-      },
-      persistClient,
-    );
-}
-
-function withSettings(
+/**
+ * One patch per environment for a change that is not the same patch everywhere; null skips it.
+ * `reaches` is which environments to send it to: the connected ones, unless the command decides.
+ */
+export function planEnvironmentPatches(
   environments: readonly ScopedSettingsEnvironment[],
-  environmentId: EnvironmentId,
-  settings: ServerSettings,
-) {
-  return environments.map((environment) =>
-    environment.environmentId === environmentId && environment.serverConfig
-      ? { ...environment, serverConfig: { ...environment.serverConfig, settings } }
-      : environment,
-  );
-}
-
-async function persistScopedSettingsPlan(
-  plan: ScopedSettingsPlan,
-  persistWrite: (write: ScopedServerWrite) => Promise<{
-    readonly write: ScopedServerWrite;
-    readonly result: Awaited<ReturnType<ScopedSettingsPersistServer>>;
-  }>,
-  persistClient: (patch: ClientSettingsPatch) => void,
-) {
-  if (plan.hasClientWrite) persistClient(plan.clientPatch);
-  const results = await Promise.allSettled(plan.serverWrites.map(persistWrite));
-  const m = await getMessages();
-  // A queued write is replanned before it is sent, so judge the write that was sent.
-  const writes = results.map((result, index) =>
-    result.status === "fulfilled" ? result.value.write : plan.serverWrites[index]!,
-  );
-  const saved = (index: number) => {
-    const result = results[index];
-    return (
-      result?.status === "fulfilled" &&
-      result.value.result._tag === "Success" &&
-      droppedSettingKeys(writes[index]!, result.value.result.value).length === 0
-    );
-  };
-  const failedEnvironments = writes.flatMap((environment, index) => {
-    if (saved(index)) return [];
-    const result = results[index];
-    if (result?.status === "fulfilled" && result.value.result._tag === "Success") {
-      return [
-        {
-          ...environment,
-          // A newer server drops keys it retired, so only an older one is fixed by updating it.
-          message:
-            environment.serverVersion !== undefined &&
-            resolveVersionMismatch(environment.serverVersion) === null
-              ? m(
-                  msg(
-                    "This setting no longer exists in the T3 Code version this environment runs.",
-                  ),
-                )
-              : m(msg("This environment does not support this setting. Update T3 Code on it.")),
-        },
-      ];
-    }
-    const error: unknown =
-      result?.status === "rejected"
-        ? result.reason
-        : result?.status === "fulfilled" && result.value.result.cause
-          ? Cause.squash(result.value.result.cause)
-          : undefined;
+  patchFor: (environmentId: EnvironmentId, settings: ServerSettings) => ServerSettingsPatch | null,
+  m: M = mSource,
+  reaches: (environment: ScopedSettingsEnvironment) => boolean = supportsSharedSettingsSync,
+): ScopedSettingsPlan {
+  const serverWrites = environments.filter(reaches).flatMap((environment) => {
+    const previous = environment.serverConfig?.settings;
+    const patch = previous ? patchFor(environment.environmentId, previous) : null;
+    if (!previous || patch === null) return [];
     return [
       {
-        ...environment,
-        message:
-          error instanceof Error
-            ? (errorDisplayMessage(error, m) ?? error.message)
-            : m(msg("The save failed. Try reconnecting and saving again.")),
+        environmentId: environment.environmentId,
+        label: environment.label,
+        serverVersion: environment.serverConfig?.environment?.serverVersion,
+        previous,
+        patch,
       },
     ];
   });
-  const savedEnvironments = writes.filter((_, index) => saved(index));
   return {
-    failedEnvironments,
-    savedEnvironments,
-    savedEnvironmentCount: savedEnvironments.length,
+    clientPatch: {},
+    hasClientWrite: false,
+    serverWrites,
+    leftOut: [],
+    unavailableReason:
+      serverWrites.length > 0 ? null : m(msg("Connect an environment to save this setting.")),
   };
+}
+
+export function clampAutoSettleDays(value: number): number {
+  if (!Number.isFinite(value)) return MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS;
+  return Math.min(
+    MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
+    Math.max(MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS, Math.round(value)),
+  );
+}
+
+/**
+ * Toggles one connected environment in the Settings scope. `null` means every environment.
+ * Known offline environments keep their selection when they reconnect.
+ */
+export function toggleSettingsEnvironment(
+  selected: ReadonlySet<EnvironmentId> | null,
+  available: readonly { readonly environmentId: EnvironmentId }[],
+  toggledId: EnvironmentId,
+  known: readonly { readonly environmentId: EnvironmentId }[] = available,
+): ReadonlySet<EnvironmentId> | null {
+  if (!available.some((entry) => entry.environmentId === toggledId)) return selected;
+  const ids = known.map((entry) => entry.environmentId);
+  const next = new Set(selected ?? ids);
+  if (next.has(toggledId)) next.delete(toggledId);
+  else next.add(toggledId);
+  return ids.every((id) => next.has(id)) ? null : next;
 }
