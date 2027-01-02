@@ -379,19 +379,18 @@ function markdownThreadFindText(
   return segments;
 }
 
-// Markup that joins words the source keeps apart (`foo[bar](url)`, `<b>`, a path chip after a
-// letter) or stands for other text (entities, percent escapes, footnote numbers, citations).
-const SOURCE_HIDES_TEXT =
-  /[\p{L}\p{N}][*_~]*(?:!?\[|<|`+[^`\s]*[/\\])|[)>\]][*_~`]*[\p{L}\p{N}]|&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:/iu;
+// Rendering adds text only for these: entities, percent escapes, footnote numbers and citations.
+const ADDS_TEXT = /&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:/i;
 const foldMarks = (text: string) =>
   foldThreadSearchCase(text.normalize("NFD")).replace(/\p{M}+/gu, "");
-// Joined, so dropped markup between two parts of a word (`**foo**bar`) cannot split it.
-const joinedWords = (text: string) => foldMarks(text).replace(/[^\p{L}\p{N}]+/gu, "");
+/** Words with `|` for punctuation between them. Code spans drop spaces next to their backticks. */
+const sourceWords = (text: string) =>
+  foldMarks(text)
+    .replace(/\s+/g, " ")
+    .replace(/ ?` ?/g, "`")
+    .replace(/[^\s\p{L}\p{N}]+/gu, "|");
 
-/**
- * The words of a message's Markdown source, or `undefined` where rendering may show others.
- * Every word of a query found in the rendered text is in them, so a search can skip parsing.
- */
+/** The words of a message's Markdown source, or `undefined` where rendering adds other text. */
 export function threadFindSourceWords(
   {
     role,
@@ -402,23 +401,44 @@ export function threadFindSourceWords(
   },
   skills: readonly InlineSkill[],
 ): string | undefined {
-  const hidesText =
+  const addsText =
     // An empty reply shows a fallback, and a skill mention shows the skill's name.
     text.trim() === "" ||
-    (skills.length > 0 && text.includes("$")) ||
-    SOURCE_HIDES_TEXT.test(text) ||
+    (skills.length > 0 && /\p{Sc}/u.test(text)) ||
+    ADDS_TEXT.test(text) ||
     hasCodexDirectiveMarker(text) ||
     (role === "user" && !context && upgradeLegacyContextMessage(text).text !== text);
-  return hidesText ? undefined : joinedWords(text);
+  return addsText ? undefined : sourceWords(text);
 }
 
-/** The words of `query` to look for in {@link threadFindSourceWords}. */
-export function threadFindQueryWords(query: string, folders: readonly (string | undefined)[]) {
-  const shownFolders = joinedWords(folders.join(" "));
-  return (foldMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
-    // File chips add `L12:C3` and the names of parent folders.
-    (word) => !/^[lc](?:\d|$)/.test(word) && !shownFolders.includes(word),
+/**
+ * Tells from {@link threadFindSourceWords} whether the rendered text can hold `query`, so a search
+ * parses only those messages. Otherwise rendering only drops text, and what it drops starts and
+ * ends with punctuation. So each rendered word is part of a source word, or is joined from source
+ * words that touch punctuation where they meet, as in `[foo](url)**bar**`.
+ */
+export function threadFindSourceFilter(query: string, folders: readonly (string | undefined)[]) {
+  // A file chip can show the names of parent folders.
+  const folderWords = `|${sourceWords(folders.join("|"))}|`;
+  const queryWords = (foldMarks(query).match(/[\p{L}\p{N}]+/gu) ?? []).filter(
+    // It also turns `:12:3` into `L12:C3`.
+    (word) => !/^[lc](?:\d|$)/.test(word),
   );
+  return (words: string) => {
+    const has = (part: string) => words.includes(part) || folderWords.includes(part);
+    return queryWords.every((word) => {
+      if (has(word)) return true;
+      const joins = new Set<number>();
+      for (let end = 1; end < word.length && has(word.slice(0, end)); end++)
+        if (has(`${word.slice(0, end)}|`)) joins.add(end);
+      for (const start of joins) {
+        if (has(`|${word.slice(start)}`)) return true;
+        for (let end = start + 1; end < word.length && has(`|${word.slice(start, end)}`); end++)
+          if (has(`|${word.slice(start, end)}|`)) joins.add(end);
+      }
+      return false;
+    });
+  };
 }
 
 /** Plans render `$skill` tokens literally (no skill chips), so they are indexed as written. */

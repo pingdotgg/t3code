@@ -63,7 +63,7 @@ interface RenderedDocument extends Omit<FindDocument, "count"> {
   readonly visual?: boolean;
   readonly segments: readonly string[];
   readonly sourceLength: number;
-  /** The text to parse, while no query so far could be in its words. `segments` is empty until then. */
+  /** The text and its words, until a query could be in them. `segments` is empty until then. */
   readonly unparsed?: { readonly key: TextKey; readonly words: string };
 }
 type CompletedScans = Map<
@@ -777,19 +777,19 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
-        const { threadFindQueryWords, threadFindSourceWords } = yield* loadThreadFindText;
-        const queryWords = threadFindQueryWords(input.query, [cwd, homeDirectory]);
-        // Parsing Markdown is most of a first search, so skip text that cannot hold the query.
+        const { threadFindSourceFilter, threadFindSourceWords } = yield* loadThreadFindText;
+        const canShowQuery = threadFindSourceFilter(input.query, [cwd, homeDirectory]);
+        // Parsing Markdown is most of a first search, so skip text that cannot show the query.
         const render = Effect.fnUntraced(function* (
           entry: Omit<FindDocument, "count">,
           key: TextKey,
           knownWords?: string,
         ) {
           const sourceLength = key.text.length;
-          const lowerCase = key.text.toLowerCase();
           const words =
             knownWords ??
-            (key.role === "plan" || queryWords.every((word) => lowerCase.includes(word))
+            // The plain text often has the query already, which is cheaper to see.
+            (key.role === "plan" || canShowQuery(key.text.toLowerCase())
               ? undefined
               : threadFindSourceWords(
                   {
@@ -799,7 +799,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
                   },
                   key.skills,
                 ));
-          if (words !== undefined && !queryWords.every((word) => words.includes(word)))
+          if (words !== undefined && !canShowQuery(words))
             return { ...entry, segments: [], sourceLength, unparsed: { key, words } };
           const segments =
             sourceLength <= 32_768
@@ -840,10 +840,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           documents.set(row.position, document);
           // Parsing a message can be slow; counting in rendered text is not, so it yields per batch.
           scannedLength += rendered.sourceLength;
-          if (
-            (!("segments" in row) && rendered.unparsed === undefined) ||
-            scannedLength >= RENDERED_SCAN_BATCH_LENGTH
-          ) {
+          const parsed =
+            rendered.unparsed === undefined && (!("segments" in row) || row.unparsed !== undefined);
+          if (parsed || scannedLength >= RENDERED_SCAN_BATCH_LENGTH) {
             scannedLength = 0;
             yield* Effect.yieldNow;
           }
