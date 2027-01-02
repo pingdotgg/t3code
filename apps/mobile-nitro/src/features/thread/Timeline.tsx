@@ -1,3 +1,5 @@
+import { formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
+import { preferencesAtom } from "../../state/preferences.ts";
 import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
@@ -10,7 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
-import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { createMessageTimeFormatter } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -227,21 +229,21 @@ export interface TimelineRow {
   readonly editable?: boolean;
 }
 
-// toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
-let shortDateTime: Intl.DateTimeFormat | undefined;
-function shortDateTimeFormat(): Intl.DateTimeFormat {
-  shortDateTime ??= new Intl.DateTimeFormat(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-  return shortDateTime;
-}
+const messageTimeFormatters = {
+  locale: createMessageTimeFormatter(undefined),
+  "12-hour": createMessageTimeFormatter(false),
+  "24-hour": createMessageTimeFormatter(true),
+};
 
 /** apps/mobile's message timestamp: time for today, with the day and month before that. */
-export function formatMessageTime(iso: string): string {
-  return formatMessageTimestamp(iso);
+function MessageTime(props: { readonly iso: string }) {
+  const theme = useTheme();
+  const format = useAtomValue(preferencesAtom, (preferences) => preferences.timestampFormat);
+  return (
+    <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+      {messageTimeFormatters[format](props.iso)}
+    </Text>
+  );
 }
 
 // apps/mobile's workRowSymbolName.
@@ -844,9 +846,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 </Text>
               </Pressable>
             ) : null}
-            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-              {formatMessageTime(message.createdAt)}
-            </Text>
+            <MessageTime iso={message.createdAt} />
             {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
@@ -1021,11 +1021,13 @@ const UserMessage = memo(function UserMessage(props: {
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {props.waiting
-              ? m(msg({ context: "message not yet sent" })`Pending`)
-              : formatMessageTime(message.createdAt)}
-          </Text>
+          {props.waiting ? (
+            <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
+              {m(msg({ context: "message not yet sent" })`Pending`)}
+            </Text>
+          ) : (
+            <MessageTime iso={message.createdAt} />
+          )}
           {props.editable ? (
             <Pressable
               onPress={() => editPending(message.id)}
@@ -1126,9 +1128,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           {message.projectedItem ? (
             <ForkButton threadRef={threadRef} projectedItem={message.projectedItem} />
           ) : null}
-          <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.updatedAt)}
-          </Text>
+          <MessageTime iso={message.updatedAt} />
         </View>
       ) : null}
     </View>
@@ -1675,6 +1675,7 @@ function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
 }
 
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   const theme = useTheme();
   const m = useMessages();
   const { copyWorkRow } = useActions();
@@ -1683,7 +1684,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const warning = item.failure.class === "usage_limit";
   const resetAt = item.failure.resetAt;
   const resetTime = resetAt
-    ? `${shortDateTimeFormat().format(new Date(resetAt))} (${shortDateTimeFormat().resolvedOptions().timeZone})`
+    ? `${formatShortDateAndTime(resetAt, timeFormat)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
     : null;
   const label = warning
     ? resetTime
@@ -1706,7 +1707,7 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
           {label}
         </Text>
         <Text fontSize={12} color={theme.muted}>
-          {shortDateTimeFormat().format(new Date(props.row.createdAt))}
+          {formatShortDateAndTime(props.row.createdAt, timeFormat)}
         </Text>
       </View>
       {warning ? null : (

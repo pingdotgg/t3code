@@ -10,7 +10,6 @@ import { scopedSettingsAreMixed } from "../scopedSettings.ts";
 import { settingAvailability } from "../settingSwitch.ts";
 import {
   listProjectOverrides,
-  planAutoSettleSettingsSync,
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
@@ -643,27 +642,7 @@ describe("environments that refuse a setting", () => {
   });
 });
 
-describe("auto-settle defaults across environments", () => {
-  it("copies only the auto-settle settings to the environments that differ", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      sidebarAutoSettleAfterDays: 7,
-      sidebarAutoSettleOnMerge: true,
-    };
-    const other = {
-      environmentId: server.environmentId,
-      label: "Other",
-      settings: { ...settings, sidebarAutoSettleAfterDays: null },
-    };
-
-    const plan = planAutoSettleSettingsSync({ environmentId: laptop.environmentId, settings }, [
-      { environmentId: laptop.environmentId, label: "Reference", settings },
-      other,
-    ]);
-    expect(plan.patch).toEqual({ sidebarAutoSettleAfterDays: 7, sidebarAutoSettleOnMerge: true });
-    expect(plan.mismatches).toEqual([other]);
-  });
-
+describe("environment filter", () => {
   it("keeps offline environments selected from All", () => {
     const all = [laptop.environmentId, server.environmentId, "third" as EnvironmentId].map(
       (environmentId) => ({

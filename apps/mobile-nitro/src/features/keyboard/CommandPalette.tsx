@@ -1001,6 +1001,7 @@ export const projectOrderFamily = Atom.family((m: MessageResolver) =>
           get(launchingChatsAtom),
         ),
         projectGroupingMode: get(preferencesAtom).projectGroupingMode,
+        projectSortOrder: get(preferencesAtom).projectSortOrder,
       },
       m,
     ),

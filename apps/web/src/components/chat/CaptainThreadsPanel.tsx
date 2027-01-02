@@ -117,7 +117,6 @@ function rowState(
   switch (group) {
     case "needsYou":
       return null;
-    case "failed":
     case "working":
       return (
         <AgentElapsed
@@ -132,6 +131,7 @@ function rowState(
       );
     case "waiting":
       return <T context="a thread waiting for its turn">Queued</T>;
+    case "failed":
     case "done":
     case "stopped": {
       const endedAt = row.completedAt ?? row.updatedAt;

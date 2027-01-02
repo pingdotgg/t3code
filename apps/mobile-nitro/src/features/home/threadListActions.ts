@@ -1,3 +1,7 @@
+import {
+  archiveConfirmation,
+  unpinConfirmation,
+} from "@t3tools/client-runtime/state/thread-confirmations";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { threadDeletionMessage } from "@t3tools/client-runtime/state/captain";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
@@ -340,13 +344,18 @@ function offerBulkUndo(
   });
 }
 
-export function archiveThread(thread: Thread) {
-  return executeAction("archive", liveThread(thread));
+export async function archiveThread(thread: Thread) {
+  const live = liveThread(thread);
+  if (!checkPermission(live, m(ACTION_FAILURE_TITLES.archive))) return false;
+  if (readPreferences().confirmThreadArchive && !(await confirm(archiveConfirmation([live], m))))
+    return false;
+  return executeAction("archive", liveThread(live));
 }
 
 export async function confirmDeleteThread(thread: Thread) {
   const live = liveThread(thread);
   if (!checkPermission(live, m(ACTION_FAILURE_TITLES.delete))) return false;
+  if (!readPreferences().confirmThreadDelete) return executeAction("delete", live);
   const confirmed = await confirm({
     title: m(msg("Delete thread?")),
     message: threadDeletionMessage(
@@ -578,6 +587,17 @@ export async function pinThread(input: Thread, restoreOrderKey?: string | null) 
 
 export async function unpinThread(input: Thread) {
   const thread = liveThread(input);
+  if (!checkPermission(thread, m(msg("Could not unpin thread")))) return false;
+  if (readPreferences().confirmThreadUnpin) {
+    if (!(await confirm(unpinConfirmation([thread], m)))) return false;
+    // Another client may have unpinned it while the question was open.
+    if (liveThread(thread).pinnedAt == null) return false;
+  }
+  return unpinNow(thread);
+}
+
+async function unpinNow(input: Thread) {
+  const thread = liveThread(input);
   const title = m(msg("Could not unpin thread"));
   if (!checkPermission(thread, title)) return false;
   if (!configLoaded(thread)) {
@@ -790,7 +810,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     if (!lifecycle.unpin && !lifecycle.unsettle && !lifecycle.unsnooze) return false;
     appAtomRegistry.set(threadDropBusyAtom, true);
     const moved =
-      (!lifecycle.unpin || (await unpinThread(thread))) &&
+      (!lifecycle.unpin || (await unpinNow(thread))) &&
       (!lifecycle.unsettle || (await unsettleThread(thread))) &&
       (!lifecycle.unsnooze || (await unsnoozeThread(thread)));
     appAtomRegistry.set(threadDropBusyAtom, false);
@@ -872,7 +892,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
           return false;
         }
       } else {
-        if (lifecycle.unpin && !(await unpinThread(thread))) return false;
+        if (lifecycle.unpin && !(await unpinNow(thread))) return false;
         if (lifecycle.unsettle && !(await unsettleThread(thread))) return false;
         if (lifecycle.unsnooze && !(await unsnoozeThread(thread))) return false;
       }
@@ -1291,8 +1311,12 @@ export async function pinThreads(inputThreads: ReadonlyArray<Thread>): Promise<n
 }
 
 export async function unpinThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
-  const threads = deduplicateLiveThreads(inputThreads);
+  let threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
+  if (readPreferences().confirmThreadUnpin && !(await confirm(unpinConfirmation(threads, m))))
+    return 0;
+  // Another client may have changed them while the question was open.
+  threads = deduplicateLiveThreads(threads);
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
@@ -1490,8 +1514,12 @@ export async function markThreadsUnread(inputThreads: ReadonlyArray<Thread>): Pr
 }
 
 export async function archiveThreads(inputThreads: ReadonlyArray<Thread>): Promise<number> {
-  const threads = deduplicateLiveThreads(inputThreads);
+  let threads = deduplicateLiveThreads(inputThreads);
   if (threads.length === 0) return 0;
+  if (readPreferences().confirmThreadArchive && !(await confirm(archiveConfirmation(threads, m))))
+    return 0;
+  // Another client may have changed them while the question was open.
+  threads = deduplicateLiveThreads(threads);
   const failures: string[] = [];
   const eligible: Thread[] = [];
   for (const thread of threads) {
@@ -1560,39 +1588,41 @@ export async function confirmDeleteThreads(
   try {
     const count = targets.length;
     const only = count === 1 ? targets[0]! : null;
-    const confirmed = await confirm({
-      title:
-        only !== null
-          ? m(msg("Delete thread?"))
-          : m(
-              msg`${plural(
-                { count },
-                {
-                  one: part`Delete ${{ count }} thread?`,
-                  other: part`Delete ${{ count }} threads?`,
-                },
-              )}`,
-            ),
-      message: threadDeletionMessage(
-        only !== null
-          ? m(
-              msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
-            )
-          : m(
-              msg`${plural(
-                { count },
-                {
-                  one: part`This ${{ count }} thread will be permanently deleted, including its terminal history.`,
-                  other: part`These ${{ count }} threads will be permanently deleted, including their terminal history.`,
-                },
-              )}`,
-            ),
-        targets,
-        m,
-      ),
-      confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
-      destructive: true,
-    });
+    const confirmed =
+      !readPreferences().confirmThreadDelete ||
+      (await confirm({
+        title:
+          only !== null
+            ? m(msg("Delete thread?"))
+            : m(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`Delete ${{ count }} thread?`,
+                    other: part`Delete ${{ count }} threads?`,
+                  },
+                )}`,
+              ),
+        message: threadDeletionMessage(
+          only !== null
+            ? m(
+                msg`“${{ title: only.title }}” will be permanently deleted, including its terminal history.`,
+              )
+            : m(
+                msg`${plural(
+                  { count },
+                  {
+                    one: part`This ${{ count }} thread will be permanently deleted, including its terminal history.`,
+                    other: part`These ${{ count }} threads will be permanently deleted, including their terminal history.`,
+                  },
+                )}`,
+              ),
+          targets,
+          m,
+        ),
+        confirmText: m(msg({ context: "verb, confirms deleting a thread" })`Delete`),
+        destructive: true,
+      }));
     if (!confirmed) return new Set();
     const liveTargets = deduplicateLiveThreads(targets);
     const failures: string[] = [];

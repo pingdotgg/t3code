@@ -11,7 +11,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { Profiler } from "react";
+import { memo, Profiler } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";
@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
     >(),
   registry: null as unknown as AtomRegistry.AtomRegistry,
   detailReads: [] as Array<string>,
+  rowRenders: [] as Array<string>,
   detailAtomFactory: null as
     | ((target: {
         readonly environmentId: EnvironmentId;
@@ -84,10 +85,19 @@ vi.mock(import("~/state/presentation"), async (original) => {
     },
   };
 });
-vi.mock(import("~/state/entities"), async (original) => ({
-  ...(await original()),
-  useProjects: () => [],
-}));
+vi.mock(import("~/state/entities"), async (original) => {
+  const projects: [] = [];
+  return { ...(await original()), useProjects: () => projects };
+});
+vi.mock(import("./IssueRow"), async (original) => {
+  const { IssueRow } = await original();
+  return {
+    IssueRow: memo((props) => {
+      state.rowRenders.push(props.entry.key);
+      return <IssueRow {...props} />;
+    }) as typeof IssueRow,
+  };
+});
 vi.mock(import("~/state/issues"), async (original) => {
   const actual = await original();
   return {
@@ -149,6 +159,7 @@ function setup() {
   state.loadPage.mockReset();
   state.reload.mockReset();
   state.detailReads = [];
+  state.rowRenders = [];
   state.detailAtomFactory = null;
   state.search = null;
   state.listError = null;
@@ -275,6 +286,38 @@ describe("IssuesPage selection", () => {
     const edits = state.navigate.mock.calls.map(([options]) => options);
     expect(edits.at(-1)?.search).toMatchObject({ q: "abc", key: "7" });
     expect(edits.filter((options) => options.replace !== true).length).toBeLessThanOrEqual(1);
+  });
+
+  it("renders only the rows a selection changes, and none for a typed search", async () => {
+    using setupState = setup();
+    const page = issuePage("7", "First issue", "next");
+    const other = issuePage("8", "Second issue", "next");
+    setupState.registry.set(answers, [
+      [environmentId, { ...page, entries: [...page.entries, ...other.entries] }],
+    ]);
+    const ui = () => (
+      <RegistryContext value={setupState.registry}>
+        <IssuesPage />
+      </RegistryContext>
+    );
+    state.search = { who: "all", status: "open" };
+    await using screen = await render(ui());
+    using _timers = fakeTimers();
+    const press = (name: RegExp) =>
+      act(() => (screen.getByRole("button", { name }).element() as HTMLButtonElement).click());
+
+    state.rowRenders = [];
+    state.search = { ...state.search, q: "issue" };
+    await screen.rerender(ui());
+    expect(state.rowRenders).toEqual([]);
+
+    await press(/First issue/);
+    expect(state.rowRenders).toEqual(["7"]);
+    expect(state.navigate.mock.lastCall?.[0].search).toMatchObject({ q: "issue", key: "7" });
+
+    state.rowRenders = [];
+    await press(/Second issue/);
+    expect(state.rowRenders.toSorted()).toEqual(["7", "8"]);
   });
 
   it("copies the open issue link on Cmd/Ctrl+Shift+C with feedback", async () => {
