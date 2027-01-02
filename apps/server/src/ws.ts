@@ -15,6 +15,7 @@ import {
   authScopeResponse,
   AuthAccessStreamError,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthTerminalOperateScope,
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
@@ -4531,7 +4532,10 @@ const layerWsRpc = (
           [WS_METHODS.serverGetHostResources]: (_input) => hostResources.read,
           [WS_METHODS.serverGetProcessResourceHistory]: (input) =>
             processResourceMonitor.readHistory(input),
-          [WS_METHODS.serverGetUsageSummary]: (input) => usage.readSummary(input),
+          [WS_METHODS.serverGetUsageSummary]: (input) =>
+            usage.readSummary(input, {
+              includeProjects: currentSession.scopes.includes(AuthOrchestrationReadScope),
+            }),
           [WS_METHODS.serverRefreshUsageRates]: (_input) => usage.refreshRates,
           [WS_METHODS.serverGetWrappedHistory]: () => wrapped.read(),
           [WS_METHODS.serverCheckOtlpEndpoint]: (input) => otlpEndpointCheck.check(input),

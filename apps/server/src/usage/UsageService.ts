@@ -75,6 +75,7 @@ import {
   usageTimestampFilter,
   UsageAggregator,
   type PreAggregatedFileRollup,
+  type UsageProject,
 } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
@@ -381,7 +382,10 @@ const decodeCachedSources = Schema.decodeUnknownOption(
 export class UsageService extends Context.Service<
   UsageService,
   {
-    readonly readSummary: (input: UsageSummaryInput) => Effect.Effect<UsageSummary, UsageReadError>;
+    readonly readSummary: (
+      input: UsageSummaryInput,
+      options?: { readonly includeProjects: boolean },
+    ) => Effect.Effect<UsageSummary, UsageReadError>;
     readonly refreshRates: Effect.Effect<UsagePricing>;
     readonly readRates: Effect.Effect<RateTable | null>;
   }
@@ -400,38 +404,46 @@ export const make = Effect.gen(function* () {
 
   // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
   // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
-    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
+  const sessions = sql`
+    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver, thread_id
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
       AND COALESCE(thread_id, '') NOT LIKE 'import:%'
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
-    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver
+    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver, thread_id
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') IS NOT NULL
       AND COALESCE(thread_id, '') NOT LIKE 'import:%'
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
     -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
-    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver
+    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver, attempt.thread_id
     FROM orchestration_v2_projection_run_attempts AS attempt
     LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
       ON provider_thread.provider_thread_id = attempt.provider_thread_id
     WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
+  `;
+  const readT3Sessions = sql<UsageProject & { sessionId: string; driver: string | null }>`
+    SELECT sessions.sessionId, sessions.driver, project.project_id AS id, COALESCE(project.title, '') AS title
+    FROM (${sessions}) AS sessions
+    LEFT JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+    LEFT JOIN projection_projects AS project ON project.project_id = thread.project_id
   `.pipe(
     readOnly,
     Effect.map((rows) => {
-      const t3Sessions = new Set<string>();
-      const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
-      for (const { sessionId, driver } of rows) {
-        t3Sessions.add(sessionId);
+      const t3Sessions = new Map<string, UsageProject>();
+      const t3ProviderSessions = new Map<UsageProviderKind, Map<string, UsageProject>>();
+      for (const { sessionId, driver, id, title } of rows) {
+        const project = { id, title };
+        if (id !== null || !t3Sessions.has(sessionId)) t3Sessions.set(sessionId, project);
         const reader = driver === null ? undefined : readersByDriver.get(driver);
         const recordedId = reader?.sessionIdOf?.(sessionId);
         if (reader === undefined || recordedId === undefined) continue;
         const ids = t3ProviderSessions.get(reader.provider);
-        if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
-        else ids.add(recordedId);
+        if (ids === undefined)
+          t3ProviderSessions.set(reader.provider, new Map([[recordedId, project]]));
+        else if (id !== null || !ids.has(recordedId)) ids.set(recordedId, project);
       }
       return { t3Sessions, t3ProviderSessions };
     }),
@@ -3125,7 +3137,8 @@ export const make = Effect.gen(function* () {
 
   const readSummary = Effect.fn("UsageService.readSummary")(function* (
     requested: UsageSummaryInput,
-  ) {
+    options?: { readonly includeProjects: boolean },
+  ): Effect.fn.Return<UsageSummary, UsageReadError> {
     const { modelFilter: requestedFilter, ifRevision, ...unfiltered } = requested;
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
@@ -3165,7 +3178,15 @@ export const make = Effect.gen(function* () {
     ) {
       return { ...summary, buckets: [], notModified: true } satisfies UsageSummary;
     }
-    return summary;
+    if (
+      options?.includeProjects ||
+      !summary.buckets.some((bucket) => bucket.projects !== undefined)
+    )
+      return summary;
+    return {
+      ...summary,
+      buckets: summary.buckets.map(({ projects: _projects, ...bucket }) => bucket),
+    };
   });
 
   return { readSummary, refreshRates, readRates, awaitPersisted } as const;

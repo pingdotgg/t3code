@@ -51,6 +51,18 @@ export function withoutUsageProviders<E extends { readonly summary: UsageSummary
   );
 }
 
+export function rankUsageRows<Rows extends readonly { costUsd: number; totalTokens: number }[]>(
+  rows: Rows,
+  metric: "cost" | "tokens",
+): Rows[number][] {
+  // Hermes lacks toSorted.
+  return [...rows].sort((a, b) =>
+    metric === "cost"
+      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
+      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
+  );
+}
+
 export function toggleUsageProvider(
   hidden: ReadonlySet<UsageProviderKind>,
   provider: UsageProviderKind | null,

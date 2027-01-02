@@ -6,7 +6,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { USAGE_CONTRACT_VERSION, type UsageProviderKind } from "@t3tools/contracts/usage";
 import { type RouteProp, useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import { rankUsageRows, toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -216,6 +216,7 @@ function UsageScreen(props: {
   const [refreshingUsage, setRefreshingUsage] = useState(false);
   const refreshingRef = useRef(false);
   const showingLimits = view === "limits";
+  const [breakdown, setBreakdown] = useState<"models" | "projects">("models");
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
   const progress = usageProgress(
     selectedEnvironments,
@@ -487,10 +488,21 @@ function UsageScreen(props: {
                         />
                         <BreakdownSection merged={merged} metric={metric} wide={wide} />
                         {merged.models.length > 0 ? (
-                          <SettingsSection title={gt`By model`}>
-                            <View className="p-4">
+                          <SettingsSection
+                            title={breakdown === "models" ? gt`By model` : gt`Projects`}
+                          >
+                            <View className="gap-4 p-4">
+                              <SegmentedControl
+                                options={[
+                                  { value: "models", label: gt`Model` },
+                                  { value: "projects", label: gt`Project` },
+                                ]}
+                                selected={breakdown}
+                                onSelect={setBreakdown}
+                                size="compact"
+                              />
                               <UsageRows
-                                entries={merged.models}
+                                entries={merged[breakdown]}
                                 metric={metric}
                                 columns={wide ? 2 : 1}
                               />
@@ -676,7 +688,7 @@ function UsageRows({
   metric,
   columns = 1,
 }: {
-  readonly entries: MergedUsage["providers"] | MergedUsage["models"];
+  readonly entries: MergedUsage["providers" | "models" | "projects"];
   readonly metric: UsageChartMetric;
   readonly columns?: 1 | 2;
 }) {
@@ -686,18 +698,14 @@ function UsageRows({
   const locale = useFormattingLocale();
   if (entries.length === 0) return null;
   const cost = metric === "cost";
-  // Hermes lacks toSorted.
-  const ordered = [...entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
+  const ordered = rankUsageRows(entries, metric);
   return (
     <View className="flex-row flex-wrap gap-y-4">
       {ordered.map((entry, index) => {
-        const { provider } = entry;
+        const project = "id" in entry;
+        const provider = project ? null : entry.provider;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
+        const unpriced = project ? !entry.priced : model && isModelCostUnknown(entry);
         const amount = unpriced
           ? gt({ context: "model with no known price" })`Unpriced`
           : formatUsd(entry.costUsd, locale);
@@ -706,8 +714,16 @@ function UsageRows({
           cost && unpriced
             ? null
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
-        const name = model ? entry.model : PROVIDER_LABEL[provider];
-        const detail = model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m);
+        const name = project
+          ? entry.title || gt`Unknown`
+          : model
+            ? entry.model
+            : PROVIDER_LABEL[entry.provider];
+        const detail = project
+          ? null
+          : model
+            ? PROVIDER_LABEL[entry.provider]
+            : sessionLabel(entry.sessions, locale, m);
         const spokenTokens = tokenLabel(
           entry.totalTokens,
           formatCount(entry.totalTokens, locale),
@@ -715,7 +731,7 @@ function UsageRows({
         );
         return (
           <View
-            key={model ? `${provider}:${entry.model}` : provider}
+            key={project ? entry.id : model ? `${provider}:${entry.model}` : provider}
             accessible
             accessibilityLabel={[
               name,
@@ -731,13 +747,15 @@ function UsageRows({
               columns === 1 ? "w-full" : index % 2 === 0 ? "w-1/2 pr-4" : "w-1/2 pl-4",
             )}
           >
-            <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            {provider && (
+              <ProviderIcon provider={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            )}
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base font-t3-medium text-foreground" numberOfLines={2}>
                 {name}
               </Text>
               <View className="flex-row items-center gap-1.5">
-                {model ? null : (
+                {model || !provider ? null : (
                   <View
                     className="size-2 rounded-full"
                     style={{ backgroundColor: colors[provider] }}

@@ -4808,6 +4808,11 @@ describe("UsageService", () => {
       });
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES ('p', 'App', '/app', '[]', '2026-08-01', '2026-08-01')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+          VALUES ('thread', 'p', 'Chat', 'pi', 'full-access', 'default', '2026-08-01', '2026-08-01', '{}')`;
         const thread = (id: string) =>
           encodeUnknownJsonString({ nativeThreadRef: { nativeId: file(id) } });
         yield* sql`
@@ -4815,6 +4820,7 @@ describe("UsageService", () => {
             (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
           VALUES
             ('pi-thread', 'thread', 'my-pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-by-t3")}),
+            ('orphan', 'zz', 'my-pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-by-t3")}),
             ('claude-thread', 'thread', 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-in-terminal")})
         `;
         yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
@@ -4829,7 +4835,26 @@ describe("UsageService", () => {
           payload_json: encodeUnknownJsonString({ nativeThreadId: file("left-by-t3") }),
         })}`;
         const service = yield* UsageService.make;
-        const { buckets } = yield* service.readSummary(WINDOW);
+        const summary = yield* service.readSummary(WINDOW, { includeProjects: true });
+        const restricted = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          restricted.buckets,
+          summary.buckets.map(({ projects: _projects, ...bucket }) => bucket),
+        );
+        const { buckets, contractVersion } = summary;
+        const { projects } = mergeUsage(
+          ["a", "b"].map((label) => ({
+            label,
+            environmentId: EnvironmentId.make(label),
+            summary: structuredClone(summary),
+          })),
+          contractVersion,
+        );
+        const app = projects.find((row) => row.title === "App");
+        assert.strictEqual(app?.costUsd, 3);
+        assert.strictEqual(app?.totalTokens, 240);
+        assert.lengthOf(projects, 2);
+        assert.strictEqual(projects.find((row) => !row.title)?.costUsd, 6.5);
         assert.deepStrictEqual(
           buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
           [

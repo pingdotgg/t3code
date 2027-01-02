@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
+import { rankUsageRows, toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -156,6 +156,7 @@ export function UsageScreen() {
   const canReadDiagnostics = selectedEnvironments.some(
     (environment) => environment.canReadDiagnostics,
   );
+  const [breakdown, setBreakdown] = useState<"models" | "projects">("models");
   const metric: UsageChartMetric = view === "tokens" ? "tokens" : "cost";
 
   const [refreshingUsage, setRefreshingUsage] = useState(false);
@@ -447,9 +448,18 @@ export function UsageScreen() {
         add(
           "models",
           dim(
-            <SectionCard title={m(msg("By model"))}>
-              <View layout={{ padding: 16 }}>
-                <UsageRows entries={merged.models} metric={metric} />
+            <SectionCard title={breakdown === "models" ? m(msg("By model")) : m(msg("Projects"))}>
+              <View layout={{ padding: 16, gap: 16 }}>
+                <SegmentedControl
+                  options={[
+                    { value: "models", label: m(msg("Model")) },
+                    { value: "projects", label: m(msg("Project")) },
+                  ]}
+                  selected={breakdown}
+                  onSelect={setBreakdown}
+                  compact
+                />
+                <UsageRows entries={merged[breakdown]} metric={metric} />
               </View>
             </SectionCard>,
           ),
@@ -713,7 +723,7 @@ function ChartCard(props: {
 }
 
 function UsageRows(props: {
-  readonly entries: MergedUsage["providers"] | MergedUsage["models"];
+  readonly entries: MergedUsage["providers" | "models" | "projects"];
   readonly metric: UsageChartMetric;
 }) {
   const theme = useTheme();
@@ -721,17 +731,14 @@ function UsageRows(props: {
   const colors = useProviderColors();
   const locale = useFormattingLocale();
   const cost = props.metric === "cost";
-  const ordered = [...props.entries].sort((a, b) =>
-    cost
-      ? b.costUsd - a.costUsd || b.totalTokens - a.totalTokens
-      : b.totalTokens - a.totalTokens || b.costUsd - a.costUsd,
-  );
+  const ordered = rankUsageRows(props.entries, props.metric);
   return (
     <View layout={{ gap: 12 }}>
       {ordered.map((entry) => {
-        const { provider } = entry;
+        const project = "id" in entry;
+        const provider = project ? null : entry.provider;
         const model = "model" in entry;
-        const unpriced = model && isModelCostUnknown(entry);
+        const unpriced = project ? !entry.priced : model && isModelCostUnknown(entry);
         const amount = unpriced
           ? m(msg({ context: "model with no known price" })`Unpriced`)
           : formatUsd(entry.costUsd, locale);
@@ -742,20 +749,30 @@ function UsageRows(props: {
             : formatPercent(cost ? entry.costShare : entry.tokenShare, undefined, locale);
         return (
           <View
-            key={model ? `${provider}:${entry.model}` : provider}
+            key={project ? entry.id : model ? `${provider}:${entry.model}` : provider}
             layout={{ flexDirection: "row", alignItems: "center", gap: 10 }}
           >
-            <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            {provider && (
+              <ProviderIcon driver={provider === "claude" ? "claudeAgent" : provider} size={20} />
+            )}
             <View layout={{ flex: 1, gap: 2 }}>
               <Text fontSize={15} color={theme.foreground} numberOfLines={2}>
-                {model ? entry.model : PROVIDER_LABEL[provider]}
+                {project
+                  ? entry.title || m(msg("Unknown"))
+                  : model
+                    ? entry.model
+                    : PROVIDER_LABEL[entry.provider]}
               </Text>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                {model ? null : <ColorKey color={colors[provider]} />}
+                {model || !provider ? null : <ColorKey color={colors[provider]} />}
                 <Text fontSize={12} color={theme.secondary} numberOfLines={2} layout={{ flex: 1 }}>
                   {[
                     share && (cost ? m(msg`${{ share }} of cost`) : m(msg`${{ share }} of tokens`)),
-                    model ? PROVIDER_LABEL[provider] : sessionLabel(entry.sessions, locale, m),
+                    project
+                      ? null
+                      : model
+                        ? PROVIDER_LABEL[entry.provider]
+                        : sessionLabel(entry.sessions, locale, m),
                   ]
                     .filter(Boolean)
                     .join(" · ")}

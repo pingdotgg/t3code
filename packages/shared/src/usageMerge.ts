@@ -55,6 +55,16 @@ export interface DailyTotals {
   readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
 }
 
+export interface ProjectTotals {
+  readonly costShare: number;
+  readonly tokenShare: number;
+  id: string;
+  title: string;
+  costUsd: number;
+  totalTokens: number;
+  priced: boolean;
+}
+
 export interface HourlyTotals {
   readonly day: string;
   readonly hourStart: string;
@@ -141,6 +151,7 @@ export interface MergedUsage {
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
   readonly models: readonly ModelTotals[];
+  readonly projects: readonly ProjectTotals[];
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
   readonly costQuality: CostQuality;
@@ -535,6 +546,7 @@ const EMPTY_MERGED: MergedUsage = {
   sessions: 0,
   providers: [],
   models: [],
+  projects: [],
   daily: [],
   hourly: [],
   costQuality: {
@@ -621,6 +633,7 @@ export function mergeUsage(
       byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
     }
   >();
+  const projects = new Map<string, Omit<ProjectTotals, "costShare" | "tokenShare">>();
   const hourlyAccumulator = new Map<
     string,
     {
@@ -718,6 +731,25 @@ export function mergeUsage(
       }
       modelAccumulator.set(modelKey, model);
 
+      for (const part of bucket.projects ?? [
+        {
+          id: null,
+          title: "",
+          costUsd: bucket.costUsd,
+          totalTokens: tokens,
+          priced: bucket.records > bucket.unpricedRecords,
+        },
+      ]) {
+        const id = part.id === null ? "" : `${environment.environmentId}:${part.id}`;
+        const row = projects.get(id);
+        if (row === undefined) projects.set(id, { ...part, id });
+        else {
+          row.costUsd += part.costUsd;
+          row.totalTokens += part.totalTokens;
+          row.priced ||= part.priced;
+        }
+      }
+
       const day = dailyAccumulator.get(bucket.day) ?? {
         costUsd: 0,
         totalTokens: 0,
@@ -807,6 +839,11 @@ export function mergeUsage(
     sessions,
     providers,
     models,
+    projects: [...projects.values()].map((row) => ({
+      ...row,
+      costShare: costUsd === 0 ? 0 : row.costUsd / costUsd,
+      tokenShare: totalTokens === 0 ? 0 : row.totalTokens / totalTokens,
+    })),
     daily,
     hourly,
     costQuality: {

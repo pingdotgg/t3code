@@ -1,3 +1,9 @@
+import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
+import { useProject } from "~/state/entities";
+import { deriveProjectIdentity } from "~/projectIdentity";
+import { projectIconColorClassName } from "~/projectIconColors";
+import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectMonogram } from "../ProjectMonogram";
 import { ChatGptUsageButton } from "../settings/ChatGptUsageButton";
 import { usesChatGptSharing } from "@t3tools/shared/usageLimits";
 import { RefreshIcon } from "~/components/ui/refresh-icon";
@@ -16,7 +22,11 @@ import { Fragment, useEffect, useEffectEvent, useRef, useState } from "react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
-import { environmentIdsKey, refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
+import {
+  environmentIdsKey,
+  rankUsageRows,
+  refreshUsageLimits,
+} from "@t3tools/client-runtime/state/usage";
 import {
   updatingProvidersLabel,
   usageEnvironmentProgress,
@@ -29,6 +39,7 @@ import {
   type DailyTotals,
   type HourlyTotals,
   type MergedUsage,
+  type ProjectTotals,
 } from "@t3tools/shared/usageMerge";
 
 import { cn } from "../../lib/utils";
@@ -101,7 +112,6 @@ import {
   breakdownHourLabel,
   costTypeSegments,
   modelShare,
-  sortModelsByTokens,
   speedCostSegments,
   tokenTypeSegments,
 } from "./usageBreakdown";
@@ -632,6 +642,20 @@ export function UsagePage() {
   );
 }
 
+function UsageProjectIcon({ project }: { project: ProjectTotals }) {
+  const current = useProject(parseScopedProjectKey(project.id));
+  const { color, monogram } = deriveProjectIdentity(project.title);
+  return current ? (
+    <ProjectFavicon project={current} className="size-3.5" defer />
+  ) : (
+    <ProjectMonogram
+      text={project.title ? monogram : "?"}
+      color={project.title ? color : "gray"}
+      className="size-3.5"
+    />
+  );
+}
+
 function UsageOverview({
   merged,
   shownWindow,
@@ -662,7 +686,7 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useState<"model" | "time" | "project">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -693,14 +717,14 @@ function UsageOverview({
   const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
     shownHourly ? merged.hourly : merged.daily
   ).toReversed();
-  const breakdownModels =
-    breakdown === "model" && metric === "tokens"
-      ? sortModelsByTokens(merged.models)
+  const byProject = breakdown === "project";
+  const amount = metric === "tokens" ? "totalTokens" : "costUsd";
+  const breakdownRows = byProject
+    ? rankUsageRows(merged.projects, metric)
+    : breakdown === "model" && metric === "tokens"
+      ? rankUsageRows(merged.models, metric)
       : merged.models;
-  const breakdownPeak = breakdownModels.reduce(
-    (peak, model) => Math.max(peak, metric === "tokens" ? model.totalTokens : model.costUsd),
-    0,
-  );
+  const breakdownPeak = breakdownRows[0]?.[amount] ?? 0;
   const rankedProviders = rankProvidersByMetric(activeProviders, merged.providers, metric);
 
   return (
@@ -935,12 +959,13 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "project" || value === "time") setBreakdown(value);
             }}
           >
             {(
               [
                 { value: "model", label: gt`Model` },
+                { value: "project", label: gt`Project` },
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
               ] as const
             ).map((option) => (
@@ -951,13 +976,13 @@ function UsageOverview({
           </ToggleGroup>
         </div>
 
-        {breakdown === "model" ? (
+        {breakdown !== "time" ? (
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-border text-right text-xs text-muted-foreground">
                 <th className="py-2 pr-3 pl-2 text-left font-normal">#</th>
                 <th className="w-full py-2 text-left font-normal">
-                  <T>Model</T>
+                  {byProject ? gt`Project` : <T>Model</T>}
                 </th>
                 <th className="py-2 pl-6 font-normal">
                   <T>Cost</T>
@@ -971,19 +996,31 @@ function UsageOverview({
               </tr>
             </thead>
             <tbody>
-              {breakdownModels.length === 0 ? (
+              {breakdownRows.length === 0 ? (
                 <tr>
                   <td colSpan={5} className="py-6 text-center text-muted-foreground">
                     <T>No activity in this window.</T>
                   </td>
                 </tr>
               ) : (
-                breakdownModels.map((model, index) => {
-                  const key = `${model.provider}:${model.model}`;
-                  const value = metric === "tokens" ? model.totalTokens : model.costUsd;
+                breakdownRows.map((model, index) => {
+                  const project = "id" in model;
+                  const key = project ? model.id : `${model.provider}:${model.model}`;
+                  const value = model[amount];
                   const hasBar = value > 0 && breakdownPeak > 0;
-                  const share = modelShare(model, metric === "tokens" ? "tokens" : "cost");
-                  const rowFigures = figureClass(loadingProviders.has(model.provider));
+                  const unpriced = project ? !model.priced : isModelCostUnknown(model);
+                  const share = project
+                    ? metric === "tokens"
+                      ? model.tokenShare
+                      : model.costShare
+                    : modelShare(model, metric);
+                  const rowFigures = figureClass(
+                    project ? loadingPartial : loadingProviders.has(model.provider),
+                  );
+                  const barColor =
+                    project &&
+                    model.title &&
+                    projectIconColorClassName(deriveProjectIdentity(model.title).color);
                   return (
                     <tr
                       key={key}
@@ -991,31 +1028,40 @@ function UsageOverview({
                     >
                       <td className="py-2.5 pr-3 pl-2 text-left text-xs">{index + 1}</td>
                       <td className="py-2.5 text-left whitespace-normal">
-                        <button
-                          type="button"
-                          onClick={() => onSelectModel(key)}
-                          className={cn(
-                            "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
-                            !hasBar && "py-1",
-                          )}
-                        >
-                          <ProviderMark provider={model.provider} className="size-3.5" />
-                          {model.model}
-                        </button>
+                        {project ? (
+                          <span className="flex items-center gap-2 text-foreground">
+                            <UsageProjectIcon project={model} />
+                            {model.title || gt`Unknown`}
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onSelectModel(key)}
+                            className={cn(
+                              "flex items-center gap-2 text-left text-foreground outline-none after:absolute after:inset-0",
+                              !hasBar && "py-1",
+                            )}
+                          >
+                            <ProviderMark provider={model.provider} className="size-3.5" />
+                            {model.model}
+                          </button>
+                        )}
                         {hasBar ? (
                           <div aria-hidden className={cn("mt-1.5 h-0.5 max-w-48", rowFigures)}>
                             <div
-                              className="h-full rounded-full"
+                              className={cn("h-full rounded-full bg-current", barColor)}
                               style={{
                                 width: `max(0.5rem, ${(value / breakdownPeak) * 100}%)`,
-                                backgroundColor: PROVIDER_PRESENTATION[model.provider].color,
+                                backgroundColor: project
+                                  ? undefined
+                                  : PROVIDER_PRESENTATION[model.provider].color,
                               }}
                             />
                           </div>
                         ) : null}
                       </td>
                       <td className={cn("py-2.5 pl-6 text-foreground", rowFigures)}>
-                        {isModelCostUnknown(model) ? (
+                        {unpriced ? (
                           <span className="text-muted-foreground">
                             <T>Unpriced</T>
                           </span>
@@ -1024,7 +1070,9 @@ function UsageOverview({
                         )}
                       </td>
                       <td className={cn("hidden py-2.5 pl-6 sm:table-cell", rowFigures)}>
-                        {share === null ? "" : formatPercent(share, undefined, locale)}
+                        {share === null || (unpriced && metric === "cost")
+                          ? ""
+                          : formatPercent(share, undefined, locale)}
                       </td>
                       <td className={cn("py-2.5 pr-2 pl-6", rowFigures)}>
                         {formatTokens(model.totalTokens, locale)}
