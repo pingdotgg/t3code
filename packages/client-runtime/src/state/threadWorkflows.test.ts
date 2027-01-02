@@ -200,25 +200,42 @@ describe("thread workflows", () => {
     expect(state.canSendNow).toBe(false);
   });
 
+  const sent = { steerWhenReadyRunId: "active" };
   it.each([
-    ["a message before Stop", "Follow up", false, false],
-    ["a message once Stop reaches the run", "Follow up", true, true],
-  ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
+    ["a message before Stop", {}, true],
+    ["a message once Stop reaches the run", { stopped: true }, false],
+    ["a message that needs a fresh session", { queued: { freshContext: true } }, false],
+    ["a message that asks for a result", { queued: { outputSchema: {} } }, false],
+    ["a message already sent to the starting turn", { starting: true, queued: sent }, false],
+    ["a held one already sent", { starting: true, queued: { ...sent, queueHeld: true } }, false],
+    [
+      "a message whose target provider turn already completed",
+      { providerTurnStatus: "completed" as const, queued: sent },
+      false,
+    ],
+  ] as const)("gates promoting %s", (_, given, canSend) => {
+    const { starting, stopped, providerTurnStatus, queued } = {
+      starting: false,
+      stopped: false,
+      providerTurnStatus: undefined,
+      queued: {},
+      ...given,
+    };
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: "provider-thread" },
       runs: [
         {
           id: "active",
           ordinal: 1,
-          status: "running",
+          status: starting ? "starting" : "running",
           userMessageId: "first",
           activeAttemptId: "attempt",
         },
-        { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
+        { id: "queued", ordinal: 2, status: "queued", userMessageId: "second", ...queued },
       ],
       messages: [
         { id: "first", text: "First" },
-        { id: "second", text, attachments: [] },
+        { id: "second", text: "Follow up", attachments: [] },
       ],
       providerThreads: [
         { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
@@ -226,40 +243,14 @@ describe("thread workflows", () => {
       providerSessions: [
         { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
       ],
-      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      providerTurns: starting
+        ? []
+        : [{ runAttemptId: "attempt", status: providerTurnStatus ?? "running" }],
       turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
     } as never);
 
-    expect(state.canPromoteToSteer).toBe(true);
-    expect(
-      state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
-    ).toEqual([["queued", blocked]]);
-  });
-
-  it("marks queued runs that must start their own turn", () => {
-    const state = deriveThreadQueueWorkflowState({
-      thread: { id: "thread", activeProviderThreadId: null },
-      turnItems: [],
-      runs: [
-        { id: "plain", status: "queued", userMessageId: "a", ordinal: 1 },
-        { id: "fresh", status: "queued", userMessageId: "b", ordinal: 2, freshContext: true },
-        { id: "result", status: "queued", userMessageId: "c", ordinal: 3, outputSchema: {} },
-      ],
-      messages: [
-        { id: "a", text: "A" },
-        { id: "b", text: "B" },
-        { id: "c", text: "C" },
-      ],
-      providerThreads: [],
-      providerTurns: [],
-      providerSessions: [],
-    } as never);
-
-    expect(state.queuedRuns.map(({ run, startsOwnTurn }) => [run.id, startsOwnTurn])).toEqual([
-      ["plain", false],
-      ["fresh", true],
-      ["result", true],
-    ]);
+    expect(state.canPromoteToSteer).toBe(providerTurnStatus === undefined);
+    expect(state.queuedRuns).toMatchObject([{ canSend, sendPending: starting }]);
   });
 
   it.each(["completed"])(

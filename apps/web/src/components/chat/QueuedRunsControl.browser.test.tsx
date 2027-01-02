@@ -205,13 +205,13 @@ it("keeps the send shortcut without sending while editing the first queued messa
         run: { id: firstRunId, userMessageId: "message:first" },
         text: "First follow up",
         attachments: [],
-        stopBlocksPromotion: false,
+        canSend: true,
       },
       {
         run: { id: secondRunId, userMessageId: "message:second" },
         text: "Second follow up",
         attachments: [],
-        stopBlocksPromotion: false,
+        canSend: true,
       },
     ],
   };
@@ -243,11 +243,15 @@ it("keeps a blocked skill confirmation available and blocks edits during the sen
         run: { id: "run:queued", userMessageId: "message:queued" },
         text: "$review",
         attachments: [],
+        canSend: true,
+        sendPending: false,
       },
       {
         run: { id: "run:later", userMessageId: "message:later" },
         text: "Later",
         attachments: [],
+        canSend: true,
+        sendPending: false,
       },
     ],
   };
@@ -307,7 +311,7 @@ it("shows a queued code fragment with its first line's indentation", async () =>
         run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
         text: fragment,
         attachments: [],
-        stopBlocksPromotion: false,
+        canSend: true,
       },
     ],
   };
@@ -328,7 +332,7 @@ it("shows model mentions in a queued message as chips", async () => {
         run: { id: RunId.make("run:mention"), userMessageId: "message:mention" },
         text: "Compare with model:codex/gpt-6.1 next",
         attachments: [],
-        stopBlocksPromotion: false,
+        canSend: true,
       },
     ],
   };
@@ -340,4 +344,38 @@ it("shows model mentions in a queued message as chips", async () => {
   await expect
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
+});
+
+it("shows waiting status and consumes the send shortcut when a row is sendPending", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:first"), userMessageId: "message:first" },
+        text: "First follow up",
+        attachments: [],
+        canSend: false,
+        sendPending: true,
+      },
+      {
+        run: { id: RunId.make("run:second"), userMessageId: "message:second" },
+        text: "Second follow up",
+        attachments: [],
+        canSend: true,
+        sendPending: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({ ref });
+
+  await expect
+    .element(page.getByText("Waiting for the agent to start", { exact: true }))
+    .toBeVisible();
+  // Only the second row still offers Send now; the shortcut is consumed on the pending head.
+  await expect.element(page.getByRole("button", { name: "Send now" })).toBeVisible();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.command).toHaveBeenCalledTimes(0);
 });

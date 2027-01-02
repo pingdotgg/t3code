@@ -12,8 +12,7 @@ describe("threadQueueControlPresentation", () => {
       const controls = resolveThreadQueueRowControls({
         busy,
         isEditing,
-        canPromoteToSteer: false,
-        canSendNow: true,
+        canSend: true,
         text: "Queued message",
       });
 
@@ -24,8 +23,7 @@ describe("threadQueueControlPresentation", () => {
   it("keeps the row already open in the composer from being reopened or steered", () => {
     const editing = resolveThreadQueueRowControls({
       busy: false,
-      canPromoteToSteer: true,
-      canSendNow: false,
+      canSend: true,
       isEditing: true,
       text: "Being edited",
     });
@@ -39,8 +37,7 @@ describe("threadQueueControlPresentation", () => {
   it("lets the owner cancel a guest's queued message but not rewrite it", () => {
     const guest = resolveThreadQueueRowControls({
       busy: false,
-      canPromoteToSteer: true,
-      canSendNow: false,
+      canSend: true,
       isGuestMessage: true,
       text: "Why?",
     });

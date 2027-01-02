@@ -13,7 +13,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-execution";
-import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  QUEUED_RUN_SEND_PENDING_LABEL,
+  queuedRunMoves,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
   withoutVoiceReferences,
@@ -238,7 +241,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     }
     const beforeRunId = movesFor(index).find(({ id }) => id === action)?.beforeRunId;
     if (action !== "steer" && action !== "remove" && beforeRunId === undefined) return;
-    if (action === "steer" && workspaceMissing) return;
+    if (action === "steer" && (workspaceMissing || !queuedRuns[index]!.canSend)) return;
     busyRef.current = true;
     setBusyRunId(runId);
     void Haptics.selectionAsync();
@@ -359,15 +362,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <T>No messages waiting in this queue.</T>
         </Text>
       ) : null}
-      {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+      {queuedRuns.map(({ run, text, attachments, context, message, ...row }, index) => {
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
-          canPromoteToSteer:
-            !workspaceMissing &&
-            (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (!queuedRuns[index]!.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
-          canSendNow: !workspaceMissing && workflow?.canSendNow === true,
+          canSend: !workspaceMissing && row.canSend,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
           isSavingEdit,
@@ -379,6 +377,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             controls.displayText,
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const sendPending = row.sendPending && !controls.isEditing;
         // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the action.
         const removeAccessibility: ThreadSwipeAccessibility = {
           accessibilityActions: controls.canDismiss
@@ -402,7 +401,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[
-                    ...(workflow?.canPromoteToSteer || workflow?.canSendNow
+                    ...((workflow?.canPromoteToSteer || workflow?.canSendNow) && !row.sendPending
                       ? [
                           {
                             id: "steer",
@@ -439,7 +438,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   <Pressable
                     {...removeAccessibility}
                     accessibilityRole="button"
-                    accessibilityLabel={title}
+                    accessibilityLabel={
+                      sendPending ? `${title}, ${m(QUEUED_RUN_SEND_PENDING_LABEL)}` : title
+                    }
                     accessibilityHint={
                       controls.canEdit
                         ? gt`Opens this message in the composer for editing`
@@ -473,6 +474,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
+                      {sendPending ? (
+                        <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+                          {m(QUEUED_RUN_SEND_PENDING_LABEL)}
+                        </Text>
+                      ) : null}
                     </View>
                     {controls.isEditing ? (
                       <Text className="shrink-0 text-2xs tracking-wide text-primary-text">
@@ -483,7 +489,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     ) : null}
                   </Pressable>
                 </Menu>
-                {workflow?.canPromoteToSteer || workflow?.canSendNow ? (
+                {(workflow?.canPromoteToSteer || workflow?.canSendNow) && !row.sendPending ? (
                   // Outside the edit row and full row height, so a near miss never opens the editor.
                   <Pressable
                     accessibilityRole="button"
