@@ -210,7 +210,7 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
-it.effect("link sync reuses a recent detail read until it expires or is invalidated", () =>
+it.effect("link sync reuses a watch's read until it expires or is invalidated", () =>
   Effect.gen(function* () {
     let summaryReads = 0;
     const summary = {
@@ -225,7 +225,9 @@ it.effect("link sync reuses a recent detail read until it expires or is invalida
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest(""), summary }),
+          getChangeRequestWatchFingerprint: () =>
+            Effect.succeed({ status: "OPEN", remarks: "", summary }),
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("")),
           getChangeRequestSummary: () =>
             Effect.sync(() => {
               summaryReads += 1;
@@ -240,23 +242,35 @@ it.effect("link sync reuses a recent detail read until it expires or is invalida
       repository: "acme/web",
       number: 1,
     };
-    const sync = service.summary(ref, { recoverTransientFailure: false });
-
-    yield* service.detail({ ...ref, allowStale: false });
-    yield* TestClock.adjust("59 seconds");
-    const reused = yield* sync;
-    assert.deepStrictEqual(
-      [reused.reviewDecision, reused.checksState, reused.stack, summaryReads],
-      ["approved", "passing", null, 0],
+    const sync = Effect.map(
+      service.summary(ref, { recoverTransientFailure: false }),
+      ({ reviewDecision, checksState, stack }) => [reviewDecision, checksState, stack] as const,
     );
+    const fromWatch = ["approved", "passing", null] as const;
+    const fromHost = ["approved", "failing", null] as const;
+
+    yield* service.watchFingerprint(ref);
+    yield* TestClock.adjust("59 seconds");
+    assert.deepStrictEqual(yield* sync, fromWatch);
     yield* TestClock.adjust("1 second");
-    assert.strictEqual((yield* sync).checksState, "failing");
+    assert.deepStrictEqual(yield* sync, fromHost);
+
+    // A changed pull request: the watch drops older reads, then reads the detail.
+    yield* service.watchFingerprint(ref);
+    yield* service.invalidate({ reference: ref }, { keepWatchSummary: true });
+    yield* TestClock.adjust("1 second");
+    yield* service.detail({ ...ref, allowStale: false });
+    assert.deepStrictEqual(yield* sync, fromWatch);
     assert.strictEqual(summaryReads, 1);
 
-    yield* service.detail({ ...ref, allowStale: false });
     yield* service.invalidate({ reference: ref });
-    yield* sync;
-    assert.strictEqual(summaryReads, 2);
+    assert.deepStrictEqual(yield* sync, fromHost);
+
+    yield* TestClock.adjust("1 minute");
+    yield* service.watchFingerprint(ref);
+    yield* service.refreshAfterTurn("web" as ProjectId);
+    assert.deepStrictEqual(yield* sync, fromHost);
+    assert.strictEqual(summaryReads, 3);
   }),
 );
 

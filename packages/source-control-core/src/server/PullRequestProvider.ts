@@ -83,6 +83,8 @@ export interface ProviderChangeRequestWatchFingerprint {
   readonly checksTruncated?: boolean;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
+  /** What `getChangeRequestSummary` would answer, when the same read carried all of it. */
+  readonly summary?: ProviderChangeRequestSummary;
 }
 
 export interface PullRequestProviderFailure {
@@ -299,8 +301,6 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergeQueue?: PullRequestMergeQueueEntry;
   readonly workflowApprovalsRequired?: number;
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
-  /** Only when it equals what `getChangeRequestSummary` would answer, so it can stand in for it. */
-  readonly summary?: ProviderChangeRequestSummary;
 }
 
 export interface ProviderRemarkCursor {

@@ -61,7 +61,7 @@ import {
 
 /** Full sweeps spend the account's shared host quota on reviews as well as CI. */
 const SWEEP_MINUTES = 2;
-// The link sync sweeps every minute from the same start and reuses a detail read for a minute.
+// The link sync sweeps every minute from the same start and reuses what a sweep read for a minute.
 // Ten seconds ahead of it, its next sweep finds this one's read; in step, it always just misses it.
 const SECOND_SWEEP_AFTER = "110 seconds";
 const CHECKS_INTERVAL = "30 seconds";
@@ -723,7 +723,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     }
     const reference = referenceOf(group);
     // Invalidate cached reads before using the newer fingerprint; clients receive no notification.
-    if (fingerprint !== null || restart) yield* pullRequests.invalidate({ reference });
+    if (fingerprint !== null || restart)
+      yield* pullRequests.invalidate({ reference }, { keepWatchSummary: true });
     const [detailRead, activityRead] = yield* Effect.all(
       [
         Effect.exit(pullRequests.detail({ ...reference, allowStale: false })),
@@ -1073,7 +1074,10 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
               (last === undefined ||
                 last.status !== fingerprint.status ||
                 last.remarks !== fingerprint.remarks)
-              ? pullRequests.invalidate({ reference: referenceOf(group) }, { notifyReaders: true })
+              ? pullRequests.invalidate(
+                  { reference: referenceOf(group) },
+                  { notifyReaders: true, keepWatchSummary: true },
+                )
               : Effect.void;
           }),
           Effect.flatMap((fingerprint) =>

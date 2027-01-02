@@ -2284,12 +2284,7 @@ export const make = Effect.gen(function* () {
           },
         },
       };
-      const summary = toPullRequestSummary({
-        ...pr,
-        statusCheckRollup: head.commits.nodes?.[0]?.commit.statusCheckRollup ?? null,
-        potentialMergeCommit: head.potentialMergeCommit ?? null,
-      });
-      return { result, workflowRuns: toHeadWorkflowRuns(checks), summary };
+      return { result, workflowRuns: toHeadWorkflowRuns(checks) };
     });
     const read = Effect.fn("GitHubPullRequestApi.readCoreWithChecks")(function* (
       detailedChecks: boolean,
@@ -2316,21 +2311,9 @@ export const make = Effect.gen(function* () {
         first?.nextCursor != null
           ? yield* readAllCheckContexts(input, legacy, first)
           : (first ?? undefined);
-      const detail = yield* found(target)(toPullRequestCore(result, all));
       const core = {
-        ...detail,
+        ...(yield* found(target)(toPullRequestCore(result, all))),
         workflowRuns: parts?.workflowRuns,
-        ...(parts === null
-          ? {}
-          : {
-              summary: {
-                ...parts.summary,
-                checksState:
-                  parts.summary.checksState === undefined
-                    ? detail.checksState
-                    : parts.summary.checksState,
-              },
-            }),
       };
       return { core, repository: result.repository };
     });
@@ -2716,6 +2699,13 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
     RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
   );
+  const summarizedWatchFingerprintResolver = GraphQLResolver.aliased(
+    client.PullRequestWatchFingerprintWithSummary,
+    { batchKey: GitHubGraphQlClient.batchKey },
+  ).pipe(
+    RequestResolver.setDelay(SUMMARY_BATCH_WINDOW),
+    RequestResolver.batchN(STAT_ALIASES_PER_REQUEST),
+  );
   const legacyWatchFingerprintResolver = GraphQLResolver.aliased(
     client.PullRequestWatchFingerprintLegacy,
     {
@@ -2733,14 +2723,38 @@ export const make = Effect.gen(function* () {
         const legacy = yield* isLegacy(input.host);
         const key = yield* refusalKey(input);
         const read = (checkIds: boolean) =>
-          legacy
+          (legacy
             ? GraphQLResolver.request({ ...lookup, checkIds }, legacyWatchFingerprintResolver)
             : GraphQLResolver.request(
                 { ...lookup, checkIds, mergeQueue: isCloud(input.host) },
                 watchFingerprintResolver,
-              );
+              )
+          ).pipe(
+            Effect.map((result) => ({ watched: result.repository?.pullRequest, linked: null })),
+          );
         if (yield* Cache.has(refusedChecks, key)) return yield* read(false);
-        return yield* read(true).pipe(
+        const first =
+          input.host.toLowerCase() === "github.com"
+            ? GraphQLResolver.request(
+                { ...lookup, checkIds: true, detailedChecks: true },
+                summarizedWatchFingerprintResolver,
+              ).pipe(
+                Effect.map(({ repository }) => ({
+                  watched: repository?.pullRequest,
+                  linked: repository?.pullRequest ?? null,
+                })),
+                // A refused summary field must not cost the watch its fingerprint.
+                Effect.catchIf(
+                  (error) =>
+                    isGraphQlClientError(error) &&
+                    error.reason._tag === "ResponseError" &&
+                    !isRefusedCheckContexts(error) &&
+                    error.reason.errors.some(({ type }) => type === "FORBIDDEN"),
+                  () => read(true),
+                ),
+              )
+            : read(true);
+        return yield* first.pipe(
           Effect.catch((error) => {
             // Without data the resolver gives every lookup the same aliased error. A 403
             // also fails siblings without a GraphQL error. Neither identifies a refused repo.
@@ -2759,9 +2773,13 @@ export const make = Effect.gen(function* () {
           }),
         );
       }).pipe(
-        Effect.map((result) => {
-          const pullRequest = result.repository?.pullRequest;
-          return pullRequest == null ? null : toPullRequestWatchFingerprint(pullRequest);
+        Effect.map(({ watched, linked }) => {
+          if (watched == null) return null;
+          const fingerprint = toPullRequestWatchFingerprint(watched);
+          if (linked === null) return fingerprint;
+          const summary = toPullRequestSummary(linked);
+          // Unknown checks need the summary read, which looks at their other pages.
+          return summary.checksState === undefined ? fingerprint : { ...fingerprint, summary };
         }),
         Effect.catchIf(isNotFoundOnly, () => Effect.succeed(null)),
         (effect) => batchedRead({ ...input, operation: "getPullRequestWatchFingerprint" }, effect),
