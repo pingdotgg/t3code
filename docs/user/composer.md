@@ -15,7 +15,7 @@ Open a file chip to preview. **Unlock** uses the password on your device. Save a
 
 - Select reply or plan text and choose **Cite**. Select the quote to add a comment. Change live formatting in **Settings → Chat → Rich text composer**.
 - Type `@` for a thread, project path or model. A mention leaves the workspace and model unchanged. Agents read referenced threads on demand. Dragging a thread from an unlinked environment attaches a transcript instead.
-- On web and desktop, type `#` and a PR number or search term.
+- Type `#` to suggest pull requests linked to this thread, then those linked to other visible threads in the project. Add digits to match by number, or part of a title, repository, or branch name (without `/`) to match by text. For a pull request that is not suggested, paste its URL.
 
 ## Send while the agent is working
 

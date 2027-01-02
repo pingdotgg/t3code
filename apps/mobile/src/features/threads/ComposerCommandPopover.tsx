@@ -177,7 +177,7 @@ function emptyText(
   }
   switch (triggerKind) {
     case "pull-request":
-      return resolve(msg("No matching pull requests."));
+      return resolve(msg("No matching linked pull requests. Paste a pull request URL instead."));
     case "path":
       return resolve(msg("No matching mentions."));
     case "skill":

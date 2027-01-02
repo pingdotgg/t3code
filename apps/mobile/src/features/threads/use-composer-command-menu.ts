@@ -1,4 +1,5 @@
 import { threadPullRequestKeyOf } from "@t3tools/client-runtime/thread-pull-requests";
+import { matchComposerPullRequests } from "@t3tools/shared/composerPullRequestMatches";
 import {
   composerSearchQuery,
   type ComposerTriggerSnapshot,
@@ -83,11 +84,8 @@ import { useEffect, useState } from "react";
 
 import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
-import {
-  useComposerPathSearch,
-  useComposerPullRequestSearch,
-  useThreadSearch,
-} from "../../state/queries";
+import { useVisibleThreadShells } from "../../state/entities";
+import { useComposerPathSearch, useThreadSearch } from "../../state/queries";
 import { threadOpens } from "../../state/threadOpens";
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
@@ -140,6 +138,8 @@ export function resolveComposerMenuSelection(input: {
   const length = input.draftMessage.length;
   return { start: Math.min(input.local.start, length), end: Math.min(input.local.end, length) };
 }
+
+const COMPOSER_PULL_REQUEST_RESULT_LIMIT = 20;
 
 const PULL_REQUEST_STATE_LABELS = {
   open: msg({ context: "pull request state" })`open`,
@@ -497,19 +497,23 @@ export function useComposerCommandMenu({
     pathQuery,
     { titlesOnly: true },
   );
-  const pullRequestSearch = useComposerPullRequestSearch({
-    environmentId,
-    projectId: pullRequestProjectId,
-    repository: pullRequestRepository,
-    threadPullRequests,
-    query: trigger?.kind === "pull-request" ? trigger.query : null,
-  });
+  // Only while the menu is open: a `#` left in the draft must not re-render the composer on every shell change.
+  const pullRequestThreadShells = useVisibleThreadShells(trigger?.kind === "pull-request");
 
   const results = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
-      return pullRequestSearch.entries.map((entry) => ({
+      if (environmentId === null || pullRequestProjectId === null) return [];
+      return matchComposerPullRequests({
+        environmentId,
+        projectId: pullRequestProjectId,
+        threadPullRequests,
+        projectThreads: pullRequestThreadShells,
+        query: trigger.query,
+        limit: COMPOSER_PULL_REQUEST_RESULT_LIMIT,
+        keyOf: threadPullRequestKeyOf,
+      }).map((entry) => ({
         id: `pr:${entry.projectId}:${threadPullRequestKeyOf(entry)}`,
         type: "pull-request",
         pullRequest: {
@@ -1003,13 +1007,10 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
-    isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
+    isLoading: trigger?.kind !== "pull-request" && pathSearch.isPending,
     error:
-      trigger?.kind === "pull-request"
-        ? pullRequestProjectId === null || pullRequestRepository === null
-          ? gt`Pull requests are unavailable for this project.`
-          : pullRequestSearch.error
+      trigger?.kind === "pull-request" && pullRequestProjectId === null
+        ? gt`Pull requests are unavailable for this project.`
         : null,
     onSelect,
   };
