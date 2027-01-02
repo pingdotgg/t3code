@@ -653,7 +653,10 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        readonly headState?: string | undefined;
+      },
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
@@ -669,10 +672,12 @@ export class GitVcsDriver extends Context.Service<
     /**
      * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
      * can resume there. `branch` is the one it would come back on, so that needs no record.
+     * `removal` passes `headState` on, so that a worktree whose detached HEAD moved after this
+     * stays. A branch outlasts its worktree, so on one it is undefined.
      */
     readonly removeKeepingHead: <A, E, R>(
       input: { readonly path: string; readonly branch: string | null },
-      removal: Effect.Effect<A, E, R>,
+      removal: (headState: string | undefined) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | GitCommandError, R>;
     readonly findSavedWorktreeHead: (input: {
       readonly cwd: string;
@@ -775,6 +780,27 @@ function parseCheckpointReflogEntry(line: string) {
 
 function isLocalReflogCreation(entry: ReturnType<typeof parseCheckpointReflogEntry>) {
   return !entry.fetched && !REF_MOVE_REFLOG_SUBJECT.test(entry.subject);
+}
+
+// A reflog file's line: "<old> <new> <name> <<email>> <seconds> <zone>\t<subject>".
+const REFLOG_FILE_LINE = /^[0-9a-f]+ ([0-9a-f]+) [^>]*> (\d+) [+-]\d{4}/;
+// U+FFFD replaces bytes that are not UTF-8. Git allows none of the others in a ref name, and
+// for-each-ref would read some as a pattern.
+const UNLISTABLE_REF_NAME = /[\uFFFD\x00-\x20\x7f*?[\\]/;
+// Past this many refs, searching the whole namespace costs about as much as naming each.
+const MOVED_REFS_LIMIT = 1_000;
+
+// Whether a reflog file may hold an entry from `since` on that moved its ref to one of `commits`,
+// or to any commit when null. --max-age skips older entries and reads on, so every line counts.
+// A line in an unexpected shape is left for Git to judge.
+function reflogMayHaveMoved(reflog: string, since: number, commits: ReadonlySet<string> | null) {
+  for (const line of reflog.split("\n")) {
+    if (line === "") continue;
+    const [, commit = "", seconds] = REFLOG_FILE_LINE.exec(line) ?? [];
+    if (seconds === undefined) return true;
+    if (Number(seconds) >= since && (commits === null || commits.has(commit))) return true;
+  }
+  return false;
 }
 
 const nowFreshness = Effect.fn("GitVcsDriver.nowFreshness")(function* () {
@@ -4972,14 +4998,110 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           outputMode: "error",
         }).pipe(Effect.map((result) => result.stdout.split("\0")));
 
-      // Refs under `namespace` that contain any of `commits`. Only the oldest commits of the set
-      // are passed on, since a ref containing a descendant also contains its ancestors.
+      // The shared Git folder when Git keeps each reflog in a file there. Null for reftable, for
+      // refs stored elsewhere, and before Git 2.45. Newer Git renamed the flag and deprecates the
+      // old one; rev-parse echoes a flag it does not know.
+      const reflogCommonDir = yield* Effect.cached(
+        execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-ref-storage-format",
+            "--show-ref-format",
+          ],
+        }).pipe(
+          Effect.map(({ stdout, stdoutInvalidUtf8 }) => {
+            const lines = stdout.split("\n");
+            const [commonDir = "", renamed, original] = lines;
+            const format = renamed === "--show-ref-storage-format" ? original : renamed;
+            return lines.length === 4 &&
+              format === "files" &&
+              !stdoutInvalidUtf8 &&
+              path.isAbsolute(commonDir)
+              ? commonDir
+              : null;
+          }),
+        ),
+      );
+      const listedRefs = yield* Effect.cached(
+        listLines(["for-each-ref", "--format=%(refname)", "refs/remotes", "refs/heads"]).pipe(
+          Effect.map((refs) => new Set(refs)),
+        ),
+      );
+      // Refs under `namespace` whose reflog may have an entry since the previous checkpoint; the
+      // others add nothing to walkReflogs. Null when Git should search the whole namespace.
+      // Untraced: runs inside listRefsContaining's span.
+      const listMovedRefs = Effect.fnUntraced(
+        function* (namespace: string, commits: ReadonlySet<string> | null) {
+          // Reading thousands of small files is costly off Linux: on macOS it slowed down
+          // repositories with a short history.
+          if (hostPlatform !== "linux" || !/^\d+$/.test(capturedAt)) return null;
+          const since = Number(capturedAt);
+          const commonDir = yield* reflogCommonDir;
+          if (commonDir === null) return null;
+          const logs = `${commonDir}/logs`;
+          const folders = [namespace];
+          const refs: Array<string> = [];
+          for (const folder of folders) {
+            const entries = yield* fileSystem.readDirectoryEntries(`${logs}/${folder}`).pipe(
+              Effect.catchReason("PlatformError", "NotFound", () =>
+                // A repository may have no reflogs here, but Git's folder must be readable.
+                fileSystem.stat(`${commonDir}/refs`).pipe(Effect.as([])),
+              ),
+            );
+            for (const { name, type } of entries) {
+              if (UNLISTABLE_REF_NAME.test(name)) return null;
+              if (type === "Directory") folders.push(`${folder}/${name}`);
+              else if (type === "File") refs.push(`${folder}/${name}`);
+              else return null;
+            }
+          }
+          const moved = yield* Effect.filter(
+            refs,
+            (ref) =>
+              Effect.map(fileSystem.readFile(`${logs}/${ref}`), (bytes) =>
+                reflogMayHaveMoved(
+                  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1"),
+                  since,
+                  commits,
+                ),
+              ),
+            { concurrency: 16 },
+          );
+          if (moved.length > MOVED_REFS_LIMIT) return null;
+          if (moved.length === 0) return moved;
+          // A volume that ignores case, such as a Windows drive under WSL, can spell a reflog's
+          // folder differently from its ref. Git's filter would then miss that ref.
+          const listed = yield* listedRefs;
+          return moved.every((ref) => listed.has(ref)) ? moved : null;
+        },
+        Effect.orElseSucceed(() => null),
+      );
+
+      // Refs under `namespace` that contain any of `commits` and may have moved since the previous
+      // checkpoint. Only the oldest commits of the set are passed on, since a ref containing a
+      // descendant also contains its ancestors.
       const listRefsContaining = Effect.fn("GitVcsDriver.checkpoints.listRefsContaining")(
         function* (commits: ReadonlySet<string>, namespace: "refs/remotes" | "refs/heads") {
-          const roots = (yield* listLines(
-            ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
-            `${[...commits].join("\n")}\n`,
-          )).flatMap((line) => {
+          const [moved, lineage] = yield* Effect.all(
+            [
+              // From a local branch's reflog, only entries naming one of `commits` are used.
+              listMovedRefs(namespace, namespace === "refs/heads" ? commits : null),
+              commits.size === 1
+                ? Effect.succeed([...commits])
+                : listLines(
+                    ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
+                    `${[...commits].join("\n")}\n`,
+                  ),
+            ],
+            { concurrency: 2 },
+          );
+          // for-each-ref takes an empty list of patterns to mean every ref.
+          if (moved?.length === 0) return { revisionArgs: [], refs: [] };
+          const roots = lineage.flatMap((line) => {
             const [commit = "", ...parents] = line.split(" ");
             return parents.some((parent) => commits.has(parent)) ? [] : [commit];
           });
@@ -4991,8 +5113,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "for-each-ref",
                 "--format=%(refname)",
                 ...chunk.flatMap((commit) => ["--contains", commit]),
-                namespace,
+                moved === null ? namespace : "--stdin",
               ],
+              ...(moved === null ? {} : { stdin: `${moved.join("\n")}\n` }),
               maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
               outputMode: "error",
             }),

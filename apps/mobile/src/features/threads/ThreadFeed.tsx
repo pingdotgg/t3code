@@ -3512,7 +3512,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
   if (!hasCardBlocks) {
     return (
       <SelectableMarkdownText
-        markdown={withLiteralBareMarkers(text)}
+        markdown={withLiteralBareMarkers(text, true)}
         userMessage
         contextClipboardFragment={contextClipboardFragment}
         skills={props.skills}
@@ -3565,7 +3565,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
           return (
             <SelectableMarkdownText
               key={key}
-              markdown={withLiteralBareMarkers(block.markdown)}
+              markdown={withLiteralBareMarkers(block.markdown, true)}
               userMessage
               contextClipboardFragment={contextClipboardFragment}
               skills={props.skills}
