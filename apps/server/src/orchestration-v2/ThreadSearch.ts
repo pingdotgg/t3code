@@ -632,7 +632,7 @@ export const messageHitsQuery = (
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_threads AS captain
           WHERE captain.thread_id = messages.thread_id
-            AND messages.created_at >= json_extract(captain.payload_json, '$.captain.promotedAt')
+            AND messages.created_at >= CASE WHEN json_valid(captain.payload_json) THEN json_extract(captain.payload_json, '$.captain.promotedAt') END
         )
       )
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
@@ -718,10 +718,10 @@ const captainMessagesQuery = (
   LEFT JOIN orchestration_v2_projection_runs AS runs
     ON runs.run_id = item.run_id
   WHERE ${searchableThreadCondition(sql, "threads")}
-    AND (
+    AND CASE WHEN json_valid(threads.payload_json) THEN
       json_type(threads.payload_json, '$.captain') = 'object'
       OR json_type(threads.payload_json, '$.captainEndedAt') = 'text'
-    )
+    END
     AND projects.deleted_at IS NULL
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
     AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
@@ -973,6 +973,8 @@ export const make = Effect.gen(function* () {
         json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt"
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
+        -- Ranking drops a hit without a row here, so a damaged thread only hides itself.
+        AND json_valid(threads.payload_json)
     `,
   });
 
@@ -989,25 +991,26 @@ export const make = Effect.gen(function* () {
     `,
   });
 
-  // One multi-path extract returns the scored fields in decodeTitleCandidateFields order. A
-  // payload that is not JSON yields NULL, which fails to decode as the whole payload did.
+  // One multi-path extract returns the scored fields in decodeTitleCandidateFields order.
+  // A thread whose payload is not JSON is left out, so it cannot fail the search for the others.
   const titleCandidates = SqlSchema.findAll({
     Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
     Result: TitleCandidateRow,
     execute: ({ projectId }) => sql`
       SELECT
         threads.thread_id AS id,
-        CASE WHEN json_valid(threads.payload_json) THEN json_extract(
+        json_extract(
           threads.payload_json,
           '$.id', '$.projectId', '$.title', '$.branch', '$.pullRequests', '$.linkedPullRequest',
           '$.branchPullRequest', '$.issues', '$.opens', '$.createdAt', '$.createdBy', '$.pinnedAt',
           '$.settledOverride'
-        ) END AS fields,
+        ) AS fields,
         projects.title AS "projectTitle"
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
       WHERE ${searchableThreadCondition(sql, "threads")}
+        AND json_valid(threads.payload_json)
         AND projects.deleted_at IS NULL
         ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
     `,

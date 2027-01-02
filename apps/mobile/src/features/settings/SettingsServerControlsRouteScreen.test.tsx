@@ -176,6 +176,9 @@ vi.mock("./components/SettingsSelectRow", () => ({
     return null;
   },
 }));
+vi.mock("@clerk/expo", () => ({ useAuth: () => ({}) }));
+vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
+vi.mock("../layout/account-presentation", () => ({ openAccount: () => {} }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./settings-environment-filter", () => ({
   useSettingsEnvironmentFilter: () => ({
@@ -199,7 +202,7 @@ import {
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
 } from "./SettingsServerControlsRouteScreen";
-import { SettingsLabsRouteScreen } from "./ThreadSettingsSections";
+import { SettingsLabsRouteScreen } from "./SettingsLabsRouteScreen";
 
 function environment(environmentId: string, label: string) {
   return {
@@ -239,28 +242,26 @@ afterEach(() => {
 });
 
 describe("SettingsServerControlsRouteScreen", () => {
-  it("shows one alert at a time when two machines silently drop a Labs change", async () => {
+  it("names both machines in one alert when they silently drop a Labs change", async () => {
     mocks.targets = [environment("local", "Local"), environment("remote", "Remote")];
     act(() => root.render(<SettingsLabsRouteScreen />));
 
-    const switches = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')];
-    await act(async () => {
-      for (const { label } of mocks.targets) {
-        switches.find((button) => button.textContent === label)!.click();
-      }
-    });
+    const compaction = [...container.querySelectorAll<HTMLButtonElement>('[role="switch"]')].find(
+      (button) => button.textContent === "Background compaction",
+    )!;
+    await act(async () => compaction.click());
     expect(mocks.updateSettings.mock.calls).toEqual(
       mocks.targets.map(({ environmentId }) => [
         { environmentId, input: { patch: { backgroundCompactionEnabled: true } } },
       ]),
     );
-
-    for (const [index, { label }] of mocks.targets.entries()) {
-      expect(mocks.alert).toHaveBeenCalledTimes(index + 1);
-      const [, message, buttons] = mocks.alert.mock.lastCall!;
-      expect(message).toContain(`${label}: This environment does not support`);
-      await act(async () => buttons?.[0]?.onPress?.());
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    for (const { label } of mocks.targets) {
+      expect(mocks.alert.mock.lastCall![1]).toContain(
+        `${label}: This environment does not support`,
+      );
     }
+    await act(async () => mocks.alert.mock.lastCall![2]?.[0]?.onPress?.());
   });
 
   it("keeps typed text after a failed save, and sends it with the next one", async () => {

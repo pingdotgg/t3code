@@ -64,6 +64,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 const withReaderClient = <A, E>(
   use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, SqlClient.SqlClient>,
   clock?: Clock.Clock,
+  writerWorker = false,
 ) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -78,7 +79,7 @@ const withReaderClient = <A, E>(
       return yield* use(sql);
     }).pipe(
       Effect.provide(
-        SqliteClient.layer({ filename, readerWorker: true }).pipe(
+        SqliteClient.layer({ filename, readerWorker: true, writerWorker }).pipe(
           Layer.provide(clock ? Layer.succeed(Clock.Clock, clock) : Layer.empty),
         ),
       ),
@@ -1195,4 +1196,123 @@ it.effect("fails with the statement error when SQLite already rolled the transac
     assert.isTrue(Exit.hasFails(exit), String(exit));
     assert.isFalse(Exit.hasDies(exit), String(exit));
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect("atomicReadBatch keeps one snapshot while an external writer moves a row mid-batch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-read-snap-" });
+    const filename = `${directory}/state.sqlite`;
+    const outside = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+      (db) =>
+        Effect.sync(() => {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          db.close();
+        }),
+    );
+    outside.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE left_box (id INTEGER PRIMARY KEY);
+      CREATE TABLE right_box (id INTEGER PRIMARY KEY);
+      INSERT INTO left_box VALUES (1);
+    `);
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const workersBefore = startedWorkers.length;
+      // Warm reader worker before interleaving.
+      yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM left_box`,
+      ]);
+      const readerWorker = startedWorkers.slice(workersBefore).at(-1)!;
+
+      let moved = false;
+      const onMessage = (message: { readonly more?: unknown }) => {
+        if (moved || message?.more !== true) return;
+        moved = true;
+        outside.exec(
+          "BEGIN IMMEDIATE; DELETE FROM left_box WHERE id = 1; INSERT INTO right_box VALUES (1); COMMIT;",
+        );
+        readerWorker.off("message", onMessage);
+      };
+      // Prepend so the external commit finishes before the worker is released from statement 2's
+      // streaming chunk backpressure, strictly between statement 1 and statement 3.
+      readerWorker.prependListener("message", onMessage);
+
+      const [leftRows, streamedRows, rightRows] = yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM left_box`,
+        sql<{ readonly x: number }>`
+            WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r WHERE x < 35000)
+            SELECT x FROM r`,
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM right_box`,
+      ]).pipe(Effect.ensuring(Effect.sync(() => readerWorker.off("message", onMessage))));
+
+      assert.isTrue(moved);
+      assert.strictEqual(streamedRows.length, 35000);
+      // Statement 1 ran before the external commit; statement 3 must share the same snapshot.
+      assert.deepEqual([leftRows[0]?.c, rightRows[0]?.c], [1, 0]);
+
+      // A failed batch must end its transaction, or the reader would keep serving its old snapshot.
+      const failure = yield* SqliteClient.atomicReadBatch(sql, [
+        sql`SELECT COUNT(*) AS c FROM left_box`,
+        sql`SELECT * FROM missing_box`,
+      ]).pipe(Effect.exit);
+      assert.isTrue(Exit.hasFails(failure));
+      outside.exec("INSERT INTO right_box VALUES (2)");
+      const [afterLeft, afterRight] = yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM left_box`,
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM right_box`,
+      ]);
+      assert.deepEqual([afterLeft[0]?.c, afterRight[0]?.c], [0, 2]);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("atomicReadBatch relocates queued batches off a stalled reader onto a free reader", () =>
+  Effect.gen(function* () {
+    const { clock } = yield* makeSlowLoopClock;
+    yield* withReaderClient(
+      (sql) =>
+        Effect.gen(function* () {
+          const releases = yield* holdReaders(sql);
+          const worker = startedWorkers.at(-1)!;
+          const [slow, ...stuck] = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+            Effect.forkChild(
+              SqliteClient.atomicReadBatch(sql, [
+                sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM entries`,
+                sql<{ readonly ok: number }>`SELECT 1 AS ok`,
+              ]),
+              { startImmediately: true },
+            ),
+          );
+          const post = worker.postMessage.bind(worker);
+          const undelivered: Array<Parameters<typeof post>> = [];
+          const assigned = yield* Deferred.make<void>();
+          using _posts = vi.spyOn(worker, "postMessage").mockImplementation((...message) => {
+            if (message[0].id === undefined) post(...message);
+            else if (undelivered.push(message) === 8) Deferred.doneUnsafe(assigned, Effect.void);
+          });
+          yield* releases[3]!;
+          yield* Deferred.await(assigned);
+          yield* releases[2]!;
+
+          // All 7 queued atomicReadBatches must relocate onto the freed reader while the first
+          // worker remains stalled.
+          const expected = [[{ count: 1 }], [{ ok: 1 }]] as const;
+          assert.deepEqual(
+            yield* Effect.forEach(stuck, Fiber.join),
+            Array.from({ length: 7 }, () => expected),
+          );
+          assert.isUndefined(slow!.pollUnsafe());
+          for (const message of undelivered) post(...message);
+          assert.deepEqual(yield* Fiber.join(slow!), expected);
+          yield* Effect.all(releases.slice(0, 2));
+        }),
+      clock,
+      true,
+    );
+  }),
 );

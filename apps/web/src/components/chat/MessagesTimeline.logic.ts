@@ -60,6 +60,7 @@ import {
   collapseWorkEntryWhitespace,
   workEntryHiddenByToolCallVisibility,
   workEntryIsFoldableTrailingActivity,
+  workItemEnd,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -1107,12 +1108,8 @@ export function timelineEntryStartsResponse(entry: TimelineEntry): boolean {
 
 function timelineEntryEnd(entry: TimelineEntry): string {
   if (entry.kind === "message") return entry.message.updatedAt;
-  // Work cut short by Stop or a restart ends when it stopped, not when it started.
   const item = entry.kind === "work" ? entry.entry.projectedItem?.item : undefined;
-  if (!item?.completedAt || (item.status !== "interrupted" && item.status !== "cancelled")) {
-    return entry.createdAt;
-  }
-  return maxIsoTimestamp(entry.createdAt, DateTime.formatIso(item.completedAt)) ?? entry.createdAt;
+  return item ? workItemEnd(item, entry.createdAt) : entry.createdAt;
 }
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {

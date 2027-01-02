@@ -160,7 +160,7 @@ export function useAttachmentDocument(input: {
   const needsText = kind === "text" || kind === "markdown" || (kind === "html" && !rendered);
   // The first URL stays until Retry: a dropped connection clears `remote`, but not the file's own
   // download. A text of unknown size is read again from the URL minted after a reconnect, as
-  // nothing shows that a read of it was cut.
+  // its response may not show that a read of it was cut.
   const urlKey = JSON.stringify([environmentId, resource, revision]);
   const [kept, setKept] = useState<{ key: string; url: AuthorizedAssetUrl } | null>(null);
   const freshUrl = AsyncResult.isSuccess(remote) && !remote.waiting ? remote.value : null;
