@@ -7558,6 +7558,45 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps all text on interruption after one partial update in full response mode", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const input = yield* h.buildTurnInput("Write a plan");
+      yield* h.runtime.startTurn({ ...input, responseStreamingMode: "turn" });
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "reply" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+      ]);
+      for (const text of ["First", " and", " last"]) {
+        yield* h.claude.emitAndWait(
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text },
+          }),
+        );
+        yield* TestClock.adjust("50 millis");
+      }
+      yield* h.claude.emitAndWait(F.result({ result: "", terminalReason: "aborted_streaming" }));
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      const replies = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "assistant_message"
+            ? [[turnItem.text, turnItem.status, turnItem.streaming]]
+            : [],
+        );
+      assert.deepEqual(replies, [
+        ["First", "running", true],
+        ["First and last", "interrupted", false],
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #17270 root text_delta frames stream into one item before the completed snapshot
   it.effect("streams Claude assistant text deltas before the completed snapshot", () =>
     Effect.gen(function* () {
