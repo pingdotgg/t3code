@@ -2,6 +2,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
@@ -78,6 +79,7 @@ function Picker(props: {
   settings?: UnifiedSettings;
   providers?: ReadonlyArray<ServerProvider>;
   draftTarget?: Parameters<typeof useComposerSelection>[0]["composerDraftTarget"];
+  selection?: ModelSelection;
 }) {
   const { onProviderModelSelectStable } = useComposerSelection({
     environmentId,
@@ -105,6 +107,7 @@ function Picker(props: {
         onProviderModelSelectStable(
           props.thread.modelSelection.instanceId,
           props.model ?? stored.model,
+          props.selection && { selection: props.selection },
         )
       }
     >
@@ -154,6 +157,42 @@ it("keeps a queued edit's model pick in its own draft", async () => {
   );
   expect(store.getComposerDraft(threadRef)).toBeNull();
   expect(setModelSelection).not.toHaveBeenCalled();
+});
+
+it("keeps a passed selection's effort over the one remembered for its model", async () => {
+  setup();
+  const thread = cursorThread("thread-kept-selection");
+  const draftTarget = queuedRunEditDraftId(
+    scopeThreadRef(environmentId, thread.id),
+    RunId.make("kept-selection-run"),
+  );
+  const effort = (value: string) =>
+    createModelSelection(cursor, "auto-smart", [{ id: "effort", value }]);
+  const options = ["low", "high"].map((id) => ({ id, label: id }));
+  const capabilities = {
+    optionDescriptors: [{ id: "effort", label: "Effort", type: "select" as const, options }],
+  };
+  const store = useComposerDraftStore.getState();
+  store.setStickyModelSelection(effort("low"));
+  await using _screen = await render(
+    <Picker
+      thread={thread}
+      runtime={null}
+      model="auto-smart"
+      draftTarget={draftTarget}
+      selection={effort("high")}
+      providers={[
+        {
+          ...providers[0]!,
+          models: [{ slug: "auto-smart", name: "Auto", isCustom: false, capabilities }],
+        },
+      ]}
+    />,
+  );
+  await page.getByRole("button", { name: "Pick the model" }).click();
+  expect(store.getComposerDraft(draftTarget)?.modelSelectionByProvider[cursor]).toEqual(
+    effort("high"),
+  );
 });
 
 it("keeps a started thread's hidden model when its checked row is picked again", async () => {

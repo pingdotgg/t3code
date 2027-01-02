@@ -118,8 +118,8 @@ function DockedPicker() {
       multipleModelSelections={several}
       onMultipleModelSelectionsChange={setSeveral}
       selectedModelSelection={selection}
-      onProviderModelSelect={(nextInstanceId, model) =>
-        setSelection(createModelSelection(nextInstanceId, model))
+      onProviderModelSelect={(nextInstanceId, model, options) =>
+        setSelection(createModelSelection(nextInstanceId, model, options?.selection?.options))
       }
     />
   );
@@ -152,7 +152,7 @@ it("keeps the model a tab replaced when Shift-click adds the tab's only model", 
   await expect.element(selected).toHaveTextContent("original high, only");
 
   await only.click({ modifiers: ["Shift"] });
-  await expect.element(selected).toHaveTextContent("original");
+  await expect.element(selected).toHaveTextContent("original high");
 });
 
 it("keeps composition, modified and repeated keys out of model selection and dismissal", async () => {
