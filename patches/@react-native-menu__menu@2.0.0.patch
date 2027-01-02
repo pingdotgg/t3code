@@ -223,10 +223,10 @@ index 352d8fa656aac2e39160104df2394ebe6719bac5..219f8a711b6f041543a159860d3f157e
  
      private var _themeVariant: String?
 diff --git a/ios/Shared/MenuViewImplementation.swift b/ios/Shared/MenuViewImplementation.swift
-index 5c4e0da4292b15d3a27b5ea1555f11452a470815..c4fe2733baeda7a70e5b0287e9c6c78dd18cabcb 100644
+index 5c4e0da4292b15d3a27b5ea1555f11452a470815..d5a57a18f16983f63ff3ac61ddfba0003a24603d 100644
 --- a/ios/Shared/MenuViewImplementation.swift
 +++ b/ios/Shared/MenuViewImplementation.swift
-@@ -15,15 +15,45 @@ public class MenuViewImplementation: UIButton {
+@@ -15,15 +15,55 @@ public class MenuViewImplementation: UIButton {
              guard let actions = self.actions else {
                  return
              }
@@ -245,18 +245,28 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..c4fe2733baeda7a70e5b0287e9c6c78d
 +    // most are never opened, so nothing is converted or built before that.
 +    @objc public var actionsProvider: (() -> [NSDictionary])? {
 +        didSet {
++            self.builtElements = nil
              self.setup()
          }
      }
  
 -    private var _actions: [UIMenuElement] = [];
++    // Kept from the first opening until the actions change, so reopening a
++    // menu builds nothing.
++    private var builtElements: [UIMenuElement]?
++
 +    private func makeMenuElements() -> [UIMenuElement] {
++        if let built = self.builtElements {
++            return built
++        }
 +        guard let actions = self.actionsProvider?() else {
 +            return []
 +        }
-+        return actions.map { menuAction in
++        let built = actions.map { menuAction in
 +            RCTMenuAction(details: menuAction).createUIMenuElement({ [weak self] action in self?.sendButtonAction(action) })
 +        }
++        self.builtElements = built
++        return built
 +    }
 +
 +    private func makeMenu() -> UIMenu {
@@ -276,7 +286,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..c4fe2733baeda7a70e5b0287e9c6c78d
  
      private var _title: String = "";
      @objc public var title: NSString? {
-@@ -60,21 +90,142 @@ public class MenuViewImplementation: UIButton {
+@@ -60,21 +100,142 @@ public class MenuViewImplementation: UIButton {
      }
     
      public override func contextMenuInteraction(_ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
@@ -424,7 +434,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..c4fe2733baeda7a70e5b0287e9c6c78d
  
          if self._themeVariant != nil {
              if self._themeVariant == "dark" {
-@@ -86,8 +237,102 @@ public class MenuViewImplementation: UIButton {
+@@ -86,8 +247,102 @@ public class MenuViewImplementation: UIButton {
              }
          }
  
@@ -527,7 +537,7 @@ index 5c4e0da4292b15d3a27b5ea1555f11452a470815..c4fe2733baeda7a70e5b0287e9c6c78d
      }
  
      public override func reactSetFrame(_ frame: CGRect) {
-@@ -124,4 +369,8 @@ public class MenuViewImplementation: UIButton {
+@@ -124,4 +379,8 @@ public class MenuViewImplementation: UIButton {
      @objc func sendMenuOpen() {
          // NO-OP (should be overriden by parent)
      }

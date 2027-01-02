@@ -161,6 +161,9 @@ export function ReactionBar({
         <button
           type="button"
           aria-label={gt`Add a reaction`}
+          // What the popover's trigger reports while closed, so the button reads the same before it.
+          aria-haspopup="dialog"
+          aria-expanded={false}
           className={ADD_REACTION_CLASS}
           onClick={() => {
             // A popover that mounts open skips its opening animation, so it mounts closed first.

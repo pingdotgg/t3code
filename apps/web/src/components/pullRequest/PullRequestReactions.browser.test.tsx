@@ -58,11 +58,15 @@ it("opens the picker on the first press of a bar that had none mounted", async (
     />,
   );
   const add = screen.getByRole("button", { name: "Add a reaction", exact: true });
-  await expect.element(add).not.toHaveAttribute("aria-expanded");
+  await expect.element(add).not.toHaveAttribute("data-slot", "popover-trigger");
+  await expect.element(add).toHaveAttribute("aria-haspopup", "dialog");
+  await expect.element(add).toHaveAttribute("aria-expanded", "false");
 
   await userEvent.click(add);
   await expect.element(screen.getByRole("button", { name: "heart", exact: true })).toBeVisible();
   await expect.element(add).toHaveAttribute("aria-expanded", "true");
+  await expect.element(add).toHaveAttribute("data-slot", "popover-trigger");
+  await expect.element(add).toHaveAttribute("aria-haspopup", "dialog");
 
   await userEvent.keyboard("{Escape}");
   await expect.element(add).toHaveAttribute("aria-expanded", "false");
