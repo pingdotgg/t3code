@@ -295,16 +295,17 @@ function agentState(
   const failed = failureState(cell.failures);
   if (failed !== null) return failed;
   const on = cell.copies.filter((copy) => !cell.agentNamesOff.includes(copy.name));
-  if (on.length > 0) {
-    const sources = new Map(
-      on.flatMap((copy) => copy.sources).map((source) => [source.driver as string, source]),
-    );
+  const activeSources = on
+    .flatMap((copy) => copy.sources)
+    .filter((source) => source.disabled !== true);
+  if (activeSources.length > 0) {
+    const sources = new Map(activeSources.map((source) => [source.driver as string, source]));
     return {
       kind: "found",
       agents: [...sources].map(([driver, { agent }]) => ({ driver, label: agent })),
     };
   }
-  if (cell.agentNamesOff.length > 0) return { kind: "off" };
+  if (cell.agentNamesOff.length > 0 || on.length > 0) return { kind: "off" };
   if (environment.settings === null) return { kind: "unknown", failed: false };
   if (environment.canManage && environment.agents.data === null) {
     return { kind: "unknown", failed: environment.agents.failure !== null };
@@ -747,10 +748,11 @@ const canTurnCopyOff = ({ settings }: ToolsEnvironment, copy: AgentMcpServer) =>
   settings !== null &&
   !isT3McpServer(settings, copy.name) &&
   copy.sources.some(
-    ({ driver }) =>
-      driver === "claudeAgent" ||
-      driver === "githubCopilot" ||
-      (driver === "codex" && !copy.name.includes(".")),
+    ({ driver, disabled }) =>
+      disabled !== true &&
+      (driver === "claudeAgent" ||
+        driver === "githubCopilot" ||
+        (driver === "codex" && !copy.name.includes("."))),
   );
 
 export type ToolAction =

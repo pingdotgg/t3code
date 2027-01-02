@@ -293,4 +293,42 @@ describe("tools matrix", () => {
     }));
     expect(saved.disabledAgentMcpServers).toEqual(["other", "Linear Docs", "linear-docs"]);
   });
+
+  it("shows natively disabled agent servers as off and hides disabled sources from active agents", () => {
+    const disabledOnly: AgentMcpServer = {
+      name: "computer-use",
+      transport: { type: "stdio", command: "cua", args: [], env: [] },
+      valuesToEnter: [],
+      dropped: [],
+      sources: [
+        { agent: "Codex", driver: "codex" as never, file: "~/.codex/config.toml", disabled: true },
+      ],
+    };
+    const mixed: AgentMcpServer = {
+      name: "shared",
+      transport: { type: "stdio", command: "shared", args: [], env: [] },
+      valuesToEnter: [],
+      dropped: [],
+      sources: [
+        { agent: "Codex", driver: "codex" as never, file: "~/.codex/config.toml", disabled: true },
+        { agent: "Claude", driver: "claudeAgent" as never, file: "~/.claude.json" },
+      ],
+    };
+    const env = environment("a", {}, { agents: read({ servers: [disabledOnly, mixed] }) });
+    const rows = buildToolRows([env], [], null);
+
+    const disabledRow = rows.find(({ key }) => key === "computer-use")!;
+    expect(disabledRow.states.get(env.environmentId)).toEqual({ kind: "off" });
+    const disabledActions = toolCellActions(disabledRow, disabledRow.cells[0]!, false);
+    expect(disabledActions.primary).toBe("add");
+    expect(disabledActions.menu).not.toContain("agent-off");
+
+    const mixedRow = rows.find(({ key }) => key === "shared")!;
+    expect(mixedRow.states.get(env.environmentId)).toEqual({
+      kind: "found",
+      agents: [{ driver: "claudeAgent", label: "Claude" }],
+    });
+    const mixedActions = toolCellActions(mixedRow, mixedRow.cells[0]!, false);
+    expect(mixedActions.menu).toContain("agent-off");
+  });
 });
