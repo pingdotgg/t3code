@@ -71,7 +71,9 @@ const errorResponse = (error: GuestShareAccessError) =>
               error.reason === "too_large" ||
               error.reason === "unsupported_file"
             ? 400
-            : 409,
+            : error.reason === "connecting"
+              ? 503
+              : 409,
       headers: NO_STORE,
     },
   );

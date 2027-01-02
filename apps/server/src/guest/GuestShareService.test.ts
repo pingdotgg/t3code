@@ -309,7 +309,10 @@ it.effect("closes an open guest stream when T3 Connect stops serving the link's 
         received.map((event) => (event.type === "thread" ? event.item.kind : event.type)),
         ["view", "snapshot"],
       );
-      assert.isTrue(Exit.isFailure(yield* Effect.exit(guestShares.stream(session))));
+      // The page ends on a refusal, so an unknown host must not read as an ended share.
+      assert.equal((yield* Effect.flip(guestShares.stream(session))).reason, "connecting");
+      yield* Ref.set(hostname, "other.t3.test");
+      assert.equal((yield* Effect.flip(guestShares.stream(session))).reason, "inactive");
       yield* Ref.set(hostname, "env.t3.test");
       assert.isTrue(Exit.isSuccess(yield* Effect.exit(guestShares.stream(session))));
     }).pipe(Effect.provide(makeLayerTest(Ref.get(hostname))));

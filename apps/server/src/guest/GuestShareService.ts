@@ -102,6 +102,7 @@ const ACCESS_RECHECK_INTERVAL = Duration.seconds(30);
 const GUEST_ACCESS_MESSAGES = {
   ...GUEST_FAILURE,
   invalid: "This guest link is not valid.",
+  connecting: "The owner's T3 Code is still connecting. Try again in a moment.",
   stale_page: "This page is for an older guest link. Reload it to continue.",
   unavailable: "This item is not available.",
   rejected: "The owner's server rejected this request.",
@@ -119,6 +120,7 @@ export class GuestShareAccessError extends Schema.TaggedError<GuestShareAccessEr
     reason: Schema.Literals([
       "invalid",
       "inactive",
+      "connecting",
       "used",
       "busy",
       "stale_page",
@@ -393,11 +395,14 @@ const make = Effect.gen(function* () {
       thread.archivedAt !== null ||
       thread.deletedAt !== null ||
       DateTime.toEpochMillis(now) >= Date.parse(share.expiresAt) ||
-      (kind === "session" && share.guestName === null) ||
-      (yield* connectHostname) !== share.host
+      (kind === "session" && share.guestName === null)
     ) {
       return yield* inactive;
     }
+    const host = yield* connectHostname;
+    // Unknown until the connector is up, as after a restart: refuse, but not as an ended share.
+    if (host === null) return yield* new GuestShareAccessError({ reason: "connecting" });
+    if (host !== share.host) return yield* inactive;
     return { thread, share };
   });
 

@@ -23,6 +23,7 @@ import { msg } from "gt-react";
 import { MarkedText, translatableMessage } from "@t3tools/client-runtime/errors";
 
 import type { TurnItemSource } from "../chat/timelineRowContext";
+import { openGuestEventSource } from "./guestEventSource";
 
 /** What an expanded guest row says when it cannot read the item. */
 class GuestItemReadError extends Schema.TaggedError<GuestItemReadError>()("GuestItemReadError", {
@@ -66,26 +67,26 @@ const guestCommandOutputAtom = Atom.family((key: string) => {
   const frames = Stream.callback<OrchestrationV2CommandOutputFrame, GuestItemReadError>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
-        const source = new EventSource(itemUrl(GUEST_COMMAND_OUTPUT_ROUTE, shareId, itemId));
-        source.addEventListener("message", (message) => {
-          const frame = decodeFrame(message.data);
-          if (Option.isNone(frame)) return;
-          Queue.offerUnsafe(queue, frame.value);
-          if (!frame.value.running) {
-            source.close();
-            Queue.endUnsafe(queue);
-          }
-        });
-        // A non-200 response closes the source for good: the share ended or the item is gone.
-        source.addEventListener("error", () => {
-          if (source.readyState === EventSource.CLOSED) {
+        const source = openGuestEventSource({
+          url: itemUrl(GUEST_COMMAND_OUTPUT_ROUTE, shareId, itemId),
+          // The session outlives an item, so the item itself says whether its output can come back.
+          probeUrl: itemUrl(GUEST_ITEM_ROUTE, shareId, itemId),
+          onMessage: (data) => {
+            const frame = decodeFrame(data);
+            if (Option.isNone(frame)) return;
+            Queue.offerUnsafe(queue, frame.value);
+            if (!frame.value.running) {
+              source.close();
+              Queue.endUnsafe(queue);
+            }
+          },
+          onRefused: () =>
             Queue.failCauseUnsafe(
               queue,
               Cause.fail(
                 new GuestItemReadError(translatableMessage(msg("Output is no longer available."))),
               ),
-            );
-          }
+            ),
         });
         return source;
       }),

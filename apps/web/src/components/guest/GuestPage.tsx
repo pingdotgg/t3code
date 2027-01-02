@@ -57,6 +57,7 @@ import type { TimelineRow } from "../chat/timelineRowContext";
 import { GuestHtmlRender } from "./GuestHtmlRender";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { openGuestEventSource } from "./guestEventSource";
 import {
   applyGuestStreamEvent,
   formatGuestExpiry,
@@ -198,8 +199,6 @@ const STATUS_LABEL: Record<ThreadGuestMessageStatus, string | Msg> = {
 /** Same column as the owner's timeline, so both views wrap text at the same width. */
 const LANE = "chat-content-lane px-4";
 
-const STREAM_RETRY_MS = 3_000;
-
 const guestSessionUrl = (shareId: string) =>
   `${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`;
 
@@ -337,16 +336,11 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
-    let live = true;
-    let current: EventSource;
-    let retry: ReturnType<typeof setTimeout> | undefined;
-    const open = () => {
-      const source = new EventSource(
-        `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
-      );
-      current = source;
-      source.addEventListener("message", (message) => {
-        const event = parseGuestStreamEvent(message.data);
+    const source = openGuestEventSource({
+      url: `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
+      probeUrl: guestSessionUrl(shareId),
+      onMessage: (data) => {
+        const event = parseGuestStreamEvent(data);
         if (event === null) return;
         if (event.type === "thread" && event.item.kind === "snapshot") {
           snapshotGenRef.current += 1;
@@ -354,29 +348,12 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
         }
         dispatch(event);
         if (event.type === "ended") source.close();
-      });
-      // Network drops reconnect on their own; a non-200 response closes the source for good.
-      source.addEventListener("error", () => {
-        if (source.readyState === EventSource.CLOSED) void recover();
-      });
-    };
-    // The tunnel sends non-200 responses too while the host is away. Only the host's own 403
-    // means the session is missing, invalid, or ended.
-    const recover = async () => {
-      const status = await fetch(guestSessionUrl(shareId)).then(
-        (response) => response.status,
-        () => null,
-      );
-      if (!live) return;
-      if (status === 403) setRejected(true);
-      else retry = setTimeout(status === 204 ? open : recover, STREAM_RETRY_MS);
-    };
-    open();
+      },
+      onRefused: () => setRejected(true),
+    });
     return () => {
-      live = false;
-      clearTimeout(retry);
       snapshotGenRef.current += 1;
-      current.close();
+      source.close();
     };
   }, [shareId]);
 
