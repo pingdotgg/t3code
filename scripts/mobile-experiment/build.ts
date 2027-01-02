@@ -212,7 +212,9 @@ interface BundleInfo {
 /** The commit's JS as Hermes bytecode, compiled as the release build does. */
 async function buildBundle(arm: Arm, platform: "ios" | "android", root: string) {
   const tree = await git("rev-parse", `${arm.commit}^{tree}`);
-  const id = hash(tree, platform, settingsHash(), ...recorderHashInputs());
+  // The code that builds it counts too, so a changed compiler flag never finds an old bundle.
+  const recipe = [buildBundle, addRecorder].map(String).join();
+  const id = hash(tree, platform, recipe, settingsHash(), ...recorderHashInputs());
   const directory = await cached(
     NodePath.join(CACHE, "bundles", id),
     `bundle ${arm.name} (${arm.commit.slice(0, 9)})`,
@@ -303,7 +305,7 @@ export interface ShellOptions {
   readonly separate: boolean;
 }
 
-const SEPARATE_APP_ID = "com.t3tools.t3code.experiment";
+export const SEPARATE_APP_ID = "com.t3tools.t3code.experiment";
 
 /** The native app with the recorder linked in. Its own JS is replaced later. */
 async function buildShell(options: ShellOptions, root: string, assets: string) {
@@ -316,6 +318,7 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
     target,
     platform === "android" ? `${abis.toSorted().join()} ${separate}` : "",
     settingsHash(),
+    String(buildShell),
     hashFolder(native),
   );
   const directory = await cached(
@@ -449,7 +452,7 @@ async function assemble(
   bundles: ReadonlyArray<{ readonly id: string; readonly directory: string }>,
 ): Promise<App> {
   const { target } = options;
-  const id = hash(shell.id, ...bundles.map((bundle) => bundle.id));
+  const id = hash(shell.id, String(assemble), ...bundles.map((bundle) => bundle.id));
   const label = JSON.stringify({ shell: shell.id });
   const directory = await cached(NodePath.join(CACHE, "apps", id), "app", async (out) => {
     if (target === "android") {

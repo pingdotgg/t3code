@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
-import type { Build } from "./build.ts";
+import { SEPARATE_APP_ID, type Build } from "./build.ts";
 import type { Host } from "./hosts.ts";
 import type { Phone } from "./phones.ts";
 import type { RecorderRequest } from "./recorder/request.ts";
@@ -208,8 +208,13 @@ export async function runExperiment(options: RunOptions) {
     );
     let before: string | null = null;
     let touched = false;
-    const had = await phone.hasApp(appId);
+    let had = await phone.hasApp(appId);
     try {
+      if (had && appId === SEPARATE_APP_ID) {
+        // Only these experiments install it, so one that crashed left it behind.
+        await phone.uninstall(appId);
+        had = false;
+      }
       if (hosts !== null && had)
         throw new Error(
           `${appId} is already on ${phone.id}. Runs with --hosts remove the app at the end, so they never touch one that was there.`,

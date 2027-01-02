@@ -78,7 +78,8 @@ export function markdown(plan: Plan, groups: ReadonlyArray<Group>, discarded: nu
   const lines = [
     `# ${plan.scenario}: A \`${plan.a}\`, B \`${plan.b}\``,
     "",
-    `Decided by ${plan.metric}. Times in ms. Differences under ${plan.worthwhile} ms do not matter. Runs thrown away as invalid: ${discarded}.`,
+    `Decided by ${plan.metric}. Times in ms. Differences under ${plan.worthwhile} ms do not matter. Pairs thrown away as invalid: ${discarded}.`,
+    "Other times are only hints: with this many, one can look different by chance.",
   ];
   for (const { model, phones, answer, metrics, runs } of groups) {
     const side = (arm: "a" | "b") => runs.filter((run) => run.arm === arm);
