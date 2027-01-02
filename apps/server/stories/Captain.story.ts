@@ -741,6 +741,34 @@ describe("Spec: Captains", () => {
       );
     });
 
+    it.effect("a captain hears what its thread made of a review queued in its first task", () => {
+      const worker = Thread.ref("captain-worker");
+      return story(
+        ...startCaptain,
+        Story.when(Thread.send(captain, "fix the login crash")),
+        Story.turnStarts(captain),
+        Story.when(Thread.delegate(captain, "fix it and open a PR", { as: worker })),
+        Story.turnStarts(worker),
+        Story.emit(sent("started", "On it.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.when(Thread.watchPr(worker, 7)),
+        Story.when(
+          Thread.prNews(worker, 7, "New review on #7", {
+            outcome: "updated",
+            checksPending: false,
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(worker, "Opened #7.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(worker, /New review/),
+        Story.advance("10 seconds"),
+        Story.runs(captain, ["completed", "completed"]),
+        Story.emit(Provider.assistantMessage(worker, "The review asks for a rewrite.")),
+        Story.emit(Provider.turnCompleted(worker)),
+        Story.turnStarts(captain, /asks for a rewrite/),
+      );
+    });
+
     it.effect("a settled captain reopens only when it, or its thread, needs the user", () => {
       const worker = Thread.ref("captain-worker");
       // The reactor works beside the story, which a look at the clock lets catch up.

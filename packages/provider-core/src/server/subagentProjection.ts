@@ -440,8 +440,9 @@ export function subagentHoldsCompletion(
 
 /**
  * `unsettled`: the task has no result and no cancel, so a Monitor-woken run that completed
- * continued its wait and is its work, not an acknowledgement after its report. A cancel keeps
- * the run it stopped as the result.
+ * continued its wait and is its work, not an acknowledgement after its report. A queued pull
+ * request update is its work too: reported now, the parent would never hear what came of it.
+ * A cancel keeps the run it stopped as the result.
  */
 export function delegatedTaskProgress(
   projection: {
@@ -465,7 +466,13 @@ export function delegatedTaskProgress(
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
   const monitorRuns = monitorUpdateRunIds(
-    projection.messages,
+    options?.unsettled === true
+      ? projection.messages.filter(
+          ({ notification }) =>
+            notification?.source.kind !== "monitor" ||
+            notification.source.pullRequest === undefined,
+        )
+      : projection.messages,
     options?.unsettled === true
       ? projection.runs.filter((run) => run.status === "queued")
       : projection.runs,
