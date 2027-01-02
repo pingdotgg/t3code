@@ -552,7 +552,7 @@ export class UsageAggregator {
       const held = this.#seen.get(record.dedupeKey);
       if (held !== undefined) {
         if (held.bucket !== null) {
-          held.project ??= this.#project(record.provider, sessionId);
+          held.project = this.#project(record.provider, sessionId, held.project);
           held.record =
             record.provider === "grok"
               ? smallestGrokCopy(held.record, record)
@@ -581,7 +581,8 @@ export class UsageAggregator {
   /** Another session has this same record. It adds no usage, but T3 Code may have run that one. */
   addCopy(dedupeKey: string, sessionId: string): void {
     const held = this.#seen.get(dedupeKey);
-    if (held !== undefined) held.project ??= this.#project(held.record.provider, sessionId);
+    if (held !== undefined)
+      held.project = this.#project(held.record.provider, sessionId, held.project);
   }
 
   addPreAggregated(entry: PreAggregatedDayBucket, sourcePath?: string): boolean {
@@ -602,7 +603,7 @@ export class UsageAggregator {
     bucket.costUsd += entry.costUsd;
     // A file holds one session, or forks of one.
     let project: UsageProject | undefined;
-    for (const id of entry.sessionIds) project ??= this.#project(entry.provider, id);
+    for (const id of entry.sessionIds) project = this.#project(entry.provider, id, project);
     this.#attribute(bucket, project, entry.totals, entry.costUsd);
     if (entry.categoryCostUsd !== null) {
       const sum = bucket.categoryCostUsd;
@@ -655,9 +656,13 @@ export class UsageAggregator {
     return this.#bucketFor(day, hourIndex, record.provider, record.model, source);
   }
 
-  #project(provider: UsageRecord["provider"], sessionId: string) {
+  #project(provider: UsageRecord["provider"], sessionId: string, prior?: UsageProject) {
+    if (prior?.id != null) return prior;
     const { t3Sessions, t3ProviderSessions } = this.#options;
-    return t3Sessions?.get(sessionId) ?? t3ProviderSessions?.get(provider)?.get(sessionId);
+    const direct = t3Sessions?.get(sessionId);
+    return direct?.id != null
+      ? direct
+      : (t3ProviderSessions?.get(provider)?.get(sessionId) ?? direct ?? prior);
   }
 
   #attribute(

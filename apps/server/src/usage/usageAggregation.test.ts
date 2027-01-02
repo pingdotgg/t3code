@@ -256,7 +256,10 @@ it("counts a forked session's shared usage once, as T3 Code's when it ran either
     sinceDay: "2026-08-01",
     untilDay: "2026-08-31",
     rates,
-    t3Sessions: new Map([["t3-fork", { id: "p", title: "App" }]]),
+    t3Sessions: new Map([
+      ["original", { id: null, title: "" }],
+      ["t3-fork", { id: "p", title: "App" }],
+    ]),
   });
   aggregator.add(record({ sessionId: "original", dedupeKey: "shared" }));
   aggregator.add(record({ sessionId: "t3-fork", dedupeKey: "shared" }));

@@ -4604,6 +4604,7 @@ describe("UsageService", () => {
             (provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json)
           VALUES
             ('pi-thread', 'thread', 'my-pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-by-t3")}),
+            ('orphan', 'zz', 'my-pi', 'pi', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-by-t3")}),
             ('claude-thread', 'thread', 'claudeAgent', 'claudeAgent', 'idle', '2026-08-01T10:00:00Z', ${thread("ran-in-terminal")})
         `;
         yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
@@ -4618,18 +4619,25 @@ describe("UsageService", () => {
           payload_json: encodeUnknownJsonString({ nativeThreadId: file("left-by-t3") }),
         })}`;
         const service = yield* UsageService.make;
-        const { buckets } = yield* service.readSummary(WINDOW);
-        assert.deepStrictEqual(
-          buckets[1]?.projects?.find((row) => row.id === "p"),
-          {
-            id: "p",
-            title: "App",
-            costUsd: 3,
-            totalTokens: 240,
-          },
+        const summary = yield* service.readSummary(WINDOW);
+        const { buckets, contractVersion } = summary;
+        const { projects } = mergeUsage(
+          ["a", "b"].map((label) => ({
+            label,
+            environmentId: EnvironmentId.make(label),
+            summary: structuredClone(summary),
+          })),
+          contractVersion,
         );
+        const app = projects.find((row) => row.title === "App");
+        assert.deepStrictEqual(app?.byProvider.get("pi"), { costUsd: 3, totalTokens: 240 });
+        assert.strictEqual(projects.find((row) => !row.title)?.costUsd, 6.5);
         assert.deepStrictEqual(
-          buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
+          buckets.map(({ provider, costUsd, t3CostUsd }) => ({
+            provider,
+            costUsd,
+            t3CostUsd,
+          })),
           [
             { provider: "claude", costUsd: 5, t3CostUsd: undefined },
             { provider: "pi", costUsd: 4.5, t3CostUsd: 3 },
