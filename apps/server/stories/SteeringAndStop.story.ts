@@ -759,7 +759,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.call(Provider.steerTurn, { threadId: t1, text: "slow steer" }),
 
         // The provider may hold the steer until the user answers, so the answer goes first,
-        // past a title update queued behind that steer too.
+        // past a title update and a model change queued behind that steer too.
         Story.when(Thread.updateMetadata(t1, { title: "Renamed" })),
         Story.when(Thread.setModel(t1, altModel)),
         Story.emit(Provider.userInputRequest(t1, { id: "held-question" })),

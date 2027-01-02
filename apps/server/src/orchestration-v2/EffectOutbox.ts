@@ -581,7 +581,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             )
             -- A provider can hold a steer for minutes (Cursor while subagents run, or until the
             -- user answers its question); Stop and that answer must not wait for it, nor for a
-            -- title queued behind it. A steer the interrupt overtakes is requeued as unread.
+            -- title or model change queued behind it. A steer the interrupt overtakes is requeued
+            -- as unread.
             AND NOT (
               candidate.effect_type IN ('provider-turn.interrupt', 'runtime-request.respond')
               AND (
