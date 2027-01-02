@@ -553,6 +553,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
         }
       }
       button.contentDescription = accessibility
+      button.isSelected = active
       button.background = GradientDrawable().apply {
         setColor(if (active) activeBg else keyBg)
         cornerRadius = 6f * density
