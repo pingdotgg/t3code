@@ -7,8 +7,11 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
@@ -135,9 +138,43 @@ it.effect("includes committed WAL data and does not publish a failed snapshot", 
       source.exec(
         "PRAGMA journal_mode=WAL; CREATE TABLE messages(text TEXT); INSERT INTO messages VALUES ('committed'); CREATE TABLE dropped(blob BLOB); INSERT INTO dropped VALUES (randomblob(65536)); DROP TABLE dropped; BEGIN; INSERT INTO messages VALUES ('uncommitted');",
       );
+      const platform = yield* HostProcess.Platform;
+      if (platform !== "win32") {
+        const fs = yield* FileSystem.FileSystem;
+        const denied = PlatformError.systemError({
+          _tag: "PermissionDenied",
+          module: "FileSystem",
+          method: "chmod",
+        });
+        const failed = yield* initializeV2Database(destinationPath).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            // Simulate a 0644 VACUUM INTO result regardless of the test runner's umask.
+            stat: (file) =>
+              fs
+                .stat(file)
+                .pipe(
+                  Effect.map((info) =>
+                    NodePath.basename(file) === "snapshot.sqlite" ? { ...info, mode: 0o644 } : info,
+                  ),
+                ),
+            chmod: (file, mode) =>
+              NodePath.basename(file) === "snapshot.sqlite"
+                ? Effect.fail(denied)
+                : fs.chmod(file, mode),
+          }),
+          Effect.flip,
+        );
+        assert.equal(failed._tag, "V2DatabaseImportError");
+        assert.equal(failed.cause, denied);
+        assert.isFalse(NodeFS.existsSync(destinationPath));
+      }
       yield* initializeV2Database(destinationPath);
       const copy = new NodeSqlite.DatabaseSync(destinationPath, { readOnly: true });
       try {
+        if (platform !== "win32") {
+          assert.equal(NodeFS.statSync(destinationPath).mode & 0o777, 0o600);
+        }
         assert.deepEqual(
           copy
             .prepare("SELECT text FROM messages")

@@ -23,6 +23,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { checkMigrations, checkDatabaseFile, isDatabaseBusy } from "./Migrations.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { rebuildMessageSearch } from "../orchestration-v2/messageSearchIndex.ts";
+import { restrictDatabaseFilePermissions } from "./databaseFilePermissions.ts";
 import { fileSystemBlockSize } from "../fileSystemBlockSize.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 
@@ -375,6 +376,7 @@ const make = Effect.gen(function* () {
       if (!sameDatabase(target.file, file)) {
         return yield* new DatabaseRepairChangedError({ path: databasePath });
       }
+      yield* restrictDatabaseFilePermissions(fs, resolved);
       yield* checkBeforeMaintenance(resolved);
       // Never create an empty database if the inspected file disappears before open.
       const filename = `${NodeURL.pathToFileURL(resolved).href}?mode=rw`;
