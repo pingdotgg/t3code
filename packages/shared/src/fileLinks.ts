@@ -217,6 +217,10 @@ function fileLinkPathKey(path: string): string {
   return isPosixAbsolutePath(path) ? path : path.replaceAll("\\", "/");
 }
 
+// Up to the last `<branch>-<16 hex digits>` folder, as the server names worktrees, plus `-2`, `-3`
+// when that is taken.
+const THROUGH_GENERATED_WORKTREE_PATTERN = /^.*[^/]-[0-9a-f]{16}(?:-\d+)?(?:\/|$)/s;
+
 export function buildFileLinkParentSuffixByPath(
   filePaths: ReadonlyArray<string>,
 ): Map<string, string> {
@@ -250,6 +254,7 @@ export function buildFileLinkParentSuffixByPath(
       pending.push({ path, parent, start, suffix: parent.slice(start) });
     }
 
+    let hasWorktree = false;
     while (pending.length > 0) {
       const counts = new Map<string, number>();
       for (const { path, suffix } of pending) {
@@ -257,11 +262,29 @@ export function buildFileLinkParentSuffixByPath(
         counts.set(suffix, (counts.get(suffix) ?? 0) + 1);
       }
       pending = pending.filter((entry) => {
-        if (entry.start === 0 || counts.get(entry.suffix) === 1) return false;
+        if (entry.start === 0 || counts.get(entry.suffix) === 1) {
+          hasWorktree ||=
+            entry.suffix.includes("-") && THROUGH_GENERATED_WORKTREE_PATTERN.test(entry.suffix);
+          return false;
+        }
         entry.start = entry.parent.lastIndexOf("/", entry.start - 2) + 1;
         entry.suffix = entry.parent.slice(entry.start);
         return true;
       });
+    }
+    if (!hasWorktree) continue;
+
+    const labels = Array.from(group.keys(), (path) => {
+      const suffix = suffixByPath.get(path) ?? "";
+      return { path, suffix, short: suffix.replace(THROUGH_GENERATED_WORKTREE_PATTERN, "") };
+    });
+    const shortCounts = new Map<string, number>();
+    for (const { short } of labels) shortCounts.set(short, (shortCounts.get(short) ?? 0) + 1);
+    for (const { path, suffix, short } of labels) {
+      // The same file in two worktrees differs only by the worktree folder, so it stays.
+      if (suffix === short || shortCounts.get(short) !== 1) continue;
+      if (short) suffixByPath.set(path, short);
+      else suffixByPath.delete(path);
     }
   }
 
