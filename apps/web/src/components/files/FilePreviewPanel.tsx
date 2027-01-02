@@ -262,12 +262,13 @@ function WorkspaceImagePreview(props: {
       ? { ...media, hostOnly: true as const }
       : media;
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision);
-  const { assetUrl } = useOpenAssetUrlState(props.environmentId, resource, assetRevision);
+  const openAssetUrl = useOpenAssetUrlState(props.environmentId, resource, assetRevision);
+  const { assetUrl } = openAssetUrl;
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
   // An explicit refresh must retry a failed image even when the file hasn't changed.
-  const revision = withRefreshRevision(
-    fileRevision ?? props.workspaceMutationId,
-    props.refreshRevision,
+  const revision = useOpenedRevision(
+    withRefreshRevision(fileRevision ?? props.workspaceMutationId, props.refreshRevision),
+    openAssetUrl,
   );
   const revisionSuffix =
     revision === null
@@ -351,8 +352,9 @@ function withRefreshRevision(
 }
 
 /**
- * The PDF viewer and media players keep the first URL they get for a revision, so a new revision
- * waits for its own URL while `assetUrl` is still the previous one.
+ * The PDF viewer and media players keep the first URL they get for a revision, and an unchanged
+ * file can get the same URL again after a reconnect. So a new revision waits for its own URL while
+ * `assetUrl` is still the previous one.
  */
 function useOpenedRevision(
   latestRevision: string | null,
@@ -2518,7 +2520,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
-              key={absolutePath}
+              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
