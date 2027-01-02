@@ -52,6 +52,7 @@ import {
   defaultCheckoutWorkers,
   isNonRepositoryGitStderr,
   makeGitVcsDriverCore,
+  REVIEW_LOCAL_FILESYSTEMS,
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
@@ -6699,6 +6700,72 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           ["README.md", "later.txt", "new.txt"],
         );
       }),
+    );
+
+    it.effect.skipIf(
+      HostProcess.Platform.defaultValue() !== "linux" ||
+        !gitAtLeast(41) ||
+        !REVIEW_LOCAL_FILESYSTEMS.has(NodeFS.statfsSync(NodeOS.tmpdir()).type),
+    )("Changes looks for stale index entries only after a diff found some", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "stale.txt", "same\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "stale"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const commands: Array<ReadonlyArray<string>> = [];
+        let locks: unknown;
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              Effect.gen(function* () {
+                if (ChildProcess.isStandardCommand(command)) {
+                  const args = command.args.map(String);
+                  commands.push(args);
+                  if (args.includes("--numstat")) locks = command.options.env?.GIT_OPTIONAL_LOCKS;
+                }
+                return yield* delegate.spawn(command);
+              }),
+            ),
+          ),
+          Effect.provide(layerServerConfig),
+        );
+        const read = Effect.gen(function* () {
+          commands.length = 0;
+          const preview = yield* driver.getReviewDiffPreview({ cwd, sourceKind: "working-tree" });
+          const ran = (name: string) => commands.some((args) => args.includes(name));
+          return {
+            paths: preview.sources[0]!.files?.map((file) => file.path),
+            checked: ran("diff-files"),
+            refreshed: ran("update-index"),
+          };
+        });
+        const paths = ["README.md", "new.txt"];
+
+        yield* writeTextFile(cwd, "README.md", "# test\nedited\n");
+        yield* writeTextFile(cwd, "new.txt", "new\n");
+        assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+
+        const fileSystem = yield* FileSystem.FileSystem;
+        yield* fileSystem.utimes(`${cwd}/stale.txt`, 1_700_000_000, 1_700_000_000);
+        // A refreshed copy is kept only if its files changed in an earlier second.
+        yield* TestClock.setTime(NodeFS.statSync(`${cwd}/stale.txt`).ctimeMs + 1_000);
+        assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+        assert.deepStrictEqual(yield* read, { paths, checked: true, refreshed: true });
+        assert.deepStrictEqual(yield* read, { paths, checked: true, refreshed: false });
+
+        yield* git(cwd, ["add", "README.md"]);
+        assert.deepStrictEqual(yield* read, { paths, checked: false, refreshed: false });
+        // Newer Git reveals stale entries only with optional locks. Git status in a submodule
+        // would inherit them and write its index, so there the check runs on every read.
+        assert.equal(locks, "1");
+        const head = (yield* git(cwd, ["rev-parse", "HEAD"])).trim();
+        yield* git(cwd, ["update-index", "--add", "--cacheinfo", `160000,${head},module`]);
+        assert.isTrue((yield* read).checked);
+        assert.equal(locks, "0");
+      }).pipe(Effect.provide(TestClock.layer())),
     );
 
     it.effect("Changes on the default branch compares with its remote copy", () =>
