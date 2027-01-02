@@ -313,9 +313,14 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               yield* storage.beforeRegistrationRemove(environmentId);
             }
             const prevRoutes = targetsByEnv.get(environmentId) ?? [];
+            if (options?.connectOnly && options.onlyIfRoutesMatch?.(prevRoutes) === false) return;
             const kept =
               options?.connectOnly === true
-                ? routesWithoutConnect(prevRoutes, (connectionId) => profiles.get(connectionId))
+                ? routesWithoutConnect(
+                    prevRoutes,
+                    (connectionId) => profiles.get(connectionId),
+                    options.includeConnectPairings,
+                  )
                 : [];
             for (const prev of prevRoutes) {
               if (kept.includes(prev)) continue;

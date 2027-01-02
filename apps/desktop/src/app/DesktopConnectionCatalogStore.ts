@@ -262,6 +262,7 @@ const migrateSavedEnvironmentRecords = Effect.fn(
         new RelayConnectionTarget({
           environmentId: record.environmentId,
           label: record.label,
+          relayUrl: record.relayManaged.relayUrl,
         }),
       );
       continue;

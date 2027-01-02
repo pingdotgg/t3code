@@ -200,6 +200,7 @@ describe("DesktopConnectionCatalogStore", () => {
           _tag: "RelayConnectionTarget",
           environmentId: EnvironmentId.make("relay-environment"),
           label: "Relay",
+          relayUrl: "https://relay-control.example.com/",
         });
         assert.deepInclude(catalog.targets[1], {
           _tag: "SshConnectionTarget",

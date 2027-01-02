@@ -1,14 +1,18 @@
 import { describe, expect, it } from "@effect/vitest";
 import { AuthAccessTokenType } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
+import { BearerConnectionCredential, BearerConnectionProfile } from "../src/connection/catalog.ts";
 import { BearerConnectionTarget, RelayConnectionTarget } from "../src/connection/model.ts";
+import { ConnectionPersistenceError } from "../src/platform/persistence.ts";
 import { fakeClerkToken } from "../testkit/FakePlatform.ts";
 import { createAuthEnvironmentAtoms } from "../src/state/auth.ts";
 import {
@@ -298,6 +302,425 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  const saveConnectPairing = (environmentId: EnvironmentId) =>
+    Story.do("a direct pairing used a code issued by the previous account", ({ storage }) => {
+      const paired = {
+        environmentId,
+        label: "Away",
+        connectionId: "via-connect",
+      };
+      storage.targetsByEnv.get(environmentId)!.push(new BearerConnectionTarget(paired));
+      storage.profiles.set(
+        paired.connectionId,
+        new BearerConnectionProfile({
+          ...paired,
+          httpBaseUrl: "https://away.example.test",
+          wsBaseUrl: "wss://away.example.test",
+          pairedOver: "t3-connect",
+        }),
+      );
+      storage.credentials.set(
+        paired.connectionId,
+        new BearerConnectionCredential({ token: "old-pairing" }),
+      );
+    });
+
+  it.effect.each([
+    "writable catalog",
+    "temporarily read-only catalog",
+    "replaced catalog",
+    "restart with a replaced catalog",
+  ] as const)(
+    "waits for the current relay to list a host migrated from another relay (%s)",
+    (catalog) => {
+      const restart = catalog === "restart with a replaced catalog";
+      const replaced = catalog === "replaced catalog" || restart;
+      const local = Story.Host.define("here", {
+        label: "Here",
+        httpBaseUrl: "https://here.example.test",
+        dpopEnabled: true,
+      });
+      const other = Story.Host.define("away", {
+        label: "Away",
+        httpBaseUrl: "https://away.example.test",
+        dpopEnabled: true,
+      });
+      const late = Story.Host.define("saved-during-cleanup", {
+        label: "Late",
+        httpBaseUrl: "https://late.example.test",
+        dpopEnabled: true,
+      });
+      return Story.make({ name: "desktop-relay-migration", hosts: [local, other, late] })(
+        Story.Client.registerRelay(local),
+        Story.Connection.setPrRoutingPermission(local, "read-write"),
+        Story.do(
+          "load the old desktop catalog before discovery comes online",
+          ({ storage, relay }) => {
+            relay.listFails = true;
+            for (const [box, relayUrl] of [
+              [local, "https://RELAY.example.test:443/"],
+              [other, "https://other.example.test/"],
+            ] as const) {
+              storage.targetsByEnv.set(box.environmentId, [
+                new RelayConnectionTarget({
+                  environmentId: box.environmentId,
+                  label: box.environmentId,
+                  relayUrl,
+                }),
+              ]);
+            }
+            if (!replaced) storage.pinnedEnvs.add(other.environmentId);
+            // Older grants identified the machine without naming the relay.
+            storage.prRoutingPermissions = [
+              ...storage.prRoutingPermissions,
+              {
+                environmentId: other.environmentId,
+                connectionKey: JSON.stringify(["RelayConnectionTarget", other.environmentId]),
+                permission: "read-write",
+              },
+            ];
+          },
+        ),
+        ...(replaced ? [] : [saveConnectPairing(other.environmentId)]),
+        ...(catalog === "writable catalog"
+          ? [
+              Story.do("another window saves an old relay during cleanup", ({ storage }) => {
+                storage.beforeRegistrationRemove = () =>
+                  Effect.sync(() => {
+                    storage.beforeRegistrationRemove = undefined;
+                    storage.targetsByEnv.set(late.environmentId, [
+                      new RelayConnectionTarget({
+                        environmentId: late.environmentId,
+                        label: "Late",
+                        relayUrl: "https://other.example.test",
+                      }),
+                    ]);
+                  });
+              }),
+            ]
+          : [
+              Story.Connection.injectStorageFault(
+                replaced
+                  ? { hook: "prPermissionWrite", message: "permission store read only" }
+                  : { hook: "registrationRemove", message: "catalog read only" },
+              ),
+            ]),
+        Story.Client.restart(),
+        Story.Relay.linkHost(local),
+        Story.Relay.signIn("account-1"),
+        Story.advance("10 seconds"),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("only the known id reached this relay", (state) => {
+          expect(state.relay.connectCalls.map((call) => call.environmentId)).toEqual([
+            local.environmentId,
+          ]);
+        }),
+        Auth.expectRegistryState({ absent: [other, late], removedTombstonesEmpty: true }),
+        Story.Relay.linkHost(other),
+        ...(replaced
+          ? [
+              Story.do(
+                "a second window replaces and pins the machine while revocation is blocked",
+                (state) =>
+                  Effect.gen(function* () {
+                    const { storage } = state;
+                    const { environmentId } = other;
+                    storage.targetsByEnv.set(environmentId, [
+                      new RelayConnectionTarget({ environmentId, label: "Current relay" }),
+                    ]);
+                    storage.pinnedEnvs.add(environmentId);
+                    // Wait for a second refused write before recovery or restart.
+                    const retry = yield* Effect.result(
+                      Story.Client.registerRelay(other).run(state),
+                    );
+                    expect(retry).toMatchObject({
+                      _tag: "Failure",
+                      failure: { cause: expect.any(ConnectionPersistenceError) },
+                    });
+                    expect(
+                      storage.prRoutingPermissions.find((p) => p.environmentId === environmentId)
+                        ?.permission,
+                    ).toBe("read-write");
+                  }),
+              ),
+              Auth.expectRegistryState({ present: [local], absent: [other] }),
+              ...(restart
+                ? [
+                    Story.Client.restart(),
+                    Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
+                  ]
+                : []),
+              Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
+            ]
+          : []),
+        ...(restart
+          ? [Story.Connection.setPrRoutingPermission(other, "read")]
+          : [
+              Story.do("the current account can list both now", ({ relay }) => {
+                relay.listFails = false;
+              }),
+              Story.Relay.refreshDiscovery(),
+              Story.Client.awaitConnected(other, { minGeneration: 1 }),
+              Story.do("the old pairing and grant are gone from storage", ({ storage }) => {
+                if (!replaced) expect(storage.credentials.has("via-connect")).toBe(false);
+                expect(
+                  storage.prRoutingPermissions.some((p) => p.environmentId === other.environmentId),
+                ).toBe(false);
+              }),
+            ]),
+        // A replacement keeps its own pin. A fresh listing starts unpinned.
+        ...(replaced
+          ? [Story.Connection.expectEntry(other, { pinned: true })]
+          : [Story.Connection.setPinned(other, true)]),
+        Story.do("restart before the next listing", (state) => {
+          state.relay.listFails = true;
+        }),
+        Story.Client.restart(),
+        Auth.expectRegistryState({ present: [local, other] }),
+        Story.Connection.expectEntry(other, {
+          pinned: true,
+          prRoutingPermission: restart ? "read" : "off",
+        }),
+        Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
+        Story.Client.awaitConnected(other, { minGeneration: 1 }),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.Relay.signOut(),
+        Auth.expectRegistryState({ absent: [local, other] }),
+      );
+    },
+  );
+
+  it.effect.each([
+    "remote",
+    "local during another pairing",
+    "restart after takeover",
+    "restart after grant",
+    "restart after pin",
+  ] as const)(
+    "keeps other machines usable when startup cannot remove a migrated relay (%s)",
+    (ownership) => {
+      const isLocal = ownership !== "remote";
+      const resaved = ownership === "local during another pairing";
+      const restart = isLocal && !resaved;
+      const grant = resaved || ownership === "restart after grant";
+      const pin = resaved || ownership === "restart after pin";
+      const alreadyPinned =
+        ownership === "restart after takeover" || ownership === "restart after grant";
+      const local = Story.Host.define("local-machine", {
+        label: "Local",
+        httpBaseUrl: "https://local-machine.example.test",
+      });
+      const other = Story.Host.define("old-relay", {
+        label: "Remote",
+        httpBaseUrl: "https://remote.example.test",
+        dpopEnabled: true,
+      });
+      const replacePairing = Story.do(
+        "a second window pairs on the current relay during cleanup",
+        ({ storage }) => {
+          storage.beforeRegistrationRemove = (environmentId) =>
+            Effect.sync(() => {
+              if (environmentId !== other.environmentId) return;
+              storage.beforeRegistrationRemove = undefined;
+              storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
+                environmentId,
+                label: "Office",
+              });
+              storage.credentials.set(
+                "via-connect",
+                new BearerConnectionCredential({ token: "new-pairing" }),
+              );
+            });
+        },
+      );
+      const expectLocal = Story.Connection.expectEntry(other, {
+        targetTag: "PrimaryConnectionTarget",
+        ...(pin || alreadyPinned ? { pinned: true } : {}),
+        prRoutingPermission: grant ? "read" : "off",
+      });
+      return Story.make({ name: "desktop-relay-write-fails", hosts: [local, other] })(
+        Story.Client.registerBearer(local),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("load a legacy machine from the old relay", (state) => {
+          state.relay.listFails = true;
+          if (alreadyPinned) state.storage.pinnedEnvs.add(other.environmentId);
+          state.storage.targetsByEnv.set(other.environmentId, [
+            new RelayConnectionTarget({
+              environmentId: other.environmentId,
+              label: "Office",
+              relayUrl: "https://old.example.test",
+            }),
+          ]);
+        }),
+        saveConnectPairing(other.environmentId),
+        Story.Connection.injectStorageFault({
+          hook: "registrationRemove",
+          times: restart && (pin || grant) ? 2 : 1,
+          message: "catalog read only",
+        }),
+        Story.Client.restart(),
+        Story.Relay.signIn("account-1"),
+        Story.advance("10 seconds"),
+        Story.Client.awaitConnected(local, { minGeneration: 1 }),
+        Story.do("no wrong-relay attempt", (state) => {
+          expect(state.relay.connectCalls).toEqual([]);
+        }),
+        ...(isLocal
+          ? [
+              ...(resaved ? [replacePairing] : []),
+              Story.Client.setPlatformPrimary(other),
+              Story.settle(2),
+              ...(pin ? [Story.Connection.setPinned(other, true)] : []),
+              ...(grant ? [Story.Connection.setPrRoutingPermission(other, "read")] : []),
+            ]
+          : []),
+        ...(resaved
+          ? [
+              Story.Connection.expectStorage(other, {
+                bearerCredential: { connectionId: "via-connect", token: "new-pairing" },
+              }),
+            ]
+          : []),
+        ...(restart
+          ? [Story.Client.restart(), Story.Client.awaitConnected(local, { minGeneration: 1 })]
+          : []),
+        ...(isLocal ? [expectLocal] : []),
+        Story.Relay.signOut(),
+        ...(isLocal ? [expectLocal] : []),
+        Story.do("drop the old account's routes when the write recovers", (state) => {
+          expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(!isLocal);
+          expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(pin || alreadyPinned);
+          expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
+          expect(state.storage.credentials.has("via-connect")).toBe(false);
+        }),
+        Story.Client.expectConnected(local),
+      );
+    },
+  );
+
+  it.effect.each([
+    "sign-out",
+    "manual registration",
+    "cross-window sign-out",
+    "new address",
+  ] as const)("recovers a separate pairing after a failed relay migration (%s)", (action) => {
+    const box = Story.Host.define("also-paired", {
+      label: "Also paired",
+      httpBaseUrl: "https://paired.example.test",
+      dpopEnabled: true,
+    });
+    const { environmentId } = box;
+    const otherAddress = Story.Host.define("other-address", {
+      label: "Other address",
+      httpBaseUrl: "https://other-address.example.test",
+    });
+    const oldRelay = new RelayConnectionTarget({
+      environmentId,
+      label: "Office",
+      relayUrl: "https://other.example.test",
+    });
+    return Story.make({ name: "relay-migration-pairing", hosts: [box, otherAddress] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.Connection.setPinned(box, true),
+      Story.do("open a mixed catalog before discovery", ({ storage, relay }) => {
+        relay.listFails = true;
+        storage.targetsByEnv.get(environmentId)!.unshift(oldRelay);
+      }),
+      Story.Connection.injectStorageFault({
+        hook: "registrationRemove",
+        message: "catalog read only",
+      }),
+      Story.Client.restart(),
+      Story.Relay.signIn("account-1"),
+      Auth.expectRegistryState({ absent: [box] }),
+      ...(action === "new address"
+        ? [
+            Auth.setIdentity(otherAddress, environmentId),
+            Story.Onboarding.expectPairBlocked(otherAddress, {
+              pairingCode: "unused-code",
+              reason: "configuration",
+              expectZeroTokenExchanges: true,
+            }),
+          ]
+        : []),
+      ...(action === "manual registration"
+        ? [
+            Story.Relay.linkHost(box),
+            Story.Client.registerRelay(box),
+            Story.Connection.expectEntry(box, { alternateRouteCount: 1 }),
+          ]
+        : []),
+      ...(action === "cross-window sign-out"
+        ? [
+            Story.Client.registerRelay(box),
+            saveConnectPairing(environmentId),
+            Story.do("queue a pairing during unlisting, then sign out", (state) =>
+              Effect.gen(function* () {
+                const registry = state.registry();
+                const { storage } = state;
+                const current = storage.targetsByEnv.get(environmentId)!;
+                const removing = yield* Deferred.make<void>();
+                const release = yield* Deferred.make<void>();
+                storage.beforeRegistrationRemove = () =>
+                  Deferred.succeed(removing, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                  );
+                const dropping = yield* registry
+                  .dropUnlisted(new Set(), { adopt: yield* registry.relayGeneration })
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                yield* Deferred.await(removing);
+                const registration = yield* Story.Client.registerBearer(box)
+                  .run(state)
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                // Another window saves the old relay during unlisting, then restores
+                // the current one as the migration write fails.
+                storage.targetsByEnv.set(environmentId, [oldRelay]);
+                const reading = yield* Deferred.make<void>();
+                const resume = yield* Deferred.make<void>();
+                storage.beforeRegistrationRemove = () => {
+                  storage.beforeRegistrationRemove = undefined;
+                  storage.targetsByEnv.set(environmentId, current);
+                  storage.beforeProfileGet = () =>
+                    Deferred.succeed(reading, undefined).pipe(
+                      Effect.andThen(Deferred.await(resume)),
+                    );
+                  return Effect.fail(
+                    new ConnectionPersistenceError({
+                      operation: "remove-connection",
+                      message: "catalog read only",
+                    }),
+                  );
+                };
+                yield* Deferred.succeed(release, undefined);
+                yield* Fiber.join(dropping);
+                yield* Deferred.await(reading);
+                storage.beforeProfileGet = undefined;
+                const signOut = yield* Story.Relay.signOut()
+                  .run(state)
+                  .pipe(Effect.forkChild({ startImmediately: true }));
+                yield* Deferred.succeed(resume, undefined);
+                yield* Fiber.join(signOut);
+                yield* Fiber.join(registration);
+                expect(storage.credentials.has("via-connect")).toBe(false);
+                expect(storage.targetsByEnv.get(environmentId)?.map((t) => t._tag)).toEqual([
+                  "BearerConnectionTarget",
+                ]);
+              }),
+            ),
+          ]
+        : [Story.Relay.signOut()]),
+      Story.Connection.expectEntry(box, {
+        targetTag: "BearerConnectionTarget",
+        pinned: true,
+        alternateRouteCount: 0,
+      }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    );
+  });
+
   it.effect(
     "drops the T3 Connect routes of a machine the account no longer lists, and no data",
     () => {
@@ -371,10 +794,23 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
 
         // Data kept for a dropped machine goes with the account, like that of a listed one.
-        Story.do("the account removes it again", (state) => {
-          state.relay.unlinkHost(connectOnly.environmentId);
+        Story.do("the account removes it while another window restores the old relay", (state) => {
+          const { environmentId } = connectOnly;
+          state.relay.unlinkHost(environmentId);
+          state.storage.targetsByEnv.set(environmentId, [
+            new RelayConnectionTarget({
+              environmentId,
+              label: "Connect Only",
+              relayUrl: "https://other.example.test",
+            }),
+          ]);
         }),
+        saveConnectPairing(connectOnly.environmentId),
         ...relist,
+        Auth.expectRegistryState({ absent: [connectOnly], present: [paired] }),
+        Story.do("the previous account's pairing is gone before restart", ({ storage }) => {
+          expect(storage.credentials.has("via-connect")).toBe(false);
+        }),
         Story.Client.restart(),
         Story.Relay.signOut(),
         Story.do("cached data is gone", (state) => {

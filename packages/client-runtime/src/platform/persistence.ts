@@ -83,6 +83,15 @@ export class ConnectionTargetStore extends Context.Service<
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
+export interface ConnectionRemovalOptions {
+  readonly preservePin?: boolean;
+  readonly connectOnly?: boolean;
+  /** Also drop addresses paired with a code issued by the previous account. */
+  readonly includeConnectPairings?: boolean;
+  /** For connectOnly, recheck the saved routes at write time in case another window replaced them. */
+  readonly onlyIfRoutesMatch?: (routes: ReadonlyArray<PersistedConnectionTarget>) => boolean;
+}
+
 export class ConnectionRegistrationStore extends Context.Service<
   ConnectionRegistrationStore,
   {
@@ -107,7 +116,7 @@ export class ConnectionRegistrationStore extends Context.Service<
      */
     readonly remove: (
       environmentId: EnvironmentId,
-      options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
+      options?: ConnectionRemovalOptions,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
     readonly setEnabled: (
       environmentId: EnvironmentId,

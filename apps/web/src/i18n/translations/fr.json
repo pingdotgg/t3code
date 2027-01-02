@@ -691,6 +691,7 @@
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
   "d1e6755c9ba29266": ["Cette adresse prétend être ", ["host"], ", déjà enregistré. Ajoutez-la plutôt comme route depuis les paramètres de cet environnement."],
+  "f02abfbb0cabfbf6": "La connexion enregistrée a changé pendant le nettoyage du relais.",
   "dbd54874f8c4c135": "L’ordre des routes doit lister chaque route enregistrée une seule fois.",
   "35ae3cbd471897be": ["Le profil de connexion ", ["connectionId"], " n’est pas une connexion bearer."],
   "da5aa1c1c5cb3638": ["Le profil de connexion ", ["connectionId"], " n’est pas une connexion SSH."],

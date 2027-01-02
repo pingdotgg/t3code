@@ -108,19 +108,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
     label: "environment-catalog:pull-request-routing-permission",
     scheduler: commandScheduler,
     concurrency: serial,
-    execute: Effect.fn(function* (input: {
+    execute: (input: {
       readonly environmentId: EnvironmentIdType;
       readonly permission: PullRequestRoutingPermission;
-    }) {
-      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-      const entry = (yield* SubscriptionRef.get(registry.entries)).get(input.environmentId);
-      if (entry === undefined)
-        return yield* new EnvironmentRegistry.EnvironmentNotRegisteredError({
-          environmentId: input.environmentId,
-        });
-      const permissions = yield* PullRequestRoutingPermissions;
-      yield* permissions.set(entry, input.permission);
-    }),
+    }) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) =>
+          registry.setPullRequestRoutingPermission(input.environmentId, input.permission),
+        ),
+      ),
   });
 
   const networkStatusAtom = runtime.atom(

@@ -31,6 +31,8 @@ export class RelayConnectionTarget extends Schema.TaggedClass<RelayConnectionTar
   "RelayConnectionTarget",
   {
     ...ConnectionTargetBase,
+    /** The relay saved by older desktop clients, when known. */
+    relayUrl: Schema.optionalKey(Schema.String),
   },
 ) {}
 

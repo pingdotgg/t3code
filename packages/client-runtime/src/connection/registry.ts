@@ -1,6 +1,11 @@
+import { normalizeSecureRelayUrl } from "@t3tools/shared/relayUrl";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
-import { translatableDetail } from "../errors/translatable.ts";
+import {
+  messageFromError,
+  translatableDetail,
+  translatableMessage,
+} from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -15,6 +20,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { ManagedRelayClient } from "../relay/managedRelay.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   type ConnectionCatalogEntry,
@@ -42,6 +48,7 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
 import {
+  type PullRequestRoutingPermission,
   PullRequestRoutingPermissions,
   pullRequestRoutingConnectionKey,
 } from "./pullRequestRoutingPermissions.ts";
@@ -114,10 +121,9 @@ export class EnvironmentRegistry extends Context.Service<
     readonly networkStatus: SubscriptionRef.SubscriptionRef<NetworkStatus>;
     readonly start: Effect.Effect<void>;
     /**
-     * Succeeds with `false` and changes nothing for a platform-managed environment. `adopt` is the
-     * `relayGeneration` of a T3 Connect listing: it skips an environment saved or removed here, or a
-     * listing a later sign-out ended. `knownAddressOnly` fails like `assertKnownAddress`. Every
-     * route takes the registration's label, the name its server reported.
+     * Returns `false` for platform environments and routes from another relay.
+     * `adopt` skips saved or removed environments and listings from before sign-out.
+     * `knownAddressOnly` fails like `assertKnownAddress`. All routes take the reported label.
      */
     readonly register: (
       registration: ConnectionRegistration,
@@ -141,10 +147,11 @@ export class EnvironmentRegistry extends Context.Service<
     /**
      * Fails when the route would add a new address to a saved user environment. Pairing that does
      * not target an environment checks this, because the server reports its own environment id.
+     * A pending migration retries storage cleanup and restores surviving routes before the check.
      */
     readonly assertKnownAddress: (
       route: ConnectionRoute,
-    ) => Effect.Effect<void, ConnectionBlockedError>;
+    ) => Effect.Effect<void, ConnectionBlockedError | Persistence.ConnectionPersistenceError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
@@ -204,6 +211,16 @@ export class EnvironmentRegistry extends Context.Service<
       | EnvironmentNotRegisteredError
       | Persistence.ConnectionPersistenceError
       | ConnectionBlockedError
+    >;
+    /** Retry pending relay cleanup before granting access or pinning a local machine. */
+    readonly setPullRequestRoutingPermission: (
+      environmentId: EnvironmentId,
+      permission: PullRequestRoutingPermission,
+    ) => Effect.Effect<
+      void,
+      | EnvironmentNotRegisteredError
+      | Persistence.ConnectionPersistenceError
+      | ConnectionAttemptError
     >;
     readonly setPinned: (
       environmentId: EnvironmentId,
@@ -274,7 +291,83 @@ export const make = Effect.gen(function* () {
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
-  const persistedTargets = yield* storage.list;
+  const forgetRoutingTrust = (
+    environmentId: EnvironmentId,
+    operation: "register-connection" | "set-connection-routes" | "remove-connection",
+  ) =>
+    pullRequestRoutingPermissions.forget(environmentId).pipe(
+      Effect.mapError(
+        (error) =>
+          new Persistence.ConnectionPersistenceError({
+            operation,
+            ...messageFromError(error),
+          }),
+      ),
+    );
+
+  const relayUrl = normalizeSecureRelayUrl((yield* ManagedRelayClient).relayUrl);
+  // A grant must name the relay the client will dial. Keep the configured
+  // origin in memory. It cannot establish who issued an old saved route.
+  const withRelayOrigin = (entry: ConnectionCatalogEntry): ConnectionCatalogEntry =>
+    relayUrl !== null && hasRelayRoute(entry) ? { ...entry, relayOrigin: relayUrl } : entry;
+  let persistedTargets = yield* storage.list;
+  // An older desktop saved the relay that knew this id. Changing relays
+  // ends that account's access, including pairings issued through it.
+  const fromOtherRelay = (target: ConnectionTarget) =>
+    relayUrl !== null &&
+    target._tag === "RelayConnectionTarget" &&
+    target.relayUrl !== undefined &&
+    normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
+  const hasOtherRelay = (targets: ReadonlyArray<ConnectionTarget>) => targets.some(fromOtherRelay);
+  // The catalog and routing grants have separate stores. A replacement catalog
+  // cannot tell us whether we successfully revoked the old account's permission.
+  const deferredDrops = new Map<EnvironmentId, "permission" | "routes">();
+  const revokeAccountPermission = Effect.fn("EnvironmentRegistry.revokeAccountPermission")(
+    function* (environmentId: EnvironmentId, platform?: ConnectionCatalogEntry) {
+      // A local backend that claimed this id can have its own new grant.
+      if (!platform || (yield* pullRequestRoutingPermissions.get(platform)) === "off") {
+        deferredDrops.set(environmentId, "permission");
+        yield* forgetRoutingTrust(environmentId, "remove-connection");
+      }
+      deferredDrops.set(environmentId, "routes");
+    },
+  );
+  const dropAccountRoutes = Effect.fn("EnvironmentRegistry.dropAccountRoutes")(function* (
+    environmentId: EnvironmentId,
+    reason: "relay-change" | "sign-out",
+    platform?: ConnectionCatalogEntry,
+  ) {
+    yield* revokeAccountPermission(environmentId, platform);
+    yield* registrations.remove(environmentId, {
+      connectOnly: true,
+      includeConnectPairings: true,
+      preservePin: platform !== undefined,
+      ...(reason === "relay-change" ? { onlyIfRoutesMatch: hasOtherRelay } : {}),
+    });
+  });
+  const otherRelay = persistedTargets.filter(fromOtherRelay);
+  if (otherRelay.length > 0) {
+    for (const { environmentId } of otherRelay) {
+      yield* dropAccountRoutes(environmentId, "relay-change").pipe(
+        Effect.tap(() => Effect.sync(() => deferredDrops.delete(environmentId))),
+        Effect.catch((error) =>
+          Effect.logWarning("Could not drop a machine saved on another relay.", {
+            environmentId,
+            error,
+          }),
+        ),
+      );
+    }
+    // Another window can replace the routes even after a successful write. Never
+    // start a supervisor for a machine that still belongs to a different relay.
+    const saved = yield* storage.list;
+    for (const target of saved) {
+      if (fromOtherRelay(target) && !deferredDrops.has(target.environmentId)) {
+        deferredDrops.set(target.environmentId, "permission");
+      }
+    }
+    persistedTargets = saved.filter((target) => !deferredDrops.has(target.environmentId));
+  }
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
@@ -301,7 +394,7 @@ export const make = Effect.gen(function* () {
     });
     const routes = usable.length > 0 ? usable : loaded.slice(0, 1);
     const first = routes[0]!;
-    return entryWithRoutes(
+    const entry = entryWithRoutes(
       {
         target: first.target,
         profile: first.profile,
@@ -310,6 +403,7 @@ export const make = Effect.gen(function* () {
       },
       routes,
     );
+    return withRelayOrigin(entry);
   });
   const persistedRoutesByEnvironment = new Map<EnvironmentId, Array<ConnectionTarget>>();
   for (const target of persistedTargets) {
@@ -658,20 +752,6 @@ export const make = Effect.gen(function* () {
     yield* createServiceScope(entry);
   });
 
-  const forgetRoutingTrust = (
-    environmentId: EnvironmentId,
-    operation: "register-connection" | "set-connection-routes",
-  ) =>
-    pullRequestRoutingPermissions.forget(environmentId).pipe(
-      Effect.mapError(
-        (error) =>
-          new Persistence.ConnectionPersistenceError({
-            operation,
-            message: error.message,
-          }),
-      ),
-    );
-
   const persistedRoutes = (entry: ConnectionCatalogEntry) =>
     connectionRoutes(entry).map((route) => route.target as PersistedConnectionTarget);
 
@@ -680,7 +760,7 @@ export const make = Effect.gen(function* () {
    * reach a different server, so both are dropped and the next connection decides.
    */
   const withRoutes = (previous: ConnectionCatalogEntry, routes: ReadonlyArray<ConnectionRoute>) => {
-    const next = entryWithRoutes(previous, routes);
+    const next = withRelayOrigin(entryWithRoutes(previous, routes));
     if (pullRequestRoutingConnectionKey(previous) === pullRequestRoutingConnectionKey(next)) {
       return { entry: next, addressesChanged: false };
     }
@@ -711,60 +791,152 @@ export const make = Effect.gen(function* () {
   const relayGeneration = yield* Ref.make(0);
   const relayAdoptionLock = yield* Semaphore.make(1);
 
-  const installStoredLocked = Effect.fn("EnvironmentRegistry.installStoredLocked")(function* (
+  const readStoredEntry = Effect.fn("EnvironmentRegistry.readStoredEntry")(function* (
     environmentId: EnvironmentId,
-    targets: ReadonlyArray<ConnectionTarget>,
   ) {
-    const pinned = (yield* storage.listPinned).includes(environmentId);
-    const entry = yield* loadEntry(targets, {
+    const targets = (yield* storage.list).filter(
+      (target) => target.environmentId === environmentId,
+    );
+    if (targets.length === 0) return;
+    return yield* loadEntry(targets, {
       enabled: !(yield* storage.listDisabled).includes(environmentId),
-      pinned,
+      pinned: (yield* storage.listPinned).includes(environmentId),
     }).pipe(
       Effect.mapError(
-        ({ message }) =>
-          new Persistence.ConnectionPersistenceError({ operation: "register-connection", message }),
+        (error) =>
+          new Persistence.ConnectionPersistenceError({
+            operation: "register-connection",
+            ...messageFromError(error),
+          }),
       ),
     );
-    yield* Ref.update(persistedEnvironmentIds, (current) => new Set(current).add(environmentId));
-    if (pinned) {
-      yield* Ref.update(pinnedEnvironmentIds, (current) => new Set(current).add(environmentId));
+  });
+
+  const changedDuringCleanup = () =>
+    new Persistence.ConnectionPersistenceError({
+      operation: "remove-connection",
+      ...translatableMessage(msg("The saved connection changed during relay cleanup.")),
+    });
+
+  // Another window may have replaced a deferred machine's routes. On sign-out,
+  // the new account routes must go too, before any supervisor can use them.
+  const restoreStoredLocked = Effect.fn("EnvironmentRegistry.restoreStoredLocked")(function* (
+    environmentId: EnvironmentId,
+    reason: "registration" | "pairing" | "sign-out" | "unlisted",
+  ) {
+    const deferred = deferredDrops.has(environmentId);
+    if (reason !== "registration" && !deferred) return;
+    const platform = (yield* Ref.get(platformEnvironmentIds)).has(environmentId)
+      ? (yield* SubscriptionRef.get(entries)).get(environmentId)
+      : undefined;
+    if (platform && reason !== "sign-out") return;
+
+    const needsDrop = (entry: ConnectionCatalogEntry) => {
+      const routes = connectionRoutes(entry);
+      return reason === "sign-out"
+        ? routesAfterSignOut(routes).length !== routes.length
+        : routes.some(({ target }) => fromOtherRelay(target));
+    };
+    // Unlisting already read a replacement from a different relay under this lock.
+    let entry = reason === "unlisted" ? undefined : yield* readStoredEntry(environmentId);
+    if (reason === "unlisted" || (entry && needsDrop(entry))) {
+      yield* dropAccountRoutes(
+        environmentId,
+        reason === "sign-out" ? "sign-out" : "relay-change",
+        platform,
+      );
+      entry = yield* readStoredEntry(environmentId);
+      if (entry && needsDrop(entry)) {
+        return yield* changedDuringCleanup();
+      }
+    } else if (deferredDrops.get(environmentId) === "permission") {
+      yield* revokeAccountPermission(environmentId, platform);
     }
-    yield* installEntryLocked(entry);
-    return true;
+    if (platform) {
+      deferredDrops.delete(environmentId);
+      return;
+    }
+    if (entry) {
+      yield* Ref.update(persistedEnvironmentIds, (current) => new Set(current).add(environmentId));
+      const pinned = entry.pinned;
+      yield* Ref.update(pinnedEnvironmentIds, (current) => {
+        const next = new Set(current);
+        if (pinned) next.add(environmentId);
+        else next.delete(environmentId);
+        return next;
+      });
+      yield* installEntryLocked(entry);
+    } else if (deferred) {
+      yield* uninstallLocked(environmentId);
+    }
+    deferredDrops.delete(environmentId);
+    return entry;
+  });
+
+  const checkPairingAddress = Effect.fn("EnvironmentRegistry.checkPairingAddress")(function* (
+    route: ConnectionRoute,
+  ) {
+    // Resolve a hidden pairing before onboarding redeems a one-time code.
+    const { environmentId } = route.target;
+    if (deferredDrops.has(environmentId)) {
+      yield* relayAdoptionLock.withPermits(1)(
+        withLeaseLock(environmentId, restoreStoredLocked(environmentId, "pairing")),
+      );
+    }
+    yield* assertKnownAddress(route);
+  });
+
+  const withRegistrationLock = Effect.fn("EnvironmentRegistry.withRegistrationLock", {
+    attributes: routineSpan,
+  })(function* <E>(
+    environmentId: EnvironmentId,
+    options: RegistrationOptions | undefined,
+    save: Effect.Effect<boolean, E>,
+  ) {
+    if (options?.adopt === undefined && options?.directPairing === undefined) {
+      // Unlisting can defer cleanup while this registration waits for the lease.
+      // To restore a relay route, release the lease and take the sign-out lock first.
+      const saved = yield* withLeaseLock(
+        environmentId,
+        Effect.suspend(() => (deferredDrops.has(environmentId) ? Effect.undefined : save)),
+      );
+      if (saved !== undefined) return saved;
+    }
+    return yield* relayAdoptionLock.withPermits(1)(withLeaseLock(environmentId, save));
   });
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
     registration: ConnectionRegistration,
     options?: RegistrationOptions,
   ) {
-    const registered = connectionRegistrationCatalogEntry(registration);
+    if (fromOtherRelay(registration.target)) return false;
+    const registered = withRelayOrigin(connectionRegistrationCatalogEntry(registration));
     const environmentId = registered.target.environmentId;
     const incoming: ConnectionRoute = { target: registered.target, profile: registered.profile };
     // A registration's label is the name the server reported.
     const reported = registered.target.label;
-    const save = withLeaseLock(
+    return yield* withRegistrationLock(
       environmentId,
+      options,
       Effect.gen(function* () {
         if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) {
           return false;
         }
+        let previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
+        if (
+          options?.adopt !== undefined &&
+          (options.adopt !== (yield* Ref.get(relayGeneration)) ||
+            previous !== undefined ||
+            (yield* storage.listRemoved).includes(environmentId))
+        ) {
+          return false;
+        }
+        if (!previous && (options?.adopt !== undefined || deferredDrops.has(environmentId))) {
+          previous = yield* restoreStoredLocked(environmentId, "registration");
+        }
+        if (options?.adopt !== undefined && previous) return true;
         if (options?.knownAddressOnly === true) {
           yield* assertKnownAddress(incoming);
-        }
-        const previous = (yield* SubscriptionRef.get(entries)).get(environmentId);
-        if (options?.adopt !== undefined) {
-          if (
-            options.adopt !== (yield* Ref.get(relayGeneration)) ||
-            previous !== undefined ||
-            (yield* storage.listRemoved).includes(environmentId)
-          ) {
-            return false;
-          }
-          const stored = (yield* storage.list).filter(
-            (target) => target.environmentId === environmentId,
-          );
-          // Another tab saved it first, maybe with a direct pairing. Use it as it is.
-          if (stored.length > 0) return yield* installStoredLocked(environmentId, stored);
         }
         const existing = previous === undefined ? [] : connectionRoutes(previous);
         const sameAddress = findRouteToSameAddress(existing, incoming);
@@ -809,9 +981,6 @@ export const make = Effect.gen(function* () {
         return true;
       }),
     );
-    return yield* options?.adopt === undefined && options?.directPairing === undefined
-      ? save
-      : relayAdoptionLock.withPermits(1)(save);
   });
 
   const replaceRoutesLocked = Effect.fn("EnvironmentRegistry.replaceRoutesLocked")(function* (
@@ -834,6 +1003,21 @@ export const make = Effect.gen(function* () {
       return yield* new PlatformEnvironmentRemovalError({ environmentId });
     }
     return yield* getEntry(environmentId);
+  });
+
+  // On restart cleanup runs before we know the local backend owns the pin.
+  // Keep the id pending for sign-out in case another window saves an account route.
+  const dropShadowedRelay = Effect.fn("EnvironmentRegistry.dropShadowedRelay")(function* (
+    platform: ConnectionCatalogEntry,
+    options?: { readonly replacingPermission: true },
+  ) {
+    const { environmentId } = platform.target;
+    const stored = yield* storage.list;
+    if (stored.some((target) => target.environmentId === environmentId && fromOtherRelay(target))) {
+      yield* dropAccountRoutes(environmentId, "relay-change", platform);
+    } else if (!options?.replacingPermission && deferredDrops.get(environmentId) === "permission") {
+      yield* revokeAccountPermission(environmentId, platform);
+    }
   });
 
   const installPlatformRegistration = Effect.fn("EnvironmentRegistry.installPlatformRegistration")(
@@ -899,28 +1083,29 @@ export const make = Effect.gen(function* () {
               Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
           }
 
-          if (persisted) {
-            const removed = yield* registrations
-              .remove(target.environmentId, { preservePin: true })
-              .pipe(
-                Effect.tap(() =>
-                  Ref.update(persistedEnvironmentIds, (current) => {
-                    const next = new Set(current);
-                    next.delete(target.environmentId);
-                    return next;
-                  }),
-                ),
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning(
-                    "Could not remove a persisted registration shadowed by a platform environment.",
-                    {
-                      environmentId: target.environmentId,
-                      error,
-                    },
-                  ).pipe(Effect.as(false)),
-                ),
-              );
+          if (persisted || deferredDrops.has(target.environmentId)) {
+            const removal = persisted
+              ? registrations.remove(target.environmentId, { preservePin: true })
+              : dropShadowedRelay(entry);
+            const removed = yield* removal.pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  "Could not remove a persisted registration shadowed by a platform environment.",
+                  {
+                    environmentId: target.environmentId,
+                    error,
+                  },
+                ).pipe(Effect.as(false)),
+              ),
+            );
+            if (removed && persisted) {
+              yield* Ref.update(persistedEnvironmentIds, (current) => {
+                const next = new Set(current);
+                next.delete(target.environmentId);
+                return next;
+              });
+            }
             applied &&= removed;
           }
 
@@ -1252,12 +1437,20 @@ export const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
   ) {
     const entry = yield* userEntry(environmentId);
-    yield* registrations.remove(environmentId, { connectOnly: true });
-    // Read back, because another tab may have saved a route this one does not hold.
-    const kept = yield* Effect.forEach(
-      (yield* storage.list).filter((target) => target.environmentId === environmentId),
-      loadRoute,
-    );
+    // Ordinary unlisting keeps code pairings. Don't strip another relay's marker
+    // before migration can remove the pairings issued by that account.
+    yield* registrations.remove(environmentId, {
+      connectOnly: true,
+      onlyIfRoutesMatch: (routes) => !hasOtherRelay(routes),
+    });
+    const saved = (yield* storage.list).filter((target) => target.environmentId === environmentId);
+    if (hasOtherRelay(saved)) {
+      deferredDrops.set(environmentId, "permission");
+      yield* uninstallLocked(environmentId);
+      yield* restoreStoredLocked(environmentId, "unlisted");
+      return;
+    }
+    const kept = yield* Effect.forEach(saved, loadRoute);
     const next = kept.length === 0 ? null : withRoutes(entry, kept);
     if (next?.addressesChanged !== false) {
       yield* forgetRoutingTrust(environmentId, "set-connection-routes");
@@ -1375,6 +1568,9 @@ export const make = Effect.gen(function* () {
           discard: true,
         },
       );
+      for (const environmentId of deferredDrops.keys()) {
+        yield* withLeaseLock(environmentId, restoreStoredLocked(environmentId, "sign-out"));
+      }
       yield* Effect.forEach(
         yield* unlisted,
         (environmentId) =>
@@ -1459,6 +1655,37 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const setPullRequestRoutingPermission = Effect.fn(
+    "EnvironmentRegistry.setPullRequestRoutingPermission",
+  )(function* (environmentId: EnvironmentId, permission: PullRequestRoutingPermission) {
+    const entry = yield* getEntry(environmentId);
+    // A failed catalog write must never prevent revocation.
+    if (permission === "off" || !deferredDrops.has(environmentId)) {
+      yield* pullRequestRoutingPermissions.set(entry, permission);
+      if (permission === "off" && deferredDrops.get(environmentId) === "permission") {
+        deferredDrops.set(environmentId, "routes");
+      }
+      return;
+    }
+    yield* withLeaseLock(
+      environmentId,
+      Effect.gen(function* () {
+        const current = yield* getEntry(environmentId);
+        if (pullRequestRoutingConnectionKey(current) !== pullRequestRoutingConnectionKey(entry)) {
+          return yield* changedDuringCleanup();
+        }
+        if (deferredDrops.has(environmentId)) {
+          yield* dropShadowedRelay(current, { replacingPermission: true });
+        }
+        // Setting the new grant replaces any old one in a single write.
+        yield* pullRequestRoutingPermissions.set(current, permission);
+        if (deferredDrops.get(environmentId) === "permission") {
+          deferredDrops.set(environmentId, "routes");
+        }
+      }),
+    );
+  });
+
   const setPinned = Effect.fn("EnvironmentRegistry.setPinned")(function* (
     environmentId: EnvironmentId,
     pinned: boolean,
@@ -1470,6 +1697,8 @@ export const make = Effect.gen(function* () {
         if ((entry.pinned === true) === pinned) {
           return;
         }
+        // Storage may still have been unavailable when the local backend appeared.
+        if (pinned && deferredDrops.has(environmentId)) yield* dropShadowedRelay(entry);
         yield* registrations.setPinned(environmentId, pinned);
         yield* Ref.update(pinnedEnvironmentIds, (current) => {
           const next = new Set(current);
@@ -1580,7 +1809,7 @@ export const make = Effect.gen(function* () {
     start,
     register,
     relayGeneration: Ref.get(relayGeneration),
-    assertKnownAddress,
+    assertKnownAddress: checkPairingAddress,
     reconcilePlatform,
     remove,
     removeRoute,
@@ -1591,6 +1820,7 @@ export const make = Effect.gen(function* () {
     removeRelayEnvironments,
     retryNow,
     setEnabled,
+    setPullRequestRoutingPermission,
     setPinned,
     setCompatibility,
     state,

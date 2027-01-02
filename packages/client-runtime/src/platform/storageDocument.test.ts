@@ -136,6 +136,13 @@ describe("ConnectionCatalogDocument", () => {
         read: Effect.succeed([]),
         write: () => Effect.void,
       });
+      const origin = "https://relay.example.test";
+      const otherPort = "https://relay.example.test:8443";
+      const relay = (relayUrl: string) => ({
+        target: new RelayConnectionTarget({ ...RELAY_TARGET, relayUrl }),
+        profile: Option.none(),
+        enabled: true,
+      });
       const entries = [
         {
           target: new PrimaryConnectionTarget({
@@ -147,7 +154,7 @@ describe("ConnectionCatalogDocument", () => {
           profile: Option.none(),
           enabled: true,
         },
-        { target: RELAY_TARGET, profile: Option.none(), enabled: true },
+        relay(origin),
         {
           enabled: true,
           target: new SshConnectionTarget({
@@ -169,6 +176,20 @@ describe("ConnectionCatalogDocument", () => {
         expect(yield* permissions.get(entry)).toBe("off");
         yield* permissions.set(entry, "read");
         expect(yield* permissions.get(entry)).toBe("read");
+        if (entry.target._tag === "RelayConnectionTarget") {
+          expect(yield* permissions.get(relay("https://RELAY.example.test:443/"))).toBe("read");
+          expect(yield* permissions.get(relay(otherPort))).toBe("off");
+          const withoutIssuer = { ...entry, target: RELAY_TARGET };
+          const mismatched = { ...entry, relayOrigin: otherPort };
+          expect(yield* permissions.get(mismatched)).toBe("off");
+          for (const route of [mismatched, withoutIssuer]) {
+            expect(yield* Effect.result(permissions.set(route, "read-write"))).toMatchObject({
+              _tag: "Failure",
+              failure: { reason: "configuration" },
+            });
+          }
+          expect(yield* permissions.get({ ...withoutIssuer, relayOrigin: origin })).toBe("read");
+        }
         yield* permissions.set(entry, "off");
         expect(yield* permissions.get(entry)).toBe("off");
       }
@@ -250,6 +271,12 @@ describe("ConnectionCatalogDocument", () => {
     const direct = removeConnectionFromCatalog(paired, ENVIRONMENT_ID, { connectOnly: true });
     expect(direct).toEqual({ ...paired, targets: [BEARER_TARGET] });
 
+    const local = removeConnectionFromCatalog(connected, ENVIRONMENT_ID, {
+      connectOnly: true,
+      preservePin: true,
+    });
+    expect(local.pinnedEnvironmentIds).toEqual([ENVIRONMENT_ID]);
+
     // With no route left it can come back, as a new machine.
     const gone = removeConnectionFromCatalog(connected, ENVIRONMENT_ID, { connectOnly: true });
     expect(gone).toEqual({
@@ -261,6 +288,54 @@ describe("ConnectionCatalogDocument", () => {
     });
     const back = new RelayConnectionRegistration({ target: RELAY_TARGET });
     expect(registerConnectionInCatalog(gone, back).unlistedEnvironmentIds).toEqual([]);
+  });
+
+  it("drops Connect-issued pairings on a relay change but keeps independent credentials", () => {
+    const target = new BearerConnectionTarget({ ...BEARER_TARGET, connectionId: "from-connect" });
+    const profile = new BearerConnectionProfile({
+      ...BEARER_PROFILE,
+      connectionId: target.connectionId,
+      pairedOver: "t3-connect",
+    });
+    const independent = { connectionId: BEARER_TARGET.connectionId, credential: BEARER_CREDENTIAL };
+    const previous = new RelayConnectionTarget({
+      ...RELAY_TARGET,
+      relayUrl: "https://old.example.test/",
+    });
+    const document = {
+      ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+      targets: [previous, target, BEARER_TARGET],
+      profiles: [profile, BEARER_PROFILE],
+      credentials: [
+        {
+          connectionId: target.connectionId,
+          credential: new BearerConnectionCredential({ token: "issued" }),
+        },
+        independent,
+      ],
+      remoteDpopTokens: [REMOTE_TOKEN],
+    };
+    const unlisted = removeConnectionFromCatalog(document, ENVIRONMENT_ID, { connectOnly: true });
+    expect(unlisted.credentials).toEqual(document.credentials);
+    const migrate = (stored: ConnectionCatalogDocument) =>
+      removeConnectionFromCatalog(stored, ENVIRONMENT_ID, {
+        connectOnly: true,
+        includeConnectPairings: true,
+        onlyIfRoutesMatch: (routes) =>
+          routes.some(
+            (route) =>
+              route._tag === "RelayConnectionTarget" && route.relayUrl === previous.relayUrl,
+          ),
+      });
+    // Another window saved a pairing on the current relay before the write.
+    const replaced = { ...document, targets: [RELAY_TARGET, target, BEARER_TARGET] };
+    expect(migrate(replaced)).toBe(replaced);
+
+    const migrated = migrate(document);
+    expect(migrated.targets).toEqual([BEARER_TARGET]);
+    expect(migrated.profiles).toEqual([BEARER_PROFILE]);
+    expect(migrated.credentials).toEqual([independent]);
+    expect(migrated.remoteDpopTokens).toEqual([]);
   });
 
   it("stores a DPoP token for a registered relay environment", () => {

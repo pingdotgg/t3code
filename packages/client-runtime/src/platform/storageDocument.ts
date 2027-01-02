@@ -9,7 +9,13 @@ import {
   ConnectionProfile,
 } from "../connection/catalog.ts";
 import { type ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
-import { connectionRouteId, RELAY_ROUTE_ID, routesAfterRemoving } from "../connection/routes.ts";
+import {
+  connectionRouteId,
+  RELAY_ROUTE_ID,
+  routesAfterRemoving,
+  routesAfterSignOut,
+} from "../connection/routes.ts";
+import type { ConnectionRemovalOptions } from "./persistence.ts";
 import * as TokenStore from "../authorization/tokenStore.ts";
 import { StoredPullRequestRoutingPermission } from "../connection/pullRequestRoutingPermissions.ts";
 
@@ -203,14 +209,15 @@ export function registerConnectionInCatalog(
 export function routesWithoutConnect(
   targets: ReadonlyArray<PersistedConnectionTarget>,
   profileOf: (connectionId: string) => ConnectionProfile | undefined,
+  includeConnectPairings = false,
 ): ReadonlyArray<PersistedConnectionTarget> {
-  const kept = routesAfterRemoving(
-    targets.map((target) => ({
-      target,
-      profile: Option.fromUndefinedOr(profileOf(routeKey(target))),
-    })),
-    RELAY_ROUTE_ID,
-  );
+  const routes = targets.map((target) => ({
+    target,
+    profile: Option.fromUndefinedOr(profileOf(routeKey(target))),
+  }));
+  const kept = includeConnectPairings
+    ? routesAfterSignOut(routes)
+    : routesAfterRemoving(routes, RELAY_ROUTE_ID);
   return targets.filter((target) => kept.some((route) => route.target === target));
 }
 
@@ -218,18 +225,24 @@ export function routesWithoutConnect(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean; readonly connectOnly?: boolean },
+  options?: ConnectionRemovalOptions,
 ): ConnectionCatalogDocument {
   if (options?.connectOnly === true) {
-    const kept = routesWithoutConnect(catalogRoutes(document, environmentId), (connectionId) =>
-      document.profiles.find((profile) => profile.connectionId === connectionId),
+    const routes = catalogRoutes(document, environmentId);
+    if (options.onlyIfRoutesMatch?.(routes) === false) return document;
+    const kept = routesWithoutConnect(
+      routes,
+      (connectionId) => document.profiles.find((profile) => profile.connectionId === connectionId),
+      options.includeConnectPairings,
     );
     const next = setRoutesInCatalog(document, environmentId, kept);
     if (kept.length > 0) return next;
     const switchedOn = setConnectionEnabledInCatalog(next, environmentId, true);
     return {
-      // Added again it is a new machine, neither switched off nor pinned.
-      ...setConnectionPinnedInCatalog(switchedOn, environmentId, false),
+      // A new listing starts unpinned unless the local machine owns the pin.
+      ...(options.preservePin
+        ? switchedOn
+        : setConnectionPinnedInCatalog(switchedOn, environmentId, false)),
       unlistedEnvironmentIds: [
         ...(next.unlistedEnvironmentIds ?? []).filter((id) => id !== environmentId),
         environmentId,
