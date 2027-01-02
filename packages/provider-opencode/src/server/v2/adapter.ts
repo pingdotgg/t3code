@@ -4679,6 +4679,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     ): Effect.fn.Return<void> {
       const end = turn.heldEnd;
       if (end?.marker === undefined || turn.steerReconciliation !== undefined) return;
+      // Its missed history may hold the steer's answer; the root checks again once it is read.
+      if (unreadOf(state.sessionId) !== undefined) return;
       const starts = state.starts;
       let steers = sentSteers(turn);
       if (steers.size === 0) return;
@@ -5264,7 +5266,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const entry = unread.get(root);
       if (entry === undefined) return;
       unread.delete(root);
-      if (entry.late) yield* placeUnplacedShells(sessionsOf(root));
+      if (entry.late) {
+        const sessions = sessionsOf(root);
+        yield* placeUnplacedShells(sessions);
+        // During a reconnect its closing pass over held ends covers these turns.
+        for (const state of streamFailure === undefined ? sessions : []) {
+          if (state.active !== undefined) yield* reconcileSteers(state, state.active);
+        }
+      }
       for (const event of entry.events) yield* consume(event);
     });
     /** Interrupted under the event lock only, so never halfway through applying what it read. */
@@ -5749,17 +5758,18 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turns: Array<readonly [string, ThreadState]>;
           sessions: Array<ThreadState>;
           listed: Array<string>;
+          background: boolean;
         }
       >();
       const groupOf = (root: ThreadState) => {
         const known = groups.get(root);
         if (known !== undefined) return known;
-        const group = { turns: [], sessions: [root], listed: [] };
+        const group = { turns: [], sessions: [root], listed: [], background: false };
         groups.set(root, group);
         return group;
       };
       for (const turn of running) groupOf(rootOf(turn[1])).turns.push(turn);
-      for (const root of background) groupOf(root);
+      for (const root of background) groupOf(root).background = true;
       for (const state of threads.values()) {
         if (state.subagent !== undefined) groups.get(rootOf(state))?.sessions.push(state);
       }
@@ -5824,7 +5834,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const group = groupOf(root);
         for (const [sessionId, state] of group.turns) yield* recoverTurn(sessionId, state);
         yield* Effect.forEach(group.sessions, recoverJobs, { discard: true });
-        if (background.includes(root)) {
+        if (group.background) {
           yield* lock.withPermit(settleLost(root).pipe(Effect.andThen(emitLost(root))));
         }
         yield* recoverRequests(group.listed, root);
@@ -6081,7 +6091,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           lock.withPermit(
             Effect.suspend(() => {
               if (unread.size === 0) return consume(event);
-              const sessionId = sessionOfEvent(event);
+              // A shell's end names no session; its row waits for the call its root's history names.
+              const sessionId =
+                event.type === "shell.exited" || event.type === "shell.deleted"
+                  ? shells.get(event.data.id)?.state.sessionId
+                  : sessionOfEvent(event);
               const waiting = sessionId === undefined ? undefined : unreadOf(sessionId);
               if (waiting === undefined) return consume(event);
               waiting.events.push(event);

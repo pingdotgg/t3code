@@ -3344,13 +3344,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     { status: "failed", server: "first fails to look up" },
     // The other threads have gone on by then; the row still waits for its tool call.
     { status: "running", server: "answers its history after 6 seconds" },
+    { status: "failed", server: "answers its history after it exited" },
   ] as const)(
     "[#70341] shows one $status row for a background command that started while the connection was lost and OpenCode $server",
     ({ status, server }) =>
       Effect.gen(function* () {
         const command = "sleep 1; echo broken; exit 3";
-        const slow = server === "answers its history after 6 seconds";
-        const reading = yield* Deferred.make<void>();
+        const exits = server === "answers its history after it exited";
+        const slow = exits || server === "answers its history after 6 seconds";
+        const LATER = "ses_f1485c529ffeLLLLLLLLLLLLLL";
+        const [reading, queued] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
         const assistant = (id: string, content: ReadonlyArray<unknown>) => ({
           id,
           time: { created: 2 },
@@ -3389,7 +3392,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ev("session.tool.input.started", { ...toolOf(SESSION, "call-shell"), name: "shell" }),
             { type: "runtime_exit", status: "success" },
             out("event.subscribe"),
-            ...(status === "running"
+            ...(status === "running" || exits
               ? [
                   ...req("shell.list", "<any>", dirResp([shellInfo("sh_1", { command })])),
                   ...req("shell.get", { id: "sh_1" }, dirResp(shellInfo("sh_1", { command }))),
@@ -3400,7 +3403,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...msgList(
               [
                 idleMsg("msg_idle_gap", "succeeded", 4),
-                ...(status === "failed" && server !== "first fails to look up"
+                ...(status === "failed" && server !== "first fails to look up" && !exits
                   ? [assistant("msg_answer", [{ type: "text", text: "It failed." }]), report]
                   : []),
                 launch,
@@ -3408,6 +3411,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               ],
               { limit: "50" },
             ),
+            ...(exits
+              ? [
+                  ev("shell.exited", { id: "sh_1", exit: 3, status: "exited" }),
+                  // Announced at once, so its instructions show that the exit above is waiting.
+                  ev("session.created", childCreated(LATER, { parentID: SESSION, title: "Later" })),
+                  ...instructionsPut(LATER),
+                  // The command is still polled as running until the exit is handled.
+                  ...shellOut("", 0),
+                ]
+              : []),
             ...(server === "forgot"
               ? [
                   ...req(
@@ -3425,16 +3438,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                     ...(server === "first fails to look up"
                       ? req("shell.get", { id: "sh_1" }, { status: 503, body: { message: "Busy" } })
                       : []),
-                    ...req(
-                      "shell.get",
-                      { id: "sh_1" },
-                      dirResp(shellInfo("sh_1", { command, status: "exited", exit: 3 })),
-                    ),
-                    ...shellOut("broken\n", 7),
+                    // The exit event itself tells how a command its history placed ended.
+                    ...(exits
+                      ? []
+                      : [
+                          ...req(
+                            "shell.get",
+                            { id: "sh_1" },
+                            dirResp(shellInfo("sh_1", { command, status: "exited", exit: 3 })),
+                          ),
+                          ...shellOut("broken\n", 7),
+                        ]),
                   ]
                 : []),
             // The running command is polled while the clock moves.
-            ...(slow ? shellOut("", 0) : []),
+            ...(slow && !exits ? shellOut("", 0) : []),
           ],
           {
             version: "2.2.1",
@@ -3443,13 +3461,21 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                 ? Deferred.succeed(reading, undefined).pipe(
                     Effect.andThen(Effect.sleep("6 seconds")),
                   )
-                : Effect.void,
+                : path.includes(LATER)
+                  ? Deferred.succeed(queued, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
           },
         );
         if (slow) {
           const turn = yield* thread.startTurn("hi");
           yield* Deferred.await(reading);
-          yield* TestClock.adjust("6 seconds");
+          if (exits) {
+            yield* TestClock.adjust("5 seconds");
+            yield* Deferred.await(queued);
+            yield* TestClock.adjust("1 second");
+          } else {
+            yield* TestClock.adjust("6 seconds");
+          }
           yield* turn.awaitTerminal();
         } else {
           yield* thread.turn("hi");
@@ -4193,53 +4219,67 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("keeps a failure when its steer was answered while the connection was lost", () =>
-    Effect.gen(function* () {
-      const { harness, thread } = yield* openResumed(
-        [
-          ...promptSeq("<any>", PROMPT_ID),
-          execStart(),
-          ...steerSeq(STEER_ID, "steered"),
-          execFail({ type: "provider.unknown", message: "Execution failed" }),
-          { type: "runtime_exit", status: "success" },
-          out("event.subscribe"),
-          ...activeSeq(),
-          ...msgList(
-            [
-              idleMsg("msg_idle_gap", "succeeded", 6),
-              {
-                id: "msg_steer_reply",
-                time: { created: 5 },
-                type: "assistant",
-                agent: "build",
-                model: defaultModel,
-                content: [{ type: "text", text: "Steer processed" }],
-                finish: "stop",
-              },
-              userMsg(STEER_ID, "steered", 4),
-              idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
-              userMsg(PROMPT_ID, "hi"),
-            ],
-            { limit: "50" },
-          ),
-        ],
-        { processExit: Effect.never },
-      );
-      const turn = yield* thread.startTurn("hi");
-      yield* turn.steer("steered");
-      assert.equal((yield* turn.awaitTerminal()).status, "completed");
-      assert.deepEqual(
-        harness.events().flatMap((e) => {
-          if (e.type === "steer.updated") return [`steer ${e.status}`];
-          if (e.type !== "turn_item.updated") return [];
-          if (e.turnItem.type === "error") return [e.turnItem.failure.message];
-          return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
-            ? [e.turnItem.text]
-            : [];
-        }),
-        ["steer pending", "Execution failed", "steer completed", "Steer processed"],
-      );
-    }),
+  it.effect.each([{ read: "at once" }, { read: "after 6 seconds" }])(
+    "keeps a failure when its steer was answered while the connection was lost, its history read $read",
+    ({ read }) =>
+      Effect.gen(function* () {
+        const reading = yield* Deferred.make<void>();
+        const { harness, thread } = yield* openResumed(
+          [
+            ...promptSeq("<any>", PROMPT_ID),
+            execStart(),
+            ...steerSeq(STEER_ID, "steered"),
+            execFail({ type: "provider.unknown", message: "Execution failed" }),
+            { type: "runtime_exit", status: "success" },
+            out("event.subscribe"),
+            ...activeSeq(),
+            ...msgList(
+              [
+                idleMsg("msg_idle_gap", "succeeded", 6),
+                {
+                  id: "msg_steer_reply",
+                  time: { created: 5 },
+                  type: "assistant",
+                  agent: "build",
+                  model: defaultModel,
+                  content: [{ type: "text", text: "Steer processed" }],
+                  finish: "stop",
+                },
+                userMsg(STEER_ID, "steered", 4),
+                idleMsg("msg_sessionexecutionfailed0000", "failed", 3),
+                userMsg(PROMPT_ID, "hi"),
+              ],
+              { limit: "50" },
+            ),
+          ],
+          {
+            processExit: Effect.never,
+            beforeResponse: (path) =>
+              path.endsWith("/message")
+                ? Deferred.succeed(reading, undefined).pipe(
+                    Effect.andThen(read === "at once" ? Effect.void : Effect.sleep("6 seconds")),
+                  )
+                : Effect.void,
+          },
+        );
+        const turn = yield* thread.startTurn("hi");
+        yield* turn.steer("steered");
+        yield* Deferred.await(reading);
+        // The held failure is not settled before the history that answers its steer is applied.
+        yield* TestClock.adjust("6 seconds");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          harness.events().flatMap((e) => {
+            if (e.type === "steer.updated") return [`steer ${e.status}`];
+            if (e.type !== "turn_item.updated") return [];
+            if (e.turnItem.type === "error") return [e.turnItem.failure.message];
+            return e.turnItem.type === "assistant_message" && e.turnItem.status === "completed"
+              ? [e.turnItem.text]
+              : [];
+          }),
+          ["steer pending", "Execution failed", "steer completed", "Steer processed"],
+        );
+      }),
   );
 
   it.effect("fails a turn when OpenCode goes idle with its steer unread", () =>
