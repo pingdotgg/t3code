@@ -210,7 +210,7 @@ function routeKindLabel(kind: ConnectionRouteKind, gt: GT): string {
     case "relay":
       return "T3 Connect";
     case "loopback":
-      return gt`This device`;
+      return "localhost";
     case "lan":
       return "LAN";
     case "tailnet":
