@@ -3350,8 +3350,15 @@ layer("GitHubPullRequestApi.layer", (it) => {
       };
       const charged: Array<string> = [];
       mockedExecute.mockImplementation((call) =>
-        Effect.sync(() => {
+        Effect.gen(function* () {
           if (call.kind !== "rest") return output("");
+          // The real client hands a request the app may not make to the user, unless it is pinned.
+          if ((yield* GitHubRequestPolicy.PinnedGitHubCredential)?.source === "app") {
+            return yield* new GitHubRequestPolicy.GitHubApiNotFoundError({
+              host: call.host,
+              operation: call.operation,
+            });
+          }
           if (call.ifNoneMatch) return output("", false, false, {}, 304);
           charged.push(call.path);
           return output(answers[call.path] ?? "", false, false, { etag: 'W/"v1"' });
@@ -3379,6 +3386,12 @@ layer("GitHubPullRequestApi.layer", (it) => {
         "repos/acme/expand/contents/src/a.ts?ref=c1d2e3f",
       ]);
       expect(mockedExecute.mock.calls).toHaveLength(7);
+
+      mockedCredential.mockImplementation((host) =>
+        Effect.map(defaultCredential(host), (held) => ({ ...held, source: "app" as const })),
+      );
+      expect(yield* expand).toEqual(contents);
+      expect(mockedExecute.mock.calls).toHaveLength(10);
     }),
   );
 

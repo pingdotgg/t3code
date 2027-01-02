@@ -1637,6 +1637,7 @@ export const make = Effect.gen(function* () {
         operation: input.operation,
         path: input.path,
         ...(input.allowReserve && { allowReserve: true }),
+        ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
       })
       .pipe(
         Effect.flatMap((response) =>
@@ -1658,7 +1659,7 @@ export const make = Effect.gen(function* () {
     input: RestReadInput<A>,
   ) {
     const host = normalizeHost(input.host);
-    const { token, fingerprint, source } = yield* api.credential(host);
+    const { token, fingerprint, source, account } = yield* api.credential(host);
     const key = `${fingerprint}\0${host}\0${input.operation}\0${input.path}`;
     const previous = yield* Cache.get(validators, key);
     const response = yield* api
@@ -1675,6 +1676,7 @@ export const make = Effect.gen(function* () {
           token,
           credentialFingerprint: fingerprint,
           ...(source === undefined ? {} : { source }),
+          ...(account === undefined ? {} : { account }),
         }),
       );
     if (response.status === 304 && Option.isSome(previous)) {
@@ -1761,7 +1763,10 @@ export const make = Effect.gen(function* () {
     onlyNew: boolean,
   ) {
     const { owner, name } = parseRepositorySelector(input.repository);
-    const refs = yield* revalidatedRestRead({
+    // A repository the app cannot read falls back to the user's own sign-in, which a revalidated
+    // read, pinned to one credential, does not.
+    const { source } = yield* api.credential(normalizeHost(input.host));
+    const refs = yield* (source === "app" ? restRead : revalidatedRestRead)({
       cwd: input.cwd,
       host: input.host,
       operation,
