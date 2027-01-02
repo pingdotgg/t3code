@@ -754,8 +754,8 @@ private constructor(
     private const val INLINE_PATTERN =
       // 1: a backslash escape
       "\\\\([!-/:-@\\[-`{-~])" +
-        // 2: inline code
-        "|`([^`]+)`" +
+        // 2: the backticks that open inline code, which only a run of the same length closes
+        "|(?<!(?<!\\\\)`)(`+)(?!`)[\\s\\S]+?(?<!`)\\2(?!`)" +
         // 3: image alt, 4/5: its destination
         "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         // 6: link label, 7/8: its destination
@@ -1722,6 +1722,13 @@ private constructor(
       sb.append(input, cursor, to)
     }
 
+    /** One space inside each end only keeps the code's own backticks apart from the delimiters. */
+    private fun codeSpanText(span: String, ticks: Int): String {
+      val code = span.substring(ticks, span.length - ticks)
+      val spaced = code.length > 2 && code.startsWith(' ') && code.endsWith(' ') && code.isNotBlank()
+      return if (spaced) code.substring(1, code.length - 1) else code
+    }
+
     /** `allowBlockImage`: an image that is all of `input` fills its line instead of sitting in it. */
     private fun appendInline(
       sb: SpannableStringBuilder,
@@ -1737,7 +1744,7 @@ private constructor(
       for (match in (if (withReferences) INLINE_REF_RE else INLINE_RE).findAll(input)) {
         if (match.range.first > cursor) appendText(sb, input, cursor, match.range.first, context, inLinkLabel)
         val escaped = match.groups[1]?.value
-        val codeText = match.groups[2]?.value
+        val codeText = match.groups[2]?.let { codeSpanText(match.value, it.value.length) }
         var imgAlt = match.groups[3]?.value
         var imgUrl = match.groups[4]?.value ?: match.groups[5]?.value
         var linkLabel = match.groups[6]?.value

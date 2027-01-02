@@ -997,6 +997,34 @@ describe("Regressions: Run Execution", () => {
     );
   });
 
+  it.effect("a rolled-back tool completion stays visible to run failure recovery", () =>
+    Effect.gen(function* () {
+      const thread = Thread.ref("rolled-back-tool");
+      const command = { id: "build", command: "vp build" };
+      using finish = vi.spyOn(ProjectionStore, "finishProviderBatch");
+      yield* story(
+        Story.runningTurn(thread, "build"),
+        Story.emit(Provider.commandItem(thread, command)),
+        Story.projection(thread, () => {
+          // Fail the outer transaction after the completion has run inside its savepoint.
+          finish.mockImplementationOnce((sql) =>
+            sql`SELECT * FROM deliberately_missing_table`.pipe(Effect.asVoid),
+          );
+        }),
+        Story.emit(
+          Provider.noWait(Provider.commandItem(thread, { ...command, status: "completed" })),
+        ),
+        Story.call(Provider.interruptTurn, { threadId: thread }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("30 seconds"),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, (p) => {
+          assert.equal(p.turnItems.find((item) => item.id === command.id)?.status, "interrupted");
+        }),
+      );
+    }),
+  );
+
   it.effect("[#69048] a stopped turn whose write failed leaves nothing to wait for", () => {
     const t1 = Thread.ref("failed-write-stopped");
     return story(

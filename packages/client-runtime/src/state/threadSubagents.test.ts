@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, NodeId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
@@ -7,7 +7,11 @@ import type {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
-import { deriveThreadSubagentsOverview, resolveSubagentStopTarget } from "./threadSubagents.ts";
+import {
+  deriveThreadSubagentsOverview,
+  hasAnyThreadSubagents,
+  resolveSubagentStopTarget,
+} from "./threadSubagents.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 
@@ -211,6 +215,60 @@ describe("deriveThreadSubagentsOverview", () => {
     expect(settled.totalCount).toBe(2);
     // A family read still pending or failed cannot prove the child is gone.
     expect(derive(false).totalCount).toBe(3);
+  });
+
+  it("lists a captain's threads on other machines while it has them, with or without a task", () => {
+    const linked = (claimId: string) => ({
+      claimId,
+      environmentId: EnvironmentId.make("box"),
+      threadId: ThreadId.make(`thread-${claimId}`),
+      label: "Box",
+      title: claimId,
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    });
+    const task = (claimId: string) =>
+      subagent({
+        id: `task-${claimId}`,
+        childThreadId: null,
+        title: claimId,
+        remoteChild: { ...linked(claimId), claimId },
+      });
+    const { rows } = deriveThreadSubagentsOverview({
+      currentThreadId: parentId,
+      projection: {
+        runs: [run("run-1", "running")],
+        subagents: [task("busy"), task("returned")],
+        thread: {
+          id: parentId,
+          createdAt: at("2026-06-20T00:00:00.000Z"),
+          linkedThreads: [linked("busy"), linked("idle")],
+        },
+      },
+      shells: [],
+    });
+    expect(rows.map(({ active, subagent }) => [subagent?.title, active])).toEqual([
+      ["busy", true],
+      ["idle", false],
+    ]);
+    // One idle thread is enough to offer the list, and one given back is not.
+    const offersList = (claim: ReturnType<typeof linked> | null, rolledBack = "returned") =>
+      hasAnyThreadSubagents({
+        currentThreadId: parentId,
+        projection: {
+          runs: [run("run-1", rolledBack === "returned" ? "completed" : "rolled_back")],
+          subagents: [task(rolledBack)],
+          thread: {
+            id: parentId,
+            createdAt: at("2026-06-20T00:00:00.000Z"),
+            linkedThreads: claim === null ? [] : [claim],
+          },
+        },
+        shells: [],
+      });
+    expect(offersList(linked("idle"))).toBe(true);
+    expect(offersList(null)).toBe(false);
+    // Nor does a rewind past its only task take the thread from the captain.
+    expect(offersList(linked("idle"), "idle")).toBe(true);
   });
 
   it("keeps an active grandchild under its settled parent", () => {
