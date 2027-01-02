@@ -386,12 +386,24 @@ class CursorSandboxUnavailableError extends Schema.TaggedError<CursorSandboxUnav
   }
 }
 
+class CursorSignInRejectedError extends Schema.TaggedError<CursorSignInRejectedError>()(
+  "CursorSignInRejectedError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Grok Build rejected your sign-in or API key. Sign in again or update CURSOR_API_KEY in provider settings, then retry the turn.";
+  }
+}
+
 // Uncoded SDK rejections are identifiable only by message text.
 const classifyCursorRejection =
   (modelSelection: ModelSelection, platform: NodeJS.Platform) =>
   (error: CursorAgentSdk.CursorAgentSdkRunnerError) => {
     if (CursorAgentSdk.cursorSandboxUnsupported(error.cause)) {
       return new CursorSandboxUnavailableError({ platform, cause: error.cause });
+    }
+    if (isCursorSdkError(error.cause, "AuthenticationError")) {
+      return new CursorSignInRejectedError({ cause: error.cause });
     }
     return isCursorSdkError(error.cause, "ConfigurationError") &&
       error.cause.message.startsWith("Cannot use this model:")
