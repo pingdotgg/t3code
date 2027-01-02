@@ -4929,6 +4929,45 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             target: { model: "config-flex" },
             expected: { instanceId: codexInstanceId, model: "config-flex" },
           },
+          {
+            name: "an aliased parent model filters stale inherited options",
+            parent: {
+              instanceId: codexInstanceId,
+              model: "partial-alias",
+              options: [
+                { id: "contextWindow", value: "1m" },
+                { id: "removedOption", value: true },
+              ],
+            },
+            target: {},
+            inheritedOptions: [{ id: "contextWindow", value: "1m" }],
+            expected: {
+              instanceId: codexInstanceId,
+              model: "partial-alias",
+              options: [{ id: "contextWindow", value: "1m" }],
+            },
+          },
+          {
+            name: "a parent with legacy Ultracode effort normalizes inherited options",
+            parent: {
+              instanceId: codexInstanceId,
+              model: "ultracode-model",
+              options: [{ id: "effort", value: "ultracode" }],
+            },
+            target: {},
+            inheritedOptions: [
+              { id: "effort", value: "xhigh" },
+              { id: "ultracode", value: true },
+            ],
+            expected: {
+              instanceId: codexInstanceId,
+              model: "ultracode-model",
+              options: [
+                { id: "effort", value: "xhigh" },
+                { id: "ultracode", value: true },
+              ],
+            },
+          },
         ] as const;
         const providers: ReadonlyArray<ServerProvider> = [
           {
@@ -4970,6 +5009,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               {
                 slug: "partial-model",
                 name: "partial-model",
+                aliases: ["partial-alias"],
                 isCustom: false,
                 capabilities: {
                   optionDescriptors: [
@@ -5077,7 +5117,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           yield* Effect.gen(function* () {
             const service = yield* OrchestratorMcpService.OrchestratorMcpService;
             const capabilities = yield* service.capabilities(scope);
-            assert.deepEqual(capabilities.inheritedOptions, parent.options ?? []);
+            assert.deepEqual(
+              capabilities.inheritedOptions,
+              "inheritedOptions" in testCase ? testCase.inheritedOptions : (parent.options ?? []),
+              testCase.name,
+            );
             const advertised = capabilities.providers[0]?.models.find(
               ({ id }) => id === "config-fast",
             )?.options;

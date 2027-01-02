@@ -3724,6 +3724,13 @@ const make = Effect.gen(function* () {
         cwd,
       );
       const inherited = parent?.thread.modelSelection;
+      const inheritedProvider = providers.find(
+        (provider) => provider.instanceId === inherited?.instanceId,
+      );
+      const inheritedDescriptors =
+        inherited !== undefined && inheritedProvider !== undefined
+          ? advertisedModel(inheritedProvider, inherited.model)?.capabilities?.optionDescriptors
+          : undefined;
       const callerSettings = resolveProjectSettings(
         settings,
         parent?.thread.projectId ?? null,
@@ -3737,11 +3744,8 @@ const make = Effect.gen(function* () {
         inheritedModel: inherited?.model ?? null,
         inheritedOptions:
           knownOptions(
-            inherited?.options,
-            providers
-              .find((provider) => provider.instanceId === inherited?.instanceId)
-              ?.models.find((model) => model.slug === inherited?.model)?.capabilities
-              ?.optionDescriptors,
+            withLegacyUltracodeEffort(inheritedDescriptors, inherited?.options),
+            inheritedDescriptors,
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
