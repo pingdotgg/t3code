@@ -969,6 +969,7 @@ effectIt.effect.each(
     const missing = FileSystem.makeNoop({});
     // From npm, `codex` is a Node launcher that runs the binary in its own group.
     const codexParent = cli === "binary" ? process.pid : 4200;
+    const appBundle = "/Applications/1Password.app/Contents/MacOS";
     // A dev server an MCP tool starts detached inherits the MCP server's whole environment.
     const processes = new Map([
       [4200, { parent: process.pid, group: 4200, command: "node codex.js", marked: false }],
@@ -980,6 +981,9 @@ effectIt.effect.each(
       // T3 Code starts an MCP server itself where it relays the agent's calls.
       [4800, { parent: process.pid, group: 4800, command: "node relayed mcp", marked: true }],
       [4900, { parent: 4800, group: 4800, command: "node server.js", marked: true }],
+      // 1Password's MCP server opens its loopback port in a child from the same app.
+      [5000, { parent: 4300, group: 5000, command: `${appBundle}/onepassword-mcp`, marked: true }],
+      [5100, { parent: 5000, group: 5000, command: `${appBundle}/pam-mcp mcp`, marked: true }],
     ]);
     const environment = (pid: number) =>
       processes.get(pid)?.marked
@@ -1102,6 +1106,34 @@ effectIt.effect.each(
       listeners = [4800, 4900];
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
 
+      if (platform === "darwin") {
+        const server = processes.get(5000)!;
+        const helper = processes.get(5100)!;
+        const spelledMarks = `${PortScanner.AGENT_THREAD_ENV}=${thread} ${PortScanner.AGENT_MCP_SERVER_ENV}=1`;
+        listeners = [5100];
+        for (const [change, helperChange, pinned] of [
+          [{}, {}, false],
+          [{ command: `${appBundle}/1password-mcp` }, {}, false],
+          // T3 Code relays the MCP server.
+          [{ parent: process.pid }, {}, false],
+          // An unrelated process started the MCP server.
+          [{ parent: 1 }, {}, true],
+          [{ marked: false }, {}, true],
+          // `ps -E` cannot tell an argument from the environment.
+          [{}, { command: `${helper.command} ${spelledMarks}`, marked: false }, true],
+          [{}, { command: `${appBundle}/preview-mcp` }, true],
+          [{}, { command: "/Applications/Other.app/Contents/MacOS/pam-mcp" }, true],
+        ] as const) {
+          processes.set(5000, { ...server, ...change });
+          processes.set(5100, { ...helper, ...helperChange });
+          expect(
+            yield* scanner.hasAgentServerForThreads(new Set([thread])),
+            JSON.stringify([change, helperChange]),
+          ).toBe(pinned);
+          expect(yield* scanner.scan()).toHaveLength(pinned ? 1 : 0);
+        }
+      }
+
       // The MCP server exits. Unix reparents its dev server, here to a user service manager.
       listeners = [4600];
       processes.delete(4500);
@@ -1112,6 +1144,20 @@ effectIt.effect.each(
       expect(yield* scanner.hasAgentServerForThreads(new Set([thread]))).toBe(true);
     }).pipe(
       Effect.provide(layer),
+      Effect.provideService(MacProcessEnvironment.NativeBinding, {
+        DataType: FfiRs.DataType,
+        load: ((call: { paramsValue: [Buffer, number, Buffer, Buffer] }) => {
+          const [mib, , output, size] = call.paramsValue;
+          const pid = mib.readInt32LE(8);
+          const found = processes.get(pid);
+          if (found === undefined) return -1;
+          const argv = found.command.split(" ");
+          output.writeInt32LE(argv.length, 0);
+          const fields = [argv[0], "", ...argv, ...environment(pid), ""].join("\0");
+          size.writeBigUInt64LE(BigInt(4 + output.write(fields, 4)));
+          return 0;
+        }) as unknown as typeof FfiRs.load,
+      }),
       Effect.provideService(WindowsProcessEnvironment.NativeBinding, null),
       Effect.provideService(WindowsTcpListeners.NativeBinding, null),
     );
