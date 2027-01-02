@@ -19,6 +19,8 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import {
   applyUsageLimitsUpdate,
+  attributeFailedCheck,
+  isUsageRead,
   makeUnavailableUsageLimits,
   usageCredentialKeys,
 } from "@t3tools/provider-core/server/usageLimits";
@@ -361,14 +363,35 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       if (credential.key) usageCredentialKeys.set(provider.auth, credential.key);
       return provider;
     };
-    // The organization ID comes from Claude's sign-in file, which T3 reads only with usage access.
-    // A token overrides that sign-in, so the file's organization is not the token's.
-    const readOrganizationId = Effect.fnUntraced(function* (
-      capabilities: Pick<ClaudeCapabilitiesProbe, "tokenSource">,
+    // A token overrides the saved login. Its account must not come from the sign-in file.
+    const readAccount = Effect.fnUntraced(function* (
+      capabilities?: Pick<ClaudeCapabilitiesProbe, "tokenSource">,
     ) {
-      if (!(yield* usageAccess) || usesOauthToken(capabilities)) return undefined;
-      return yield* ClaudeResetCredits.readClaudeOrganizationId(accountConfigPath);
+      if (
+        credential.key ||
+        (capabilities && usesOauthToken(capabilities)) ||
+        !(yield* usageAccess)
+      ) {
+        return undefined;
+      }
+      const account = yield* ClaudeResetCredits.readClaudeOauthAccount(accountConfigPath).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      );
+      return {
+        workspaceId: account?.organizationUuid?.trim() || undefined,
+        email:
+          typeof account?.emailAddress === "string"
+            ? account.emailAddress.toLowerCase()
+            : undefined,
+      };
     });
+    const readOrganizationId = (capabilities: ClaudeCapabilitiesProbe) =>
+      Effect.map(readAccount(capabilities), (account) => account?.workspaceId);
+    const hasOtherEmail = (account: { readonly email: string | undefined }, email?: string) =>
+      account.email !== undefined && email !== undefined && account.email !== email.toLowerCase();
+    // T3's own sign-ins and sign-outs, and the one the published account was read under.
+    let loginGeneration = 0;
+    let publishedGeneration = 0;
     // Per-instance capabilities cache: keyed on binary + resolved HOME so
     // account-specific probes never share auth metadata across instances.
     // A transient miss may reuse the last account once, but its usage windows keep their age.
@@ -402,9 +425,10 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               Effect.flatMap((capabilities) =>
                 capabilities === undefined
                   ? Effect.fail(error)
-                  : readOrganizationId(capabilities).pipe(
-                      Effect.flatMap((workspaceId) =>
-                        workspaceId === capabilities.workspaceId
+                  : readAccount(capabilities).pipe(
+                      Effect.flatMap((account) =>
+                        account?.workspaceId === capabilities.workspaceId &&
+                        !(account && hasOtherEmail(account, capabilities.email))
                           ? Effect.succeed({
                               _tag: "fallback" as const,
                               capabilities: withoutUsage(capabilities),
@@ -442,7 +466,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       Effect.map((result) => result.capabilities),
     );
 
-    const checkProvider = readProbeCredential.pipe(
+    const checkStatus = readProbeCredential.pipe(
       Effect.tap(
         Effect.fnUntraced(function* (next) {
           if (next.key !== credential.key) {
@@ -483,7 +507,6 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
               : Effect.void,
           ),
           Effect.map(stampIdentity),
-          Effect.map(stampCredential),
         ),
       ),
       // Disabled checks never reach the probe; failed version checks and interruption stop it early.
@@ -494,8 +517,34 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     );
 
     let currentProvider: ProviderInstance["snapshot"] | undefined;
+    const checkProvider = Effect.gen(function* () {
+      const generation = loginGeneration;
+      const provider = yield* checkStatus;
+      if (provider.auth.status !== "unknown") {
+        publishedGeneration = generation;
+        return provider;
+      }
+      if (!currentProvider) return provider;
+      const current = yield* currentProvider.getSnapshot;
+      if (!current.usageLimits || credential.key !== usageCredentialKeys.get(current.auth))
+        return provider;
+      const { email, workspaceId } = current.auth;
+      // A login T3 cannot identify keeps its limits: without usage access none can be.
+      const account = yield* readAccount();
+      const switched =
+        account !== undefined &&
+        ((workspaceId !== undefined && workspaceId !== account.workspaceId) ||
+          hasOtherEmail(account, email));
+      return attributeFailedCheck(
+        provider,
+        current,
+        !switched && publishedGeneration === loginGeneration,
+      );
+    }).pipe(Effect.map(stampCredential));
+
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled || !currentProvider) return undefined;
+      const generation = loginGeneration;
       const current = yield* currentProvider.getSnapshot;
       const reading = yield* readProbeCredential;
       if (reading.key !== usageCredentialKeys.get(current.auth)) {
@@ -555,6 +604,7 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         usesSavedOAuth && !usageLimits.unavailable && version && (yield* usageAccess)
           ? yield* ClaudeResetCredits.readClaudeResetCredits(configDir, version)
           : undefined;
+      if (isUsageRead(usageLimits)) publishedGeneration = generation;
       return {
         usageLimits: resetCredits ? { ...usageLimits, resetCredits } : usageLimits,
         ...(auth ? { auth } : {}),
@@ -616,7 +666,11 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
       credentialKey,
       binaryPath: effectiveConfig.binaryPath,
       environment: yield* makeClaudeEnvironment(effectiveConfig, processEnv),
-      onChanged: Cache.invalidateAll(capabilitiesProbeCache).pipe(
+      onChanged: Effect.sync(() => {
+        loginGeneration += 1;
+      }).pipe(
+        Effect.andThen(Ref.set(lastGoodCapabilities, undefined)),
+        Effect.andThen(Cache.invalidateAll(capabilitiesProbeCache)),
         Effect.andThen(snapshot.refresh),
         Effect.ignore,
       ),
