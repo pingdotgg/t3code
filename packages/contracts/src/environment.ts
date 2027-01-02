@@ -244,6 +244,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   /** Accepts `t3_thread_delegation_claims`, which releases threads a linked environment never
       delegated, and `T3-Keep-Link-Expiry`, so that call does not renew the link. */
   delegationClaims: Schema.optionalKey(Schema.Boolean),
+  /** Accepts `t3_thread_captain_claim`: a captain in a linked environment can take over threads
+      here, and this one's captains can take over threads there. */
+  captainClaims: Schema.optionalKey(Schema.Boolean),
   /** Accepts `t3_thread_import`, for threads handed off here from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
   /** Accepts a gzip-compressed tar for a No project thread move. */
