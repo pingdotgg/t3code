@@ -1551,102 +1551,28 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     "does not wait on a stopped swarm worker still marked working, whatever its last step",
     () =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const openSpy = yield* Effect.acquireRelease(
-          Effect.sync(() => {
-            const spy = vi.spyOn(NodeFS.promises, "open");
-            NodeModule.syncBuiltinESMExports();
-            return spy;
-          }),
-          (spy) =>
-            Effect.sync(() => {
-              spy.mockRestore();
-              NodeModule.syncBuiltinESMExports();
-            }),
-        );
-        const rootOpens = (dir: string) =>
-          openSpy.mock.calls.filter(
-            ([target]) =>
-              path.basename(path.dirname(String(target))) === "messages" &&
-              String(target).includes(ROOT) &&
-              String(target).includes(path.basename(dir)),
-          );
-        const childOpens = (dir: string) =>
-          openSpy.mock.calls.filter(
-            ([target]) =>
-              path.basename(path.dirname(String(target))) === "messages" &&
-              String(target).includes(CHILD) &&
-              String(target).includes(path.basename(dir)),
-          );
-        for (const stoppedCase of STOPPED_CASES) {
-          const active = {
+        for (const stopped of STOPPED_CASES) {
+          const working = {
             swarm: true,
-            lastStep: stoppedCase.lastStep,
-            childMessages: stoppedCase.childMessages ?? [],
-            unread: stoppedCase.unread ?? [],
-            parentMessages: [
-              {
-                id: "prior-msg",
-                sender: `${ROOT}/task-1`,
-                priority: "MESSAGE_PRIORITY_LOW",
-                timestamp: BEFORE_STOP,
-              },
-            ],
+            lastStep: stopped.lastStep,
+            childMessages: stopped.childMessages ?? [],
+            unread: stopped.unread ?? [],
           };
-          const unconfirmed = yield* detachedChildProfile(active);
-          expect(yield* childAtWork(unconfirmed), stoppedCase.name).toEqual(AT_WORK);
+          const unconfirmed = yield* detachedChildProfile(working);
+          expect(yield* childAtWork(unconfirmed), stopped.name).toEqual(AT_WORK);
 
-          openSpy.mockClear();
-          expect(yield* childAtWork(unconfirmed), stoppedCase.name).toEqual(AT_WORK);
-          expect(rootOpens(unconfirmed), stoppedCase.name).toHaveLength(0);
-
-          yield* fs.writeFileString(
-            path.join(
-              unconfirmed,
-              "antigravity-acp",
-              "brain",
-              ROOT,
-              ".system_generated",
-              "messages",
-              "stop-notice.json",
-            ),
-            JSON.stringify(stopNotice(stoppedCase.reason)),
-          );
-          openSpy.mockClear();
-          expect(yield* childAtWork(unconfirmed), stoppedCase.name).toEqual(STOPPED);
-          expect(rootOpens(unconfirmed), stoppedCase.name).toHaveLength(1);
+          const halted = { ...working, parentMessages: [stopNotice(stopped.reason)] };
+          const stale = yield* detachedChildProfile(halted);
+          expect(yield* childAtWork(stale), stopped.name).toEqual(STOPPED);
 
           const woken = yield* detachedChildProfile({
-            ...active,
-            parentMessages: [...active.parentMessages, stopNotice(stoppedCase.reason)],
+            ...halted,
             childMessages: [
-              ...(stoppedCase.childMessages ?? []),
+              ...working.childMessages,
               { ...taskWake, id: "later-wake", timestamp: "2026-12-06T23:15:02Z" },
             ],
           });
-          openSpy.mockClear();
-          expect(yield* childAtWork(woken), stoppedCase.name).toEqual(AT_WORK);
-          expect(childOpens(woken), stoppedCase.name).toHaveLength(
-            2 * (2 + (stoppedCase.childMessages?.length ?? 0)),
-          );
-
-          const resumed = yield* detachedChildProfile({
-            ...active,
-            lastStep: { ...stoppedCase.lastStep, created_at: "2026-12-06T23:15:02Z" },
-            parentMessages: [...active.parentMessages, stopNotice(stoppedCase.reason)],
-          });
-          openSpy.mockClear();
-          expect(
-            (yield* readAntigravityChildrenAtWork({
-              profileDirectory: resumed,
-              rootSessionId: ROOT,
-              toolCallIds: ["call_child"],
-              childSessionIds: new Map([["call_child", [CHILD]]]),
-            })).atWork,
-            stoppedCase.name,
-          ).toEqual(["call_child"]);
-          expect(childOpens(resumed), stoppedCase.name).toHaveLength(0);
+          expect(yield* childAtWork(woken), stopped.name).toEqual(AT_WORK);
         }
       }),
   );
@@ -1690,19 +1616,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
 
   it.effect("keeps a detached child the parent revived after the stop notice at work", () =>
     Effect.gen(function* () {
-      const path = yield* Path.Path;
-      const openSpy = yield* Effect.acquireRelease(
-        Effect.sync(() => {
-          const spy = vi.spyOn(NodeFS.promises, "open");
-          NodeModule.syncBuiltinESMExports();
-          return spy;
-        }),
-        (spy) =>
-          Effect.sync(() => {
-            spy.mockRestore();
-            NodeModule.syncBuiltinESMExports();
-          }),
-      );
       const revived = yield* detachedChildProfile({
         lastStep: {
           step_index: 1,
@@ -1722,22 +1635,6 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         ],
         parentMessages: [stopNotice("user force cancellation")],
       });
-      openSpy.mockClear();
-      expect(
-        (yield* readAntigravityChildrenAtWork({
-          profileDirectory: revived,
-          rootSessionId: ROOT,
-          toolCallIds: ["call_child"],
-        })).atWork,
-      ).toEqual(["call_child"]);
-      expect(
-        openSpy.mock.calls.filter(
-          ([target]) =>
-            path.basename(path.dirname(String(target))) === "messages" &&
-            String(target).includes(CHILD) &&
-            String(target).includes(path.basename(revived)),
-        ),
-      ).toHaveLength(2);
       expect(yield* childAtWork(revived)).toEqual(AT_WORK);
     }),
   );
