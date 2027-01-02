@@ -507,10 +507,13 @@ it("keeps saved drafts and the text typed meanwhile when the file cannot be read
   expect(writeDocumentFile).not.toHaveBeenCalled();
 
   failedReads.left = 0;
-  await launched.flushComposerDrafts();
-  expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts).toMatchObject({
-    "env:typing": { text: "Unsent draft" },
-    "env:new": { text: "Typed while unreadable" },
-    "env:unread-at-first": { text: "Saved before the failed read\n\nTyped in the same thread" },
-  });
+  // As a composer does. The text typed meanwhile is written without another edit.
+  await launched.waitForComposerDraftsLoaded();
+  await vi.waitFor(() =>
+    expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).drafts).toMatchObject({
+      "env:typing": { text: "Unsent draft" },
+      "env:new": { text: "Typed while unreadable" },
+      "env:unread-at-first": { text: "Saved before the failed read\n\nTyped in the same thread" },
+    }),
+  );
 });

@@ -255,6 +255,8 @@ function load() {
       // Earlier builds left these files in the cache.
       keepDraftFiles(Object.values(drafts));
       void keepAttachmentFiles(unreadableDrafts.flatMap(({ draft }) => unreadableFiles(draft)));
+      // What was typed while no read worked has not been written.
+      if (retryNeeded && timer === undefined) scheduleSave();
     })
     .catch((cause: unknown) => {
       loading = undefined;

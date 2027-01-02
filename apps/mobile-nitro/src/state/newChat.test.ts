@@ -16,6 +16,9 @@ const { enqueueNewChat, moveDraftAttachments, restoreDraftAttachments, saved } =
   restoreDraftAttachments: vi.fn(),
 }));
 
+const unreadable = new Set<string>();
+const savedFiles: Record<string, object> = {};
+
 const photo = {
   id: "photo",
   path: "composer-attachments/photo.png",
@@ -31,13 +34,15 @@ const photo = {
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "thread",
   t3Platform: () => ({
-    readDocumentFile: async () => {
+    readDocumentFile: async (path: string) => {
+      if (unreadable.has(path)) throw new Error("EPERM");
       const draft = appAtomRegistry.get(newChatDraftAtom);
       const newChat = { ...draft, threadId: "unsent", baseBranch: "release" };
       return JSON.stringify({
         version: 1,
         drafts: {
           "env:existing": { text: "Follow-up" },
+          ...savedFiles,
           "env:queued": {
             text: "Queued",
             newChat: { ...newChat, threadId: "queued" },
@@ -344,4 +349,30 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("restores saved files and chats when a later read works, without the review comments", async () => {
+  // As a fresh launch.
+  vi.resetModules();
+  restoreDraftAttachments.mockClear();
+  savedFiles["env:photo-only"] = {
+    text: "",
+    files: { environmentId: "env", attachments: [photo] },
+  };
+  unreadable.add("composer-drafts.json").add("review-comments.json");
+  const launched = await import("./newChat.ts");
+  const launchedDrafts = await import("./composerDrafts.ts");
+  const { appAtomRegistry: registry } = await import("./registry.ts");
+  await launched.restoreUnsentNewChats();
+  expect(restoreDraftAttachments).not.toHaveBeenCalled();
+
+  // As a prompt link or a composer does.
+  unreadable.delete("composer-drafts.json");
+  await launchedDrafts.waitForComposerDraftsLoaded();
+  expect(restoreDraftAttachments).toHaveBeenCalledWith("env:photo-only", "env", [photo]);
+  await vi.waitFor(() =>
+    expect(registry.get(launched.pendingTasksAtom(undefined))).toMatchObject([
+      { title: "Check the build" },
+    ]),
+  );
 });

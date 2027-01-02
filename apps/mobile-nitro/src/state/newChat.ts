@@ -37,13 +37,13 @@ import {
   type DraftAttachment,
   draftAttachmentsAtom,
   moveDraftAttachments,
-  readDraftAttachments,
   restoreDraftAttachments,
 } from "./composerAttachments.ts";
 import {
   clearComposerDraft,
   type ComposerDraft,
   composerDraftsAtom,
+  composerDraftsReadyAtom,
   flushComposerDrafts,
   forgetNewChatTarget,
   moveComposerDraft,
@@ -194,29 +194,30 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
 
 export type PendingTask = Atom.Type<ReturnType<typeof pendingTasksAtom>>[number];
 
-let threadFilesRestored = false;
+let draftsReadFailed = false;
 
-// An existing thread's unsent files, once: a later pass would bring back files a send has taken.
-function restoreThreadDraftFiles() {
-  if (threadFilesRestored) return;
-  threadFilesRestored = true;
+// Runs inside the read that first works, whoever asked for it, so a thread's draft is never shown,
+// sent or replaced without its files. Only once: a later pass would bring back files a send has taken.
+appAtomRegistry.subscribe(composerDraftsReadyAtom, (ready) => {
+  if (!ready) return;
   for (const [key, { files, newChat }] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
-    if (files && !newChat && readDraftAttachments(key).length === 0) {
-      restoreDraftAttachments(key, files.environmentId, files.attachments);
-    }
+    if (files && !newChat) restoreDraftAttachments(key, files.environmentId, files.attachments);
   }
-}
+  if (draftsReadFailed) void restoreUnsentNewChats();
+});
 
 /** Gives each unsent new chat back the model, permissions and files it was saved with. */
 export async function restoreUnsentNewChats(): Promise<void> {
   const [outboxReady] = await Promise.all([
     startThreadOutbox(),
-    // With the drafts' text, so a thread's draft is never shown without its files.
-    waitForComposerDraftsLoaded().then(restoreThreadDraftFiles),
-    waitForReviewCommentsLoaded(),
-    // A failed read is tried again when the app is next opened.
-  ]).catch(() => [false]);
-  if (!outboxReady || appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
+    waitForComposerDraftsLoaded().catch(() => {
+      draftsReadFailed = true;
+    }),
+    // moveUnsentNewChats takes them along; the chats themselves do not need them.
+    waitForReviewCommentsLoaded().catch(() => undefined),
+  ]);
+  if (!outboxReady || !appAtomRegistry.get(composerDraftsReadyAtom)) return;
+  if (appAtomRegistry.get(unsentNewChatsReadyAtom)) return;
   const drafts = appAtomRegistry.get(composerDraftsAtom);
   for (const [key, { text, newChat, newChatPicks, newChatFromCache }] of Object.entries(drafts)) {
     if (!newChatFromCache || !newChat) continue;
@@ -235,9 +236,7 @@ export async function restoreUnsentNewChats(): Promise<void> {
     if (Object.keys(appAtomRegistry.get(settings)).length === 0) {
       appAtomRegistry.set(settings, picks);
     }
-    if (readDraftAttachments(key).length === 0) {
-      restoreDraftAttachments(key, newChat.environmentId, attachments);
-    }
+    restoreDraftAttachments(key, newChat.environmentId, attachments);
   }
   appAtomRegistry.set(unsentNewChatsReadyAtom, true);
 }
