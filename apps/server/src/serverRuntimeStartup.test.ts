@@ -82,6 +82,7 @@ import * as ServerSettings from "./serverSettings.ts";
 import * as SourceControlProviderRegistry from "./sourceControl/SourceControlProviderRegistry.ts";
 import { layerTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
+import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "./vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
@@ -195,6 +196,7 @@ const layerStartupDependencies = (options: {
   readonly cwd: string;
   readonly config?: Partial<ServerConfig.ServerConfig["Service"]>;
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  readonly monitor?: HostPowerMonitor.HostPowerMonitor["Service"];
   readonly git?: Partial<GitVcsDriver.GitVcsDriver["Service"]>;
   readonly wrapProjectService?: (
     base: ProjectService.ProjectService["Service"],
@@ -368,7 +370,12 @@ const layerStartupDependencies = (options: {
   );
 
   const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
-    Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+    Layer.provide(
+      Layer.effect(
+        HostPowerMonitor.HostPowerMonitor,
+        options.monitor ? Effect.succeed(options.monitor) : HostPowerMonitor.make(),
+      ),
+    ),
     Layer.provide(layerCoreBase),
   );
 
@@ -633,7 +640,7 @@ it.effect("starts the bootstrap thread on a visible model when the default is hi
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
-it.effect("parks automatic pull until activation without delaying command readiness", () =>
+const automaticPullAfterActivation = (locked: boolean) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-auto-pull-project-" });
@@ -647,7 +654,11 @@ it.effect("parks automatic pull until activation without delaying command readin
     const statusInterrupted = yield* Deferred.make<void>();
     const projectId = ProjectId.make("auto-pull-project");
 
+    const monitor = yield* HostPowerMonitor.make();
+    const initial = yield* monitor.snapshot;
+    if (locked) yield* monitor.report({ ...initial, stale: false, locked: "true" });
     const dependencies = layerStartupDependencies({
+      monitor,
       cwd,
       config: { mode: "desktop" },
       settings: { defaultAutoPull: true },
@@ -691,6 +702,13 @@ it.effect("parks automatic pull until activation without delaying command readin
 
       yield* Deferred.succeed(commitTrial, undefined);
       yield* Deferred.await(activation);
+      if (locked) {
+        yield* startup.awaitCommandReady;
+        yield* TestClock.adjust("95 seconds");
+        assert.isFalse(yield* Deferred.isDone(statusCalled));
+        yield* monitor.report({ ...initial, stale: false, locked: "false" });
+        yield* TestClock.adjust("30 seconds");
+      }
       const call = yield* Deferred.await(statusCalled);
       assert.strictEqual(call.root, cwd);
       assert.isTrue(call.activatedWhenCalled);
@@ -702,9 +720,17 @@ it.effect("parks automatic pull until activation without delaying command readin
         }).pipe(Layer.provide(dependencies)),
       ),
       Effect.provideService(ServerActivation, Deferred.await(activation)),
+      Effect.provideService(VcsAutomaticFetchInterval, Effect.succeed(Duration.seconds(30))),
     );
     assert.isTrue(yield* Deferred.isDone(statusInterrupted));
-  }).pipe(Effect.provide(NodeServices.layer)),
+  }).pipe(Effect.provide(NodeServices.layer));
+
+it.effect("parks automatic pull until activation without delaying command readiness", () =>
+  automaticPullAfterActivation(false),
+);
+
+it.effect("skips startup and periodic scans while locked, resuming on the next tick", () =>
+  automaticPullAfterActivation(true),
 );
 
 it.effect("reads pending guest requests before commands are accepted", () =>

@@ -335,7 +335,10 @@ function layerTestFor(state: {
   );
 }
 
-function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => boolean) {
+function layerBackgroundPolicy(
+  shouldRunScopeWork: (scope: BackgroundScope) => boolean,
+  hostAllowed = () => true,
+) {
   return Layer.succeed(
     BackgroundPolicy.BackgroundPolicy,
     BackgroundPolicy.BackgroundPolicy.of({
@@ -362,7 +365,7 @@ function layerBackgroundPolicy(shouldRunScopeWork: (scope: BackgroundScope) => b
       }),
       shouldRunScopeWork: (scope) => Effect.sync(() => shouldRunScopeWork(scope)),
       shouldRunOpportunisticWork: Effect.succeed(true),
-      shouldRunHostWork: Effect.succeed(true),
+      shouldRunHostWork: Effect.sync(hostAllowed),
     }),
   );
 }
@@ -827,6 +830,7 @@ describe("VcsStatusBroadcaster", () => {
     () => {
       let remoteStatus: VcsStatusRemoteResult = { ...baseRemoteStatus, behindCount: 2 };
       let pullCalls = 0;
+      let hostAllowed = false;
       let configuredWorkspaceRoot = "";
       const localStatus: VcsStatusLocalResult = {
         ...baseLocalStatus,
@@ -835,7 +839,12 @@ describe("VcsStatusBroadcaster", () => {
       };
       const layerTest = VcsStatusBroadcaster.layer.pipe(
         Layer.provideMerge(NodeServices.layer),
-        Layer.provide(layerBackgroundPolicy(() => true)),
+        Layer.provide(
+          layerBackgroundPolicy(
+            () => true,
+            () => hostAllowed,
+          ),
+        ),
         Layer.provide(
           Layer.succeed(VcsStatusBroadcaster.VcsAutoPullPolicy, {
             isEnabled: (cwd) => Effect.succeed(cwd === configuredWorkspaceRoot),
@@ -880,6 +889,10 @@ describe("VcsStatusBroadcaster", () => {
         yield* fileSystem.symlink(realDir, configuredWorkspaceRoot);
 
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const constrained = yield* broadcaster.refreshStatus(configuredWorkspaceRoot);
+        assert.equal(constrained.behindCount, 2);
+        assert.equal(pullCalls, 0);
+        hostAllowed = true;
         const status = yield* broadcaster.refreshStatus(configuredWorkspaceRoot);
 
         assert.equal(pullCalls, 1);
