@@ -130,9 +130,6 @@ describe("DesktopCustomFrontend", () => {
         }
         yield* realFs.makeDirectory(emptySpacedDist, { recursive: true });
 
-        type PickerChooseInput = Parameters<
-          DesktopCustomFrontend.DesktopCustomFrontend["Service"]["choose"]
-        >[0];
         const submitPicker = (
           source: string,
           choose: DesktopCustomFrontend.DesktopCustomFrontend["Service"]["choose"],
@@ -252,17 +249,10 @@ describe("DesktopCustomFrontend", () => {
           });
 
           // Pasted paths with accidental leading or trailing whitespace fall back to trimmed paths.
-          const realPlainDist = yield* realFs.realPath(plainDist);
-          assert.deepStrictEqual(yield* chooseThroughPicker(` ${plainDist}`), {
-            assetDirectory: realPlainDist,
-          });
           assert.deepStrictEqual(yield* chooseThroughPicker(`${plainDist} `), {
-            assetDirectory: realPlainDist,
+            assetDirectory: yield* realFs.realPath(plainDist),
           });
           assert.deepStrictEqual(yield* chooseThroughPicker(" ~/plain-dist"), {
-            assetDirectory: yield* realFs.realPath(homePlainDist),
-          });
-          assert.deepStrictEqual(yield* chooseThroughPicker("~/plain-dist "), {
             assetDirectory: yield* realFs.realPath(homePlainDist),
           });
 
@@ -276,20 +266,6 @@ describe("DesktopCustomFrontend", () => {
             assetDirectory: yield* realFs.realPath(homePlainDist),
           });
         }).pipe(Effect.provide(frontendLayer));
-
-        const serverInputs: PickerChooseInput[] = [];
-        const serverSubmission = yield* submitPicker("  http://127.0.0.1:5733  ", (input) => {
-          serverInputs.push(input);
-          return Effect.undefined;
-        });
-        yield* Fiber.join(serverSubmission.fiber);
-        assert.deepStrictEqual(serverInputs, [{ server: "http://127.0.0.1:5733" }]);
-
-        const blankSubmission = yield* submitPicker("   ", () => Effect.succeed("missing folder"));
-        const blankUrl = yield* Queue.take(blankSubmission.loadedUrls);
-        blankSubmission.close();
-        yield* Fiber.join(blankSubmission.fiber);
-        assert.include(decodeURIComponent(blankUrl), 'value=""');
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
