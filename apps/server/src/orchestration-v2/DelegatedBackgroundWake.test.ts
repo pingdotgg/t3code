@@ -79,10 +79,10 @@ const makeHarness = (copilot?: FakeCopilotRuntime) =>
     const turnHeld = yield* Deferred.make<void>();
     const releaseTurn = yield* Deferred.make<void>();
     let holdTurn = false;
-    const reviewerAdapter: typeof claudeReviewer = {
-      ...claudeReviewer,
+    const holdingTurns = (adapter: typeof claudeReviewer): typeof claudeReviewer => ({
+      ...adapter,
       openSession: (input) =>
-        claudeReviewer.openSession(input).pipe(
+        adapter.openSession(input).pipe(
           Effect.map((session) => ({
             ...session,
             startTurn: (turn) =>
@@ -95,7 +95,7 @@ const makeHarness = (copilot?: FakeCopilotRuntime) =>
               ).pipe(Effect.andThen(session.startTurn(turn))),
           })),
         ),
-    };
+    });
     const holdWake = {
       offer: (request: Continuations.ProviderContinuationRequest) =>
         Queue.offer(wakes, request).pipe(Effect.asVoid),
@@ -107,11 +107,13 @@ const makeHarness = (copilot?: FakeCopilotRuntime) =>
         instanceId: modelSelection.instanceId,
         queryRunner: parent.runner,
       }),
-      copilot === undefined
-        ? reviewerAdapter
-        : yield* makeFakeCopilotAdapter(copilot).pipe(
-            Effect.provideService(Continuations.ProviderContinuationRequests, holdWake),
-          ),
+      holdingTurns(
+        copilot === undefined
+          ? claudeReviewer
+          : yield* makeFakeCopilotAdapter(copilot).pipe(
+              Effect.provideService(Continuations.ProviderContinuationRequests, holdWake),
+            ),
+      ),
     ];
     const runtime = layerWithRegistry({ name: "four-agents" }, layerFromAdapters(adapters), {
       settings: {
@@ -444,6 +446,52 @@ it.effect("a follow-up to a delegated Claude child waits for the Agent it launch
   }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
 );
 
+/** A Copilot child whose first turn launches background agents, says "Launched" and ends. */
+const copilotLaunching = (agents: number) => {
+  const copilot = new FakeCopilotRuntime();
+  copilot.onSend = (session, message) => {
+    session.readPrompt(message);
+    for (let i = 1; i <= agents; i++) {
+      const toolCallId = "task-" + i;
+      session.emit("tool.execution_start", {
+        toolCallId,
+        toolName: "task",
+        arguments: { name: "lister", prompt: "List the files", mode: "background" },
+      });
+      session.emit(
+        "subagent.started",
+        { toolCallId, agentName: "explore", agentDisplayName: "lister" },
+        { agentId: "agent-" + i },
+      );
+      session.emit("tool.execution_complete", {
+        toolCallId,
+        success: true,
+        result: { content: "Agent started in background" },
+      });
+    }
+    session.say("Launched");
+    session.idle();
+  };
+  return copilot;
+};
+
+const copilotAgentEnds = (copilot: FakeCopilotRuntime, i: number) =>
+  copilot.session.emit(
+    "subagent.completed",
+    { toolCallId: "task-" + i, agentName: "explore" },
+    { agentId: "agent-" + i },
+  );
+
+/** Copilot's own turn answering an agent that ended while the thread was idle. */
+const copilotAnswers = (copilot: FakeCopilotRuntime, i: number, answer: string) => {
+  const { session } = copilot;
+  copilotAgentEnds(copilot, i);
+  session.emit("system.notification", { content: "done", kind: { type: "agent_idle" } });
+  session.emit("assistant.turn_start", { turnId: "0" });
+  session.say(answer);
+  session.idle();
+};
+
 it.effect.each([
   { wake: "answered", expected: "The agent found two files" },
   { wake: "dropped", expected: "Launched" },
@@ -451,42 +499,13 @@ it.effect.each([
   "a delegated Copilot child reports once when its idle background agent's answer is $wake",
   ({ wake, expected }) =>
     Effect.gen(function* () {
-      const copilot = new FakeCopilotRuntime();
-      copilot.onSend = (session, message) => {
-        session.readPrompt(message);
-        session.emit("tool.execution_start", {
-          toolCallId: "task-1",
-          toolName: "task",
-          arguments: { name: "lister", prompt: "List the files", mode: "background" },
-        });
-        session.emit(
-          "subagent.started",
-          { toolCallId: "task-1", agentName: "explore", agentDisplayName: "lister" },
-          { agentId: "agent-1" },
-        );
-        session.emit("tool.execution_complete", {
-          toolCallId: "task-1",
-          success: true,
-          result: { content: "Agent started in background" },
-        });
-        session.say("Launched");
-        session.idle();
-      };
+      const copilot = copilotLaunching(1);
       const harness = yield* makeHarness(copilot);
       const { quiescence, wakes } = harness;
       yield* Effect.gen(function* () {
         const { requests, tid, childId, read, awaitEvent } = yield* delegate(harness);
         yield* awaitEvent(read(childId).pipe(Effect.map((p) => p.runs[0]?.status === "completed")));
-        const { session } = copilot;
-        session.emit(
-          "subagent.completed",
-          { toolCallId: "task-1", agentName: "explore" },
-          { agentId: "agent-1" },
-        );
-        session.emit("system.notification", { content: "done", kind: { type: "agent_idle" } });
-        session.emit("assistant.turn_start", { turnId: "0" });
-        session.say("The agent found two files");
-        session.idle();
+        copilotAnswers(copilot, 1, "The agent found two files");
         const request = yield* Queue.take(wakes);
         yield* awaitEvent(
           read(childId).pipe(Effect.map((p) => p.subagents.every((s) => s.status === "completed"))),
@@ -512,4 +531,77 @@ it.effect.each([
         );
       }).pipe(Effect.provide(harness.runtime));
     }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
+);
+
+it.effect("a delegated Copilot child waits for the second of two buffered answers", () =>
+  Effect.gen(function* () {
+    const copilot = copilotLaunching(2);
+    const harness = yield* makeHarness(copilot);
+    const { quiescence, wakes } = harness;
+    yield* Effect.gen(function* () {
+      const { requests, tid, childId, read, awaitEvent } = yield* delegate(harness);
+      yield* awaitEvent(read(childId).pipe(Effect.map((p) => p.runs[0]?.status === "completed")));
+      copilotAnswers(copilot, 1, "Answer one");
+      copilotAnswers(copilot, 2, "Answer two");
+      yield* requests.offer(yield* Queue.take(wakes));
+      // Adopting the first answer replays the second, which asks for a turn of its own.
+      const second = yield* Queue.take(wakes);
+      yield* awaitEvent(read(childId).pipe(Effect.map((p) => p.runs[1]?.status === "completed")));
+      yield* quiescence.awaitIdle;
+      assert.isNull((yield* read(tid)).subagents[0]!.result);
+      yield* requests.offer(second);
+      yield* awaitEvent(
+        read(tid).pipe(
+          Effect.map(
+            (p) =>
+              p.subagents[0]!.result !== null &&
+              p.messages.some((m) => m.delegatedCompletion !== undefined),
+          ),
+        ),
+      );
+      const p = yield* read(tid);
+      assert.equal(p.subagents[0]!.result, "Answer two");
+      assert.lengthOf(
+        p.messages.filter((m) => m.delegatedCompletion !== undefined),
+        1,
+      );
+    }).pipe(Effect.provide(harness.runtime));
+  }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
+);
+
+it.effect("a delegated Copilot child keeps a newer run's claim when its agent ends first", () =>
+  Effect.gen(function* () {
+    const copilot = copilotLaunching(1);
+    const harness = yield* makeHarness(copilot);
+    yield* Effect.gen(function* () {
+      const { server, childId, read, awaitEvent } = yield* delegate(harness);
+      yield* awaitEvent(read(childId).pipe(Effect.map((p) => p.runs[0]?.status === "completed")));
+      const turn = harness.holdNextTurn();
+      yield* server.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("follow-up"),
+        threadId: childId,
+        messageId: MessageId.make("follow-up"),
+        text: "How far are you?",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* turn.held;
+      copilotAgentEnds(copilot, 1);
+      yield* awaitEvent(
+        read(childId).pipe(Effect.map((p) => p.subagents.every((s) => s.status === "completed"))),
+      );
+      const [row] = (yield* read(childId)).providerThreads.filter(
+        (thread) => thread.ownerNodeId === null,
+      );
+      assert.deepInclude(row, { lastRunOrdinal: 2, status: "active" });
+      assert.deepEqual(
+        row?.pendingBackgroundTasks?.map((task) => task.taskId),
+        ["agent-1"],
+      );
+      yield* turn.release;
+    }).pipe(Effect.provide(harness.runtime));
+  }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
 );

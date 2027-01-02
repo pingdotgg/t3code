@@ -741,28 +741,35 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         return nativeItemId === undefined ? {} : { nativeItemId };
       };
 
-      const publishThread = Effect.fnUntraced(function* (state: ThreadState) {
+      const publishThread = Effect.fnUntraced(function* (
+        state: ThreadState,
+        /** An owed wake changed, which can happen after a run T3 has not started here yet. */
+        owedWakeChanged = false,
+      ) {
+        const pendingBackgroundTasks: Array<OrchestrationV2PendingBackgroundTask> = [
+          ...state.shells,
+        ].map(([taskId, shell]) => ({
+          taskId,
+          ...pendingItem(taskId),
+          kind: "command" as const,
+          command: shell.command,
+          ...(shell.description.trim().length === 0 ? {} : { description: shell.description }),
+          ...(shell.awaited ? { awaited: true as const } : {}),
+          ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
+        }));
+        for (const owed of state.owedWakes.values()) pendingBackgroundTasks.push(owed);
         state.providerThread = {
           ...state.providerThread,
-          pendingBackgroundTasks: [
-            ...[...state.shells].map(([taskId, shell]) => ({
-              taskId,
-              ...pendingItem(taskId),
-              kind: "command" as const,
-              command: shell.command,
-              ...(shell.description.trim().length === 0 ? {} : { description: shell.description }),
-              ...(shell.awaited ? { awaited: true as const } : {}),
-              ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
-            })),
-            ...state.owedWakes.values(),
-          ],
+          pendingBackgroundTasks,
           updatedAt: yield* DateTime.now,
         };
         yield* emit({
           type: "provider_thread.updated",
           driver: COPILOT_PROVIDER,
           providerThread: state.providerThread,
-          ...(state.turn === null ? { sessionScoped: true } : {}),
+          ...(state.turn === null
+            ? { sessionScoped: true, ...(owedWakeChanged ? { keepNewerRunClaim: true } : {}) }
+            : {}),
         });
       });
 
@@ -933,7 +940,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             ...(agent.parent.runId === null ? {} : { runId: agent.parent.runId }),
             ...(agent.task.title ? { description: agent.task.title } : {}),
           });
-          yield* publishThread(state);
+          yield* publishThread(state, true);
         }
         yield* projection.settleSubagent(agent, status, failure);
       });
@@ -941,7 +948,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const clearOwedWakes = Effect.fnUntraced(function* (state: ThreadState) {
         if (state.owedWakes.size === 0) return;
         state.owedWakes.clear();
-        yield* publishThread(state);
+        yield* publishThread(state, true);
       });
 
       const settleAgents = Effect.fnUntraced(function* (
@@ -2802,8 +2809,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           providerSessionId: input.providerSessionId,
           status: "active",
         };
-        // Whatever this turn is, it is where Copilot answers them.
-        state.owedWakes.clear();
+        // This turn answers what is owed, unless a second answer is buffered behind its idle:
+        // that one becomes a wake of its own. Cleared here so the run stores it before it ends.
+        const held = wake?.held ?? [];
+        const firstIdle = held.findIndex(
+          (entry) => entry.type === "event" && entry.event.type === "assistant.idle",
+        );
+        const answersAgain =
+          firstIdle !== -1 &&
+          held
+            .slice(firstIdle + 1)
+            .some((entry) => entry.type === "request" || WORK_EVENTS.has(entry.event.type));
+        if (!answersAgain) state.owedWakes.clear();
         yield* publishThread(state);
         for (const { id, message } of state.notices.splice(0)) {
           yield* projection.emitNotice(turn.lane, id, message);
