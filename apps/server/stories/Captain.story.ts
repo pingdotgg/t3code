@@ -188,6 +188,27 @@ describe("Spec: Captains", () => {
     },
   );
 
+  it.effect("leaves one open card when a captain repeats a question after another's answer", () =>
+    story(
+      Story.when(Thread.create(captain, { captain: true })),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain),
+      Story.when(Thread.askUser(captain, "Which store first?", ["iOS", "Android"])),
+      Story.when(Thread.askUser(captain, "Announce it now?", ["Yes", "No"])),
+      Story.emit(sent("asked", "Both builds are ready.")),
+      Story.emit(Provider.turnCompleted(captain)),
+      Story.when(Thread.answer(captain, "iOS")),
+      Story.turnStarts(captain, /^Which store first\?\niOS\n/),
+      Story.when(Thread.askUser(captain, "Announce it now?", ["Yes", "No"])),
+      Story.projection(captain, (projection) => {
+        assert.lengthOf(
+          projection.runtimeRequests.filter((request) => request.status === "pending"),
+          1,
+        );
+      }),
+    ),
+  );
+
   it.effect("records no question for a turn the user stopped", () =>
     story(
       Story.when(Thread.create(captain, { captain: true })),
