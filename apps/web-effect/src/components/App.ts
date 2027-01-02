@@ -283,6 +283,7 @@ const windowTitleThreadStatus = (
     case "approval":
       return m(THREAD_STATUS_TEXT.approval);
     case "input":
+    case "action":
       return m(THREAD_STATUS_TEXT.input);
     case "preparing":
     case "working":
