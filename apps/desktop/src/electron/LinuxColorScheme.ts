@@ -9,13 +9,12 @@ const KEY = "color-scheme";
 
 export type LinuxColorScheme = "dark" | "light" | null;
 
+const PREFER_LIGHT = 2;
+
 // The portal reports 1 for prefer-dark, 2 for prefer-light and 0 for no preference. GNOME's
 // light mode is 0, and the spec asks apps to use their default then, so only 1 is dark.
-// The deprecated Read method nests the value in a second variant.
-function decodeColorScheme(value: unknown): LinuxColorScheme {
-  let scheme = value;
-  while (scheme instanceof Variant) scheme = scheme.value;
-  return scheme === 1 ? "dark" : scheme === 0 || scheme === 2 ? "light" : null;
+function decodeColorScheme(scheme: unknown): LinuxColorScheme {
+  return scheme === 1 ? "dark" : scheme === 0 || scheme === PREFER_LIGHT ? "light" : null;
 }
 
 const settingsCall = (member: "ReadOne" | "Read") =>
@@ -33,13 +32,16 @@ const settingsCall = (member: "ReadOne" | "Read") =>
  * portal it reports nothing, so Chromium's own resolution stays in charge.
  */
 export function watchLinuxColorScheme(
-  onChange: (scheme: LinuxColorScheme) => void,
+  onChange: (scheme: LinuxColorScheme, prefersLight: boolean) => void,
   bus: MessageBus = sessionBus(),
 ) {
   let closed = false;
   let changed = false;
   const report = (value: unknown) => {
-    if (!closed) onChange(decodeColorScheme(value));
+    let scheme = value;
+    // The deprecated Read method nests the value in a second variant.
+    while (scheme instanceof Variant) scheme = scheme.value;
+    if (!closed) onChange(decodeColorScheme(scheme), scheme === PREFER_LIGHT);
   };
   const onMessage = (message: Message) => {
     if (
