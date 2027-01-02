@@ -490,25 +490,36 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   );
 });
 
-/** Only the highlighted row can open a tooltip, so the others mount none once theirs has faded out. */
+/**
+ * Only the highlighted row can open a tooltip, so the others mount none once theirs has faded out.
+ * A row passed during key repeat mounts none either: inserting nodes restyles the whole page under
+ * :has() rules in custom theme CSS.
+ */
 function ItemDescription({ item, isActive }: { item: ComposerCommandItem; isActive: boolean }) {
   // Read conditionally: a dismissal must not re-render the other rows.
   const dismissed = isActive && use(DescriptionDismissedContext);
   const descriptionRef = useRef<HTMLSpanElement>(null);
+  const [rested, setRested] = useState(false);
   const [truncated, setTruncated] = useState(false);
   const [popupMounted, setPopupMounted] = useState(false);
+  if (!isActive && (rested || truncated)) {
+    // A tooltip that mounts already open skips its fade and slides in from the window's corner.
+    setRested(false);
+    setTruncated(false);
+  }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the rendered description so only cut-off text gets a tooltip
   useLayoutEffect(() => {
-    const description = descriptionRef.current;
-    if (!isActive || !description) {
-      // A tooltip that mounts already open skips its fade and slides in from the window's corner.
-      setTruncated(false);
-      return;
+    if (!isActive) return;
+    if (!rested) {
+      const timer = window.setTimeout(() => setRested(true), 150);
+      return () => window.clearTimeout(timer);
     }
+    const description = descriptionRef.current;
+    if (!description) return;
     const measure = () => setTruncated(description.scrollWidth > description.clientWidth);
     measure();
     return observeResize(description, measure);
-  }, [isActive]);
+  }, [isActive, rested]);
 
   const open = isActive && truncated && !dismissed;
   if (open && !popupMounted) setPopupMounted(true);
@@ -517,7 +528,7 @@ function ItemDescription({ item, isActive }: { item: ComposerCommandItem; isActi
     dir: item.type === "path" ? "ltr" : "auto",
     className: "min-w-0 flex-1 truncate text-left text-secondary-label text-xs",
   };
-  if (!isActive && !popupMounted) return <span {...spanProps}>{item.description}</span>;
+  if (!(isActive && rested) && !popupMounted) return <span {...spanProps}>{item.description}</span>;
   return (
     <Tooltip
       open={open}
