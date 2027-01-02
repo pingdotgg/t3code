@@ -166,12 +166,12 @@ export function PendingReviewCommentCard({
 /** The conversations on one diff line. Resolved ones hide behind their authors' avatars. */
 export function InlineReviewThreads({
   threads,
-  collapsed,
+  deferred,
   renderThread,
 }: {
   threads: ReadonlyArray<PullRequestReviewThread>;
-  /** Whether the file is folded. The viewer still mounts its annotations, with no row to show. */
-  collapsed: boolean;
+  /** Set for a folded file. The viewer still mounts its annotations, with no row to show. */
+  deferred: boolean;
   renderThread: (
     thread: PullRequestReviewThread,
     hidden: boolean,
@@ -186,8 +186,8 @@ export function InlineReviewThreads({
     setShown(new Set([...shown, ...open.map((thread) => thread.id)]));
   }
   // Stays set when the file folds again, so its cards keep loaded comments and open editors.
-  const [hasOpened, setHasOpened] = useState(!collapsed);
-  if (!collapsed && !hasOpened) setHasOpened(true);
+  const [hasOpened, setHasOpened] = useState(!deferred);
+  if (!deferred && !hasOpened) setHasOpened(true);
   const resolved = threads.filter((thread) => thread.isResolved);
   const expanded = resolved.every((thread) => shown.has(thread.id));
   const authors = new Map<string, PullRequestActor | null>();

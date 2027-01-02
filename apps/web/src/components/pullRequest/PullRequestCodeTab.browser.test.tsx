@@ -379,6 +379,12 @@ it("leaves another file's conversation alone during a review and still marks Shi
       ],
     },
   ];
+  reviewThreads.push({
+    ...reviewThreads[0]!,
+    id: "later",
+    path: "early-1.test.ts",
+    comments: [{ ...reviewThreads[0]!.comments[0]!, id: "c2", body: "Later question" }],
+  });
   await using screen = await render(tab(0, null, undefined, undefined, reviewThreads), {
     container,
   });
@@ -386,7 +392,9 @@ it("leaves another file's conversation alone during a review and still marks Shi
   const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
   const lines = screen.getByText("three()", { exact: true });
   await expect.element(checkboxes.nth(3)).toBeInTheDocument();
-  expect(mocks.conversationRenders, "comments drawn in a file that never opened").toBe(0);
+  expect(container.textContent, "comments drawn in a file that never opened").not.toContain(
+    "Later question",
+  );
   await expand.first().click();
   await expect.element(screen.getByRole("button", { name: "Open · 1 comment" })).toBeVisible();
   // The checkbox is slotted into a shadow root, where Playwright's hit test rejects pointer clicks.
@@ -412,26 +420,30 @@ it("leaves another file's conversation alone during a review and still marks Shi
 });
 
 it("opens a file on its latest conversation and keeps the reply box through a fold", async () => {
-  const { tab } = setup({ paged: false });
+  const { tab } = setup({ paged: true });
+  mocks.shortPages = true;
   const reviewTab = (body: string, isResolved = false) => {
+    const thread = (path: string, text: string, resolved: boolean) => ({
+      id: path,
+      path,
+      line: 3,
+      side: "right" as const,
+      isResolved: resolved,
+      isOutdated: false,
+      comments: [
+        {
+          id: path,
+          author: { login: "r", name: null, avatarUrl: null },
+          body: text,
+          createdAt: "2026-09-01T00:00:00Z",
+          url: null,
+        },
+      ],
+    });
+    // The first file with a conversation is drawn early, so the second one is under test.
     const element = tab(0, null, undefined, undefined, [
-      {
-        id: "thread",
-        path: "a.ts",
-        line: 3,
-        side: "right",
-        isResolved,
-        isOutdated: false,
-        comments: [
-          {
-            id: "c1",
-            author: { login: "r", name: null, avatarUrl: null },
-            body,
-            createdAt: "2026-09-01T00:00:00Z",
-            url: null,
-          },
-        ],
-      },
+      thread("early-0.ts", "Hi", false),
+      thread("late.ts", body, isResolved),
     ]);
     const view = element.props.detail;
     return cloneElement(element, {
@@ -448,9 +460,11 @@ it("opens a file on its latest conversation and keeps the reply box through a fo
   const container = document.createElement("div");
   container.className = "flex h-[700px] w-[900px]";
   await using screen = await render(reviewTab("First wording"), { container });
-  const expand = screen.getByRole("button", { name: "Expand diff", exact: true });
+  const folded = screen.getByRole("button", { name: "Expand diff", exact: true });
+  const expand = folded.nth(1);
   const collapse = screen.getByRole("button", { name: "Collapse diff", exact: true });
-  await expect.element(expand).toBeVisible();
+  // Both pages have loaded, so the rows no longer move.
+  await expect.element(folded.nth(3)).toBeVisible();
 
   await screen.rerender(reviewTab("Latest wording"));
   await expand.click();
@@ -461,7 +475,7 @@ it("opens a file on its latest conversation and keeps the reply box through a fo
   const box = input.element();
 
   await collapse.click();
-  await expect.element(expand).toBeVisible();
+  await expect.element(collapse).not.toBeInTheDocument();
   await screen.rerender(reviewTab("Latest wording", true));
   await expand.click();
   await expect.element(screen.getByRole("button", { name: "Resolved · 1 comment" })).toBeVisible();
