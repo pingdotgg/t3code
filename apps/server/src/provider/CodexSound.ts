@@ -92,6 +92,7 @@ export function codexSoundResult(item: McpItem): { item: McpItem; resource?: Cod
   return { item: hasWav ? codexSoundDeliveryFailure(item, "save") : item };
 }
 
+// The caller's scope owns the file: it is removed when that scope closes, unless keep() ran.
 export const saveCodexSound = Effect.fn("CodexSound.save")(
   function* (clip: CodexSoundClip, attachmentsDir: string, threadId: string) {
     const id = createAttachmentId(threadId, ".wav");
@@ -109,10 +110,10 @@ export const saveCodexSound = Effect.fn("CodexSound.save")(
     const response = yield* HttpClient.get(clip._meta["openai/downloadUrl"]);
     if (response.status !== 200) return;
     let keep = false;
-    const file = yield* fs.open(path, { flag: "wx+", mode: 0o600 });
     yield* Effect.addFinalizer(() =>
       keep ? Effect.void : fs.remove(path, { force: true }).pipe(Effect.ignore),
     );
+    const file = yield* fs.open(path, { flag: "wx+", mode: 0o600 });
     let bytes = 0;
     yield* response.stream.pipe(
       Stream.takeWhile((chunk) => (bytes += chunk.byteLength) <= clip.size),
@@ -121,10 +122,8 @@ export const saveCodexSound = Effect.fn("CodexSound.save")(
     if (bytes !== clip.size) return;
     yield* file.seek(0n, "start");
     if (!(yield* isCodexAudio(file, ".wav", bytes))) return;
-    keep = true;
-    return { path, attachment };
+    return { path, attachment, keep: () => void (keep = true) };
   },
-  Effect.scoped,
   Effect.timeout("60 seconds"),
   Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
   Effect.provideService(HttpClient.TracerDisabledWhen, () => true),

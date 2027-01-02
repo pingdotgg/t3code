@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { settleCheckout, startedOnlyGit } from "./settleCheckout.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
@@ -1047,6 +1048,112 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
   ).pipe(Effect.provide(layerTest)),
 );
 
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("settling new worktrees", () => {
+  it.effect("shows an edit in a new worktree's first second without Git re-reading its files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "same-size.txt", "before\n");
+        yield* fileSystem.symlink("same-size.txt", path.join(cwd, "link"));
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "files"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "new");
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "new",
+        });
+
+        // Git re-reads every file stamped in its index's own second or later.
+        const index = yield* git(worktreePath, ["rev-parse", "--git-path", "index"]);
+        const indexSecond = Math.floor(NodeFS.statSync(index).mtimeMs / 1000);
+        const entries = yield* git(worktreePath, ["ls-files", "--debug"]);
+        const seconds = [...entries.matchAll(/mtime: (\d+):/g)].map((match) => Number(match[1]));
+        assert.lengthOf(seconds, 3);
+        assert.isBelow(Math.max(...seconds), indexSecond);
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+
+        yield* writeTextFile(worktreePath, "same-size.txt", "edited\n");
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "M same-size.txt");
+      }),
+    ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["post-checkout", "post-index-change"])(
+    "leaves a new worktree's file times to Git when it ran a %s hook",
+    (hook) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktrees = yield* makeTmpDir("git-worktrees-");
+          // Settled files carry a whole second. Git's own times do not.
+          const nanoseconds = (name: string) =>
+            NodeFS.statSync(path.join(worktrees, name, "README.md"), { bigint: true }).mtimeNs %
+            1_000_000_000n;
+          const create = (name: string) =>
+            driver.createWorktree({
+              cwd,
+              path: path.join(worktrees, name),
+              refName: initialBranch,
+              newRefName: name,
+            });
+
+          yield* create("without-hook");
+          const hookPath = path.join(cwd, ".git", "hooks", hook);
+          yield* fileSystem.makeDirectory(path.dirname(hookPath), { recursive: true });
+          yield* fileSystem.writeFileString(hookPath, "#!/bin/sh\nexit 0\n");
+          yield* fileSystem.chmod(hookPath, 0o755);
+          yield* create("with-hook");
+
+          assert.equal(nanoseconds("without-hook"), 0n);
+          assert.notEqual(nanoseconds("with-hook"), 0n);
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "settles a new worktree only on a whole Git trace, and leaves Git right when cancelled",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const root = path.join(yield* makeTmpDir("git-worktrees-"), "new");
+          const tracePath = path.join(path.dirname(root), "trace");
+          yield* git(cwd, ["worktree", "add", "--detach", root], { GIT_TRACE2_EVENT: tracePath });
+
+          const lines = (yield* fileSystem.readFileString(tracePath)).trimEnd().split("\n");
+          const accepted = (end: number) => startedOnlyGit(lines.slice(0, end).join("\n"), 1);
+          assert.isTrue(accepted(lines.length));
+          for (let end = 0; end < lines.length; end++) assert.isFalse(accepted(end));
+
+          const indexPath = yield* git(root, ["rev-parse", "--git-path", "index"]);
+          const copyPath = `${indexPath}.copy`;
+          const indexSecond = Math.floor(NodeFS.statSync(indexPath).mtimeMs / 1000);
+          const settling = yield* settleCheckout({ root, indexPath, indexSecond, copyPath }).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Fiber.interrupt(settling);
+
+          assert.isFalse(yield* fileSystem.exists(copyPath));
+          assert.equal(yield* git(root, ["status", "--porcelain"]), "");
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+});
+
 it.effect(
   "follows a checkout of an existing branch made outside the driver after refs were cached",
   () =>
@@ -1584,7 +1691,10 @@ describe("pullCurrentBranch", () => {
         const spawner = ChildProcessSpawner.make((command) =>
           Effect.gen(function* () {
             const handle = yield* delegate.spawn(command);
-            if (!ChildProcess.isStandardCommand(command) || !command.args.includes("fetch"))
+            if (
+              !ChildProcess.isStandardCommand(command) ||
+              !command.args.includes("--no-write-fetch-head")
+            )
               return handle;
             const commandCwd = String(command.options.cwd);
             if (commandCwd === targetPath) targetFetches++;
@@ -1799,12 +1909,13 @@ describe("pullCurrentBranch", () => {
           Effect.gen(function* () {
             if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
             const target = NodeFS.realpathSync.native(String(command.options.cwd)) === targetPath;
-            if (target && command.args.includes("pull")) {
+            const statusFetch = command.args.includes("--no-write-fetch-head");
+            if (target && command.args.includes("fetch") && !statusFetch) {
               events.push("pull-spawn");
               yield* Deferred.succeed(pullStarted, undefined);
             }
             const handle = yield* delegate.spawn(command);
-            if (target && command.args.includes("fetch")) {
+            if (target && statusFetch) {
               yield* Deferred.succeed(fetchStarted, undefined);
               yield* Deferred.await(releaseFetch);
               yield* handle.exitCode;
@@ -2013,28 +2124,39 @@ describe("pullCurrentBranch", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect("keeps an ignored file that the pulled commits would replace", () =>
-    Effect.gen(function* () {
-      const { cwd } = yield* cloneBehindRemote;
-      const fs = yield* FileSystem.FileSystem;
-      yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\n");
-      yield* writeTextFile(cwd, "remote.txt", "mine\n");
-      const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-      const driver = yield* makeGitVcsDriverCore();
+  it.effect.each(["stays", "is switched during the fetch"] as const)(
+    "keeps an ignored file that the pulled commits would replace when the branch %s",
+    (branch) =>
+      Effect.gen(function* () {
+        const { cwd } = yield* cloneBehindRemote;
+        const fs = yield* FileSystem.FileSystem;
+        yield* writeTextFile(cwd, ".git/info/exclude", "remote.txt\n");
+        yield* writeTextFile(cwd, "remote.txt", "mine\n");
+        if (branch !== "stays") {
+          const command = `git -C '${cwd}' switch -qc other && git-upload-pack`;
+          yield* git(cwd, ["config", "remote.origin.uploadpack", command]);
+        }
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        const driver = yield* makeGitVcsDriverCore();
 
-      const environment =
-        (yield* HostProcess.Platform) === "win32"
-          ? yield* HostProcess.Environment
-          : yield* environmentWithOlderGit;
+        const environment =
+          (yield* HostProcess.Platform) === "win32"
+            ? yield* HostProcess.Environment
+            : yield* environmentWithOlderGit;
 
-      const error = yield* driver
-        .pullCurrentBranch(cwd)
-        .pipe(Effect.flip, Effect.provideService(HostProcess.Environment, environment));
+        const error = yield* driver
+          .pullCurrentBranch(cwd)
+          .pipe(Effect.flip, Effect.provideService(HostProcess.Environment, environment));
 
-      assert.include(error.detail, "Untracked files would be overwritten by the pull.");
-      assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
-      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
-    }).pipe(Effect.provide(layerTest)),
+        assert.include(
+          error.detail,
+          branch === "stays"
+            ? "Untracked files would be overwritten by the pull."
+            : "The branch was switched during the pull",
+        );
+        assert.equal(yield* fs.readFileString(NodePath.join(cwd, "remote.txt")), "mine\n");
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("pulls projects in subfolders of one checkout at the same time", () =>
@@ -3399,13 +3521,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         label: "a refused key",
         sshMessage: "git@example.invalid: Permission denied (publickey).",
         expectedReason: "authentication_failed" as const,
-        expectedText: "(authentication_failed)",
+        expectedText:
+          "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry. (authentication_failed)",
       },
       {
         label: "an untrusted host key",
         sshMessage: "Host key verification failed.",
         expectedReason: "host_key_unverified" as const,
-        expectedText: "(host_key_unverified)",
+        expectedText:
+          "Git could not verify the remote host's SSH key. Connect with ssh on the server to check the key, then retry. (host_key_unverified)",
       },
     ])(
       "names $label rather than an unreachable remote",
@@ -9437,6 +9561,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           newRefName: "t3/collide",
         });
         assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), "t3/collide");
+
+        // When only the hook fails Git keeps the worktree, and only a retry of that launch takes it.
+        const fileSystem = yield* FileSystem.FileSystem;
+        const hook = path.join(cwd, ".git/hooks/post-checkout");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-checkout",
+          "#!/bin/sh\necho x >> runs\nexit 1\n",
+        );
+        yield* fileSystem.chmod(hook, 0o755);
+        const launch = (launchId: string, newRefName = "t3/hook") =>
+          driver.createWorktree(
+            { cwd, path: null, refName: initialBranch, newRefName },
+            { launchId },
+          );
+        yield* Effect.flip(launch("one"));
+        yield* Effect.flip(launch("remade", "t3/remade"));
+        yield* fileSystem.writeFileString(hook, "#!/bin/sh\necho x >> runs\n");
+        assert.equal((yield* Effect.flip(launch("two"))).reason, "branch_already_exists");
+        // Overlapping retries: one takes the worktree, the other finds its branch in use.
+        const retries = [Effect.result(launch("one")), Effect.result(launch("one"))];
+        const results = yield* Effect.all(retries, { concurrency: "unbounded" });
+        const [resumed, ...others] = results.filter(Result.isSuccess);
+        assert.isDefined(resumed);
+        assert.lengthOf(others, 0);
+        const { worktree } = resumed.success;
+        assert.equal(yield* fileSystem.readFileString(path.join(worktree.path, "runs")), "x\nx\n");
+
+        // A worktree that somebody else made at the same path is not the one the launch left.
+        const format = ["for-each-ref", "--format=%(worktreepath)", "refs/heads/t3/remade"];
+        const remade = yield* git(cwd, format);
+        yield* git(cwd, ["worktree", "remove", "--force", remade]);
+        yield* git(cwd, ["worktree", "add", remade, "t3/remade"]);
+        const refused = yield* Effect.flip(launch("remade", "t3/remade"));
+        assert.equal(refused.reason, "branch_already_exists");
       }),
     );
 
@@ -12847,6 +13006,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           })
           .pipe(Effect.flip);
         assert.deepInclude(error, { reason: "push_rejected_non_fast_forward" });
+      }),
+    );
+
+    it.effect("says a push could not reach the remote repository", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const missing = NodePath.join(repo.cwd, "missing-remote");
+        yield* git(repo.cwd, ["remote", "set-url", "origin", missing]);
+
+        const error = yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(Effect.flip);
+
+        assert.deepInclude(error, { reason: "remote_unreachable" });
+        assert.include(error.detail, "Git could not access the remote repository.");
+        assert.notInclude(error.detail, "missing-remote");
       }),
     );
 
