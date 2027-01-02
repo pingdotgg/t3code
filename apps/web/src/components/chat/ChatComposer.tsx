@@ -23,7 +23,7 @@ import {
   runtimeModeDenial,
 } from "./runtimeModeConfig";
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
-import { usePrimaryEnvironmentId } from "../../state/environments";
+import { readEnvironment, usePrimaryEnvironmentId } from "../../state/environments";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   importPastedComposerText,
@@ -281,7 +281,11 @@ import { rememberCopiedComposerAttachments } from "~/lib/copiedComposerAttachmen
 import { useThreadContextDrop, threadContextDropTargetProps } from "./threadContextDrag";
 import { droppedThreadContextRecord } from "./threadContextDrop.logic";
 import { readThreadShell } from "~/state/entities";
-import { useLinkedEnvironments } from "~/state/peerLinks";
+import {
+  offersLinkedEnvironmentsAtom,
+  peerLinkEnvironment,
+  useLinkedEnvironments,
+} from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { threadContextAttachment } from "~/lib/threadContextAttachment";
 import {
@@ -4616,13 +4620,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         invalidatePendingSubmit(targetKey);
       if (importResult._tag === "Failure" && isActive()) {
         const error = squashAtomCommandFailure(importResult);
+        const here = readEnvironment(environmentId)?.label ?? environmentId;
+        const there = readEnvironment(ref.environmentId)?.label ?? ref.environmentId;
         toastManager.add({
           type: "error",
           title: gt`Unable to read the dropped thread`,
           description:
             isEnvironmentRequestInvalidError(error) &&
             error.reason === "thread_transcript_too_large"
-              ? gt`This thread exceeds the attachment size limit. Try a shorter thread.`
+              ? appAtomRegistry.get(offersLinkedEnvironmentsAtom(environmentId)) &&
+                appAtomRegistry.get(peerLinkEnvironment.link.permissionAtom(environmentId)) &&
+                appAtomRegistry.get(offersLinkedEnvironmentsAtom(ref.environmentId))
+                ? gt`This thread is too large to attach. Link ${{ here }} to ${{ there }} in Settings → ${{ page: gt`Environments` }}, then drop it again to add it as a reference.`
+                : gt`This thread exceeds the attachment size limit. Try a shorter thread.`
               : gt`Check that its environment is connected and up to date, then try again.`,
         });
       }
