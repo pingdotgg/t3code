@@ -6,7 +6,7 @@ import {
   captainRequestsByThread,
   captainRequestText,
   captainRowThreadKey,
-  canRemoveFromCaptain,
+  captainRowRemoval,
   captainCounts,
   captainCountsText,
   captainThreadModel,
@@ -705,7 +705,11 @@ function AgentRowBody(props: {
       : row.childThreadId !== null
         ? { environmentId: tree.environmentId, threadId: row.childThreadId }
         : null;
-  const captain = tree.parentShell?.captain ? tree.parentShell : null;
+  const captainRef = tree.parentShell?.captain
+    ? { environmentId: tree.environmentId, threadId: tree.parentShell.id }
+    : null;
+  const removable =
+    tree.canMoveThreads && captainRef !== null ? captainRowRemoval(row, captainRef) : null;
   const request = tree.requestByThread.get(captainRowThreadKey(row, tree.environmentId) ?? "");
   const pr = tree.parentShell?.captain
     ? presentThreadLinkedPullRequests(row.childShell?.pullRequests ?? [], messages)
@@ -818,10 +822,7 @@ function AgentRowBody(props: {
       }
       stop={props.stop}
       menuActions={[
-        ...(tree.canMoveThreads &&
-        captain !== null &&
-        childShell !== null &&
-        canRemoveFromCaptain(childShell, captain.id)
+        ...(removable !== null
           ? [
               {
                 id: "remove-from-captain",
@@ -829,8 +830,8 @@ function AgentRowBody(props: {
                 image: "square.stack.3d.up",
                 onPress: () =>
                   void moveThreadToCaptain(
-                    { environmentId: tree.environmentId, id: childShell.id },
-                    { from: captain.id },
+                    { environmentId: removable.environmentId, id: removable.threadId },
+                    { from: captainRef! },
                     messages,
                   ),
               },

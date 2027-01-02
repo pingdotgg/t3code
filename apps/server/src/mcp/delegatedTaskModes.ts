@@ -156,3 +156,11 @@ export function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
     ? input.task
     : `Act as the ${input.role} sub-agent for this task.\n\n${input.task}`;
 }
+
+export function taskReplayConflict() {
+  return new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message:
+      "This clientRequestId was already used for a different task. Use a new clientRequestId.",
+  });
+}
