@@ -18,5 +18,11 @@ export function searchIconNames(
     if (matches.length === ICON_SEARCH_LIMIT) break;
     if (name !== filter && name.includes(filter)) matches.push(name);
   }
+  if (matches.length === 0) {
+    // A Lucide component name such as GitPullRequest has no separators.
+    const compact = filter.replaceAll("-", "");
+    const component = names.find((name) => name.replaceAll("-", "") === compact);
+    if (component) return [component];
+  }
   return matches;
 }

@@ -25,3 +25,12 @@ it("finds digit-sort icons by their lucide.dev names", () => {
 
   expect(searchIconNames(names, "arrow-down-0-1")).toEqual(["arrow-down-01"]);
 });
+
+it("finds Lucide component names pasted into the picker", () => {
+  const names = ["git-pull-request", "arrow-down-01", "grid-2x-2", "database"];
+
+  expect(searchIconNames(names, "GitPullRequest")).toEqual(["git-pull-request"]);
+  expect(searchIconNames(names, "ArrowDown01")).toEqual(["arrow-down-01"]);
+  expect(searchIconNames(names, "Grid2x2")).toEqual(["grid-2x-2"]);
+  expect(searchIconNames(names, "DataBase")).toEqual(["database"]);
+});
