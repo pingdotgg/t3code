@@ -253,6 +253,7 @@ export function UnresolvedChip(props: { label: string; tooltip: string; copyMark
       label={props.label}
       state="unresolved"
       aria-label={gt`Unavailable context, ${{ label: props.label }}`}
+      data-line-selectable=""
       data-markdown-copy={props.copyMarkdown}
       tooltip={props.tooltip}
     />
