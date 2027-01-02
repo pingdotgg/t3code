@@ -5,7 +5,7 @@ import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
 
 // No default size: inside a Button the parent's svg rule sizes the glyph.
-const spinnerVariants = cva("motion-safe:visible-animate-spin", {
+const spinnerVariants = cva("", {
   variants: {
     size: {
       xs: "size-3",
@@ -26,16 +26,18 @@ function Spinner({
   size,
   tone,
   ...props
-}: React.ComponentPropsWithoutRef<typeof LoaderCircleIcon> & VariantProps<typeof spinnerVariants>) {
+}: React.ComponentPropsWithoutRef<"span"> & VariantProps<typeof spinnerVariants>) {
   const gt = useGT();
   return (
-    <LoaderCircleIcon
+    <span
       aria-label={gt`Loading`}
       ref={observeVisibleAnimation}
-      className={cn(spinnerVariants({ size, tone }), className)}
+      className={cn("block size-fit shrink-0 motion-safe:visible-animate-spin", className)}
       role="status"
       {...props}
-    />
+    >
+      <LoaderCircleIcon aria-hidden className={spinnerVariants({ size, tone })} />
+    </span>
   );
 }
 

@@ -124,7 +124,7 @@ export function LinkedThread(props: {
       ? {
           id: "connecting",
           variant: "info",
-          icon: <Spinner size="sm" />,
+          icon: <Spinner size="xs" />,
           title: gt`Connecting to ${{ label }}…`,
         }
       : connectState.phase === "unreachable"

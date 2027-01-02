@@ -1538,7 +1538,7 @@ function InboxRowItem({
       {answered !== null ? (
         <CheckIcon aria-hidden className="size-3.5 shrink-0 text-success" />
       ) : pending !== null ? (
-        <Spinner className="size-3.5 shrink-0" />
+        <Spinner size="sm" />
       ) : (
         <ItemGlyph item={row.item} />
       )}
@@ -1798,7 +1798,7 @@ function InboxPreview({
                       <span dir="auto" className="min-w-0 flex-1 truncate">
                         {choice.value}
                       </span>
-                      {isPending ? <Spinner className="size-3.5" /> : null}
+                      {isPending ? <Spinner size="sm" /> : null}
                     </span>
                     {choice.description === null ? null : (
                       <span dir="auto" className="line-clamp-2 text-xs text-muted-foreground">

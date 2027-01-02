@@ -475,7 +475,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
           />
         }
       >
-        <Spinner className="size-3 shrink-0" />
+        <Spinner size="xs" />
         <span className="truncate">
           <T>Background setup</T>
         </span>
