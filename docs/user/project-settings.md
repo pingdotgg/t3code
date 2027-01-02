@@ -26,6 +26,7 @@ Enable **Settings → Source control & issues → Automatically pull** for clean
 Open **Settings → Scheduled tasks**. Choose a new thread each run, continue one conversation or start fresh in the same thread. **Queue** waits for an active turn. **Steer or start** sends during it where supported. Settle the target to hide it. Archiving blocks runs and deleting it deletes bound tasks.
 
 - **Once** uses your local time and catches up when the server returns. Recurring fixed times use the environment's time zone. A slot more than ten minutes late is missed.
+- Runs that start a thread use the task's **Permissions**, or Supervised while its provider does not offer them. Runs in an existing thread use that thread's permissions.
 - Use **Run now** to test (except webhooks). Pause or resume from the list. Successful silent checks can settle without a notification.
 
 ### Webhook automations

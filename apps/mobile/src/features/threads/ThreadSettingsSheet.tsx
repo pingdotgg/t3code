@@ -115,6 +115,7 @@ import type { AppBarSearch } from "../../components/ui/AppBar";
 import { ModelRow } from "./ThreadSettingsRows";
 import {
   compatibleRuntimeModeForChoices,
+  RUNTIME_MODE_CHOICES,
   runtimeModeChoicesForSupportedModes,
   withManagedRuntimeModeLimits,
   withProviderRuntimeModeLimits,
@@ -131,6 +132,7 @@ import {
   providerSectionIsCollapsed,
 } from "./thread-settings-sheet-state";
 import { formatProviderUpdateRequiredNotice } from "@t3tools/client-runtime/providerUpdateRequiredModels";
+import { scheduledTaskRuntimeModeNotice } from "@t3tools/client-runtime/scheduled-task-runtime-mode";
 import type { MessageResolver } from "../../i18n/messages";
 
 /** Keep measured size changes stable; let catalog mutations return underflowing filtered lists to the top. */
@@ -306,6 +308,8 @@ type ThreadSettingsSessionProps = {
   readonly environmentId: EnvironmentId | null;
   readonly projectId: ProjectId | null;
   readonly cwd: string | null;
+  /** Set for a scheduled task: the folder it runs in. The sheet then keeps the task's mode. */
+  readonly scheduledTaskCwd?: string | null;
   readonly lockedProviderInstanceId?: ProviderInstanceId;
   readonly providerSwitchAwaitsWorktree?: boolean;
   readonly providerGroups: ReadonlyArray<ProviderGroup>;
@@ -351,6 +355,7 @@ type ThreadSettingsSessionValue = {
   readonly toggleFavorite: (option: ModelOption) => void;
   readonly runtimeMode: RuntimeMode | undefined;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
+  readonly runtimeModeNotice: string | false | undefined;
   readonly onUpdateRuntimeMode: ((mode: RuntimeMode) => void) | undefined;
   readonly noModel: NoModelChoice | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -515,19 +520,26 @@ function ThreadSettingsSessionProvider(
     selections: props.selectedModel?.options,
   });
   const promptTraits = getPromptControlledTraits(displayedDescriptors, props.prompt);
+  const isScheduledTask = props.scheduledTaskCwd !== undefined;
+  const limitsCwd = isScheduledTask ? props.scheduledTaskCwd : props.cwd;
+  // A task's model can leave the catalog; its provider still says which modes it offers.
+  const provider = config?.providers.find(
+    (entry) => entry.instanceId === props.selectedModel?.instanceId,
+  );
+  const offered = (isScheduledTask ? provider : appliedModel)?.supportedRuntimeModes;
   // The sheet mounts when it opens, which asks again once the last answer is a few seconds old.
   const runtimeModeLimitsFor = (model: ModelOption | null) =>
-    props.environmentId && props.cwd && model
+    props.environmentId && limitsCwd && model
       ? serverEnvironment.providerRuntimeModeLimits({
           environmentId: props.environmentId,
-          input: { instanceId: model.selection.instanceId, cwd: props.cwd },
+          input: { instanceId: model.selection.instanceId, cwd: limitsCwd },
         })
       : null;
   const appliedRuntimeModeLimits = useEnvironmentQuery(runtimeModeLimitsFor(appliedModel)).data
     ?.limits;
   const runtimeModeChoices = withProviderRuntimeModeLimits(
     withManagedRuntimeModeLimits(
-      runtimeModeChoicesForSupportedModes(appliedModel?.supportedRuntimeModes),
+      runtimeModeChoicesForSupportedModes(offered),
       [config?.managedPolicy],
       messages,
     ),
@@ -535,7 +547,12 @@ function ThreadSettingsSessionProvider(
     messages,
   );
   const compatibleRuntimeMode =
-    props.runtimeMode && compatibleRuntimeModeForChoices(props.runtimeMode, runtimeModeChoices);
+    props.runtimeMode &&
+    compatibleRuntimeModeForChoices(props.runtimeMode, runtimeModeChoices, isScheduledTask);
+  const runtimeModeNotice =
+    isScheduledTask &&
+    props.runtimeMode &&
+    scheduledTaskRuntimeModeNotice(props.runtimeMode, offered, appliedRuntimeModeLimits, messages);
 
   const applyOptionChange = (id: string, value: string | boolean) => {
     const descriptor = displayedDescriptors.find((entry) => entry.id === id);
@@ -596,6 +613,7 @@ function ThreadSettingsSessionProvider(
         const mode = compatibleRuntimeModeForChoices(
           props.runtimeMode,
           runtimeModeChoicesForSupportedModes(selection.supportedRuntimeModes),
+          isScheduledTask,
         );
         if (mode !== props.runtimeMode) props.onUpdateRuntimeMode?.(mode);
       }
@@ -618,6 +636,7 @@ function ThreadSettingsSessionProvider(
     providerGroups,
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
+    runtimeModeNotice,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     noModel: props.noModel && {
       ...props.noModel,
@@ -1008,7 +1027,7 @@ function ThreadSettingsOptionsItem(props: {
               isLast
               label={gt({ context: "agent permission mode setting" })`Runtime`}
               value={(() => {
-                const label = session.runtimeModeChoices.find(
+                const label = RUNTIME_MODE_CHOICES.find(
                   (choice) => choice.mode === session.runtimeMode,
                 )?.label;
                 return label === undefined ? undefined : m(label);
@@ -1022,6 +1041,11 @@ function ThreadSettingsOptionsItem(props: {
                 onPress: () => session.onUpdateRuntimeMode?.(choice.mode),
               }))}
             />
+            {session.runtimeModeNotice ? (
+              <Text className="px-4 pb-3 text-sm text-foreground-muted">
+                {session.runtimeModeNotice}
+              </Text>
+            ) : null}
           </Animated.View>
         )}
       </Animated.View>

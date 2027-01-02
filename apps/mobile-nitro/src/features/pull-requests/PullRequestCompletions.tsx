@@ -27,7 +27,7 @@ const LIMIT = 6;
 const SEARCH_DELAY_MS = 250;
 const NO_OPTIONS = Atom.make(AsyncResult.initial<PullRequestFilterOptions, never>(false));
 
-function useDebounced<A>(value: A, delayMs: number): A {
+export function useDebounced<A>(value: A, delayMs: number): A {
   const [debounced, setDebounced] = useState(value);
   // Follows `value` after it holds still for `delayMs`.
   useEffect(() => {
