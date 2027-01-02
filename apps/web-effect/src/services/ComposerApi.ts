@@ -425,8 +425,15 @@ export class ComposerApi extends Context.Service<
      * under. Both stay as they are when `to` already holds a draft of its own.
      */
     readonly moveDraft: (from: string, to: string) => Effect.Effect<void>;
-    /** Part of apps/web's draftHasUnsentWork: content, context, review comments or pasted keys. */
+    /**
+     * Part of apps/web's draftHasUnsentWork: content, context, review comments or pasted keys,
+     * in this tab's unsaved edits or in a draft another tab saved.
+     */
     readonly holdsUnsentWork: (key: string) => Effect.Effect<boolean>;
+    /** A composer's edits while they wait for typing to pause, as apps/web's store holds them. */
+    readonly holdUnsavedEdits: (key: string, draft: () => StoredDraft) => Effect.Effect<void>;
+    /** Runs while a composer edits `key`; once it stops, the edits still unsaved are saved. */
+    readonly saveUnsavedEditsOnClose: (key: string) => Stream.Stream<never>;
     /**
      * The composer's save: images still uploading keep their bytes in the draft, as apps/web's.
      * When storage can't hold them, the draft is kept without them; answers those images' ids,
@@ -777,9 +784,25 @@ const hasDraftContent = (draft: StoredDraft | null): draft is StoredDraft =>
   draft !== null &&
   (draft.text.trim().length > 0 || draft.attachments.length > 0 || (draft.files ?? []).length > 0);
 
+// A composer's edits not saved yet, by key: this tab's live draft, as apps/web's store keeps it.
+// Each is read only when a close or a save needs it, so typing builds none.
+const unsavedDrafts = new Map<string, () => StoredDraft>();
+
+/**
+ * Whether the saved draft is unsent work: this tab's own once its edits are saved, else one
+ * another tab changed since, as apps/web's hasComposerDraftFromAnotherTab.
+ */
+const holdsSavedDraft = (key: string) => {
+  const unsaved = unsavedDrafts.get(key);
+  if (unsaved === undefined) return hasDraftContent(readStoredDraft(key));
+  if (hasDraftContent(unsaved())) return true;
+  const stored = Option.getOrNull(draftStore(key).read());
+  return hasDraftContent(stored) && !Equal.equals(stored, draftBaselines.get(key) ?? null);
+};
+
 /** Whether a draft holds anything of the user's that moving or clearing it would lose. */
 const holdsDraft = (registry: AtomRegistry.AtomRegistry | null, key: string) =>
-  hasDraftContent(readStoredDraft(key)) ||
+  holdsSavedDraft(key) ||
   !isEmptyDraftContext(readDraftContext(key)) ||
   (registry !== null && (hasReviewComments(registry, key) || hasPendingKeys(registry, key)));
 
@@ -1405,6 +1428,7 @@ const make = Effect.gen(function* () {
   );
 
   const saveDraft = Effect.fn("ComposerApi.saveDraft")(function* (key: string, draft: StoredDraft) {
+    unsavedDrafts.delete(key);
     const merged = yield* mergedDraft(key, draft);
     if (Option.isNone(merged)) return;
     if (yield* writeDraft(key, merged.value))
@@ -1426,6 +1450,8 @@ const make = Effect.gen(function* () {
     key: string,
     draft: StoredDraft,
   ) {
+    const unsaved = unsavedDrafts.get(key);
+    if (unsaved !== undefined && Equal.equals(unsaved(), draft)) unsavedDrafts.delete(key);
     const merged = yield* mergedDraft(key, draft);
     if (Option.isNone(merged)) return { unsaved: [], saved: true, warn: false };
     const saved = (written: StoredDraft) =>
@@ -2775,6 +2801,20 @@ const make = Effect.gen(function* () {
       return holdsDraft(registry, key);
     }),
     persistDraft,
+    holdUnsavedEdits: (key, draft) =>
+      Effect.sync(() => {
+        let built: StoredDraft | undefined;
+        unsavedDrafts.set(key, () => (built ??= draft()));
+      }),
+    saveUnsavedEditsOnClose: (key) =>
+      Stream.callback<never>(() =>
+        Effect.addFinalizer(() =>
+          Effect.suspend(() => {
+            const draft = unsavedDrafts.get(key);
+            return draft === undefined ? Effect.void : Effect.ignore(persistDraft(key, draft()));
+          }),
+        ),
+      ),
     listStash: readStash,
     stash,
     saveStash: Effect.fn("ComposerApi.saveStash")(function* (input) {

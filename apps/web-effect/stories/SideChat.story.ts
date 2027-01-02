@@ -17,7 +17,7 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
 import { AppRoute, threadRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
-import { storedLocally } from "../testkit/FakeBrowser.ts";
+import { storedLocally, writeFromAnotherTab } from "../testkit/FakeBrowser.ts";
 import { HtmlRenderEvent, MountHtmlRender } from "../src/components/thread/frames.ts";
 import { MountPromptEditor } from "../src/components/composer/promptEditor/PromptEditor.ts";
 import type { PromptEditorEvent } from "../src/components/composer/promptEditor/PromptEditor.ts";
@@ -240,6 +240,64 @@ it.effect(
     }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
 );
 
+const sidePrompt = Locator.inside(
+  Locator.attr("data-side-chat-pane"),
+  Locator.attr("data-composer-prompt", "true"),
+);
+const closeSideChat = HtmlLocator.role("button", { name: /^Close( side chat)?$/ });
+const savedSideDrafts = (drafts: Readonly<Record<string, unknown>>) =>
+  JSON.stringify({
+    state: {
+      draftsByThreadKey: drafts,
+      draftThreadsByThreadKey: {},
+      logicalProjectDraftThreadKeyByLogicalProjectKey: {},
+    },
+    version: 9,
+  });
+
+it.effect(
+  "closing a side chat keeps it while another tab holds its draft, as apps/web (#70294)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Mine"));
+      yield* TestClock.adjust("300 millis");
+      yield* writeFromAnotherTab(
+        "t3code:composer-drafts:v1",
+        savedSideDrafts({
+          [`${PRIMARY_ENVIRONMENT_ID}:${SIDE}`]: { prompt: "From the other tab", attachments: [] },
+        }),
+      );
+      // This tab clears its own and closes before the composer's next save.
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited(""));
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      assert.isDefined(server.shell.thread(SIDE));
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
+);
+
+it.effect(
+  "closing a side chat right after clearing its draft here discards it, as apps/web (#70294)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      yield* TestClock.adjust("300 millis");
+      // Cleared, and closed before the composer's next save.
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited(""));
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      yield* TestClock.adjust("300 millis");
+      assert.isUndefined(server.shell.thread(SIDE));
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
+);
+
 it.effect("an unlisted side chat whose load failed says so instead of a blank pane", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -421,4 +479,22 @@ it.effect(
       assert.deepStrictEqual(yield* attached("thread-1"), ["shot.png"]);
     }).pipe(Effect.provide(openSideChat(sideChatTurn, captures.desktop)));
   },
+);
+
+it.effect(
+  "closing a side chat while typing keeps its draft and the side chat, as apps/web (#70038)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      // Closed before typing pauses.
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      assert.isDefined(server.shell.thread(SIDE));
+      const { local = {} } = yield* storedLocally;
+      assert.include(local["t3code:composer-drafts:v1"] ?? "", "Check the clamp bounds");
+    }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
 );
