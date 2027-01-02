@@ -112,6 +112,8 @@ export const WrappedHistory = Schema.Struct({
   countsPaths: Schema.optionalKey(Schema.Literal(1)),
   /** Set since `serverReply` is sent. A saved year without it is read again. */
   marksServerReplies: Schema.optionalKey(Schema.Literal(1)),
+  /** Set once older T3 threads have finished restoring. A saved year without it is read again. */
+  threadsRestored: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 

@@ -35,7 +35,7 @@ export interface WrappedAtomOptions {
   readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
   readonly server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms>,
-    "configValueAtom" | "usageSummary" | "wrappedHistory"
+    "configValueAtom" | "legacyThreadMigration" | "usageSummary" | "wrappedHistory"
   >;
 }
 
@@ -233,9 +233,18 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           const isReplacing =
             session !== null &&
             session._tag !== "Failure" &&
-            result.waiting &&
-            (history.marksServerReplies !== 1 ||
-              (history.spend !== undefined && history.spend.byQuarterHour === undefined));
+            (result.waiting
+              ? history.marksServerReplies !== 1 ||
+                history.threadsRestored !== 1 ||
+                history.countsPaths !== 1 ||
+                history.namesRetired !== 1 ||
+                (history.spend !== undefined && history.spend.byQuarterHour === undefined)
+              : history.threadsRestored !== 1 &&
+                Option.getOrNull(
+                  AsyncResult.value(
+                    get(options.server.legacyThreadMigration({ environmentId, input: {} })),
+                  ),
+                )?.status === "running");
           return isReplacing ? "loading" : "ready";
         }
         if (session === null) {

@@ -1063,6 +1063,14 @@ function hiddenTagsOf(settings: ThreadListSettings): ReadonlyArray<string> | nul
   return tags.length > 0 ? tags : null;
 }
 
+const hasCompleteWrappedHistory = (history: WrappedHistory) =>
+  history.fromThreads !== 1 &&
+  history.namesRetired === 1 &&
+  history.countsPaths === 1 &&
+  history.threadsRestored === 1 &&
+  history.spend?.byDay !== undefined &&
+  history.spend.items.every(({ d }) => d !== undefined);
+
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
  * session's own options so only one config subscription opens per environment.
@@ -1944,16 +1952,19 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
+      staleTimeMs: 0,
+      isFinal: (history) =>
+        hasCompleteWrappedHistory(history) &&
+        history.marksServerReplies === 1 &&
+        history.spend?.byQuarterHour !== undefined,
+      refreshTrigger: ({ environmentId }) =>
+        Atom.make(
+          (get) =>
+            Option.getOrNull(AsyncResult.value(get(legacyThreadMigrationFamily(environmentId))))
+              ?.status ?? null,
+        ),
       execute: (input, _emit, saved) => {
-        const complete = Option.filter(
-          saved,
-          ({ fromThreads, namesRetired, countsPaths, spend }) =>
-            fromThreads !== 1 &&
-            namesRetired === 1 &&
-            countsPaths === 1 &&
-            spend?.byDay !== undefined &&
-            spend.items.every(({ d }) => d !== undefined),
-        );
+        const complete = Option.filter(saved, hasCompleteWrappedHistory);
         return Option.isSome(complete) &&
           complete.value.marksServerReplies === 1 &&
           complete.value.spend?.byQuarterHour !== undefined
