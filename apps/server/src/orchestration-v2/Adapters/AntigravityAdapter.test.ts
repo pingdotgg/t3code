@@ -1998,6 +1998,44 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps a turn open for a steer that lands while its expired hold is checked", () =>
+    Effect.gen(function* () {
+      const holdCheckStarted = yield* Deferred.make<void>();
+      const releaseHoldCheck = yield* Deferred.make<void>();
+      let checks = 0;
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          watchPromptOutcome: () =>
+            Effect.succeed(() =>
+              Effect.gen(function* () {
+                checks += 1;
+                if (checks !== 2) return undefined;
+                yield* Deferred.succeed(holdCheckStarted, undefined);
+                yield* Deferred.await(releaseHoldCheck);
+                return undefined;
+              }),
+            ),
+        },
+      );
+      const turn = yield* agy.thread.startTurn("chart");
+      yield* agy.awaitPromptSettled();
+      yield* TestClock.adjust("30 minutes");
+      yield* Deferred.await(holdCheckStarted);
+      yield* turn.steer("Skip the fetch");
+      yield* Deferred.succeed(releaseHoldCheck, undefined);
+      yield* TestClock.adjust("1 second");
+
+      yield* agy.send(u.cmdDone(agy.command));
+      yield* agy.send(u.msg("Skipped it."));
+      yield* agy.send(AGY_USAGE);
+      yield* agy.releaseSteer;
+      yield* TestClock.adjust("3 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.include(agy.harness.assistantText(turn), "Skipped it.");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   const abortAfter = (reason: string) =>
     `E1218 09:20:17.230196  80 errorreport.go:271] write /private/session: ${reason}\nSIGABRT: abort\n` +
     "x".repeat(180000);
