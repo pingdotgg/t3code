@@ -128,4 +128,40 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...turnsStarted(3),
     ),
   );
+
+  const hearsOfLogin = [
+    ...give(login),
+    Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+    Story.emit(sent("first", "I have the login thread.")),
+    ...turnEnds,
+    Story.when(Thread.removeFromCaptain(login)),
+  ];
+
+  it.effect("a thread that finished more work before it came back is news", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...turnEnds,
+      ...hearsOfLogin,
+      Story.when(Thread.send(login, "add a test")),
+      Story.turnStarts(login),
+      Story.emit(Provider.turnCompleted(login)),
+      ...give(login),
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+      Story.emit(sent("again", "The login thread has a test now.")),
+      ...turnEnds,
+      ...turnsStarted(3),
+    ),
+  );
+
+  it.effect("a thread taken back by mistake comes back without a turn", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...turnEnds,
+      ...hearsOfLogin,
+      ...give(login),
+      ...turnsStarted(2),
+    ),
+  );
 });

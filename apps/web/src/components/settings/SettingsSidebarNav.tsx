@@ -155,6 +155,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const activePath = SETTINGS_DETAIL_PAGE_PARENTS[pathname] ?? pathname;
   const searchInputRef = useRef<HTMLInputElement>(null);
   const compactSearchButtonRef = useRef<HTMLButtonElement>(null);
+  const tabPressedRef = useRef(false);
   const [query, setQuery] = useState("");
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
@@ -305,7 +306,9 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   };
 
   const handleNavKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229) return;
+    const isComposing = event.nativeEvent.isComposing || event.keyCode === 229;
+    tabPressedRef.current = event.key === "Tab" && !event.ctrlKey && !isComposing;
+    if (event.key !== "Escape" || isComposing) return;
     if (isSearching && event.target instanceof Node && event.currentTarget.contains(event.target)) {
       event.preventDefault();
       event.stopPropagation();
@@ -326,7 +329,11 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       role="navigation"
       onKeyDown={handleNavKeyDown}
       onBlur={(event) => {
-        if (!isSearching && !event.currentTarget.contains(event.relatedTarget)) {
+        const movedByTab = tabPressedRef.current;
+        tabPressedRef.current = false;
+        // Tabbing out drops a search so it does not cover the focused control. Focus that moves
+        // any other way, such as to a toast or the command palette, keeps the typed text.
+        if ((!isSearching || movedByTab) && !event.currentTarget.contains(event.relatedTarget)) {
           setCompactSearchOpen(false);
         }
       }}
