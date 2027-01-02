@@ -943,6 +943,18 @@ export const make = Effect.gen(function* () {
     return yield* getEntry(environmentId);
   });
 
+  // On restart the old relay would lose its pin before the local backend could claim it.
+  // Keep the id pending for sign-out in case another window saves an account route.
+  const dropShadowedRelay = Effect.fn("EnvironmentRegistry.dropShadowedRelay")(function* (
+    platform: ConnectionCatalogEntry,
+  ) {
+    const { environmentId } = platform.target;
+    const stored = yield* storage.list;
+    if (stored.some((target) => target.environmentId === environmentId && fromOtherRelay(target))) {
+      yield* dropMigratedRelay(environmentId, platform);
+    }
+  });
+
   const installPlatformRegistration = Effect.fn("EnvironmentRegistry.installPlatformRegistration")(
     function* (registration: PlatformConnectionRegistration) {
       const registered = connectionRegistrationCatalogEntry(registration);
@@ -1006,28 +1018,29 @@ export const make = Effect.gen(function* () {
               Option.isSome(stored) && !Equal.equals(stored.value, registration.credential);
           }
 
-          if (persisted) {
-            const removed = yield* registrations
-              .remove(target.environmentId, { preservePin: true })
-              .pipe(
-                Effect.tap(() =>
-                  Ref.update(persistedEnvironmentIds, (current) => {
-                    const next = new Set(current);
-                    next.delete(target.environmentId);
-                    return next;
-                  }),
-                ),
-                Effect.as(true),
-                Effect.catch((error) =>
-                  Effect.logWarning(
-                    "Could not remove a persisted registration shadowed by a platform environment.",
-                    {
-                      environmentId: target.environmentId,
-                      error,
-                    },
-                  ).pipe(Effect.as(false)),
-                ),
-              );
+          if (persisted || deferredDrops.has(target.environmentId)) {
+            const removal = persisted
+              ? registrations.remove(target.environmentId, { preservePin: true })
+              : dropShadowedRelay(entry);
+            const removed = yield* removal.pipe(
+              Effect.as(true),
+              Effect.catch((error) =>
+                Effect.logWarning(
+                  "Could not remove a persisted registration shadowed by a platform environment.",
+                  {
+                    environmentId: target.environmentId,
+                    error,
+                  },
+                ).pipe(Effect.as(false)),
+              ),
+            );
+            if (removed && persisted) {
+              yield* Ref.update(persistedEnvironmentIds, (current) => {
+                const next = new Set(current);
+                next.delete(target.environmentId);
+                return next;
+              });
+            }
             applied &&= removed;
           }
 
@@ -1580,6 +1593,8 @@ export const make = Effect.gen(function* () {
         if ((entry.pinned === true) === pinned) {
           return;
         }
+        // Storage may still have been unavailable when the local backend appeared.
+        if (pinned && deferredDrops.has(environmentId)) yield* dropShadowedRelay(entry);
         yield* registrations.setPinned(environmentId, pinned);
         yield* Ref.update(pinnedEnvironmentIds, (current) => {
           const next = new Set(current);

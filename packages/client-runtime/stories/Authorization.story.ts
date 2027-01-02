@@ -410,9 +410,10 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
-  it.effect.each(["remote", "now local"] as const)(
+  it.effect.each(["remote", "now local", "local restart"] as const)(
     "keeps other machines usable when startup cannot remove a migrated relay (%s)",
     (ownership) => {
+      const isLocal = ownership !== "remote";
       const local = Story.Host.define("local-machine", {
         label: "Local",
         httpBaseUrl: "https://local-machine.example.test",
@@ -447,7 +448,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.do("no wrong-relay attempt", (state) => {
           expect(state.relay.connectCalls).toEqual([]);
         }),
-        ...(ownership === "now local"
+        ...(isLocal
           ? [
               Story.Client.setPlatformPrimary(other),
               Story.settle(2),
@@ -455,8 +456,11 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
               Story.Connection.setPrRoutingPermission(other, "read"),
             ]
           : []),
+        ...(ownership === "local restart"
+          ? [Story.Client.restart(), Story.Client.awaitConnected(local, { minGeneration: 1 })]
+          : []),
         Story.Relay.signOut(),
-        ...(ownership === "now local"
+        ...(isLocal
           ? [
               Story.Connection.expectEntry(other, {
                 targetTag: "PrimaryConnectionTarget",
@@ -466,10 +470,8 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
             ]
           : []),
         Story.do("drop the old account's routes when the write recovers", (state) => {
-          expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(
-            ownership === "remote",
-          );
-          expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(ownership === "now local");
+          expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(!isLocal);
+          expect(state.storage.pinnedEnvs.has(other.environmentId)).toBe(isLocal);
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
           expect(state.storage.credentials.has("via-old-relay")).toBe(false);
         }),
