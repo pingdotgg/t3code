@@ -641,6 +641,18 @@ export function readEnvironmentThreadGroupsEnabled(environmentId: EnvironmentId)
   );
 }
 
+/** Whether the thread is a captain on a server that keeps its icon. */
+export function readCanSetCaptainIcon({
+  captain,
+  environmentId,
+}: Pick<EnvironmentThreadShell, "captain" | "environmentId">): boolean {
+  return (
+    captain != null &&
+    appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+      .captainIcons === true
+  );
+}
+
 /** Whether the environment's Labs → T3 Captains setting is on. */
 export function readEnvironmentCaptainsEnabled(environmentId: EnvironmentId): boolean {
   return (

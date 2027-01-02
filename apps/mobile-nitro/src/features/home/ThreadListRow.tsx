@@ -111,6 +111,11 @@ import {
   removeThreadFromGroup,
 } from "./threadGroupActions.ts";
 import {
+  captainIconMenu,
+  captainIconOf,
+  captainIconOfMenu,
+} from "@t3tools/client-runtime/captain-icon";
+import {
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -125,8 +130,10 @@ import {
 import {
   moveThreadToCaptain,
   readCaptainClaims,
+  setCaptainIcon,
   setThreadCaptain,
 } from "../thread/threadCaptainActions.ts";
+import { CaptainIcon } from "./ThreadGroupEditSheet.tsx";
 import { threadPrBadge } from "./threadPrBadge.ts";
 import { rememberActiveThreadSearch } from "./threadSearchHistory.ts";
 import {
@@ -1571,6 +1578,11 @@ function ThreadListRowView(props: ThreadRowData) {
           snoozedUntil === undefined ? false : Actions.snoozeThread(thread, snoozedUntil),
         );
     }
+    const nextIcon = captainIconOfMenu(id);
+    if (nextIcon !== undefined) {
+      void setCaptainIcon({ environmentId: thread.environmentId, threadId: thread.id }, nextIcon);
+      return;
+    }
     const captain = captainOfMenu(
       id,
       appAtomRegistry.get(environmentThreadShells.listedCaptainsAtom),
@@ -1666,6 +1678,10 @@ function ThreadListRowView(props: ThreadRowData) {
         config?.environment.capabilities.threadProjectFromScratch === true,
       canGroupThreads,
       captain: captainMenuState(thread, config?.settings.captainsEnabled === true),
+      captainIcons:
+        thread.captain && config?.environment.capabilities.captainIcons === true
+          ? captainIconMenu(m)
+          : null,
       captainMove:
         canOperate && config?.settings.captainsEnabled === true
           ? captainMoveMenu(
@@ -1849,6 +1865,7 @@ function ThreadListRowView(props: ThreadRowData) {
         )
       : !inFolder);
   const selectionCheckbox = renderSelectionCheckbox(replacesProjectIcon);
+  const captainIcon = captainIconOf(thread);
   const cardLayout = grouped
     ? sidebarPane
       ? SIDEBAR_GROUP_CARD_CONTAINER_LAYOUT
@@ -1894,7 +1911,15 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
-            ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
+            ...(replacesProjectIcon
+              ? { projectIconReplacement: selectionCheckbox }
+              : captainIcon
+                ? {
+                    projectIconReplacement: (
+                      <CaptainIcon icon={captainIcon} size={PROJECT_ICON_SIZE} />
+                    ),
+                  }
+                : {}),
           },
           theme,
           m,
@@ -2162,6 +2187,7 @@ function threadRowMenu(input: {
   /** True offers ending the role, false offers taking it. */
   readonly captain: boolean | undefined;
   readonly captainMove: ReturnType<typeof captainMoveMenu>;
+  readonly captainIcons: ReturnType<typeof captainIconMenu> | null;
   readonly threadGroups: ReadonlyArray<ThreadGroup>;
   readonly resolve: MessageResolver;
 }): MenuEntry[] {
@@ -2274,6 +2300,16 @@ function threadRowMenu(input: {
             id: "leave-captain",
             title: m(msg("Remove from captain")),
             image: "square.stack.3d.up",
+          },
+        ]),
+    ...(input.captainIcons === null
+      ? []
+      : [
+          {
+            id: input.captainIcons.id,
+            title: input.captainIcons.title,
+            image: "square.stack.3d.up",
+            subactions: input.captainIcons.choices,
           },
         ]),
     ...(input.captain === undefined

@@ -19,6 +19,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { CaptainIcon } from "@t3tools/contracts/orchestrationV2";
 import * as Result from "effect/Result";
 import { msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
@@ -60,6 +61,25 @@ async function sendCaptain(
     );
   }
   return false;
+}
+
+/** Sets a captain's icon, or with null goes back to its default. */
+export async function setCaptainIcon(
+  { environmentId, threadId }: ScopedThreadRef,
+  captainIcon: CaptainIcon | null,
+) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    { environmentId, input: { threadId, captainIcon } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  alert(
+    m(msg("Could not change the captain icon")),
+    errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+      m(msg("Check the connection and try again.")),
+  );
 }
 
 async function askAboutGroup(offer: CaptainGroupOffer) {

@@ -10,6 +10,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
+import { useCaptainIconDialog } from "../components/captainIconDialogStore";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -52,6 +53,7 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readEnvironmentCaptainsEnabled,
+  readCanSetCaptainIcon,
   readProjects,
   readThreadShell,
 } from "../state/entities";
@@ -213,6 +215,7 @@ export function useThreadActionMenu(input: {
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
         captain: captainMenuState(thread, readEnvironmentCaptainsEnabled(thread.environmentId)),
+        canSetCaptainIcon: readCanSetCaptainIcon(thread),
         captains: readCaptainsFor([thread]),
         canLeaveCaptain: runBy !== null,
         branch: thread.branch ?? null,
@@ -300,6 +303,9 @@ export function useThreadActionMenu(input: {
         case "make-captain":
         case "end-captain":
           void setThreadCaptain(threadRef, action === "make-captain");
+          return;
+        case "captain-icon":
+          useCaptainIconDialog.setState({ captain: thread });
           return;
         case "leave-captain":
           if (runBy !== null) void moveToCaptain([threadRef], { from: runBy });

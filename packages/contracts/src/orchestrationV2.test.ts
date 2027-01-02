@@ -29,6 +29,7 @@ import {
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  ThreadCaptain,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
@@ -797,6 +798,14 @@ describe("thread stream text-delta contract", () => {
       acceptTextDeltas: true,
     });
   });
+});
+
+it("reads captains without an icon, and ones with a mark from a newer client", () => {
+  const decode = Schema.decodeUnknownSync(ThreadCaptain);
+  const promotedAt = "2027-01-01T00:00:00.000Z";
+  expect(decode({ promotedAt })).toEqual({ promotedAt });
+  const icon = { kind: "t3", name: "not-drawn-yet" };
+  expect(decode({ promotedAt, icon })).toEqual({ promotedAt, icon });
 });
 
 describe("checkpoint scope and turn diff repository paths", () => {

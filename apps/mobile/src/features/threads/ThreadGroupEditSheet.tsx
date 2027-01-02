@@ -1,11 +1,15 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { captainMarkSvg } from "@t3tools/client-runtime/captain-icon";
 import {
   editedThreadGroup,
   groupIconNames,
   groupIconSvg,
   groupIconColorLabels,
 } from "@t3tools/client-runtime/thread-group-editor";
-import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import type {
+  CaptainIcon as CaptainIconValue,
+  ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { useGT, useMessages } from "gt-react-native";
@@ -26,6 +30,14 @@ export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; siz
     <SvgXml xml={groupIconSvg(icon)} width={size} height={size} />
   ) : (
     <ProjectIconGlyphView glyph={icon} size={size} />
+  );
+}
+
+export function CaptainIcon({ icon, size }: { icon: CaptainIconValue; size: number }) {
+  return icon.kind === "t3" ? (
+    <SvgXml xml={captainMarkSvg(icon.name)} width={size} height={size} />
+  ) : (
+    <ThreadGroupIcon icon={icon} size={size} />
   );
 }
 

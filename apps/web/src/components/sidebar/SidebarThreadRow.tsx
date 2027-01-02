@@ -87,6 +87,7 @@ import {
   environmentThreadShells,
   threadEnvironment,
 } from "../../state/threads";
+import { captainIconOf } from "@t3tools/client-runtime/captain-icon";
 import {
   captainCounts,
   captainCountsText,
@@ -156,6 +157,7 @@ import {
   type SnoozePreset,
 } from "../Sidebar.snooze";
 import { useQuietThreadShell } from "../../state/entities";
+import { CaptainIcon } from "../CaptainIcon";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
@@ -1731,6 +1733,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     />
   ) : null;
+  const icon = captainIconOf(thread);
+  const captainIcon = icon ? <CaptainIcon icon={icon} className="size-4.5" /> : null;
   const compactEnvironment =
     props.environmentLabel === null ? null : (
       <SharedTooltipTrigger
@@ -1920,6 +1924,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {captainIcon}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -2205,6 +2210,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             )}
             {outline && shows("projectIcon") ? projectFavicon : null}
             {draftIndicator}
+            {captainIcon}
             {title}
             {outline ? (
               // The title keeps most of the line: a long machine name truncates first.

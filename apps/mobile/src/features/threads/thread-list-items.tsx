@@ -24,6 +24,7 @@ import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
+import { environmentServerConfigsAtom } from "../../state/server";
 import {
   captainRequestThreadsAtom,
   environmentThreadShells,
@@ -95,7 +96,7 @@ import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
-import { ThreadGroupIcon } from "./ThreadGroupEditSheet";
+import { CaptainIcon, ThreadGroupIcon } from "./ThreadGroupEditSheet";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import { groupIconFallbacks, sameProjects } from "@t3tools/client-runtime/state/project-grouping";
 import type {
@@ -146,6 +147,11 @@ import {
 } from "./threadGroupActions";
 import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 import {
+  captainIconMenu,
+  captainIconOf,
+  captainIconOfMenu,
+} from "@t3tools/client-runtime/captain-icon";
+import {
   captainMenuState,
   captainMoveMenu,
   captainOfMenu,
@@ -160,6 +166,7 @@ import {
 import {
   captainClaimEnvironmentsAtom,
   moveThreadToCaptain,
+  setCaptainIcon,
   setThreadCaptain,
 } from "./threadCaptainActions";
 import {
@@ -2008,6 +2015,14 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : null,
     [captainClaims, listedCaptains, m, props.captainsEnabled, thread],
   );
+  const keepsCaptainIcons = useAtomValue(
+    environmentServerConfigsAtom,
+    (configs) => configs.get(thread.environmentId)?.environment.capabilities.captainIcons === true,
+  );
+  const captainIcons = useMemo(
+    () => (captain && keepsCaptainIcons ? captainIconMenu(m) : null),
+    [captain, keepsCaptainIcons, m],
+  );
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
     () => [
@@ -2035,6 +2050,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ...(linkedCaptain === null
         ? []
         : [{ id: "leave-captain", title: gt`Remove from captain`, image: "square.stack.3d.up" }]),
+      ...(captainIcons === null
+        ? []
+        : [
+            {
+              id: captainIcons.id,
+              title: captainIcons.title,
+              image: "square.stack.3d.up",
+              subactions: [...captainIcons.choices],
+            },
+          ]),
       ...(captain === undefined
         ? []
         : [
@@ -2049,6 +2074,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       canMarkUnread,
       captain,
       captainMove,
+      captainIcons,
       linkedCaptain,
       gt,
       m,
@@ -2266,6 +2292,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "turn-into-project") void turnThreadIntoProject(thread);
       if (nativeEvent.event === "make-captain" || nativeEvent.event === "end-captain") {
         void setThreadCaptain(thread, nativeEvent.event === "make-captain", m);
+        return;
+      }
+      const captainIcon = captainIconOfMenu(nativeEvent.event);
+      if (captainIcon !== undefined) {
+        void setCaptainIcon(thread, captainIcon, m);
         return;
       }
       const target = captainOfMenu(
@@ -2613,13 +2644,20 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const captainIcon = captainIconOf(thread);
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
       layout={
         props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
       }
-      projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
+      projectIconReplacement={
+        replacesProjectIcon ? (
+          selectionCheckbox
+        ) : captainIcon ? (
+          <CaptainIcon icon={captainIcon} size={metrics.projectIconSize} />
+        ) : undefined
+      }
       error={
         showsError
           ? {

@@ -6448,6 +6448,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} branch changed before the metadata update could be applied.`,
       });
     }
+    if (command.type === "thread.metadata.update" && command.captainIcon !== undefined) {
+      const refuse = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      if (thread.captain == null) return yield* refuse("This thread is not a captain.");
+      if (
+        command.captainIcon?.kind === "monogram" &&
+        countProjectMonogramGraphemes(command.captainIcon.text, graphemeSegmenter()) > 2
+      ) {
+        return yield* refuse("Captain monograms must contain at most two characters.");
+      }
+    }
     if (command.type === "thread.metadata.update" && command.expectedEmpty === true) {
       const runCount = yield* projectionStore
         .getRunCount(command.threadId)
@@ -7373,6 +7388,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
+            ...(command.captainIcon === undefined || thread.captain == null
+              ? {}
+              : { captain: { ...thread.captain, icon: command.captainIcon ?? undefined } }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
             ...(command.linkedPullRequest === undefined
               ? {}
@@ -18596,7 +18614,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let { thread } = input.projection;
     // A stopped captain works on nothing, and it cannot say so itself.
     if (thread.captain?.status !== undefined) {
-      thread = { ...thread, captain: { promotedAt: thread.captain.promotedAt } };
+      const { status: _status, ...captain } = thread.captain;
+      thread = { ...thread, captain };
       yield* emitEvent({
         type: "thread.tags-updated",
         threadId: thread.id,

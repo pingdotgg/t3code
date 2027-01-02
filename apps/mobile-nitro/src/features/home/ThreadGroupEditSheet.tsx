@@ -1,9 +1,11 @@
+import { captainMarkSvg } from "@t3tools/client-runtime/captain-icon";
 import {
   editedThreadGroup,
   groupIconColorLabels,
   groupIconNames,
   groupIconSvg,
 } from "@t3tools/client-runtime/thread-group-editor";
+import type { CaptainIcon as CaptainIconValue } from "@t3tools/contracts/orchestrationV2";
 import { ProjectIconColor, type ProjectIconOverride } from "@t3tools/contracts/project";
 import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
@@ -25,6 +27,12 @@ import { editThreadGroup, threadGroupDraft } from "./threadGroupActions.ts";
 export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; size: number }) {
   if (icon.kind !== "lucide") return <ThreadGroupGlyph icon={icon} size={size} />;
   const uri = "data:image/svg+xml," + encodeURIComponent(groupIconSvg(icon));
+  return <Image image={svgImageLoaderFor(uri, size * 3)} layout={{ width: size, height: size }} />;
+}
+
+export function CaptainIcon({ icon, size }: { icon: CaptainIconValue; size: number }) {
+  if (icon.kind !== "t3") return <ThreadGroupIcon icon={icon} size={size} />;
+  const uri = "data:image/svg+xml," + encodeURIComponent(captainMarkSvg(icon.name));
   return <Image image={svgImageLoaderFor(uri, size * 3)} layout={{ width: size, height: size }} />;
 }
 

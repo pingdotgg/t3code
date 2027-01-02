@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
+import type { CaptainIcon } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -228,6 +229,43 @@ describe("Spec: Captains", () => {
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnCompleted(captain)),
       status(undefined),
+    );
+  });
+
+  it.effect("keeps the icon the user gave a captain until they clear it or the role ends", () => {
+    const icon = (expected: CaptainIcon | undefined) =>
+      Story.shell(captain, (shell) => {
+        assert.deepStrictEqual(shell?.captain?.icon, expected);
+      });
+    const set = (captainIcon: CaptainIcon | null) =>
+      Story.when(Thread.updateMetadata(captain, { captainIcon }));
+    const mark = { kind: "t3", name: "star" } as const;
+    return story(
+      Story.when(Thread.create(captain)),
+      set(mark),
+      Story.rejected("OrchestratorDispatchError", /not a captain/),
+      Story.when(Thread.captain(captain, true)),
+      icon(undefined),
+      set(mark),
+      icon(mark),
+      set({ kind: "monogram", text: "ABC", color: "blue" }),
+      Story.rejected("OrchestratorDispatchError", /at most two characters/),
+      icon(mark),
+      set({ kind: "emoji", emoji: "🚀" }),
+      Story.when(Thread.send(captain, "ship the release")),
+      Story.turnStarts(captain),
+      Story.when(Thread.setStatus(captain, "Building both apps")),
+      Story.when(Thread.stop(captain)),
+      Story.call(Provider.interruptTurn),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnCompleted(captain)),
+      // Stop takes the status away, not the look.
+      icon({ kind: "emoji", emoji: "🚀" }),
+      set(null),
+      icon(undefined),
+      Story.shell(captain, (shell) => {
+        assert.isNotNull(shell?.captain ?? null);
+      }),
     );
   });
 

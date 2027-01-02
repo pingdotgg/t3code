@@ -20,6 +20,7 @@ import {
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { CaptainIcon } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
 import { msg, type M } from "gt-react-native";
@@ -62,6 +63,22 @@ async function sendCaptain(thread: ThreadRef, captain: boolean, m: M): Promise<b
     );
   }
   return false;
+}
+
+/** Sets a captain's icon, or with null goes back to its default. */
+export async function setCaptainIcon(thread: ThreadRef, captainIcon: CaptainIcon | null, m: M) {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    { environmentId: thread.environmentId, input: { threadId: thread.id, captainIcon } },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+  Dialog.alert(
+    m(msg("Could not change the captain icon")),
+    errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+      m(msg("Check the connection and try again.")),
+  );
 }
 
 function askAboutGroup(offer: CaptainGroupOffer) {
