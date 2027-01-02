@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -423,6 +424,35 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
         }),
       );
       assert.match(path.basename(accented), /^\d{4}-\d{2}-\d{2}-tim-kiem-skill-/);
+    }),
+  ),
+);
+
+it.effect.each([
+  {
+    name: "long",
+    key: (site: string) =>
+      `review-the-pull-request-for-broken-links-in-the-${site}-documentation-and-report-every-page-that-returns-an-error-together-with-the-page-that-links-to-it-first-attempt`,
+  },
+  { name: "short Japanese", key: (site: string) => `${site}のリンク切れを調べて報告する` },
+])("gives delegated tasks with $name request keys their own Scratch folders", ({ key }) =>
+  withScratch(() =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const { projectId } = yield* scratch.ensureScratchProject;
+      const folderFor = (site: string) =>
+        scratch.folderForThread({
+          projectId,
+          threadId: IdAllocator.derive.delegatedTaskThread({
+            commandId: CommandId.make(
+              `command:mcp:6f1c2f0e-5d0b-4a39-9a57-2f7f0c1f8f11:delegate-task:${encodeURIComponent(key(site))}`,
+            ),
+          }),
+          text: `Review the pull request for broken links in the ${site} docs`,
+        });
+      const first = Option.getOrThrow(yield* folderFor("server"));
+      const second = Option.getOrThrow(yield* folderFor("website"));
+      assert.notEqual(first, second);
     }),
   ),
 );

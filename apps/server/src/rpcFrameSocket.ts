@@ -3,6 +3,8 @@ import type * as NodeNet from "node:net";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import { isSocketFramePart, SOCKET_FRAME_PART_BYTES } from "@t3tools/shared/socketFrameParts";
 
+import { isZstdFrame } from "./socketFrameCodec.ts";
+
 type Send = NodeWS.WebSocket["send"];
 type SendOptions = Parameters<Send>[1];
 type SendCallback = NonNullable<Parameters<Send>[2]>;
@@ -39,6 +41,11 @@ class RpcFrameSocket extends NodeWS.WebSocket {
     options?: SendOptions | SendCallback,
     callback?: SendCallback,
   ): void {
+    // Compressed already. The extension stays for the frames the client sends.
+    if (typeof data === "object" && isZstdFrame(data)) {
+      super.send(data, { compress: false }, typeof options === "function" ? options : callback);
+      return;
+    }
     const connection: unknown = Reflect.get(this, "_socket");
     if (
       typeof data !== "string" ||
