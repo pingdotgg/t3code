@@ -990,6 +990,7 @@ export interface ProjectionStoreV2Shape {
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
+    options?: { readonly includeDeleted?: boolean },
   ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** The app-owned child threads that Stop can skip: no work of their own and no subagents. */
   readonly listIdleAppOwnedChildThreadIds: (
@@ -10975,13 +10976,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
     const listAppOwnedChildThreadIds: ProjectionStoreV2Shape["listAppOwnedChildThreadIds"] = (
       threadId,
+      options,
     ) =>
       sql<{ readonly thread_id: string }>`SELECT t.thread_id
         FROM orchestration_v2_projection_threads t
         WHERE CASE WHEN json_valid(t.payload_json)
             THEN json_extract(t.payload_json, '$.lineage.rootThreadId') END
             IN ${familyRootIds(threadId)}
-          AND t.deleted_at IS NULL
+          ${options?.includeDeleted ? sql`` : sql`AND t.deleted_at IS NULL`}
           AND json_extract(t.payload_json, '$.lineage.parentThreadId') = ${threadId}
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') = 'subagent'
           AND json_extract(t.payload_json, '$.creationSource') IS NOT 'provider'
