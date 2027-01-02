@@ -53,8 +53,10 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
   const [requested, setRequested] = useState(initialUrl);
   const [page, setPage] = useState<TunnelNavigation | null>(null);
   const [failed, setFailed] = useState(false);
-  const [failureCause, setFailureCause] = useState<TunnelFailureCause | undefined>(undefined);
+  const [failureCause, setFailureCause] = useState<TunnelFailureCause>();
   const accessUnavailable = useRef(false);
+  const disconnected = failureCause === "environment";
+  const outdated = failureCause === "outdated";
   const [debug, setDebug] = useState("");
   const [unsupported, setUnsupported] = useState<string | null>(null);
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
@@ -72,14 +74,12 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
     }
     accessUnavailable.current = false;
     setFailed(false);
-    setFailureCause(undefined);
     setRequested(next);
     webView.current?.loadUrl(next);
   };
   const retry = () => {
     accessUnavailable.current = false;
     setFailed(false);
-    setFailureCause(undefined);
     webView.current?.reload();
   };
   const pageColor = failed || tunnelOff || unsupported !== null ? null : page?.pageColor || null;
@@ -102,26 +102,24 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
         }
       : failed
         ? {
-            title:
-              failureCause === "outdated"
-                ? m(msg`Update T3 Code on ${{ environment: environmentLabel }}`)
-                : failureCause === "environment"
-                  ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
-                  : m(msg`Can't reach ${{ host: hostOf(current) }}`),
-            detail:
-              failureCause === "outdated"
+            title: outdated
+              ? m(msg`Update T3 Code on ${{ environment: environmentLabel }}`)
+              : disconnected
+                ? m(msg`Not connected to ${{ environment: environmentLabel }}`)
+                : m(msg`Can't reach ${{ host: hostOf(current) }}`),
+            detail: outdated
+              ? m(
+                  msg`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`,
+                )
+              : disconnected
                 ? m(
-                    msg`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`,
+                    msg`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`,
                   )
-                : failureCause === "environment"
+                : failureCause === "port"
                   ? m(
-                      msg`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`,
+                      msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
                     )
-                  : failureCause === "port"
-                    ? m(
-                        msg`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`,
-                      )
-                    : m(msg("This page couldn't load. Try again.")),
+                  : m(msg("This page couldn't load. Try again.")),
             retry: true,
           }
         : null;
@@ -163,10 +161,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
         environmentId={environmentId}
         url={initialUrl}
         onNavigationChange={(next) => {
-          if (next.loading) {
-            setFailed(false);
-            setFailureCause(undefined);
-          }
+          if (next.loading) setFailed(false);
           setPage(next);
         }}
         onAccess={(available) => {
@@ -174,7 +169,6 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
         }}
         onLoadError={(failure) => {
           if (failure.unsupported) return setUnsupported(failure.description);
-          const failedUrl = failure.url || requested;
           // A link to another port fails with that port's address, not the one typed earlier.
           if (failure.url) setRequested(failure.url);
           setDebug(failure.debug);
@@ -182,7 +176,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
           const tunnelCause =
             failure.cause ?? (accessUnavailable.current ? "environment" : undefined);
           accessUnavailable.current = false;
-          setFailureCause(isTunnelUrl(failedUrl) ? tunnelCause : undefined);
+          setFailureCause(isTunnelUrl(failure.url || requested) ? tunnelCause : undefined);
           setFailed(true);
         }}
       />
