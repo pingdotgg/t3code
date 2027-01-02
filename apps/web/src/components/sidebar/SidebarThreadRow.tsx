@@ -1062,8 +1062,11 @@ function ThreadRenameInput(props: {
       }}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
+      // The field always sits in the sidebar (and inside a captain card), so it follows the sidebar
+      // surface. Content-surface tokens (bg-card) diverge from the sidebar under custom themes and
+      // render as a jarring light box.
       className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
+        "min-w-0 flex-1 rounded-sm bg-sidebar px-1 text-sm font-medium text-sidebar-foreground outline-none ring-1 ring-inset ring-sidebar-border focus:ring-foreground",
         props.className,
       )}
     />
