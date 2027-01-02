@@ -441,13 +441,30 @@ describe("offline pull request cache", () => {
             now - 1_000,
           );
         }
-        yield* database.saveCache(environmentId, "pull-request", "row-top", 1, "x");
-        const countRow = sqlite
-          .prepare(
-            "SELECT COUNT(*) AS count FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'",
-          )
-          .get(environmentId) as { readonly count: number };
-        expect(countRow.count).toBe(256);
+        const count = () =>
+          sqlite
+            .prepare(
+              "SELECT COUNT(*) AS count FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'",
+            )
+            .get(environmentId)?.count;
+        // A run of small saves shares one prune, at the 32nd save.
+        for (let index = 1; index < 32; index += 1) {
+          yield* database.saveCache(environmentId, "pull-request", `top-${index}`, 1, "x");
+        }
+        expect(count()).toBe(257 + 31);
+        yield* database.saveCache(environmentId, "pull-request", "top-32", 1, "x");
+        expect(count()).toBe(256);
+
+        // A large save does not wait for the other 31.
+        insert.run(environmentId, "pull-request", "row-extra", "x", now - 1_000);
+        yield* database.saveCache(
+          environmentId,
+          "pull-request",
+          "large",
+          1,
+          "x".repeat(1024 * 1024),
+        );
+        expect(count()).toBe(256);
       }),
   );
 

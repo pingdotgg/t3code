@@ -319,6 +319,10 @@ export function readLaunchThreadRowSync(
 }
 
 /** At launch every environment reads these at the same time. */
+// Pruning reads every cached pull request row, so a run of small saves shares one prune, as on web.
+const PULL_REQUEST_PRUNE_BATCH_ROWS = 32;
+const PULL_REQUEST_PRUNE_BATCH_BYTES = 1024 * 1024;
+
 const GROUPED_KINDS: ReadonlySet<ClientCacheKind> = new Set(["shell", "server-config"]);
 
 interface GroupedRead {
@@ -506,6 +510,9 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
       return write(scope === ALL ? "clear-all-caches" : "clear-environment-cache", [scope], run);
     }).pipe(Effect.asVoid);
 
+  /** What each environment saved since its last prune. Absent until its first save in this process. */
+  const unpruned = new Map<EnvironmentId, { readonly rows: number; readonly bytes: number }>();
+
   const readGrouped = makeGroupedReads(readyPromise, async (sql, params) => {
     const ready = await readyPromise;
     // `withDatabase` reports why it did not open.
@@ -592,12 +599,11 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
         (environmentId, kind, cacheKey, schemaVersion, payload) =>
           write("save-cache", [`${environmentId}:${kind}`], async (database) => {
             // Bound offline PR caches to 32 MiB and 256 responses per environment; reject huge diffs that would evict everything.
-            if (
-              kind === "pull-request" &&
-              typeof payload === "string" &&
-              new TextEncoder().encode(payload).length > 4 * 1024 * 1024
-            )
-              return;
+            const pullRequestBytes =
+              kind === "pull-request" && typeof payload === "string"
+                ? new TextEncoder().encode(payload).length
+                : 0;
+            if (pullRequestBytes > 4 * 1024 * 1024) return;
             const save = async (transaction: SQLiteDatabase) => {
               await transaction.runAsync(
                 `INSERT INTO client_cache
@@ -615,6 +621,17 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
                 Date.now(),
               );
               if (kind === "pull-request") {
+                const batch = unpruned.get(environmentId);
+                const rows = (batch?.rows ?? 0) + 1;
+                const bytes = (batch?.bytes ?? 0) + pullRequestBytes;
+                if (
+                  batch !== undefined &&
+                  rows < PULL_REQUEST_PRUNE_BATCH_ROWS &&
+                  bytes < PULL_REQUEST_PRUNE_BATCH_BYTES
+                ) {
+                  unpruned.set(environmentId, { rows, bytes });
+                  return;
+                }
                 await transaction.runAsync(
                   `DELETE FROM client_cache WHERE environment_id = ? AND kind = 'pull-request'
                  AND cache_key IN (
@@ -632,6 +649,7 @@ const makeLazy = Effect.fnUntraced(function* (open: () => Promise<SQLiteDatabase
                   environmentId,
                   Date.now() - 30 * 24 * 60 * 60_000,
                 );
+                unpruned.set(environmentId, { rows: 0, bytes: 0 });
               }
             };
             await save(database);
