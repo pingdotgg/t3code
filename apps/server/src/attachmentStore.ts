@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import {
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
@@ -34,6 +35,11 @@ const THREAD_UUID_PATTERN = new RegExp(`^${ATTACHMENT_ID_UUID_PATTERN}$`);
 export const PENDING_ATTACHMENT_THREAD_SEGMENT = "pending";
 const PENDING_ATTACHMENT_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const PARTIAL_UPLOAD_MAX_AGE_MS = 60 * 60 * 1000;
+
+export function appendSvgExtension(name: string): string {
+  // Keep appended ".svg" within the 255-character attachment name contract.
+  return `${name.slice(0, splitsSurrogatePair(name, 251) ? 250 : 251).trimEnd()}.svg`;
+}
 
 export function toSafeThreadAttachmentSegment(threadId: string): string | null {
   const segment = threadId
