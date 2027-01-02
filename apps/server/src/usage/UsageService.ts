@@ -505,6 +505,13 @@ export const make = Effect.gen(function* () {
     addDedupeCounts(entry);
   };
   const setFileCache = (filePath: string, entry: CachedFile) => {
+    // Read possible copies before changing the cache so a failed read can be retried.
+    if (visitIndexed && !entry.indexed) {
+      const retainCopy = (path: string) => {
+        if (path !== filePath) fileCache.get(path)?.indexed?.retain();
+      };
+      for (const key of getFileMeta(entry).uniqueDedupeKeys) visitIndexed(key, retainCopy);
+    }
     const previous = fileCache.get(filePath);
     if (previous !== undefined) {
       removeDedupeCounts(previous);

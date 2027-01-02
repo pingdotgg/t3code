@@ -3586,6 +3586,39 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("deduplicates a copied request after a failed snapshot read", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const service = yield* UsageService.make;
+        const original = claudeLine(1, 1);
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, original));
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 1);
+        yield* restarted.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(`${transcript}-copy.jsonl`, original + claudeLine(2, 37));
+          await NodeFSP.rename(cachePath, `${cachePath}.away`);
+        });
+        const failed = yield* Effect.exit(restarted.readSummary(WINDOW));
+        assert.ok(Exit.isFailure(failed));
+        assert.match(String(failed.cause), /ENOENT/);
+        yield* Effect.promise(() => NodeFSP.rename(`${cachePath}.away`, cachePath));
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 38);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-retry-copy", home, settings })),
+      );
+    }),
+  );
+
   it.effect("accepts a touched snapshot but rejects a new snapshot ID", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
