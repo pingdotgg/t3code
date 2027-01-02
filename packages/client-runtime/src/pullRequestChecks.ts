@@ -4,6 +4,22 @@ import type {
   PullRequestDetail,
 } from "@t3tools/contracts/pullRequest";
 
+export function failedChecksClipboardText({
+  url,
+  checks,
+}: Pick<PullRequestDetail, "url" | "checks">) {
+  const failures = checks.filter(
+    (check) => check.status === "failure" && !check.placeholder && !check.unreported,
+  );
+  if (failures.length === 0) return null;
+  const lines = failures.map((check) => {
+    const name = check.name.replace(/[\r\n\u2028\u2029]+/gu, " ");
+    const link = check.url?.trim();
+    return link ? `❌ ${name} · ${link}` : `❌ ${name}`;
+  });
+  return `${url}\n\n${lines.join("\n")}`;
+}
+
 export function resolvePullRequestDetailChecks(
   detail: PullRequestDetail | null,
   checks: PullRequestChecks | null,

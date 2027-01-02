@@ -606,7 +606,7 @@ export function ThreadDetailsPrRow({
             {showChecks && checksRollup !== null ? (
               <PullRequestChecksPopover
                 checksState={checksRollup}
-                checks={detail.checks}
+                detail={detail}
                 variant="count"
                 render={
                   <ThreadDetailsControl

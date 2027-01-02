@@ -967,6 +967,7 @@
   "d87f14c8d9a1e099": "Overview",
   "bbb056dfb2f5537f": "Artifacts",
   "1fbb9b3b758e0d32": "Guide",
+  "3151a80d6b4fd3e3": "Copy failed checks",
   "abe99a26b344810d": "Approve workflows",
   "b0476c8482e006fa": [["count", "plural", { "one": [["count"], " waiting for approval"], "other": [["count"], " waiting for approval"] }]],
   "8b0e2886155800bd": ["Allow this ", ["term", "select", { "cr": "change request", "mr": "merge request", "other": "pull request" }], "'s workflows to run? Review the workflow changes first."],

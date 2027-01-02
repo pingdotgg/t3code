@@ -1,3 +1,4 @@
+import { CopyFailedChecksButton } from "./CopyFailedChecksButton";
 import { pullRequestCommentPreview } from "./pullRequestMarkdown.logic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
@@ -1216,6 +1217,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         openKey={`${viewKey}:checks`}
         title={gt({ context: "CI checks section" })`Checks`}
         name="checks"
+        actions={<CopyFailedChecksButton detail={detail} stale={checksStale} />}
         defaultOpen={false}
         revealCount={checksReveals}
       >

@@ -967,6 +967,7 @@
   "d87f14c8d9a1e099": "Översikt",
   "bbb056dfb2f5537f": "Artefakter",
   "1fbb9b3b758e0d32": "Guide",
+  "3151a80d6b4fd3e3": "Kopiera misslyckade kontroller",
   "abe99a26b344810d": "Godkänn arbetsflöden",
   "b0476c8482e006fa": [["count", "plural", { "one": [["count"], " väntar på godkännande"], "other": [["count"], " väntar på godkännande"] }]],
   "8b0e2886155800bd": ["Tillåta att arbetsflödena för den här ", ["term", "select", { "cr": "ändringsbegäran", "mr": "merge requesten", "other": "pull requesten" }], " körs? Granska ändringarna i arbetsflödena först."],

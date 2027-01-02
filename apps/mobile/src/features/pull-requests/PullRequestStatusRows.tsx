@@ -1,3 +1,5 @@
+import { failedChecksClipboardText } from "@t3tools/client-runtime/pull-request-checks";
+import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
@@ -13,6 +15,7 @@ import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import * as Dialog from "../../components/ui/Dialog";
 import { Menu } from "../../components/ui/Menu";
 import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestCardRow } from "./PullRequestControls";
@@ -123,6 +126,23 @@ export function PullRequestStatusMenu(props: RowProps) {
   );
 }
 
+function CopyFailedChecksRow({ pr }: { readonly pr: PullRequestDetail }) {
+  const gt = useGT();
+  const failures = failedChecksClipboardText(pr);
+  if (failures === null) return null;
+  return (
+    <PullRequestCardRow
+      title={gt`Copy failed checks`}
+      icon="doc.on.doc"
+      onPress={async () => {
+        if (!(await tryCopyTextWithHaptic(failures, { target: "failed checks" }))) {
+          Dialog.alert(gt`Could not copy`, gt`Try again.`);
+        }
+      }}
+    />
+  );
+}
+
 export function PullRequestChecksRow(props: RowProps) {
   const linked = parsePullRequestAnchor(props.params.navigationUrl)?.kind === "checks";
   const [expanded, setExpanded] = useState(linked);
@@ -155,6 +175,7 @@ export function PullRequestChecksRow(props: RowProps) {
           exiting={PR_ROW_EXIT}
           className="pl-8"
         >
+          <CopyFailedChecksRow pr={props.pr} />
           {props.pr.state === "open" && props.pr.checks.some(isFailingCheck) ? (
             <PullRequestAgentRow {...props} task="feedback" title={gt`Fix failing checks`} />
           ) : null}

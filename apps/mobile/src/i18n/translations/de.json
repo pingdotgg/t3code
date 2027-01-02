@@ -967,6 +967,7 @@
   "d87f14c8d9a1e099": "Übersicht",
   "bbb056dfb2f5537f": "Artefakte",
   "1fbb9b3b758e0d32": "Leitfaden",
+  "3151a80d6b4fd3e3": "Fehlgeschlagene Prüfungen kopieren",
   "abe99a26b344810d": "Workflows genehmigen",
   "b0476c8482e006fa": [["count", "plural", { "one": [["count"], " wartet auf Genehmigung"], "other": [["count"], " warten auf Genehmigung"] }]],
   "8b0e2886155800bd": [
