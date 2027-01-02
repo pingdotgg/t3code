@@ -415,6 +415,11 @@ interface PendingPiPrompt {
 /** Writes the checked option values and any attachment text as the one string a Pi dialog returns. */
 type PiAnswerEncoder = (entries: ReadonlyArray<string>) => string;
 
+interface PiExtensionQuestion {
+  readonly question: OrchestrationV2UserInputQuestion;
+  readonly encodeAnswer?: PiAnswerEncoder;
+}
+
 /**
  * The ask_user_question extension misreads typed text sent as a select value, so a custom answer
  * picks the select's last "Type something." line and answers the input dialog that follows.
@@ -2200,9 +2205,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method === "select" && turn !== null
             ? piAskUserSingleSelectQuestion(nativeRequestId, title, event, turn.toolArgs)
             : undefined;
+        // ask_user runs alone, so while it is open it is the last call that started.
+        const askUserArgs =
+          lastStartedTool?.toolName === "ask_user" && openTools.has(lastStartedTool.toolCallId)
+            ? turn?.toolArgs.get(lastStartedTool.toolCallId)
+            : undefined;
         const extensionQuestion =
           askUser === undefined && turn !== null && (method === "select" || method === "input")
-            ? piExtensionQuestion(nativeRequestId, method, title, event, turn.toolArgs)
+            ? piExtensionQuestion(nativeRequestId, method, title, event, turn.toolArgs, askUserArgs)
             : undefined;
         const turnItem: OrchestrationV2TurnItem =
           method === "confirm"
@@ -5994,17 +6004,38 @@ function piExtensionQuestion(
   title: string,
   event: PiRpcRecord,
   toolArgs: ReadonlyMap<string, unknown>,
-): { question: OrchestrationV2UserInputQuestion; encodeAnswer?: PiAnswerEncoder } | undefined {
+  askUserArgs: unknown,
+): PiExtensionQuestion | undefined {
+  const askUser = piAskUserQuestion(questionId, method, title, event, askUserArgs);
+  if (askUser !== undefined || method === "select") return askUser;
   for (const args of toolArgs.values()) {
     const questions = rpivDecoded(recordField(args, "questions"), Array.isArray);
-    for (const entry of Array.isArray(questions) ? questions : [args]) {
-      const match =
-        piAskUserQuestion(questionId, method, title, event, entry) ??
-        (method === "input" ? rpivMultiSelectQuestion(questionId, title, entry) : undefined);
+    for (const entry of Array.isArray(questions) ? questions : []) {
+      const match = rpivMultiSelectQuestion(questionId, title, entry);
       if (match !== undefined) return match;
     }
   }
   return undefined;
+}
+
+/** Each question of a pi-ask-user call with the prompt its dialogs open with. */
+function piAskUserPrompts(args: unknown): ReadonlyArray<{ entry: unknown; prompt: string }> {
+  const withContext = (entry: unknown, text: string) => {
+    const context = recordString(entry, "context")?.trim();
+    return { entry, prompt: context ? `${text}\n\nContext:\n${context}` : text };
+  };
+  const question = recordString(args, "question");
+  const questions = recordField(args, "questions");
+  if (!Array.isArray(questions)) {
+    return question?.trim() ? [withContext(args, question)] : [];
+  }
+  const heading = question?.trim() ? `${question.trim()}\n` : "";
+  return questions.map((entry, index) =>
+    withContext(
+      entry,
+      `${heading}(${index + 1}/${questions.length}) ${recordString(entry, "question")?.trim()}`,
+    ),
+  );
 }
 
 /** pi-ask-user reads a blank answer as cancelling every question of the call, so require one. */
@@ -6013,70 +6044,65 @@ function piAskUserQuestion(
   method: "select" | "input",
   title: string,
   event: PiRpcRecord,
-  entry: unknown,
-): { question: OrchestrationV2UserInputQuestion; encodeAnswer?: PiAnswerEncoder } | undefined {
-  const text = recordString(entry, "question")?.trim();
-  if (!text || !title.includes(text)) return undefined;
-  if (method === "input" && recordString(event, "placeholder") === "Type your answer...") {
+  args: unknown,
+): PiExtensionQuestion | undefined {
+  for (const { entry, prompt } of piAskUserPrompts(args)) {
+    if (!title.startsWith(prompt)) continue;
+    const base = { id: questionId, header: "Question", question: prompt.trim(), required: true };
+    if (
+      method === "input" &&
+      title === prompt &&
+      recordString(event, "placeholder") === "Type your answer..."
+    ) {
+      return { question: { ...base, options: [] } };
+    }
+    const rawOptions = recordField(entry, "options");
+    if (recordField(entry, "allowMultiple") !== true || !Array.isArray(rawOptions)) continue;
+    const options = rawOptions.flatMap((option) => piAskUserOption(option) ?? []);
+    if (options.length === 0) continue;
+    const build = (values: ReadonlyArray<string>) => ({
+      ...base,
+      options: options.map((option, index) => ({
+        label: option.title,
+        description: option.description?.trim() ?? option.title,
+        value: values[index]!,
+      })),
+      multiSelect: true,
+    });
+
+    if (method === "input") {
+      const list = options.map(
+        ({ title: label, description }, index) =>
+          // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the extension's option line format.
+          `${index + 1}. ${label}${description ? ` — ${description}` : ""}`,
+      );
+      if (title !== `${prompt}\n\nOptions (select one or more):\n${list.join("\n")}`) continue;
+      return {
+        question: build(options.map((option) => option.title)),
+        encodeAnswer: (entries) => entries.join(", "),
+      };
+    }
+
+    // Since 0.19 the extension numbers a select's lines for T3 and parses "1, 2 + custom text".
+    const lines = event["options"];
+    if (
+      !title.startsWith(`${prompt}\n\nPick one or type option numbers separated by commas`) ||
+      !Array.isArray(lines) ||
+      lines.length !== options.length ||
+      !options.every((option, index) => lines[index] === piAskUserChoice(option, index))
+    ) {
+      continue;
+    }
+    const numbers = options.map((_, index) => String(index + 1));
     return {
-      question: {
-        id: questionId,
-        header: "Question",
-        question: title,
-        options: [],
-        required: true,
+      question: build(numbers),
+      encodeAnswer: (entries) => {
+        const { checked, text: custom } = splitAnswer(entries, numbers);
+        return [checked.join(", "), custom].filter(Boolean).join(" + ");
       },
     };
   }
-  const rawOptions = recordField(entry, "options");
-  if (recordField(entry, "allowMultiple") !== true || !Array.isArray(rawOptions)) return undefined;
-  const options = rawOptions.flatMap((option) => piAskUserOption(option) ?? []);
-  if (options.length === 0) return undefined;
-  const build = (suffixStart: number, values: ReadonlyArray<string>) => ({
-    id: questionId,
-    header: "Question",
-    question: title.slice(0, suffixStart).trim(),
-    options: options.map((option, index) => ({
-      label: option.title,
-      description: option.description?.trim() ?? option.title,
-      value: values[index]!,
-    })),
-    multiSelect: true,
-    required: true,
-  });
-
-  if (method === "input") {
-    const list = options.map(
-      ({ title: label, description }, index) =>
-        // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the extension's option line format.
-        `${index + 1}. ${label}${description ? ` — ${description}` : ""}`,
-    );
-    const suffix = `\n\nOptions (select one or more):\n${list.join("\n")}`;
-    if (!title.endsWith(suffix)) return undefined;
-    return {
-      question: build(
-        title.length - suffix.length,
-        options.map((option) => option.title),
-      ),
-      encodeAnswer: (entries) => entries.join(", "),
-    };
-  }
-
-  // Since 0.19 the extension numbers a select's lines for T3 and parses "1, 2 + custom text".
-  const lines = event["options"];
-  const suffixStart = title.lastIndexOf("\n\nPick one or type option numbers separated by commas");
-  if (suffixStart < 0 || !Array.isArray(lines) || lines.length !== options.length) return undefined;
-  if (!options.every((option, index) => lines[index] === piAskUserChoice(option, index))) {
-    return undefined;
-  }
-  const numbers = options.map((_, index) => String(index + 1));
-  return {
-    question: build(suffixStart, numbers),
-    encodeAnswer: (entries) => {
-      const { checked, text: custom } = splitAnswer(entries, numbers);
-      return [checked.join(", "), custom].filter(Boolean).join(" + ");
-    },
-  };
+  return undefined;
 }
 
 const piAskUserChoice = (option: { title: string; description?: string }, index: number) =>
@@ -6095,7 +6121,7 @@ function rpivMultiSelectQuestion(
   questionId: string,
   title: string,
   entry: unknown,
-): { question: OrchestrationV2UserInputQuestion; encodeAnswer: PiAnswerEncoder } | undefined {
+): PiExtensionQuestion | undefined {
   const question = rpivDecoded(entry, Predicate.isObject);
   const text = rpivField(question, "question");
   const header = rpivField(question, "header");

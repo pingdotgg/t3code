@@ -3264,7 +3264,7 @@ describe("PiAdapter", () => {
         const { fake, harness, thread } = yield* openPi();
         yield* thread.startTurn("Hello pi");
         yield* fake.takeRequest("prompt");
-        yield* fake.emit(pi.toolStart("ask-call", "ask", args));
+        yield* fake.emit(pi.toolStart("ask-call", "ask_user", args));
         for (const [kind, reply] of Object.entries(replies)) {
           const fresh = afterEvents(harness);
           yield* fake.emit({ ...dialog, id: `ui-${kind}` });
@@ -3328,6 +3328,32 @@ describe("PiAdapter", () => {
         options: [],
         required: true,
       });
+    }),
+  );
+
+  piTest(
+    "keeps another tool's input optional when its text and placeholder match an ask_user call",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      const args = { question: "Notes" };
+      yield* fake.emitAll(
+        pi.toolStart("ask-call", "ask_user", args),
+        pi.toolEnd("ask-call", "ask_user", textResult("User answered: none")),
+        pi.toolStart("notes-call", "collect_notes", args),
+        pi.input("ui-notes", "Notes", "Type your answer..."),
+      );
+      const item = yield* awaitItem(harness, "user_input_request");
+      assert.deepInclude(decodeQuestions(item.questions)[0]!, {
+        question: "Notes",
+        required: false,
+      });
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: item.requestId,
+        answers: { "ui-notes": "" },
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["value"], "");
     }),
   );
 
