@@ -555,16 +555,15 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const isRepository = (cwd: string) =>
+    gitWorkflow.repositoryRoot(cwd).pipe(Effect.map((root) => root !== null));
+
   // A removed worktree's leftover folder has no `.git`, so Git answers for a repository around it.
   const isOwnCheckout = (worktreePath: string) =>
     fileSystem
       .exists(path.join(worktreePath, ".git"))
       .pipe(
-        Effect.flatMap((hasGit) =>
-          hasGit
-            ? gitWorkflow.repositoryRoot(worktreePath).pipe(Effect.map((root) => root !== null))
-            : Effect.succeed(false),
-        ),
+        Effect.flatMap((hasGit) => (hasGit ? isRepository(worktreePath) : Effect.succeed(false))),
       );
 
   const status: WorktreeMcpService["Service"]["status"] = Effect.fn("WorktreeMcpService.status")(
@@ -577,19 +576,18 @@ const make = Effect.gen(function* () {
       const defaultStartFromOrigin = yield* readDefaultStartFromOrigin(project.id);
       const { worktreePath, branch: recordedBranch } = projection.thread;
       // The record follows HEAD only while a client watches it or at turn end; ask Git instead.
-      const checkedOutBranch =
-        worktreePath === null
-          ? recordedBranch
-          : yield* gitWorkflow.currentBranch(worktreePath).pipe(
-              Effect.filterOrElse(
-                (branch) => branch !== null || recordedBranch === null,
-                () =>
-                  isOwnCheckout(worktreePath).pipe(
-                    Effect.map((detached) => (detached ? null : recordedBranch)),
-                  ),
-              ),
-              Effect.orElseSucceed(() => recordedBranch),
-            );
+      const checkout = worktreePath ?? project.workspaceRoot;
+      const checkedOutBranch = yield* gitWorkflow.currentBranch(checkout).pipe(
+        Effect.filterOrElse(
+          (branch) => branch !== null || recordedBranch === null,
+          () =>
+            // A project can be a subfolder of its repository, with no `.git` of its own.
+            (worktreePath === null ? isRepository(checkout) : isOwnCheckout(checkout)).pipe(
+              Effect.map((detached) => (detached ? null : recordedBranch)),
+            ),
+        ),
+        Effect.orElseSucceed(() => recordedBranch),
+      );
       if (
         worktreePath !== null &&
         checkedOutBranch !== null &&
