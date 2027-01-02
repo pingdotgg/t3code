@@ -1,14 +1,13 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlDefinition } from "@t3tools/client-runtime/source-control-clients";
 import * as Equal from "effect/Equal";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
-import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { ProviderSettingsForm } from "./ProviderSettingsForm";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 export function SourceControlHostSettings({
   environmentId,
@@ -25,19 +24,18 @@ export function SourceControlHostSettings({
     environmentId,
     (settings) => settings.sourceControlHosts[definition.kind],
   );
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `save ${definition.label} settings`,
-  });
+  const m = useMessages();
   const [saving, setSaving] = useState(false);
   const formDefinition = { settingsSchema: definition.settings };
   const hasSaved = Object.values(saved ?? {}).some((value) => value !== "");
 
   const save = async (fields: Record<string, unknown>) => {
     setSaving(true);
-    const result = await updateSettings({
+    const result = await saveEnvironmentSettings(
       environmentId,
-      input: { patch: { sourceControlHosts: { [definition.kind]: fields } } },
-    });
+      { sourceControlHosts: { [definition.kind]: fields } },
+      m,
+    );
     setSaving(false);
     if (result._tag === "Success") onSaved();
   };

@@ -20,6 +20,7 @@ import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
@@ -79,6 +80,8 @@ interface DeliveryState {
 
 // Retry delays shorter than this still wait for the next background check.
 const FLUSH_INTERVAL_MS = 10_000;
+// An install ID that stays unreadable is not read and logged again for every event.
+const IDENTITY_RETRY_DELAY = "1 minute";
 // A hung send would hold the flush lock for the next background flush.
 const SEND_TIMEOUT = "10 seconds";
 // One report per error fingerprint in this window; repeats are counted and sent with the next.
@@ -246,8 +249,13 @@ export const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   // A disabled or paused host has no reason to read or create an install ID.
   const identityServices = yield* Effect.context<Effect.Services<typeof getTelemetryIdentity>>();
-  const identity = yield* Effect.cached(
-    getTelemetryIdentity.pipe(Effect.provide(identityServices)),
+  const identity = yield* getTelemetryIdentity.pipe(
+    Effect.provide(identityServices),
+    Effect.cachedWithTTL((exit) =>
+      Exit.isSuccess(exit) && exit.value.installId !== null
+        ? Duration.infinity
+        : IDENTITY_RETRY_DELAY,
+    ),
   );
   const crypto = yield* SecureRandom.SecureRandom;
   const bufferRef = yield* Ref.make<ReadonlyArray<BufferedAnalyticsEvent>>([]);
