@@ -359,10 +359,12 @@ const mergeProviderModels = (
   }
 
   const previousBySlug = new Map(previousModels.map((model) => [model.slug, model] as const));
-  // A complete Pi or Copilot inventory reports all options, including none on a new default.
+  // A complete Pi, OpenCode or Copilot inventory reports all options, including none.
   const optionsAreComplete =
     (provider.driver === ProviderDriverKind.make("githubCopilot") && provider.status === "ready") ||
-    (provider.driver === ProviderDriverKind.make("pi") && !shouldRetainMissingModels);
+    ((provider.driver === ProviderDriverKind.make("pi") ||
+      provider.driver === ProviderDriverKind.make("opencode")) &&
+      !shouldRetainMissingModels);
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
   const mergedModels = nextModels.map((model) => {
