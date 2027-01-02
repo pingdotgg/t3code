@@ -10217,9 +10217,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )))
         ? limited
         : undefined;
+    // A captain works out of sight, so only the user's own message reopens a settled one here.
+    // CaptainReplyReactor reopens it once it has something for the user.
+    const settledCaptainWake =
+      projection.thread.captain != null &&
+      projection.thread.settledOverride === "settled" &&
+      (command.createdBy !== "user" || command.scheduledTaskId !== undefined);
     // Idle compaction gives the agent no turn in which to keep its thread open again.
     if (
       projection.thread.settledOverride !== null &&
+      !settledCaptainWake &&
       limitedRun === undefined &&
       command.idleCompaction !== "beforeCacheExpires"
     ) {
@@ -20861,8 +20868,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery?.autoResume === true &&
         childRun.usageLimitContinuationOfRunId === recovery.runId;
       // Work the parent handed out before it was settled still wakes it; a follow-up that began
-      // afterwards is not its own, so the result is only recorded.
-      const { settledOverride, settledAt } = parentProjection.thread;
+      // afterwards is not its own, so the result is only recorded. A captain keeps working
+      // while settled, so it has to hear what its own follow-ups came to.
+      const { captain, settledOverride, settledAt } = parentProjection.thread;
       // Reporting an abandoned retry must not reopen the parent that stopped it.
       const abandonedResume =
         settledOverride === "settled" &&
@@ -20870,6 +20878,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !recovery.autoResume &&
         !recovery.snooze;
       const followedUpAfterSettle =
+        captain == null &&
         task.id !== firstTaskId &&
         settledOverride === "settled" &&
         settledAt !== null &&
