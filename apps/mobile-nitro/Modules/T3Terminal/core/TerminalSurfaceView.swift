@@ -206,7 +206,6 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
   private var lastReportedGrid: (cols: Int, rows: Int)?
   private var streamedOutput: TerminalOutputBuffer?
   private var pendingVerticalScrollPoints: CGFloat = 0
-  private var menuText: String?
   // The keyboard stops repeating a held delete once nothing precedes the caret, so the field
   // always starts with this invisible character; deleting it sends DEL and puts it back.
   fileprivate static let inputSentinel = "\u{200B}"
@@ -548,12 +547,7 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
 
   @objc
   private func handleViewportLongPress(_ gesture: UILongPressGestureRecognizer) {
-    guard gesture.state == .began else { return }
-    // Freeze the text the user pressed on; output keeps streaming while the menu is open.
-    menuText = terminalViewport.viewportText(unwrap: true).flatMap {
-      $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
-    }
-    guard menuText != nil || canPaste else { return }
+    guard gesture.state == .began, canPaste || visibleMenuText() != nil else { return }
     editMenuInteraction.presentEditMenu(
       with: UIEditMenuConfiguration(identifier: nil, sourcePoint: gesture.location(in: terminalViewport))
     )
@@ -567,7 +561,9 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     // The hidden input field would otherwise add actions such as Scan Text or Writing Tools.
     // Keep the system Paste command: unlike a custom action, it reads without a paste prompt.
     var children: [UIMenuElement] = Self.pasteCommand(in: suggestedActions).map { [$0] } ?? []
-    if let text = menuText {
+    // A secondary click presents this menu without the long press, so read the text here.
+    // Freeze it: output keeps streaming while the menu is open.
+    if let text = visibleMenuText() {
       children.append(
         UIAction(title: "Select Text", image: UIImage(systemName: "text.cursor")) { [weak self] _ in
           self?.presentTextSelection(text)
@@ -596,6 +592,12 @@ public final class TerminalSurfaceView: UIView, UITextFieldDelegate, UIEditMenuI
     let navigation = UINavigationController(rootViewController: controller)
     navigation.modalPresentationStyle = .pageSheet
     presenter.present(navigation, animated: !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  private func visibleMenuText() -> String? {
+    terminalViewport.viewportText(unwrap: true).flatMap {
+      $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0
+    }
   }
 
   private static func pasteCommand(in elements: [UIMenuElement]) -> UIMenuElement? {
