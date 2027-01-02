@@ -865,7 +865,9 @@ export const make = Effect.gen(function* () {
     boundOverlayToCaptureDisplays: environment.platform !== "linux",
     alwaysOnTopLevel: environment.platform === "linux" ? undefined : "pop-up-menu",
   });
-  let linuxFeedback: { id: string; feedback: LinuxCaptureFeedback } | undefined;
+  let linuxFeedback:
+    | { id: string; feedback: LinuxCaptureFeedback; flight?: Promise<void>; landed?: boolean }
+    | undefined;
   const closeLinuxFeedback = (id?: string) => {
     if (!linuxFeedback || (id !== undefined && linuxFeedback.id !== id)) return;
     linuxFeedback.feedback.close();
@@ -1081,7 +1083,14 @@ export const make = Effect.gen(function* () {
 
   const captureFromShortcut = Effect.gen(function* () {
     // Repeated shortcuts must not replace a capture during its flight.
-    if (shortcutSuppressed || transition.isAnimating) return;
+    if (
+      shortcutSuppressed ||
+      transition.isAnimating ||
+      (linuxFeedback?.feedback.animationStarted &&
+        linuxFeedback.flight !== undefined &&
+        !linuxFeedback.landed)
+    )
+      return;
     shortcutVerified = true;
     const now = yield* Clock.currentTimeNanos;
     if (lastShortcutAt !== undefined && now - lastShortcutAt < SHORTCUT_COOLDOWN_NS) return;
@@ -1801,9 +1810,16 @@ export const make = Effect.gen(function* () {
       function (id, destination) {
         return Effect.promise(async () => {
           if (linuxFeedback?.id === id && destination.relativeFrame) {
-            await linuxFeedback.feedback
+            const pending = linuxFeedback;
+            pending.flight ??= pending.feedback
               .animateTo(destination.relativeFrame)
-              .catch(() => closeLinuxFeedback(id));
+              .catch(() => {
+                if (linuxFeedback === pending) closeLinuxFeedback(id);
+              })
+              .finally(() => {
+                pending.landed = true;
+              });
+            await pending.flight;
             return;
           }
           transition.animateTo(id, destination);
