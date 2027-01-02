@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -14,6 +15,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerOwnSignOut,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -102,6 +104,7 @@ export function ProviderAuthenticationSection({
   const m = useMessages();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
   const commands = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, commands);
@@ -113,7 +116,9 @@ export function ProviderAuthenticationSection({
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState<AccountAction | null>(null);
   const pendingRef = useRef(false);
-  const terminalQueue = useRef<ProviderAuthRespondInput[]>([]);
+  const terminalQueue = useRef<
+    { readonly input: ProviderAuthRespondInput; readonly onError: (message: string) => void }[]
+  >([]);
   const terminalSending = useRef(false);
   const auth = query.data;
   const interaction = auth?.interaction;
@@ -281,20 +286,24 @@ export function ProviderAuthenticationSection({
 
   const documentationUrl = needsExternalSetup ? provider.setup?.documentationUrl : undefined;
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider, settings) : null;
 
   return (
     <SettingsRow
       title={gt`Account`}
       description={
-        email ? (
-          <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
-            <T>
-              Signed in as <AccountEmail email={email} />
-            </T>
-          </span>
-        ) : (
-          <SignInStatus busy={showsProgress}>{accountDescription}</SignInStatus>
-        )
+        <>
+          {email ? (
+            <span className="flex min-w-0 items-baseline gap-1 whitespace-nowrap">
+              <T>
+                Signed in as <AccountEmail email={email} />
+              </T>
+            </span>
+          ) : (
+            <SignInStatus busy={showsProgress}>{accountDescription}</SignInStatus>
+          )}
+          {ownSignOut ? <span className="block">{m(ownSignOut)}</span> : null}
+        </>
       }
       status={
         problem ? (
@@ -451,7 +460,7 @@ export function ProviderAuthenticationSection({
                   key={`${auth?.flowId}:${interaction.id}`}
                   output={interaction.output}
                   outputOffset={interaction.outputOffset}
-                  onResponse={(response) => {
+                  onResponse={(response, onError) => {
                     if (readOnly || !auth?.flowId) return;
                     for (
                       let offset = 0;
@@ -459,12 +468,15 @@ export function ProviderAuthenticationSection({
                       offset += 4_096
                     ) {
                       terminalQueue.current.push({
-                        instanceId,
-                        flowId: auth.flowId,
-                        interactionId: interaction.id,
-                        response: {
-                          ...response,
-                          data: response.data.slice(offset, offset + 4_096),
+                        onError,
+                        input: {
+                          instanceId,
+                          flowId: auth.flowId,
+                          interactionId: interaction.id,
+                          response: {
+                            ...response,
+                            data: response.data.slice(offset, offset + 4_096),
+                          },
                         },
                       });
                     }
@@ -472,19 +484,21 @@ export function ProviderAuthenticationSection({
                     terminalSending.current = true;
                     void (async () => {
                       while (terminalQueue.current.length > 0) {
-                        const input = terminalQueue.current.shift()!;
+                        const { input, onError } = terminalQueue.current.shift()!;
                         const result = await respond({ environmentId, input });
                         if (result._tag !== "Success") {
-                          terminalQueue.current = [];
+                          // A sign-in started since then shares this queue, and its input still goes out.
+                          terminalQueue.current = terminalQueue.current.filter(
+                            (queued) => queued.onError !== onError,
+                          );
                           if (!isAtomCommandInterrupted(result))
-                            setError(gt`The provider sign-in terminal is no longer available.`);
-                          break;
+                            onError(gt`The provider sign-in terminal is no longer available.`);
                         }
                       }
                     })()
                       .catch(() => {
                         terminalQueue.current = [];
-                        setError(gt`Could not send input to the provider sign-in terminal.`);
+                        onError(gt`Could not send input to the provider sign-in terminal.`);
                       })
                       .finally(() => {
                         terminalSending.current = false;

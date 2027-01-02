@@ -520,7 +520,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const extensionPath = yield* provideCacheFs(
         materializePiT3McpExtension(host.paths.providerStatusCacheDir),
       );
-      const resolvedLaunchArgs = resolvePiLaunchArgs(options.settings.launchArgs);
+      const resolvedLaunchArgs = resolvePiLaunchArgs(
+        options.settings.launchArgs,
+        options.environment,
+      );
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
@@ -557,7 +560,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             launchArgs: resolvedLaunchArgs.args,
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: {
-              ...options.environment,
+              ...resolvedLaunchArgs.environment,
               ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
               T3CODE_THREAD_ID: input.threadId,
               [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
@@ -3399,7 +3402,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       ) {
         const forkLaunch = buildPiRpcLaunch({
           launchArgs: resolvedLaunchArgs.args,
-          environment: options.environment,
+          environment: resolvedLaunchArgs.environment,
           mcpSession: undefined,
           extensionPath: undefined,
           shortLived: true,
@@ -3526,7 +3529,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           ...(copyInput.liveLike === true
             ? {
                 environment: {
-                  ...options.environment,
+                  ...resolvedLaunchArgs.environment,
                   ...copyInput.environment,
                   T3CODE_THREAD_ID: input.threadId,
                 },
@@ -3536,7 +3539,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 runtimeMode: "full-access" as const,
               }
             : {
-                environment: options.environment,
+                environment: resolvedLaunchArgs.environment,
                 mcpSession: undefined,
                 extensionPath: undefined,
                 disableExtensions: true,

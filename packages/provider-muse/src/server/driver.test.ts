@@ -5,6 +5,7 @@ import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -135,15 +136,31 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
           .mockImplementation((options) => original(options, createHost));
         using _host = vi.spyOn(sdk, "createMuseSdkHost").mockImplementation(createHost);
         const instanceId = ProviderInstanceId.make("muse-test");
-        const instance = yield* MuseDriver.create({
+        const options = {
           instanceId,
           displayName: "Muse test",
           enabled: true,
-          environment: [],
           config: { ...MuseDriver.defaultConfig(), binaryPath: process.execPath },
+        };
+        const keyed = yield* MuseDriver.create({
+          ...options,
+          environment: [{ name: "META_API_KEY", value: "test-key", sensitive: true }],
         });
+        const keyedSnapshot = yield* keyed.snapshot.refresh;
+        expect(keyedSnapshot.status).toBe("ready");
+        expect(keyedSnapshot.setup?.canAuthenticate).toBe(false);
+        expect(keyed.auth).toBeUndefined();
+        const fs = yield* FileSystem.FileSystem;
+        const configHome = yield* fs.makeTempDirectoryScoped({ prefix: "muse-driver-test-" });
+        yield* fs.makeDirectory(`${configHome}/muse`);
+        yield* fs.writeFileString(
+          `${configHome}/muse/auth.json`,
+          JSON.stringify({ providers: { meta: { access_token: "token" } } }),
+        );
+        const environment = [{ name: "XDG_CONFIG_HOME", value: configHome, sensitive: false }];
+        const instance = yield* MuseDriver.create({ ...options, environment });
         yield* Stream.take(instance.snapshot.streamChanges, 1).pipe(Stream.runDrain);
-        expect((yield* instance.snapshot.getSnapshot).status).toBe("ready");
+        expect((yield* instance.snapshot.getSnapshot).setup?.canAuthenticate).toBe(true);
         expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
         const policy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           runtimeMode: "full-access",

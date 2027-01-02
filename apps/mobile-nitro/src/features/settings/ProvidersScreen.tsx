@@ -17,6 +17,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerOwnSignOut,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -239,6 +240,7 @@ export function ProviderAccount(props: {
   const m = useMessages();
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const authResult = useAtomValue(serverEnvironment.providerAuthState(target));
   const state = AsyncResult.getOrElse(authResult, () => null);
   const authError =
@@ -403,6 +405,7 @@ export function ProviderAccount(props: {
           ? install.status
           : providerAccountStatus(provider, state, { discovering }, m);
   const methods = signInChoices(state?.methods ?? []);
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider, settings) : null;
   const footer =
     showCallback && !callbackIsCode
       ? m(msg("After signing in, paste the address of the page your browser ends on."))
@@ -412,7 +415,9 @@ export function ProviderAccount(props: {
           ? m(CHATGPT_SIGN_OUT_HINT)
           : canSignIn && savedChatGptAccounts(methods).length > 0
             ? m(CHATGPT_ACCOUNT_HINT)
-            : signInKey?.footer;
+            : ownSignOut !== null
+              ? m(ownSignOut)
+              : signInKey?.footer;
   const { name, program } = providerNames(provider);
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
   const removeMethod = async (method: ProviderAuthMethod) => {

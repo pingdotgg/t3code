@@ -83,7 +83,7 @@ import {
   type RateTable,
   lookupRate,
 } from "./usagePricing.ts";
-import { piLaunchSessionDir } from "@t3tools/provider-pi/server/usage";
+import { piLaunchDirectory } from "@t3tools/provider-pi/server/usage";
 import {
   DESKTOP_HOST_SCOPE_ENV,
   hashCacheDiscriminator,
@@ -1482,9 +1482,9 @@ export const make = Effect.gen(function* () {
           safeEnvMap.set(normalizedName, encodedValue);
         }
         const safeEnv = [...safeEnvMap.entries()].sort(([a], [b]) => a.localeCompare(b));
-        const piSessionDir =
+        const piDirectory =
           instance.driver === "pi" && typeof instanceConfig?.["launchArgs"] === "string"
-            ? (piLaunchSessionDir(instanceConfig["launchArgs"]) ?? null)
+            ? (piLaunchDirectory(instanceConfig["launchArgs"]) ?? null)
             : null;
         const cursorKeyVar =
           instance.driver === "cursor"
@@ -1508,7 +1508,7 @@ export const make = Effect.gen(function* () {
           typeof instanceConfig?.["setupMode"] === "string" ? instanceConfig["setupMode"] : null,
           typeof instanceConfig?.["homePath"] === "string" ? instanceConfig["homePath"] : null,
           typeof instanceConfig?.["binaryPath"] === "string" ? instanceConfig["binaryPath"] : null,
-          piSessionDir,
+          piDirectory,
           cursorAccountDiscriminator,
           safeEnv,
         ] as const;
@@ -2260,7 +2260,7 @@ export const make = Effect.gen(function* () {
       input.sinceTime ?? null,
       input.untilTime ?? null,
       input.modelFilter ?? null,
-      settings,
+      hashCacheDiscriminator(JSON.stringify(settings)),
       ratesVer,
       cacheVer,
     ]);
@@ -3116,7 +3116,7 @@ export const make = Effect.gen(function* () {
       input.resolution ?? "day",
       input.sinceTime ?? null,
       input.untilTime ?? null,
-      settings,
+      hashCacheDiscriminator(JSON.stringify(settings)),
       input.awaitRefresh === true,
       provisional,
       input.modelFilter ?? null,

@@ -16,6 +16,7 @@ import {
   providerAccountHasContent,
   providerAccountStatus,
   providerNames,
+  providerOwnSignOut,
   providerSignOutBlocked,
   providerSignOutNote,
   providerUsesCredentials,
@@ -78,6 +79,7 @@ export function ProviderAccount({
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
   const installation = useEnvironmentQuery(
     providerNeedsInstall(provider) ? serverEnvironment.providerInstallState(target) : null,
@@ -194,6 +196,7 @@ export function ProviderAccount({
   };
   const { name, program } = providerNames(provider);
   const email = signedIn && !active ? provider.auth.email?.trim() : undefined;
+  const ownSignOut = signedIn && !active ? providerOwnSignOut(provider, settings) : null;
   const methods = signInChoices(state?.methods ?? []);
   const hasSavedAccounts = savedChatGptAccounts(methods).length > 0;
   // The status line says why a provider that is missing or turned off can't sign in.
@@ -487,7 +490,9 @@ export function ProviderAccount({
               ? m(CHATGPT_SIGN_OUT_HINT)
               : hasSavedAccounts && canSignIn
                 ? m(CHATGPT_ACCOUNT_HINT)
-                : signInKey?.footer
+                : ownSignOut !== null
+                  ? m(ownSignOut)
+                  : signInKey?.footer
       }
     >
       <View

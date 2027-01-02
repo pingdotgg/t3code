@@ -231,7 +231,7 @@ describe("checkFxProviderStatus", () => {
         { name: "Codex subscription" },
         {
           name: "Grok subscription",
-          unavailableReason: "Signed out. Run `fx login grok` on this machine.",
+          unavailableReason: "Signed out. Sign in to Grok subscription under Settings → Providers.",
         },
         { name: "local", unavailableReason: "The configured provider credential is unavailable." },
       ]);
@@ -353,7 +353,7 @@ describe("checkFxProviderStatus", () => {
       });
       assert.equal(signedOut.draft.status, "error");
       assert.equal(signedOut.draft.auth.status, "unauthenticated");
-      assert.equal(signedOut.draft.message, "Run `fx login` to sign in.");
+      assert.equal(signedOut.draft.message, "Sign in to fx to continue.");
 
       // An fx whose status output T3 cannot read is not reported as signed out.
       const unknown = yield* check({ " status --json": "not json" });

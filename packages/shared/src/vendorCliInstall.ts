@@ -19,6 +19,17 @@ const VENDOR_CLI_INSTALL_COMMANDS = {
     posix: "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     windows: "irm https://antigravity.google/cli/install.ps1 | iex",
   },
+  kiro: {
+    binary: "kiro-cli",
+    posix: "curl -fsSL https://cli.kiro.dev/install | bash",
+    windows: "irm 'https://cli.kiro.dev/install.ps1' | iex",
+  },
+  fx: {
+    binary: "fx",
+    posix: "curl -fsSL https://fx.sh/setup.sh | bash",
+    // fx has no Windows build, so T3 Code never offers this install there.
+    windows: "",
+  },
 } as const;
 
 export type VendorCliInstallDriver = keyof typeof VENDOR_CLI_INSTALL_COMMANDS;
@@ -58,16 +69,25 @@ function vendorCliInstallDirectory(
       ? Object.entries(input.env).findLast(([key]) => key.toUpperCase() === name)?.[1]
       : input.env[name]
     )?.trim() || undefined;
-  if (!windows) return `${read("HOME") ?? input.home}/.local/bin`;
+  if (!windows) {
+    const chosen = driver === "fx" ? input.env.FX_INSTALL_DIR : undefined;
+    // The script runs in the server's home, so a relative folder starts there.
+    if (chosen) return chosen.startsWith("/") ? chosen : `${input.home}/${chosen}`;
+    return `${read("HOME") ?? input.home}/.local/bin`;
+  }
   const profile = read("USERPROFILE") ?? input.home;
   const localAppData = read("LOCALAPPDATA") ?? `${profile}\\AppData\\Local`;
   switch (driver) {
     case "claudeAgent":
+    case "fx":
       return `${profile}\\.local\\bin`;
     case "codex":
       return `${localAppData}\\Programs\\OpenAI\\Codex\\bin`;
     case "antigravity":
       return `${localAppData}\\agy\\bin`;
+    case "kiro":
+      // The script names Program Files when it finishes, but its MSI installs per user.
+      return `${localAppData}\\Kiro-Cli`;
   }
 }
 

@@ -6,7 +6,9 @@ import {
   ProviderSetupError,
 } from "@t3tools/contracts/providerSetup";
 import { AntigravitySettings, ClaudeSettings, CodexSettings } from "@t3tools/contracts/settings";
-import type { VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
+import { supportsFxInstall } from "@t3tools/provider-fx/server";
+import { resolveCommandPath } from "@t3tools/shared/shell";
+import { vendorCliBinary, type VendorCliInstallDriver } from "@t3tools/shared/vendorCliInstall";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -32,6 +34,9 @@ import {
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
 const CODEX = ProviderDriverKind.make("codex");
 const CLAUDE = ProviderDriverKind.make("claudeAgent");
+const KIRO = ProviderDriverKind.make("kiro");
+const FX = ProviderDriverKind.make("fx");
+const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
 const decodeClaudeSettings = Schema.decodeUnknownEffect(ClaudeSettings);
@@ -122,7 +127,22 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const vendorRoute = (driver: VendorCliInstallDriver, env: NodeJS.ProcessEnv): InstallRoute => ({
     start: vendorInstallation.start({ driver, env }),
     cancel: (operationId) => vendorInstallation.cancel(driver, operationId),
-    changes: vendorInstallation.changes(driver),
+    // One state per CLI, but an instance with its own folders may not find what another installed.
+    changes: vendorInstallation.changes(driver).pipe(
+      Stream.mapEffect((state) =>
+        state.phase !== "succeeded"
+          ? Effect.succeed(state)
+          : resolveCommandPath(vendorCliBinary(driver), { env }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+              Effect.map((found) =>
+                found === state.executablePath
+                  ? state
+                  : { ...state, phase: "idle" as const, installedVersion: null },
+              ),
+            ),
+      ),
+    ),
     checkForUpdate: Effect.void,
     remove: undefined,
   });
@@ -197,7 +217,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   ) {
     const instance = yield* instances.getInstance(instanceId);
     const driver = instance?.driverKind;
-    if (driver !== ANTIGRAVITY && driver !== CODEX && driver !== CLAUDE) {
+    if (
+      (driver !== ANTIGRAVITY &&
+        driver !== CODEX &&
+        driver !== CLAUDE &&
+        driver !== KIRO &&
+        driver !== FX) ||
+      (driver === FX && !(yield* supportsFxInstall))
+    ) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
@@ -245,6 +272,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
         return yield* customExecutable();
       }
       return { driver, route: vendorRoute("claudeAgent", env) };
+    }
+    if (driver === KIRO || driver === FX) {
+      const vendorDriver = driver === KIRO ? "kiro" : "fx";
+      const binaryPath = hasBinaryPath(entry?.config) ? entry.config.binaryPath.trim() : "";
+      if (refuseCustomExecutable && binaryPath && binaryPath !== vendorCliBinary(vendorDriver)) {
+        return yield* customExecutable();
+      }
+      return { driver, route: vendorRoute(vendorDriver, env) };
     }
     const config = yield* decodeAntigravitySettings(entry?.config ?? {}).pipe(
       Effect.mapError(invalidConfig),
@@ -310,6 +345,8 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   for (const [vendorDriver, driver] of [
     ["claudeAgent", CLAUDE],
     ["codex", CODEX],
+    ["kiro", KIRO],
+    ["fx", FX],
   ] as const) {
     yield* vendorInstallation.changes(vendorDriver).pipe(
       succeededOnce,
@@ -334,19 +371,28 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   // lookup runs then, in the background, unless update checks are off.
   const subscribe = (input: ProviderSetupInput) =>
     Stream.unwrap(
-      requireRoute(input.instanceId, "observe-install").pipe(
-        Effect.tap(({ route }) =>
-          settings.getSettings.pipe(
-            Effect.flatMap((current) =>
-              current.enableProviderUpdateChecks
-                ? Effect.forkDetach(route.checkForUpdate)
-                : Effect.void,
-            ),
-            Effect.ignore,
+      Effect.gen(function* () {
+        // Subscribed before the settings are read, so no change to them is missed.
+        const changed = yield* instances.subscribeChanges;
+        const initial = yield* requireRoute(input.instanceId, "observe-install");
+        yield* settings.getSettings.pipe(
+          Effect.flatMap((current) =>
+            current.enableProviderUpdateChecks
+              ? Effect.forkDetach(initial.route.checkForUpdate)
+              : Effect.void,
           ),
-        ),
-        Effect.map(({ route }) => route.changes),
-      ),
+          Effect.ignore,
+        );
+        return Stream.fromSubscription(changed).pipe(
+          Stream.mapEffect(() =>
+            requireRoute(input.instanceId, "observe-install").pipe(
+              Effect.orElseSucceed(() => initial),
+            ),
+          ),
+          Stream.prepend([initial]),
+          Stream.switchMap(({ route }) => route.changes),
+        );
+      }),
     );
 
   const remove = Effect.fn("ProviderInstallation.remove")(function* (input: ProviderSetupInput) {

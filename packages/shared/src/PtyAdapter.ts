@@ -41,7 +41,8 @@ export interface PtyProcess {
 
 export interface PtySpawnInput {
   shell: string;
-  args?: string[];
+  /** Windows only: a string reaches the process verbatim, as cmd.exe needs. */
+  args?: string[] | string;
   cwd: string;
   cols: number;
   rows: number;

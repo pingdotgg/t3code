@@ -1,8 +1,11 @@
 import type { ProviderAuthState } from "@t3tools/contracts/providerSetup";
+import type { ProviderInstanceConfig } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { type M, mSource, type Msg, msg } from "gt-i18n";
 
 import { getProviderClient } from "./providerClients.ts";
+import { readProviderConfigText } from "./providerInstanceSettings.ts";
 import {
   isProviderCheckPending,
   isProviderSnapshotHealthy,
@@ -113,6 +116,47 @@ export function providerAccountStatus(
       : msg`Sign in to use it on ${{ environment }}.`,
   );
 }
+
+const OWN_SIGN_OUT_COMMANDS: Readonly<Record<string, string>> = {
+  fx: "fx logout <service>",
+  kiro: "kiro-cli logout",
+  muse: "muse logout",
+  pi: "pi auth logout <service>",
+};
+
+/** A plain command reaches the tool's default profile, which is not this one's. */
+const hasOwnProfile = ({ environment, config }: ProviderInstanceConfig): boolean =>
+  (environment ?? []).length > 0 ||
+  (readProviderConfigText(config, "launchArgs") ?? "").includes("--agent-dir");
+
+/**
+ * For a provider T3 Code signs in but not out. Null until its settings are known. Muse keeps either
+ * a login or an API key, and the logout of fx and Pi can delete a saved key too.
+ */
+export const providerOwnSignOut = (
+  { instanceId, driver, auth, setup }: ServerProvider,
+  settings: Pick<ServerSettings, "providerInstances"> | null | undefined,
+): Msg | string | null => {
+  const command = OWN_SIGN_OUT_COMMANDS[driver];
+  if (command === undefined || setup?.canAuthenticate !== true || !settings) return null;
+  const instance = settings.providerInstances[instanceId];
+  const ownProfile = instance !== undefined && hasOwnProfile(instance);
+  if (driver === "muse" && auth.type === "apiKey") {
+    return ownProfile
+      ? msg("Signing in replaces the saved API key; removing it needs this profile's own settings.")
+      : msg("Signing in replaces the saved API key; muse logout removes it.");
+  }
+  if (driver === "fx" || driver === "pi") {
+    return ownProfile
+      ? msg(
+          "Signing out in the terminal needs this profile's own settings and can also remove a saved API key.",
+        )
+      : msg`Run ${{ command }} to sign out, which can also remove a saved API key.`;
+  }
+  return ownProfile
+    ? msg("Signing out in the terminal needs this profile's own settings.")
+    : msg`Run ${{ command }} to sign out.`;
+};
 
 /** What signing out reaches beyond T3 Code, for a login the provider shares with its own CLI. */
 export const providerSignOutNote = (
