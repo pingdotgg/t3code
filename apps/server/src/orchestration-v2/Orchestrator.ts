@@ -11965,8 +11965,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     // The first side-chat send takes a one-time digest of the parent's progress.
+    // One detached from its deleted parent still names it as its context thread.
     const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+      pendingForkTransfer !== undefined &&
+      (projection.thread.lineage.sideChat === true ||
+        projection.thread.lineage.sideChatContextThreadId === pendingForkTransfer.sourceThreadId);
     if (sideChatFork)
       yield* eventSink
         .flushProviderEvents([pendingForkTransfer.sourceThreadId])

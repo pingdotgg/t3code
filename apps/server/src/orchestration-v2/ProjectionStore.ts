@@ -2578,11 +2578,22 @@ function visibleTurnItemsThroughRun(input: {
 }
 
 // Side chats show only their own rows; the fork transfer carries the parent's context to the model.
-function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
-  return thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true
+// One detached from its deleted parent is no longer marked, but its source is its context thread.
+export function inheritedRunFork(thread: Pick<OrchestrationV2AppThread, "forkedFrom" | "lineage">) {
+  return thread.forkedFrom?.type === "run" &&
+    thread.lineage.sideChat !== true &&
+    thread.lineage.sideChatContextThreadId !== thread.forkedFrom.threadId
     ? thread.forkedFrom
     : null;
 }
+
+/** The same rule in SQL, for a row whose `forkedFrom` is a run. */
+const showsForkSource = (payload: string) => `(
+  json_extract(${payload}, '$.lineage.sideChat') IS NOT 1
+  AND (json_extract(${payload}, '$.lineage.sideChatContextThreadId') IS NULL
+    OR json_extract(${payload}, '$.lineage.sideChatContextThreadId')
+      <> json_extract(${payload}, '$.forkedFrom.threadId'))
+)`;
 
 function buildVisibleTurnItems(input: {
   readonly projection: OrchestrationV2ThreadProjection;
@@ -11168,7 +11179,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND fork_run.thread_id = ${threadId}
             AND json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
             AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = ${threadId}
-            AND json_extract(fork.payload_json, '$.lineage.sideChat') IS NOT 1
+            AND ${sql.literal(showsForkSource("fork.payload_json"))}
           UNION
           SELECT child.thread_id, child.deleted_at, showing.through
           FROM showing
@@ -11178,7 +11189,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ON child.thread_id = transfer.target_thread_id
           WHERE json_extract(child.payload_json, '$.forkedFrom.type') = 'run'
             AND json_extract(child.payload_json, '$.forkedFrom.threadId') = showing.thread_id
-            AND json_extract(child.payload_json, '$.lineage.sideChat') IS NOT 1
+            AND ${sql.literal(showsForkSource("child.payload_json"))}
         )
         SELECT
           MAX(through) AS with_fork,
@@ -11299,14 +11310,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             FROM orchestration_v2_projection_threads AS thread
             WHERE thread.thread_id = ${threadId}
               AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+              AND ${sql.literal(showsForkSource("thread.payload_json"))}
             UNION
             SELECT json_extract(thread.payload_json, '$.forkedFrom.threadId')
             FROM orchestration_v2_projection_threads AS thread
             JOIN source USING (thread_id)
             WHERE thread.deleted_at IS NOT NULL
               AND json_extract(thread.payload_json, '$.forkedFrom.type') = 'run'
-              AND json_extract(thread.payload_json, '$.lineage.sideChat') IS NOT 1
+              AND ${sql.literal(showsForkSource("thread.payload_json"))}
           )
           SELECT thread.thread_id
           FROM source
@@ -12155,7 +12166,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ? sql``
             : sql`
           AND NOT (json_extract(payload_json, '$.forkedFrom.type') IS 'run'
-            AND json_extract(payload_json, '$.lineage.sideChat') IS NOT 1)`
+            AND ${sql.literal(showsForkSource("payload_json"))})`
         }
         LIMIT 1`;
       const threadRow = threadRows[0];
@@ -14405,7 +14416,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       SELECT json_extract(t.payload_json, '$.forkedFrom.threadId')
       FROM ancestry
       CROSS JOIN orchestration_v2_projection_threads t ON t.thread_id = ancestry.thread_id
-      WHERE ${inheritsShellHistory}
+      WHERE ${inheritsShellHistory} AND ${sql.literal(showsForkSource("t.payload_json"))}
     )`;
     const selectShellForkRows = (forkIds: ReadonlyArray<ThreadId>) =>
       sql<ShellForkRow>`
@@ -14425,7 +14436,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         LEFT JOIN orchestration_v2_projection_runs cut
           ON cut.thread_id = source.thread_id
           AND cut.run_id = json_extract(t.payload_json, '$.forkedFrom.runId')
-        WHERE ${inheritsShellHistory}
+        WHERE ${inheritsShellHistory} AND ${sql.literal(showsForkSource("t.payload_json"))}
       `;
 
     // A started run delivered its queued input. Only held rows need the run payload.
@@ -14457,7 +14468,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           CROSS JOIN orchestration_v2_projection_runs cut
             ON cut.thread_id = source.thread_id
             AND cut.run_id = json_extract(t.payload_json, '$.forkedFrom.runId')
-          WHERE ${inheritsShellHistory}
+          WHERE ${inheritsShellHistory} AND ${sql.literal(showsForkSource("t.payload_json"))}
           GROUP BY source.thread_id
         )
         SELECT r.thread_id, r.run_id, r.ordinal,

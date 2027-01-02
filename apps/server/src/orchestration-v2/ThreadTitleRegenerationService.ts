@@ -23,7 +23,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
+import {
+  forkInheritedRunOrdinals,
+  inheritedRunFork,
+  ProjectionStoreThreadNotFoundError,
+} from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
 import { formatThreadTitleContext } from "@t3tools/provider-core/server/threadTitleContext";
@@ -154,12 +158,10 @@ const make = Effect.gen(function* () {
     const history: Array<ReadonlyArray<OrchestrationV2ConversationMessage>> = [];
     const seen = new Set([thread.id]);
     let current = thread;
-    while (
-      current.forkedFrom?.type === "run" &&
-      current.lineage.sideChat !== true &&
-      !seen.has(current.forkedFrom.threadId)
-    ) {
-      const { threadId, runId } = current.forkedFrom;
+    for (;;) {
+      const fork = inheritedRunFork(current);
+      if (fork === null || seen.has(fork.threadId)) break;
+      const { threadId, runId } = fork;
       seen.add(threadId);
       const source = yield* messagesThroughRun(threadId, runId, current.createdAt);
       if (source === undefined) break;
