@@ -2069,7 +2069,8 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         // Set by the user's shell, so it may name this home by either path or end in a slash.
         ...(installedBinDir !== undefined &&
         expectedPlan.installBinDir !== undefined &&
-        path.resolve(atInstalledHome(expectedPlan.installBinDir)) === path.resolve(installedBinDir)
+        path.join(atInstalledHome(expectedPlan.installBinDir), path.sep) ===
+          path.join(installedBinDir, path.sep)
           ? { installBinDir: installedBinDir }
           : {}),
       };
