@@ -4209,6 +4209,183 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([
+    { kind: "notification", ending: "completed" },
+    { kind: "notification", ending: "cancelled before start" },
+    { kind: "delegatedCompletion", ending: "completed" },
+    { kind: "delegatedCompletion", ending: "cancelled before start" },
+  ] as const)(
+    "waits for a queued $kind follow-up before applying an agent's settle ($ending)",
+    ({ kind, ending }) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const key = `runtime-layer-settle-waits-${kind}-${ending}`.replaceAll(" ", "-");
+        const threadId = ThreadId.make(key);
+        const now = yield* DateTime.now;
+        const thread = yield* queueTestThread(threadId);
+        yield* thread.send("finish", "user", true);
+        const firstRun = yield* thread.runFor("finish");
+        if (kind === "delegatedCompletion") {
+          const messageId = MessageId.make(`${key}:followup`);
+          yield* eventSink.write({
+            events: [
+              runEvent(`${key}-parent-cohort`, "run.updated", {
+                ...firstRun,
+                delegatedCompletion: {
+                  disposition: "open",
+                  nextGeneration: 2,
+                  delivery: {
+                    generation: 1,
+                    messageId,
+                    taskIds: [],
+                  },
+                },
+              }),
+            ],
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            createdBy: "agent",
+            creationSource: "server",
+            commandId: CommandId.make(`${key}:followup`),
+            threadId,
+            messageId,
+            text: "Delegated task finished",
+            attachments: [],
+            modelSelection,
+            delegatedCompletion: {
+              parentRunId: firstRun.id,
+              generation: 1,
+              taskIds: [],
+            },
+            dispatchMode: { type: "queue_after_active" },
+          });
+        } else {
+          yield* thread.send("followup", "agent", false);
+          const created = yield* thread.runFor("followup");
+          const followUpMessage = (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+            (message) => message.id === created.userMessageId,
+          )!;
+          yield* eventSink.write({
+            events: [
+              messageUpdatedEvent(`${key}-followup-message`, {
+                ...followUpMessage,
+                notification: {
+                  source: { kind: "command" },
+                  outcome: "completed",
+                  summary: "Build finished",
+                },
+              }),
+            ],
+          });
+        }
+        const { projectId, runs } = yield* orchestrator.getThreadProjection(threadId).pipe(
+          Effect.map((projection) => ({
+            projectId: projection.thread.projectId,
+            runs: projection.runs,
+          })),
+        );
+        const followUpRun = runs.find((candidate) => candidate.id !== firstRun.id)!;
+        assert.equal(followUpRun.status, "queued");
+        // Keep the automatic follow-up queued when the active run finishes so the check hits it
+        // deterministically instead of racing the queue promoter.
+        yield* eventSink.write({
+          events: [
+            runEvent(`${key}-followup-held`, "run.updated", {
+              ...followUpRun,
+              queueHeld: true,
+            }),
+            turnItemUpdatedEvent(
+              `${key}-stop-marker`,
+              makeTurnItem(threadId, TurnItemId.make(`${key}-stop-marker`), now, {
+                type: "run_interrupt_request",
+                runId: firstRun.id,
+                status: "completed",
+                message: "Stopped",
+              }),
+            ),
+          ],
+        });
+
+        const queuedRead = yield* Deferred.make<void>();
+        const getRecords = orchestrator.getThreadRecords;
+        using _records = vi
+          .spyOn(orchestrator, "getThreadRecords")
+          .mockImplementation((targetThreadId, fields, filter) =>
+            getRecords(targetThreadId, fields, filter).pipe(
+              Effect.tap((result) =>
+                targetThreadId === threadId &&
+                fields.includes("messages") &&
+                result.messages.some((message) => message.id === followUpRun.userMessageId)
+                  ? Deferred.succeed(queuedRead, undefined).pipe(Effect.asVoid)
+                  : Effect.void,
+              ),
+            ),
+          );
+        const attempts = yield* Queue.unbounded<RunId>();
+        const closeIfUnchanged = orchestrator.closeThreadIfUnchanged;
+        using _close = vi
+          .spyOn(orchestrator, "closeThreadIfUnchanged")
+          .mockImplementation((input) =>
+            closeIfUnchanged(input).pipe(
+              Effect.ensuring(Queue.offer(attempts, input.expectedLatestRunId)),
+            ),
+          );
+
+        const close = yield* threadManagement
+          .closeAfterRun({
+            action: "settle",
+            projectId,
+            threadId,
+            runId: firstRun.id,
+          })
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* thread.end("finish", "completed");
+        yield* Deferred.await(queuedRead);
+        yield* Effect.yieldNow;
+
+        const whileQueued = yield* orchestrator.getThreadProjection(threadId);
+        assert.notEqual(whileQueued.thread.settledOverride, "settled");
+        assert.equal(
+          whileQueued.runs.find((candidate) => candidate.id === followUpRun.id)?.status,
+          "queued",
+        );
+        assert.isUndefined(close.pollUnsafe());
+        assert.equal(yield* Queue.size(attempts), 0);
+
+        if (ending === "cancelled before start") {
+          yield* orchestrator.dispatch({
+            type: "queued-run.cancel",
+            commandId: CommandId.make(`${key}:cancel`),
+            threadId,
+            runId: followUpRun.id,
+          });
+        } else {
+          yield* eventSink.write({
+            events: [
+              runEvent(`${key}-followup-running`, "run.updated", {
+                ...followUpRun,
+                status: "running",
+                startedAt: now,
+              }),
+              runEvent(`${key}-followup-completed`, "run.updated", {
+                ...followUpRun,
+                status: "completed",
+                startedAt: now,
+                completedAt: now,
+              }),
+            ],
+          });
+        }
+        yield* Fiber.join(close);
+        assert.equal(yield* Queue.take(attempts), followUpRun.id);
+        const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.equal(settled.settledOverride, "settled");
+      }),
+  );
+
+  it.effect.each([
     { action: "archive", work: "subagent", ending: "Stop" },
     { action: "settle", work: "subagent", ending: "Stop" },
     { action: "settle", work: "subagent", ending: "a Stop recorded before the wait" },
