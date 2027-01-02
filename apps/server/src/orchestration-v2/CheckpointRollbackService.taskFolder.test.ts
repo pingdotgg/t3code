@@ -711,6 +711,29 @@ it.live("a failed rewind keeps edits made after an earlier rewind that could not
         );
       assert.deepEqual(yield* preRewindFiles, ["2"]);
       yield* fileSystem.remove(apiLock);
+      // A retry must check its own recovery copy before shortening the provider conversation.
+      const webGit = (...args: string[]) => thread.run(folders.web, ...args);
+      const recovery = yield* webGit(
+        "for-each-ref",
+        "--format=%(refname)",
+        "refs/t3/**/pre-rewind-*",
+      );
+      const foreign = yield* webGit(
+        "commit-tree",
+        `${recovery}^{tree}`,
+        "-m",
+        "T3-Worktree: elsewhere",
+      );
+      yield* webGit("update-ref", recovery, foreign);
+      thread.onRollbackThread(() => Effect.die("provider rollback must not run"));
+      const failure = yield* thread
+        .rewind(1, CommandId.make("command:rewind:first"))
+        .pipe(Effect.flip);
+      assert.include(
+        CheckpointRollbackService.rollbackFailureClientMessage(failure),
+        "current worktree",
+      );
+
       thread.onRollbackThread(() => Effect.void);
       yield* thread.rewind(1, CommandId.make("command:rewind:third"));
       assert.deepEqual(yield* Effect.all([read(file), read(newer)]), ["1", null]);

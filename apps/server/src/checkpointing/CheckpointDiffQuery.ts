@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES } from "../vcs/VcsDriver.ts";
+import { CHECKPOINT_DIFF_MAX_OUTPUT_BYTES, turnStartRef } from "../vcs/VcsDriver.ts";
 import {
   checkpointRefForScopeOrdinal,
   nestedScopePaths,
@@ -128,6 +128,7 @@ export const make = Effect.gen(function* () {
     readonly cwd: string;
     readonly fromCheckpointRef: CheckpointRef;
     readonly toCheckpointRef: CheckpointRef;
+    readonly turnStartRef?: CheckpointRef;
     readonly fallbackFromToHead: false;
     readonly ignoreWhitespace: boolean;
     readonly excludePaths?: ReadonlyArray<string>;
@@ -244,6 +245,9 @@ export const make = Effect.gen(function* () {
           cwd: scope.cwd,
           fromCheckpointRef: range.from.ref,
           toCheckpointRef: range.to.ref,
+          ...(input.toTurnCount === input.fromTurnCount + 1
+            ? { turnStartRef: turnStartRef(range.to.ref) }
+            : {}),
           fallbackFromToHead: false,
           ignoreWhitespace: input.ignoreWhitespace,
           ...(excludePaths === undefined ? {} : { excludePaths }),
@@ -541,6 +545,7 @@ export const make = Effect.gen(function* () {
           cwd: toScope.cwd,
           fromCheckpointRef,
           toCheckpointRef: toCheckpoint.ref,
+          ...(isOneTurn ? { turnStartRef: turnStartRef(toCheckpoint.ref) } : {}),
           fallbackFromToHead: false,
           ignoreWhitespace,
           ...(excludePaths === undefined ? {} : { excludePaths }),

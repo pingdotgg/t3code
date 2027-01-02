@@ -13,7 +13,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts/orchestrationV2";
-import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import { VcsProcessExitError, VcsUnsupportedOperationError } from "@t3tools/contracts/vcs";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -42,6 +42,7 @@ import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import { CHECKPOINT_WORKTREE_MISMATCH } from "../vcs/VcsDriver.ts";
 import { GIT_INDEX_LOCKED_DETAIL } from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -86,6 +87,7 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
 
 const isCheckpointRollbackExecutionError = Schema.is(CheckpointRollbackExecutionError);
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+const isVcsUnsupportedOperationError = Schema.is(VcsUnsupportedOperationError);
 const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
@@ -98,6 +100,11 @@ export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionE
   if (error.reason === "shared-workspace") return error.message;
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
+  if (
+    isVcsUnsupportedOperationError(restoreCause) &&
+    restoreCause.detail === CHECKPOINT_WORKTREE_MISMATCH
+  )
+    return CHECKPOINT_WORKTREE_MISMATCH;
   return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
     ? GIT_INDEX_LOCKED_DETAIL
     : ROLLBACK_FAILED_MESSAGE;
@@ -492,9 +499,14 @@ export const layer: Layer.Layer<
         ...repositoryTargets,
       ];
       if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      const rewindRequest = {
+        ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
+        ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+      };
       // A shortened provider conversation cannot be put back, so a restore known to fail stops here.
       if (restoreFiles) {
         yield* checkpoints.validateRestore({
+          ...rewindRequest,
           targets: [
             ...restoreTargets,
             ...restoredWithWorktree.map((submodule) => ({ scope: submodule, checkpoint })),
@@ -602,8 +614,7 @@ export const layer: Layer.Layer<
         yield* checkpoints.restore({
           targets: restoreTargets,
           scopes: [scope, ...ownTargets],
-          ...(input.requestId === undefined ? {} : { requestId: input.requestId }),
-          ...(input.requestedAt === undefined ? {} : { requestedAt: input.requestedAt }),
+          ...rewindRequest,
         });
       }
       // Lock against full-row thread writes that could restore the old native session after rollback.

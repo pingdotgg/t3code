@@ -2,7 +2,7 @@ import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 
-import { CheckpointRef } from "@t3tools/contracts/baseSchemas";
+import { CheckpointRef, type RunId } from "@t3tools/contracts/baseSchemas";
 import type { VcsInitInput } from "@t3tools/contracts/git";
 import type {
   VcsError,
@@ -13,12 +13,18 @@ import type {
 import * as VcsProcess from "./VcsProcess.ts";
 
 export const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
+export const turnStartRef = (to: CheckpointRef) => CheckpointRef.make(`${to}-start`);
+export const CHECKPOINT_WORKTREE_MISMATCH =
+  "This checkpoint could not be matched to the current worktree. Rewind the conversation without restoring files instead.";
 
 export interface VcsCaptureCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly runId?: RunId | null;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
+  /** The folder changed, so a previous checkpoint that does not name its worktree is not its start. */
+  readonly moved?: boolean;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
@@ -48,6 +54,7 @@ export interface VcsCheckpointRange {
 export interface VcsCaptureHeadCheckpointInput {
   readonly cwd: string;
   readonly checkpointRef: CheckpointRef;
+  readonly runId?: RunId | null;
   /** A commit `resolveCleanHead` returned for this folder. */
   readonly head: string;
   /**
@@ -83,10 +90,7 @@ export interface VcsRestoreCheckpointInput {
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
 
-export interface VcsDiffCheckpointsInput {
-  readonly cwd: string;
-  readonly fromCheckpointRef: CheckpointRef;
-  readonly toCheckpointRef: CheckpointRef;
+export interface VcsDiffCheckpointsInput extends VcsListAuthoredPathsInput {
   readonly fallbackFromToHead?: boolean;
   readonly ignoreWhitespace: boolean;
   readonly format?: "patch" | "numstat";
@@ -96,14 +100,14 @@ export interface VcsDiffCheckpointsInput {
   readonly filePaths?: ReadonlyArray<string>;
   /** Folders below `cwd` left out of the diff, as in a capture. */
   readonly excludePaths?: ReadonlyArray<string>;
-  /** The refs' range as their capture returned it; the refs are then not read. */
-  readonly range?: VcsCheckpointRange;
 }
 
 export interface VcsListAuthoredPathsInput {
   readonly cwd: string;
   readonly fromCheckpointRef: CheckpointRef;
   readonly toCheckpointRef: CheckpointRef;
+  /** A single turn may have its own baseline after a move. */
+  readonly turnStartRef?: CheckpointRef;
   /** The refs' range as their capture returned it; the refs are then not read. */
   readonly range?: VcsCheckpointRange;
 }
@@ -138,7 +142,16 @@ export interface VcsCheckpointOps {
     readonly markRef: CheckpointRef;
   }) => Effect.Effect<void, VcsError>;
   readonly hasCheckpointRef: (
-    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead">,
+    input: Omit<VcsRestoreCheckpointInput, "fallbackToHead"> & {
+      /**
+       * Worktrees share refs. Fails with `CHECKPOINT_WORKTREE_MISMATCH` when another one wrote it.
+       * Older checkpoints don't name theirs. "assumed" accepts them, "named" refuses them, and
+       * "unless-elsewhere" refuses one that only another worktree's reflog can account for.
+       */
+      readonly sameWorktree?: "assumed" | "named" | "unless-elsewhere";
+      /** With `sameWorktree`: also fails when the ref no longer holds this run's snapshot. */
+      readonly runId?: RunId | null;
+    },
   ) => Effect.Effect<boolean, VcsError>;
   /** The folder's checkpoint refs whose full name starts with `prefix`, with their commit times. */
   readonly listCheckpointRefs: (input: {
@@ -153,7 +166,7 @@ export interface VcsCheckpointOps {
    * nothing, when the source is absent or the folder holds populated submodules (their own refs).
    */
   readonly copyCheckpointRef: (
-    input: Omit<VcsListAuthoredPathsInput, "range">,
+    input: Omit<VcsListAuthoredPathsInput, "range"> & Pick<VcsCaptureCheckpointInput, "moved">,
   ) => Effect.Effect<boolean, VcsError>;
   /**
    * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would

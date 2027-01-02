@@ -1390,6 +1390,8 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
    * `manual`, because clients already released reject a kind they do not know.
    */
   repositoryPath: Schema.optionalKey(NonBlankString),
+  /** A run started in another folder than the run before it. The server's projection sets it. */
+  moved: Schema.optionalKey(Schema.Boolean),
   createdAt: Schema.DateTimeUtc,
 });
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;

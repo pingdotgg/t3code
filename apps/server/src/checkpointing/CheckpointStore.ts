@@ -9,8 +9,11 @@ import type { CheckpointStoreError } from "./Errors.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import type {
   VcsCaptureCheckpointInput,
+  VcsCaptureHeadCheckpointInput,
   VcsCheckpointOps,
   VcsCheckpointRange,
+  VcsDiffCheckpointsInput,
+  VcsListAuthoredPathsInput,
   VcsPreparedRestore,
   VcsPrepareRestoreInput,
 } from "../vcs/VcsDriver.ts";
@@ -21,17 +24,7 @@ export type CaptureCheckpointInput = VcsCaptureCheckpointInput;
 
 export type CheckpointRange = VcsCheckpointRange;
 
-export interface CaptureHeadCheckpointInput {
-  readonly cwd: string;
-  readonly checkpointRef: CheckpointRef;
-  /** A commit `resolveCleanHead` returned for this folder. */
-  readonly head: string;
-  /**
-   * When the folder was seen clean, in epoch seconds, if that was earlier than now. Commits made
-   * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
-   */
-  readonly seenAt?: number;
-}
+export type CaptureHeadCheckpointInput = VcsCaptureHeadCheckpointInput;
 
 export interface RestoreCheckpointInput {
   readonly cwd: string;
@@ -45,30 +38,8 @@ export interface RestoreCheckpointInput {
   readonly prepared?: VcsPreparedRestore;
 }
 
-export interface DiffCheckpointsInput {
-  readonly cwd: string;
-  readonly fromCheckpointRef: CheckpointRef;
-  readonly toCheckpointRef: CheckpointRef;
-  readonly fallbackFromToHead?: boolean;
-  readonly ignoreWhitespace: boolean;
-  readonly format?: "patch" | "numstat";
-  /** Maximum bytes collected from the diff command. */
-  readonly maxOutputBytes?: number;
-  /** Limits the diff to these exact paths. An empty list yields an empty diff. */
-  readonly filePaths?: ReadonlyArray<string>;
-  /** Folders below `cwd` left out of the diff, as in a capture. */
-  readonly excludePaths?: ReadonlyArray<string>;
-  /** The refs' range as their capture returned it; the refs are then not read. */
-  readonly range?: VcsCheckpointRange;
-}
-
-export interface ListAuthoredPathsInput {
-  readonly cwd: string;
-  readonly fromCheckpointRef: CheckpointRef;
-  readonly toCheckpointRef: CheckpointRef;
-  /** The refs' range as their capture returned it; the refs are then not read. */
-  readonly range?: VcsCheckpointRange;
-}
+export type DiffCheckpointsInput = VcsDiffCheckpointsInput;
+export type ListAuthoredPathsInput = VcsListAuthoredPathsInput;
 
 export interface DeleteCheckpointRefsInput {
   readonly cwd: string;
@@ -100,9 +71,7 @@ export class CheckpointStore extends Context.Service<
       input: CaptureHeadCheckpointInput,
     ) => Effect.Effect<void, CheckpointStoreError>;
 
-    readonly hasCheckpointRef: (
-      input: Omit<RestoreCheckpointInput, "fallbackToHead">,
-    ) => Effect.Effect<boolean, CheckpointStoreError>;
+    readonly hasCheckpointRef: VcsCheckpointOps["hasCheckpointRef"];
 
     readonly listCheckpointRefs: VcsCheckpointOps["listCheckpointRefs"];
 
