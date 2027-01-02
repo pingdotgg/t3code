@@ -342,16 +342,16 @@ export const make = Effect.gen(function* () {
         const error = read.items.findLast(
           (item) => item.type === "error" && item.runId === turnId,
         )?.text;
+        const latestFailed = status === "failed" && read.thread.latestRunId === turnId;
         return {
           ending: status === "failed" ? "failed" : "stopped",
           detail: error ? `${status}: ${error}` : status,
           reply: "",
           // The thread's code is its latest run's, which may be a later turn than this one.
-          ...(status === "failed" &&
-          read.thread.latestRunId === turnId &&
-          read.thread.lastErrorCode === "refusal"
-            ? { refused: true }
+          ...(latestFailed && read.thread.lastErrorClass === "usage_limit"
+            ? { usageLimited: true }
             : {}),
+          ...(latestFailed && read.thread.lastErrorCode === "refusal" ? { refused: true } : {}),
         };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.

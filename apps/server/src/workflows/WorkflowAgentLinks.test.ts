@@ -503,6 +503,27 @@ it.effect("a turn that failed there reports the turn's error, not only its statu
   }),
 );
 
+it.effect("only the linked turn that hit a usage limit suppresses an immediate retry", () =>
+  Effect.gen(function* () {
+    const page = readPage({ recentRuns: [threadRun("turn-1", "failed")], items: [] });
+    for (const latestRunId of ["turn-1", "turn-2"]) {
+      const there = peer({
+        t3_thread_wait: [{ ...waited, timedOut: false }],
+        t3_thread_read: [
+          { ...page, thread: { ...threadDetail, latestRunId, lastErrorClass: "usage_limit" } },
+        ],
+      });
+      const result = yield* Effect.provide(
+        Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+          links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+        ),
+        there.layer,
+      );
+      assert.equal(result.usageLimited, latestRunId === "turn-1" ? true : undefined);
+    }
+  }),
+);
+
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>
   Effect.gen(function* () {
     const there = peer({
