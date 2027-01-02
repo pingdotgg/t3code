@@ -57,6 +57,7 @@ vi.mock(import("../../state/presentation"), async (importOriginal) => {
   const { Atom } = await import("effect/reactivity");
   const envPresentation = Atom.make({
     entry: { target: { label: environment.environmentId } },
+    connection: { phase: "connected" },
     serverConfig: environment.serverConfig,
   });
   const emptyPresentation = Atom.make(null);
@@ -162,6 +163,7 @@ function mount(
     return (
       <AssistantCitationChip
         citation={chipCitation}
+        threadRef={null}
         commentEditor={{
           open,
           sourceAnchor,
@@ -324,6 +326,7 @@ describe("citation comment discard confirmation", () => {
 describe("citation comment voice persistence across thread switches", () => {
   const composerActions = {
     environmentId: EnvironmentId.make("environment"),
+    threadRef: null,
     expandImage: () => {},
     expandVideo: () => {},
     openFile: () => {},

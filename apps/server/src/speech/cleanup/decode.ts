@@ -63,6 +63,8 @@ function casing(raw: string, edit: number): string {
 }
 
 const QUOTE_CLOSERS = "\"'”’)]}";
+const WORD_WITH_COMMA = /^[\p{L}\p{M}\p{N}'’]+\.?,$/u;
+const INITIALS_WITH_COMMA = /^(?:\p{L}\.){2,},$/u;
 
 function punctuation(core: string, sep: string, edit: number, next: string | undefined) {
   if (edit === 0 || (next === undefined && (edit === 7 || edit === 8))) return { core, sep };
@@ -336,6 +338,21 @@ function render(
         items.slice(deletedFrom, start).some((a) => startsUppercaseLetter(a.core))
       )
         caseEdit = 1;
+    }
+    // Final fillers take the comma before them along and leave their end mark: "test it, uh." is
+    // "test it."
+    if (
+      next === undefined &&
+      seam &&
+      (punct === 0 || punct === 2) &&
+      (INITIALS_WITH_COMMA.test(core) || (!locked && WORD_WITH_COMMA.test(core))) &&
+      actions.slice(i + 1).every((action) => action === "filler")
+    ) {
+      const fillers = items.slice(i + 1).map((filler) => filler.core);
+      const mark = fillers.join("").match(/[.?!]/g)?.at(-1) ?? "";
+      core = core.slice(0, -1);
+      if (mark !== "." || !core.endsWith(".")) core += mark;
+      punct = 0;
     }
     const trailing = next === undefined && seam ? items.at(-1)!.trailingSep : atom.trailingSep;
     const edited = punctuation(casing(core, caseEdit), trailing, punct, nextCore);

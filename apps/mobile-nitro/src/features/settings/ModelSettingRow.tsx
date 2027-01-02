@@ -8,7 +8,6 @@ import {
   unsetModelSetting,
 } from "@t3tools/client-runtime/settings-models";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { useLayoutEffect, useRef } from "react";
 
@@ -17,10 +16,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { alert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft } from "../modelPicker/ModelPicker.tsx";
 import { ValueRow } from "./controls.tsx";
-import type { ScopedMobileSettingsTarget } from "./scopedServerSettings.ts";
-
-/** Picks out the targets that a save leaves as they are. */
-export type KeepsSetting = (target: ScopedMobileSettingsTarget) => boolean;
+import type { ScopedSettings } from "./useScopedSettingsTargets.ts";
 
 // An alert opened over the model sheet would leave with it.
 const SHEET_CLOSE_MS = 600;
@@ -33,17 +29,16 @@ const providersAtom = Atom.family((environmentIds: string) =>
   ).pipe(Atom.withLabel(`nitro:settings-providers:${environmentIds}`)),
 );
 
-/** The model saved on every target, opening the picker. */
+/** The current model for the selected targets, opening the picker. */
 export function ModelSettingRow(props: {
   readonly icon: string;
   readonly setting: ModelSettingKey;
   readonly label: string;
-  readonly targets: ReadonlyArray<ScopedMobileSettingsTarget>;
-  readonly disabled: boolean;
-  readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => void;
+  readonly page: ScopedSettings;
 }) {
   const m = useMessages();
-  const { setting, targets } = props;
+  const { setting, page } = props;
+  const { targets, disabled, note: skipped } = page.availability([setting]);
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
@@ -55,11 +50,12 @@ export function ModelSettingRow(props: {
     providers: providers[index] ?? null,
   }));
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
+  const line = skipped ?? note;
   // The picker stays open over later renders. Its picks are checked for and saved to the
   // environments selected by then.
-  const latest = useRef({ modelTargets, onChange: props.onChange });
+  const latest = useRef({ modelTargets, targets, write: page.write });
   useLayoutEffect(() => {
-    latest.current = { modelTargets, onChange: props.onChange };
+    latest.current = { modelTargets, targets, write: page.write };
   });
   const shown = targets[0];
   const shownModels = modelTargets[0];
@@ -69,9 +65,9 @@ export function ModelSettingRow(props: {
       icon={props.icon}
       label={props.label}
       value={value}
-      {...(note === null ? {} : { line: note })}
+      {...(line === null ? {} : { line })}
       chevron="right"
-      disabled={props.disabled}
+      disabled={disabled}
       onPress={() => {
         if (shown === undefined || shownModels === undefined) return;
         openModelPickerForDraft({
@@ -82,7 +78,10 @@ export function ModelSettingRow(props: {
           noModel: {
             label: m(UNSET_MODEL_LABELS[setting]),
             selected: unset,
-            onSelect: () => latest.current.onChange({ [setting]: unsetModelSetting(setting) }),
+            onSelect: () => {
+              const { targets: open, write } = latest.current;
+              void write({ [setting]: unsetModelSetting(setting) }, open);
+            },
           },
           onSelectModel: (next) => {
             const current = latest.current;
@@ -91,9 +90,8 @@ export function ModelSettingRow(props: {
               offersPickedModel({ shown: shownModels, selection: next, textGeneration }),
               m,
             );
-            current.onChange({ [setting]: next }, ({ environment, projectId }) =>
-              keeps({ environmentId: environment.environmentId, projectId }),
-            );
+            const able = current.targets.filter((target) => !keeps(target));
+            if (able.length > 0) void current.write({ [setting]: next }, able);
             if (note !== null) setTimeout(() => alert(note, ""), SHEET_CLOSE_MS);
           },
         });

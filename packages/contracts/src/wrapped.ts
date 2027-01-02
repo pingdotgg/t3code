@@ -40,6 +40,8 @@ export const WrappedHistory = Schema.Struct({
       f: WrappedFamily,
       m: Schema.optionalKey(WrappedIndex),
       phone: Schema.optionalKey(Schema.Literal(1)),
+      /** An answer or approval feedback whose device is unknown. */
+      serverReply: Schema.optionalKey(Schema.Literal(1)),
       /** Set for answers to agents and slash commands, which only count in comparisons. */
       untyped: Schema.optionalKey(Schema.Literal(1)),
     }),
@@ -74,8 +76,21 @@ export const WrappedHistory = Schema.Struct({
           usd: Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
         }),
       ),
-      /** Thread, UTC day start millis, and USD, for finding the peak spend day across machines. */
+      /** Thread, UTC day start millis, and USD, for comparing copies of a thread across machines. */
       byDay: Schema.optionalKey(
+        Schema.Array(
+          Schema.Tuple([
+            WrappedIndex,
+            WrappedMillis,
+            Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+          ]),
+        ),
+      ),
+      /**
+       * The same spend by quarter hour, for finding the peak day in the viewer's time zone. A saved
+       * year without it is read again.
+       */
+      byQuarterHour: Schema.optionalKey(
         Schema.Array(
           Schema.Tuple([
             WrappedIndex,
@@ -95,6 +110,8 @@ export const WrappedHistory = Schema.Struct({
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
   countsPaths: Schema.optionalKey(Schema.Literal(1)),
+  /** Set since `serverReply` is sent. A saved year without it is read again. */
+  marksServerReplies: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 

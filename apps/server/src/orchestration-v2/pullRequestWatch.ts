@@ -51,6 +51,7 @@ export interface PullRequestWatchReport {
   readonly exhausted: boolean;
 }
 
+// A cancellation blocks a pass like a failure, but the watch reports the two separately.
 const isFailedCheck = (check: PullRequestCheck) =>
   check.status === "failure" || check.status === "cancelled";
 
@@ -282,9 +283,11 @@ export function evaluatePullRequestWatch(
     checksPending =
       checks.some((check) => check.status === "pending") ||
       (checksBaseline && unread && watch.checksPending === true);
-    // The baseline hides failures from before the watch, but CI running at the start can fail
-    // before the first read.
-    toldFailed = newlyFailed.length > 0 && (!checksBaseline || watch.checksPending === true);
+    // The baseline hides failures from before the watch, but CI running or unknown at the start
+    // can fail before the first read.
+    toldFailed =
+      newlyFailed.length > 0 &&
+      (!checksBaseline || watch.checksPending === true || watch.checksUnknown === true);
     if (toldFailed) {
       changes.push({ kind: "checks-failed", failed: newlyFailed });
     }
@@ -370,11 +373,12 @@ export function evaluatePullRequestWatch(
     // A read can miss a hold, so nothing owed is dropped while one is known.
     owedChecks = !gateFailed && told.length > 0 && awaitingApproval.length > 0 ? owedChecks : owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
-      // CI running at the start that has since settled green is news. The start rollup can be
-      // pending only on optional checks, so a passed gate alone is not.
+      // CI running or unknown at the start that has since settled green is news. The start rollup
+      // can be pending only on optional checks, so a passed gate alone is not.
       const ranBefore = watch.checksPending === true || failedBefore.length > 0;
       const news = checksBaseline
-        ? watch.checksPending === true && (required.length === 0 || settled)
+        ? (watch.checksPending === true || watch.checksUnknown === true) &&
+          (required.length === 0 || settled)
         : required.length > 0 || ranBefore || !passedEarlier;
       if (news) {
         changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
@@ -450,12 +454,16 @@ export function evaluatePullRequestWatch(
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const through = Date.parse(watch.remarksThrough);
+  const startedAt = Date.parse(watch.startedAt);
   const activeAt = (remark: PullRequestComment) => remark.editedAt ?? remark.createdAt;
   // Hosts can stamp remarks to the second, so remarks at the boundary time are told apart by ID.
+  // remarksThrough starts at the watch's whole second; a stamp with milliseconds is exact, so one
+  // before the start is old.
   const fresh = (remarks ?? []).filter((remark) => {
     const at = Date.parse(activeAt(remark));
     return (
       (at > through || (at === through && !watch.remarkIds.includes(remark.id))) &&
+      (at >= startedAt || at % 1000 === 0) &&
       remark.author?.login.toLowerCase() !== own
     );
   });
@@ -536,6 +544,7 @@ export function evaluatePullRequestWatch(
       ...(checksBaseline &&
         (unread || (detail.headSha === undefined && checks.length === 0)) && {
           awaitingBaseline: "checks" as const,
+          ...(watch.checksUnknown && { checksUnknown: true }),
         }),
       checksAwaitedSince,
       checksPending,
@@ -678,18 +687,34 @@ const approvalLines = (
 const failedCheckLine = (check: PullRequestCheck) =>
   `  - ${check.name}${check.status === "failure" ? "" : ` (${check.status})`}${check.url ? ` ${check.url}` : ""}`;
 
+const isCancelled = (check: PullRequestCheck) => check.status === "cancelled";
+
+function cancellationLabel(checks: ReadonlyArray<PullRequestCheck>) {
+  if (!checks.some(isCancelled)) return;
+  return checks.every(isCancelled) ? "cancelled" : "failed and others were cancelled";
+}
+
 function changeLines(
   change: PullRequestWatchChange,
   context: { readonly baseBranch: string; readonly commit: string },
 ): Array<string> {
   switch (change.kind) {
     case "checks-failed":
-      return [`- Checks failed${context.commit}:`, ...listed(change.failed, failedCheckLine)];
-    case "checks-finished":
       return [
-        `- Every check has finished${context.commit}: ${change.passed} passed, ${change.failing.length} still failing:`,
+        `- Checks ${cancellationLabel(change.failed) ?? "failed"}${context.commit}:`,
+        ...listed(change.failed, failedCheckLine),
+      ];
+    case "checks-finished": {
+      const cancelled = change.failing.filter(isCancelled).length;
+      const failed = change.failing.length - cancelled;
+      const counts = [`${change.passed} passed`];
+      if (failed > 0) counts.push(`${failed} still failing`);
+      if (cancelled > 0) counts.push(`${cancelled} cancelled`);
+      return [
+        `- Every check has finished${context.commit}: ${counts.join(", ")}:`,
         ...listed(change.failing, failedCheckLine),
       ];
+    }
     case "checks-awaiting-approval":
       return approvalLines(approvalBatch(change.checks), context.commit);
     case "checks-passed":
@@ -748,9 +773,19 @@ const WATCHING_CLOSING_PLURAL =
 export const PULL_REQUEST_ENDED_CLOSING =
   "A merged or closed PR can settle this thread when your turn ends. If you leave work unfinished or need the user's answer, first call t3_thread_organize with action unsettle to keep it open. A later wake clears that, so call it again if that turn also leaves something open.";
 
+/** Sent only on an indefinite snooze: a timed one brings the thread back by itself. */
+export const SNOOZED_WAKE_NOTE =
+  "This thread is snoozed with no end time, and this wake does not end the snooze, so the user will not see your reply. If what they are waiting for happened, you changed something, or you need them, call t3_thread_organize with action unsnooze before you reply. Otherwise leave it snoozed, and do not snooze it again.";
+
 export interface PullRequestWatchWake {
   readonly text: string;
   readonly notification: OrchestrationV2Notification;
+}
+
+function watchOutcome(outcomes: ReadonlyArray<OrchestrationV2Notification["outcome"]>) {
+  if (outcomes.includes("failed")) return "failed";
+  if (outcomes.includes("cancelled")) return "cancelled";
+  return outcomes.every((outcome) => outcome === "completed") ? "completed" : "updated";
 }
 
 /** One wake for news on several pull requests, with the closing instructions said once. */
@@ -775,11 +810,7 @@ export function combinePullRequestWatchWakes(
     ].join("\n\n"),
     notification: {
       source: { kind: "monitor" },
-      outcome: outcomes.includes("failed")
-        ? "failed"
-        : outcomes.every((outcome) => outcome === "completed")
-          ? "completed"
-          : "updated",
+      outcome: watchOutcome(outcomes),
       summary: wakes.map((wake) => wake.notification.summary).join("; "),
     },
   };
@@ -877,7 +908,7 @@ export function pullRequestWatchMessage(input: {
   readonly headSha: string | null;
   readonly report: PullRequestWatchReport;
 }): { readonly text: string; readonly notification: OrchestrationV2Notification } {
-  const { changes, exhausted } = input.report;
+  const { changes, currentFailures, exhausted } = input.report;
   const context = {
     baseBranch: input.baseBranch,
     commit: input.headSha === null ? "" : ` on ${input.headSha.slice(0, 7)}`,
@@ -888,19 +919,36 @@ export function pullRequestWatchMessage(input: {
   const failureBatch = changes.every(
     (change) => change.kind === "checks-failed" || change.kind === "checks-finished",
   );
-  const lines =
-    only?.kind === "checks-failed"
-      ? changeLines({ kind: "checks-failed", failed: input.report.currentFailures }, context)
-      : changes.flatMap((change) => changeLines(change, context));
-  const failed = changes.some(
-    (change) =>
-      change.kind === "checks-failed" ||
-      change.kind === "checks-finished" ||
-      change.kind === "conflicting" ||
-      change.kind === "needs-rebase" ||
-      change.kind === "merge-queue-removed",
+  // checks-failed holds only new jobs, so a cancellation could hide an earlier failure. List them
+  // all unless checks-finished already does.
+  const finished = changes.some((change) => change.kind === "checks-finished");
+  const lines = changes.flatMap((change) =>
+    changeLines(
+      change.kind === "checks-failed" && !finished
+        ? { ...change, failed: currentFailures }
+        : change,
+      context,
+    ),
   );
-  const summary = changes.map((change) => SUMMARY[change.kind]);
+  const outcomes = changes.map((change) => {
+    switch (change.kind) {
+      case "checks-failed":
+      case "checks-finished":
+        return currentFailures.every(isCancelled) ? "cancelled" : "failed";
+      case "conflicting":
+      case "needs-rebase":
+      case "merge-queue-removed":
+        return "failed";
+      case "checks-passed":
+        return "completed";
+      default:
+        return "updated";
+    }
+  });
+  const summary = changes.map((change) => {
+    const label = change.kind === "checks-failed" && cancellationLabel(currentFailures);
+    return label ? `checks ${label}` : SUMMARY[change.kind];
+  });
   if (exhausted) summary.push("stopped watching");
   return {
     text: watchText(input.number, input.url, lines, exhausted),
@@ -910,11 +958,7 @@ export function pullRequestWatchMessage(input: {
         ...(approvals && { approvalBatch: approvals }),
         ...(failureBatch && { failureBatch: true as const }),
       },
-      outcome: failed
-        ? "failed"
-        : changes.every((change) => change.kind === "checks-passed")
-          ? "completed"
-          : "updated",
+      outcome: watchOutcome(outcomes),
       summary: `#${input.number}: ${summary.join(", ")}`,
     },
   };

@@ -2,6 +2,7 @@ import type { AssetImageDimensions, AssetResource } from "@t3tools/contracts/ass
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  TOOL_STOPPED_AWAITING_APPROVAL,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import {
@@ -39,11 +40,29 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
+import * as DateTime from "effect/DateTime";
 import { mSource, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
+
+/**
+ * When a row's work ended, for turn durations. Work cut short by Stop or a restart ends when it
+ * stopped, and a failed provider retry when it gave up: its row starts at the first retry.
+ */
+export function workItemEnd(
+  item: Pick<OrchestrationV2TurnItem, "type" | "status" | "completedAt">,
+  createdAt: string,
+): string {
+  const endsAtCompletion =
+    item.status === "interrupted" ||
+    item.status === "cancelled" ||
+    (item.type === "error" && item.status === "failed");
+  if (!item.completedAt || !endsAtCompletion) return createdAt;
+  const completedAt = DateTime.formatIso(item.completedAt);
+  return Date.parse(completedAt) > Date.parse(createdAt) ? completedAt : createdAt;
+}
 
 export function toolItemForDisplay(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
@@ -446,6 +465,18 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   return entry.itemType !== undefined && isToolLifecycleItemType(entry.itemType);
 }
 
+// These items populate `detail` with model prose, search queries, or prompts
+// rather than tool output; scanning them misreads phrases like "ENOENT" or
+// "exit code 1" as failures and rescans large prose blocks on long threads.
+const NON_OUTPUT_DETAIL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
+  "reasoning",
+  "file_search",
+  "web_search",
+  "subagent",
+  "approval_request",
+  "user_input_request",
+]);
+
 function workEntryIndicatesToolFailureFromOutput(
   entry: WorkLogPresentationEntry,
   includeCommand: boolean,
@@ -457,10 +488,9 @@ function workEntryIndicatesToolFailureFromOutput(
   ) {
     return true;
   }
-  // Reasoning detail is the model's own prose (often tens of KB), not tool
-  // output: scanning it is slow on long threads and misreads phrases like
-  // "that exit code 2 is expected" as a failed tool.
-  if (!workLogEntryIsToolLike(entry) || entry.itemType === "reasoning") return false;
+  if (!workLogEntryIsToolLike(entry) || NON_OUTPUT_DETAIL_ITEM_TYPES.has(entry.itemType)) {
+    return false;
+  }
   if (
     resolveT3McpToolDefinition(workEntryToolName(entry)) &&
     t3ToolResultIndicatesFailure(workEntryToolOutput(entry))
@@ -471,7 +501,7 @@ function workEntryIndicatesToolFailureFromOutput(
   if (item?.type === "command_execution") {
     // The exit code outranks text in the output or the command itself.
     if (item.exitCode !== undefined) return item.exitCode !== 0;
-    if (item.outputIndicatesFailure) return true;
+    if (item.outputIndicatesFailure !== undefined) return item.outputIndicatesFailure;
     if (item.output && toolOutputIndicatesFailure(item.output.slice(0, 32_768))) {
       return true;
     }
@@ -785,9 +815,15 @@ function toolGroupStepDidNotHappen(
   entry: WorkLogPresentationEntry,
 ): boolean {
   if (entry.toolLifecycleStatus === "declined") return true;
+  const nonExecutionKind = entry.structuredPayload?.toolNonExecutionKind;
+  // A stopped step may have run until Stop; any other kind on it, such as Claude's
+  // "user-rejected", does not say which.
+  if (entry.toolLifecycleStatus === "stopped") {
+    return nonExecutionKind === TOOL_STOPPED_AWAITING_APPROVAL;
+  }
   if (entry.toolLifecycleStatus !== "failed") return false;
   // Claude reports a declined call as failed and marks it as never executed.
-  return action === "edit" || entry.structuredPayload?.toolNonExecutionKind !== undefined;
+  return action === "edit" || nonExecutionKind !== undefined;
 }
 
 function summarizeToolGroupAction(
