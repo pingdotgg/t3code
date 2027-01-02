@@ -270,6 +270,8 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
           ? wrappedSpendSince(sources.map(({ history }) => history))
           : null;
       const accessPrompts: UsageAccessPrompt[] = [];
+      const unread = new Set<EnvironmentId>();
+      let unanswered = 0;
       const counting = new Set<EnvironmentId>();
       const readUsage = (source: WrappedMachineSource, sinceAt: number): UsageSummary | null => {
         const { environmentId, label } = source;
@@ -291,14 +293,22 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
         if (result._tag !== "Success") return null;
         const isScanning = result.value.sources.some(({ refreshing }) => refreshing);
         if (isScanning) counting.add(environmentId);
-        for (const { instanceId, driver } of unansweredUsageAccessRequests({
+        const requests = unansweredUsageAccessRequests({
           canAnswer:
             session._tag === "Success" &&
             sessionGrantsScope(session.value, AuthProvidersManageScope),
           summary: result.value,
           config: get(options.server.configValueAtom(environmentId)),
-        })) {
-          accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+        });
+        if (requests.length > 0) {
+          unanswered += requests.length;
+          unread.add(environmentId);
+          // An offline machine can't save an answer, so it is not asked about.
+          if (get(options.presentationsAtom).get(environmentId)?.connection.phase === "connected") {
+            for (const { instanceId, driver } of requests) {
+              accessPrompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+            }
+          }
         }
         // Half a scan would make T3 Code's share look too large.
         return isScanning ? null : result.value;
@@ -314,7 +324,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
                 ...source,
                 usage,
                 hasUnreadAgents:
-                  accessPrompts.some((prompt) => prompt.environmentId === environmentId) ||
+                  unread.has(environmentId) ||
                   config?.providers.some(
                     ({ instanceId, enabled }) =>
                       enabled &&
@@ -323,8 +333,7 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
               };
             });
       const isPending =
-        isReading ||
-        (counting.size > 0 && get(usagePatienceAtom(accessPrompts.length))._tag !== "Success");
+        isReading || (counting.size > 0 && get(usagePatienceAtom(unanswered))._tag !== "Success");
       const machines = wrappedMachines(counted);
       const shown = environments.map((env): EnvironmentWrappedStatus =>
         counting.has(env.environmentId) ? { ...env, status: "loading" } : env,

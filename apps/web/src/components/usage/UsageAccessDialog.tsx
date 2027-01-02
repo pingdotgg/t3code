@@ -7,7 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/usage-access";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useState } from "react";
+import { type Dispatch, type SetStateAction, useState } from "react";
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
@@ -28,13 +28,22 @@ import {
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
+interface UsageAccessQuestionProps {
+  readonly prompts: readonly UsageAccessPrompt[];
+  /** The agents switched off, held by the page so they outlive a question that a disconnect hides. */
+  readonly declined: ReadonlySet<string>;
+  readonly setDeclined: Dispatch<SetStateAction<ReadonlySet<string>>>;
+}
+
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
-function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
+function useUsageAccessChoices(
+  { prompts, declined, setDeclined }: UsageAccessQuestionProps,
+  onAnswered: () => void,
+) {
   const gt = useGT();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
   });
-  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [saving, setSaving] = useState(false);
 
   const toggle = (prompt: UsageAccessPrompt, checked: boolean) =>
@@ -177,12 +186,9 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
 }
 
 /** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
-export function UsageAccessQuestion({
-  prompts,
-}: {
-  readonly prompts: readonly UsageAccessPrompt[];
-}) {
-  const choices = useUsageAccessChoices(prompts, () => {});
+export function UsageAccessQuestion(props: UsageAccessQuestionProps) {
+  const { prompts } = props;
+  const choices = useUsageAccessChoices(props, () => {});
   return (
     <section
       aria-labelledby="usage-access-title"
@@ -211,13 +217,13 @@ export function UsageAccessQuestion({
 
 /** Asks for one agent from outside the Usage page. Closing without an answer asks again next time. */
 export function UsageAccessDialog({
-  prompts,
   onOpenChange,
-}: {
-  readonly prompts: readonly UsageAccessPrompt[];
+  ...props
+}: UsageAccessQuestionProps & {
   readonly onOpenChange: (open: boolean) => void;
 }) {
-  const choices = useUsageAccessChoices(prompts, () => onOpenChange(false));
+  const { prompts } = props;
+  const choices = useUsageAccessChoices(props, () => onOpenChange(false));
   return (
     <Dialog open onOpenChange={onOpenChange}>
       <DialogPopup className="max-w-md">

@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthProvidersManageScope, AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind, UsageSummaryInput } from "@t3tools/contracts/usage";
 import { refreshUsage, usageSummaryInput } from "@t3tools/client-runtime/state/usage";
@@ -20,7 +20,7 @@ import {
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentPresentations } from "./presentation";
 import { serverEnvironment } from "./server";
-import { environmentSession, readEnvironmentScope, sessionHasScope } from "./session";
+import { environmentSession, readEnvironmentScope } from "./session";
 
 const usageByWindowAtom = Atom.family((windowKey: string) =>
   Atom.make((get): readonly EnvironmentUsageStatus[] => {
@@ -71,7 +71,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
           (summary?.accessRequests?.length ?? 0) === 0
             ? []
             : unansweredUsageAccessRequests({
-                canAnswer: sessionHasScope(sessionResult, AuthProvidersManageScope),
+                canAnswer: access.canAnswer,
                 summary,
                 config: get(serverEnvironment.configValueAtom(environmentId)),
               }),

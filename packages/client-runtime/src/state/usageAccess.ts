@@ -1,5 +1,6 @@
 import {
   AuthDiagnosticsReadScope,
+  AuthProvidersManageScope,
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts/auth";
@@ -34,6 +35,7 @@ export function resolveUsageAccess(
   if (input.hasSessionError) {
     return {
       canReadDiagnostics: false,
+      canAnswer: false,
       isPending: false,
       error: resolve(msg("Could not check this connection's access to diagnostics and usage.")),
     };
@@ -47,6 +49,7 @@ export function resolveUsageAccess(
       input.connectionPhase === "reconnecting";
     return {
       canReadDiagnostics: false,
+      canAnswer: false,
       isPending,
       error: isPending ? null : resolve(msg("This environment is not connected.")),
     };
@@ -54,6 +57,11 @@ export function resolveUsageAccess(
   const canReadDiagnostics = sessionGrantsScope(input.session, AuthDiagnosticsReadScope);
   return {
     canReadDiagnostics,
+    // Cached grants can show usage offline, but saving an answer needs a live connection.
+    canAnswer:
+      canReadDiagnostics &&
+      input.connectionPhase === "connected" &&
+      sessionGrantsScope(input.session, AuthProvidersManageScope),
     isPending: false,
     error: canReadDiagnostics
       ? null

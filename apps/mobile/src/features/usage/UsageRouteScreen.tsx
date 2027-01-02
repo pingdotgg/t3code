@@ -170,6 +170,7 @@ function UsageScreen(props: {
   const isPast24Hours = windowDays === 1;
   const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
     useState<ReadonlySet<EnvironmentId> | null>(null);
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
@@ -388,7 +389,11 @@ function UsageScreen(props: {
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (
-                <UsageAccessCard prompts={accessPrompts} />
+                <UsageAccessCard
+                  prompts={accessPrompts}
+                  declined={declined}
+                  setDeclined={setDeclined}
+                />
               ) : showingLimits ? (
                 <UsageLimitsSection
                   now={limits.now}

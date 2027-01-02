@@ -309,6 +309,7 @@ function UsageAccessRow({
 }) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
   const canAnswer = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const provider = providers.find((entry) => entry.instanceId === instanceId);
   if (provider === undefined) return null;
@@ -320,7 +321,14 @@ function UsageAccessRow({
         </span>
         <span className="col-span-2 text-end">
           {canAnswer ? (
-            <Button size="micro" variant="outline" onClick={() => setOpen(true)}>
+            <Button
+              size="micro"
+              variant="outline"
+              onClick={() => {
+                setDeclined(new Set());
+                setOpen(true);
+              }}
+            >
               {gt({ context: "allow reading an agent's usage limits" })`Set up`}
             </Button>
           ) : (
@@ -338,6 +346,8 @@ function UsageAccessRow({
               driver: provider.driver,
             },
           ]}
+          declined={declined}
+          setDeclined={setDeclined}
           onOpenChange={setOpen}
         />
       ) : null}
