@@ -139,10 +139,14 @@ class HybridT3Platform : HybridT3PlatformSpec() {
   override fun takePrefetchedGet(url: String): Promise<PrefetchedHttpResponse?> =
     Promise.async { AndroidStartupPrefetch.take(url) }
 
-  override fun openE2eeForwarder(tunnelUrl: String, pin: String): Promise<E2eeForwarderOpened> =
+  override fun openE2eeForwarder(
+    tunnelUrl: String,
+    pin: String,
+    deviceSeed: String
+  ): Promise<E2eeForwarderOpened> =
     Promise.async {
       suspendCancellableCoroutine { continuation ->
-        E2eeForwarders.open(tunnelUrl, pin) { result ->
+        E2eeForwarders.open(tunnelUrl, pin, deviceSeed) { result ->
           continuation.resume(
             result.fold({ E2eeForwarderOpened(it.toDouble(), "", "") }) { error ->
               E2eeForwarderOpened(

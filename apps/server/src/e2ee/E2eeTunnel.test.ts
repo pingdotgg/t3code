@@ -2,11 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { expect, it } from "@effect/vitest";
-import { spkiPin } from "@t3tools/shared/e2eeTunnel";
+import { E2EE_DEVICE_SEED_BYTES, spkiPin } from "@t3tools/shared/e2eeTunnel";
 import {
   makeForwarder,
   makeForwarders,
   socketDuplex,
+  type TunnelDeviceIdentity,
+  tunnelDeviceIdentity,
   verifyTunnel,
 } from "@t3tools/shared/e2eeTunnelNode";
 import * as NodeNet from "node:net";
@@ -301,5 +303,22 @@ it.effect("gives tunnel connections the outer connection's port and client addre
       direct: true,
       tailscalePeer: false,
     });
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
+it.effect("tells requests which device opened their tunnel, if it has a key", () =>
+  Effect.gen(function* () {
+    const host = yield* serveHost();
+    const tunnelKeySeen = Effect.fnUntraced(function* (device?: TunnelDeviceIdentity) {
+      const forwarder = yield* makeForwarder({ ...host, device });
+      const response = yield* HttpClient.get(new URL("/origin", forwarder.httpBaseUrl));
+      return ((yield* response.json) as { readonly tunnelKey?: string }).tunnelKey;
+    });
+    // The iOS and Android modules must make this same key from this seed.
+    const seed = Uint8Array.from({ length: E2EE_DEVICE_SEED_BYTES }, (_, index) => index);
+    expect(yield* tunnelKeySeen(tunnelDeviceIdentity(seed))).toBe(
+      "uLYhMb--hEM--yJz1_W4f3oihUos_TZvwq6thtg3xS0",
+    );
+    expect(yield* tunnelKeySeen()).toBeUndefined();
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );

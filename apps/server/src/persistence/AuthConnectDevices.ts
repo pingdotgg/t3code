@@ -2,6 +2,7 @@ import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import type * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
@@ -20,6 +21,7 @@ export type AuthConnectDeviceRecord = typeof AuthConnectDeviceRecord.Type;
 const TrustInput = Schema.Struct({
   proofKeyThumbprint: Schema.String,
   client: Schema.NullOr(Schema.fromJsonString(AuthClientMetadata)),
+  tunnelKey: Schema.NullOr(Schema.String),
   approvedAt: Schema.DateTimeUtcFromString,
 });
 
@@ -38,7 +40,7 @@ const RemoveAllExceptInput = Schema.Struct({
 export class AuthConnectDeviceRepository extends Context.Service<
   AuthConnectDeviceRepository,
   {
-    /** Adds the key, or refreshes how an already trusted key describes itself. */
+    /** Adds the key, or refreshes an already trusted key's description and tunnel key. */
     readonly trust: (
       input: typeof TrustInput.Type,
     ) => Effect.Effect<void, AuthPairingLinkRepositoryError>;
@@ -46,9 +48,13 @@ export class AuthConnectDeviceRepository extends Context.Service<
     readonly trustFromActiveConnectRequest: (
       input: typeof TrustFromActiveConnectRequestInput.Type,
     ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
-    readonly isTrusted: (
+    /** The trusted device with this key, and the tunnel key linked to it. */
+    readonly find: (
       proofKeyThumbprint: string,
-    ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
+    ) => Effect.Effect<
+      Option.Option<{ readonly tunnelKey: string | null }>,
+      AuthPairingLinkRepositoryError
+    >;
     readonly list: () => Effect.Effect<
       ReadonlyArray<AuthConnectDeviceRecord>,
       AuthPairingLinkRepositoryError
@@ -71,12 +77,13 @@ export const make = Effect.gen(function* () {
 
   const trustRow = SqlSchema.void({
     Request: TrustInput,
-    execute: ({ proofKeyThumbprint, client, approvedAt }) =>
+    execute: ({ proofKeyThumbprint, client, tunnelKey, approvedAt }) =>
       sql`
-        INSERT INTO auth_connect_devices (proof_key_thumbprint, client_json, approved_at)
-        VALUES (${proofKeyThumbprint}, ${client}, ${approvedAt})
+        INSERT INTO auth_connect_devices (proof_key_thumbprint, client_json, approved_at, tunnel_key)
+        VALUES (${proofKeyThumbprint}, ${client}, ${approvedAt}, ${tunnelKey})
         ON CONFLICT (proof_key_thumbprint) DO UPDATE
-          SET client_json = COALESCE(excluded.client_json, auth_connect_devices.client_json)
+          SET client_json = COALESCE(excluded.client_json, auth_connect_devices.client_json),
+            tunnel_key = COALESCE(excluded.tunnel_key, auth_connect_devices.tunnel_key)
       `,
   });
 
@@ -85,8 +92,8 @@ export const make = Effect.gen(function* () {
     Result: Schema.Struct({ proofKeyThumbprint: Schema.String }),
     execute: ({ pairingLinkId, approvedAt }) =>
       sql`
-        INSERT INTO auth_connect_devices (proof_key_thumbprint, client_json, approved_at)
-        SELECT proof_key_thumbprint, requested_client_json, ${approvedAt}
+        INSERT INTO auth_connect_devices (proof_key_thumbprint, client_json, approved_at, tunnel_key)
+        SELECT proof_key_thumbprint, requested_client_json, ${approvedAt}, tunnel_key
         FROM auth_pairing_links
         WHERE id = ${pairingLinkId}
           AND requires_connect_approval = 1
@@ -100,17 +107,18 @@ export const make = Effect.gen(function* () {
             OR connect_approval_device_nonce IS NOT NULL
           )
         ON CONFLICT (proof_key_thumbprint) DO UPDATE
-          SET client_json = COALESCE(excluded.client_json, auth_connect_devices.client_json)
+          SET client_json = COALESCE(excluded.client_json, auth_connect_devices.client_json),
+            tunnel_key = COALESCE(excluded.tunnel_key, auth_connect_devices.tunnel_key)
         RETURNING proof_key_thumbprint AS "proofKeyThumbprint"
       `,
   });
 
-  const isTrustedRow = SqlSchema.findAll({
+  const findRow = SqlSchema.findOneOption({
     Request: ThumbprintInput,
-    Result: Schema.Struct({ proofKeyThumbprint: Schema.String }),
+    Result: Schema.Struct({ tunnelKey: Schema.NullOr(Schema.String) }),
     execute: ({ proofKeyThumbprint }) =>
       sql`
-        SELECT proof_key_thumbprint AS "proofKeyThumbprint"
+        SELECT tunnel_key AS "tunnelKey"
         FROM auth_connect_devices
         WHERE proof_key_thumbprint = ${proofKeyThumbprint}
       `,
@@ -162,11 +170,10 @@ export const make = Effect.gen(function* () {
         Effect.mapError(sqlError("AuthConnectDeviceRepository.trustFromActiveConnectRequest")),
       );
 
-  const isTrusted: AuthConnectDeviceRepository["Service"]["isTrusted"] = (proofKeyThumbprint) =>
-    isTrustedRow({ proofKeyThumbprint }).pipe(
+  const find: AuthConnectDeviceRepository["Service"]["find"] = (proofKeyThumbprint) =>
+    findRow({ proofKeyThumbprint }).pipe(
       NodeSqliteClient.readOnly,
-      Effect.map((rows) => rows.length > 0),
-      Effect.mapError(sqlError("AuthConnectDeviceRepository.isTrusted")),
+      Effect.mapError(sqlError("AuthConnectDeviceRepository.find")),
     );
 
   const list: AuthConnectDeviceRepository["Service"]["list"] = () =>
@@ -192,7 +199,7 @@ export const make = Effect.gen(function* () {
   return {
     trust,
     trustFromActiveConnectRequest,
-    isTrusted,
+    find,
     list,
     remove,
     removeAllExcept,

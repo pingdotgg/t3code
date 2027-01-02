@@ -70,9 +70,9 @@ const make = Effect.gen(function* () {
     renew: Effect.fn("ConnectRenewal.renew")(function* (
       request: ConnectRenewal.ConnectRenewalRequest,
     ) {
-      const { accessToken, accountToken, proofKeyThumbprint } = request;
+      const { accessToken, accountToken, proofKeyThumbprint, tunnelKey } = request;
       const readApproval = sessions
-        .readConnectApproval(accessToken, proofKeyThumbprint)
+        .readConnectApproval(accessToken, proofKeyThumbprint, tunnelKey)
         .pipe(Effect.mapError(EnvironmentAuth.toSessionVerificationError));
 
       const connectApproval = yield* readApproval;
@@ -118,7 +118,7 @@ const make = Effect.gen(function* () {
         credential,
         undefined,
         request.requestMetadata,
-        { proofKeyThumbprint, connectApproval },
+        { proofKeyThumbprint, ...(tunnelKey ? { tunnelKey } : {}), connectApproval },
       );
     }),
   };

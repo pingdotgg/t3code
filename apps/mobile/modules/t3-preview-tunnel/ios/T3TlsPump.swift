@@ -2,6 +2,82 @@ import CryptoKit
 import Foundation
 import OpenSSL
 
+/// This device's ML-DSA-65 key and the self-signed certificate that carries it in TLS. The host
+/// reads only the public key, so the rest of the certificate is a fixed template.
+final class T3DeviceIdentity {
+  let seed: Data
+  /// An `EVP_PKEY *`.
+  fileprivate let key: OpaquePointer
+  /// An `X509 *`.
+  let certificate: OpaquePointer
+
+  init(seed: Data) throws {
+    ERR_clear_error()
+    guard seed.count == 32,
+      let key = Self.parse(Self.pkcs8Prefix + seed, { d2i_AutoPrivateKey(nil, $0, $1) })
+    else { throw T3TlsPump.SetupError.openssl(T3TlsPump.lastError()) }
+    guard let spki = T3TlsPump.der({ i2d_PUBKEY(key, $0) }),
+      let signature = Self.sign(Self.tbsPrefix + spki, with: key),
+      let certificate = Self.parse(
+        Self.certificateHead + Self.tbsPrefix + spki + Self.signaturePrefix + signature,
+        { d2i_X509(nil, $0, $1) })
+    else {
+      EVP_PKEY_free(key)
+      throw T3TlsPump.SetupError.openssl(T3TlsPump.lastError())
+    }
+    self.seed = seed
+    self.key = key
+    self.certificate = certificate
+  }
+
+  deinit {
+    X509_free(certificate)
+    EVP_PKEY_free(key)
+  }
+
+  private static func parse(
+    _ der: Data, _ d2i: (UnsafeMutablePointer<UnsafePointer<UInt8>?>, Int) -> OpaquePointer?
+  ) -> OpaquePointer? {
+    der.withUnsafeBytes { bytes in
+      var cursor = bytes.bindMemory(to: UInt8.self).baseAddress
+      return d2i(&cursor, bytes.count)
+    }
+  }
+
+  private static func sign(_ message: Data, with key: OpaquePointer) -> Data? {
+    guard let context = EVP_MD_CTX_new() else { return nil }
+    defer { EVP_MD_CTX_free(context) }
+    var length = signatureLength
+    var signature = Data(count: length)
+    // No digest: ML-DSA hashes the message itself.
+    guard EVP_DigestSignInit(context, nil, nil, nil, key) == 1 else { return nil }
+    let signed = signature.withUnsafeMutableBytes { out in
+      message.withUnsafeBytes { input in
+        EVP_DigestSign(
+          context, out.bindMemory(to: UInt8.self).baseAddress, &length,
+          input.bindMemory(to: UInt8.self).baseAddress, input.count)
+      }
+    }
+    return signed == 1 && length == signatureLength ? signature : nil
+  }
+
+  // DER around the seed, and around the certificate's public key and signature. The lengths
+  // inside are fixed because every ML-DSA-65 key and signature is the same size.
+  private static let signatureLength = 3309
+  private static let pkcs8Prefix = hex("3034020100300b060960864801650304031204228020")
+  private static let certificateHead = hex("30821526")
+  private static let tbsPrefix = hex(
+    "30820823a003020102020101300b060960864801650304031230193117301506035504030c0e543320436f6465"
+      + "206465766963653020170d3235303130313030303030305a180f39393939313233313233353935395a3019"
+      + "3117301506035504030c0e543320436f646520646576696365")
+  private static let signaturePrefix = hex("300b060960864801650304031203820cee00")
+
+  private static func hex(_ string: String) -> Data {
+    let digits = string.compactMap(\.hexDigitValue)
+    return Data(stride(from: 0, to: digits.count, by: 2).map { UInt8(digits[$0] << 4 | digits[$0 + 1]) })
+  }
+}
+
 /// A TLS client over bytes the caller carries. Apple's TLS only runs over its own transports, so
 /// OpenSSL runs between two memory BIOs: ciphertext in and out is whatever we feed and drain.
 /// Not thread-safe; use each pump from one serial context (see T3PumpThread).
@@ -38,7 +114,9 @@ final class T3TlsPump {
 
   /// Trusts only a server whose leaf SubjectPublicKeyInfo hashes to `pin`
   /// (base64url, no padding, of SHA-256). Chain, hostname and expiry are ignored.
-  init(pin: String) throws {
+  /// A host that asks gets `identity`'s certificate. TLS 1.3 sends it after the server's has been
+  /// checked, so a host that fails the pin never sees it.
+  init(pin: String, identity: T3DeviceIdentity?) throws {
     self.pin = pin
     ERR_clear_error()
     guard let ctx = SSL_CTX_new(TLS_client_method()) else { throw SetupError.openssl(Self.lastError()) }
@@ -50,6 +128,9 @@ final class T3TlsPump {
       Self.set(ctx, SSL_CTRL_SET_SIGALGS_LIST, "mldsa65"),
       SSL_CTX_set_ciphersuites(
         ctx, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384") == 1,
+      identity.map({
+        SSL_CTX_use_certificate(ctx, $0.certificate) == 1 && SSL_CTX_use_PrivateKey(ctx, $0.key) == 1
+      }) ?? true,
       let ssl = SSL_new(ctx)
     else {
       SSL_CTX_free(ctx)
@@ -219,7 +300,7 @@ final class T3TlsPump {
     if ssl != nil { drainWriteBio(&output) }
   }
 
-  private static func lastError(fallback: String = "unknown OpenSSL error") -> String {
+  fileprivate static func lastError(fallback: String = "unknown OpenSSL error") -> String {
     let code = ERR_get_error()
     guard code != 0 else { return fallback }
     var buffer = [CChar](repeating: 0, count: 256)
@@ -229,16 +310,24 @@ final class T3TlsPump {
 
   /// `leaf` is an `X509 *`.
   static func matches(pin: String, leaf: OpaquePointer?) -> Bool {
-    guard let leaf, let key = X509_get_X509_PUBKEY(leaf) else { return false }
-    let length = i2d_X509_PUBKEY(key, nil)
-    guard length > 0 else { return false }
-    var spki = [UInt8](repeating: 0, count: Int(length))
-    let written = spki.withUnsafeMutableBufferPointer { buffer -> Int32 in
-      var cursor = buffer.baseAddress
-      return i2d_X509_PUBKEY(key, &cursor)
-    }
-    guard written == length else { return false }
+    guard let leaf, let key = X509_get_X509_PUBKEY(leaf),
+      let spki = der({ i2d_X509_PUBKEY(key, $0) })
+    else { return false }
     return base64url(Data(SHA256.hash(data: spki))) == pin
+  }
+
+  /// Runs an `i2d_*` function twice: once for the length, once to write.
+  fileprivate static func der(
+    _ i2d: (UnsafeMutablePointer<UnsafeMutablePointer<UInt8>?>?) -> Int32
+  ) -> Data? {
+    let length = i2d(nil)
+    guard length > 0 else { return nil }
+    var der = [UInt8](repeating: 0, count: Int(length))
+    let written = der.withUnsafeMutableBufferPointer { buffer -> Int32 in
+      var cursor = buffer.baseAddress
+      return i2d(&cursor)
+    }
+    return written == length ? Data(der) : nil
   }
 
   static func base64url(_ data: Data) -> String {

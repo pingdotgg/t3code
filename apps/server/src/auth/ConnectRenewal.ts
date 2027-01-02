@@ -10,6 +10,7 @@ export interface ConnectRenewalRequest {
   /** Proves the device's account sign-in is live. */
   readonly accountToken: string;
   readonly proofKeyThumbprint: string;
+  readonly tunnelKey?: string;
   readonly consumeProof: Effect.Effect<
     void,
     EnvironmentAuth.ServerAuthInvalidCredentialError | EnvironmentAuth.ServerAuthInternalError

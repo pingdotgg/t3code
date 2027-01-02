@@ -2,6 +2,8 @@ import { ClientCapabilities, PlatformConnectionSource } from "@t3tools/client-ru
 import {
   ConnectionBlockedError,
   ConnectionTransientError,
+  makeTunnelDeviceSeed,
+  TUNNEL_DEVICE_SEED_STORAGE_KEY,
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import {
@@ -19,7 +21,9 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { e2eeTunnelUrl } from "@t3tools/shared/e2eeTunnel";
 import Constants from "expo-constants";
+import * as ExpoCrypto from "expo-crypto";
 import * as Network from "expo-network";
+import * as SecureStore from "expo-secure-store";
 import { AppState } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
@@ -37,6 +41,23 @@ const mobileNetworkState = createMobileNetworkState({
   getNetworkState: () => Network.getNetworkStateAsync(),
   addNetworkStateListener: (listener) => Network.addNetworkStateListener(listener),
   addAppStateListener: (listener) => AppState.addEventListener("change", listener),
+});
+
+const storageError = (cause: unknown) =>
+  new ClientCapabilities.E2eeTunnelForwardError({ reason: "unreachable", detail: String(cause) });
+
+const deviceSeed = makeTunnelDeviceSeed({
+  read: Effect.tryPromise({
+    try: () => SecureStore.getItemAsync(TUNNEL_DEVICE_SEED_STORAGE_KEY),
+    catch: storageError,
+  }),
+  write: (seed) =>
+    Effect.tryPromise({
+      try: () => SecureStore.setItemAsync(TUNNEL_DEVICE_SEED_STORAGE_KEY, seed),
+      catch: storageError,
+    }),
+  // `getRandomBytes` falls back to Math.random in some development builds.
+  randomBytes: (length) => ExpoCrypto.getRandomValues(new Uint8Array(length)),
 });
 
 const layerConnectivity = mobileNetworkState.layerConnectivity;
@@ -155,10 +176,11 @@ const layerCapabilities = Layer.effectContext(
             readonly httpBaseUrl: string;
             readonly pin: string;
           }) {
+            const seed = yield* deviceSeed;
             const port = yield* Effect.tryPromise({
               // The native listener can die in the background; each connect reopens it, and
               // proves the pin with one handshake first.
-              try: () => openE2eeForwarder(e2eeTunnelUrl(input.httpBaseUrl), input.pin),
+              try: () => openE2eeForwarder(e2eeTunnelUrl(input.httpBaseUrl), input.pin, seed),
               catch: (cause) =>
                 new ClientCapabilities.E2eeTunnelForwardError({
                   reason:

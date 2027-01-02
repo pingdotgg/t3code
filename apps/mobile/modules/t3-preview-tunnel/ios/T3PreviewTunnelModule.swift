@@ -9,8 +9,9 @@ public final class T3PreviewTunnelModule: Module {
       T3TunnelAccess.shared.resolve(requestId: requestId, url: url)
     }
 
-    AsyncFunction("openE2eeForwarder") { (tunnelUrl: String, pin: String, promise: Promise) in
-      T3E2eeForwarders.shared.open(tunnelUrl: tunnelUrl, pin: pin) { result in
+    AsyncFunction("openE2eeForwarder") {
+      (tunnelUrl: String, pin: String, deviceSeed: String, promise: Promise) in
+      T3E2eeForwarders.shared.open(tunnelUrl: tunnelUrl, pin: pin, deviceSeed: deviceSeed) { result in
         switch result {
         case .success(let port): promise.resolve(port)
         case .failure(let error):

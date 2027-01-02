@@ -52,6 +52,18 @@ Your device has used this machine's encryption key before, but now the machine o
 device doesn't connect. If you went back to an older T3 Code on the machine, update it. Otherwise
 something in between may be hiding the key.
 
+## Your device's key
+
+The desktop and mobile apps have a key of their own too. Once an app has signed in to a machine
+through an encrypted connection, that sign-in works only together with the app's key, so a copied
+access token is useless on another device. This is post-quantum as well.
+
+The app keeps its key in your system's secure storage. Older versions of the app don't have one, and
+neither does the desktop app if it can't use secure storage. Those sign-ins aren't tied to a key. If
+you go back to an older version, pair it again with the machines you paired directly, or update it.
+Machines on T3 Connect let it in as usual, but ask you to approve the device again if device
+approval is on.
+
 ## What isn't end-to-end encrypted
 
 - **The web app in a browser**, including app.t3.codes and the page a machine serves itself. A

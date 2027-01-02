@@ -47,7 +47,7 @@ import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as ConnectRenewal from "./ConnectRenewal.ts";
 import { traceAuthenticatedRelayRequest, traceRelayRequest } from "../cloud/traceRelayRequest.ts";
-import { deriveAuthClientMetadata } from "./utils.ts";
+import { deriveAuthClientMetadata, requestTunnelKey } from "./utils.ts";
 import { checkRequestDpopProof } from "./dpop.ts";
 import { requestUrl } from "../requestUrl.ts";
 
@@ -436,6 +436,7 @@ export const layer = HttpApiBuilder.group(
                   )
                 : undefined;
             yield* appendCredentialResponseHeaders;
+            const tunnelKey = requestTunnelKey(request);
             const requestMetadata = deriveAuthClientMetadata({
               request,
               presented: {
@@ -459,6 +460,7 @@ export const layer = HttpApiBuilder.group(
                   accessToken: args.payload.subject_token,
                   accountToken: args.payload.account_token,
                   proofKeyThumbprint: proof.thumbprint,
+                  ...(tunnelKey ? { tunnelKey } : {}),
                   consumeProof: proof.consume,
                   requestMetadata,
                 });
@@ -467,6 +469,7 @@ export const layer = HttpApiBuilder.group(
                 args.payload.subject_token,
                 proof.thumbprint,
                 proof.consume,
+                tunnelKey,
               );
             }
             return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
@@ -475,6 +478,7 @@ export const layer = HttpApiBuilder.group(
               requestMetadata,
               proof
                 ? {
+                    ...(tunnelKey ? { tunnelKey } : {}),
                     proofKeyThumbprint: proof.thumbprint,
                     consumeProof: proof.consume,
                     ...(args.payload.account_session === undefined

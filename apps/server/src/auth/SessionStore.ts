@@ -62,6 +62,8 @@ export interface VerifiedSession {
   readonly subject: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
+  /** The tunnel key requests must also come with; see `requestTunnelKey`. */
+  readonly tunnelKey?: string;
   readonly runtimeModeCeiling?: RuntimeMode;
   /** An MCP client that is another T3 Code environment's peer link. */
   readonly peerLink?: true;
@@ -417,6 +419,7 @@ export class SessionStore extends Context.Service<
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly client?: AuthClientMetadata;
       readonly proofKeyThumbprint?: string;
+      readonly tunnelKey?: string;
       readonly runtimeModeCeiling?: RuntimeMode;
       readonly peerLink?: boolean;
       readonly replaceActiveForSubjectAndMethod?: boolean;
@@ -429,12 +432,15 @@ export class SessionStore extends Context.Service<
     readonly readConnectApproval: (
       token: string,
       proofKeyThumbprint: string,
+      tunnelKey: string | undefined,
     ) => Effect.Effect<ConnectApproval, SessionCredentialError>;
     /** Trades a renewable token, even an expired one, for a fresh token on the same session. */
     readonly renew: (
       token: string,
       input: {
         readonly proofKeyThumbprint: string;
+        /** Must be the session's, or becomes it if the session has none yet. */
+        readonly tunnelKey?: string;
         readonly ttl: Duration.Duration;
         readonly renewalWindow: Duration.Duration;
         readonly consumeProof: Effect.Effect<
@@ -482,7 +488,10 @@ export class SessionStore extends Context.Service<
       SessionCredentialInternalError
     >;
     readonly streamChanges: Stream.Stream<SessionCredentialChange>;
-    /** Completes when a live socket's session is revoked or expires without a renewal for its DPoP key. */
+    /**
+     * Completes when a live socket's session is revoked, expires without a renewal for its DPoP
+     * key, or gets its first tunnel key, since the socket may have been opened without that key.
+     */
     readonly awaitInvalidation: (
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
@@ -796,6 +805,7 @@ const make = Effect.gen(function* () {
         issuedAt,
         expiresAt: sessionExpiresAt,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(input?.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
       } satisfies AuthSessions.CreateAuthSessionInput;
       const replacedSessionIds = yield* (
         input?.replaceSessionId !== undefined || input?.replaceActiveForSubjectAndMethod
@@ -952,6 +962,7 @@ const make = Effect.gen(function* () {
         subject: claims.sub,
         scopes: row.value.scopes,
         ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+        ...(row.value.tunnelKey ? { tunnelKey: row.value.tunnelKey } : {}),
         ...(claims.rtc ? { runtimeModeCeiling: claims.rtc } : {}),
         ...(claims.plk === 1 ? { peerLink: true as const } : {}),
       } satisfies VerifiedSession;
@@ -1017,7 +1028,7 @@ const make = Effect.gen(function* () {
 
   const readConnectApproval: SessionStore["Service"]["readConnectApproval"] = Effect.fn(
     "SessionStore.readConnectApproval",
-  )(function* (token, proofKeyThumbprint) {
+  )(function* (token, proofKeyThumbprint, tunnelKey) {
     const [encodedPayload, signature, extra] = token.split(".");
     if (!encodedPayload || !signature || extra !== undefined) {
       return yield* new MalformedSessionTokenError({});
@@ -1039,6 +1050,9 @@ const make = Effect.gen(function* () {
         ),
       );
     if (Option.isNone(row)) return yield* new UnknownSessionTokenError({ sessionId: sid });
+    if (row.value.tunnelKey !== null && row.value.tunnelKey !== tunnelKey) {
+      return yield* new SessionTokenNotRenewableError({ sessionId: sid });
+    }
     const { revokedAt } = row.value;
     if (revokedAt !== null)
       return yield* new SessionTokenRevokedError({ sessionId: sid, revokedAt });
@@ -1085,6 +1099,9 @@ const make = Effect.gen(function* () {
           observedAt: now,
         });
       }
+      if (row.value.tunnelKey !== null && row.value.tunnelKey !== input.tunnelKey) {
+        return yield* new SessionTokenNotRenewableError({ sessionId: claims.sid });
+      }
       yield* input.consumeProof;
       const expiresAt = DateTime.add(now, { milliseconds: Duration.toMillis(input.ttl) });
       const extended = yield* authSessions
@@ -1092,6 +1109,7 @@ const make = Effect.gen(function* () {
           sessionId: claims.sid,
           expiresAt: DateTime.add(now, { milliseconds: Duration.toMillis(input.renewalWindow) }),
           now,
+          ...(input.tunnelKey ? { tunnelKey: input.tunnelKey } : {}),
         })
         .pipe(
           Effect.mapError(
@@ -1232,6 +1250,7 @@ const make = Effect.gen(function* () {
       scopes: row.value.scopes,
       ...(claims.aud ? { audience: claims.aud } : {}),
       ...(claims.jkt ? { proofKeyThumbprint: claims.jkt } : {}),
+      ...(row.value.tunnelKey ? { tunnelKey: row.value.tunnelKey } : {}),
     } satisfies VerifiedWebSocketTicket;
   });
 
@@ -1372,23 +1391,35 @@ const make = Effect.gen(function* () {
         // and the rows decide: revocations are written before they are published, and
         // clientRemoved also reports an expired session losing its last socket.
         const chain = [sessionId];
-        const nextRemoval = Effect.gen(function* () {
+        const unbound = original.value.tunnelKey === null;
+        const nextChange = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
             if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
+            if (
+              unbound &&
+              change.type === "clientUpserted" &&
+              chain.includes(change.clientSession.sessionId)
+            )
+              return;
           }
         });
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
           if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
+          if (
+            unbound &&
+            rows.some((row) => Option.exists(row, ({ tunnelKey }) => tunnelKey !== null))
+          )
+            return;
           // Renewal moves a session's expiry in place, so the snapshot can be stale.
           const currentRow = rows.at(-1);
           if (currentRow !== undefined && Option.isSome(currentRow)) current = currentRow.value;
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
-            yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
+            yield* Effect.raceFirst(nextChange, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
           // A renewal can land between the read above and the clock sample.
@@ -1408,6 +1439,7 @@ const make = Effect.gen(function* () {
           if (
             Option.isNone(successor) ||
             successor.value.subject !== original.value.subject ||
+            successor.value.tunnelKey !== original.value.tunnelKey ||
             !original.value.scopes.every((scope) => successor.value.scopes.includes(scope))
           ) {
             return;

@@ -3,6 +3,8 @@
  * WebSocket, and a client forwarder listens on loopback so everything on the device can
  * reach the host by plain HTTP to `127.0.0.1` while only ciphertext crosses the relay.
  */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- synchronous ML-DSA over DER keys.
+import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- `tls.TLSSocket` wraps a Node duplex.
 import * as NodeStream from "node:stream";
@@ -44,6 +46,39 @@ export const E2EE_TLS_OPTIONS = {
   ecdhCurve: "X25519MLKEM768",
   sigalgs: "mldsa65",
 } as const satisfies NodeTls.SecureContextOptions;
+
+/** What a device proves itself with in the tunnel's handshake. The host reads only the key. */
+export interface TunnelDeviceIdentity {
+  readonly keyPem: string;
+  readonly certPem: string;
+}
+
+// The iOS and Android modules build the same certificate, byte for byte up to its signature.
+const ML_DSA_65_SEED_PKCS8 = "3034020100300b060960864801650304031204228020";
+const DEVICE_CERT_HEAD = "30821526";
+const DEVICE_CERT_TBS_PREFIX =
+  "30820823a003020102020101300b060960864801650304031230193117301506035504030c0e543320436f6465206465766963653020170d3235303130313030303030305a180f39393939313233313233353935395a30193117301506035504030c0e543320436f646520646576696365";
+const DEVICE_CERT_SIGNATURE_PREFIX = "300b060960864801650304031203820cee00";
+
+/** The ML-DSA-65 key made from `seed`, in a self-signed certificate that never expires. */
+export function tunnelDeviceIdentity(seed: Uint8Array): TunnelDeviceIdentity {
+  const pkcs8 = Buffer.concat([Buffer.from(ML_DSA_65_SEED_PKCS8, "hex"), seed]);
+  const key = NodeCrypto.createPrivateKey({ key: pkcs8, format: "der", type: "pkcs8" });
+  const tbs = Buffer.concat([
+    Buffer.from(DEVICE_CERT_TBS_PREFIX, "hex"),
+    NodeCrypto.createPublicKey(key).export({ type: "spki", format: "der" }),
+  ]);
+  const der = Buffer.concat([
+    Buffer.from(DEVICE_CERT_HEAD, "hex"),
+    tbs,
+    Buffer.from(DEVICE_CERT_SIGNATURE_PREFIX, "hex"),
+    NodeCrypto.sign(null, tbs, key),
+  ]);
+  return {
+    keyPem: key.export({ type: "pkcs8", format: "pem" }).toString(),
+    certPem: new NodeCrypto.X509Certificate(der).toString(),
+  };
+}
 
 /** The network socket under a WebSocket, for writes to wait on. */
 interface DrainTarget {
@@ -138,12 +173,14 @@ const openTunnelStream = (tunnelUrl: string) =>
 const connectTunnel = Effect.fn("E2eeTunnel.connect")(function* (input: {
   readonly tunnelUrl: string;
   readonly pin: string;
+  readonly device?: TunnelDeviceIdentity | undefined;
 }) {
   const stream = yield* openTunnelStream(input.tunnelUrl);
   const secure = NodeTls.connect({
     ...E2EE_TLS_OPTIONS,
     socket: stream,
     rejectUnauthorized: false,
+    ...(input.device === undefined ? {} : { key: input.device.keyPem, cert: input.device.certPem }),
   });
   yield* Effect.addFinalizer(() => Effect.sync(() => secure.destroy()));
   yield* Effect.callback<void, E2eeTunnelError>((resume) => {
@@ -186,12 +223,13 @@ export const verifyTunnel = Effect.fn("E2eeTunnel.verify")(function* (input: {
 export const makeForwarder = Effect.fn("E2eeTunnel.makeForwarder")(function* (input: {
   readonly httpBaseUrl: string;
   readonly pin: string;
+  readonly device?: TunnelDeviceIdentity | undefined;
 }) {
   const tunnelUrl = e2eeTunnelUrl(input.httpBaseUrl);
   const run = yield* FiberSet.makeRuntime<never>();
   const forward = Effect.fn("E2eeTunnel.forward")(
     function* (local: NodeNet.Socket) {
-      const secure = yield* connectTunnel({ tunnelUrl, pin: input.pin });
+      const secure = yield* connectTunnel({ tunnelUrl, pin: input.pin, device: input.device });
       // Paused until here, so no byte from the device leaves before the pin is checked.
       yield* Effect.callback<void>((resume) => {
         NodeStream.pipeline(local, secure, local, () => resume(Effect.void));
@@ -225,14 +263,17 @@ interface TunnelTarget {
 
 /**
  * One forwarder per host origin and pin, open until the scope closes. Concurrent callers share
- * the one that opens, and a failure is not kept. `prepare` runs before each new one.
+ * the one that opens, and a failure is not kept. `prepare` runs before each new one. All prove
+ * `device`, if given.
  */
 export const makeForwarders = Effect.fn("E2eeTunnel.makeForwarders")(function* <E = never>(
   prepare: (target: TunnelTarget) => Effect.Effect<void, E> = () => Effect.void,
+  device?: TunnelDeviceIdentity,
 ) {
   const cache = yield* ScopedCache.makeWith({
     capacity: Number.POSITIVE_INFINITY,
-    lookup: (target: TunnelTarget) => Effect.andThen(prepare(target), makeForwarder(target)),
+    lookup: (target: TunnelTarget) =>
+      Effect.andThen(prepare(target), makeForwarder({ ...target, device })),
     timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
   });
   // Keys compare by value.

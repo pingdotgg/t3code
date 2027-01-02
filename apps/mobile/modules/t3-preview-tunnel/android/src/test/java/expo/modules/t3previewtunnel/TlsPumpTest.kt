@@ -13,12 +13,16 @@ import java.security.Signature
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.X509KeyManager
+import javax.net.ssl.X509TrustManager
 import kotlin.random.Random
+import okio.ByteString.Companion.toByteString
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,6 +32,7 @@ import org.junit.Test
 class TlsPumpTest {
   private val keys: KeyPair = KeyPairGenerator.getInstance("ML-DSA-65", conscrypt).generateKeyPair()
   private val certificate = selfSigned(keys)
+  private val device = DeviceIdentity(ByteArray(32) { it.toByte() }.toByteString())
 
   @Test
   fun roundTripsThroughPinnedTls() {
@@ -85,6 +90,66 @@ class TlsPumpTest {
     }
   }
 
+  @Test
+  fun buildsTheCertificateEveryClientBuilds() {
+    val certificate = device.getCertificateChain(null).single()
+    assertEquals(DEVICE_PIN, spkiPin(certificate))
+    assertEquals(
+      "d017e6d73585924ceb9b7adf54747f8f0c21f9a3402939d49e853c6449278323",
+      certificate.tbsCertificate.toByteString().sha256().hex()
+    )
+    certificate.verify(certificate.publicKey, conscrypt)
+  }
+
+  @Test
+  fun provesTheDeviceKeyOnlyWhenGivenOne() {
+    for ((identity, expected) in listOf(device to listOf(DEVICE_PIN), null to emptyList())) {
+      val clients = ClientKeys()
+      serve(clients) { socket ->
+        socket.outputStream.write(socket.inputStream.read())
+      }.use { server ->
+        val (pump, received) = connect(
+          server.localPort,
+          PinnedTrustManager(spkiPin(certificate)),
+          identity
+        )
+        pump.handshake.get(10, TimeUnit.SECONDS)
+        pump.send(byteArrayOf(7))
+        assertArrayEquals(byteArrayOf(7), received.readExactly(1))
+        assertEquals(expected, clients.pins)
+      }
+    }
+  }
+
+  @Test
+  fun neverSendsTheDeviceCertificateToAWrongKey() {
+    val serverSaw = CompletableFuture<Result<Int>>()
+    val clients = ClientKeys()
+    val sent = AtomicInteger()
+    serve(clients) { socket ->
+      serverSaw.complete(runCatching { socket.inputStream.read() })
+    }.use { server ->
+      val (pump, _) = connect(server.localPort, PinnedTrustManager("A".repeat(43)), device, sent)
+      assertTrue(runCatching { pump.handshake.get(10, TimeUnit.SECONDS) }.isFailure)
+      assertFalse(serverSaw.get(10, TimeUnit.SECONDS).isSuccess)
+      assertEquals(emptyList<String>(), clients.pins)
+      assertTrue(sent.get() < device.getCertificateChain(null).single().encoded.size)
+    }
+  }
+
+  /** Accepts any client certificate and records whose it was. */
+  private class ClientKeys : X509TrustManager {
+    val pins = CopyOnWriteArrayList<String>()
+
+    override fun checkClientTrusted(chain: Array<out X509Certificate>, authType: String?) {
+      pins += spkiPin(chain.single())
+    }
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+  }
+
   private class Received {
     private val bytes = ByteArrayOutputStream()
     private val lock = Object()
@@ -105,9 +170,17 @@ class TlsPumpTest {
   /** Delivers the server's ciphertext in random pieces, splitting and merging TLS records. */
   private fun connect(port: Int, pin: String) = connect(port, PinnedTrustManager(pin))
 
-  private fun connect(port: Int, trust: PinnedTrustManager): Pair<TlsPump, Received> {
+  private fun connect(
+    port: Int,
+    trust: PinnedTrustManager,
+    device: DeviceIdentity? = null,
+    sent: AtomicInteger = AtomicInteger()
+  ): Pair<TlsPump, Received> {
     val socket = Socket(InetAddress.getLoopbackAddress(), port)
-    val pump = TlsPump(pinnedClientEngine(trust)) { socket.outputStream.write(it) }
+    val pump = TlsPump(pinnedClientEngine(trust, device)) {
+      sent.addAndGet(it.size)
+      socket.outputStream.write(it)
+    }
     val received = Received()
     Thread {
       val random = Random(2)
@@ -125,11 +198,14 @@ class TlsPumpTest {
     return pump to received
   }
 
-  private fun serve(handle: (Socket) -> Unit): SSLServerSocket {
+  private fun serve(clients: ClientKeys? = null, handle: (Socket) -> Unit): SSLServerSocket {
     val context = SSLContext.getInstance("TLSv1.3", conscrypt)
-      .apply { init(arrayOf(HostKey(keys.private, certificate)), null, null) }
+      .apply {
+        init(arrayOf(HostKey(keys.private, certificate)), clients?.let { arrayOf(it) }, null)
+      }
     val server = context.serverSocketFactory
       .createServerSocket(0, 1, InetAddress.getLoopbackAddress()) as SSLServerSocket
+    server.wantClientAuth = clients != null
     Thread {
       runCatching { server.accept().use(handle) }
     }.apply { isDaemon = true }.start()
@@ -218,5 +294,10 @@ class TlsPumpTest {
       }
     }
     return der(0x06, body.toByteArray())
+  }
+
+  private companion object {
+    /** The key of the seed 00 01 … 1f, as every client derives it. */
+    const val DEVICE_PIN = "uLYhMb--hEM--yJz1_W4f3oihUos_TZvwq6thtg3xS0"
   }
 }

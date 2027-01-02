@@ -45,6 +45,8 @@ export const AuthPairingLinkRecord = Schema.Struct({
   connectApprovalCommitment: Schema.NullOr(Schema.String),
   connectApprovalHostNonce: Schema.NullOr(Schema.String),
   connectApprovalDeviceNonce: Schema.NullOr(Schema.String),
+  /** The only tunnel key a T3 Connect credential may be spent with, once one is known. */
+  tunnelKey: Schema.NullOr(Schema.String),
 });
 export type AuthPairingLinkRecord = typeof AuthPairingLinkRecord.Type;
 
@@ -57,6 +59,7 @@ export const CreateAuthPairingLinkInput = Schema.Struct({
   label: Schema.NullOr(Schema.String),
   proofKeyThumbprint: Schema.NullOr(Schema.String),
   requiresConnectApproval: Schema.optionalKey(Schema.Boolean),
+  tunnelKey: Schema.optionalKey(Schema.String),
   createdAt: Schema.DateTimeUtcFromString,
   expiresAt: Schema.DateTimeUtcFromString,
 });
@@ -65,6 +68,7 @@ export type CreateAuthPairingLinkInput = typeof CreateAuthPairingLinkInput.Type;
 export const ConsumeAuthPairingLinkInput = Schema.Struct({
   credential: Schema.String,
   proofKeyThumbprint: Schema.NullOr(Schema.String),
+  tunnelKey: Schema.NullOr(Schema.String),
   requestedScopes: Schema.optionalKey(AuthEnvironmentScopes),
   requiredScopes: Schema.optionalKey(AuthEnvironmentScopes),
   /** Allow a purpose-bound code only when its subject matches the request. */
@@ -109,6 +113,7 @@ export type FindPendingConnectPairingLinkInput = typeof FindPendingConnectPairin
 export const RevokeUnspentByProofKeyInput = Schema.Struct({
   proofKeyThumbprint: Schema.NullOr(Schema.String),
   keepProofKeyThumbprint: Schema.NullOr(Schema.String),
+  keepId: Schema.optionalKey(Schema.String),
   includeUnbound: Schema.Boolean,
   revokedAt: Schema.DateTimeUtcFromString,
 });
@@ -117,8 +122,16 @@ export type RevokeUnspentByProofKeyInput = typeof RevokeUnspentByProofKeyInput.T
 export const RecordConnectRequestClientInput = Schema.Struct({
   id: Schema.String,
   client: Schema.fromJsonString(AuthClientMetadata),
+  tunnelKey: Schema.NullOr(Schema.String),
 });
 export type RecordConnectRequestClientInput = typeof RecordConnectRequestClientInput.Type;
+
+export const RequireConnectApprovalInput = Schema.Struct({
+  id: Schema.String,
+  tunnelKey: Schema.NullOr(Schema.String),
+  expiresAt: Schema.DateTimeUtcFromString,
+});
+export type RequireConnectApprovalInput = typeof RequireConnectApprovalInput.Type;
 
 export const CommitConnectApprovalInput = Schema.Struct({
   id: Schema.String,
@@ -151,6 +164,7 @@ const AuthPairingLinkRawDbRow = Schema.Struct({
   connectApprovalCommitment: Schema.Unknown,
   connectApprovalHostNonce: Schema.Unknown,
   connectApprovalDeviceNonce: Schema.Unknown,
+  tunnelKey: Schema.Unknown,
 });
 
 const decodeAuthPairingLinkDbRow = Schema.decodeUnknownEffect(AuthPairingLinkRecord);
@@ -184,6 +198,10 @@ export class AuthPairingLinkRepository extends Context.Service<
     readonly recordConnectRequestClient: (
       input: RecordConnectRequestClientInput,
     ) => Effect.Effect<boolean, AuthPairingLinkRepositoryError>;
+    /** Turns an unspent T3 Connect credential into a request that waits for approval. */
+    readonly requireConnectApproval: (
+      input: RequireConnectApprovalInput,
+    ) => Effect.Effect<void, AuthPairingLinkRepositoryError>;
     readonly revokeUnspentByProofKey: (
       input: RevokeUnspentByProofKeyInput,
     ) => Effect.Effect<ReadonlyArray<string>, AuthPairingLinkRepositoryError>;
@@ -233,6 +251,7 @@ export const make = Effect.gen(function* () {
           label,
           proof_key_thumbprint,
           requires_connect_approval,
+          tunnel_key,
           created_at,
           expires_at,
           consumed_at,
@@ -247,6 +266,7 @@ export const make = Effect.gen(function* () {
           ${input.label},
           ${input.proofKeyThumbprint},
           ${input.requiresConnectApproval ? 1 : 0},
+          ${input.tunnelKey ?? null},
           ${input.createdAt},
           ${input.expiresAt},
           NULL,
@@ -261,6 +281,7 @@ export const make = Effect.gen(function* () {
     execute: ({
       credential,
       proofKeyThumbprint,
+      tunnelKey,
       requestedScopes,
       requiredScopes,
       allowedSubject,
@@ -282,6 +303,7 @@ export const make = Effect.gen(function* () {
             proof_key_thumbprint IS NULL
             OR proof_key_thumbprint = ${proofKeyThumbprint}
           )
+          AND (tunnel_key IS NULL OR tunnel_key = ${tunnelKey})
           AND (
             requires_connect_approval = 0
             OR proof_key_thumbprint IN (SELECT proof_key_thumbprint FROM auth_connect_devices)
@@ -320,7 +342,8 @@ export const make = Effect.gen(function* () {
           requested_client_json AS "requestedClient",
           connect_approval_commitment AS "connectApprovalCommitment",
           connect_approval_host_nonce AS "connectApprovalHostNonce",
-          connect_approval_device_nonce AS "connectApprovalDeviceNonce"
+          connect_approval_device_nonce AS "connectApprovalDeviceNonce",
+          tunnel_key AS "tunnelKey"
       `,
   });
 
@@ -349,7 +372,8 @@ export const make = Effect.gen(function* () {
           requested_client_json AS "requestedClient",
           connect_approval_commitment AS "connectApprovalCommitment",
           connect_approval_host_nonce AS "connectApprovalHostNonce",
-          connect_approval_device_nonce AS "connectApprovalDeviceNonce"
+          connect_approval_device_nonce AS "connectApprovalDeviceNonce",
+          tunnel_key AS "tunnelKey"
         FROM auth_pairing_links
         WHERE revoked_at IS NULL
           AND consumed_at IS NULL
@@ -404,7 +428,8 @@ export const make = Effect.gen(function* () {
           requested_client_json AS "requestedClient",
           connect_approval_commitment AS "connectApprovalCommitment",
           connect_approval_host_nonce AS "connectApprovalHostNonce",
-          connect_approval_device_nonce AS "connectApprovalDeviceNonce"
+          connect_approval_device_nonce AS "connectApprovalDeviceNonce",
+          tunnel_key AS "tunnelKey"
         FROM auth_pairing_links
         WHERE credential = ${credential}
       `,
@@ -431,7 +456,8 @@ export const make = Effect.gen(function* () {
       requested_client_json AS "requestedClient",
       connect_approval_commitment AS "connectApprovalCommitment",
       connect_approval_host_nonce AS "connectApprovalHostNonce",
-      connect_approval_device_nonce AS "connectApprovalDeviceNonce"
+      connect_approval_device_nonce AS "connectApprovalDeviceNonce",
+      tunnel_key AS "tunnelKey"
     FROM auth_pairing_links
   `;
 
@@ -469,14 +495,26 @@ export const make = Effect.gen(function* () {
   const recordConnectRequestClientRow = SqlSchema.findAll({
     Request: RecordConnectRequestClientInput,
     Result: Schema.Struct({ id: Schema.String }),
-    execute: ({ id, client }) =>
+    execute: ({ id, client, tunnelKey }) =>
       sql`
         UPDATE auth_pairing_links
-        SET requested_client_json = ${client}
+        SET requested_client_json = ${client}, tunnel_key = COALESCE(tunnel_key, ${tunnelKey})
         WHERE id = ${id}
           AND requires_connect_approval = 1
           AND requested_client_json IS NULL
         RETURNING id AS "id"
+      `,
+  });
+
+  const requireConnectApprovalRow = SqlSchema.void({
+    Request: RequireConnectApprovalInput,
+    execute: ({ id, tunnelKey, expiresAt }) =>
+      sql`
+        UPDATE auth_pairing_links
+        SET requires_connect_approval = 1, tunnel_key = ${tunnelKey}, expires_at = ${expiresAt}
+        WHERE id = ${id}
+          AND revoked_at IS NULL
+          AND consumed_at IS NULL
       `,
   });
 
@@ -509,6 +547,19 @@ export const make = Effect.gen(function* () {
         RETURNING id AS "id"
       `,
   });
+
+  const requireConnectApproval: AuthPairingLinkRepository["Service"]["requireConnectApproval"] = (
+    input,
+  ) =>
+    requireConnectApprovalRow(input).pipe(
+      Effect.mapError(
+        toPersistenceSqlOrDecodeError(
+          "AuthPairingLinkRepository.requireConnectApproval:query",
+          "AuthPairingLinkRepository.requireConnectApproval:encodeRequest",
+          { pairingLinkId: input.id },
+        ),
+      ),
+    );
 
   const commitConnectApproval: AuthPairingLinkRepository["Service"]["commitConnectApproval"] = (
     input,
@@ -592,13 +643,14 @@ export const make = Effect.gen(function* () {
   const revokeUnspentByProofKeyRows = SqlSchema.findAll({
     Request: RevokeUnspentByProofKeyInput,
     Result: Schema.Struct({ id: Schema.String }),
-    execute: ({ proofKeyThumbprint, keepProofKeyThumbprint, includeUnbound, revokedAt }) =>
+    execute: ({ proofKeyThumbprint, keepProofKeyThumbprint, keepId, includeUnbound, revokedAt }) =>
       sql`
         -- Only T3 Connect mints bind a proof key, so bound links are that key's connect credentials.
         UPDATE auth_pairing_links
         SET revoked_at = ${revokedAt}
         WHERE revoked_at IS NULL
           AND consumed_at IS NULL
+          AND id IS NOT ${keepId ?? null}
           AND (
             (
               proof_key_thumbprint IS NOT NULL
@@ -734,6 +786,7 @@ export const make = Effect.gen(function* () {
     findPendingConnect,
     recordConnectRequestClient,
     revokeUnspentByProofKey,
+    requireConnectApproval,
     commitConnectApproval,
     revealConnectApproval,
   } satisfies AuthPairingLinkRepository["Service"];

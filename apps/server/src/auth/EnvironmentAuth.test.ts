@@ -17,6 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 import { makeDpopKey } from "./dpop.testkit.ts";
 import * as TlsIdentity from "../e2ee/TlsIdentity.ts";
+import { markTunnelConnection } from "../e2ee/tunnelConnections.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
@@ -73,6 +74,37 @@ const makeBearerRequest = (
   }) as unknown as Parameters<
     EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
   >[0];
+
+/** A request with a fresh DPoP proof, inside a tunnel opened with `tunnelKey` if given. */
+const makeTunnelRequest = Effect.fnUntraced(function* (
+  key: ReturnType<typeof makeDpopKey>,
+  token: string,
+  tunnelKey?: string,
+) {
+  const iat = Math.floor((yield* DateTime.now).epochMilliseconds / 1_000);
+  const socket = {};
+  markTunnelConnection(socket, {
+    clientIpAddress: undefined,
+    localPort: TEST_SERVER_PORT,
+    direct: false,
+    tailscalePeer: false,
+    ...(tunnelKey ? { tunnelKey } : {}),
+  });
+  const host = `127.0.0.1:${TEST_SERVER_PORT}`;
+  return {
+    cookies: {},
+    method: "GET",
+    url: "/api/auth/session",
+    source: { socket },
+    headers: {
+      host,
+      authorization: `DPoP ${token}`,
+      dpop: key.sign({ method: "GET", url: `http://${host}/api/auth/session`, token, iat }),
+    },
+  } as unknown as Parameters<
+    EnvironmentAuth.EnvironmentAuth["Service"]["authenticateHttpRequest"]
+  >[0];
+});
 
 const requestMetadata = {
   deviceType: "desktop" as const,
@@ -435,6 +467,115 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
           credentialFailureReason: "session_expired",
         });
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
+    );
+
+    it.effect(
+      "a session made in a device's tunnel works only there, and an older one joins it",
+      () =>
+        Effect.gen(function* () {
+          const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+          const key = makeDpopKey();
+          const through = (token: string, tunnelKey?: string) =>
+            makeTunnelRequest(key, token, tunnelKey).pipe(
+              Effect.flatMap(serverAuth.authenticateHttpRequest),
+              Effect.map((session) => session.sessionId),
+            );
+          const pair = Effect.fnUntraced(function* (tunnelKey?: string) {
+            const pairing = yield* serverAuth.issuePairingCredential({
+              scopes: ["orchestration:read"],
+            });
+            const paired = yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+              pairing.credential,
+              undefined,
+              requestMetadata,
+              { proofKeyThumbprint: key.thumbprint, ...(tunnelKey ? { tunnelKey } : {}) },
+            );
+            return paired.access_token;
+          });
+          const renew = (token: string, tunnelKey?: string) =>
+            serverAuth.renewAccessToken(token, key.thumbprint, Effect.void, tunnelKey);
+
+          const bound = yield* pair("device");
+          const sessionId = yield* through(bound, "device");
+          yield* through(bound, "other").pipe(Effect.flip);
+          yield* through(bound).pipe(Effect.flip);
+          yield* renew(bound, "other").pipe(Effect.flip);
+          yield* renew(bound).pipe(Effect.flip);
+          expect(yield* through((yield* renew(bound, "device")).access_token, "device")).toBe(
+            sessionId,
+          );
+
+          // Paired before the app had a tunnel key: renewing with one binds every token it has.
+          const older = yield* pair();
+          const olderSession = yield* through(older);
+          yield* renew(older, "device");
+          expect(yield* through(older, "device")).toBe(olderSession);
+          yield* through(older).pipe(Effect.flip);
+        }).pipe(Effect.provide(layerEnvironmentAuth())),
+    );
+
+    it.effect("asks again about an approved T3 Connect device whose tunnel key changed", () =>
+      Effect.gen(function* () {
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const key = makeDpopKey();
+        const mint = (requireApproval = true) =>
+          serverAuth.issueConnectCredential({
+            proofKeyThumbprint: key.thumbprint,
+            requireApproval,
+          });
+        const exchange = (credential: string, tunnelKey: string | undefined) =>
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
+            credential,
+            undefined,
+            requestMetadata,
+            { proofKeyThumbprint: key.thumbprint, ...(tunnelKey ? { tunnelKey } : {}) },
+          );
+        const signIn = (tunnelKey: string | undefined, ask = true) =>
+          Effect.flatMap(mint(ask), ({ credential }) => exchange(credential, tunnelKey));
+        const waits = (tunnelKey: string | undefined) =>
+          signIn(tunnelKey).pipe(
+            Effect.flip,
+            Effect.map((error) => expect(error._tag).toBe("ServerAuthConnectApprovalPendingError")),
+          );
+        const approve = Effect.gen(function* () {
+          const [request] = (yield* serverAuth.listPairingLinks()).filter(
+            (link) => link.connectDeviceRequest !== undefined,
+          );
+          expect(yield* serverAuth.approveConnectDevice(request!.id)).toBe(true);
+        });
+
+        // Trusted before it had a tunnel key, so the first one it proves is linked to it.
+        yield* signIn(undefined, false);
+        yield* signIn("device");
+        yield* signIn("device");
+
+        const unspent = yield* mint();
+        yield* waits("other");
+        expect(yield* serverAuth.listConnectDevices()).toEqual([]);
+        // Or spending it would trust the DPoP key again, and let "other" in without approval.
+        yield* exchange(unspent.credential, "device").pipe(Effect.flip);
+        yield* waits("other");
+        // The request is for "other": the key it replaced can't be let in by approving it.
+        const swapped = yield* signIn("device").pipe(Effect.flip);
+        expect(swapped._tag).toBe("ServerAuthInvalidCredentialError");
+        yield* approve;
+        const { access_token } = yield* signIn("other");
+
+        // Revoking the device by its DPoP key reaches the sessions its tunnel key protects.
+        const use = makeTunnelRequest(key, access_token, "other").pipe(
+          Effect.flatMap(serverAuth.authenticateHttpRequest),
+        );
+        yield* use;
+        yield* serverAuth.revokeConnectDevice(key.thumbprint);
+        expect(yield* Effect.flip(use)).toMatchObject({
+          credentialFailureReason: "session_revoked",
+        });
+
+        // Without approval a changed key proves nothing, so an app that lost its key still gets in.
+        yield* signIn("device", false);
+        yield* signIn("other", false);
+        yield* signIn(undefined, false);
+      }).pipe(Effect.provide(layerEnvironmentAuth())),
     );
 
     it.effect("a pairing code bound to a device key pairs only that device, renewably", () =>

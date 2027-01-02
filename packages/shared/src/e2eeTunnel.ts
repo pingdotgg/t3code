@@ -17,6 +17,9 @@ export const E2EE_PIN_LINK_PARAM = "kp";
 export const spkiPin = (subjectPublicKeyInfoDer: Uint8Array): string =>
   Base64Url.encode(sha256(subjectPublicKeyInfoDer));
 
+/** Length of the seed a device's tunnel key is made from, which is all a device stores of it. */
+export const E2EE_DEVICE_SEED_BYTES = 32;
+
 /** The tunnel's WebSocket URL for an environment's HTTP base URL. */
 export function e2eeTunnelUrl(httpBaseUrl: string): string {
   const url = new URL(E2EE_TUNNEL_PATH, httpBaseUrl);
