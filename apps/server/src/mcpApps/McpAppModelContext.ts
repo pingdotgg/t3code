@@ -124,6 +124,7 @@ export const layer = Layer.effect(
                 THEN (
                   SELECT json_extract(ti.payload_json, '$.scheduledTaskId')
                   FROM orchestration_v2_projection_turn_items AS ti
+                    INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
                   WHERE ti.inline_work_output >= 0 AND ti.thread_id = b.thread_id
                     AND ti.type = 'user_message'
                     AND ti.run_id = b.run_id

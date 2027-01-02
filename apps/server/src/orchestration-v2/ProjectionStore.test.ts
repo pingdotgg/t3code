@@ -4797,6 +4797,10 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
     // to reach the last prompt a user wrote.
     const promptRead = promptReads.find(([query]) => query.includes("crosses_turn"));
     assert.isDefined(promptRead);
+    const earlier = (yield* queryPlan(promptRead[0])).find((line) =>
+      line.startsWith("SEARCH earlier "),
+    );
+    assert.include(earlier, "turn_items_window_ordinal_idx (thread_id=? AND ordinal<?)");
     const sql = yield* SqlClient.SqlClient;
     const path = "file:/detached-prompt-steps?vfs=memdb";
     using copy = new NodeSqlite.DatabaseSync(path);

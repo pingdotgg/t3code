@@ -13816,7 +13816,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT 1 FROM orchestration_v2_projection_turn_items AS earlier
           LEFT JOIN orchestration_v2_projection_runs AS earlier_run
             ON earlier_run.run_id = earlier.run_id
-          WHERE earlier.thread_id = ${threadId} AND earlier.ordinal < item.ordinal
+          WHERE earlier.thread_id = ${threadId} AND earlier.inline_work_output >= 0
+            AND earlier.ordinal < item.ordinal
             AND ${visibleRow(sql`earlier`, sql`earlier_run`)}
         ) AS has_earlier, CASE
           -- The nearest turn start decides. One an agent sent is a later turn than any user

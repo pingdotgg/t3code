@@ -2893,10 +2893,19 @@ export const layer: Layer.Layer<
                   event.providerTurn.runAttemptId === input.attempt.id &&
                   event.providerTurn.providerThreadId === input.providerThread.id &&
                   event.providerTurn.tokenUsage !== undefined &&
-                  event.providerTurn.id === (yield* Ref.get(latestRootProviderTurn))?.id
+                  event.providerTurn.id === (yield* Ref.get(latestRootProviderTurn))?.id &&
+                  // Compaction must see the exact threshold crossing. Its existing usage
+                  // checkpoints already coalesce counters on both sides of that transition.
+                  !(input.session.prepareCompaction && (yield* backgroundCompactionEnabled))
                 );
               }
               if (event.type === "turn_item.updated") {
+                // A pending request must show its questions or approval choices immediately.
+                if (
+                  event.turnItem.type === "user_input_request" ||
+                  event.turnItem.type === "approval_request"
+                )
+                  return false;
                 // May release held text, which a retried shared commit would find already
                 // counted as delivered.
                 if (
@@ -3490,6 +3499,7 @@ export const layer: Layer.Layer<
               cause,
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
+              Effect.andThen(eventSink.flushProviderEvents([input.run.threadId])),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               // From here a refused write is skipped, so it cannot end the listener below.
               Effect.andThen(Ref.set(rootRunFinalized, true)),
