@@ -10519,8 +10519,6 @@
   "b8e05df72428d5ee": "Zmienić ten adres URL webhooka? Obecny adres przestanie działać.",
   "54cb3102eb65bb64": "Nie udało się zmienić adresu URL webhooka",
   "983199e7de9c8875": "Adres URL webhooka",
-  "9d9564b7dc8eb3e2": "Przechowywane do 24 godzin, gdy to środowisko jest offline. ",
-  "58fca99c5b0a5f3a": "Przekazywane na żywo. Żądania kończą się niepowodzeniem, gdy to środowisko jest offline. ",
   "8ff45796457632f4": ["Wątek ", ["id"]],
   "9d1b5fc49478c312": "Rozpoczęty przez pierwsze uruchomienie",
   "1855d5d0f7f62b9e": "Każde uruchomienie tworzy nowy wątek z poniższym workspace i modelem.",
@@ -14287,5 +14285,16 @@
   "8f9738d294fca573": ["„", ["title"], "” trafi do Ustawienia → Archiwum."],
   "af806590f5752d2e": "Te wątki trafią do Ustawienia → Archiwum.",
   "806b472e3a8c9649": "Zarchiwizuj",
-  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."]
+  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."],
+  "97b1c933652c3404": "Połączenie zerwało się, zanim wczytano zadania.",
+  "5c8385206c044a41": "Nie można uruchomić",
+  "317de69d0b76a9ae": ["Wstrzymane · ", ["schedule"]],
+  "18c38d0acecbeb81": "T3 Connect może przechować żądania do 24 godzin, gdy to środowisko jest offline.",
+  "3f86cc87e47a6ad1": "Przechowywane do 24 godzin, gdy to środowisko jest offline.",
+  "4817af01c5d016f0": "Przekazywane na żywo. Żądania kończą się niepowodzeniem, gdy to środowisko jest offline.",
+  "5359406321699493": "Brak nagłówka",
+  "c48b9620cac2f1b7": "Brak sekretu",
+  "e883d93c25adae8f": ["Włączony · ", ["header"]],
+  "6f931c9ab8fa5f6e": "Puste symbole zastępcze",
+  "e861546c2df47d46": "Powód"
 }
