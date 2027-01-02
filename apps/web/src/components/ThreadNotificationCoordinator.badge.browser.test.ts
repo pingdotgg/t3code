@@ -380,8 +380,10 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   expect(TestNotification.sent).toHaveLength(2);
   // A command that waits for the user is no request.
   turn("turn-6", ["question-1", "command"]);
-  turn("turn-7", ["command"]);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
+  turn("turn-7", ["command"]);
+  await getMessages();
+  expect(TestNotification.sent).toHaveLength(3);
   // A turn that told the user something still notifies.
   turn("turn-8", ["command"], false);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(4));

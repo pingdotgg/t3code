@@ -653,7 +653,7 @@ describe("v2 thread shell lists", () => {
       const waits = ["2026-10-19T00:01:00.000Z", "2026-10-19T00:02:00.000Z"].map((at) => ({
         taskId: at,
         kind: "command" as const,
-        needsUserAction: true,
+        needsUserAction: true as const,
         needsUserActionAt: at,
       }));
       for (const count of [1, 2]) {
