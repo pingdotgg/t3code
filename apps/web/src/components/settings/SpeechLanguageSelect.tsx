@@ -1,6 +1,6 @@
 import type { EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
-import { effectiveSpeechLanguage } from "@t3tools/shared/speech";
+import { bareSpeechLanguage, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { useGT, useLocale } from "gt-react";
 import { updateClientSettings, useClientSettings } from "../../hooks/useSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -38,8 +38,10 @@ export function SpeechLanguageSelect({
     resolved === "auto"
       ? (automaticLabel ?? gt`Auto-detect`)
       : speechLanguageLabel(resolved, locale);
+  // A region saved by Apple Speech, such as pl-PL, is served by the bare language.
+  const regional = bareSpeechLanguage(preference) === resolved;
   const unavailable =
-    preference !== "auto" && preference !== resolved
+    preference !== "auto" && preference !== resolved && !regional
       ? gt`${{ language: speechLanguageLabel(preference, locale) }} unavailable`
       : null;
   const label = unavailable
@@ -49,7 +51,7 @@ export function SpeechLanguageSelect({
       : effectiveLabel;
   return (
     <Select
-      value={preference}
+      value={regional ? resolved : preference}
       disabled={!model}
       onValueChange={(value) => {
         if (value) void updateClientSettings({ speechLanguage: value });

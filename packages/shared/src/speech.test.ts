@@ -125,6 +125,7 @@ describe("chooseSetupSpeechModel", () => {
     model("english", ["en"], false, true),
     model("fixed", ["en", "de"], false, true),
     model("detecting", ["en", "de", "fr"], true, true),
+    model("regional", ["pt", "zh", "zh-TW", "yue"], true, true),
   ];
 
   it.each([
@@ -148,6 +149,28 @@ describe("chooseSetupSpeechModel", () => {
       "de",
       ["en"],
       { id: "fixed", language: "de" },
+    ],
+    [
+      "treats a region saved by Apple Speech as its language",
+      "english",
+      "de-DE",
+      ["en"],
+      { id: "fixed", language: "de" },
+    ],
+    [
+      "prefers a region the model lists",
+      "english",
+      "zh-TW",
+      ["en"],
+      { id: "regional", language: "zh-TW" },
+    ],
+    ["offers no Brazilian model for European Portuguese", "english", "pt-PT", ["en"], undefined],
+    [
+      "asks for Cantonese, not Mandarin, in Hong Kong",
+      "english",
+      "zh-HK",
+      ["en"],
+      { id: "regional", language: "yue" },
     ],
     ["offers nothing when no model transcribes the language", "english", "auto", ["ja"], undefined],
   ] as const)("%s", (_, selectedModelId, intent, preferred, expected) => {

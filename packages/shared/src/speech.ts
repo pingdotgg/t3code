@@ -121,13 +121,29 @@ export const cloudSpeechLanguages = {
     ),
 };
 
+/**
+ * Models list bare codes, Apple Speech saves pl-PL. Hong Kong and Macau speak Cantonese, not zh,
+ * and providers read a bare pt as Brazilian, so pt-PT keeps its region.
+ */
+export const bareSpeechLanguage = (language: string) =>
+  /^zh\b.*-(hk|mo)$/i.test(language.replaceAll("_", "-"))
+    ? "yue"
+    : /^pt[-_]pt$/i.test(language)
+      ? "pt-PT"
+      : language.split(/[-_]/, 1)[0]!.toLowerCase();
+
 /** Resolve the language the model can produce from the requested language. */
 export function effectiveSpeechLanguage(
   model: { readonly languages: readonly string[]; readonly supportsLanguageDetection: boolean },
   intent: string,
 ): string {
   if (model.languages.length === 1) return model.languages[0]!;
-  if (intent !== "auto" && model.languages.includes(intent)) return intent;
+  if (intent !== "auto") {
+    const language = [intent, bareSpeechLanguage(intent)].find((code) =>
+      model.languages.includes(code),
+    );
+    if (language) return language;
+  }
   if (model.supportsLanguageDetection) return "auto";
   return model.languages.find((language) => language === "en") ?? model.languages[0] ?? "auto";
 }
@@ -159,7 +175,9 @@ export function chooseSetupSpeechModel<
     const model = models.find(({ id }) => id === input.selectedModelId);
     return model && { model, language: null, recommended: false };
   }
-  for (const language of input.intent === "auto" ? input.preferred : [input.intent]) {
+  for (const language of input.intent === "auto"
+    ? input.preferred
+    : [input.intent, bareSpeechLanguage(input.intent)]) {
     const capable = models.filter((model) => {
       const effective = effectiveSpeechLanguage(model, input.intent);
       return effective === language || (effective === "auto" && model.languages.includes(language));
