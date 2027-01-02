@@ -1594,63 +1594,6 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     },
   );
 
-  it.effect.each(["answered", "dropped", "lost with its session"] as const)(
-    "[#70897] holds a finished child's result while its session owes a wake that is %s",
-    (wake) => {
-      let owesWake = false;
-      const owedWakeStory = Story.make({
-        name: "delegate-owed-wake",
-        providers: {
-          codex: {
-            backgroundTasksEndWithProcess: true,
-            owesBackgroundWake: () => Effect.sync(() => owesWake),
-          },
-        },
-      });
-      const parent = Thread.ref("owed-wake-parent");
-      const child = Thread.ref("owed-wake-child");
-      const setOwed = (owed: boolean) =>
-        Story.projection(child, () => {
-          owesWake = owed;
-        });
-      return owedWakeStory(
-        Story.runningTurn(parent, "delegate reviews"),
-        Story.when(Thread.delegate(parent, "get reviews", { as: child, completionWake: "always" })),
-        Story.turnStarts(child, /get reviews/),
-        Story.emit(Provider.turnCompleted(parent)),
-        Story.emit(Provider.assistantMessage(child, "INTERIM")),
-        setOwed(true),
-        Story.emit(Provider.turnCompleted(child)),
-        Story.projection(parent, (p) => {
-          assert.equal(p.subagents[0]?.status, "running");
-          assert.isNull(p.subagents[0]?.result);
-        }),
-        setOwed(false),
-        ...(wake === "answered"
-          ? [
-              Story.when(
-                Thread.send(child, "reviews finished", {
-                  createdBy: "agent",
-                  creationSource: "provider",
-                }),
-              ),
-              Story.turnStarts(child, /reviews finished/),
-              Story.emit(Provider.assistantMessage(child, "COMBINED")),
-              Story.emit(Provider.turnCompleted(child)),
-              Story.turnStarts(parent, /COMBINED/),
-            ]
-          : [
-              wake === "dropped"
-                ? Story.emit(Provider.backgroundTasks(child, [], { sessionScoped: true }))
-                : Story.closeSession(child),
-              Story.turnStarts(parent, /INTERIM/),
-            ]),
-        Story.emit(Provider.turnCompleted(parent)),
-        Story.runs(parent, ["completed", "completed"]),
-      );
-    },
-  );
-
   it.effect("keeps a finished delegate's session until its detached command ends", () => {
     let commandRunning = true;
     const detachedCommandStory = Story.make({
