@@ -71,6 +71,7 @@ import {
   environmentProjects,
   environmentThreadShells,
   projectHasThreadsAtom,
+  setComposerModelSelection,
 } from "./threads.ts";
 
 /**
@@ -368,6 +369,19 @@ export function beginNewChatInGroup(projectRef: ScopedProjectRef, group: ThreadG
 export function updateNewChat(patch: Partial<Omit<NewChatDraft, "threadId">>): void {
   const current = appAtomRegistry.get(newChatDraftAtom);
   if (current === null) return;
+  // Picks are kept per environment, so a picked model goes along to the next one. Whether a
+  // project offers it is decided where it is shown and sent.
+  if (
+    current.environmentId !== null &&
+    patch.environmentId != null &&
+    patch.environmentId !== current.environmentId
+  ) {
+    const { threadId } = current;
+    const pick = appAtomRegistry.get(
+      composerSettingsAtom({ environmentId: current.environmentId, threadId }),
+    ).modelSelection;
+    if (pick) setComposerModelSelection({ environmentId: patch.environmentId, threadId }, pick);
+  }
   // A pull request belongs to the project it was opened on.
   const sameProject =
     (patch.environmentId === undefined || patch.environmentId === current.environmentId) &&
@@ -431,6 +445,22 @@ export function defaultNewThreadModel(
     ...(config ? { settings: config.settings } : {}),
     projectId: project?.id ?? null,
   }).selection;
+}
+
+/**
+ * A draft's picked model, unless its project does not offer it: the draft can change project and
+ * environment after the pick. A config not read yet, as for an offline environment, keeps it.
+ */
+export function offeredNewChatPick(
+  config: ServerConfig | null,
+  projectId: ProjectId,
+  pick: ModelSelection | undefined,
+): ModelSelection | undefined {
+  return pick &&
+    (config === null ||
+      findModelOption(config, buildModelOptions(config, pick, projectId), pick) !== null)
+    ? pick
+    : undefined;
 }
 
 /** Keeps a pick's options for its model and, in a new chat, the pick for the next new chat. */
@@ -516,8 +546,8 @@ export async function startNewChat(input: {
     composerSettingsAtom({ environmentId, threadId: draft.threadId }),
   );
   const lastModel = readPreferences().lastModelSelection;
-  const modelSelection =
-    settings.modelSelection ?? defaultNewThreadModel(config, project, lastModel);
+  const picked = offeredNewChatPick(config, project.id, settings.modelSelection);
+  const modelSelection = picked ?? defaultNewThreadModel(config, project, lastModel);
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
@@ -591,7 +621,6 @@ export async function startNewChat(input: {
     projectTitle: project.title,
   });
   // The last pick can belong to another draft than the one sent.
-  const picked = settings.modelSelection;
   if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {
     void savePreferences({ lastModelSelection: picked });
   }

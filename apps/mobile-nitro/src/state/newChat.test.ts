@@ -1,5 +1,8 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
@@ -91,17 +94,21 @@ vi.mock("./threads.ts", () => ({
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
   },
-  composerSettingsAtom: ({ threadId }: { readonly threadId: string }) =>
-    threadId === "unsent"
-      ? unsentSettings
-      : threadId === "unpicked"
-        ? Atom.make({})
-        : threadId === "picked"
-          ? Atom.make({ modelSelection: lastUsed })
-          : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
+  setComposerModelSelection: (ref: ScopedThreadRef, modelSelection: ModelSelection) =>
+    appAtomRegistry.set(switchedSettings(ref.environmentId), { modelSelection }),
+  composerSettingsAtom: ({ environmentId, threadId }: ScopedThreadRef) =>
+    threadId === "switched"
+      ? switchedSettings(environmentId)
+      : threadId === "unsent"
+        ? unsentSettings
+        : threadId === "unpicked"
+          ? Atom.make({})
+          : threadId === "picked"
+            ? Atom.make({ modelSelection: lastUsed })
+            : Atom.make({ modelSelection: { instanceId: "codex", model: "gpt-5" } }),
   environmentProjects: {
-    projectAtom: () =>
-      Atom.make({ id: "project", title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
+    projectAtom: ({ projectId }: ScopedProjectRef) =>
+      Atom.make({ id: projectId, title: "Project", workspaceRoot: "/projects/repo", scripts: [] }),
   },
 }));
 
@@ -128,11 +135,23 @@ const lastUsed = {
   options: [{ id: "effort", value: "max" }],
 };
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const switchedSettings = Atom.family((_environmentId: string) =>
+  Atom.make<{ modelSelection?: ModelSelection }>({}).pipe(Atom.keepAlive),
+);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const projectHasThreads = Atom.make(false).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
+
+const provider = (instanceId: string, model: string) => ({
+  instanceId,
+  driver: instanceId,
+  enabled: true,
+  installed: true,
+  auth: { status: "authenticated" },
+  models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
+});
 
 beforeEach(() => {
   enqueueNewChat.mockClear();
@@ -274,6 +293,7 @@ it("drops the pull request when the project cannot take a worktree", async () =>
 it("starts a new project's first thread in its folder and later ones in a worktree", async () => {
   saved.config = {
     settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+    providers: [provider("codex", "gpt-5")],
     newProjectsRoot: "/projects",
   };
   updateNewChat({ workspaceMode: null });
@@ -328,14 +348,6 @@ it("holds an incoming share until the sent draft is reset, and releases it when 
 });
 
 it("starts a new chat on the model and options the last one was sent with", async () => {
-  const provider = (instanceId: string, model: string) => ({
-    instanceId,
-    driver: instanceId,
-    enabled: true,
-    installed: true,
-    auth: { status: "authenticated" },
-    models: [{ slug: model, name: model, isCustom: false, isDefault: true, capabilities: null }],
-  });
   saved.config = {
     settings: DEFAULT_SERVER_SETTINGS,
     providers: [provider("codex", "gpt-5"), provider("claudeAgent", "fable")],
@@ -344,4 +356,38 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("takes a picked model to another environment and drops it for a project without it", async () => {
+  const claude = ProviderInstanceId.make("claudeAgent");
+  const withoutClaude = ProjectId.make("without-claude");
+  saved.config = {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: {
+        [withoutClaude]: { providerInstances: { [claude]: { enabled: false } } },
+      },
+    },
+    providers: [provider("codex", "gpt-5"), provider(claude, "fable")],
+  };
+  saved.preferences = { useLastProjectForNewThreads: false, lastThreadProject: null };
+  const pick = { instanceId: claude, model: "fable" };
+  const threadId = ThreadId.make("switched");
+  appAtomRegistry.set(newChatDraftAtom, { ...appAtomRegistry.get(newChatDraftAtom)!, threadId });
+  appAtomRegistry.set(switchedSettings("env"), { modelSelection: pick });
+  const other = EnvironmentId.make("other");
+
+  selectNewChatProject(other, ProjectId.make("project"));
+  await send({ threadId });
+  // The pick stays on the environment's draft, so the next project there must not inherit it.
+  selectNewChatProject(other, withoutClaude);
+  await send({ threadId });
+
+  expect(
+    enqueueNewChat.mock.calls.map(([chat]) => [chat.environmentId, chat.modelSelection]),
+  ).toEqual([
+    ["other", pick],
+    ["other", { instanceId: "codex", model: "gpt-5" }],
+  ]);
+  saved.config = null;
 });

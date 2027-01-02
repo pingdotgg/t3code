@@ -1,5 +1,6 @@
 import {
   scopedProjectKey,
+  scopedThreadKey,
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
@@ -17,6 +18,7 @@ import {
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { draftFanoutSelectionsAtom } from "../components/chat/draftFanoutSelections";
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
 import { newDraftId, newThreadId } from "../lib/utils";
@@ -136,6 +138,11 @@ export function createNewThreadHandler(router: AnyRouter) {
       group?: ThreadGroup;
       /** The draft starts as a captain when sent. An ordinary call opens an ordinary draft. */
       captain?: boolean;
+      /**
+       * The empty draft whose project the user is changing. The opened draft takes its group and
+       * the models picked in it, ahead of the project's default.
+       */
+      replaces?: DraftId;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -227,6 +234,45 @@ export function createNewThreadHandler(router: AnyRouter) {
       ? fallbackResolution.selection
       : configuredDefaultModelSelection;
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
+    const replacedSession = options?.replaces ? getDraftSession(options.replaces) : null;
+    const replacedComposer = options?.replaces ? getComposerDraft(options.replaces) : null;
+    // Unchecked against the project: the composer already falls back for a model it lacks.
+    const pickedModelSelection =
+      replacedComposer?.activeProvider && hasExplicitComposerModelSelection(replacedComposer)
+        ? replacedComposer.modelSelectionByProvider[replacedComposer.activeProvider]
+        : undefined;
+    const fanoutSelectionsOn = (environmentId: EnvironmentId, threadId: ThreadId) =>
+      draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
+    const pickedFanoutSelections = replacedSession
+      ? appAtomRegistry.get(
+          fanoutSelectionsOn(replacedSession.environmentId, replacedSession.threadId),
+        )
+      : null;
+    // Before the draft shows, so its view mounts on the final selection.
+    const seedModelSelection = (draftId: DraftId, threadId: ThreadId) => {
+      applyStickyState(draftId, pickedModelSelection);
+      const modelSelectionOverride = pickedModelSelection
+        ? null
+        : resolveModelSelectionOverride(draftId);
+      if (modelSelectionOverride) {
+        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
+      }
+      if (!pickedModelSelection && !pickedFanoutSelections) return;
+      if (replacedSession?.threadId === threadId) return;
+      // A server without this capability hides the selection in the picker but still blocks the send.
+      const fanoutSelections =
+        environmentServerConfigs.get(projectRef.environmentId)?.environment.capabilities
+          .requiredWorktreeBootstrap === true
+          ? pickedFanoutSelections
+          : null;
+      const destination = fanoutSelectionsOn(projectRef.environmentId, threadId);
+      if (
+        (pickedModelSelection || fanoutSelections) &&
+        appAtomRegistry.get(destination) !== fanoutSelections
+      ) {
+        appAtomRegistry.set(destination, fanoutSelections);
+      }
+    };
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,
@@ -307,7 +353,7 @@ export function createNewThreadHandler(router: AnyRouter) {
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;
     const hasStartFromOriginOption = options?.startFromOrigin !== undefined;
-    const group = options?.group;
+    const group = options?.group ?? replacedSession?.group;
     const environmentOverride = options?.environmentSelection
       ? { environmentSelection: options.environmentSelection }
       : {};
@@ -367,15 +413,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           !isDraftAlreadyOpen ||
           !hasExplicitComposerModelSelection(getComposerDraft(emptyStoredDraftThread.draftId))
         ) {
-          applyStickyState(emptyStoredDraftThread.draftId);
-          const modelSelectionOverride = resolveModelSelectionOverride(
-            emptyStoredDraftThread.draftId,
-          );
-          if (modelSelectionOverride) {
-            setModelSelection(emptyStoredDraftThread.draftId, modelSelectionOverride, {
-              replaceOptions: true,
-            });
-          }
+          seedModelSelection(emptyStoredDraftThread.draftId, emptyStoredDraftThread.threadId);
         }
         // Remapping physical projects clears workspace context; preserve the branch and worktree.
         setLogicalProjectDraftThreadId(
@@ -469,11 +507,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
       });
-      applyStickyState(draftId);
-      const modelSelectionOverride = resolveModelSelectionOverride(draftId);
-      if (modelSelectionOverride) {
-        setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });
-      }
+      seedModelSelection(draftId, threadId);
       seedPrompt(draftId);
       seedCaptain(draftId, false);
       defaultEnvMode?.applyProjectFile(draftId);

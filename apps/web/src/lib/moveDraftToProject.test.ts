@@ -13,6 +13,7 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { createModelSelection } from "@t3tools/shared/model";
+import { createMemoryHistory, createRootRoute, createRouter } from "@tanstack/react-router";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
@@ -21,6 +22,7 @@ import {
   cancelPreparingComposerImages,
 } from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { createNewThreadHandler } from "../hooks/useHandleNewThread";
 import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
@@ -39,6 +41,28 @@ vi.mock("../components/chat/pendingKeys", async (importOriginal) => ({
 vi.mock("../speech/voiceInputSession", () => ({
   hasActiveVoiceInput: (ownerKey: string) => voiceInput.ownerKey === ownerKey,
 }));
+vi.mock("../state/entities", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../state/entities")>()),
+  readProjects: () => [current, addedWithDefault],
+}));
+vi.mock("../state/server", async (importOriginal) => {
+  const Atom = await import("effect/reactivity/Atom");
+  return {
+    ...(await importOriginal<typeof import("../state/server")>()),
+    environmentServerConfigsAtom: Atom.make(
+      new Map([
+        [
+          "environment-local",
+          {
+            settings: DEFAULT_SERVER_SETTINGS,
+            providers: [],
+            environment: { capabilities: { requiredWorktreeBootstrap: true } },
+          },
+        ],
+      ]),
+    ),
+  };
+});
 vi.mock("./retargetDraftWorkspace", () => ({
   retargetDraftWorkspace: () => destinationWorkspace.read ?? Promise.resolve({}),
 }));
@@ -62,6 +86,8 @@ function makeProject(name: string): EnvironmentProject {
 
 const current = makeProject("current");
 const added = makeProject("added");
+const projectDefault = createModelSelection(ProviderInstanceId.make("codex"), "project-default");
+const addedWithDefault = { ...added, defaultModelSelection: projectDefault };
 const currentRef = scopeProjectRef(environmentId, current.id);
 const addedRef = scopeProjectRef(environmentId, added.id);
 
@@ -172,6 +198,37 @@ describe("moveDraftToProject", () => {
     await sendWaits;
     expect(store.getDraftSession(draftId)?.envMode).toBe("worktree");
   });
+});
+
+it("opens the project's own draft with the models picked on the empty draft it replaces", async () => {
+  const openDraft = createNewThreadHandler(
+    createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() }),
+  );
+  const store = useComposerDraftStore.getState();
+  const picked = createModelSelection(ProviderInstanceId.make("claudeAgent"), "picked");
+  const several = [picked, projectDefault];
+  const modelIn = (id: DraftId) => {
+    const draft = store.getComposerDraft(id);
+    return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : undefined;
+  };
+  const selectionsFor = (id: DraftId) =>
+    draftFanoutSelectionsAtom(
+      scopedThreadKey(scopeThreadRef(environmentId, store.getDraftSession(id)!.threadId)),
+    );
+  store.setModelSelection(draftId, picked, { explicit: true });
+  appAtomRegistry.set(selectionsFor(draftId), several);
+
+  // An ordinary New thread starts on the project's default, whatever another draft picked.
+  const ordinary = await openDraft(addedRef);
+  expect(modelIn(ordinary!.draftId)).toEqual(projectDefault);
+  expect(appAtomRegistry.get(selectionsFor(ordinary!.draftId))).toBeNull();
+
+  const opened = await openDraft(addedRef, { replaces: draftId });
+
+  expect(opened?.draftId).toBe(ordinary?.draftId);
+  expect(modelIn(opened!.draftId)).toEqual(picked);
+  expect(store.getComposerDraft(opened!.draftId)?.modelSelectionExplicit).toBe(true);
+  expect(appAtomRegistry.get(selectionsFor(opened!.draftId))).toBe(several);
 });
 
 it("moves only drafts without their own workspace onto a changed default", async () => {

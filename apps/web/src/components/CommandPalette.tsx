@@ -693,13 +693,10 @@ function OpenCommandPaletteDialog(props: {
     }
     return true;
   };
-  const openProjectNewThread = (projectRef: ScopedProjectRef) => {
-    const group =
-      addProjectDraftId === null
-        ? undefined
-        : useComposerDraftStore.getState().getDraftSession(addProjectDraftId)?.group;
-    return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
-  };
+  const openProjectNewThread = (projectRef: ScopedProjectRef) =>
+    addProjectDraftId === null
+      ? handleNewThread(projectRef)
+      : handleNewThread(projectRef, { replaces: addProjectDraftId });
   const openSyncedProject = async (
     projectRef: ScopedProjectRef,
     project: EnvironmentProject | null,
