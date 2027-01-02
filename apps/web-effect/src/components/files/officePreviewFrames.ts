@@ -372,7 +372,13 @@ function createNarration(
     if (!target || !view) return;
     target.classList.add("t3-epub-narration-active");
     const rect = target.getBoundingClientRect();
-    if (rect.top < 0 || rect.bottom > view.innerHeight)
+    // A paginated chapter lays its text out in columns, so the cue can be off to either side.
+    if (
+      rect.top < 0 ||
+      rect.bottom > view.innerHeight ||
+      rect.left < 0 ||
+      rect.right > view.innerWidth
+    )
       target.scrollIntoView({ block: "nearest", inline: "nearest" });
   };
   const pause = () => {
