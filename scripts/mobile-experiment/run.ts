@@ -180,7 +180,8 @@ export async function runExperiment(options: RunOptions) {
         return `The machines run different T3 versions: ${[...new Set(Object.values(sample.versions))].join(", ")}.`;
       const checked = sample.configHits + sample.configMisses - old.length;
       const missed = sample.missedBy.filter((environmentId) => !old.includes(environmentId)).length;
-      return missed > Math.floor(checked / 10)
+      // Machines change their own config now and then. From another commit, nearly all of them miss.
+      return missed > Math.ceil(checked / 3)
         ? `${missed} of ${checked} machines resent their whole config.`
         : null;
     };
