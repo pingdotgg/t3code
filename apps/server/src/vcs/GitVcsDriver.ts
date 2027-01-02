@@ -1790,6 +1790,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   };
 
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+  const failedPreparations = new Map<string, true>();
 
   // Index metadata (assume-unchanged / skip-worktree flags, gitlinks) keyed by cwd and the
   // checksum Git writes at the end of the index over its whole content. A stat can match a
@@ -2251,12 +2252,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return null;
+      const location = captureIndexes.locate({
+        gitCommonDir,
+        checkpointRef: input.toCheckpointRef,
+        cwd: input.cwd,
+      });
+      if (failedPreparations.has(location.directory)) return null;
       const unchanged = yield* captureIndexes.unchanged({
-        location: captureIndexes.locate({
-          gitCommonDir,
-          checkpointRef: input.toCheckpointRef,
-          cwd: input.cwd,
-        }),
+        location,
         fingerprint: Effect.gen(function* () {
           const config = yield* readCaptureConfig(input.cwd);
           return yield* captureIndexes.fingerprint({
@@ -2598,6 +2601,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             ? undefined
             : yield* captureIndexes.claim({
                 ...captureIndex,
+                canRead: (directory) => !failedPreparations.has(directory),
                 topLevel: topLevel!,
                 prefix,
                 excludePaths: input.excludePaths ?? [],
@@ -3107,6 +3111,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
               Effect.sync(() => {
+                // Rebuilding can be slower for untracked files. Allow the saved index again.
+                if (captureIndex && !preparing && !claimed) {
+                  failedPreparations.delete(captureIndex.location.directory);
+                }
                 input.onStagingTimeout?.(
                   capture
                     .once({
@@ -3233,12 +3241,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           // objects have to be stored now.
           yield* publishLfsObjects(newLfsObjects);
           yield* publishObjects;
-          yield* captureIndexes.save({
+          // A failed save can leave the very index that timed out on disk. Even a
+          // status probe against it can run the same expensive clean filters again.
+          const saved = yield* captureIndexes.save({
             ...captureIndex,
             indexFile: tempIndexPath,
             tree,
             excludePaths: input.excludePaths ?? [],
           });
+          const { directory } = captureIndex.location;
+          if (saved) failedPreparations.delete(directory);
+          else setBounded(failedPreparations, directory, true);
           return null;
         }
 
@@ -3459,7 +3472,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           setBounded(capturedRefTrees, refTreeKey(input.cwd, input.checkpointRef), treeOid);
         }
         // Everything is published, so the private copies can go while the index is kept.
-        yield* Effect.all(
+        const [, saved] = yield* Effect.all(
           [
             removePrivateObjects(privateObjects),
             captureIndex !== undefined && keptIndex
@@ -3469,10 +3482,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   tree: treeOid,
                   excludePaths: input.excludePaths ?? [],
                 })
-              : Effect.void,
+              : Effect.succeed(false),
           ],
-          { concurrency: "unbounded", discard: true },
+          { concurrency: "unbounded" },
         );
+        if (captureIndex !== undefined && saved) {
+          failedPreparations.delete(captureIndex.location.directory);
+        }
         if (previous === null) return null;
         // A turn start is committed at the previous checkpoint's time, after `landedOn`.
         return {
