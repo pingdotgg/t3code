@@ -66,6 +66,10 @@ p[data-rtf-whitespace] {
 [data-odf-small-caps] {
   font-variant-caps: small-caps;
 }
+[data-rtf-symbol] {
+  text-transform: none;
+  font-variant-caps: normal;
+}
 [data-odf-normal-weight] {
   font-weight: 400;
 }

@@ -13,6 +13,11 @@ import {
   StoredServerConfig,
   storedServerConfig,
 } from "./serverConfigDecoding.ts";
+import {
+  keepsServerConfigDigest,
+  nameServerConfig,
+  serverConfigDigest,
+} from "./serverConfigDigest.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("environment-1");
 const encodeServerSettings = Schema.encodeSync(Schema.toCodecJson(ServerSettings));
@@ -258,5 +263,51 @@ it.effect("keeps a stored digest only for a config that it read completely", () 
       const { stored, computed } = savedDigest(config);
       expect(stored, missing).toBe(computed);
     }
+  }),
+);
+
+const encodeStored = Schema.encodeEffect(Schema.fromJsonString(StoredServerConfig));
+
+it.effect("keeps a host's digest only for the content it names and the decoder that read it", () =>
+  Effect.gen(function* () {
+    const environmentId = EnvironmentId.make("environment-host-digest");
+    const load = (raw: string) =>
+      decodeStoredServerConfig(raw, environmentId).pipe(Effect.map(Option.getOrThrow));
+    const received = yield* load(
+      storedConfig([storedProvider], {
+        environment: { ...ENVIRONMENT, environmentId },
+      }).replaceAll(ENVIRONMENT_ID, environmentId),
+    );
+    const hostDigest = "ffeeddccbbaa9988";
+    storedServerConfig(environmentId, received);
+    nameServerConfig(received, hostDigest);
+    // The same content must be saved again under the host's digest.
+    expect(keepsServerConfigDigest(received, { ...received })).toBe(false);
+
+    const raw = yield* encodeStored(storedServerConfig(environmentId, { ...received }));
+    expect(serverConfigDigest(yield* load(raw))).toBe(hostDigest);
+    // App versions from before host digests read this one.
+    expect(JSON.parse(raw).digest).toBe(serverConfigSnapshotDigest(received));
+
+    const updated = { ...received, cwd: "/changed-live" };
+    expect(storedServerConfig(environmentId, updated, received)).toEqual({
+      schemaVersion: 1,
+      environmentId,
+      config: updated,
+      digest: serverConfigSnapshotDigest(updated),
+    });
+    expect(keepsServerConfigDigest(updated, { ...updated })).toBe(true);
+
+    // Another app version can have dropped fields that this one reads.
+    const row = JSON.parse(raw);
+    const other = yield* load(
+      JSON.stringify({
+        ...row,
+        config: { ...row.config, cwd: updated.cwd },
+        digest: serverConfigSnapshotDigest(updated),
+        hostDigest: { digest: hostDigest, decoder: "other" },
+      }),
+    );
+    expect(serverConfigDigest(other)).toBe(serverConfigSnapshotDigest(updated));
   }),
 );

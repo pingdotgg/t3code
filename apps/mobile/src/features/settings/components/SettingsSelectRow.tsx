@@ -8,19 +8,21 @@ import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 import { cn } from "../../../lib/cn";
 
-/** A label and its value, opening a menu to pick another; plain text while `actions` is empty. */
+/** A label and its value, opening a menu to pick another; plain text without `actions`. */
 export function SettingsSelectRow(props: {
   readonly icon?: AppSymbolName;
   readonly label: string;
   readonly value: string;
   readonly valueIcon?: ReactNode;
-  readonly actions: MenuAction[];
-  readonly onSelect: (id: string) => void;
+  /** Empty while nothing can be picked: the row is then a disabled button. */
+  readonly actions?: MenuAction[];
+  readonly onSelect?: (id: string) => void;
   readonly borderTop?: boolean;
   /** Dims the row and keeps its menu closed, such as while a save is in flight. */
   readonly disabled?: boolean;
 }) {
   const gt = useGT();
+  const { actions } = props;
   const className = cn(
     "min-h-14 flex-row items-center gap-3 px-4 py-3",
     props.borderTop && "border-t border-border-subtle",
@@ -51,7 +53,7 @@ export function SettingsSelectRow(props: {
           {props.value}
         </Text>
       </View>
-      {props.actions.length === 0 ? null : (
+      {actions === undefined || actions.length === 0 ? null : (
         <SymbolView
           name="chevron.down"
           size={14}
@@ -61,17 +63,29 @@ export function SettingsSelectRow(props: {
       )}
     </>
   );
-  if (props.actions.length === 0 || props.disabled) {
-    return <View className={className}>{content}</View>;
+  if (actions === undefined) return <View className={className}>{content}</View>;
+  const accessibilityLabel = gt`${{ label: props.label }}, ${{ value: props.value }}`;
+  if (actions.length === 0 || props.disabled) {
+    return (
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ disabled: true }}
+        className={className}
+      >
+        {content}
+      </View>
+    );
   }
   return (
     <Menu
-      actions={props.actions}
-      onPressAction={({ nativeEvent }) => props.onSelect(nativeEvent.event)}
+      actions={actions}
+      onPressAction={({ nativeEvent }) => props.onSelect?.(nativeEvent.event)}
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
+        accessibilityLabel={accessibilityLabel}
         className={cn(className, "active:opacity-70")}
       >
         {content}

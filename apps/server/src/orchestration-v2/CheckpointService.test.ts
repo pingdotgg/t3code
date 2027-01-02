@@ -505,8 +505,20 @@ it.effect.each([
     exists: false,
     calls: ["check", "probe", "check", "snapshot without lib"],
   },
+  {
+    label: "a workspace resolved at turn start",
+    exists: false,
+    folders: [{ name: "api", path: "/wrapper/api", isGitRepository: true }],
+    calls: ["check", "probe", "check", "snapshot without api"],
+  },
+  {
+    label: "no tracked folders at turn start",
+    exists: false,
+    folders: [],
+    calls: ["check", "probe", "check", "snapshot"],
+  },
   { label: "an unreadable repository", exists: undefined, calls: ["check", "probe"] },
-])("a baseline with $label looks for its snapshot beside the folder scan", (row) =>
+])("captures a baseline with $label", (row) =>
   Effect.gen(function* () {
     const scope = scopeFor("inherited-baseline", "/wrapper");
     const thread = { projectId: ProjectId.make("project:inherited"), worktreePath: null };
@@ -545,7 +557,9 @@ it.effect.each([
               ),
             resolveCleanHead: () => Effect.succeed("a".repeat(40)),
             captureCheckpoint: ({ excludePaths }) =>
-              record(`snapshot without ${excludePaths?.join()}`).pipe(Effect.as(null)),
+              record(
+                excludePaths?.length ? `snapshot without ${excludePaths.join()}` : "snapshot",
+              ).pipe(Effect.as(null)),
           }),
         ),
       ),
@@ -555,7 +569,12 @@ it.effect.each([
     yield* Effect.gen(function* () {
       const checkpoints = yield* CheckpointService.CheckpointServiceV2;
       const captured = yield* checkpoints
-        .captureBaseline({ scope, ordinalWithinScope: 1, thread })
+        .captureBaseline({
+          scope,
+          ordinalWithinScope: 1,
+          thread,
+          folders: row.folders,
+        })
         .pipe(Effect.result);
       assert.equal(captured._tag, row.exists === undefined ? "Failure" : "Success");
       assert.deepEqual(yield* Ref.get(calls), row.calls);
