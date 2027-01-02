@@ -34,6 +34,8 @@ export const hasReleasableDelegationClaim = (
   >,
 ) =>
   thread.delegatedFrom != null &&
+  // `CaptainClaims` on the captain's side settles a takeover.
+  thread.delegatedFrom.claimId === undefined &&
   thread.deletedAt === null &&
   isListedThreadLineage(thread.lineage) &&
   thread.workflowRun == null &&

@@ -70,6 +70,8 @@ export const planThreadDeletion = Effect.fn("ThreadDeletion.planThreadDeletion")
       ...projection.thread,
       deletedAt: projection.thread.deletedAt ?? now,
       titleRegeneration: null,
+      // Linked threads show again once their captain is gone, and their own Remove clears the rest.
+      ...(projection.thread.linkedThreads === undefined ? {} : { linkedThreads: [] }),
       updatedAt: now,
     },
   });
