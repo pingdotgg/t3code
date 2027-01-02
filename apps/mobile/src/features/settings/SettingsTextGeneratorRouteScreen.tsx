@@ -135,7 +135,7 @@ export function SettingsTextGeneratorRouteScreen({
                   setTextGeneratorEnabled(
                     cells.find((cell) => cell.environment === environment)!,
                     on,
-                    textGeneratorCommands.update,
+                    textGeneratorCommands,
                   )
                 }
               />

@@ -1,6 +1,7 @@
 import {
   environmentWriteFailure,
   type MatrixEnvironment,
+  type RefusedWrite,
   writeToEnvironments,
 } from "@t3tools/client-runtime/environment-matrix";
 import { scopedSwitch, type SwitchTarget } from "@t3tools/client-runtime/scoped-switch";
@@ -21,7 +22,7 @@ export function ScopedSettingSwitch<Environment extends MatrixEnvironment>(props
   readonly write: (
     environment: Environment,
     on: boolean,
-  ) => Promise<AtomCommandResult<unknown, unknown>>;
+  ) => Promise<AtomCommandResult<unknown, unknown> | RefusedWrite>;
 }) {
   const m = useMessages();
   const showReason = useReasonAlert();

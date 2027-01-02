@@ -27,6 +27,12 @@ vi.mock("../../hooks/useSettings", async (importOriginal) => ({
         apiKey: "",
         enabled: true,
       },
+      work: {
+        kind: "openaiCompatible",
+        baseUrl: "https://work.test/v1",
+        apiKey: "saved-key-marker",
+        enabled: true,
+      },
     },
   }),
   useUpdateEnvironmentSettings: () => save,
@@ -147,3 +153,27 @@ it.each(["checking", "saving"] as const)(
     await expect.element(page.getByRole("dialog")).toBeVisible();
   },
 );
+
+it("says that the saved key stays behind when the address changes", async () => {
+  checkTextGeneratorConfig.mockClear();
+  await using _screen = await render(
+    <TextGeneratorsSettings
+      environmentId={EnvironmentId.make("local")}
+      environmentLabel="This device"
+      providers={[]}
+      readOnly={false}
+    />,
+  );
+  await userEvent.click(page.getByRole("button", { name: "More actions for work.test" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Edit" }));
+  const note = page.getByText(/The saved key isn't sent to a new URL\./);
+  await expect.element(note).not.toBeInTheDocument();
+
+  await userEvent.fill(page.getByLabelText("Base URL"), "https://moved.test/v1");
+  await expect.element(note).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Save and continue" }));
+  expect(checkTextGeneratorConfig.mock.lastCall?.[2]).toMatchObject({
+    baseUrl: "https://moved.test/v1",
+    apiKey: "",
+  });
+});

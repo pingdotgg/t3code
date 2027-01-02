@@ -2,7 +2,9 @@ import {
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  SecretProviderId,
   type ServerSettings,
+  type TextGeneratorConfig,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -12,8 +14,10 @@ import {
   buildTextGeneratorRows,
   nextTextGeneratorId,
   saveTextGenerator,
+  setTextGeneratorEnabled,
   textGeneratorBrand,
   textGeneratorForm,
+  textGeneratorView,
 } from "./textGenerators.ts";
 
 describe("nextTextGeneratorId", () => {
@@ -52,35 +56,44 @@ describe("textGeneratorBrand", () => {
   });
 });
 
+const id = ProviderInstanceId.make("openai");
+const saved = {
+  kind: "openaiCompatible" as const,
+  baseUrl: "https://api.openai.com/v1",
+  apiKey: "saved-key-marker",
+  enabled: false,
+};
+const environment = (
+  name: string,
+  textGeneratorUpdates: boolean,
+  generator: TextGeneratorConfig = saved,
+) =>
+  ({
+    environmentId: EnvironmentId.make(name),
+    label: name,
+    machine: "server",
+    online: true,
+    canManage: true,
+    providers: [],
+    config: {
+      environment: { label: name, capabilities: { textGeneratorUpdates } },
+      settings: { providerInstances: {}, textGenerators: { [id]: generator } },
+    },
+  }) as unknown as ProvidersEnvironment;
+
 describe("saveTextGenerator", () => {
-  const id = ProviderInstanceId.make("openai");
-  const saved = {
-    kind: "openaiCompatible" as const,
-    baseUrl: "https://api.openai.com/v1",
-    apiKey: "saved-key-marker",
-    enabled: false,
-  };
-  const environment = (name: string, textGeneratorUpdates: boolean) =>
-    ({
-      environmentId: EnvironmentId.make(name),
-      label: name,
-      machine: "server",
-      online: true,
-      canManage: true,
-      providers: [],
-      config: {
-        environment: { label: name, capabilities: { textGeneratorUpdates } },
-        settings: { providerInstances: {}, textGenerators: { [id]: saved } },
-      },
-    }) as unknown as ProvidersEnvironment;
-  const edit = (environments: ReadonlyArray<ProvidersEnvironment>, removedDuringCheck = false) => {
+  const edit = (
+    environments: ReadonlyArray<ProvidersEnvironment>,
+    removedDuringCheck = false,
+    baseUrl = saved.baseUrl,
+  ) => {
     let textGenerators = { [id]: saved } as ServerSettings["textGenerators"];
     const update = vi.fn(async () => AsyncResult.success(undefined));
     const rereadModels = vi.fn();
     const outcome = saveTextGenerator(
       environments,
       textGeneratorForm(environments, buildTextGeneratorRows(environments)[0]!),
-      { ...saved, label: "Work", apiKey: "", enabled: true },
+      { ...saved, baseUrl, label: "Work", apiKey: "", enabled: true },
       {
         settings: () => ({ providerInstances: {}, textGenerators }),
         update,
@@ -108,10 +121,81 @@ describe("saveTextGenerator", () => {
     expect(rereadModels).toHaveBeenCalledTimes(2);
   });
 
+  it("doesn't send the saved key to a new address", async () => {
+    const current = environment("current", true);
+    const { outcome, update } = edit([current], false, "https://other.test/v1");
+
+    await outcome;
+    expect(update.mock.calls).toMatchObject([
+      [current.environmentId, { textGenerators: { [id]: { update: { apiKey: "" } } } }],
+    ]);
+  });
+
   it("doesn't bring back one that was removed during the check", async () => {
     const { outcome, update } = edit([environment("current", true)], true);
 
     expect((await outcome).outcome.failed).toMatchObject([{ refused: true }]);
+    expect(update).not.toHaveBeenCalled();
+  });
+});
+
+describe("textGeneratorView", () => {
+  const moved = "https://other.test/v1";
+  const custom = { ...saved, baseUrl: "https://own.test/v1" };
+
+  it.each([
+    { name: "the same address", baseUrl: custom.baseUrl, storedKey: true, noted: false },
+    { name: "a new address", baseUrl: moved, storedKey: false, noted: true },
+  ])("says whether the saved key stays with $name", ({ baseUrl, storedKey, noted }) => {
+    const environments = [environment("current", true, custom)];
+    const form = textGeneratorForm(environments, buildTextGeneratorRows(environments)[0]!);
+    const view = textGeneratorView({ ...form, baseUrl }, environments);
+
+    expect(view.storedKey).toBe(storedKey);
+    expect(view.keyNote !== null).toBe(noted);
+    expect(view.generator).toMatchObject({ baseUrl, apiKey: "" });
+  });
+
+  it("asks for another reference when the saved one belongs to the old address", () => {
+    const reference = { provider: SecretProviderId.make("work"), reference: "op://Work/Hub/key" };
+    const environments = [environment("current", true, { ...custom, apiKey: reference })];
+    const form = textGeneratorForm(environments, buildTextGeneratorRows(environments)[0]!);
+
+    expect(textGeneratorView(form, environments).problems.has("key")).toBe(false);
+    const view = textGeneratorView({ ...form, baseUrl: moved }, environments);
+    expect(view.problems.has("key")).toBe(true);
+    expect(view.generator).toBeNull();
+  });
+});
+
+describe("setTextGeneratorEnabled", () => {
+  const cell = buildTextGeneratorRows([environment("current", true)])[0]!.cells[0]!;
+  const turnOn = (textGenerators: ServerSettings["textGenerators"]) => {
+    const update = vi.fn(async () => AsyncResult.success(undefined));
+    const result = setTextGeneratorEnabled(cell, true, {
+      settings: () => ({ providerInstances: {}, textGenerators }),
+      update,
+    });
+    return { result, update };
+  };
+
+  it("keeps what another client saved since the screen was drawn", async () => {
+    const renamed = { ...saved, label: "Renamed elsewhere" };
+    const { result, update } = turnOn({ [id]: renamed });
+
+    await result;
+    expect(update.mock.calls).toEqual([
+      [
+        cell.environment.environmentId,
+        { textGenerators: { [id]: { update: { ...renamed, enabled: true } } } },
+      ],
+    ]);
+  });
+
+  it("doesn't bring back a removed one", async () => {
+    const { result, update } = turnOn({});
+
+    expect(await result).toHaveProperty("refused");
     expect(update).not.toHaveBeenCalled();
   });
 });

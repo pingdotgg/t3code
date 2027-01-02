@@ -3,7 +3,10 @@ import {
   TEXT_GENERATOR_PRESETS,
   textGeneratorBrand,
   textGeneratorDisplayName,
+  textGeneratorKeyNote,
+  textGeneratorKeyProblem,
 } from "@t3tools/client-runtime/text-generators";
+import { secretForUrl } from "@t3tools/client-runtime/secret-request";
 import {
   type EnvironmentId,
   isSecretReference,
@@ -299,27 +302,36 @@ export function TextGeneratorWizard({
   const [modelCount, setModelCount] = useState(0);
   const [savedId, setSavedId] = useState(saved?.id ?? null);
 
-  const storedKey = typeof existing?.apiKey === "string" ? existing.apiKey : "";
-  const apiKey = typeof keyDraft === "string" ? keyDraft.trim() || storedKey : keyDraft;
+  // The live entry, which also covers one this wizard just added and Back returned to.
+  const current =
+    savedId !== null && Object.hasOwn(settings.textGenerators, savedId)
+      ? settings.textGenerators[savedId]
+      : undefined;
+  const key = secretForUrl(
+    current === undefined ? null : { url: current.baseUrl, secret: current.apiKey },
+    baseUrl.trim(),
+    typeof keyDraft === "string" ? keyDraft.trim() : keyDraft,
+  );
   const kind = existing?.kind ?? preset.kind;
   const config = decodeTextGenerator({
     kind,
     ...(label.trim() ? { label: label.trim() } : {}),
     baseUrl: baseUrl.trim(),
-    apiKey,
-    enabled: existing?.enabled ?? true,
+    apiKey: key.value,
+    enabled: current?.enabled ?? existing?.enabled ?? true,
   });
   const keyRequired = existing === null && preset.id !== "custom";
   const showBaseUrl = existing
     ? !["openai", "anthropic", "openrouter"].includes(textGeneratorBrand(existing))
     : preset.id === "custom";
-  const canConnect = keyValid && Option.isSome(config) && (!keyRequired || apiKey !== "");
+  const canConnect =
+    keyValid && Option.isSome(config) && !key.refused && (!keyRequired || key.value !== "");
   const name = Option.isSome(config)
     ? textGeneratorDisplayName(config.value, messages)
     : messages(preset.label);
 
   // Another client or an agent removed the saved generator; saving would add it back.
-  const removed = savedId !== null && !Object.hasOwn(settings.textGenerators, savedId);
+  const removed = savedId !== null && current === undefined;
 
   const connect = async (event: SubmitEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -471,7 +483,7 @@ export function TextGeneratorWizard({
                     id="text-generator-key"
                     aria-label={gt("API key")}
                     value={keyDraft}
-                    configured={storedKey !== ""}
+                    configured={key.stored}
                     sources={secretSources}
                     onChange={(event) => {
                       setKeyDraft(event.target.value);
@@ -481,6 +493,15 @@ export function TextGeneratorWizard({
                     autoFocus={existing === null && preset.id !== "custom"}
                     onValidityChange={setKeyValid}
                   />
+                  {key.refused ? (
+                    <p role="alert" className="text-sm text-destructive">
+                      {textGeneratorKeyProblem(key, keyRequired, messages)}
+                    </p>
+                  ) : key.leftBehind && keyDraft === "" ? (
+                    <p className="text-xs text-muted-foreground">
+                      {textGeneratorKeyNote(messages)}
+                    </p>
+                  ) : null}
                 </div>
                 <div className="grid gap-1.5">
                   <Label htmlFor="text-generator-label">
