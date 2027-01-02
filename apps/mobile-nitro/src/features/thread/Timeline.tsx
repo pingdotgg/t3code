@@ -1132,6 +1132,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           <MessageTime iso={message.updatedAt} />
           {!message.streaming && message.projectedItem?.item.type === "assistant_message" ? (
             <ReplyModel
+              threadId={threadRef.threadId}
               environmentId={threadRef.environmentId}
               projectedItem={message.projectedItem}
             />

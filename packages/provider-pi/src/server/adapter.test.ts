@@ -2349,6 +2349,18 @@ describe("PiAdapter", () => {
         { provider: "openrouter", model: "openrouter/auto", responseModel: "z-ai/glm-5" },
         { model: "openrouter/z-ai/glm-5" },
       ],
+      [
+        { provider: "anthropic", model: "claude-opus-4-6", responseModel: "claude-sonnet-4-6" },
+        { model: "anthropic/claude-sonnet-4-6" },
+      ],
+      [
+        {
+          provider: "anthropic",
+          model: "claude-sonnet-4-5",
+          responseModel: "claude-sonnet-4-5-20250929",
+        },
+        { model: "anthropic/claude-sonnet-4-5" },
+      ],
       [{ provider: "openrouter", model: "openrouter/auto", thinkingLevel: "high" }, {}],
       [{ provider: "router", model: "auto", api: "pi-virtual", thinkingLevel: "high" }, {}],
     ] as const,

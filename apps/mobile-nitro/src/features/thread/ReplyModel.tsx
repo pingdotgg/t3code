@@ -5,11 +5,8 @@ import {
   resolveV2ItemSupport,
   v2ItemSupportEqual,
 } from "@t3tools/client-runtime/state/item-support";
-import {
-  requestedReplySelection,
-  resolveReplyModel,
-} from "@t3tools/client-runtime/state/reply-model";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Atom from "effect/reactivity/Atom";
 import { useMemo } from "react";
@@ -26,7 +23,8 @@ const REPLY_MODEL_LAYOUT = { flexShrink: 1, minHeight: 30, justifyContent: "cent
 
 function replySupportAtom(
   environmentId: EnvironmentId,
-  { sourceThreadId, sourceItemId }: OrchestrationV2ProjectedTurnItem,
+  sourceThreadId: ThreadId,
+  { sourceItemId }: OrchestrationV2ProjectedTurnItem,
 ) {
   let previous = EMPTY_V2_ITEM_SUPPORT;
   const ref = scopeThreadRef(environmentId, sourceThreadId);
@@ -35,7 +33,11 @@ function replySupportAtom(
     const next =
       scoped === null
         ? EMPTY_V2_ITEM_SUPPORT
-        : resolveV2ItemSupport(scoped.projection, sourceItemId);
+        : resolveV2ItemSupport(
+            scoped.projection,
+            sourceItemId,
+            get(environmentThreadDetails.historyAtom(ref)),
+          );
     if (!v2ItemSupportEqual(previous, next)) previous = next;
     return previous;
   });
@@ -44,18 +46,18 @@ function replySupportAtom(
 /** The model that wrote the reply. A tap shows what was requested and what ran before. */
 export function ReplyModel(props: {
   readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const { environmentId, projectedItem } = props;
   const theme = useTheme();
   const m = useMessages();
   const supportAtom = useMemo(
-    () => replySupportAtom(environmentId, projectedItem),
-    [environmentId, projectedItem],
+    () => replySupportAtom(environmentId, props.threadId, projectedItem),
+    [environmentId, props.threadId, projectedItem],
   );
   const support = useAtomValue(supportAtom);
-  const instanceId =
-    requestedReplySelection(support)?.instanceId ?? support.providerThread?.providerInstanceId;
+  const instanceId = support.reply?.report.instanceId;
   const provider = useAtomValue(serverEnvironment.providersValueAtom(environmentId), (providers) =>
     providers?.find((candidate) => candidate.instanceId === instanceId),
   );

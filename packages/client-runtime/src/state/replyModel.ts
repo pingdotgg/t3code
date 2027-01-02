@@ -3,7 +3,7 @@ import { differingExecutedModel, formatModelSlugName } from "@t3tools/shared/mod
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { isSettledReplyTurn, type V2ItemSupport } from "./itemSupport.ts";
+import type { V2ItemSupport } from "./itemSupport.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { formatSelectedEffort, REASONING_EFFORT_OPTION_IDS } from "./threadExecution.ts";
 
@@ -16,24 +16,14 @@ export interface ReplyModel {
   readonly rerouted: boolean;
 }
 
-/** Earlier attempts must never borrow the replacement attempt's request. */
-export function requestedReplySelection({ run, providerTurn, attempts }: V2ItemSupport) {
-  const id = providerTurn?.runAttemptId;
-  if (id == null || id === run?.activeAttemptId) return run?.modelSelection;
-  return attempts.find((attempt) => attempt.id === id)?.supersededModelSelection;
-}
-
 /** The model that wrote a settled reply. Null when no model ran or the turn is not loaded. */
 export function resolveReplyModel(
   support: V2ItemSupport,
   provider: Pick<ServerProvider, "driver" | "models"> | null | undefined,
   resolve: M = mSource,
 ): ReplyModel | null {
-  const { run, providerTurn: turn, previousReportedTurn: previous } = support;
-  if (run === null || turn === null || !isSettledReplyTurn(turn)) {
-    return null;
-  }
-
+  if (support.reply === null) return null;
+  const { report: turn, previous, incomplete } = support.reply;
   const describe = (model: string) => {
     const { modelLabel, modelSlug } = resolveSubagentMetadata({ model, provider }, resolve);
     const known = provider?.models.find((candidate) => candidate.slug === modelSlug);
@@ -54,7 +44,7 @@ export function resolveReplyModel(
       )
       .find((option) => option.id === effort)?.label ?? effort;
 
-  const selection = requestedReplySelection(support);
+  const selection = turn.selection;
   // Old transcripts can have a report for a superseded attempt but no record of its request.
   const requestedModel = selection?.model ?? turn.model;
   if (requestedModel === undefined) return null;
@@ -112,6 +102,6 @@ export function resolveReplyModel(
           ]
         : []),
     ],
-    rerouted: routedModel !== undefined && changed,
+    rerouted: !incomplete && routedModel !== undefined && changed,
   };
 }

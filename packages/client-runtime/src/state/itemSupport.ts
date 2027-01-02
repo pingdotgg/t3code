@@ -1,9 +1,13 @@
 import type { TurnItemId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadHistoryMeta } from "./threadHistoryMerge.ts";
 import type { ThreadStructure } from "./models.ts";
 
 // Support never needs streamed text, so the structure that holds through it is enough.
 type Projection = ThreadStructure;
 type ProviderTurn = Projection["providerTurns"][number];
+
+type Report = NonNullable<Projection["visibleTurnItems"][number]["replyReport"]>;
+type Reply = { report: Report; previous: Report | null; incomplete: boolean };
 
 export interface V2ItemSupport {
   readonly item: Projection["turnItems"][number] | null;
@@ -13,8 +17,7 @@ export interface V2ItemSupport {
   readonly providerSession: Projection["providerSessions"][number] | null;
   readonly providerThread: Projection["providerThreads"][number] | null;
   readonly providerTurn: ProviderTurn | null;
-  /** For a reply whose model was reported, the turn on the same provider that reported one before it. */
-  readonly previousReportedTurn: ProviderTurn | null;
+  readonly reply: Reply | null;
   readonly runtimeRequest: Projection["runtimeRequests"][number] | null;
   readonly checkpoint: Projection["checkpoints"][number] | null;
   readonly subagent: Projection["subagents"][number] | null;
@@ -30,7 +33,7 @@ export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
   providerSession: null,
   providerThread: null,
   providerTurn: null,
-  previousReportedTurn: null,
+  reply: null,
   runtimeRequest: null,
   checkpoint: null,
   subagent: null,
@@ -39,7 +42,7 @@ export const EMPTY_V2_ITEM_SUPPORT: V2ItemSupport = Object.freeze({
 });
 
 /** Only a settled provider reply can show a model in the timeline. */
-export function isSettledReplyTurn(turn: ProviderTurn): boolean {
+function isSettledReplyTurn(turn: ProviderTurn): boolean {
   return (
     turn.status !== "pending" &&
     turn.status !== "running" &&
@@ -48,88 +51,96 @@ export function isSettledReplyTurn(turn: ProviderTurn): boolean {
   );
 }
 
-const previousTurnIndexes = new WeakMap<
-  Projection["providerTurns"],
+const replyIndexes = new WeakMap<
+  Projection["visibleTurnItems"],
   {
     readonly runs: Projection["runs"];
     readonly attempts: Projection["attempts"];
-    readonly visibleTurnItems: Projection["visibleTurnItems"];
-    readonly previous: ReadonlyMap<ProviderTurn, ProviderTurn>;
+    readonly turns: Projection["providerTurns"];
+    readonly gaps: ThreadHistoryMeta["gaps"];
+    readonly partial: boolean;
+    readonly replies: Map<TurnItemId, Reply>;
   }
 >();
 
-/** Every visible reply asks, so the history is walked once per change and shared between them. */
-function previousReportedTurns({ runs, attempts, providerTurns, visibleTurnItems }: Projection) {
-  const cached = previousTurnIndexes.get(providerTurns);
+/** The visible sequence spans forks and pages. An unloaded gap breaks the comparison chain. */
+function replyIndex(
+  { runs, attempts, providerTurns, visibleTurnItems }: Projection,
+  history?: ThreadHistoryMeta,
+) {
+  const cached = replyIndexes.get(visibleTurnItems);
+  const gaps = history?.gaps;
+  const partial = history?.hasMoreHistory === true;
   if (
     cached?.runs === runs &&
     cached.attempts === attempts &&
-    cached.visibleTurnItems === visibleTurnItems
-  ) {
-    return cached.previous;
-  }
-  // A tool-only attempt can report a model without leaving a reply in the timeline.
-  const replies = new Set<ProviderTurn["id"]>();
-  for (const { item } of visibleTurnItems) {
-    if (item.type === "assistant_message" && !item.streaming && item.providerTurnId !== null) {
-      replies.add(item.providerTurnId);
+    cached.turns === providerTurns &&
+    cached.gaps === gaps &&
+    cached.partial === partial
+  )
+    return cached.replies;
+  const seams = new Set(gaps?.map((gap) => gap.seamItemId));
+  const byRun = new Map(runs.map((run) => [run.id, run]));
+  const byAttempt = new Map(attempts.map((attempt) => [attempt.id, attempt]));
+  const byTurn = new Map(providerTurns.map((turn) => [turn.id, turn]));
+  const replies = new Map<TurnItemId, Reply>();
+  const latest = new Map<string, Report>();
+  const byReplyTurn = new Map<ProviderTurn["id"], Reply>();
+  let incomplete = partial;
+  for (const { item, replyReport, sourceItemId } of visibleTurnItems) {
+    if (seams.has(sourceItemId)) {
+      latest.clear();
+      byReplyTurn.clear();
+      incomplete = true;
     }
-  }
-  const runById = new Map(runs.map((run) => [run.id, run]));
-  const byAttempt = new Map(
-    runs.flatMap((run) =>
-      run.activeAttemptId === null
-        ? []
-        : [
-            [
-              run.activeAttemptId,
-              { run, attemptOrdinal: Number.MAX_SAFE_INTEGER, provider: run.providerInstanceId },
-            ] as const,
-          ],
-    ),
-  );
-  // A steer can replace the active attempt while leaving its earlier replies visible.
-  for (const attempt of attempts) {
-    const run = runById.get(attempt.runId);
-    if (run !== undefined) {
-      byAttempt.set(attempt.id, {
-        run,
-        attemptOrdinal: attempt.attemptOrdinal,
-        provider: attempt.providerInstanceId,
-      });
+    if (item.type !== "assistant_message" || item.streaming || item.providerTurnId === null)
+      continue;
+    // Several assistant messages can belong to the same provider turn.
+    const known = byReplyTurn.get(item.providerTurnId);
+    if (known) {
+      replies.set(sourceItemId, known);
+      continue;
     }
+    const run = item.runId && byRun.get(item.runId);
+    const turn = byTurn.get(item.providerTurnId);
+    let report = replyReport;
+    if (turn && run) {
+      if (!isSettledReplyTurn(turn) || run.status === "rolled_back") continue;
+      const attempt = turn.runAttemptId && byAttempt.get(turn.runAttemptId);
+      const selection =
+        turn.runAttemptId === null || turn.runAttemptId === run.activeAttemptId
+          ? run.modelSelection
+          : attempt?.supersededModelSelection;
+      report = {
+        instanceId: attempt?.providerInstanceId ?? run.providerInstanceId,
+        ...(selection && { selection }),
+        ...(turn.model && { model: turn.model }),
+        ...(turn.effort && { effort: turn.effort }),
+      };
+    }
+    if (!report) continue;
+    const previous = latest.get(report.instanceId) ?? null;
+    const reply = { report, previous, incomplete: incomplete && !previous };
+    byReplyTurn.set(item.providerTurnId, reply);
+    replies.set(sourceItemId, reply);
+    if (report.model) latest.set(report.instanceId, report);
   }
-  const reported = providerTurns
-    .flatMap((turn) => {
-      if (
-        turn.model === undefined ||
-        turn.runAttemptId === null ||
-        !replies.has(turn.id) ||
-        !isSettledReplyTurn(turn)
-      ) {
-        return [];
-      }
-      const owner = byAttempt.get(turn.runAttemptId);
-      return owner === undefined || owner.run.status === "rolled_back" ? [] : [{ turn, owner }];
-    })
-    .sort(
-      (left, right) =>
-        left.owner.run.ordinal - right.owner.run.ordinal ||
-        left.owner.attemptOrdinal - right.owner.attemptOrdinal ||
-        left.turn.ordinal - right.turn.ordinal,
-    );
-  const previous = new Map<ProviderTurn, ProviderTurn>();
-  const latest = new Map<string, ProviderTurn>();
-  for (const { turn, owner } of reported) {
-    const earlier = latest.get(owner.provider);
-    if (earlier !== undefined) previous.set(turn, earlier);
-    latest.set(owner.provider, turn);
-  }
-  previousTurnIndexes.set(providerTurns, { runs, attempts, visibleTurnItems, previous });
-  return previous;
+  replyIndexes.set(visibleTurnItems, {
+    runs,
+    attempts,
+    turns: providerTurns,
+    gaps,
+    partial,
+    replies,
+  });
+  return replies;
 }
 
-export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId): V2ItemSupport {
+export function resolveV2ItemSupport(
+  projection: Projection,
+  itemId: TurnItemId,
+  history?: ThreadHistoryMeta,
+): V2ItemSupport {
   const item =
     projection.turnItems.find((candidate) => candidate.id === itemId) ??
     projection.visibleTurnItems.find((candidate) => candidate.sourceItemId === itemId)?.item ??
@@ -200,9 +211,9 @@ export function resolveV2ItemSupport(projection: Projection, itemId: TurnItemId)
     providerSession,
     providerThread,
     providerTurn,
-    previousReportedTurn:
-      item.type === "assistant_message" && providerTurn?.model !== undefined
-        ? (previousReportedTurns(projection).get(providerTurn) ?? null)
+    reply:
+      item.type === "assistant_message"
+        ? (replyIndex(projection, history).get(itemId) ?? null)
         : null,
     runtimeRequest,
     checkpoint,
@@ -216,6 +227,16 @@ function sameEntities<A>(left: ReadonlyArray<A>, right: ReadonlyArray<A>): boole
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
+function sameReport(a: Report | undefined, b: Report | undefined) {
+  return (
+    a === b ||
+    (a?.instanceId === b?.instanceId &&
+      a?.model === b?.model &&
+      a?.effort === b?.effort &&
+      a?.selection === b?.selection)
+  );
+}
+
 export function v2ItemSupportEqual(left: V2ItemSupport, right: V2ItemSupport): boolean {
   return (
     left.item === right.item &&
@@ -225,7 +246,9 @@ export function v2ItemSupportEqual(left: V2ItemSupport, right: V2ItemSupport): b
     left.providerSession === right.providerSession &&
     left.providerThread === right.providerThread &&
     left.providerTurn === right.providerTurn &&
-    left.previousReportedTurn === right.previousReportedTurn &&
+    left.reply?.incomplete === right.reply?.incomplete &&
+    sameReport(left.reply?.report, right.reply?.report) &&
+    sameReport(left.reply?.previous ?? undefined, right.reply?.previous ?? undefined) &&
     left.runtimeRequest === right.runtimeRequest &&
     left.checkpoint === right.checkpoint &&
     left.subagent === right.subagent &&

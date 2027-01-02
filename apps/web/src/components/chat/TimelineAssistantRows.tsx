@@ -8,10 +8,7 @@ import {
 } from "../../speech/readAloudHighlight";
 import { shouldPreserveAssistantLineBreaks } from "@t3tools/shared/assistantInsights";
 import { MessageId, type TurnItemId } from "@t3tools/contracts/baseSchemas";
-import {
-  requestedReplySelection,
-  resolveReplyModel,
-} from "@t3tools/client-runtime/state/reply-model";
+import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   agentDelegateWorktrees,
@@ -284,15 +281,14 @@ function AssistantReplyModel({
   readonly projectedItem: NonNullable<Extract<TimelineRow, { kind: "message" }>["projectedItem"]>;
   readonly hiddenClassName: string;
 }) {
-  const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  const { activeThreadEnvironmentId, threadRef } = use(TimelineRowCtx);
   const m = useMessages();
   const support = useV2ItemSupport({
     environmentId: activeThreadEnvironmentId,
-    sourceThreadId: projectedItem.sourceThreadId,
+    sourceThreadId: threadRef?.threadId ?? projectedItem.sourceThreadId,
     sourceItemId: projectedItem.sourceItemId,
   });
-  const instanceId =
-    requestedReplySelection(support)?.instanceId ?? support.providerThread?.providerInstanceId;
+  const instanceId = support.reply?.report.instanceId;
   const provider = useAtomValue(
     providersIgnoringCheckedAtAtom(activeThreadEnvironmentId),
     (providers) => providers.find((candidate) => candidate.instanceId === instanceId),

@@ -32,7 +32,11 @@ const itemSupportAtomFamily = Atom.family((key: string) => {
   return Atom.make((get): V2ItemSupport => {
     const scoped = get(environmentThreadDetails.quietThreadAtom(ref));
     if (scoped === null) return EMPTY_V2_ITEM_SUPPORT;
-    const next = resolveV2ItemSupport(scoped.projection, target.itemId);
+    const next = resolveV2ItemSupport(
+      scoped.projection,
+      target.itemId,
+      get(environmentThreadDetails.historyAtom(ref)),
+    );
     if (v2ItemSupportEqual(previous, next)) return previous;
     previous = next;
     return next;

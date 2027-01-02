@@ -130,10 +130,7 @@ import { ComposerContextSheet } from "../../components/ComposerContextSheet";
 import { writeComposerContextClipboard } from "../../lib/composerContextClipboard";
 import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplates";
 import { codexArtifactTemplatePresentationLabel } from "@t3tools/shared/codexArtifactTemplatesCopy";
-import {
-  requestedReplySelection,
-  resolveReplyModel,
-} from "@t3tools/client-runtime/state/reply-model";
+import { resolveReplyModel } from "@t3tools/client-runtime/state/reply-model";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -656,17 +653,17 @@ function AssistantForkButton(props: {
 
 /** The model that wrote the reply. A tap shows what was requested and what ran before. */
 function AssistantReplyModel(props: {
+  readonly threadId: ThreadId;
   readonly environmentId: EnvironmentId;
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const m = useMessages();
   const support = useV2ItemSupport({
     environmentId: props.environmentId,
-    sourceThreadId: props.projectedItem.sourceThreadId,
+    sourceThreadId: props.threadId,
     sourceItemId: props.projectedItem.sourceItemId,
   });
-  const instanceId =
-    requestedReplySelection(support)?.instanceId ?? support.providerThread?.providerInstanceId;
+  const instanceId = support.reply?.report.instanceId;
   const provider = useAtomValue(
     serverEnvironment.providersValueAtom(props.environmentId),
     (providers) => providers?.find((candidate) => candidate.instanceId === instanceId),
@@ -2350,6 +2347,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
           </Text>
           {!message.streaming && message.projectedItem?.item.type === "assistant_message" ? (
             <AssistantReplyModel
+              threadId={props.threadId}
               environmentId={props.environmentId}
               projectedItem={message.projectedItem}
             />

@@ -2721,7 +2721,16 @@ const projectedTurnItemArray = <Row extends Schema.Top, Item extends Schema.Top>
     ),
   );
 
+/** A paged or inherited reply can outlive the window containing its run and provider turn. */
+export const OrchestrationV2ReplyReport = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  selection: Schema.optionalKey(ModelSelection),
+  model: Schema.optionalKey(TrimmedNonEmptyString),
+  effort: Schema.optionalKey(TrimmedNonEmptyString),
+});
+
 export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
+  replyReport: Schema.optionalKey(OrchestrationV2ReplyReport),
   position: NonNegativeInt,
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
   sourceThreadId: ThreadId,

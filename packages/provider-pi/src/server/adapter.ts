@@ -405,7 +405,13 @@ function piReportedModel(message: unknown): PiReportedModel | undefined {
   const sent = recordString(message, "model");
   if (!provider || !sent || recordString(message, "api") === "pi-virtual") return undefined;
   const routedRemotely = provider === "openrouter" && sent.startsWith("openrouter/");
-  const model = routedRemotely ? recordString(message, "responseModel") : sent;
+  const response = recordString(message, "responseModel");
+  // Anthropic can resolve an alias to a dated snapshot or fall back to another model.
+  const fallback =
+    provider === "anthropic" &&
+    response &&
+    response.replace(/-\d{8}$/, "") !== sent.replace(/-latest$/, "");
+  const model = routedRemotely || fallback ? response : sent;
   if (!model) return {};
   const effort =
     recordString(message, "providerThinkingLevel") || recordString(message, "thinkingLevel");
