@@ -46,7 +46,10 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
 import { shortcutLabelForCommand } from "../../keybindings";
-import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
+import {
+  changeUsageEnvironmentSelection,
+  type EnvironmentUsageStatus,
+} from "@t3tools/client-runtime/state/usage-selection";
 import { useUsage } from "../../state/usage";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -224,19 +227,18 @@ export function UsagePage() {
   const refreshingRef = useRef(false);
   const modalActionsRef = useRef<DialogPrimitive.Root.Actions | null>(null);
   const [priceDialog, setPriceDialog] = useState<{ readonly model?: string } | null>(null);
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
   const hiddenProviders = new Set(preferences.hiddenProviders);
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
   const {
     merged: answeredUsage,
+    selectedEnvironmentIds,
     environments,
     selectedEnvironments,
     shown,
     isPartial,
     refresh,
-  } = useUsage(window, selectedEnvironmentIds, hiddenProviders);
+  } = useUsage(window, preferences.hiddenEnvironmentIds, hiddenProviders);
   const merged = shown?.merged ?? answeredUsage;
   const shownWindow = shown?.window ?? window;
   const shownHourly = shownWindow.resolution === "hour";
@@ -415,7 +417,15 @@ export function UsagePage() {
             environments={environments}
             selectedEnvironments={selectedEnvironments}
             selectedEnvironmentIds={selectedEnvironmentIds}
-            onSelectionChange={setSelectedEnvironmentIds}
+            onSelectionChange={(ids, checked) => {
+              updatePreferences({
+                hiddenEnvironmentIds: changeUsageEnvironmentSelection(
+                  readUsagePagePreferences().hiddenEnvironmentIds,
+                  ids,
+                  checked,
+                ),
+              });
+            }}
             showUsageStatus={!showingLimits}
             refreshing={refreshingUsage}
             isPartial={isPartial}
@@ -1229,7 +1239,7 @@ function UsageEnvironmentFilter({
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
-  readonly onSelectionChange: (ids: ReadonlySet<EnvironmentId> | null) => void;
+  readonly onSelectionChange: (ids: readonly EnvironmentId[], checked: boolean) => void;
   readonly showUsageStatus: boolean;
   readonly refreshing: boolean;
   readonly isPartial: boolean;
@@ -1297,7 +1307,12 @@ function UsageEnvironmentFilter({
         <MenuCheckboxItem
           checked={allSelected}
           closeOnClick={false}
-          onCheckedChange={(checked) => onSelectionChange(checked ? null : new Set())}
+          onCheckedChange={(checked) =>
+            onSelectionChange(
+              environments.map((entry) => entry.environmentId),
+              checked,
+            )
+          }
         >
           <T>All environments</T>
         </MenuCheckboxItem>
@@ -1337,12 +1352,9 @@ function UsageEnvironmentFilter({
                 data-pin-item-id={environment.environmentId}
                 checked={checked}
                 closeOnClick={false}
-                onCheckedChange={(nextChecked) => {
-                  const next = new Set(selectedEnvironments.map((entry) => entry.environmentId));
-                  if (nextChecked) next.add(environment.environmentId);
-                  else next.delete(environment.environmentId);
-                  onSelectionChange(next.size === environments.length ? null : next);
-                }}
+                onCheckedChange={(nextChecked) =>
+                  onSelectionChange([environment.environmentId], nextChecked)
+                }
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span dir="auto" className="min-w-0 flex-1 truncate">

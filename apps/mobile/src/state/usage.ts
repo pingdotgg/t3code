@@ -16,6 +16,7 @@ import {
   resolveUsageAccess,
   unansweredUsageAccessRequests,
 } from "@t3tools/client-runtime/state/usage-access";
+import { selectedUsageEnvironmentIds } from "@t3tools/client-runtime/state/usage-selection";
 import { mergeUsage, type EnvironmentUsage, type MergedUsage } from "@t3tools/shared/usageMerge";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -116,6 +117,7 @@ const usageEnvironmentsAtom = Atom.make((get): readonly EnvironmentUsageStatus[]
 ).pipe(Atom.withLabel("mobile-usage:environments"));
 
 export interface UsageView {
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
@@ -128,7 +130,7 @@ export interface UsageView {
 
 export function useUsage(
   input: UsageSummaryInput,
-  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null,
+  hiddenEnvironmentIds: readonly EnvironmentId[] | undefined,
   hiddenProviders: ReadonlySet<UsageProviderKind>,
   /** Off, it lists the environments without loading their usage. */
   load = true,
@@ -167,6 +169,10 @@ export function useUsage(
           : { ...environment, error: messages(environment.error) },
       ),
     [markedEnvironments, messages],
+  );
+  const selectedEnvironmentIds = useMemo(
+    () => selectedUsageEnvironmentIds(environments, hiddenEnvironmentIds),
+    [environments, hiddenEnvironmentIds],
   );
   const selectedEnvironments = useMemo(
     () =>
@@ -224,6 +230,7 @@ export function useUsage(
     merged,
     environments,
     selectedEnvironments,
+    selectedEnvironmentIds,
     isPending: answeredCount === 0 && stillReporting > 0,
     isPartial: answeredCount > 0 && stillReporting > 0,
     refresh,

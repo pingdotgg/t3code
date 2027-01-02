@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -12,6 +14,7 @@ import {
   usageEnvironmentProgress,
   usageProgress,
 } from "@t3tools/client-runtime/state/usage-progress";
+import { toggleHiddenUsageEnvironment } from "@t3tools/client-runtime/state/usage-selection";
 import {
   isCompatibleUsageContractVersion,
   isModelCostUnknown,
@@ -60,6 +63,8 @@ import { useFormattingLocale } from "../../i18n/formattingLocale";
 import type { MessageResolver } from "../../i18n/messages";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
+import { useAtomCommand } from "../../state/use-atom-command";
 import { useUsage, type EnvironmentUsageStatus } from "../../state/usage";
 import { useWrappedUnopened } from "../../state/wrapped-notice";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -67,7 +72,6 @@ import { usageAxisDayLabel, usageAxisHourLabel } from "./usageAxisLabels";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import { UsageAccessCard } from "./UsageAccessCard";
 import { UsageDailyChart } from "./UsageDailyChart";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
@@ -168,17 +172,26 @@ function UsageScreen(props: {
   }));
   const { days: windowDays, window } = windowSelection;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const hiddenEnvironmentIds = AsyncResult.isSuccess(preferences)
+    ? preferences.value.usageHiddenEnvironmentIds
+    : undefined;
+  const savePreferences = useAtomCommand(saveMobilePreferences);
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
-    window,
-    selectedEnvironmentIds,
-    hiddenProviders,
-    !headerOnly,
-  );
+  const { merged, environments, selectedEnvironments, selectedEnvironmentIds, isPending, refresh } =
+    useUsage(window, hiddenEnvironmentIds, hiddenProviders, !headerOnly);
+  const selectEnvironment = (id: EnvironmentId | null) =>
+    void savePreferences({
+      transform: (current) => ({
+        usageHiddenEnvironmentIds: toggleHiddenUsageEnvironment(
+          current.usageHiddenEnvironmentIds,
+          id,
+          environments,
+        ),
+      }),
+    });
   const isFocused = useIsFocused();
   const limits = useRefreshLimits(
     selectedEnvironmentIds,
@@ -284,7 +297,7 @@ function UsageScreen(props: {
         id: "all",
         title: gt`All environments`,
         selected: selectedEnvironmentIds === null,
-        onPress: () => setSelectedEnvironmentIds(null),
+        onPress: () => selectEnvironment(null),
       },
       ...environments.map((environment) => ({
         id: `environment:${environment.environmentId}`,
@@ -293,10 +306,7 @@ function UsageScreen(props: {
         subtitle: usageEnvironmentStatus(environment, refreshingUsage, m),
         selected:
           selectedEnvironmentIds === null || selectedEnvironmentIds.has(environment.environmentId),
-        onPress: () =>
-          setSelectedEnvironmentIds((selected) =>
-            toggleUsageEnvironment(selected, environments, environment.environmentId),
-          ),
+        onPress: () => selectEnvironment(environment.environmentId),
       })),
       ...(showingLimits ? [] : [providerGroup]),
     ],

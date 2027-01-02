@@ -14,6 +14,29 @@ import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { refreshUsage, refreshUsageLimits } from "./usage.ts";
+import {
+  changeUsageEnvironmentSelection,
+  selectedUsageEnvironmentIds,
+  toggleHiddenUsageEnvironment,
+} from "./usageSelection.ts";
+
+it("keeps a hidden environment hidden while new ones show by default", () => {
+  const a = EnvironmentId.make("a");
+  const b = EnvironmentId.make("b");
+  const c = EnvironmentId.make("c");
+  const two = [a, b].map((environmentId) => ({ environmentId }));
+  const three = [...two, { environmentId: c }];
+
+  const hidden = toggleHiddenUsageEnvironment(undefined, b, two);
+  expect(selectedUsageEnvironmentIds(two, hidden)).toEqual(new Set([a]));
+  expect(selectedUsageEnvironmentIds(three, hidden)).toEqual(new Set([a, c]));
+
+  const both = changeUsageEnvironmentSelection(hidden, [a], false);
+  expect(selectedUsageEnvironmentIds(two, both)).toEqual(new Set());
+  expect(
+    selectedUsageEnvironmentIds(two, toggleHiddenUsageEnvironment(both, null, two)),
+  ).toBeNull();
+});
 
 const input = {
   sinceDay: UsageDay.make("2026-09-05"),

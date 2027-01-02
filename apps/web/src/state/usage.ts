@@ -14,6 +14,7 @@ import { useState } from "react";
 
 import type { MergedUsage } from "@t3tools/shared/usageMerge";
 import {
+  selectedUsageEnvironmentIds,
   selectEnvironmentUsage,
   type EnvironmentUsageStatus,
 } from "@t3tools/client-runtime/state/usage-selection";
@@ -85,6 +86,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
 );
 
 export interface UsageView {
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly merged: MergedUsage;
   readonly environments: readonly EnvironmentUsageStatus[];
   readonly selectedEnvironments: readonly EnvironmentUsageStatus[];
@@ -111,7 +113,7 @@ function sameSet<T>(a: ReadonlySet<T> | null, b: ReadonlySet<T> | null): boolean
 
 export function useUsage(
   input: UsageSummaryInput,
-  selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null = null,
+  hiddenEnvironmentIds: readonly EnvironmentId[] | undefined,
   hiddenProviders: ReadonlySet<UsageProviderKind> = NO_HIDDEN_PROVIDERS,
 ): UsageView {
   const windowKey = JSON.stringify({
@@ -124,6 +126,7 @@ export function useUsage(
   });
   const atom = usageByWindowAtom(windowKey);
   const marked = useAtomValue(atom);
+  const selectedEnvironmentIds = selectedUsageEnvironmentIds(marked, hiddenEnvironmentIds);
   const m = useMessages();
   const locale = useLocale();
   const derive = () => ({
@@ -207,6 +210,7 @@ export function useUsage(
 
   return {
     merged,
+    selectedEnvironmentIds,
     environments,
     selectedEnvironments,
     isPending,

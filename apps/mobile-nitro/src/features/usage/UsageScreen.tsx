@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { toggleUsageProvider } from "@t3tools/client-runtime/state/usage";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
+import { toggleHiddenUsageEnvironment } from "@t3tools/client-runtime/state/usage-selection";
 import type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageProviderKind } from "@t3tools/contracts/usage";
@@ -41,6 +42,7 @@ import { ListDataSource, List, type ListRenderers, Text, View } from "nitro-ui-r
 import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
 import { usageAccessPendingAtom, useUsage } from "../../state/usage.ts";
 import { useWrappedUnopened } from "../../state/wrappedNotice.ts";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
@@ -59,7 +61,6 @@ import { UsageAccessCard } from "./UsageAccessCard.tsx";
 import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
-import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
 import { PROVIDER_LABEL, PROVIDER_ORDER } from "./usageProviders.ts";
 import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
@@ -126,17 +127,15 @@ export function UsageScreen() {
   const windowDays = resolvedWindowSelection?.days ?? 30;
   const window = resolvedWindowSelection?.window ?? null;
   const isPast24Hours = windowDays === 1;
-  const [selectedEnvironmentIds, setSelectedEnvironmentIds] =
-    useState<ReadonlySet<EnvironmentId> | null>(null);
+  const hiddenEnvironmentIds = useAtomValue(
+    preferencesAtom,
+    (prefs) => prefs.usageHiddenEnvironmentIds,
+  );
   const [hiddenProviders, setHiddenProviders] = useState<ReadonlySet<UsageProviderKind>>(
     () => new Set(),
   );
-  const { merged, environments, selectedEnvironments, isPending, refresh } = useUsage(
-    window,
-    selectedEnvironmentIds,
-    hiddenProviders,
-    loadsUsage,
-  );
+  const { merged, environments, selectedEnvironments, selectedEnvironmentIds, isPending, refresh } =
+    useUsage(window, hiddenEnvironmentIds, hiddenProviders, loadsUsage);
   const accessPrompts: UsageAccessPrompt[] = selectedEnvironments.flatMap((environment) =>
     environment.accessRequests.map(({ instanceId, driver }) => ({
       environmentId: environment.environmentId,
@@ -216,9 +215,13 @@ export function UsageScreen() {
 
   const showEnvironmentFilter = environments.length > 1 || selectedEnvironmentIds !== null;
   const selectEnvironment = (id: EnvironmentId | null) =>
-    setSelectedEnvironmentIds((selected) =>
-      id === null ? null : toggleUsageEnvironment(selected, environments, id),
-    );
+    void savePreferences({
+      usageHiddenEnvironmentIds: toggleHiddenUsageEnvironment(
+        readPreferences().usageHiddenEnvironmentIds,
+        id,
+        environments,
+      ),
+    }).catch((error) => console.error("Could not save Usage environment filter.", error));
 
   const symbolOf = useEnvironmentSymbol();
   const environmentFilter = {
