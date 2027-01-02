@@ -170,7 +170,9 @@ struct SubscriptionUsageText: Codable, Hashable, Sendable {
   var noSessionLimit: String?
   var noWeeklyLimit: String?
   var subscriptionRemaining: String?
+  var subscriptionUsed: String?
   var percentLeft: String?
+  var percentUsed: String?
   var windowPercentLeft: String?
   var left: String?
   var notApplicable: String?
@@ -205,6 +207,7 @@ struct SubscriptionUsageProvider: Codable, Hashable, Sendable, Identifiable {
 struct SubscriptionUsagePayload: Codable, Hashable, Sendable {
   var theme: WidgetTheme?
   var url: String?
+  var showUsed: Bool?
   var text: SubscriptionUsageText?
   var checkedAt: Double
   var providers: [SubscriptionUsageProvider]

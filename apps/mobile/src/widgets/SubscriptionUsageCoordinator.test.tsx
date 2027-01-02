@@ -1,12 +1,16 @@
+import { RegistryContext } from "@effect/atom-react";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const harness = vi.hoisted(() => ({
   installed: false,
-  published: [] as unknown[],
+  published: [] as Array<{ showUsed?: boolean }>,
   republishedActivity: 0,
   presenceListeners: new Set<() => void>(),
+  showUsedAtom: null as Atom.Writable<boolean | null> | null,
   setInstalled(next: boolean) {
     if (next === this.installed) return;
     this.installed = next;
@@ -64,6 +68,15 @@ vi.mock("../state/presentation", async () => {
   };
 });
 
+vi.mock("../state/preferences", async () => {
+  const { Atom } = await import("effect/reactivity");
+  const showUsedAtom = Atom.make<boolean | null>(false).pipe(Atom.keepAlive);
+  harness.showUsedAtom = showUsedAtom;
+  return {
+    usageLimitsShowUsedAtom: showUsedAtom,
+  };
+});
+
 vi.mock("./publishAgentActivityWidget", () => ({
   republishAgentActivityWidget: async () => {
     harness.republishedActivity += 1;
@@ -71,7 +84,7 @@ vi.mock("./publishAgentActivityWidget", () => ({
 }));
 
 vi.mock("./publishSubscriptionUsage", () => ({
-  publishSubscriptionUsage: async (snapshot: unknown) => {
+  publishSubscriptionUsage: async (snapshot: { showUsed?: boolean }) => {
     harness.published.push(snapshot);
   },
 }));
@@ -99,11 +112,16 @@ describe("SubscriptionUsageCoordinator", () => {
     harness.published = [];
     harness.republishedActivity = 0;
 
+    const registry = AtomRegistry.make();
     const container = document.createElement("div");
     const root = createRoot(container);
     try {
       await act(async () => {
-        root.render(<SubscriptionUsageCoordinator />);
+        root.render(
+          <RegistryContext value={registry}>
+            <SubscriptionUsageCoordinator />
+          </RegistryContext>,
+        );
       });
       await Promise.resolve();
       expect(harness.published).toEqual([]);
@@ -114,19 +132,29 @@ describe("SubscriptionUsageCoordinator", () => {
       });
       await Promise.resolve();
       expect(harness.published).toHaveLength(1);
+      expect(harness.published[0]?.showUsed).toBe(false);
+
+      // Flipping Show usage consumed republishes the widget immediately with showUsed enabled.
+      await act(async () => {
+        registry.set(harness.showUsedAtom!, true);
+      });
+      await Promise.resolve();
+      expect(harness.published).toHaveLength(2);
+      expect(harness.published[1]?.showUsed).toBe(true);
 
       // Removing and re-adding the widget publishes immediately again on false -> true.
       await act(async () => {
         harness.setInstalled(false);
       });
       await Promise.resolve();
-      expect(harness.published).toHaveLength(1);
+      expect(harness.published).toHaveLength(2);
 
       await act(async () => {
         harness.setInstalled(true);
       });
       await Promise.resolve();
-      expect(harness.published).toHaveLength(2);
+      expect(harness.published).toHaveLength(3);
+      expect(harness.published[2]?.showUsed).toBe(true);
     } finally {
       await act(async () => root.unmount());
     }

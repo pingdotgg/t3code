@@ -17,7 +17,9 @@ export interface SubscriptionUsageText {
   readonly noSessionLimit: string;
   readonly noWeeklyLimit: string;
   readonly subscriptionRemaining: string;
+  readonly subscriptionUsed: string;
   readonly percentLeft: string;
+  readonly percentUsed: string;
   readonly windowPercentLeft: string;
   readonly left: string;
   readonly notApplicable: string;
@@ -43,6 +45,7 @@ export interface WidgetLimitAccount {
 export interface SubscriptionUsageSnapshot {
   readonly theme?: WidgetTheme;
   readonly url?: string;
+  readonly showUsed?: boolean;
   readonly text?: SubscriptionUsageText;
   readonly checkedAt: number;
   readonly providers: ReadonlyArray<{
@@ -193,7 +196,9 @@ function subscriptionUsageText(
     noSessionLimit: resolve(msg("No session limit reported")),
     noWeeklyLimit: resolve(msg("No weekly limit reported")),
     subscriptionRemaining: resolve(msg("Subscription remaining")),
+    subscriptionUsed: resolve(msg("Subscription used")),
     percentLeft: resolve(msg`${{ remaining: "{remaining}" }}% left`),
+    percentUsed: resolve(msg`${{ used: "{used}" }}% used`),
     windowPercentLeft: resolve(
       msg`${{ window: "{window}" }} · ${{ remaining: "{remaining}" }}% left`,
     ),
@@ -234,12 +239,14 @@ function subscriptionUsageProps(
   configuredDrivers: ReadonlySet<string>,
   maxWindowsPerProvider: number,
   resolve: MessageResolver,
+  showUsed: boolean,
 ): SubscriptionUsageSnapshot {
   const pools = collectLimitPools(accounts, now);
   const checked = accounts
     .filter((account) => account.driver === "codex" || account.driver === "claudeAgent")
     .map((account) => Date.parse(account.limits.checkedAt));
   return {
+    showUsed,
     checkedAt: checked.length > 0 && checked.every(Number.isFinite) ? Math.min(...checked) : 0,
     providers: (["codex", "claudeAgent"] as const)
       .filter(
@@ -297,7 +304,9 @@ function subscriptionUsageProps(
                     },
                   )}`,
                 )
-              : resolve(msg("Subscription remaining")),
+              : showUsed
+                ? resolve(msg("Subscription used"))
+                : resolve(msg("Subscription remaining")),
           expiresAt: fresh ? expiresAt : 0,
           totalWindows: fresh ? pool.windows.length : 0,
           windows: fresh
@@ -323,6 +332,7 @@ export function buildSubscriptionUsageSnapshot(
   url: string,
   maxWindowsPerProvider = 6,
   resolve: MessageResolver = m,
+  showUsed = false,
 ): SubscriptionUsageSnapshot {
   const configuredDrivers = new Set(
     [...presentations.values()].flatMap((presentation) =>
@@ -342,6 +352,7 @@ export function buildSubscriptionUsageSnapshot(
     configuredDrivers,
     maxWindowsPerProvider,
     resolve,
+    showUsed,
   );
   return {
     ...props,

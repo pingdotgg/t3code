@@ -65,12 +65,36 @@ describe("subscriptionUsageSnapshot", () => {
       "t3nitro://settings/usage?tab=limits",
     );
 
+    expect(snapshot.showUsed).toBe(false);
     expect(snapshot.providers).toHaveLength(1);
     const claude = snapshot.providers[0]!;
     expect(claude.name).toBe("Claude");
     expect(claude.windows[0]?.remaining).toBe(70);
     expect(claude.windows[0]?.accounts?.[0]?.name).toBe("AE");
     expect(JSON.stringify(snapshot)).not.toContain("alice@example.com");
+
+    const usedSnapshot = buildSubscriptionUsageSnapshot(
+      new Map([
+        [
+          "env-1",
+          presentation({
+            driver: "claudeAgent",
+            checkedAt,
+            remainingUsedPercent: 30,
+            resetsAt,
+            email: "alice@example.com",
+          }),
+        ],
+      ]) as never,
+      "t3nitro://settings/usage?tab=limits",
+      6,
+      undefined,
+      true,
+    );
+    expect(usedSnapshot.showUsed).toBe(true);
+    expect(usedSnapshot.providers[0]?.detail).toBe("Subscription used");
+    expect(usedSnapshot.providers[0]?.windows[0]?.remaining).toBe(70);
+    expect(usedSnapshot.text?.percentUsed).toBe("{used}% used");
   });
 
   it("throttles refreshes per environment by WIDGET_REFRESH_INTERVAL", async () => {
