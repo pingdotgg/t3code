@@ -10,7 +10,6 @@ import {
   AVAILABLE_CONNECTION_STATE,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
-import { SAVED_CHOICE_HOLD_MS } from "@t3tools/client-runtime/settings-save-queue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -244,76 +243,35 @@ describe("environment favorite toggles", () => {
     expect(fixture.starred()).toBe(false);
   });
 
-  it("replays only the last choice after a disconnect even with the picker closed", async () => {
+  it("does not resend a star whose reply was lost", async () => {
     await using fixture = await setup();
-    const { registry, click, mount, writes, durable } = fixture;
+    const { registry, click, mount } = fixture;
     const connection = state.connections.get(primaryId)!;
-    const setPhase = (phase: "offline" | "connected", generation: number) =>
-      registry.set(connection, connectionState(phase, generation));
     await mount();
     state.persist.mockResolvedValueOnce(AsyncResult.failure(Cause.interrupt()));
     await act(click);
-    expect(fixture.starred()).toBe(true);
-    setPhase("offline", 1);
-    await act(click);
     expect(fixture.starred()).toBe(false);
+    // The star landed, and another client removed it before this one reconnected.
+    await act(() => registry.set(connection, connectionState("offline", 1)));
+    await act(() => registry.set(connection, connectionState("connected", 2)));
     expect(state.persist).toHaveBeenCalledTimes(1);
-    await fixture.show(null);
-
-    // The server received the first press but its response never made it back.
-    const other = { provider, model: "another" };
-    const snapshot = { ...initialSettings, favorites: [{ provider, model }, other] };
-    durable.set(primaryId, snapshot);
-    registry.set(settingsAtom(primaryId), snapshot);
-    await act(() => setPhase("connected", 2));
-    expect(writes).toHaveLength(1);
-    expect(writes[0]!.patch.setModelFavorites).toEqual([{ provider, model, favorite: false }]);
-    await mount();
-    expect(fixture.starred()).toBe(false);
-    await act(() => writes[0]!.finish());
-    expect(durable.get(primaryId)!.favorites).toEqual([other]);
-    await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
-    await act(() => setPhase("connected", 3));
-    expect(writes).toHaveLength(1);
   });
 
-  it("keeps the third tap selected through all three delayed echoes", async () => {
+  it("shows another client's unstar on receipt when its own updates were merged", async () => {
     await using fixture = await setup();
     const { registry, durable, writes, mount, click } = fixture;
     await mount();
     const saves = [click(), click(), click()];
     await act(async () => {});
-    const echoes: ServerSettings[] = [];
     for (const [index, save] of saves.entries()) {
       writes[index]!.finish();
-      await save;
-      echoes.push(durable.get(primaryId)!);
-    }
-    for (const settings of echoes) {
-      await act(() => registry.set(settingsAtom(primaryId), settings));
+      await act(() => save);
       expect(fixture.starred()).toBe(true);
     }
-    // A later change from another client must be visible.
+    await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    expect(fixture.starred()).toBe(true);
     await act(() => registry.set(settingsAtom(primaryId), initialSettings));
     expect(fixture.starred()).toBe(false);
-  });
-
-  it("gives way to another client when its own updates were merged into one", async () => {
-    await using fixture = await setup();
-    const { registry, durable, writes, mount, click } = fixture;
-    await mount();
-    const saves = [click(), click(), click()];
-    await act(async () => {});
-    using timers = vi.spyOn(globalThis, "setTimeout");
-    for (const [index, save] of saves.entries()) {
-      writes[index]!.finish();
-      await save;
-    }
-    const release = timers.mock.calls.find(([, delay]) => delay === SAVED_CHOICE_HOLD_MS)![0];
-    await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
-    await act(() => registry.set(settingsAtom(primaryId), initialSettings));
-    await act(() => (release as () => void)());
-    await vi.waitFor(() => expect(fixture.starred()).toBe(false));
   });
 
   it.each([false])(

@@ -1,7 +1,6 @@
 import {
   createSettingsSaveQueue,
   pendingModelWritesAtom,
-  SAVED_CHOICE_HOLD_MS,
   saveScopedWrites,
   withPendingModelWrites,
 } from "@t3tools/client-runtime/settings-save-queue";
@@ -13,7 +12,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";
 import {
@@ -75,7 +74,7 @@ function environment(environmentId: EnvironmentId, settings: ServerSettings): Se
   } as SettingsTarget;
 }
 
-it("keeps a reopened model picker on the latest choice across delayed project settings updates", async () => {
+it("keeps a reopened model picker on the latest choice until newer settings arrive", async () => {
   const registry = AtomRegistry.make();
   onTestFinished(() => registry.dispose());
   const settings = Atom.make(DEFAULT_SERVER_SETTINGS).pipe(Atom.keepAlive);
@@ -109,32 +108,18 @@ it("keeps a reopened model picker on the latest choice across delayed project se
   const second = pick(null);
   expect(displayed()).toEqual([null, null]);
   await Promise.all([first, second]);
-  const earlier = replies[0]!;
-  const saved = replies[1]!;
-  expect(earlier.projectSettingsOverrides[firstProject]?.defaultModelSelection).toEqual(model);
-
-  // An unrelated star can reach the same settings stream before either model update.
-  registry.set(settings, {
-    ...DEFAULT_SERVER_SETTINGS,
-    favorites: [{ provider: model.instanceId, model: model.model }],
-  });
-  registry.set(settings, earlier);
   expect(displayed()).toEqual([null, null]);
-  registry.set(settings, saved);
+  registry.set(settings, replies[1]!);
   expect(registry.get(pendingModelWritesAtom)).toHaveLength(0);
 
   const rejected = pick(model, true);
   expect(displayed()).toEqual([model, null]);
   await rejected;
   expect(displayed()).toEqual([null, null]);
-  // Both updates are skipped, and another client's pick looks like the superseded one.
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => void vi.useRealTimers());
+  // Both updates are skipped, and another client picks the model this one just left.
   await pick(model);
   await pick(null);
-  registry.set(settings, earlier);
-  expect(displayed()).toEqual([null, null]);
-  await vi.advanceTimersByTimeAsync(SAVED_CHOICE_HOLD_MS);
+  registry.set(settings, replies.at(-2)!);
   expect(displayed()).toEqual([model, null]);
   expect(registry.get(pendingModelWritesAtom)).toHaveLength(0);
 });

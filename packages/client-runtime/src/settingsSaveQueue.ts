@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -21,15 +21,28 @@ import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
 
-/**
- * How long a saved choice may still stand in for the settings. Its own update follows the reply at
- * once, but one can be skipped or merged with another client's newer change, which must show.
- */
-export const SAVED_CHOICE_HOLD_MS = 5_000;
+/** Ends a hold no update ends: one that restores the old values looks like no change at all. */
+const SAVED_CHOICE_HOLD_MS = 5_000;
 
-/** Runs `release` once the hold is over, unless the returned function or the registry ends it. */
-export const holdSavedChoice = (registry: AtomRegistry.AtomRegistry, release: () => void) =>
-  registry.mount(Atom.make(Effect.delay(Effect.sync(release), SAVED_CHOICE_HOLD_MS)));
+/**
+ * After a save's reply, keeps its local choice only until settings newer than `before` arrive.
+ * Updates carry no order, so any of them may hold another client's later change, which must show.
+ */
+export function releaseOnNewerSettings(
+  registry: AtomRegistry.AtomRegistry,
+  settingsAtom: Atom.Atom<ServerSettings | null>,
+  before: ServerSettings | null,
+  release: () => void,
+) {
+  if (registry.get(settingsAtom) !== before) return release();
+  const stop = registry.subscribe(settingsAtom, end);
+  const stopHold = registry.mount(Atom.make(Effect.delay(Effect.sync(end), SAVED_CHOICE_HOLD_MS)));
+  function end() {
+    stop();
+    stopHold();
+    release();
+  }
+}
 
 /**
  * Some settings are saved whole, built from this client's copy, and that copy hears about a save
@@ -174,7 +187,6 @@ const MODEL_KEYS = [
 interface ModelWrite {
   readonly environmentId: EnvironmentId;
   readonly apply: (settings: ServerSettings) => ServerSettings;
-  readonly saved?: ServerSettings;
 }
 
 /** A mobile picker closes on selection. Its row and the next picker share the queued picks. */
@@ -207,68 +219,20 @@ function previewModelWrite(
   plan: (settings: ServerSettings) => ServerSettingsPatch,
 ) {
   const { environmentId, patch } = write;
-  const keys = MODEL_KEYS.filter((key) => Object.hasOwn(patch, key));
-  const projects = Object.entries(patch.projectSettingsOverrides ?? {}).flatMap(([id, overrides]) =>
-    overrides
-      ? MODEL_KEYS.filter((key) => Object.hasOwn(overrides, key)).map((key) => ({ id, key }))
-      : [],
+  const changesModel = [patch, ...Object.values(patch.projectSettingsOverrides ?? {})].some(
+    (changes) => changes && MODEL_KEYS.some((key) => Object.hasOwn(changes, key)),
   );
-  if (keys.length === 0 && projects.length === 0) return;
-  // A star update on the same connection says nothing about a pending model change.
-  const models = (settings: ServerSettings) => [
-    ...keys.map((key) => settings[key]),
-    ...projects.map(
-      ({ id, key }) => resolveProjectSettings(settings, id as ProjectId).settings[key],
-    ),
-  ];
+  if (!changesModel) return;
+  const before = registry.get(settingsAtom);
   const entry: ModelWrite = {
     environmentId,
     apply: (settings) => applyServerSettingsPatch(settings, plan(settings)),
   };
   registry.update(pendingModelWritesAtom, (writes) => [...writes, entry]);
-  return (saved?: ServerSettings) => {
-    const remove = () =>
-      registry.update(pendingModelWritesAtom, (writes) =>
-        writes.filter((item) => item.apply !== entry.apply),
-      );
-    if (!saved) return remove();
-    const selections = Atom.make((get) => {
-      const current = get(settingsAtom);
-      return current && models(current);
-    }).pipe(Atom.withEquality(Equal.equals));
-    const copy = registry.get(selections);
-    if (!copy) return remove();
-    // Two quick picks can bring us back to the original model before either
-    // config update arrives. Remember earlier replies even after their views clear.
-    const earlier = registry
-      .get(pendingModelWritesAtom)
-      .flatMap((item) =>
-        item.environmentId === environmentId && item.saved ? [models(item.saved)] : [],
-      );
-    if (
-      Equal.equals(models(saved), copy) &&
-      earlier.every((previous) => Equal.equals(previous, copy))
-    ) {
-      return remove();
-    }
-    registry.update(pendingModelWritesAtom, (writes) =>
-      writes.map((item) => (item === entry ? { ...entry, saved } : item)),
-    );
-    const stop = registry.subscribe(selections, (current) => {
-      const index = earlier.findIndex((previous) => Equal.equals(previous, current));
-      if (index >= 0) {
-        earlier.splice(0, index + 1);
-        return;
-      }
-      clear();
-    });
-    const stopHold = holdSavedChoice(registry, clear);
-    function clear() {
-      stopHold();
-      stop();
-      remove();
-    }
-  };
+  const release = () =>
+    registry.update(pendingModelWritesAtom, (writes) => writes.filter((item) => item !== entry));
+  return (saved: boolean) =>
+    saved ? releaseOnNewerSettings(registry, settingsAtom, before, release) : release();
 }
 
 const UNSUPPORTED_SETTING = msg(
@@ -339,7 +303,7 @@ export function saveScopedWrites<
       result._tag === "Success" &&
       sent !== null &&
       droppedSettingKeys(sent, result.value).length > 0;
-    settle?.(result._tag === "Success" && !refused ? result.value : undefined);
+    settle?.(result._tag === "Success" && !refused);
     return refused ? { refused: UNSUPPORTED_SETTING } : result;
   });
 }
