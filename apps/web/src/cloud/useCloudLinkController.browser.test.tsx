@@ -16,7 +16,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { act, render } from "../../test/render";
+import { act, fakeTimers, render } from "../../test/render";
 
 const testState = vi.hoisted(() => ({
   scopes: new Set<string>(),
@@ -96,8 +96,12 @@ vi.mock(import("./publicConfig"), async (original) => ({
   resolveRelayClerkTokenOptions: () => ({}) as never,
 }));
 
-import { CloudEnvironmentLinkError } from "./linkEnvironment";
-import { useCloudLinkController, type CloudLinkDesiredState } from "./useCloudLinkController";
+import {
+  CloudEnvironmentLinkError,
+  type CloudLinkDesiredState,
+} from "@t3tools/client-runtime/cloud-link";
+import { useCloudLinkStatePoll } from "./cloudLinkState";
+import { useCloudLinkController } from "./useCloudLinkController";
 
 const target = { environmentId: EnvironmentId.make("service") };
 const linkedState: EnvironmentCloudLinkStateResult = {
@@ -229,5 +233,57 @@ describe("useCloudLinkController", () => {
     expect(screen.controller()?.tunnelLimit).toBe(3);
     expect(screen.controller()?.operationError).toBeNull();
     expect(testState.toast).not.toHaveBeenCalled();
+  });
+});
+
+function PollProbe(props: { readonly refresh: () => void; readonly whileHidden?: boolean }) {
+  useCloudLinkStatePoll(props.refresh, 5_000, { whileHidden: props.whileHidden ?? false });
+  return null;
+}
+
+function fakeVisibility() {
+  const spy = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  return {
+    set: (next: DocumentVisibilityState) => {
+      spy.mockReturnValue(next);
+      return act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    },
+    [Symbol.dispose]: () => spy.mockRestore(),
+  };
+}
+
+const advance = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+describe("useCloudLinkStatePoll", () => {
+  it("pauses while hidden, then refreshes once and resumes on return", async () => {
+    const refresh = vi.fn();
+    using page = fakeVisibility();
+    using _timers = fakeTimers();
+    await using _screen = await render(<PollProbe refresh={refresh} />);
+    await advance(5_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await page.set("hidden");
+    await advance(60_000);
+    expect(refresh).toHaveBeenCalledTimes(1);
+
+    await page.set("visible");
+    expect(refresh).toHaveBeenCalledTimes(2);
+    await advance(5_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+  });
+
+  it("keeps polling hidden while a tunnel starts, and pauses once it is up", async () => {
+    const refresh = vi.fn();
+    using page = fakeVisibility();
+    using _timers = fakeTimers();
+    await using screen = await render(<PollProbe refresh={refresh} whileHidden />);
+    await page.set("hidden");
+    await advance(15_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
+
+    await screen.rerender(<PollProbe refresh={refresh} />);
+    await advance(60_000);
+    expect(refresh).toHaveBeenCalledTimes(3);
   });
 });

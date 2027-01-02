@@ -1,4 +1,4 @@
-import { useAtom, useAtomSet, useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomSet, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
@@ -104,25 +104,32 @@ export function useLinkedThreadOpener(
 /**
  * `useLinkedThreadOpen` for a link that never asked whether `viaEnvironmentId` links to the thread's
  * environment, such as the name of a message's sender: it asks when the link is clicked.
+ * "unavailable" does not say a link was removed: a thread that came from there needed none back.
  */
 export async function readLinkedThreadOpen(
   viaEnvironmentId: EnvironmentId,
   environmentId: EnvironmentId,
-): Promise<Exclude<LinkedThreadOpen, "unavailable">> {
+): Promise<LinkedThreadOpen> {
   if (environmentId === viaEnvironmentId) return "direct";
   const own = readEnvironment(environmentId);
-  if (own === null) return "linked";
-  if (own.connection.phase === "connected") return "direct";
+  if (own?.connection.phase === "connected") return "direct";
+  // Unanswered, the read-only view says why.
+  if (own === null && readEnvironment(viaEnvironmentId)?.connection.phase !== "connected") {
+    return "linked";
+  }
   peerLinkEnvironment.refreshNamesLacking(appAtomRegistry, viaEnvironmentId, [environmentId]);
   const names = await executeAtomQuery(
     appAtomRegistry,
     peerLinkEnvironment.names({ environmentId: viaEnvironmentId, input: {} }),
     { label: "linked thread open", reportFailure: false },
   );
-  return names._tag === "Success" &&
-    names.value.links.some((link) => link.environmentId === environmentId)
-    ? "linked"
-    : "direct";
+  if (names._tag !== "Success") return own === null ? "linked" : "direct";
+  return resolveLinkedThreadOpen({
+    environmentId,
+    viaEnvironmentId,
+    own: own === null ? undefined : { connected: false },
+    linked: names.value.links.some((link) => link.environmentId === environmentId),
+  });
 }
 
 type TabKey = readonly [
@@ -142,8 +149,11 @@ const targetOf = (
   input: { environmentId: surface.environmentId, threadId: surface.threadId },
 });
 
-/** One tab's subscription, which also keeps the tab's title to the thread's own. */
-const tabViewAtom = Atom.family((key: string) => {
+/**
+ * One tab's stream, and the write that keeps the tab's title to the thread's own. An atom read
+ * runs during render, where React warns about updating the tab bar, so the write stays out of it.
+ */
+const tabView = Atom.family((key: string) => {
   const [panelEnvironmentId, panelThreadId, surfaceId, viaEnvironmentId, environmentId, threadId] =
     JSON.parse(key) as TabKey;
   const panelRef =
@@ -153,18 +163,18 @@ const tabViewAtom = Atom.family((key: string) => {
   const view = peerLinkEnvironment.threadView(
     targetOf({ viaEnvironmentId, environmentId, threadId }),
   );
-  return Atom.readable(
-    (get) => {
-      const live = get(view);
+  return {
+    view,
+    syncTitle(live: Atom.Type<typeof view>) {
       const title = AsyncResult.getOrElse(live, () => null)?.thread.projection?.thread.title;
       if (title && panelRef !== null) {
         useRightPanelStore.getState().setLinkedThreadTitle(panelRef, surfaceId, title);
       }
-      return live;
     },
-    (refresh) => refresh(view),
-  ).pipe(Atom.setIdleTTL(0), Atom.withLabel(`linked-thread-tab-view:${key}`));
+  };
 });
+
+const inactiveView = Atom.make(AsyncResult.initial<never, never>(false));
 
 /**
  * The thread of `surface`, streamed through the environment that links to it, for the tab in
@@ -184,10 +194,16 @@ export function useLinkedThreadView(
     surface.environmentId,
     surface.threadId,
   ];
-  const live = useEnvironmentQuery(visible ? tabViewAtom(JSON.stringify(key)) : null);
+  const tab = tabView(JSON.stringify(key));
+  const live = useEnvironmentQuery(visible ? tab.view : null);
+  useAtomSubscribe(visible && panelRef !== null ? tab.view : inactiveView, tab.syncTitle, {
+    immediate: true,
+  });
   const view = useAtomValue(peerLinkEnvironment.lastThreadView(targetOf(surface)));
   return {
     view,
+    /** `view` is what was kept: this stream has not answered yet. */
+    syncing: !live.isSuccess && live.failure === null,
     /** Why the stream is not running: it ended, or it waits to ask again. */
     error: live.failure ?? view?.error ?? null,
     /** Asks again now. */

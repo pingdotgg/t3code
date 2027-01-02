@@ -9,11 +9,11 @@ Run [fx](https://fx.sh) in T3 Code using the fx login and backends configured on
    curl -fsSL https://fx.sh/setup.sh | bash
    ```
 2. Run `fx login` on that machine.
-3. Enable **fx** in **Settings → Providers** and refresh (set **Binary path** if `fx` isn't on `PATH`).
+3. Enable **fx** in **Settings → Providers** and refresh (set **Command** if `fx` isn't on `PATH`).
 
 All fx instances on a machine share that machine's fx login.
 
-- **Updates**: Click **Update now** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
+- **Updates**: Click **Update** in **Settings → Providers** for standalone (`fx upgrade`) or Homebrew (`fx-agent`) installs. Update mise, MacPorts, Nix, or dev-channel installs manually.
 
 ## Backends, models, skills, and MCP
 

@@ -1,10 +1,15 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
+  CheckpointRef,
   CheckpointScopeId,
   EnvironmentId,
   MessageId,
   NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -122,6 +127,78 @@ const everydayMessages = (count: number): OrchestrationV2ThreadProjection["messa
     updatedAt: v2Now,
   }));
 
+// The rows each turn adds beside its items and messages.
+const turnTables = (turns: number) => {
+  const rows = Array.from({ length: turns }, (_, index) => {
+    const runId = RunId.make(`run-${index}`);
+    const nodeId = NodeId.make(`node-${index}`);
+    const attemptId = RunAttemptId.make(`attempt-${index}`);
+    const providerThreadId = ProviderThreadId.make("provider-thread");
+    const providerTurnId = ProviderTurnId.make(`provider-turn-${index}`);
+    const ordinal = index + 1;
+    const times = { startedAt: DateTime.add(v2Now, { seconds: index }), completedAt: v2Now };
+    const attempt: OrchestrationV2ThreadProjection["attempts"][number] = {
+      ...times,
+      id: attemptId,
+      runId,
+      attemptOrdinal: 1,
+      rootNodeId: nodeId,
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      providerThreadId,
+      providerTurnId,
+      reason: "initial",
+      status: "completed",
+    };
+    const node: OrchestrationV2ThreadProjection["nodes"][number] = {
+      ...times,
+      id: nodeId,
+      threadId: v2ThreadId,
+      runId,
+      parentNodeId: null,
+      rootNodeId: nodeId,
+      kind: "root_turn",
+      status: "completed",
+      countsForRun: true,
+      providerThreadId,
+      providerTurnId,
+      nativeItemRef: null,
+      runtimeRequestId: null,
+      checkpointScopeId: null,
+    };
+    const providerTurn: OrchestrationV2ThreadProjection["providerTurns"][number] = {
+      ...times,
+      id: providerTurnId,
+      providerThreadId,
+      nodeId,
+      runAttemptId: attemptId,
+      nativeTurnRef: null,
+      ordinal,
+      status: "completed",
+    };
+    const checkpoint: OrchestrationV2ThreadProjection["checkpoints"][number] = {
+      id: CheckpointId.make(`checkpoint-${index}`),
+      threadId: v2ThreadId,
+      scopeId: CheckpointScopeId.make("scope"),
+      runId,
+      nodeId,
+      parentCheckpointId: null,
+      ordinalWithinScope: index,
+      appRunOrdinal: ordinal,
+      ref: CheckpointRef.make(`refs/${index}`),
+      status: "ready",
+      files: [{ path: " a.ts", kind: "modified", additions: 1, deletions: 0 }],
+      capturedAt: v2Now,
+    };
+    return { attempt, node, providerTurn, checkpoint };
+  });
+  return {
+    attempts: rows.map((row) => row.attempt),
+    nodes: rows.map((row) => row.node),
+    providerTurns: rows.map((row) => row.providerTurn),
+    checkpoints: rows.map((row) => row.checkpoint),
+  };
+};
+
 // Inherited rows come first, as in a fork, then local rows whose items alias turnItems.
 function projectionWith(
   noticeCount: number,
@@ -167,7 +244,7 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
-  it.effect("reads a stored record's sequence from its head in both formats", () =>
+  it.effect("reads a stored record's cursor from its head in both formats", () =>
     Effect.gen(function* () {
       // Thread ids have no length cap, so the sequence can sit far into the record.
       const longId = ThreadId.make("a".repeat(1100));
@@ -180,13 +257,28 @@ describe("cooperative thread cache encoding", () => {
         const encode = makeStoredThreadSnapshotEncoder({ format });
         for (const record of [stored(projection), long]) {
           const raw = Option.getOrThrow(yield* encode(record));
-          expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
-          expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+          expect(storedThreadIsOlderThan(raw, { snapshotSequence: 8 })).toBe(true);
+          expect(storedThreadIsOlderThan(raw, { snapshotSequence: 7 })).toBe(false);
         }
+        const record = stored(projection);
+        const raw = Option.getOrThrow(
+          yield* encode({ ...record, snapshot: { ...record.snapshot, eventLogId: "run-1" } }),
+        );
+        const isOlderThan = (snapshotSequence: number, eventLogId?: string) =>
+          storedThreadIsOlderThan(raw, {
+            snapshotSequence,
+            ...(eventLogId === undefined ? {} : { eventLogId }),
+          });
+        expect(isOlderThan(8, "run-1")).toBe(true);
+        expect(isOlderThan(6, "run-1")).toBe(false);
+        // A restored backup hands out lower sequences again, under a new id.
+        expect(isOlderThan(6, "run-2")).toBe(true);
+        // An older server sends no id, so only the sequence can tell.
+        expect(isOlderThan(6)).toBe(false);
       }
-      expect(storedThreadIsOlderThan(undefined, 0)).toBe(true);
+      expect(storedThreadIsOlderThan(undefined, { snapshotSequence: 0 })).toBe(true);
       // A record whose sequence cannot be read is left for a reader to discard.
-      expect(storedThreadIsOlderThan("{}", 8)).toBe(false);
+      expect(storedThreadIsOlderThan("{}", { snapshotSequence: 8 })).toBe(false);
     }),
   );
 
@@ -230,7 +322,14 @@ describe("cooperative thread cache encoding", () => {
           ...stored(projection),
           schemaVersion: ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
         });
-      const cold = projectionWith(70);
+      const { attempts, nodes, providerTurns, checkpoints } = turnTables(71);
+      const cold = {
+        ...projectionWith(70),
+        attempts: attempts.slice(0, -1),
+        nodes: nodes.slice(0, -1),
+        providerTurns: providerTurns.slice(0, -1),
+        checkpoints: checkpoints.slice(0, -1),
+      };
       expect(yield* encode(stored(cold))).toEqual(Option.some(yield* original(cold)));
 
       const [first, ...rest] = cold.turnItems;
@@ -251,6 +350,10 @@ describe("cooperative thread cache encoding", () => {
             item: added,
           },
         ],
+        attempts: [{ ...attempts[0]!, status: "failed" }, ...attempts.slice(1)],
+        nodes: [{ ...nodes[0]!, completedAt: null }, ...nodes.slice(1)],
+        providerTurns: [{ ...providerTurns[0]!, model: "edited" }, ...providerTurns.slice(1)],
+        checkpoints: [{ ...checkpoints[0]!, files: [] }, ...checkpoints.slice(1)],
       };
       expect(yield* encode(stored(warm))).toEqual(Option.some(yield* original(warm)));
     }),

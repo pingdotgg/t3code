@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { EditQueuedRunInput } from "@t3tools/client-runtime/operations";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
@@ -7,20 +8,31 @@ import {
   ProjectId,
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
-import { ChatAttachmentId } from "@t3tools/contracts/chatAttachment";
+import {
+  ChatAttachmentId,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+} from "@t3tools/contracts/chatAttachment";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import {
+  formatComposerContextReference,
+  threadContextRecord,
+} from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
+  addPastedImages,
   addPastedTextAttachment,
+  addSharedAttachmentFiles,
   clearDraftAttachments,
   draftImportsPending,
+  moveDraftAttachments,
+  pickDraftAttachments,
   readDraftAttachments,
   restoreDraftAttachments,
   takeDraftAttachments,
@@ -31,26 +43,42 @@ import {
   readComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  waitForComposerDraftsLoaded,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  importAttachmentFiles,
+  pickDocuments,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  importAttachmentFiles: vi.fn(),
+  pickDocuments: vi.fn(),
+}));
 
-vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
+vi.mock("app-t3uikit", () => ({
+  T3UIKit: vi.fn(function () {
+    return { importAttachmentFiles, pickDocuments };
+  }),
+}));
+vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ resizeImageAttachments: true }),
 }));
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "id",
   t3Platform: () => ({
+    readDocumentFile: async () => undefined,
     readCacheFile: async () => undefined,
+    writeDocumentFile: async () => {},
     writeCacheFile: async () => {},
     uploadCacheFile,
     cancelUpload: () => {},
@@ -68,6 +96,7 @@ vi.mock("./registry.ts", () => ({
 }));
 vi.mock("./environments.ts", () => ({
   environmentPresentations: { connectionPhaseAtom: (id: string) => phaseAtoms.get(id) },
+  environmentCatalog: { catalogValueAtom: Atom.make({ entries: new Map() }) },
 }));
 vi.mock("./server.ts", () => ({
   environmentSession: {
@@ -187,6 +216,98 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   ]);
 });
 
+it("keeps a pasted picture ahead of a text pasted while the picture was copied", async () => {
+  const { environmentId } = environment("added-order", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = "added-order-draft";
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const picture = addPastedImages({
+    key,
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+
+  expect(readDraftAttachments(key).map(({ name }) => name)).toEqual([
+    "picture.png",
+    "pasted-text.txt",
+  ]);
+});
+
+it("keeps a moved draft's text ahead of a picture still being copied when it moved", async () => {
+  const { environmentId } = environment("moved-order", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  await addPastedTextAttachment({ key: "moved-order-edit", environmentId, text: "a long paste" });
+  const copied = Promise.withResolvers<unknown>();
+  importAttachmentFiles.mockReturnValueOnce(copied.promise);
+  const picture = addPastedImages({
+    key: "moved-order-edit",
+    environmentId,
+    existingCount: 0,
+    fileURLs: ["file:///tmp/picture.png"],
+    providerFailed: false,
+    onFailure: () => {},
+  });
+  moveDraftAttachments("moved-order-edit", "moved-order-thread", environmentId);
+  copied.resolve({
+    attachments: [
+      {
+        path: "attachments/picture.png",
+        name: "picture.png",
+        mimeType: "image/png",
+        sizeBytes: 12,
+        width: 1,
+        height: 1,
+        thumbnailPath: "",
+      },
+    ],
+    failedNames: [],
+  });
+  await picture;
+
+  expect(readDraftAttachments("moved-order-thread").map(({ name }) => name)).toEqual([
+    "pasted-text.txt",
+    "picture.png",
+  ]);
+});
+
+it("lands a paste still being written in the draft its queued edit moved to", async () => {
+  const { environmentId } = environment("paste-moved", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const paste = addPastedTextAttachment({ key: "moved-edit", environmentId, text: "a long paste" });
+
+  moveDraftAttachments("moved-edit", "moved-thread", environmentId);
+  expect(draftImportsPending("moved-edit")).toBe(false);
+  expect(draftImportsPending("moved-thread")).toBe(true);
+  await paste;
+
+  expect(readDraftAttachments("moved-edit")).toEqual([]);
+  expect(readDraftAttachments("moved-thread")).toHaveLength(1);
+  expect(draftImportsPending("moved-thread")).toBe(false);
+});
+
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {
   const { environmentId } = environment("temporary-error", "reconnecting", {
     environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
@@ -285,9 +406,145 @@ it("keeps a late paste saved with the draft while the outbox takes it", async ()
   });
 });
 
+it("saves a thread's unsent file with its draft until the message has left", async () => {
+  const { environmentId } = environment("thread-files", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+  });
+  const key = `${environmentId}:thread`;
+
+  await addPastedTextAttachment({ key, environmentId, text: "a long paste" });
+  const attachments = readDraftAttachments(key);
+  expect(readComposerDraft(key).files).toEqual({ environmentId, attachments });
+
+  // A file attached while the first is on its way out is saved beside it, not over it.
+  const release = takeDraftAttachments(key, environmentId, attachments);
+  await addPastedTextAttachment({ key, environmentId, text: "another long paste" });
+  const added = readDraftAttachments(key);
+  expect(added).toHaveLength(1);
+  expect(readComposerDraft(key).files?.attachments).toEqual([...attachments, ...added]);
+  release();
+  expect(readComposerDraft(key).files?.attachments).toEqual(added);
+});
+
+it("attaches a document pasted on iOS under its original name, within the server's file cap", async () => {
+  const { environmentId } = environment("paste-file", "reconnecting", {
+    environment: { capabilities: { fileAttachments: { maxUploadBytes: 10 } } },
+  });
+  const staged = "0F4C2A52-9A31-4F0E-8C55-1B2D3E4F5A6B";
+  const file = (name: string, sizeBytes: number) => ({
+    path: `composer-attachments/${name}`,
+    name: `${staged}-${name}`,
+    mimeType: "application/pdf",
+    sizeBytes,
+    kind: "file",
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  });
+  importAttachmentFiles.mockResolvedValue({
+    attachments: [file("Q3 report 100%.pdf", 5), file("scan.pdf", 11)],
+    failedNames: [],
+  });
+  const onFailure = vi.fn();
+
+  await addPastedImages({
+    key: "paste-file-draft",
+    environmentId,
+    existingCount: 0,
+    fileURLs: [
+      `file:///tmp/t3-composer-paste/${staged}-Q3%20report%20100%25.pdf`,
+      `file:///tmp/t3-composer-paste/${staged}-scan.pdf`,
+    ],
+    providerFailed: false,
+    onFailure,
+  });
+
+  expect(readDraftAttachments("paste-file-draft")).toMatchObject([
+    { kind: "file", name: "Q3 report 100%.pdf", sizeBytes: 5 },
+  ]);
+  expect(onFailure).toHaveBeenCalledTimes(1);
+});
+
+const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
+const threadShellAtom = Atom.family((_key: string) =>
+  Atom.make<{ handoff: (ScopedThreadRef & { state: "departed" }) | null }>({ handoff: null }).pipe(
+    Atom.keepAlive,
+  ),
+);
+
+it("holds files to the limits of the server their thread moved to while they were copied", async () => {
+  const { installMovedThreadDrafts } = await import("./threadRun.ts");
+  const { waitForReviewCommentsLoaded } = await import("./reviewComments.ts");
+  const stop = installMovedThreadDrafts();
+  onTestFinished(stop);
+  await Promise.all([waitForComposerDraftsLoaded(), waitForReviewCommentsLoaded()]);
+  const capped = (name: string, maxUploadBytes: number) =>
+    environment(name, "reconnecting", {
+      environment: { capabilities: { fileAttachments: { maxUploadBytes } } },
+    }).environmentId;
+  const small = capped("moved-small", 10);
+  const large = capped("moved-large", 1_000);
+  const { environmentId: noFiles } = environment("moved-no-files", "reconnecting", {
+    environment: { capabilities: {} },
+  });
+  const file = (name: string, sizeBytes: number, kind = "file") => ({
+    path: `composer-attachments/${name}`,
+    name,
+    mimeType: kind === "image" ? "image/png" : "text/plain",
+    sizeBytes,
+    kind,
+    width: 0,
+    height: 0,
+    thumbnailPath: "",
+  });
+  const files = [file("photo.png", 50, "image"), file("small.txt", 5), file("large.txt", 50)];
+  const share = (key: string, environmentId: EnvironmentId) =>
+    addSharedAttachmentFiles({
+      key,
+      environmentId,
+      fileURLs: files.map(({ name }) => `file:///tmp/${name}`),
+    });
+  const pick = (key: string, environmentId: EnvironmentId) =>
+    pickDraftAttachments({ key, environmentId, source: "files", readExistingCount: () => 0 });
+
+  for (const [name, start, copy] of [
+    ["share", share, importAttachmentFiles],
+    ["pick", pick, pickDocuments],
+  ] as const) {
+    for (const [from, to, kept] of [
+      [large, small, ["photo.png", "small.txt"]],
+      [large, noFiles, ["photo.png"]],
+      [small, large, ["photo.png", "small.txt", "large.txt"]],
+    ] as const) {
+      const copied = Promise.withResolvers<unknown>();
+      copy.mockReturnValueOnce(copied.promise);
+      const thread = { environmentId: from, threadId: ThreadId.make(`${name}-to-${to}`) };
+      const moved = { environmentId: to, threadId: ThreadId.make(`${name}-from-${from}`) };
+      const key = scopedThreadKey(thread);
+      atoms.set(threadRefsAtom, [thread]);
+      const importing = start(key, from);
+      atoms.set(threadShellAtom(key), { handoff: { state: "departed", ...moved } });
+      copied.resolve({ attachments: files, failedNames: [] });
+      await importing;
+      expect(readDraftAttachments(key)).toEqual([]);
+      expect(
+        readDraftAttachments(scopedThreadKey(moved)).map((attachment) => attachment.name),
+      ).toEqual(kept);
+      // Android cuts a copy off at this size, so the first server's smaller limit must not reach it.
+      expect(copy.mock.lastCall?.at(-1)).toMatchObject({
+        maxVideoBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+      });
+    }
+  }
+});
+
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));
 vi.mock("../features/voice/voiceSession.ts", () => ({ globalVoiceSession: { cancel: vi.fn() } }));
 vi.mock("./threads.ts", () => ({
+  environmentThreadShells: {
+    threadRefsAtom,
+    quietThreadShellAtom: (ref: ScopedThreadRef) => threadShellAtom(scopedThreadKey(ref)),
+  },
   threadEnvironment: {
     snapshotAtom: () => Atom.make(null),
     editQueuedRun: {
@@ -306,7 +563,7 @@ vi.mock("./threads.ts", () => ({
 const runId = RunId.make("queued");
 let saved: EditQueuedRunInput | undefined;
 
-it("saves without the queued file after deleting its last inline chip", async () => {
+it("saves without the queued file and mention whose chips were deleted", async () => {
   const { beginQueuedRunEdit, composerDraftKey, saveQueuedRunEdit } =
     await import("./threadRun.ts");
   const { environmentId } = environment("backspace", "connected", {
@@ -330,13 +587,14 @@ it("saves without the queued file after deleting its last inline chip", async ()
     mimeType: file.mimeType,
     sizeBytes: file.sizeBytes,
   } as const;
-  const originalText = "Summarize " + formatComposerContextReference(record);
+  const mention = threadContextRecord({ ...ref, threadId: ThreadId.make("other") }, "Other");
+  const originalText = `Summarize ${[record, mention].map(formatComposerContextReference).join(" ")}`;
   beginQueuedRunEdit(ref, {
     runId,
     messageId: MessageId.make("message"),
     originalText,
     existingAttachments: [file],
-    context: { version: 1, records: [record] },
+    context: { version: 1, records: [record, mention] },
     modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
     followsThreadSelection: true,
   });
