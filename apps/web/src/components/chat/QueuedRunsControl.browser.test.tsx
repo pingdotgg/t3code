@@ -1,6 +1,6 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
-import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, MessageId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
   SKILL_REQUIRES_NEW_TURN_CODE,
   OrchestrationV2DispatchCommandError,
@@ -231,6 +231,38 @@ it("keeps the send shortcut without sending while editing the first queued messa
   await expect.element(moveDown).toBeEnabled();
   await screen.rerender(<QueuedRunsControl {...baseProps} canOperateThread={false} />);
   await expect.element(moveDown).not.toBeInTheDocument();
+});
+
+it("holds the edit shortcut while the newest queued message awaits confirmation", async () => {
+  setup();
+  state.workflow = {
+    queuedRuns: [
+      {
+        run: { id: "run:confirmed", userMessageId: "message:confirmed" },
+        text: "Confirmed",
+        attachments: [],
+      },
+    ],
+  };
+  const pending = {
+    id: MessageId.make("message:pending"),
+    inputIntent: "queued_turn",
+    text: "Pending",
+  } as const;
+  const ref = createRef<QueuedRunsControlHandle>();
+  const onEditQueuedRun = vi.fn();
+  await using screen = await renderQueue({ ref, onEditQueuedRun, optimisticMessages: [pending] });
+
+  expect(ref.current?.editLatest(false)).toBe(true);
+  expect(onEditQueuedRun).not.toHaveBeenCalled();
+
+  await screen.rerender(
+    <QueuedRunsControl {...baseProps} ref={ref} onEditQueuedRun={onEditQueuedRun} />,
+  );
+  await act(async () => {
+    expect(ref.current?.editLatest(false)).toBe(true);
+  });
+  expect(onEditQueuedRun).toHaveBeenCalledWith(expect.objectContaining({ text: "Confirmed" }));
 });
 
 it("keeps a blocked skill confirmation available and blocks edits during the send", async () => {

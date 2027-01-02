@@ -174,13 +174,13 @@ export function composerCommandKeyHandler(input: {
         : null;
     if (position === null && currentPrompt.length > 0) return false;
 
+    // Queued messages are newer than every sent prompt, so recall starts with them.
+    if (direction === "backward" && position === null && editLatestQueuedMessage(event.repeat)) {
+      return true;
+    }
     if (direction === "forward") {
       pendingPromptHistoryRef.current = null;
     } else if (pendingPromptHistoryRef.current?.targetKey === promptHistoryTargetKey) {
-      return true;
-    }
-    // Queued messages are newer than every sent prompt, so recall starts with them.
-    if (direction === "backward" && position === null && editLatestQueuedMessage(event.repeat)) {
       return true;
     }
 
