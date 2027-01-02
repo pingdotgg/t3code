@@ -11,6 +11,9 @@ import {
   ThreadId,
   TurnItemId,
   ProviderSessionId,
+  ProviderTurnId,
+  RunId,
+  RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -18,6 +21,8 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2TurnItem,
   missingWorkspaceMessage,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -2611,7 +2616,12 @@ it.effect(
         const consumers = yield* Effect.forEach(Array.from({ length: subscriberCount }), () =>
           runtime.subscribeEvents!().pipe(
             Effect.flatMap((subscription) =>
-              subscription.events.pipe(Stream.runDrain, Effect.exit, Effect.forkScoped),
+              subscription.events.pipe(
+                Stream.runDrain,
+                Effect.ensuring(subscription.close),
+                Effect.exit,
+                Effect.forkScoped,
+              ),
             ),
           ),
         );
@@ -4865,6 +4875,228 @@ it.effect(
               { mergeWithExisting: false },
             ),
           ),
+        ),
+        Effect.scoped,
+      );
+    }),
+);
+
+// Stores what was queued only after the release ended the stream, as a consumer behind a busy
+// database does, and returns the first `count` turn items the cleanup then closes.
+const closedAfterLateDrain = Effect.fnUntraced(function* (input: {
+  readonly state: Ref.Ref<TestProviderRuntimeState>;
+  readonly threadId: ThreadId;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly queued: ReadonlyArray<OrchestrationV2RuntimeRequest | OrchestrationV2TurnItem>;
+  readonly release: (
+    manager: ProviderSessionManager.ProviderSessionManagerV2["Service"],
+  ) => Effect.Effect<unknown, ProviderSessionManager.ProviderSessionManagerV2Error>;
+  readonly count: number;
+}) {
+  const { threadId, queued } = input;
+  const eventSink = yield* EventSink.EventSinkV2;
+  const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+  const now = yield* DateTime.now;
+  const runId = RunId.make("late-run");
+  const providerSessionId = input.providerThread.providerSessionId!;
+  yield* eventSink.write({
+    events: [
+      yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+      {
+        id: EventId.make("event:late-run"),
+        type: "run.created",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: makeRun(threadId, runId, now, { status: "interrupted" }),
+      },
+      {
+        id: EventId.make("event:late-provider-thread"),
+        type: "provider-thread.updated",
+        threadId,
+        occurredAt: now,
+        payload: input.providerThread,
+      },
+    ],
+  });
+  const runtime = yield* manager.open({
+    threadId,
+    providerSessionId,
+    modelSelection,
+    runtimePolicy,
+  });
+  const subscription = yield* runtime.subscribeEvents!();
+  const probe = yield* runtime.subscribeEvents!();
+  const adapterQueue = (yield* Ref.get(input.state)).eventQueues.get(String(providerSessionId))!;
+  yield* Queue.offerAll(
+    adapterQueue,
+    queued.map((record) =>
+      "type" in record
+        ? { type: "turn_item.updated" as const, driver: CODEX_DRIVER, turnItem: record }
+        : {
+            type: "runtime_request.updated" as const,
+            driver: CODEX_DRIVER,
+            threadId,
+            runtimeRequest: record,
+          },
+    ),
+  );
+  // Subscribers receive each event in order, so the earlier one has them all as well.
+  yield* probe.events.pipe(Stream.take(queued.length), Stream.runDrain);
+  yield* probe.close;
+
+  yield* input.release(manager);
+  yield* Effect.exit(Stream.runDrain(subscription.events));
+  yield* eventSink.write({
+    events: queued.map((record) => ({
+      id: EventId.make(`event:late:${record.id}`),
+      threadId,
+      occurredAt: now,
+      ...("type" in record
+        ? { type: "turn-item.updated" as const, payload: record }
+        : { type: "runtime-request.updated" as const, payload: record }),
+    })),
+  });
+  yield* subscription.close;
+
+  return yield* eventSink.stream({ threadId, eventType: "turn-item.updated" }).pipe(
+    Stream.filterMap(({ event }) =>
+      event.type === "turn-item.updated" && event.payload.completedAt !== null
+        ? Result.succeed([String(event.payload.id), event.payload.status] as const)
+        : Result.failVoid,
+    ),
+    Stream.take(input.count),
+    Stream.runCollect,
+  );
+});
+
+it.effect("closes approvals and their cards stored after the session closed", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-late-approvals");
+      const providerSessionId = ProviderSessionId.make("session-late-approvals");
+      const providerThread = makeProviderThread({ idAllocator, threadId, providerSessionId, now });
+      const closed = yield* closedAfterLateDrain({
+        state,
+        threadId,
+        providerThread,
+        queued: (["pending", "accept", "decline"] as const).flatMap((answer) => {
+          const requestId = RuntimeRequestId.make(`request-${answer}`);
+          return [
+            {
+              id: requestId,
+              nodeId: NodeId.make(`node-${answer}`),
+              providerTurnId: ProviderTurnId.make("late-turn"),
+              nativeRequestRef: null,
+              kind: "command" as const,
+              responseCapability: { type: "live" as const, providerSessionId },
+              createdAt: now,
+              ...(answer === "pending"
+                ? { status: "pending" as const, resolvedAt: null }
+                : { status: "resolved" as const, decision: answer, resolvedAt: now }),
+            },
+            makeTurnItem(threadId, TurnItemId.make(answer), now, {
+              type: "approval_request",
+              requestId,
+              requestKind: "command",
+              runId: RunId.make("late-run"),
+              providerThreadId: providerThread.id,
+              status: "waiting",
+              completedAt: null,
+            }),
+          ];
+        }),
+        release: (manager) => manager.close(providerSessionId),
+        count: 3,
+      });
+      assert.deepEqual(Object.fromEntries(closed), {
+        pending: "cancelled",
+        accept: "completed",
+        decline: "cancelled",
+      });
+      const { runtimeRequests } = yield* store.getThreadRecords(threadId, ["runtimeRequests"]);
+      assert.deepEqual(runtimeRequests.map(({ status }) => status).toSorted(), [
+        "cancelled",
+        "resolved",
+        "resolved",
+      ]);
+    }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
+  }),
+);
+
+it.effect.each([
+  { evidence: "the provider's report", roster: [], reported: ["shell-1"] },
+  {
+    evidence: "the stored roster",
+    roster: [
+      { taskId: "shell-1", kind: "command" as const },
+      { taskId: "other", nativeItemId: "shell-2", kind: "command" as const },
+    ],
+    reported: [],
+  },
+])(
+  "Force stop ends a late command, but not one still running by $evidence",
+  ({ roster, reported }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-late-commands");
+        const providerSessionId = ProviderSessionId.make("session-late-commands");
+        const providerThread = {
+          ...makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+          pendingBackgroundTasks: roster,
+        };
+        const survivors = [
+          ...reported,
+          ...roster.map((task) => ("nativeItemId" in task ? task.nativeItemId! : task.taskId)),
+        ];
+        const closed = yield* closedAfterLateDrain({
+          state,
+          threadId,
+          providerThread,
+          // Cleanup goes by ordinal, so a surviving command it ended would come first.
+          queued: [...survivors, "cut-off"].map((nativeId, ordinal) =>
+            makeTurnItem(threadId, TurnItemId.make(nativeId), now, {
+              type: "command_execution",
+              input: "npm run dev",
+              runId: RunId.make("late-run"),
+              providerThreadId: providerThread.id,
+              nativeItemRef: { driver: CODEX_DRIVER, nativeId, strength: "strong" },
+              ordinal,
+              status: "running",
+            }),
+          ),
+          release: (manager) =>
+            manager.releaseUnlessBusy({
+              providerSessionId,
+              ownProviderThreadIds: [providerThread.id],
+              throughRunOrdinal: 1,
+              retireProcess: true,
+              reason: "manual_shutdown",
+            }),
+          count: 1,
+        });
+        assert.deepEqual(Array.from(closed), [["cut-off", "interrupted"]]);
+        const { providerThreads } = yield* store.getThreadRecords(threadId, ["providerThreads"]);
+        assert.deepEqual(providerThreads[0]!.pendingBackgroundTasks, roster);
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            backgroundTasksEndWithProcess: false,
+            runtime: {
+              backgroundTaskProbeAfterStop: () =>
+                Effect.succeed((nativeId) => reported.some((id) => id === nativeId)),
+            },
+          }),
         ),
         Effect.scoped,
       );
