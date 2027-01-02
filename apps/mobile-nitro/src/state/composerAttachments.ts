@@ -676,7 +676,7 @@ export async function pickTextFile(
   tooLarge: string,
 ): Promise<{ readonly name: string; readonly text: string } | null> {
   picker ??= new T3UIKit();
-  const { attachments, failedNames } = await picker.pickDocuments(pickerOptions(1));
+  const { attachments, failedNames } = await picker.pickDocuments(pickerOptions(1, maxBytes));
   try {
     const [file] = attachments;
     if (file === undefined) {
