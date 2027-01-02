@@ -8,10 +8,11 @@ import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { m as mNow } from "../i18n/messages.ts";
 import { preferencesAtom } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentProjects } from "./threads.ts";
+import { environmentProjects, environmentThreadDetails } from "./threads.ts";
 
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
+  workspaceMutationIdAtom: environmentThreadDetails.workspaceMutationIdAtom,
 });
 
 /** Projects across environments, grouped the way Settings → General says. */

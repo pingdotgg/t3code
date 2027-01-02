@@ -23,10 +23,17 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
+  extractInlineCodeSpans,
+  inlineCodeHostPath,
+  mayHaveHostPathInlineCode,
+} from "@t3tools/shared/markdownLinks";
+import { hostFilePaths, normalizeFileMetadataPath } from "@t3tools/shared/path";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -35,11 +42,18 @@ import { resolveAttachmentPathById } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import { opensWindowsDrivePaths } from "../workspace/hostDrivePath.ts";
+import { makeStatHostPath } from "../workspace/hostPathStat.ts";
 import {
   ProjectionStoreReadError,
   ProjectionStoreThreadNotFoundError,
   type ProjectionStoreV2Error,
 } from "./ProjectionStore.ts";
+
+export interface ThreadFindInput extends OrchestrationV2SearchThreadInput {
+  /** Whether the caller may read host files. Without it chat links every path, so find does too,
+   * and the counts do not tell which files exist. */
+  readonly canReadFiles?: boolean;
+}
 
 interface FindRow {
   readonly position: number;
@@ -64,11 +78,14 @@ interface RenderedDocument extends Omit<FindDocument, "count"> {
   readonly segments: readonly string[];
   readonly sourceLength: number;
 }
+/** The host files a scan looked up, and whether each existed. */
+type KnownFiles = ReadonlyMap<string, boolean>;
 type CompletedScans = Map<
   string,
   {
     sequence: number;
     documents: readonly FindDocument[];
+    files: KnownFiles;
   }
 >;
 type CachedFindRow = FindRow | RenderedDocument;
@@ -79,6 +96,7 @@ interface RenderedSnapshot {
         key: string;
         sequence: number;
         rows: readonly CachedFindRow[];
+        files: KnownFiles;
       }
     | undefined;
 }
@@ -90,10 +108,19 @@ class TextKey extends Data.Class<{
   cwd: string | undefined;
   skills: NonNullable<OrchestrationV2SearchThreadInput["skills"]>;
   theme: OrchestrationV2SearchThreadInput["theme"];
+  missingFiles: readonly string[];
 }> {}
 
+function itemText(item: OrchestrationV2TurnItem): string {
+  return item.type === "proposed_plan"
+    ? item.markdown
+    : item.type === "user_message" || item.type === "assistant_message"
+      ? item.text
+      : "";
+}
+
 interface SentRow extends Omit<FindDocument, "count"> {
-  readonly key: TextKey;
+  readonly sent: string;
 }
 
 function textKey(
@@ -101,14 +128,10 @@ function textKey(
   cwd: string | undefined,
   skills: TextKey["skills"],
   theme: TextKey["theme"],
+  missingFiles: TextKey["missingFiles"],
 ) {
   return new TextKey({
-    text:
-      item.type === "proposed_plan"
-        ? item.markdown
-        : item.type === "user_message" || item.type === "assistant_message"
-          ? item.text
-          : "",
+    text: itemText(item),
     role:
       item.type === "proposed_plan" ? "plan" : item.type === "user_message" ? "user" : "assistant",
     streaming: item.type === "assistant_message" && item.streaming,
@@ -116,6 +139,7 @@ function textKey(
     cwd,
     skills,
     theme,
+    missingFiles,
   });
 }
 
@@ -130,6 +154,7 @@ function parseText(
   windowsDrivePaths: boolean,
   homeDirectory: string,
 ): readonly string[] {
+  const missingFiles = new Set(key.missingFiles);
   return key.role === "plan"
     ? threadFindText.searchablePlanSegments(
         key.text,
@@ -137,6 +162,7 @@ function parseText(
         key.theme,
         windowsDrivePaths,
         homeDirectory,
+        missingFiles,
       )
     : (threadFindText.searchableMessageSegments(
         {
@@ -151,6 +177,7 @@ function parseText(
         key.theme,
         windowsDrivePaths,
         homeDirectory,
+        missingFiles,
       ) ?? []);
 }
 
@@ -353,6 +380,81 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   );
   // Chat expands `~/` against this home, so find's chip labels do too.
   const homeDirectory = yield* HostProcess.HomeDirectory;
+  const path = yield* Effect.serviceOption(Path.Path);
+  const statHostPath =
+    fileSystem && config && Option.isSome(path) && Option.isSome(spawner)
+      ? yield* makeStatHostPath.pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(ServerConfig.ServerConfig, config),
+          Effect.provideService(Path.Path, path.value),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+        )
+      : null;
+  const fileExists = (hostPath: string) =>
+    statHostPath === null
+      ? Effect.succeed(false)
+      : Effect.map(statHostPath(hostPath), (found) => found !== null);
+  /** Whether a file was created or deleted since a scan. No thread event reports that. */
+  const filesChanged = (files: KnownFiles) =>
+    Effect.map(
+      Effect.forEach(
+        files,
+        ([hostPath, existed]) => Effect.map(fileExists(hostPath), (exists) => exists !== existed),
+        { concurrency: 8 },
+      ),
+      (changes) => changes.includes(true),
+    );
+  // Chat shows inline code as written when it names a file this host does not have.
+  const missingInlineCodeFiles = Effect.fnUntraced(function* (
+    text: string,
+    cwd: string | undefined,
+    known: Map<string, boolean>,
+    changedFiles: Effect.Effect<ReadonlySet<string>, ProjectionStoreReadError>,
+  ) {
+    if (statHostPath === null || !mayHaveHostPathInlineCode(text)) return [];
+    const host = { cwd, homeDirectory, windowsDrivePaths: yield* windowsDrivePaths };
+    const spans = [...new Set(extractInlineCodeSpans(text).map((span) => span.trim()))];
+    const missing = yield* Effect.forEach(
+      spans,
+      Effect.fnUntraced(function* (span) {
+        const hostPath = inlineCodeHostPath(span, host);
+        if (hostPath === null) return [];
+        const exists = known.get(hostPath) ?? (yield* fileExists(hostPath));
+        known.set(hostPath, exists);
+        return exists ? [] : [span];
+      }),
+      { concurrency: 8 },
+    );
+    const names = missing.flat();
+    if (names.length === 0) return names;
+    // As in chat, a file this thread deleted or moved keeps its link, whose menu opens the diff.
+    const changed = yield* changedFiles;
+    return names.filter((span) => {
+      const hostPath = inlineCodeHostPath(span, host);
+      return hostPath === null || !changed.has(normalizeFileMetadataPath(hostPath));
+    });
+  });
+  const loadChangedFiles = Effect.fn("ThreadFind.loadChangedFiles")(function* (
+    threadId: ThreadId,
+    cwd: string,
+  ) {
+    const rows = yield* sql<{ repositoryCwd: string | null; path: string }>`
+      SELECT DISTINCT
+        CASE WHEN json_extract(scope.payload_json, '$.repositoryPath') IS NOT NULL
+          THEN json_extract(scope.payload_json, '$.cwd') END AS repositoryCwd,
+        json_extract(file.value, '$.path') AS path
+      FROM orchestration_v2_projection_checkpoints AS checkpoint
+      LEFT JOIN orchestration_v2_projection_checkpoint_scopes AS scope
+        ON scope.scope_id = checkpoint.scope_id
+      JOIN json_each(checkpoint.payload_json, '$.files') AS file
+      WHERE checkpoint.thread_id = ${threadId}
+        AND checkpoint.run_id IS NOT NULL
+        AND checkpoint.status <> 'stale'
+    `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
+    return hostFilePaths(
+      rows.map(({ repositoryCwd, path }) => ({ cwd: repositoryCwd ?? cwd, files: [{ path }] })),
+    );
+  });
   const encodeCacheKey = Schema.encodeEffect(
     Schema.fromJsonString(
       Schema.Struct({
@@ -362,6 +464,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: OrchestrationV2SearchThreadInput.fields.skills,
         theme: OrchestrationV2SearchThreadInput.fields.theme,
         noneSelectedLabel: OrchestrationV2SearchThreadInput.fields.noneSelectedLabel,
+        canReadFiles: Schema.Boolean,
         findSentMessages: Schema.Boolean,
         skipCaptainWork: Schema.Boolean,
       }),
@@ -450,11 +553,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     idleTimeToLive: "1 minute",
   });
   const snapshot = Effect.fn("ThreadFind.snapshot")(
-    function* (
-      input: OrchestrationV2SearchThreadInput,
-      scans: CompletedScans,
-      renderedSnapshot: RenderedSnapshot,
-    ) {
+    function* (input: ThreadFindInput, scans: CompletedScans, renderedSnapshot: RenderedSnapshot) {
       const {
         threadId,
         theme,
@@ -502,6 +601,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        canReadFiles: input.canReadFiles === true,
       });
       // Completed scans keep counts only; a snippet's hit is found in the rendered text.
       const cached = input.start?.near ? undefined : scans.get(cacheKey);
@@ -509,7 +609,10 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         const selected = selectMatch(cached.documents, input);
         scans.delete(cacheKey);
         scans.set(cacheKey, cached);
-        return { result: resultForSelection(selected, cached.documents, cached.sequence) };
+        return {
+          result: resultForSelection(selected, cached.documents, cached.sequence),
+          files: cached.files,
+        };
       }
       const documentKey = yield* encodeCacheKey({
         threadId,
@@ -519,6 +622,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         skills: input.skills ?? [],
         ...(theme === undefined ? {} : { theme }),
         ...(noneSelectedLabel === undefined ? {} : { noneSelectedLabel }),
+        canReadFiles: input.canReadFiles === true,
       });
       const rendered = renderedSnapshot.current;
       if (rendered?.key === documentKey && rendered.sequence === sequence) {
@@ -527,6 +631,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         let index = 0;
         return {
           cachedRows: rendered.rows.map((row) => ("segments" in row ? row : loaded[index++]!)),
+          files: rendered.files,
           cwd,
           sequence,
           cacheKey,
@@ -640,12 +745,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         ),
       ),
   );
-  const searchThreadStream = (input: OrchestrationV2SearchThreadInput) =>
+  const searchThreadStream = (input: ThreadFindInput) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const { scans, rendered: renderedSnapshot, ...textCache } = yield* RcRef.get(findCaches);
         // Release SQLite before decoding and parsing. Both frames describe one snapshot.
-        const data = yield* snapshot(input, scans, renderedSnapshot);
+        const cachedData = yield* snapshot(input, scans, renderedSnapshot);
+        const stale = cachedData.files !== undefined && (yield* filesChanged(cachedData.files));
+        // Another search can store an outdated scan meanwhile, so this one reads no cache.
+        const data = stale ? yield* snapshot(input, new Map(), { current: undefined }) : cachedData;
         if (data.result) return Stream.succeed(data.result);
         const { cwd, sequence, cacheKey, documentKey } = data;
         const payloads = data.payloads ?? [];
@@ -723,18 +831,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             const page = visual.hidden ? undefined : htmlRenderFromToolItem(tool);
             const sent =
               page || !input.findSentMessages ? undefined : sentMessageFromToolItem(tool);
-            if (sent !== undefined) {
-              const key = new TextKey({
-                text: sent,
-                role: "sent",
-                streaming: false,
-                hasContext: false,
-                cwd,
-                skills: input.skills ?? [],
-                theme: input.theme,
-              });
-              uncached.push({ ...entry, key });
-            }
+            if (sent !== undefined) uncached.push({ ...entry, sent });
             if (!page || !fileSystem || !config) continue;
             const path = resolveAttachmentPathById({
               attachmentsDir: config.attachmentsDir,
@@ -772,6 +869,17 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           MutableHashMap.set(largeSeen, key, segments);
           return segments;
         });
+        const knownFiles = new Map(data.files);
+        // Read once per scan, and only when a message names a file the host does not have.
+        const changedFiles = yield* Effect.cached(
+          cwd === undefined
+            ? Effect.succeed<ReadonlySet<string>>(new Set())
+            : loadChangedFiles(input.threadId, cwd),
+        );
+        const missingFilesIn = (text: string) =>
+          input.canReadFiles
+            ? missingInlineCodeFiles(text, cwd, knownFiles, changedFiles)
+            : Effect.succeed([]);
         let scannedLength = 0;
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument | SentRow) {
           const cached = documents.get(row.position);
@@ -782,13 +890,24 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             rendered = row;
           } else if (card) {
             rendered = card;
-          } else if ("key" in row) {
-            const { key, ...entry } = row;
+          } else if ("sent" in row) {
+            const { sent, ...entry } = row;
+            const key = new TextKey({
+              text: sent,
+              role: "sent",
+              streaming: false,
+              hasContext: false,
+              cwd,
+              skills: input.skills ?? [],
+              theme: input.theme,
+              missingFiles: yield* missingFilesIn(sent),
+            });
             const segments = yield* Cache.get(textCache.text, key);
-            rendered = { ...entry, segments, sourceLength: key.text.length };
+            rendered = { ...entry, segments, sourceLength: sent.length };
           } else {
             const decoded = yield* decode(row);
-            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme);
+            const missingFiles = yield* missingFilesIn(itemText(decoded.item));
+            const key = textKey(decoded.item, cwd, input.skills ?? [], input.theme, missingFiles);
             const segments =
               decoded.item.type === "assistant_message" &&
               row.emptyText &&
@@ -819,7 +938,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           if (data.cachedRows === undefined) {
             const kept = cacheRenderedRows(rows, ordered);
             renderedSnapshot.current =
-              kept === undefined ? undefined : { key: documentKey, sequence, rows: kept };
+              kept === undefined
+                ? undefined
+                : { key: documentKey, sequence, rows: kept, files: knownFiles };
           }
           scans.delete(cacheKey);
           scans.set(cacheKey, {
@@ -827,6 +948,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
             documents: ordered.map(
               ({ segments: _segments, sourceLength: _sourceLength, ...document }) => document,
             ),
+            files: knownFiles,
           });
           if (scans.size > 8) {
             const oldest = scans.keys().next().value;
@@ -878,7 +1000,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
     );
   return {
     searchThreadStream,
-    searchThread: (input: OrchestrationV2SearchThreadInput) =>
+    searchThread: (input: ThreadFindInput) =>
       searchThreadStream(input).pipe(
         Stream.runCollect,
         Effect.map((results) => results[results.length - 1]!),

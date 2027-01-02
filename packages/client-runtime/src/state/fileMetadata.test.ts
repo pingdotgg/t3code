@@ -21,6 +21,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createFileMetadataAtoms } from "./fileMetadata.ts";
+import { createMissingInlineCodeFilesAtom } from "./missingInlineCodeFiles.ts";
 
 const ENVIRONMENT_ID = EnvironmentId.make("metadata-environment");
 const OTHER_ENVIRONMENT_ID = EnvironmentId.make("metadata-other-environment");
@@ -106,7 +107,14 @@ const makeHarness = Effect.fnUntraced(function* () {
     atoms
       .rememberEntries("/workspace", [{ path, kind }])
       .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+  const mutationId = Atom.make<string | null>(null).pipe(Atom.keepAlive);
+  const missing = createMissingInlineCodeFilesAtom(
+    atoms.metadata,
+    atoms.createMissingRecheck(() => mutationId),
+  );
   return {
+    mutationId,
+    missing,
     batches,
     values,
     registry,
@@ -134,6 +142,91 @@ describe("file metadata", () => {
         { concurrency: "unbounded" },
       );
       expect(h.batches.slice(1)).toEqual([["/workspace/new"], ["/workspace/new"]]);
+    }),
+  );
+
+  it.effect("reports only host paths the environment lacks as missing inline code", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      h.values.set("/home/me/real.md", { kind: "file", byteLength: 5 });
+      const missing = h.missing({
+        environmentId: ENVIRONMENT_ID,
+        cwd: "/workspace",
+        homeDirectory: "/home/me",
+        windowsDrivePaths: false,
+        // A click searches other folders for `src/a.ts`, so its absence here proves nothing.
+        spans: [
+          "~/real.md",
+          "~/planned.md:12",
+          "/tmp/gone.md",
+          "src/a.ts",
+          "//host/share/a.md",
+          "/tmp/notes\\day.md",
+          "C:\\repo\\a.ts",
+        ],
+      });
+      h.registry.mount(missing);
+      expect([...h.registry.get(missing)]).toEqual([]);
+      yield* Effect.forEach(["/home/me/planned.md", "/tmp/gone.md"], (path) => h.read(path));
+      expect([...h.registry.get(missing)]).toEqual(["~/planned.md:12", "/tmp/gone.md"]);
+      expect(h.batches[0]).toEqual(["/home/me/real.md", "/home/me/planned.md", "/tmp/gone.md"]);
+
+      h.values.set("/tmp/gone.md", { kind: "file", byteLength: 1 });
+      yield* h.atoms
+        .invalidate("/tmp/gone.md")
+        .pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, h.supervisor));
+      h.atoms.refreshPath(ENVIRONMENT_ID, "/tmp/gone.md", h.registry);
+      yield* h.read("/tmp/gone.md");
+      expect([...h.registry.get(missing)]).toEqual(["~/planned.md:12"]);
+    }),
+  );
+
+  it.effect("links a file the agent creates after naming it", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const threadId = ThreadId.make("thread");
+      const message = (spans: ReadonlyArray<string>) =>
+        h.missing({
+          environmentId: ENVIRONMENT_ID,
+          threadId,
+          homeDirectory: "/home/me",
+          windowsDrivePaths: false,
+          spans,
+        });
+      const settle = (path: string) => h.read(path, ENVIRONMENT_ID, threadId);
+      const file = { kind: "file", byteLength: 1 } as const;
+
+      const plan = message(["/tmp/report.md", "/tmp/later.md"]);
+      h.registry.mount(plan);
+      yield* Effect.all([settle("/tmp/report.md"), settle("/tmp/later.md")]);
+      yield* settle("/tmp/later.md");
+      expect([...h.registry.get(plan)]).toEqual(["/tmp/report.md", "/tmp/later.md"]);
+      const asked = h.batches.length;
+      yield* settle("/tmp/report.md");
+      expect(h.batches).toHaveLength(asked);
+
+      h.values.set("/tmp/report.md", file);
+      h.registry.set(h.mutationId, "write");
+      expect([...h.registry.get(plan)]).toEqual(["/tmp/report.md", "/tmp/later.md"]);
+      yield* settle("/tmp/report.md");
+      expect([...h.registry.get(plan)]).toEqual(["/tmp/later.md"]);
+    }),
+  );
+
+  it.effect("asks again for a miss an earlier message left behind", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      yield* h.read("/tmp/report.md");
+      h.values.set("/tmp/report.md", { kind: "file", byteLength: 1 });
+      const reply = h.missing({
+        environmentId: ENVIRONMENT_ID,
+        homeDirectory: "/home/me",
+        windowsDrivePaths: false,
+        spans: ["/tmp/report.md"],
+      });
+      h.registry.mount(reply);
+      yield* h.read("/tmp/report.md");
+      expect([...h.registry.get(reply)]).toEqual([]);
     }),
   );
 

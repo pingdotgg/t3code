@@ -26,7 +26,7 @@ import {
   EnvironmentRpcUnavailableError,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentQueryAtomFamily } from "./runtime.ts";
+import { createEnvironmentQueryAtomFamily, runInEnvironment } from "./runtime.ts";
 
 const METADATA_STALE_TIME_MS = 60_000;
 const METADATA_CACHE_LIMIT = 1024;
@@ -356,8 +356,39 @@ export function createFileMetadataAtoms<R, E>(
     registry.set(signal, registry.get(signal) + 1);
   };
 
+  /**
+   * Mounted for a path known to be missing, asks again at once and on every change of
+   * `changedAtom`. The answer can predate the file: agents name files before they create them.
+   * The earlier answer stays while the new one is on its way.
+   */
+  const createMissingRecheck = (
+    changedAtom: (ref: ScopedThreadRef) => Atom.Atom<string | null>,
+  ) => {
+    const family = Atom.family((key: string) => {
+      const [environmentId, threadId, path] = JSON.parse(key) as [
+        EnvironmentId,
+        ThreadId | null,
+        string,
+      ];
+      return runtime
+        .atom((get) => {
+          if (threadId !== null) get(changedAtom({ environmentId, threadId }));
+          // A refresh while the reader of this atom is still computing would re-enter it, and a
+          // `yieldNow` is drained inside the build.
+          return Effect.promise(() => Promise.resolve()).pipe(
+            Effect.andThen(runInEnvironment(environmentId, invalidate(path))),
+            Effect.andThen(Effect.sync(() => refreshPath(environmentId, path, get.registry))),
+          );
+        })
+        .pipe(Atom.setIdleTTL(0), Atom.withLabel(`file-metadata-missing-recheck:${key}`));
+    });
+    return (environmentId: EnvironmentId, threadId: ThreadId | null, path: string) =>
+      family(JSON.stringify([environmentId, threadId, path]));
+  };
+
   return {
     metadata,
+    createMissingRecheck,
     retainThread: (ref: ScopedThreadRef) => retainThreadFamily(threadKey(ref)),
     rememberEntries,
     rememberFile,

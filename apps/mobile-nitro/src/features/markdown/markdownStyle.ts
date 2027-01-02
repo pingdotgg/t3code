@@ -106,6 +106,7 @@ export function markdownStyleJson(
   typography?: AppearanceTypography,
   variant?: MarkdownStyleVariant,
   windowsDrivePaths?: boolean,
+  missingFiles?: ReadonlySet<string>,
 ): string {
   let byResolver = styleJsons.get(theme);
   if (byResolver === undefined) {
@@ -124,7 +125,11 @@ export function markdownStyleJson(
     json = buildStyleJson(theme, resolve, typography, variant, windowsDrivePaths);
     byTypography.set(cacheKey, json);
   }
-  return json;
+  if (variant === "forge" || !missingFiles?.size) return json;
+  // Each message can miss different files, so only the pattern differs from the shared style.
+  const pattern = (missing?: ReadonlySet<string>) =>
+    JSON.stringify(inlineCodeFileLinkRegexFor(windowsDrivePaths, missing).source);
+  return json.replace(pattern(), () => pattern(missingFiles));
 }
 
 function buildStyleJson(

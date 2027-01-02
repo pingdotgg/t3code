@@ -114,6 +114,7 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery, resolveMarkdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
+import { useMissingInlineCodeFiles } from "../hooks/useMissingInlineCodeFiles";
 import { useFileCopy } from "./files/useFileCopy";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
@@ -1070,6 +1071,14 @@ function useChatMarkdownState(
     ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
     : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
       `${tree ? treeFileLinkSourcesKey(tree, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths }) : fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
+  const missingInlineCodeFiles = useMissingInlineCodeFiles({
+    fileLinksKey,
+    environmentId,
+    threadRef,
+    cwd,
+    homeDirectory,
+    windowsDrivePaths,
+  });
   // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
   const parentSuffixesKey = `${fileLinkParentSuffixesKey(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths)}`;
   const fileLinkParentSuffixByPath = parseFileLinkParentSuffixes(parentSuffixesKey);
@@ -1433,6 +1442,7 @@ function useChatMarkdownState(
     imageBaseDir,
     mediaSizes,
     workspaceMutationId,
+    missingInlineCodeFiles,
     inline,
     mathEnabled,
     isStreaming,
@@ -1521,6 +1531,7 @@ function MarkdownCode({
     cwd,
     homeDirectory,
     imageBaseDir,
+    missingInlineCodeFiles,
     fileLinkChip,
     sourceControlContent,
     windowsDrivePaths,
@@ -1537,6 +1548,7 @@ function MarkdownCode({
     // file on another machine, so it stays code instead of a chip that opens nothing.
     if (
       fileLinkMeta &&
+      !missingInlineCodeFiles.has(codeText.trim()) &&
       (windowsDrivePaths !== false || !isWindowsDrivePath(fileLinkMeta.filePath))
     ) {
       return fileLinkChip(

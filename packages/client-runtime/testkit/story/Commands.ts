@@ -92,7 +92,10 @@ const makeRuntimeBundle = Effect.fn("CommandsStory.makeRuntimeBundle")(function*
     atomRuntime,
     sessions: createEnvironmentSessionAtoms(atomRuntime),
     peerLinks: createPeerLinkEnvironmentAtoms(atomRuntime),
-    projects: createProjectEnvironmentAtoms(atomRuntime, { projectAtom }),
+    projects: createProjectEnvironmentAtoms(atomRuntime, {
+      projectAtom,
+      workspaceMutationIdAtom: () => Atom.make(null),
+    }),
   };
 });
 

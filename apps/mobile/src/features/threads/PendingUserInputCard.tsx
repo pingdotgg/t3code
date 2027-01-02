@@ -137,6 +137,7 @@ export function QuestionText(props: {
         Platform.OS === "android" ? undefined : props.setDirection === "rtl" ? "right" : "left"
       }
       onLinkPress={openLink}
+      fileEnvironmentId={props.environmentId}
       preserveSoftBreaks={props.preserveSoftBreaks}
     />
   );

@@ -135,6 +135,7 @@ import {
   useThreadInspectorPreviewOpener,
 } from "./threadInspectorContext.ts";
 import { hasThreadLinks, useThreadLinkChips } from "./threadLinkChips.ts";
+import { useMissingInlineCodeFiles } from "./useMissingInlineCodeFiles.ts";
 import { cachedImageDimensions, displaySize, rememberImageDimensions } from "./ViewedImages.tsx";
 
 type Navigation = StackNavigationProp<DetailRoutes>;
@@ -920,12 +921,19 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [mentionTarget, openLink, navigation, threadRef],
   );
   const text = useMemo(() => renderCodexInlineDirectivesAsMarkdown(props.text), [props.text]);
+  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
+  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
+  const diffRef = useMemo(
+    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
+    [threadRef.environmentId, diffThreadId],
+  );
+  const missingFiles = useMissingInlineCodeFiles(diffRef, text, workspaceRoot);
 
   const theme = useTheme();
   const appIcons = useAtomValue(
     assetEnvironment.appLinkIcons(
       { environmentId: threadRef.environmentId, cwd: directory ?? workspaceRoot },
-      mayContainNativeAppLink(text) ? markdownLinkUrls(text) : [],
+      mayContainNativeAppLink(text) ? markdownLinkUrls(text, missingFiles) : [],
     ),
   );
   const linksJson =
@@ -1015,12 +1023,6 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
   const hasLinkMenus =
     !props.streaming &&
     (text.includes("](") || text.includes("/") || text.includes("`") || text.includes(":\\"));
-  // A message's diff is its own thread's: inherited history (a side chat's parent) has its source.
-  const diffThreadId = props.reply?.sourceThreadId ?? threadRef.threadId;
-  const diffRef = useMemo(
-    () => ({ environmentId: threadRef.environmentId, threadId: diffThreadId }),
-    [threadRef.environmentId, diffThreadId],
-  );
   // A turn's checkpoint lands after its reply, so a file link's Open diff follows it.
   const checkpoints = useOptionalAtomValue(
     hasLinkMenus ? environmentThreadDetails.checkpointSummariesAtom(diffRef) : null,
@@ -1143,6 +1145,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         linksJson={linksJson}
         variant={props.variant}
         windowsDrivePaths={windowsDrivePaths}
+        missingFiles={missingFiles}
         onImagePress={onImagePress}
         renderImage={renderImage}
         renderTemplate={props.renderTemplate}
@@ -1162,6 +1165,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       linksJson={linksJson}
       variant={props.variant}
       windowsDrivePaths={windowsDrivePaths}
+      missingFiles={missingFiles}
       onImagePress={onImagePress}
       renderImage={renderImage}
       renderTemplate={props.renderTemplate}

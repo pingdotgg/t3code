@@ -6,8 +6,8 @@ import { remarkKeepWindowsProsePaths } from "@t3tools/shared/markdownWindowsPath
 import {
   absoluteFilePathMatches,
   decodeMarkdownString,
-  inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  linksDrivePaths,
   mayHaveProseFilePath,
   parseMarkdownFileLink,
 } from "@t3tools/shared/markdownLinks";
@@ -1130,7 +1130,7 @@ export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChec
     }
   }
   // The host's drive path capability is in which inline code pattern the caller chose.
-  const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  const drivePaths = linksDrivePaths(fileLink);
   return { inlineCode, prose: mayHaveProseFilePath(markdown, drivePaths) };
 }
 
@@ -1159,7 +1159,7 @@ function transformNativeMarkdown(
   const linkFiles =
     checks !== undefined && (checks.inlineCode || documentChecks?.inlineCode === true);
   const linkProseFiles = checks !== undefined && (checks.prose || documentChecks?.prose === true);
-  const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  const drivePaths = fileLink === undefined || linksDrivePaths(fileLink);
   // The document's checks also reach blocks without the backtick inline code needs, or the
   // separator `absoluteFilePathMatches` needs.
   const mayLinkFiles =

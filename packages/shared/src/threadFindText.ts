@@ -182,6 +182,7 @@ function markdownThreadFindText(
     theme,
     windowsDrivePaths,
     homeDirectory,
+    missingFiles,
   }: {
     userMessage?: boolean;
     cwd: string | undefined;
@@ -191,6 +192,8 @@ function markdownThreadFindText(
     theme: "dark" | "light" | undefined;
     windowsDrivePaths: boolean | undefined;
     homeDirectory: string | undefined;
+    /** Inline code naming files the host does not have, which chat shows as written. */
+    missingFiles: ReadonlySet<string> | undefined;
   },
 ): string[] {
   const fast = plainTextThreadFindSegments(markdown, userMessage || lineBreaks);
@@ -284,7 +287,8 @@ function markdownThreadFindText(
         !inAnchor &&
         (!userMessage || node.properties?.dataInlineCode !== undefined)
       ) {
-        candidate = inlineCodeFilePathCandidate(labelText(node));
+        const code = labelText(node);
+        candidate = missingFiles?.has(code.trim()) ? null : inlineCodeFilePathCandidate(code);
       }
       let resolved = candidate ? resolveMarkdownFileLink(candidate, cwd, cwd, homeDirectory) : null;
       // Chat shows inline and prose `C:\x` as written on a host that cannot open drive paths.
@@ -385,6 +389,7 @@ export function searchablePlanSegments(
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
   homeDirectory?: string,
+  missingFiles?: ReadonlySet<string>,
 ): readonly string[] {
   return [
     proposedPlanTitle(markdown) ?? "Proposed plan",
@@ -393,6 +398,7 @@ export function searchablePlanSegments(
       theme,
       windowsDrivePaths,
       homeDirectory,
+      missingFiles,
     }),
   ];
 }
@@ -407,6 +413,7 @@ export function searchableMessageSegments(
   theme?: "dark" | "light",
   windowsDrivePaths?: boolean,
   homeDirectory?: string,
+  missingFiles?: ReadonlySet<string>,
 ): readonly string[] | null {
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
@@ -419,6 +426,7 @@ export function searchableMessageSegments(
       theme,
       windowsDrivePaths,
       homeDirectory,
+      missingFiles,
     });
   }
   if (message.role !== "assistant") return null;
@@ -432,5 +440,6 @@ export function searchableMessageSegments(
     theme,
     windowsDrivePaths,
     homeDirectory,
+    missingFiles,
   });
 }
