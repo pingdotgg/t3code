@@ -1218,6 +1218,7 @@ describe("Antigravity forwarded child tool updates", () => {
         hasPendingSteers: true,
         hasCompletedPreSteerReply: true,
         isKnownToolCall: false,
+        hasBackgroundWork: false,
       }),
     ).toBe("none");
     expect(
@@ -1225,6 +1226,7 @@ describe("Antigravity forwarded child tool updates", () => {
         previousPromptSettled: true,
         hasPendingSteers: false,
         hasAssistantReply: true,
+        hasBackgroundWork: false,
       }),
     ).toBe("finalize_prior_reply");
   });
