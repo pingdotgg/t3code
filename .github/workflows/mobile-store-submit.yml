@@ -1,0 +1,107 @@
+name: Mobile Store Submit
+
+# Sends a store release to App Review and Google Play. Run it after trying the
+# builds from TestFlight and Google Play internal testing. It submits exactly the
+# builds mobile-eas-production.yml recorded for the version. Both stores release
+# to everyone as soon as review passes.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to release, e.g. 2.6.5"
+        required: true
+        type: string
+      notes:
+        description: "What's New text for both stores (500 characters max)"
+        required: true
+        type: string
+      platform:
+        description: "Target platform"
+        required: true
+        type: choice
+        default: all
+        options:
+          - all
+          - ios
+          - android
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-store-submit
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  NOTES: ${{ inputs.notes }}
+
+jobs:
+  # Before either submission, so a missing build stops both.
+  builds:
+    name: Find builds
+    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.find.outputs.ios }}
+      android: ${{ steps.find.outputs.android }}
+    steps:
+      - id: find
+        name: Find the recorded builds
+        env:
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          if ! [[ "$VERSION" =~ ^[0-9]+(\.[0-9]+){1,2}$ ]]; then
+            echo "::error::Expected a version such as 2.6.5."
+            exit 1
+          fi
+          if [ "$PLATFORM" = "all" ]; then platforms="ios android"; else platforms="$PLATFORM"; fi
+          for platform in $platforms; do
+            tags="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "refs/tags/mobile-$platform-store-build/$VERSION/*")"
+            # A rebuild from the release branch replaces the earlier build.
+            build="$(cut -d/ -f5 <<<"$tags" | sort -n | tail -1)"
+            if [ -z "$build" ]; then
+              echo "::error::No $platform store build is recorded for $VERSION. Run Mobile EAS Production first."
+              exit 1
+            fi
+            echo "$platform=$build" >> "$GITHUB_OUTPUT"
+          done
+
+  ios:
+    name: Submit to App Review
+    needs: builds
+    if: needs.builds.outputs.ios != ''
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Submit
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          BUILD: ${{ needs.builds.outputs.ios }}
+        run: node .github/scripts/submit-mobile-release.mjs ios
+
+  android:
+    name: Submit to Google Play
+    needs: builds
+    if: needs.builds.outputs.android != ''
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: .github/scripts
+
+      - name: Submit
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          BUILD: ${{ needs.builds.outputs.android }}
+        run: node .github/scripts/submit-mobile-release.mjs android

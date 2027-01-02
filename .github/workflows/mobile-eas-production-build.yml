@@ -25,6 +25,10 @@ on:
         description: Build record tag, without refs/tags/
         required: true
         type: string
+    outputs:
+      build_number:
+        description: Store build number (iOS) or version code (Android) of a new build
+        value: ${{ jobs.android.outputs.build_number || jobs.ios.outputs.build_number }}
     secrets:
       EXPO_PRODUCTION_TOKEN:
         required: true
@@ -46,6 +50,7 @@ jobs:
       contents: read
     outputs:
       submitted: ${{ steps.submit.outcome == 'success' }}
+      build_number: ${{ steps.build_number.outputs.value }}
     env:
       APP_VARIANT: production
       NODE_OPTIONS: --max-old-space-size=8192
@@ -109,6 +114,15 @@ jobs:
           retention-days: 14
           if-no-files-found: error
 
+      # Store builds of a platform run one at a time, so the latest number is this build's.
+      - id: build_number
+        name: Read the build number
+        if: steps.record.outputs.built != 'true'
+        working-directory: apps/mobile
+        run: |
+          value="$(eas build:version:get --platform android --profile production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.versionCode | tostring | select(test("^[0-9]+$"))')"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
       - id: submit
         name: Submit to Google Play
         if: steps.record.outputs.built != 'true'
@@ -125,6 +139,7 @@ jobs:
       contents: read
     outputs:
       submitted: ${{ steps.submit.outcome == 'success' }}
+      build_number: ${{ steps.build_number.outputs.value }}
     env:
       APP_VARIANT: production
       NODE_OPTIONS: --max-old-space-size=8192
@@ -168,6 +183,15 @@ jobs:
           expo-token: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
           output: ${{ runner.temp }}/t3code.ipa
           sourcemaps-r2: ${{ secrets.MOBILE_SOURCEMAPS_R2 }}
+
+      # Store builds of a platform run one at a time, so the latest number is this build's.
+      - id: build_number
+        name: Read the build number
+        if: steps.record.outputs.built != 'true'
+        working-directory: apps/mobile
+        run: |
+          value="$(eas build:version:get --platform ios --profile "$PROFILE" --json --non-interactive | sed -n '/^{/,$p' | jq -er '.buildNumber | tostring | select(test("^[0-9]+$"))')"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
 
       - id: submit
         name: Submit to App Store Connect
