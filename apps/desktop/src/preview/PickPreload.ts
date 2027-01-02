@@ -1227,6 +1227,15 @@ function startAnnotation(
   });
   textSection.appendChild(createField("Line height", lineHeight));
 
+  // Chromium converts computed colors to the #rrggbb a swatch holds but drops alpha, so
+  // "no color" would read as black.
+  const showSwatch = (swatch: HTMLInputElement, value: string): void => {
+    if (!CSS.supports("color", value)) return;
+    swatch.style.color = value;
+    const resolved = getComputedStyle(swatch).color;
+    swatch.value = /^rgba\(.*, 0\)$|\/ 0\)$/.test(resolved) ? "#ffffff" : resolved;
+  };
+
   const createColorRow = (
     labelText: string,
     property: string,
@@ -1258,7 +1267,7 @@ function startAnnotation(
       const value = text.value.trim();
       if (!value) return;
       setStyleForSelected(property, value);
-      if (/^#[0-9a-f]{6}$/i.test(value)) color.value = value;
+      showSwatch(color, value);
     });
     control.append(color, text);
     row.append(label, control);
@@ -1421,6 +1430,10 @@ function startAnnotation(
     textColor.text.value = computed.color;
     backgroundColor.text.value = computed.backgroundColor;
     borderColor.text.value = computed.borderColor;
+    showSwatch(textColor.color, computed.color);
+    showSwatch(backgroundColor.color, computed.backgroundColor);
+    // borderColor lists every side when they differ, and a swatch holds one color.
+    showSwatch(borderColor.color, computed.borderTopColor);
     opacity.value = computed.opacity;
     radius.value = String(Math.round(Number.parseFloat(computed.borderRadius) || 0));
     borderWidth.value = String(Math.round(Number.parseFloat(computed.borderWidth) || 0));
