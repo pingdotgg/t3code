@@ -11,7 +11,7 @@ import {
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
-import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
+import { terminalThemeFromApp, trackTerminalTheme } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
@@ -169,8 +169,9 @@ export function TerminalFontPreview({ family, size }: { family: string; size: nu
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount || !surface) return;
-    surface.setTheme(terminalThemeFromApp(mount));
-    const observer = new MutationObserver(() => surface.setTheme(terminalThemeFromApp(mount)));
+    const trackedTheme = trackTerminalTheme(mount);
+    surface.setTheme(trackedTheme.theme);
+    const observer = new MutationObserver(() => trackedTheme.sync(surface));
     observer.observe(document.documentElement, { attributeFilter: ["class", "style"] });
     return () => observer.disconnect();
   }, [surface]);

@@ -425,6 +425,7 @@ export function buildProjectActionItems(input: {
   runProject: (project: CommandPaletteProject) => Promise<void>;
   searchTerms?: (project: CommandPaletteProject) => ReadonlyArray<string>;
   renderDescription?: (project: CommandPaletteProject) => ReactNode;
+  renderTrailingContent?: (project: CommandPaletteProject) => ReactNode;
   shortcutCommand?: KeybindingCommand;
   pin?: (project: CommandPaletteProject) => CommandPaletteItemPin | null;
 }): CommandPaletteActionItem[] {
@@ -442,6 +443,7 @@ export function buildProjectActionItems(input: {
       ],
       title: project.displayName,
       description: input.renderDescription?.(project) ?? project.workspaceRoot,
+      titleTrailingContent: input.renderTrailingContent?.(project),
       descriptionBelow: true,
       icon: input.icon(project),
       ...(input.shortcutCommand !== undefined ? { shortcutCommand: input.shortcutCommand } : {}),
@@ -626,6 +628,8 @@ export function filterCommandPaletteGroups(
     threadSearchItems: ReadonlyArray<CommandPaletteActionItem>;
     /** Threads whose messages match, best first; threads already listed are skipped. */
     threadMessageItems?: ReadonlyArray<CommandPaletteActionItem>;
+    /** After interaction, only phrases already shown above the other results can stay there. */
+    heldPhraseValues?: ReadonlySet<string> | undefined;
     /** The value of the message item that leads; see `leadFor`. */
     leadingMessageValue?: string | null;
     now?: number;
@@ -704,6 +708,7 @@ export function filterCommandPaletteGroups(
   const phraseItems = messageItems.filter(
     (item) =>
       item.threadContentMatch?.query === currentQuery &&
+      (input.heldPhraseValues === undefined || input.heldPhraseValues.has(item.value)) &&
       isMessagePhraseMatch(item.threadContentMatch.quality),
   );
   const phraseValues = new Set(phraseItems.map((item) => item.value));

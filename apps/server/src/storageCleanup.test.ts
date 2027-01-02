@@ -1348,6 +1348,9 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       });
       expect(yield* fs.exists(`${root}/dist/api/tracked.txt`)).toBe(true);
 
+      yield* command(`${root}/dist/api`, ["checkout", "--detach"]);
+      yield* command(`${root}/dist/api`, ["commit", "--allow-empty", "-m", "on no branch"]);
+      const detached = (yield* command(`${root}/dist/api`, ["rev-parse", "HEAD"])).stdout.trim();
       // A nested worktree's uncommitted work must survive its thread's cleanup.
       yield* fs.writeFileString(`${root}/dist/api/tracked.txt`, "uncommitted\n");
       yield* fs.writeFileString(`${api.path}/.git/info/exclude`, "node_modules/\n");
@@ -1416,6 +1419,9 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
         ),
       );
       expect(yield* fs.exists(`${root}/dist/api`)).toBe(false);
+      expect(
+        (yield* command(api.path, ["for-each-ref", "refs/t3/removed-worktrees/"])).stdout,
+      ).toMatch(new RegExp(`^${detached} .*/detached\n$`));
       // The checkout is gone, so the folder goes and only the record keeps the metadata in view.
       expect(
         (yield* service.runNow).entries.filter((entry) => entry.path?.startsWith(root)),
@@ -1432,6 +1438,17 @@ it.live("removes a task folder's clean worktrees and keeps the one with uncommit
       ]);
       expect(yield* fs.exists(adminDir)).toBe(false);
       expect(yield* fs.readFileString(`${api.path}/tracked.txt`)).toBe("original\n");
+
+      // The thread comes back to this folder, so a later one on the same branch name gets another.
+      for (const cwd of [repo, api.path, web.path]) yield* command(cwd, ["branch", "-D", "task"]);
+      const later = yield* taskFolders.create({
+        plan: plan!,
+        branch: "task",
+        projectStart: { refName: "main", baseRefName: "main" },
+        startFromOrigin: false,
+        projectCommands: "permitted",
+      });
+      expect(later.taskFolder.root).toBe(`${root}-2`);
     }),
   ),
 );
@@ -2099,6 +2116,7 @@ describe("subagent worktree ownership", () => {
   it.effect.each([
     "child",
     "grandchild",
+    "other-project",
     "immediate",
     "active-parent",
     "recent-settle",
@@ -2121,6 +2139,7 @@ describe("subagent worktree ownership", () => {
         worktreeSettledAfterDays: scenario === "immediate" ? 0 : 8,
       });
       const root = shell({
+        ...(scenario === "other-project" ? { projectId: ProjectId.make("project-2") } : {}),
         settledAt:
           scenario === "active-parent"
             ? null
@@ -2168,7 +2187,7 @@ describe("subagent worktree ownership", () => {
       });
       fixture.setThreads([child, middle, root]);
       const report = yield* fixture.service.runNow;
-      const removed = ["child", "grandchild", "immediate"].includes(scenario);
+      const removed = ["child", "grandchild", "other-project", "immediate"].includes(scenario);
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(!removed);
       expect(report.entries[0]).toMatchObject({
         threadId: child.id,
@@ -3623,15 +3642,22 @@ describe("storage cleanup reports and local file policies", () => {
       }),
     ),
   );
-  it.live("removes a clean detached worktree only when every commit is on a branch", () =>
+  it.live("removes a clean detached worktree only when its commit is saved for a resume", () =>
     runCleanupTest(
       Effect.gen(function* () {
-        const { service, fs, repo, worktree, command } = yield* cleanupFixture();
-        yield* command(worktree, ["checkout", "--detach"]);
-        yield* fs.writeFileString(`${worktree}/tracked.txt`, "unpushed\n");
-        yield* command(worktree, ["commit", "-am", "unpushed"]);
+        const fixture = yield* cleanupFixture();
+        const { service, fs, repo, command, setThreads, setDeletedThreads } = fixture;
+        // A resume rebuilds only a worktree one repository and branch deep.
+        const folder = `${fixture.worktree.slice(0, -"/feature".length)}/repo`;
+        const worktree = `${folder}/feature`;
+        yield* command(fixture.worktree, ["checkout", "--detach"]);
+        yield* command(fixture.worktree, ["commit", "--allow-empty", "-m", "elsewhere"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
-        yield* command(worktree, ["checkout", "--detach", "main"]);
+        yield* command(fixture.worktree, ["checkout", "--detach", "main"]);
+        yield* fs.makeDirectory(folder);
+        yield* command(repo, ["worktree", "move", fixture.worktree, worktree]);
+        const thread = shell({ branch: "feature", worktreePath: worktree });
+        setThreads([thread]);
         yield* command(worktree, ["-c", "sequence.editor=echo break >>", "rebase", "-i", "--root"]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["rebase", "--abort"]);
@@ -3651,11 +3677,27 @@ describe("storage cleanup reports and local file policies", () => {
         yield* Effect.flip(command(worktree, ["cherry-pick", "main"]));
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
         yield* command(worktree, ["cherry-pick", "--abort"]);
+        // No branch holds this commit, and a deleted thread has no resume to save it for.
+        yield* command(worktree, ["commit", "--allow-empty", "-m", "unpushed"]);
+        const commit = (yield* command(worktree, ["rev-parse", "HEAD"])).stdout.trim();
+        setThreads([]);
+        setDeletedThreads([{ ...thread, deletedAt: at(-DAY_MS) }]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        setDeletedThreads([]);
+        setThreads([thread]);
+        // A project moved to another clone would resume there, without the saved commit.
+        fixture.setProjectRoots([cleanupRepo]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "kept" });
+        fixture.setProjectRoots([repo]);
         expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
-        // Kept for a resume, which knows only the thread's branch.
-        expect(
-          (yield* command(repo, ["for-each-ref", "refs/t3/removed-worktrees/"])).stdout,
-        ).toMatch(/\/detached\n$/);
+        const savedHeads = command(repo, ["for-each-ref", "refs/t3/removed-worktrees/"]);
+        expect((yield* savedHeads).stdout).toMatch(new RegExp(`^${commit} .*/detached\n$`));
+        // A later thread on the branch gets the same folder, and its cleanup must not lose that.
+        yield* command(repo, ["worktree", "add", worktree, "feature"]);
+        expect((yield* service.runNow).entries[0]).toMatchObject({ outcome: "removed" });
+        expect((yield* savedHeads).stdout).toMatch(
+          new RegExp(`^${commit} .*/replaced/${commit}\n$`),
+        );
       }),
     ),
   );
