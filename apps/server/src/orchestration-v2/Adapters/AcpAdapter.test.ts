@@ -1742,6 +1742,161 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #71137 reconcile skipped unlisted or -32602-rejected select options to live values
+  it.effect(
+    "reconciles skipped unlisted and -32602-rejected config options to the session value",
+    () =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-reconcile-options");
+        const fullEffort = selectOpt("effort", "Effort", "thought_level", "high", [
+          ["off", "Off"],
+          ["low", "Low"],
+          ["high", "High"],
+          ["max", "Max"],
+        ]);
+        const narrowEffort = selectOpt("effort", "Effort", "thought_level", "high", [
+          ["off", "Off"],
+          ["low", "Low"],
+          ["high", "High"],
+        ]);
+        const modelOption = (current: string) =>
+          selectOpt("model", "Model", "model", current, [
+            ["model-a", "Model A"],
+            ["model-b", "Model B"],
+          ]);
+        let currentOptions = [modelOption("model-a"), fullEffort];
+        const acp = yield* openAcpHarness({
+          instanceId,
+          modelSelection: {
+            instanceId,
+            model: "model-a",
+            options: [{ id: "effort", value: "max" }],
+          },
+          runtime: {
+            configOptions: currentOptions,
+            onSetConfigOption: (configId, value) => {
+              if (configId === "model" && value === "model-b") {
+                currentOptions = [modelOption("model-b"), narrowEffort];
+                return Effect.succeed({ configOptions: currentOptions });
+              }
+              if (configId === "effort" && value === "max") {
+                currentOptions = currentOptions.map((opt) =>
+                  opt.id === "effort" && opt.type === "select"
+                    ? { ...opt, currentValue: "max" }
+                    : opt,
+                );
+                return Effect.succeed({ configOptions: currentOptions });
+              }
+              return Effect.succeed({ configOptions: currentOptions });
+            },
+          },
+        });
+        yield* acp.thread.turn("first", {
+          modelSelection: {
+            instanceId,
+            model: "model-a",
+            options: [{ id: "effort", value: "max" }],
+          },
+        });
+        assert.deepStrictEqual(acp.eventsOf("thread_model_selection.updated"), []);
+
+        // Switching to model-b drops "max" from advertised choices; skip write and reconcile to "high".
+        yield* acp.thread.turn("second", {
+          modelSelection: {
+            instanceId,
+            model: "model-b",
+            options: [{ id: "effort", value: "max" }],
+          },
+        });
+        assert.deepStrictEqual(
+          acp.eventsOf("thread_model_selection.updated").map((e) => e.changes),
+          [[{ id: "effort", from: "max", to: "high" }]],
+        );
+        assert.deepStrictEqual(
+          acp
+            .controller()
+            .configWrites()
+            .filter((w) => w.configId === "effort"),
+          [{ configId: "effort", value: "max" }],
+        );
+
+        // Advertised choice rejected with JSON-RPC -32602 also reconciles back to the live value.
+        const rejectInstanceId = ProviderInstanceId.make("acp-test-reject-option");
+        const rejectedAcp = yield* openAcpHarness({
+          instanceId: rejectInstanceId,
+          modelSelection: {
+            instanceId: rejectInstanceId,
+            model: "model-a",
+            options: [{ id: "effort", value: "max" }],
+          },
+          runtime: {
+            configOptions: [modelOption("model-a"), fullEffort],
+            onSetConfigOption: (configId, value) =>
+              configId === "effort" && value === "max"
+                ? Effect.fail(
+                    acpRequestError({
+                      code: -32602,
+                      message: "effort max is unsupported on this route",
+                      method: "session/set_config_option",
+                    }),
+                  )
+                : Effect.succeed({ configOptions: [modelOption("model-a"), fullEffort] }),
+          },
+        });
+        yield* rejectedAcp.thread.turn("rejected", {
+          modelSelection: {
+            instanceId: rejectInstanceId,
+            model: "model-a",
+            options: [{ id: "effort", value: "max" }],
+          },
+        });
+        assert.deepStrictEqual(
+          rejectedAcp.eventsOf("thread_model_selection.updated").map((e) => e.changes),
+          [[{ id: "effort", from: "max", to: "high" }]],
+        );
+
+        // Resuming a thread with a stale unlisted option reconciles it during resumeThread as well.
+        const resumeInstanceId = ProviderInstanceId.make("acp-test-resume-stale-option");
+        const resumedAcp = yield* openAcpHarness({
+          instanceId: resumeInstanceId,
+          modelSelection: { instanceId: resumeInstanceId, model: "model-b" },
+          runtime: {
+            sessionId: "resumed-stale-session",
+            configOptions: [modelOption("model-b"), narrowEffort],
+            onResumeSession: (id) =>
+              Effect.succeed(
+                acpStartResult(id, {
+                  configOptions: [modelOption("model-b"), narrowEffort],
+                }),
+              ),
+          },
+        });
+        const existingProviderThread = resumedAcp.thread.currentProviderThread();
+        const staleThread: OrchestrationV2ProviderThread = {
+          ...existingProviderThread,
+          nativeThreadRef: {
+            driver: ACP_TEST_DRIVER,
+            nativeId: "resumed-stale-session-2",
+            strength: "strong",
+          },
+        };
+        yield* resumedAcp.harness.session.resumeThread({
+          threadId: resumedAcp.threadId,
+          providerThread: staleThread,
+          modelSelection: {
+            instanceId: resumeInstanceId,
+            model: "model-b",
+            options: [{ id: "effort", value: "max" }],
+          },
+          runtimePolicy: resumedAcp.runtimePolicy,
+        });
+        const resumedUpdate = yield* resumedAcp.harness.awaitEventOf(
+          "thread_model_selection.updated",
+        );
+        assert.deepStrictEqual(resumedUpdate.changes, [{ id: "effort", from: "max", to: "high" }]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect(
     "names the session's effort in the runtime notes and resends them when it changes",
     () =>
