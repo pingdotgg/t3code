@@ -64,9 +64,11 @@ export type AddProjectRoutes = {
 
 export type ImageGalleryItem = {
   readonly title: string;
+  /** Tells apart images whose title and resource are the same. */
   readonly href?: string;
 } & (
   | { readonly url: string }
+  /** `fallbackUrl` loads directly when the server cannot sign the resource. */
   | { readonly resource: AssetResource; readonly fallbackUrl?: string }
 );
 
@@ -234,7 +236,7 @@ export type DetailRoutes = AddProjectRoutes & {
     readonly environmentId: EnvironmentId;
     readonly title: string;
   } & (
-    | { readonly resource: AssetResource }
+    | { readonly resource: AssetResource; readonly fallbackUrl?: string }
     /** A web image, such as one a message embeds. */
     | { readonly url: string }
     /** A multi-image swipeable pinch-to-zoom gallery. */

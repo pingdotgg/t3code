@@ -1,6 +1,13 @@
+import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
-import { forgeGalleryIndex, forgeMediaSource, forgeMediaUri } from "./forgeMediaSource.ts";
+import { markdownReferenceDefinitions } from "../markdown/markdownDocument.ts";
+import {
+  forgeGalleryIndex,
+  forgeImageGallery,
+  forgeMediaSource,
+  forgeMediaUri,
+} from "./forgeMediaSource.ts";
 
 describe("forgeMediaSource", () => {
   it("falls back to direct URL when unproxied or when server signing fails", () => {
@@ -45,6 +52,21 @@ describe("forgeMediaSource", () => {
     expect(forgeMediaUri("///repo/pic.png", false, { _tag: "Failure" }).uri).toBe(
       "///repo/pic.png",
     );
+  });
+
+  it("groups the img tags GitHub writes for dropped images with attachments, in order", () => {
+    const urls = ["first", "second", "third"].map(
+      (name) => `https://github.com/user-attachments/assets/${name}`,
+    );
+    const body = `<img alt="First" src="${urls[0]}" />\n\n![Second](${urls[1]})\n\n<img src="${urls[2]}">`;
+    const keep = (url: string) => url;
+    const location = { environmentId: EnvironmentId.make("env-1"), cwd: "/repo" };
+    const gallery = forgeImageGallery(
+      splitPullRequestBody(body, markdownReferenceDefinitions, keep),
+      location,
+      keep,
+    );
+    expect(urls.map((url) => forgeGalleryIndex(gallery, url))).toEqual([0, 1, 2]);
   });
 
   it("opens a tapped image that is not a gallery page on its own", () => {

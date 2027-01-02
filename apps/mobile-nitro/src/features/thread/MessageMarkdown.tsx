@@ -11,6 +11,7 @@ import type { CodexArtifactTemplate } from "@t3tools/shared/codexArtifactTemplat
 import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { resolveLinkedThreadOpen } from "@t3tools/client-runtime/linked-thread";
+import { renderedImageDestination } from "@t3tools/client-runtime/markdown-images";
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
@@ -96,12 +97,15 @@ import { openLocalPreview } from "../browser/openLocalPreview.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
+import {
+  InlineResolvedMarkdown,
+  type InlineAssetEntry,
+} from "../markdown/InlineResolvedMarkdown.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { fileLinkColor, type MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
   extractInlineMarkdownImageUrls,
-  inlineImageLinks,
   inlineVideoLinks,
   joinLinksJson,
   markdownAppLink,
@@ -784,6 +788,7 @@ function openImageInPreview(
     readonly title: string;
     readonly uri?: string;
     readonly resource?: AssetResource;
+    readonly fallbackUrl?: string;
   },
   thumbnail?: NativeView | null,
 ) {
@@ -799,7 +804,12 @@ function openImageInPreview(
   if (fallback.resource !== undefined) {
     openImagePreview(
       navigation,
-      { environmentId, title: fallback.title, resource: fallback.resource },
+      {
+        environmentId,
+        title: fallback.title,
+        resource: fallback.resource,
+        ...(fallback.fallbackUrl === undefined ? {} : { fallbackUrl: fallback.fallbackUrl }),
+      },
       [thumbnail],
     );
     return;
@@ -809,109 +819,6 @@ function openImageInPreview(
       thumbnail,
     ]);
   }
-}
-
-/** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
-function InlineImageAssetResolver(props: {
-  readonly environmentId: EnvironmentId;
-  readonly href: string;
-  readonly resource: AssetResource;
-  readonly srcFragment: string;
-  readonly onResolved: (href: string, signedUrl: string | null) => void;
-}) {
-  const state = useImageAssetUrlState(props.environmentId, props.resource);
-  const signedUrl = state._tag === "Success" ? state.url + props.srcFragment : null;
-  const { href, onResolved } = props;
-  useEffect(() => {
-    onResolved(href, signedUrl);
-  }, [href, onResolved, signedUrl]);
-  return null;
-}
-
-interface InlineAssetEntry {
-  readonly href: string;
-  readonly resource: AssetResource;
-  readonly srcFragment: string;
-}
-
-/** Keep native image taps tied to the original href across signing and Markdown escaping. */
-function InlineResolvedMarkdown(props: {
-  readonly mathScrollKey: string | undefined;
-  readonly text: string;
-  readonly streaming?: boolean | undefined;
-  readonly environmentId: EnvironmentId;
-  readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
-  readonly inlineHrefs: ReadonlySet<string>;
-  readonly galleryIndex: MessageImageGallery["indexByUrl"];
-  readonly onLinkPress: (url: string) => void;
-  readonly onCite?: MessageMarkdownProps["onCite"];
-  readonly linkMenusJson: string;
-  readonly onLinkMenuAction: (url: string, id: string) => void;
-  readonly linksJson?: string | undefined;
-  readonly variant?: MarkdownStyleVariant | undefined;
-  readonly windowsDrivePaths: boolean | undefined;
-  readonly onImagePress: (url: string) => void;
-  readonly renderImage: (image: MarkdownImage, index: number) => React.ReactNode;
-  readonly renderTemplate: MessageMarkdownProps["renderTemplate"];
-}) {
-  const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const onResolved = useCallback((href: string, signedUrl: string | null) => {
-    setSignedByHref((prev) => {
-      if (signedUrl === null) {
-        if (!prev.has(href)) return prev;
-        const next = new Map(prev);
-        next.delete(href);
-        return next;
-      }
-      if (prev.get(href) === signedUrl) return prev;
-      const next = new Map(prev);
-      next.set(href, signedUrl);
-      return next;
-    });
-  }, []);
-
-  const { text: rewrittenText, originalHref } = useMemo(
-    () => inlineImageLinks(props.text, signedByHref, props.inlineHrefs, props.galleryIndex),
-    [props.text, signedByHref, props.inlineHrefs, props.galleryIndex],
-  );
-
-  const { onImagePress } = props;
-  const handleImagePress = useCallback(
-    (url: string) => onImagePress(originalHref(url)),
-    [onImagePress, originalHref],
-  );
-
-  return (
-    <>
-      {props.inlineAssets.map((entry) => (
-        <InlineImageAssetResolver
-          key={entry.href}
-          environmentId={props.environmentId}
-          href={entry.href}
-          resource={entry.resource}
-          srcFragment={entry.srcFragment}
-          onResolved={onResolved}
-        />
-      ))}
-      <Markdown
-        text={rewrittenText}
-        mathScrollKey={props.mathScrollKey}
-        streaming={props.streaming}
-        onLinkPress={props.onLinkPress}
-        linkMenusJson={props.linkMenusJson}
-        onCite={props.onCite}
-        onLinkMenuAction={props.onLinkMenuAction}
-        linksJson={props.linksJson}
-        variant={props.variant}
-        windowsDrivePaths={props.windowsDrivePaths}
-        onImagePress={handleImagePress}
-        renderImage={(image, index) =>
-          props.renderImage({ ...image, url: originalHref(image.url) }, index)
-        }
-        renderTemplate={props.renderTemplate}
-      />
-    </>
-  );
 }
 
 interface MessageMarkdownProps {
@@ -1082,7 +989,14 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
             });
           }
           if (resolved.kind === "environment-image" || resolved.kind === "direct-image") {
-            inlineHrefs.add(href);
+            // A direct image the renderer reports as written needs no mapping, nor a remount.
+            if (
+              resolved.kind === "environment-image" ||
+              resolved.forgeResource !== undefined ||
+              renderedImageDestination(href) !== href
+            ) {
+              inlineHrefs.add(href);
+            }
             images.push({ url: href, alt: "" });
           }
         }
@@ -1185,7 +1099,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
           ...(resolved.forgeResource
-            ? { resource: resolved.forgeResource }
+            ? { resource: resolved.forgeResource, fallbackUrl: resolved.uri }
             : { uri: resolved.uri }),
         });
         return;

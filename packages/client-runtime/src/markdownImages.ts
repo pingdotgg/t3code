@@ -22,7 +22,8 @@ export function markdownMediaDestination(url: string): string {
     .replace(/\|/g, "%7C");
 }
 
-function renderedImageDestination(url: string): string {
+/** The destination the native renderers report when a tap lands on the image `url` names. */
+export function renderedImageDestination(url: string): string {
   const destination = markdownMediaDestination(url);
   if (!/^(?:https?:)?\/\//i.test(destination)) return destination;
   // Android reads the URL verbatim. Protect literal references from another Markdown

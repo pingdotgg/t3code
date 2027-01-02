@@ -19,7 +19,7 @@ import {
   t3Platform,
 } from "../../platform/native.ts";
 import type { DetailRoutes, ImageGalleryItem } from "../../routes.ts";
-import { useAssetUrl, useImageAssetUrlState } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
 import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
@@ -522,10 +522,10 @@ function AssetImagePreview(props: {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly resource: AssetResource;
+  readonly fallbackUrl?: string;
 }) {
-  return (
-    <ImagePreview title={props.title} url={useAssetUrl(props.environmentId, props.resource)} />
-  );
+  const state = useImageAssetUrlState(props.environmentId, props.resource);
+  return <ImagePreview title={props.title} url={galleryAssetUrl(state, props.fallbackUrl)} />;
 }
 
 function inferredImageMimeType(title: string, url: string | null): string {
