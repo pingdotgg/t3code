@@ -350,6 +350,7 @@ function FileDocument(props: {
             className="absolute inset-0 size-full border-0"
             style={{ backgroundColor: "Canvas" }}
             sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+            allow="clipboard-write"
             inert={revision === next}
             aria-hidden={revision === next ? true : undefined}
             onLoad={(event) => {
@@ -610,8 +611,8 @@ export function HtmlRenderDocument(props: {
         title={props.title}
         // Never allow-same-origin: the opaque origin keeps the page out of the app's session.
         sandbox="allow-scripts allow-forms"
-        // Lets a page's video or image viewer take the screen.
-        allow="fullscreen"
+        // Lets a page's video or image viewer take the screen, and its copy buttons write the clipboard.
+        allow="fullscreen; clipboard-write"
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);

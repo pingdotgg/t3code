@@ -97,6 +97,7 @@ export function GuestHtmlRender({
         src={src}
         title={reference.title}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+        allow="clipboard-write"
         onLoad={() => setLoaded(true)}
         className={cn("block size-full rounded-lg border border-border", reveal)}
       />
