@@ -5086,6 +5086,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const indexStampOf = ({ dev, ino, size, mtimeNs, ctimeNs }: NodeFS.BigIntStats) => ({
     size,
     mtimeNs,
+    ctimeNs,
     key: `${dev}:${ino}:${size}:${mtimeNs}:${ctimeNs}`,
   });
   // Every status read stats the index, and a slow or network disk can take seconds to answer.
@@ -5257,8 +5258,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               recordRefreshedIndexKey(indexPath, original.key, recordedAtSec);
               return;
             }
-            // A later read can still refresh it. Don't mark it done yet.
-            if (refreshed.mtimeNs / 1_000_000_000n <= second) return;
+            // The copy's ctime precedes Git's reads. If Git started in the index's second,
+            // an edit after it read a file can still match all the stats it saves.
+            if (copied.ctimeNs / 1_000_000_000n <= second) return;
           }
           const key = yield* replaceIndex(copyPath, indexPath, original.key, saveFailed);
           if (key !== undefined) recordRefreshedIndexKey(indexPath, key, recordedAtSec);

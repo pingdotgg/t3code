@@ -7026,6 +7026,42 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("keeps a same-size edit made while an index refresh crosses a second", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const path = yield* Path.Path;
+        const file = path.join(cwd, "README.md");
+        const index = path.join(cwd, ".git", "index");
+        yield* git(cwd, ["config", "core.trustctime", "true"]);
+        yield* git(cwd, ["config", "core.checkStat", "default"]);
+        // Put the index second ahead of the real clock so the copy always predates its end.
+        const second = Math.floor((yield* TestClock.withLive(Clock.currentTimeMillis)) / 1000) + 60;
+        NodeFS.utimesSync(file, second, second);
+        yield* git(cwd, ["update-index", "--refresh"]);
+        NodeFS.utimesSync(index, second, second);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command) || !command.args.includes("--refresh")) {
+            return delegate.spawn(command);
+          }
+          const copy = command.options.env?.GIT_INDEX_FILE;
+          if (typeof copy !== "string") throw new Error("Expected a private index");
+          // Git read the old content before the edit and writes the same index bytes a second later.
+          NodeFS.writeFileSync(file, "# edit\n");
+          NodeFS.utimesSync(file, second, second);
+          NodeFS.utimesSync(copy, second + 1, second + 1);
+          return Effect.succeed(makeSuccessfulHandle(""));
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const status = yield* driver.statusDetailsLocal(cwd);
+        assert.isTrue(status.hasWorkingTreeChanges);
+        assert.strictEqual(NodeFS.statSync(index).mtimeMs, second * 1000);
+      }),
+    );
+
     it.effect.each([
       { scenario: "removes its index lock once another program lets go of it", replaced: false },
       { scenario: "keeps a lock that replaced its own after a failed removal", replaced: true },
