@@ -4,8 +4,11 @@ import {
   DEFAULT_SNOOZE_PRESETS,
   INDEFINITE_SNOOZE_UNTIL,
   type SnoozePresetSetting,
+  type TimestampFormat,
 } from "@t3tools/contracts/settings";
 
+import { toAsciiDecimal } from "../asciiDigits.ts";
+import { clockOptions, getClockFormat } from "../clockFormat.ts";
 import type { EnvironmentThreadShell, PendingSubagentRequest, ThreadRunSummary } from "./models.ts";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -231,10 +234,23 @@ export interface SnoozePresetOptions {
 }
 
 // toLocaleTimeString builds a new ICU formatter per call, which is slow on Hermes.
-let timeOfDayFormat: Intl.DateTimeFormat | undefined;
+let timeOfDayFormat: {
+  readonly clock: TimestampFormat;
+  readonly intl: Intl.DateTimeFormat;
+} | null = null;
 function snoozeTimeOfDayLabel(date: Date): string {
-  timeOfDayFormat ??= new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
-  return timeOfDayFormat.format(date);
+  const clock = getClockFormat();
+  if (timeOfDayFormat?.clock !== clock) {
+    timeOfDayFormat = {
+      clock,
+      intl: new Intl.DateTimeFormat(undefined, {
+        hour: "numeric",
+        minute: "2-digit",
+        ...clockOptions(clock),
+      }),
+    };
+  }
+  return timeOfDayFormat.intl.format(date);
 }
 
 const isSameLocalDay = (a: Date, b: Date) =>
@@ -528,8 +544,7 @@ export type CustomSnoozeInput =
 export function resolveCustomSnooze(input: CustomSnoozeInput, now: Date): string | null {
   let wake: Date;
   if (input.mode === "duration") {
-    // Accept a decimal comma ("1,5") from free-text input, like the other typed number fields.
-    const amount = Number(input.amount.trim().replace(",", "."));
+    const amount = Number(toAsciiDecimal(input.amount));
     if (!Number.isFinite(amount) || amount <= 0) return null;
     const unitMs = { minutes: 60_000, hours: HOUR_MS, days: 24 * HOUR_MS }[input.unit];
     wake = new Date(now.getTime() + amount * unitMs);

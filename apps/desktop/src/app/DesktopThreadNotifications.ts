@@ -1,6 +1,6 @@
 import {
-  DesktopThreadNotificationTarget,
-  type DesktopThreadNotification,
+  DesktopNotificationTarget,
+  type DesktopNotification,
   type DesktopThreadNotificationEvent,
 } from "@t3tools/contracts/ipc";
 import * as Context from "effect/Context";
@@ -23,7 +23,7 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const PREFIX = "t3-thread-v1:";
 const MAX_NOTIFICATIONS = 128;
 const REDELIVERY_WINDOW_MS = 10_000;
-const isTarget = Schema.is(DesktopThreadNotificationTarget);
+const isTarget = Schema.is(DesktopNotificationTarget);
 
 const xmlText = (value: string) =>
   value
@@ -35,20 +35,63 @@ const xmlText = (value: string) =>
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
 
-function readActivation(arguments_: string): DesktopThreadNotificationTarget | null {
+function readActivation(arguments_: string): DesktopNotificationTarget | null {
   if (!arguments_.startsWith(PREFIX) || arguments_.length > 16_384) return null;
   const params = new URLSearchParams(arguments_.slice(PREFIX.length));
-  const target = {
-    id: params.get("id"),
-    environmentId: params.get("environment"),
-    threadId: params.get("thread"),
-    sideChatParentId: params.get("parent"),
-  };
+  const id = params.get("id");
+  const environmentId = params.get("environment");
+  const target = params.has("repository")
+    ? {
+        id,
+        environmentId,
+        reference: {
+          projectId: params.get("project"),
+          host: params.get("host") ?? undefined,
+          repository: params.get("repository"),
+          number: Number(params.get("number")),
+        },
+      }
+    : {
+        id,
+        environmentId,
+        threadId: params.get("thread"),
+        sideChatParentId: params.get("parent"),
+      };
   return isTarget(target) ? target : null;
 }
 
+function toTarget(input: DesktopNotification): DesktopNotificationTarget {
+  const { id, environmentId } = input;
+  return "reference" in input
+    ? { id, environmentId, reference: input.reference }
+    : { id, environmentId, threadId: input.threadId, sideChatParentId: input.sideChatParentId };
+}
+
+function launchArguments(target: DesktopNotificationTarget): string {
+  const destination: Record<string, string> =
+    "reference" in target
+      ? {
+          project: target.reference.projectId,
+          repository: target.reference.repository,
+          number: String(target.reference.number),
+          ...(target.reference.host ? { host: target.reference.host } : {}),
+        }
+      : {
+          thread: target.threadId,
+          ...(target.sideChatParentId ? { parent: target.sideChatParentId } : {}),
+        };
+  return (
+    PREFIX +
+    new URLSearchParams({
+      id: target.id,
+      environment: target.environmentId,
+      ...destination,
+    }).toString()
+  );
+}
+
 interface PendingNotification {
-  readonly input: DesktopThreadNotification;
+  readonly input: DesktopNotification;
   readonly notification: Electron.Notification;
   state: "sending" | "shown" | "failed";
 }
@@ -57,7 +100,7 @@ export class DesktopThreadNotifications extends Context.Service<
   DesktopThreadNotifications,
   {
     readonly register: Effect.Effect<void, never, Scope.Scope>;
-    readonly show: (input: DesktopThreadNotification) => Effect.Effect<boolean>;
+    readonly show: (input: DesktopNotification) => Effect.Effect<boolean>;
     readonly close: (id: string) => Effect.Effect<void>;
     readonly setRendererReady: (ready: boolean) => Effect.Effect<void>;
   }
@@ -74,8 +117,8 @@ const make = Effect.gen(function* () {
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
   const pending = new Map<string, PendingNotification>();
   const activated = new Set<string>();
-  let queued: DesktopThreadNotificationTarget | null = null;
-  let delivered: { target: DesktopThreadNotificationTarget; atMs: number } | null = null;
+  let queued: DesktopNotificationTarget | null = null;
+  let delivered: { target: DesktopNotificationTarget; atMs: number } | null = null;
   let listening: Electron.WebContents | null = null;
   let detach: (() => void) | null = null;
   let quitting = false;
@@ -129,7 +172,7 @@ const make = Effect.gen(function* () {
     delivered = delivered?.target === queued ? null : { target: queued, atMs: performance.now() };
     queued = null;
   };
-  const activate = (target: DesktopThreadNotificationTarget) => {
+  const activate = (target: DesktopNotificationTarget) => {
     if (activated.has(target.id)) return;
     remember(target.id);
     close(target.id);
@@ -176,27 +219,14 @@ const make = Effect.gen(function* () {
         remember(replaced.input.id);
         close(replaced.input.id);
       }
-      const target = {
-        id: input.id,
-        environmentId: input.environmentId,
-        threadId: input.threadId,
-        sideChatParentId: input.sideChatParentId,
-      };
-      const launch =
-        PREFIX +
-        new URLSearchParams({
-          id: target.id,
-          environment: target.environmentId,
-          thread: target.threadId,
-          ...(target.sideChatParentId ? { parent: target.sideChatParentId } : {}),
-        }).toString();
+      const target = toTarget(input);
       const notification = yield* notifications.create({
         // Windows closes a toast that reuses a shown toast's ID, so each gets its own.
         id: input.id,
         groupId: "t3-threads",
         timeoutType: "default",
         silent: true,
-        toastXml: `<toast launch="${xmlText(launch)}"><visual><binding template="ToastGeneric"><text>${xmlText(input.title)}</text><text>${xmlText(input.body)}</text></binding></visual><audio silent="true"/></toast>`,
+        toastXml: `<toast launch="${xmlText(launchArguments(target))}"><visual><binding template="ToastGeneric"><text>${xmlText(input.title)}</text><text>${xmlText(input.body)}</text></binding></visual><audio silent="true"/></toast>`,
       });
       const entry: PendingNotification = { input, notification, state: "sending" };
       pending.set(input.tag, entry);
@@ -238,13 +268,19 @@ const make = Effect.gen(function* () {
         if (pending.size > 0) {
           send({
             type: "restore",
-            notifications: Array.from(pending.values(), ({ input }) => ({
-              id: input.id,
-              tag: input.tag,
-              environmentId: input.environmentId,
-              threadId: input.threadId,
-              visitedAtMs: input.visitedAtMs,
-            })),
+            notifications: Array.from(pending.values()).flatMap(({ input }) =>
+              "reference" in input
+                ? []
+                : [
+                    {
+                      id: input.id,
+                      tag: input.tag,
+                      environmentId: input.environmentId,
+                      threadId: input.threadId,
+                      visitedAtMs: input.visitedAtMs,
+                    },
+                  ],
+            ),
           });
           for (const entry of pending.values()) {
             if (entry.state === "failed") reportFailure(entry);

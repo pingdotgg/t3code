@@ -1,8 +1,8 @@
 import { scopedSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
+import { settingAvailability, settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { useMessages } from "gt-react-native";
-import { type ComponentProps, useState } from "react";
+import type { ComponentProps } from "react";
 
 import { ScopedSwitchRow } from "../../../components/ui/ScopedSwitchRow";
 import type { ScopedSettings } from "../useScopedSettingsTargets";
@@ -15,6 +15,12 @@ type BooleanSettingKey = {
 export function SettingSwitch(
   props: Pick<ComponentProps<typeof ScopedSwitchRow>, "icon" | "label" | "description"> & {
     readonly page: ScopedSettings;
+    /** The page's targets that offer the setting, when not all of them do. */
+    readonly targets?: ScopedSettings["targets"];
+    /** Why a target can't turn it on. Turning it off still works there. */
+    readonly denied?: (target: ScopedSettings["targets"][number]) => string | undefined;
+    /** Asks before turning it on, on the environments it names. */
+    readonly confirmOn?: (environments: ReadonlyArray<string>, turnOn: () => void) => void;
   } & (
       | { readonly setting: BooleanSettingKey }
       | {
@@ -25,48 +31,41 @@ export function SettingSwitch(
     ),
 ) {
   const m = useMessages();
-  const { page, setting } = props;
-  const scope = page.targets
-    .map(({ environment, projectId }) => `${environment.environmentId}:${projectId}`)
-    .join(",");
-  const [picked, setPicked] = useState<{
-    readonly on: boolean;
-    readonly busy: boolean;
-    readonly scope: string;
-  } | null>(null);
+  const { page, setting, confirmOn, denied } = props;
+  const targets = props.targets ?? page.targets;
   const state = scopedSwitch(
     settingSwitchTargets(
-      page.targets,
-      setting,
+      targets,
+      [setting],
       "isOn" in props ? props.isOn : (settings) => settings[setting] === true,
       page.access,
+      m,
+      denied,
     ),
     m,
   );
-  // Keeps showing what was picked until every environment reports it back, or others are selected.
-  if (
-    picked !== null &&
-    (picked.scope !== scope || (!picked.busy && state.writes(picked.on).length === 0))
-  ) {
-    setPicked(null);
-  }
-  const pending = picked?.scope === scope ? picked : null;
-  const save = async (on: boolean) => {
-    const pick = { on, busy: true, scope };
-    setPicked(pick);
-    const saved = await page.write(
-      "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
-    );
-    setPicked((now) => (now !== pick ? now : saved ? { ...pick, busy: false } : null));
-  };
   return (
     <ScopedSwitchRow
       icon={props.icon}
       label={props.label}
       description={props.description}
-      state={pending === null ? state : { ...state, value: pending.on, mixed: false, note: null }}
-      saving={pending?.busy === true}
-      onChange={(on) => void save(on)}
+      state={state}
+      saving={false}
+      onChange={(on) => {
+        const open = settingAvailability(targets, [setting], page.access, m).targets.filter(
+          (target) => !on || denied?.(target) === undefined,
+        );
+        const save = () =>
+          void page.write(
+            "patch" in props ? props.patch(on) : ({ [setting]: on } as ServerSettingsPatch),
+            open,
+          );
+        if (!on || confirmOn === undefined) return save();
+        confirmOn(
+          open.map(({ environment }) => environment.label),
+          save,
+        );
+      }}
     />
   );
 }

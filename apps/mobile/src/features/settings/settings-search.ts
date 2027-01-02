@@ -41,6 +41,7 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,
+    msg("In-app notifications"),
     msg({ context: "settings search keyword" })`live activity`,
     msg({ context: "settings search keyword" })`agent activity`,
   ],
@@ -186,6 +187,9 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`project folders`,
     msg({ context: "settings search keyword" })`new threads`,
     msg({ context: "settings search keyword" })`last project`,
+    msg("Time format"),
+    msg("Project order"),
+    msg("Confirmations"),
   ],
   SettingsThreads: [
     msg("Auto-settle"),
@@ -307,6 +311,9 @@ const SETTINGS_SEARCH_TERMS = {
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
     msg({ context: "settings search keyword" })`background compaction`,
+    msg("Thread groups"),
+    msg("Guest links"),
+    msg("Workflows"),
     msg("Delete old tool calls"),
   ],
   SettingsEnvironmentMaintenance: [
