@@ -44,6 +44,11 @@ export interface CollectComposerInlineTokensOptions {
   readonly preserveTrailingFrom?: ReadonlyArray<ComposerInlineToken>;
   /** Formulas keep their literal tokens; without it, nothing is read as math. */
   readonly findMath?: FindMathRanges;
+  /**
+   * The skills the caller shows. Text whose only tokens are other `$name`s, such as shell
+   * variables, skips the formula scan, so the caller must drop those tokens itself.
+   */
+  readonly knownSkills?: { has(name: string): boolean };
   /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
   readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
 }
@@ -300,6 +305,18 @@ function collectMentionTokens(text: string): ComposerInlineToken[] {
   return matches;
 }
 
+/** Keeps the last two scans: one text can need a second reading, and two steps read each text. */
+export function rememberMathRanges(findMath: FindMathRanges): FindMathRanges {
+  let recent: ReadonlyArray<{ text: string; ranges: ReturnType<FindMathRanges> }> = [];
+  return (text) => {
+    const known = recent.find((entry) => entry.text === text);
+    if (known) return known.ranges;
+    const ranges = findMath(text);
+    recent = [{ text, ranges }, ...recent.slice(0, 1)];
+    return ranges;
+  };
+}
+
 /**
  * Formulas in composer text, ignoring `$` and `\[` inside file links such as `posts.$postId.tsx`
  * and `t3-context://` references. Links are masked with letters, not spaces, so a leading link
@@ -450,8 +467,10 @@ export function collectComposerInlineTokens(
   // TeX can contain literal skill and file tokens, especially inside \text{}.
   // They remain formula source rather than becoming composer context chips.
   // Confirmed trailing file links are masked too, so a kept chip is not read as TeX.
+  const { knownSkills } = options;
   const math =
-    matches.length > 0 && options.findMath
+    options.findMath &&
+    matches.some((token) => token.type !== "skill" || (knownSkills?.has(token.value) ?? true))
       ? composerMathRanges(text, options.findMath, matches, options.contextReferences)
       : [];
   const sorted = excludeOverlappingRanges(matches, math).sort(

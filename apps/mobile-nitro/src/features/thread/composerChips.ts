@@ -13,6 +13,7 @@ import { collectComposerContextReferences } from "@t3tools/shared/composerContex
 import {
   collectComposerInlineTokens,
   composerMathRanges,
+  rememberMathRanges,
   excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
@@ -146,6 +147,8 @@ function sizeDetail(
     : "";
 }
 
+const composerMath = rememberMathRanges(markdownMathRanges);
+
 export interface ComposerChipInputs {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
@@ -173,10 +176,11 @@ export function composerChips(input: ComposerChipInputs): {
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
-  const findMath = text.includes("$") ? markdownMathRanges : undefined;
+  const findMath = text.includes("$") ? composerMath : undefined;
   const references = collectComposerContextReferences(text);
   const inlineTokens = collectComposerInlineTokens(text, {
     preserveTrailingFrom: input.previous,
+    knownSkills: input.skillLabels,
     // The formula scan needs the references too; hand them over instead of a second parse.
     ...(findMath ? { findMath, contextReferences: references } : {}),
   });
@@ -191,7 +195,6 @@ export function composerChips(input: ComposerChipInputs): {
     inlineTokens.filter((token) => token.type !== "skill" || input.skillLabels.has(token.value)),
     links,
   );
-  const taken = [...inline, ...links, ...(findMath ? composerMathRanges(text, findMath) : [])];
   // Like `$skill`, a typed model waits for whitespace so `gpt-6` cannot chip on the way to `gpt-6.1`,
   // and a chip already shown stays one when backspace removes the space after it.
   const modelMentions = collectComposerModelMentions(text).filter(
@@ -202,7 +205,11 @@ export function composerChips(input: ComposerChipInputs): {
           (token) => token.start === mention.start && token.source === mention.source,
         )),
   );
-  const models = excludeOverlappingRanges(modelMentions, taken);
+  const openModels = excludeOverlappingRanges(modelMentions, [...inline, ...links]);
+  const models =
+    findMath && openModels.length > 0
+      ? excludeOverlappingRanges(openModels, composerMathRanges(text, findMath))
+      : openModels;
   const chip = (
     range: { readonly source: string; readonly start: number; readonly end: number },
     label: string,

@@ -32,6 +32,7 @@ import {
 import {
   collectComposerInlineTokens,
   composerMathRanges,
+  rememberMathRanges,
   excludeOverlappingRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
@@ -165,6 +166,21 @@ export function collectComposerModelTokens(
   );
 }
 
+const composerMath = rememberMathRanges(markdownMathRanges);
+
+/** The editor's inline tokens; `composerContextEditorTokens` drops the unknown `$name`s in them. */
+export function collectComposerEditorTokens(
+  text: string,
+  knownSkills: { has(name: string): boolean },
+  preserveTrailingFrom: ReadonlyArray<ComposerInlineToken> = [],
+): ReadonlyArray<ComposerInlineToken> {
+  return collectComposerInlineTokens(text, {
+    findMath: composerMath,
+    knownSkills,
+    preserveTrailingFrom,
+  });
+}
+
 export function composerContextEditorTokens(
   text: string,
   tokens: readonly ComposerInlineToken[],
@@ -180,8 +196,11 @@ export function composerContextEditorTokens(
     tokens.filter((token) => token.type !== "skill" || knownSkills.has(token.value)),
     links,
   );
-  const taken = [...inlineTokens, ...links, ...composerMathRanges(text, markdownMathRanges)];
-  const models = excludeOverlappingRanges(modelTokens, taken);
+  const openModels = excludeOverlappingRanges(modelTokens, [...inlineTokens, ...links]);
+  const models =
+    openModels.length > 0
+      ? excludeOverlappingRanges(openModels, composerMathRanges(text, composerMath))
+      : openModels;
   return [
     ...inlineTokens,
     ...references.map((ref) => ({

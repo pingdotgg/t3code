@@ -104,6 +104,23 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  it("reads formulas only when a skill the caller shows could sit in one", () => {
+    const scanned: string[] = [];
+    const findMath = (text: string) => {
+      scanned.push(text);
+      return markdownMathRanges(text);
+    };
+    const knownSkills = new Set(["review"]);
+    const shell = 'cp "$SRC/a" "$DEST/a" && echo $HOME done$\n';
+    collectComposerInlineTokens(shell, { findMath, knownSkills });
+    expect(scanned).toEqual([]);
+    const formula = "$x$ and $review ok";
+    expect(
+      collectComposerInlineTokens(formula, { findMath, knownSkills }).map(({ start }) => start),
+    ).toEqual([formula.indexOf("$review")]);
+    expect(scanned).toEqual([formula]);
+  });
+
   it("does not convert incomplete trailing tokens", () => {
     expect(collectComposerInlineTokens("Use $ui")).toEqual([]);
     expect(collectComposerInlineTokens("Inspect @AGENTS.md")).toEqual([]);
