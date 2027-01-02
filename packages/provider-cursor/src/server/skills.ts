@@ -11,11 +11,12 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  excludeOverlappingRanges,
   matchSkillMentions,
   replaceSkillMentions,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import { CURSOR_PUBLIC_MARKETPLACE, type CursorEnabledPlugin } from "./enabledPlugins.ts";
@@ -512,17 +513,42 @@ export async function loadCursorPluginSkillNamer() {
   };
 }
 
+interface CursorSkillMention {
+  readonly name: string;
+  readonly start: number;
+  readonly end: number;
+  readonly slash: boolean;
+}
+
 /** Skills the user named, as a `$name` chip or Cursor's own `/name`, in prompt order. */
-export function cursorInvokedSkillNames(prompt: string): ReadonlySet<string> {
+export function matchCursorSkillMentions(prompt: string): ReadonlyArray<CursorSkillMention> {
   // Read chips before rewriting: **$review** becomes **/review**, where the slash
   // no longer follows whitespace. Don't relax slash matching and pick up ~/review.
-  const mentions = matchSkillMentions(prompt);
+  const mentions = matchSkillMentions(prompt).map((mention) => ({ ...mention, slash: false }));
   for (const match of prompt.matchAll(SLASH_SKILL_PATTERN)) {
     const name = match[1]!;
     const end = match.index + match[0].length;
-    mentions.push({ name, start: end - name.length - 1, end });
+    mentions.push({ name, start: end - name.length - 1, end, slash: true });
   }
-  return new Set(mentions.sort((a, b) => a.start - b.start).map(({ name }) => name));
+  return mentions.sort((a, b) => a.start - b.start);
+}
+
+/** Names in `mentions`, without a `/name` in code: `GET /review` there is a path. */
+export function cursorInvokedSkillNames(
+  prompt: string,
+  mentions: ReadonlyArray<CursorSkillMention>,
+): ReadonlySet<string> {
+  const lastSlash = mentions.findLast(({ slash }) => slash);
+  if (!lastSlash) return new Set(mentions.map(({ name }) => name));
+  // Inline code can't cross a blank line, so nothing past it changes what the mentions are.
+  const blankLine = prompt.indexOf("\n\n", lastSlash.end);
+  const code = markdownCodeRanges(blankLine === -1 ? prompt : prompt.slice(0, blankLine), {
+    wrappedSpans: true,
+  });
+  const inProse = new Set(excludeOverlappingRanges(mentions, code));
+  return new Set(
+    mentions.filter((mention) => !mention.slash || inProse.has(mention)).map(({ name }) => name),
+  );
 }
 
 /** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
