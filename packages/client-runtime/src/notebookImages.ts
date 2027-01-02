@@ -30,7 +30,7 @@ export function notebookJsonText(value: unknown, maxLength: number): string {
 export function notebookImage(
   bundle: Record<string, unknown>,
   fits: (base64: string) => boolean,
-  onTooLarge?: () => never,
+  onTooLarge?: () => void,
 ): string | undefined {
   for (const mime of IMAGE_TYPES) {
     const saved = joinNotebookText(bundle[mime]);

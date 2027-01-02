@@ -191,6 +191,68 @@ describe("DesktopRemoteUpdates", () => {
     },
   );
 
+  it.effect("does not say a release is missing when the feed could not be read", () => {
+    let online = true;
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        online
+          ? Effect.sync(() => harness.emit("update-available", { version: "1.2.4" }))
+          : Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: "latest",
+                cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+              }),
+            ),
+      ),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const found = yield* updates.check("poll");
+        assert.equal(found.state.availableVersion, "1.2.4");
+
+        online = false;
+        yield* Queue.offer(requests, { ...request("req-offline"), targetVersion: "1.2.5" });
+        yield* TestClock.adjust(Duration.seconds(1));
+        const report = yield* takeTerminalReport;
+        assert.equal(report.outcome, "failed");
+        assert.equal(harness.downloadCount(), 0);
+        assert.notInclude(report.reason ?? "", "found no build");
+      }),
+    );
+  });
+
+  it.effect.each([
+    { feed: "unreadable", reason: "The desktop app could not check for updates." },
+    { feed: "still on 1.2.4", reason: "The desktop app found no build of 1.2.5." },
+  ])("explains why a downloaded 1.2.4 cannot reach 1.2.5: feed $feed", ({ feed, reason }) => {
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        feed === "unreadable"
+          ? Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: "latest",
+                cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+              }),
+            )
+          : Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+      ),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, { ...request("req-downloaded"), targetVersion: "1.2.5" });
+        yield* TestClock.adjust(Duration.seconds(1));
+        const report = yield* takeTerminalReport;
+        assert.equal(report.outcome, "failed");
+        assert.equal(report.reason, reason);
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 

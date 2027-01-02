@@ -8,6 +8,7 @@ import {
   issueFilterScopes,
   issueTrackerKey,
   createIssuePageRereader,
+  type EnvironmentIssueEntry,
   type HeldIssuePage,
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
@@ -40,6 +41,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import {
   Fragment,
+  memo,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
@@ -104,6 +106,7 @@ import { isCommandPaletteOpen } from "~/commandPaletteBus";
 import { isElectron } from "~/env";
 import { useActiveCopyReferenceReader } from "~/hooks/useActiveCopyReferenceTarget";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { copyActiveReference } from "~/lib/copyThreadReference";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "~/keybindings";
 import { isRightPanelShortcutBlockedByContextMenu } from "~/shortcuts/rightPanelShortcuts";
@@ -124,7 +127,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, useIssuesSupported } from "~/state/environments";
-import { issueEnvironment, useIssueList } from "~/state/issues";
+import { issueEnvironment, useIssueList, type IssueListTarget } from "~/state/issues";
 import { readPagePanelRef } from "~/state/pagePanel";
 import { environmentSummaries } from "~/state/presentation";
 import { useDebouncedValue } from "~/state/queries";
@@ -220,6 +223,119 @@ function hostOptionsFor(
   ];
 }
 
+/**
+ * The pages held for the listed targets and the rows in them. A hook of its own, so the compiler
+ * keeps the same rows while the page renders for a selection or a query still being typed.
+ */
+function useIssueRows(
+  answers: ReturnType<typeof useIssueList>["answers"],
+  /** Serialized, because a reconnect rebuilds the targets without asking for another list. */
+  targetsKey: string,
+  query: string,
+  { hideProjects, host, order }: IssuesSearch,
+) {
+  const projects = useProjects();
+  const [pagesAtom] = useState(() =>
+    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  );
+  const [pages, setPages] = useAtom(pagesAtom);
+  // A peer joining or leaving does not change the pages loaded for this machine.
+  const keys = new Map(
+    (JSON.parse(targetsKey) as ReadonlyArray<IssueListTarget>).map(
+      ({ environmentId, input }) => [environmentId, JSON.stringify(input)] as const,
+    ),
+  );
+  const held = holdIssuePages(answers, pages, keys);
+
+  // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
+  // would be, and each tracker's rows carry on from their own cursors.
+  // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
+  const chosenHost = host?.toLowerCase();
+  const hiddenProjects = issueProjectKeys(hideProjects);
+  // A server older than `excludeProjectIds` still answers for hidden projects.
+  const shown =
+    chosenHost || hiddenProjects.size > 0
+      ? new Map(
+          [...held].map(([environmentId, page]) => [
+            environmentId,
+            {
+              ...page,
+              entries: page.entries.filter(
+                (entry) =>
+                  !hiddenProjects.has(
+                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
+                  ),
+              ),
+              errors: page.errors.filter(
+                (error) =>
+                  !hiddenProjects.has(
+                    pullRequestProjectKey({ environmentId, id: error.projectId }),
+                  ),
+              ),
+              answer: {
+                ...page.answer,
+                scopes: page.answer.scopes?.filter(
+                  (scope) =>
+                    !hiddenProjects.has(
+                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
+                    ),
+                ),
+                trackers: chosenHost
+                  ? page.answer.trackers.filter(
+                      (tracker) => tracker.host.toLowerCase() === chosenHost,
+                    )
+                  : page.answer.trackers,
+              },
+            },
+          ]),
+        )
+      : held;
+  const groups = groupIssues(shown, query, projects, order ?? "updated");
+  const filterScopes = issueFilterScopes(
+    shown,
+    projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
+  );
+  return { keys, held, setPages, groups, filterScopes };
+}
+
+const IssueGroupRows = memo(function IssueGroupRows({
+  rows,
+  selectedRow,
+  showTracker,
+  environmentLabels,
+  onSelect,
+  onIntent,
+}: {
+  rows: ReadonlyArray<EnvironmentIssueEntry>;
+  /** Null when another group holds it, so selecting there leaves this group alone. */
+  selectedRow: EnvironmentIssueEntry | null;
+  showTracker: boolean;
+  /** Only when the list reads more than one server. */
+  environmentLabels: ReadonlyMap<EnvironmentId, string> | null;
+  onSelect: (entry: IssueRowTarget) => void;
+  onIntent: (entry: IssueRowTarget | null) => void;
+}) {
+  const showScope = new Set(rows.map((row) => row.scope.toLowerCase())).size > 1;
+  return (
+    <>
+      {rows.map((row, index) => (
+        <Fragment key={`${row.environmentId}:${issueEntryKey(row)}`}>
+          {index > 0 ? <Separator /> : null}
+          <IssueRow
+            entry={row}
+            selected={row === selectedRow}
+            showScope={showScope}
+            showTracker={showTracker}
+            environmentLabel={environmentLabels?.get(row.environmentId)}
+            onSelect={onSelect}
+            onIntent={onIntent}
+          />
+        </Fragment>
+      ))}
+    </>
+  );
+});
+
 export function IssuesPage() {
   const gt = useGT();
   const resolve = useMessages();
@@ -229,6 +345,9 @@ export function IssuesPage() {
   const projects = useProjects();
   const issuesSupported = useIssuesSupported();
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  // No hook between here and the targets, or the compiler stops caching the values below.
+  const connections = useAtomValue(environmentSummaries.environmentsAtom);
+  const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
 
   const capableEnvironments = environments.filter(
     (environment) => environment.serverConfig?.environment.capabilities.issues === true,
@@ -242,7 +361,6 @@ export function IssuesPage() {
   );
   const hiddenProjects = issueProjectKeys(search.hideProjects);
 
-  const debouncedQuery = useDebouncedValue(search.q ?? "", 300);
   const listInput: IssueListInput = {
     state: search.status,
     involvement: search.who,
@@ -264,7 +382,6 @@ export function IssuesPage() {
         search.hideProjects,
         listInput,
       );
-  const connections = useAtomValue(environmentSummaries.environmentsAtom);
   const targetIds = new Set(eligibleTargets.map((target) => target.environmentId));
   const leftOut = leftOutEnvironmentIds(
     connections.filter((connection) => targetIds.has(connection.environmentId)),
@@ -286,23 +403,21 @@ export function IssuesPage() {
         ),
       ),
   };
+  const targetsKey = JSON.stringify(targets);
   // Refreshing a list still loading would cancel it and start over, losing the scopes already read.
   useLiveRefresh(
     () => {
       if (!list.isPending) list.reload();
     },
-    { key: JSON.stringify(targets) },
+    { key: targetsKey },
   );
 
-  const [pagesAtom] = useState(() =>
-    Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
+  const { keys, held, setPages, groups, filterScopes } = useIssueRows(
+    list.answers,
+    targetsKey,
+    debouncedQuery,
+    search,
   );
-  const [pages, setPages] = useAtom(pagesAtom);
-  // A peer joining or leaving does not change the pages loaded for this machine.
-  const keys = new Map(
-    targets.map(({ environmentId, input }) => [environmentId, JSON.stringify(input)] as const),
-  );
-  const held = holdIssuePages(list.answers, pages, keys);
   const activeList = useRef<{ keys: typeof keys; readAnswers: typeof list.readAnswers } | null>(
     null,
   );
@@ -349,54 +464,6 @@ export function IssuesPage() {
       ]),
     );
   };
-
-  // Rows grouped per tracker account, so a tracker that cannot be read says so where its rows
-  // would be, and each tracker's rows carry on from their own cursors.
-  // The server names every tracker so the menu can switch hosts, but reads only the chosen one.
-  const chosenHost = search.host?.toLowerCase();
-  // A server older than `excludeProjectIds` still answers for hidden projects.
-  const shown =
-    chosenHost || hiddenProjects.size > 0
-      ? new Map(
-          [...held].map(([environmentId, page]) => [
-            environmentId,
-            {
-              ...page,
-              entries: page.entries.filter(
-                (entry) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: entry.projectId }),
-                  ),
-              ),
-              errors: page.errors.filter(
-                (error) =>
-                  !hiddenProjects.has(
-                    pullRequestProjectKey({ environmentId, id: error.projectId }),
-                  ),
-              ),
-              answer: {
-                ...page.answer,
-                scopes: page.answer.scopes?.filter(
-                  (scope) =>
-                    !hiddenProjects.has(
-                      pullRequestProjectKey({ environmentId, id: scope.projectId }),
-                    ),
-                ),
-                trackers: chosenHost
-                  ? page.answer.trackers.filter(
-                      (tracker) => tracker.host.toLowerCase() === chosenHost,
-                    )
-                  : page.answer.trackers,
-              },
-            },
-          ]),
-        )
-      : held;
-  const groups = groupIssues(shown, debouncedQuery, projects, search.order ?? "updated");
-  const filterScopes = issueFilterScopes(
-    shown,
-    projects.filter((project) => !hiddenProjects.has(pullRequestProjectKey(project))),
-  );
 
   const hostOptions = hostOptionsFor(
     [...held.values()].flatMap((page) => page.answer.trackers),
@@ -513,6 +580,7 @@ export function IssuesPage() {
       key: entry.key,
     });
   };
+  const selectEntryStable = useStableCallback(selectEntry);
 
   // A link into the page names an issue before any row was pressed.
   const urlNamedIssueRef = useRef(false);
@@ -677,7 +745,6 @@ export function IssuesPage() {
       ) : null}
       {groups.map((group) => {
         const presentation = issueTrackerPresentation(group.tracker.tracker);
-        const showScope = new Set(group.rows.map((row) => row.scope.toLowerCase())).size > 1;
         return (
           <section key={issueTrackerKey(group.tracker)} className="flex flex-col gap-1">
             <h2 className="flex min-w-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-medium text-muted-foreground">
@@ -721,24 +788,14 @@ export function IssuesPage() {
                 )}
               </p>
             ) : null}
-            {group.rows.map((row, index) => {
-              return (
-                <Fragment key={`${row.environmentId}:${issueEntryKey(row)}`}>
-                  {index > 0 ? <Separator /> : null}
-                  <IssueRow
-                    entry={row}
-                    selected={row === panelListEntry}
-                    showScope={showScope}
-                    showTracker={showTracker}
-                    {...(capableEnvironments.length > 1 && environmentLabels.has(row.environmentId)
-                      ? { environmentLabel: environmentLabels.get(row.environmentId) }
-                      : {})}
-                    onSelect={selectEntry}
-                    onIntent={prefetchEntry}
-                  />
-                </Fragment>
-              );
-            })}
+            <IssueGroupRows
+              rows={group.rows}
+              selectedRow={group.rows.find((row) => row === panelListEntry) ?? null}
+              showTracker={showTracker}
+              environmentLabels={capableEnvironments.length > 1 ? environmentLabels : null}
+              onSelect={selectEntryStable}
+              onIntent={prefetchEntry}
+            />
             {group.more.map((environmentId) => {
               const page = held.get(environmentId);
               const moreFailure = page ? issueMoreFailureForHost(page, group.tracker.host) : null;

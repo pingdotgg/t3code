@@ -1,3 +1,5 @@
+import { useTimestampFormat } from "./useMessageTimeFormatter";
+import { formatDateAndTime, formatShortDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -1236,6 +1238,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         })
       : NOT_SIGNED_IN,
   );
+  const timeFormat = useTimestampFormat();
   const noticeSettings = useAtomValue(
     signInNotice.type === "system_notice" && signInNotice.mcpSignIn !== undefined
       ? serverEnvironment.settingsValueAtom(props.environmentId)
@@ -1263,16 +1266,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const failureItem = row.projectedItem.item;
   if (failureItem.type === "error" && failureItem.status === "failed") {
     const warning = failureItem.failure.class === "usage_limit";
-    const timestamp = new Date(row.createdAt);
     const resetAt = failureItem.failure.resetAt;
     // The reset time is the viewer's local time; naming the zone keeps it unambiguous.
     const resetTime = resetAt
-      ? `${new Date(resetAt).toLocaleString(undefined, {
-          month: "short",
-          day: "numeric",
-          hour: "numeric",
-          minute: "2-digit",
-        })} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
+      ? `${formatShortDateAndTime(resetAt, timeFormat)} (${new Intl.DateTimeFormat().resolvedOptions().timeZone})`
       : null;
     const label = warning
       ? resetTime
@@ -1313,15 +1310,10 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               </Text>
             ) : null}
             <Text
-              accessibilityLabel={timestamp.toLocaleString()}
+              accessibilityLabel={formatDateAndTime(row.createdAt, timeFormat)}
               className="shrink-0 text-xs text-foreground-muted"
             >
-              {timestamp.toLocaleString(undefined, {
-                month: "short",
-                day: "numeric",
-                hour: "numeric",
-                minute: "2-digit",
-              })}
+              {formatShortDateAndTime(row.createdAt, timeFormat)}
             </Text>
           </View>
           {!warning ? (

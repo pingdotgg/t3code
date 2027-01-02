@@ -34,7 +34,7 @@ import { ScopedSettingSwitch } from "./components/ScopedSettingSwitch";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
 import { useProviderAccounts } from "./providers";
-import { updateUsageSources } from "./usageSources";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 import { UsageSourceSheet } from "./UsageSourcesSection";
 
 /** One usage source: its settings, where it is read, and removing it there. */
@@ -67,7 +67,7 @@ export function SettingsUsageSourceRouteScreen({
       destructive: true,
       onConfirm: () => {
         setRemoving(true);
-        void removeUsageSource(editable, updateUsageSources).then((outcome) => {
+        void removeUsageSource(editable, saveEnvironmentSettings).then((outcome) => {
           setRemoving(false);
           const failure = environmentWriteFailure(outcome, m);
           if (failure !== null) Dialog.alert(failure.title, failure.message);
@@ -97,7 +97,7 @@ export function SettingsUsageSourceRouteScreen({
                 label={gt`Enabled`}
                 targets={usageSourceSwitchTargets(row)}
                 write={(environment, on) =>
-                  setUsageSourceEnabled(row, environment, on, updateUsageSources)
+                  setUsageSourceEnabled(row, environment, on, saveEnvironmentSettings)
                 }
               />
               <ListRow

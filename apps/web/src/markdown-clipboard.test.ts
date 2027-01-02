@@ -444,6 +444,17 @@ describe("serializeRenderedMarkdownFragment", () => {
       "> Note:\n>\n> import os\n>\n>\n> def main():",
     );
   });
+
+  it("keeps a list with negative numbers one list", () => {
+    const list = new FakeElement("OL", [], { start: "-1" }).append(
+      new FakeElement("LI").append(new FakeText("alpha")),
+      new FakeElement("LI").append(new FakeText("beta")),
+      new FakeElement("LI", [], { value: "-5" }).append(new FakeText("gamma")),
+    );
+    const copied = serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(list)));
+    expect(copied).toBe("0. alpha\n0. beta\n0. gamma");
+    expect(elementsOf(readBack(copied)).map(textOf)).toEqual(["alpha", "beta", "gamma"]);
+  });
 });
 
 function renderedFormula(tex: string): FakeElement {
