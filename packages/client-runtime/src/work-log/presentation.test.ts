@@ -79,6 +79,14 @@ describe("liveThoughtLine", () => {
     ["***Checking*", "Checking"],
     ["***bold* and more**", "bold and more"],
     ["**bold *and***", "bold and"],
+    ["***Review **API** changes*", "Review API changes"],
+    ["***Review **API** changes* before release**", "Review API changes before release"],
+    ["***Review **API** changes", "Review API changes"],
+    ["***Review **API***", "Review API"],
+    ["***Check **/my dir/** now*", "Check /my dir/ now"],
+    ["***` ` changes*", "changes*"],
+    ["***a* ***b", "a b"],
+    ["***a ***b*", "a b"],
   ])("strips bold markers and keeps literal double asterisks in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });

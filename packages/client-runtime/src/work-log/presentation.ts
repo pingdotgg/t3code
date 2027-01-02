@@ -1226,19 +1226,53 @@ const isBlank = (char: string) => char === "" || /\s/.test(char);
 const isPunctuation = (char: string) => /[\p{P}\p{S}]/u.test(char);
 const isPathSeparator = (char: string) => char === "/" || char === "\\";
 const codeSpanPattern = /(?<!`)(`+)(?!`)[^]*?(?<!`)\1(?!`)/g;
+const codeOrStrikePattern = /`+|~~/g;
 const closingItalicPattern = /(?!\s)[^*\n]+(?<!\s)\*(?![\w*])/y;
+
+// Strips inline code/strikethrough markers, then removes each unclosed opening `*` left by `***`
+// when plainText's italic pass will not consume it.
+function dropUnclosedItalicStars(text: string, rawStars: number[]): string {
+  const stars: number[] = [];
+  let cleaned = "";
+  let from = 0;
+  let i = 0;
+  for (const match of text.matchAll(codeOrStrikePattern)) {
+    const start = match.index;
+    while (i < rawStars.length && rawStars[i]! < start) {
+      stars.push(cleaned.length + (rawStars[i]! - from));
+      i++;
+    }
+    cleaned += text.slice(from, start);
+    from = start + match[0].length;
+  }
+  while (i < rawStars.length) {
+    stars.push(cleaned.length + (rawStars[i]! - from));
+    i++;
+  }
+  cleaned += text.slice(from);
+  let result = "";
+  let kept = 0;
+  for (const star of stars) {
+    closingItalicPattern.lastIndex = star + 1;
+    if (closingItalicPattern.test(cleaned)) continue;
+    result += cleaned.slice(kept, star);
+    kept = star + 1;
+  }
+  return result + cleaned.slice(kept);
+}
 
 // Removes the `**` pairs Markdown reads as bold and keeps code spans, exponents (`2**3`) and
 // globstars (`src/**`). A pair whose ends could both be literal is bold around one word, or around
 // a path with no other asterisk in it (`**/my dir/**`), unless its paragraph has another globstar:
 // `**/*.ts, **/foo/** and dist/**` is three globs.
-function stripBoldMarkers(text: string): string {
-  if (!text.includes("**")) return text;
+function stripBoldAndCode(text: string): string {
+  if (!text.includes("**")) return text.replace(codeOrStrikePattern, "");
   const codeSpans = [...text.matchAll(codeSpanPattern)].map(
     (match) => [match.index, match.index + match[0].length] as const,
   );
   let codeSpan = 0;
-  const removed = new Map<number, number>();
+  const removed = new Set<number>();
+  const unclosedTripleStarts = new Set<number>();
   let pathPairs: number[] = [];
   let pathRuns: number[] = [];
   let openers: Array<{
@@ -1253,16 +1287,11 @@ function stripBoldMarkers(text: string): string {
   const endParagraph = () => {
     for (const opener of openers) {
       if (!opener.unclosed) continue;
-      let end = opener.end;
-      // Keep the third `*` only when plainText's italic pass will consume it with a closing `*`.
-      if (end - opener.index === 3) {
-        closingItalicPattern.lastIndex = end;
-        if (closingItalicPattern.test(text)) end = opener.index + 2;
-      }
-      removed.set(opener.index, end);
+      removed.add(opener.index);
+      if (opener.end - opener.index === 3) unclosedTripleStarts.add(opener.index);
     }
     if (pathRuns.every((index) => removed.has(index) || pathPairs.includes(index))) {
-      for (const index of pathPairs) removed.set(index, index + 2);
+      for (const index of pathPairs) removed.add(index);
     }
     openers = [];
     pathPairs = [];
@@ -1291,7 +1320,7 @@ function stripBoldMarkers(text: string): string {
       const aroundPath = opener.path && prev === "/" && !inner.includes("*");
       if (certain || !/\s/.test(inner) || aroundPath) {
         if (!certain && aroundPath) pathPairs.push(opener.index, index);
-        else removed.set(opener.index, opener.index + 2).set(index, index + 2);
+        else removed.add(opener.index).add(index);
         openers.pop();
         continue;
       }
@@ -1308,12 +1337,17 @@ function stripBoldMarkers(text: string): string {
   }
   endParagraph();
   let stripped = "";
+  const rawStars: number[] = [];
   let from = 0;
-  for (const [index, end] of [...removed].sort((a, b) => a[0] - b[0])) {
+  for (const index of [...removed].sort((a, b) => a - b)) {
     stripped += text.slice(from, index);
-    from = end;
+    if (unclosedTripleStarts.has(index)) rawStars.push(stripped.length);
+    from = index + 2;
   }
-  return stripped + text.slice(from);
+  const plain = stripped + text.slice(from);
+  return rawStars.length === 0
+    ? plain.replace(codeOrStrikePattern, "")
+    : dropUnclosedItalicStars(plain, rawStars);
 }
 
 // Every `[` before the same `]` fails alike, so brackets that are no link are matched and kept whole:
@@ -1327,8 +1361,7 @@ const unlinkedText = (markdown: string) =>
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
 
 const plainText = (unlinked: string) =>
-  stripBoldMarkers(unlinked)
-    .replace(/`+|~~/g, "")
+  stripBoldAndCode(unlinked)
     .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
     .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
     .replace(/\s+/g, " ");
