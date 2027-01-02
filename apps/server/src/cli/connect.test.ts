@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- CLI integration exercises the Node HTTP boundary.
 import * as NodeHttp from "node:http";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -63,7 +64,11 @@ it.effect("does not install the relay client when the user declines the managed 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))(
   "t3 connect unlink and status",
   (it) => {
-    const runConnect = (recordedPid: number, command: "unlink" | "status" = "unlink") =>
+    const runConnect = (
+      recordedPid: number,
+      command: "unlink" | "status" = "unlink",
+      newerDatabase = false,
+    ) =>
       Effect.gen(function* () {
         const requests: Array<string> = [];
         const warnings: Array<string> = [];
@@ -100,6 +105,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
             `${baseDir}/userdata/secrets/${CLOUD_CLI_DESIRED_LINK_SECRET}.bin`,
             "managed",
           );
+        }
+
+        if (newerDatabase) {
+          using db = new NodeSqlite.DatabaseSync(`${baseDir}/userdata/statev2.sqlite`);
+          db.exec(`CREATE TABLE effect_sql_migrations (
+              migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO effect_sql_migrations (migration_id, name) VALUES (9999, 'FutureMigration')`);
         }
 
         yield* runCliWith(["connect", command, "--base-dir", baseDir], {
@@ -144,6 +157,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer))
 
         assert.deepEqual(requests, []);
       }),
+    );
+
+    it.effect(
+      "status still reports local settings when a newer database prevents the live check",
+      () =>
+        Effect.gen(function* () {
+          const { requests, printed } = yield* runConnect(process.pid, "status", true);
+
+          assert.deepEqual(requests, []);
+          assert.include(printed, "Exposure: enabled");
+          assert.include(printed, "reachability was not checked");
+        }),
     );
 
     it.effect("status asks a running server to check reachability", () =>

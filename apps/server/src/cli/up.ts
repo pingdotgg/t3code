@@ -29,6 +29,7 @@ import {
   headlessFlag,
   linkEnvironmentForConnect,
   requireConnectAllowed,
+  requireDatabase,
   runCloudCommand,
   waitForReachability,
 } from "./connect.ts";
@@ -250,6 +251,8 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
   readonly yes: boolean;
   readonly headless: boolean;
 }) {
+  // The service it sets up runs this version, which could not start on a newer database.
+  yield* requireDatabase;
   const { baseDir } = yield* ServerConfig.ServerConfig;
   const service = yield* BootService.BootService;
   const connectHooks = yield* UpConnectHooks;

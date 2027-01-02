@@ -16,6 +16,8 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Console from "effect/Console";
+import * as Digest from "effect/crypto/Digest";
+import * as Mac from "effect/crypto/Mac";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Signature from "effect/crypto/Signature";
 import * as Duration from "effect/Duration";
@@ -60,6 +62,7 @@ import { relayUrlConfig } from "../cloud/publicConfig.ts";
 import * as RelayTracing from "../cloud/relayTracing.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ExternalLauncher from "../process/externalLauncher.ts";
 import {
   isProcessAlive,
@@ -316,6 +319,23 @@ type LiveCloudActionResult =
   | { readonly status: "succeeded" }
   | { readonly status: "failed"; readonly cause: Cause.Cause<unknown> };
 
+// Layers built while a command runs miss the log level its own layers are built with.
+const layerLogLevel = Layer.unwrap(
+  Effect.map(ServerConfig.ServerConfig, ({ logLevel }) =>
+    Layer.succeed(References.MinimumLogLevel, logLevel),
+  ),
+);
+
+// A desktop update can leave a database this CLI cannot open, so only what needs it opens it.
+const layerDatabase = SqlitePersistence.layerCliConfig.pipe(Layer.provide(layerLogLevel));
+const layerLiveServerAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(layerDatabase),
+  Layer.provide(layerLogLevel),
+);
+
+/** Fails when this CLI cannot open the database, before a command changes anything. */
+export const requireDatabase = Effect.void.pipe(Effect.provide(layerDatabase));
+
 const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const runtimeState = yield* readPersistedServerRuntimeState(config.serverRuntimeStatePath);
@@ -332,6 +352,7 @@ const runLiveCloudUnlink = Effect.fn("cloud.cli.run_live_unlink")(function* () {
       Effect.flatMap((client) => client.connect.unlink({ headers: {} })),
       Effect.timeout(CLOUD_CLI_LIVE_SERVER_TIMEOUT),
       Effect.scoped,
+      Effect.provide(layerLiveServerAuth),
     ),
   );
   return Exit.isSuccess(result)
@@ -354,6 +375,7 @@ const checkLiveReachability = Effect.fn("cloud.cli.check_live_reachability")(fun
     Effect.flatMap((client) => client.connect.checkReachability({ headers: {} })),
     Effect.timeout(CLOUD_CLI_REACHABILITY_TIMEOUT),
     Effect.scoped,
+    Effect.provide(layerLiveServerAuth),
     Effect.orElseSucceed(() => null),
   );
 });
@@ -543,8 +565,9 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
     | ServerSecretStore.ServerSecretStore
     | CliTokenManager.CloudCliTokenManager
     | RelayClient.RelayClient
-    | EnvironmentAuth.EnvironmentAuth
     | BootService.BootService
+    | Digest.Digest
+    | Mac.Mac
     | SecureRandom.SecureRandom
     | Signature.Signature
     | FileSystem.FileSystem
@@ -569,11 +592,11 @@ export const runCloudCommand = Effect.fn("cloud.cli.run_cloud_command")(function
       Layer.provide(ExternalLauncher.layer),
     ),
     RelayClient.layerCloudflared({ baseDir: config.baseDir }),
-    EnvironmentAuth.layerRuntime,
+    ServerEnvironment.layerIdentity,
     CliService.layer(config),
-    RelayTracing.layerHeadlessRelayClient.pipe(Layer.provide(ManagedPolicy.layer)),
+    RelayTracing.layerHeadlessRelayClient.pipe(Layer.provideMerge(ManagedPolicy.layer)),
   ).pipe(
-    Layer.provideMerge(ServerConfig.layer(config)),
+    Layer.provideMerge(ServerConfig.layer({ ...config, logLevel: minimumLogLevel })),
     Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
   );
   return yield* run.pipe(Effect.provide(layerRuntime));
