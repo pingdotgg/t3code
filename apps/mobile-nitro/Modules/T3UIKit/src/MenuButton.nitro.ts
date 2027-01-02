@@ -15,6 +15,8 @@ export * from "#nitro/MenuButton";
 export declare class MenuButton extends View {
   public constructor();
   items: NavigationFilter[];
+  /** Asked for the choices each time the menu opens, in place of `items`. */
+  setItemProvider(provider: (() => NavigationFilter[]) | undefined): void;
   accessibilityTitle: string;
   opensOnLongPress: boolean;
   /** Ignores touches, and is read as a disabled button. */

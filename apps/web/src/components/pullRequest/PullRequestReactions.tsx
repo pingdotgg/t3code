@@ -8,6 +8,7 @@ import type {
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -29,6 +30,64 @@ import {
 const PILL_CLASS =
   "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring";
 
+const ADD_REACTION_CLASS = cn(
+  PILL_CLASS,
+  "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
+);
+
+function ReactionPicker({
+  open,
+  onOpenChange,
+  shown,
+  onToggle,
+}: {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+  readonly shown: ReadonlyArray<PullRequestReaction>;
+  readonly onToggle: (content: PullRequestReactionContent, reacted: boolean) => void;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  return (
+    <Popover open={open} onOpenChange={onOpenChange}>
+      <PopoverTrigger
+        render={
+          <button type="button" aria-label={gt`Add a reaction`} className={ADD_REACTION_CLASS} />
+        }
+      >
+        <SmilePlusIcon aria-hidden className="size-3.5" />
+      </PopoverTrigger>
+      <PopoverPopup align="start" side="top" padding="compact">
+        <div className="flex items-center gap-0.5">
+          {PULL_REQUEST_REACTION_ORDER.map((content) => {
+            const reacted =
+              shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;
+            return (
+              <button
+                key={content}
+                type="button"
+                aria-pressed={reacted}
+                aria-label={pullRequestReactionName(content, messages)}
+                className={cn(
+                  "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  reacted &&
+                    "bg-primary/10 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
+                )}
+                onClick={() => {
+                  onOpenChange(false);
+                  onToggle(content, !reacted);
+                }}
+              >
+                <span aria-hidden>{pullRequestReactionEmoji(content)}</span>
+              </button>
+            );
+          })}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
+
 /** Reaction pills with a picker. `onReact` resolves to whether the host saved the change. */
 export function ReactionBar({
   reactions,
@@ -44,6 +103,9 @@ export function ReactionBar({
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  // A discussion draws this bar under every comment and most pickers are never opened, so a bar
+  // holds a plain button until its first press.
+  const [pickerMounted, setPickerMounted] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(reactions, pending);
@@ -88,51 +150,27 @@ export function ReactionBar({
         </SharedTooltipTrigger>
       ))}
 
-      {canReact ? (
-        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`Add a reaction`}
-                className={cn(
-                  PILL_CLASS,
-                  "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
-                )}
-              />
-            }
-          >
-            <SmilePlusIcon aria-hidden className="size-3.5" />
-          </PopoverTrigger>
-          <PopoverPopup align="start" side="top" padding="compact">
-            <div className="flex items-center gap-0.5">
-              {PULL_REQUEST_REACTION_ORDER.map((content) => {
-                const reacted =
-                  shown.find((reaction) => reaction.content === content)?.viewerHasReacted ?? false;
-                return (
-                  <button
-                    key={content}
-                    type="button"
-                    aria-pressed={reacted}
-                    aria-label={pullRequestReactionName(content, messages)}
-                    className={cn(
-                      "flex size-7 items-center justify-center rounded-md text-base outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-                      reacted &&
-                        "bg-primary/10 forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2",
-                    )}
-                    onClick={() => {
-                      setPickerOpen(false);
-                      void toggle(content, !reacted);
-                    }}
-                  >
-                    <span aria-hidden>{pullRequestReactionEmoji(content)}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </PopoverPopup>
-        </Popover>
-      ) : null}
+      {!canReact ? null : pickerMounted ? (
+        <ReactionPicker
+          open={pickerOpen}
+          onOpenChange={setPickerOpen}
+          shown={shown}
+          onToggle={(content, reacted) => void toggle(content, reacted)}
+        />
+      ) : (
+        <button
+          type="button"
+          aria-label={gt`Add a reaction`}
+          className={ADD_REACTION_CLASS}
+          onClick={() => {
+            // A popover that mounts open skips its opening animation, so it mounts closed first.
+            flushSync(() => setPickerMounted(true));
+            setPickerOpen(true);
+          }}
+        >
+          <SmilePlusIcon aria-hidden className="size-3.5" />
+        </button>
+      )}
     </div>
   );
 }

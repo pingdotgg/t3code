@@ -40,32 +40,45 @@ export type MenuItem = NavigationFilter;
 
 /**
  * A native menu over its parent's frame: lay it last inside a view drawn in JS. It opens on tap,
- * or with `onPress` set, on long press while a tap calls `onPress`.
+ * or with `onPress` set, on long press while a tap calls `onPress`. An `items` function runs only
+ * when the menu opens, for menus a list repeats on every row.
  */
 export function MenuOverlay(props: {
-  readonly items: ReadonlyArray<MenuItem>;
+  readonly items: ReadonlyArray<MenuItem> | (() => ReadonlyArray<MenuItem>);
   readonly onSelect: (id: string) => void;
   readonly onPress?: () => void;
   readonly accessibilityTitle?: string;
 }) {
-  const handlers = useRef({ onSelect: props.onSelect, onPress: props.onPress });
+  const { items, onSelect, onPress } = props;
+  const lazy = typeof items === "function";
+  const handlers = useRef({ items, onSelect, onPress });
   useLayoutEffect(() => {
-    handlers.current = { onSelect: props.onSelect, onPress: props.onPress };
+    handlers.current = { items, onSelect, onPress };
   });
-  const ref = useCallback((view: MenuButton | null) => {
-    if (view === null) return;
-    view.setOnSelect((id) => handlers.current.onSelect(id));
-    view.setOnPress(() => handlers.current.onPress?.());
-    return () => {
-      view.setOnSelect(undefined);
-      view.setOnPress(undefined);
-    };
-  }, []);
+  const ref = useCallback(
+    (view: MenuButton | null) => {
+      if (view === null) return;
+      view.setOnSelect((id) => handlers.current.onSelect(id));
+      view.setOnPress(() => handlers.current.onPress?.());
+      if (lazy) {
+        view.setItemProvider(() => {
+          const current = handlers.current.items;
+          return [...(typeof current === "function" ? current() : current)];
+        });
+      }
+      return () => {
+        if (lazy) view.setItemProvider(undefined);
+        view.setOnSelect(undefined);
+        view.setOnPress(undefined);
+      };
+    },
+    [lazy],
+  );
   return (
     <NativeMenuButton
-      items={props.items}
+      {...(lazy ? {} : { items })}
       accessibilityTitle={props.accessibilityTitle ?? ""}
-      opensOnLongPress={props.onPress !== undefined}
+      opensOnLongPress={onPress !== undefined}
       layout={OVERLAY_LAYOUT}
       ref={ref}
     />

@@ -90,14 +90,16 @@ export function ReactionPills(props: {
           <Icon name="face.smiling" size={15} color={theme.iconMuted} />
           <MenuOverlay
             accessibilityTitle={m(msg("Add a reaction"))}
-            items={PULL_REQUEST_REACTION_ORDER.map((content) => ({
-              id: content,
-              title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, m)}`,
-              group: m(msg({ context: "menu section, reaction choices" })`Reactions`),
-              on: shown.some(
-                (reaction) => reaction.content === content && reaction.viewerHasReacted,
-              ),
-            }))}
+            items={() =>
+              PULL_REQUEST_REACTION_ORDER.map((content) => ({
+                id: content,
+                title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, m)}`,
+                group: m(msg({ context: "menu section, reaction choices" })`Reactions`),
+                on: shown.some(
+                  (reaction) => reaction.content === content && reaction.viewerHasReacted,
+                ),
+              }))
+            }
             onSelect={(id) => {
               const content = PULL_REQUEST_REACTION_ORDER.find((value) => value === id);
               if (content === undefined) return;

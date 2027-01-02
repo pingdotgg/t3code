@@ -44,3 +44,34 @@ it("shows a reaction removed on the host after its toggle synced", async () => {
     .element(screen.getByRole("button", { name: "thumbs up, 1", exact: true }))
     .toHaveAttribute("aria-pressed", "false");
 });
+
+it("opens the picker on the first press of a bar that had none mounted", async () => {
+  state.send.mockReset();
+  state.send.mockResolvedValue({ _tag: "Success", value: undefined });
+  await using screen = await render(
+    <PullRequestReactionBar
+      environmentId={EnvironmentId.make("test")}
+      reference={{ projectId: ProjectId.make("project"), repository: "owner/repo", number: 1 }}
+      reactions={[]}
+      canReact={true}
+      onRefresh={() => {}}
+    />,
+  );
+  const add = screen.getByRole("button", { name: "Add a reaction", exact: true });
+  await expect.element(add).not.toHaveAttribute("aria-expanded");
+
+  await userEvent.click(add);
+  await expect.element(screen.getByRole("button", { name: "heart", exact: true })).toBeVisible();
+  await expect.element(add).toHaveAttribute("aria-expanded", "true");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(add).toHaveAttribute("aria-expanded", "false");
+  await expect.element(add).toHaveFocus();
+
+  await userEvent.click(add);
+  await userEvent.click(screen.getByRole("button", { name: "heart", exact: true }));
+  await expect
+    .element(screen.getByRole("button", { name: "heart, 1", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  expect(state.send).toHaveBeenCalledOnce();
+});

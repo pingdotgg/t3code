@@ -6,6 +6,7 @@ import android.view.ViewConfiguration
 import android.widget.Button
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
+import com.margelo.nitro.core.callSync
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.NativeView
 import com.margelo.nitro.renderer.NitroViewGroup
@@ -32,8 +33,13 @@ private constructor(
       nativeState.view.isEnabled = !value
     }
 
+  private var itemProvider: Callback<() -> Array<NavigationFilter>>? = null
   private var onSelectListener: Callback<(id: String) -> Unit>? = null
   private var onPressListener: Callback<() -> Unit>? = null
+
+  override fun setItemProvider(provider: Callback<() -> Array<NavigationFilter>>?) {
+    itemProvider = provider
+  }
 
   override fun setOnSelect(listener: Callback<(id: String) -> Unit>?) {
     onSelectListener = listener
@@ -43,7 +49,12 @@ private constructor(
     onPressListener = listener
   }
 
-  private fun showPopup() {
+  private fun resolveItems(): Array<NavigationFilter> {
+    val provider = itemProvider ?: return items
+    return runCatching { provider.callSync() }.getOrDefault(emptyArray())
+  }
+
+  private fun showPopup(items: Array<NavigationFilter> = resolveItems()) {
     val sections = filterMenuSections(items.toList())
     val view = nativeState.view
     // A menu over a whole row belongs to the value at the row's end.
@@ -71,9 +82,10 @@ private constructor(
       }
     }
     view.setOnLongClickListener {
-      if (opensOnLongPress && items.isNotEmpty()) {
+      val items = if (opensOnLongPress) resolveItems() else emptyArray()
+      if (items.isNotEmpty()) {
         longPressed = true
-        showPopup()
+        showPopup(items)
         true
       } else {
         false

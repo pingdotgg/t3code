@@ -14,6 +14,7 @@ import type {
   PullRequestReaction,
   PullRequestReactionContent,
 } from "@t3tools/contracts/pullRequest";
+import type { MenuAction } from "@react-native-menu/menu";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -30,6 +31,40 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 
 const PILL = "min-h-8 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-70";
+
+const reactionMenus = new Map<string, MenuAction[]>();
+
+function reactionTitle(
+  content: PullRequestReactionContent,
+  messages: ReturnType<typeof useMessages>,
+) {
+  return `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, messages)}`;
+}
+
+/**
+ * Comments with the same checkmarks share one list: the native menu prepares a list once,
+ * whatever the number of comments showing it, and builds its items when it opens.
+ */
+function reactionMenu(
+  locale: string,
+  messages: ReturnType<typeof useMessages>,
+  shown: ReadonlyArray<PullRequestReaction>,
+): MenuAction[] {
+  const reacted = PULL_REQUEST_REACTION_ORDER.filter((content) =>
+    shown.some((reaction) => reaction.content === content && reaction.viewerHasReacted),
+  );
+  const key = [locale, ...reacted].join();
+  const cached = reactionMenus.get(key);
+  // Translations can arrive after the locale is known; one title tells a list built before them.
+  if (cached?.[0]?.title === reactionTitle("thumbs-up", messages)) return cached;
+  const menu = PULL_REQUEST_REACTION_ORDER.map((content): MenuAction => ({
+    id: content,
+    title: reactionTitle(content, messages),
+    state: reacted.includes(content) ? "on" : "off",
+  }));
+  reactionMenus.set(key, menu);
+  return menu;
+}
 
 /** Reaction pills for any subject; `onReact` resolves false when the host refused the change. */
 export function ReactionPills(props: {
@@ -77,15 +112,7 @@ export function ReactionPills(props: {
       {props.canReact ? (
         <Menu
           accessibilityLabel={gt`Add a reaction`}
-          actions={PULL_REQUEST_REACTION_ORDER.map((content) => ({
-            id: content,
-            title: `${pullRequestReactionEmoji(content)}  ${pullRequestReactionName(content, messages)}`,
-            state: shown.some(
-              (reaction) => reaction.content === content && reaction.viewerHasReacted,
-            )
-              ? ("on" as const)
-              : ("off" as const),
-          }))}
+          actions={reactionMenu(locale, messages, shown)}
           onPressAction={({ nativeEvent }) => {
             const content = PULL_REQUEST_REACTION_ORDER.find((id) => id === nativeEvent.event);
             if (!content) return;
