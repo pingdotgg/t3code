@@ -394,7 +394,13 @@ it.effect("sql: blocked tool calls hold settlement until the user opens the thre
     yield* createRun(answered, "completed", 1, { permissionDenied: true });
     const answer = yield* createRun(answered, "completed", 2);
 
+    const captain = yield* createThread("captain", {
+      captain: { promotedAt: DateTime.formatIso(old) },
+    });
+
     const candidates = yield* store.getSettlementCandidates();
+    // The sweep skips captains, so it has to be able to tell.
+    assert.isDefined(candidates.find((thread) => thread.id === captain)?.captain);
     const settles = (threadId: ThreadId) =>
       ThreadSettlementService.resolveAutoSettlementAt({
         thread: candidates.find((thread) => thread.id === threadId)!,
@@ -907,4 +913,68 @@ it.effect("sql: settlement candidate sweep walks active shell index without temp
       [newer],
     );
   }).pipe(Effect.provide(layerSql)),
+);
+
+it.effect("auto-settle keeps a watched pull request and its held wake", () =>
+  Effect.gen(function* () {
+    // Set before the layer builds, or its periodic work replays every tick up to now.
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    yield* Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const watch = {
+        startedAt: DateTime.formatIso(old),
+        headSha: "abc123",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: DateTime.formatIso(old),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const threadId = yield* createThread("auto-settle-watched", {
+        pullRequests: [{ ...pullRequestLink(42), watch }],
+      });
+      yield* createRun(threadId, "completed", 1);
+      const wakeRunId = yield* createRun(threadId, "queued", 2, { queueHeld: true });
+      yield* store.apply({
+        id: EventId.make(`event:message:${wakeRunId}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: old,
+        payload: {
+          createdBy: "agent",
+          creationSource: "server",
+          id: MessageId.make(`message:${wakeRunId}`),
+          threadId,
+          runId: wakeRunId,
+          nodeId: null,
+          role: "user",
+          text: "Automatic wake",
+          attachments: [],
+          streaming: false,
+          scheduledTaskId: ScheduledTaskId.make("task:watched"),
+          createdAt: old,
+          updatedAt: old,
+        },
+      });
+
+      const rejected = yield* orchestrator
+        .dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make("auto-settle:watched"),
+          threadId,
+          snapshotAt: (yield* store.getThread(threadId)).updatedAt,
+          settledAt: old,
+        })
+        .pipe(Effect.flip);
+      assert.instanceOf(rejected, Orchestrator.OrchestratorDispatchError);
+
+      const projection = yield* store.getThreadProjection(threadId);
+      assert.isNull(projection.thread.settledOverride);
+      assert.isDefined(projection.thread.pullRequests?.[0]?.watch);
+      assert.equal(projection.runs.find((run) => run.id === wakeRunId)?.status, "queued");
+    }).pipe(Effect.provide(makeMcpTestBaseLayer()));
+  }),
 );
