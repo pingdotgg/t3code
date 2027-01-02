@@ -124,6 +124,9 @@ const RTF_CODE_PAGES = new Map([
   [28605, "iso-8859-15"],
   [54936, "gb18030"],
   [65001, "utf-8"],
+  // RTF numbers are signed 16-bit, so writers such as HxD store 54936 and 65001 as negatives.
+  [54936 - 65536, "gb18030"],
+  [65001 - 65536, "utf-8"],
 ]);
 
 export type RtfDecoder = { readonly decode: (bytes: Uint8Array) => string };
