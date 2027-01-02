@@ -1292,7 +1292,12 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
           );
           return Component.noop;
         }
-        const send = api.sendPrompt(input).pipe(
+        const sendingKey = queuedKey ?? directKey;
+        const send = (
+          sendingKey === undefined
+            ? api.sendPrompt(input)
+            : api.keepSending(sendingKey, api.sendPrompt(input))
+        ).pipe(
           Effect.tap(() => reloadSkills),
           Effect.match({
             onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
@@ -12792,6 +12797,16 @@ export const ComposerNoDeps = ComposerDef.make({
               return ComposerMessage.PausedTyping();
             }),
           ),
+        ),
+      persistKey !== null &&
+        model.unsavedEdits === 0 &&
+        model.saveRefused !== true &&
+        Subscription.make("draft-edits-saved", persistKey, (key) =>
+          Stream.fromEffect(
+            Effect.gen(function* () {
+              yield* (yield* ComposerApi.ComposerApi).dropUnsavedEdits(key);
+            }),
+          ).pipe(Stream.drain),
         ),
       persistKey !== null &&
         Subscription.make("draft-save-on-close", persistKey, (key) =>

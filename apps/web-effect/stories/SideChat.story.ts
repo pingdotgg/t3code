@@ -12,6 +12,8 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
+import * as Deferred from "effect/Deferred";
+import type { CommandsOptions } from "../testkit/server/Commands.ts";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { DrawChatMarkdown } from "../src/lib/wordsMarkdown.ts";
@@ -151,6 +153,7 @@ const sideChatTurn = {
 const openSideChat = (
   sideTurn: typeof sideChatTurn = sideChatTurn,
   desktop?: PlayAppOptions["desktop"],
+  commands?: CommandsOptions,
 ) =>
   Layer.mergeAll(
     makePlayApp({
@@ -165,6 +168,7 @@ const openSideChat = (
         }),
       },
       primary: {
+        ...(commands === undefined ? {} : { commands }),
         shell: {
           threads: [
             thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" }),
@@ -497,4 +501,45 @@ it.effect(
       const { local = {} } = yield* storedLocally;
       assert.include(local["t3code:composer-drafts:v1"] ?? "", "Check the clamp bounds");
     }).pipe(Effect.provide(openSideChat({ runs: [], messages: [], visibleTurnItems: [] }))),
+);
+
+const messageArrives = Deferred.makeUnsafe<void>();
+
+it.effect(
+  "closing a side chat while its first message is on its way keeps the side chat, as apps/web (#70038)",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.expect(sidePrompt).toExist();
+      yield* play.mounted(sidePrompt, MountPromptEditor, edited("Check the clamp bounds"));
+      yield* play.keydown(sidePrompt, "Enter", { code: "Enter" });
+      yield* play.mounted(sidePrompt, MountPromptEditor, {
+        _tag: "SubmitRequested",
+        seq: 1,
+        value: "Check the clamp bounds",
+        cursor: 22,
+      });
+      assert.lengthOf(server.commands.messages(), 1);
+      yield* play.click(closeSideChat);
+      yield* play.expect(sideChatTab).toBeAbsent();
+      yield* Deferred.succeed(messageArrives, undefined);
+      yield* TestClock.adjust("300 millis");
+      assert.isDefined(server.shell.thread(SIDE));
+      assert.deepStrictEqual(
+        server.commands.messages().map((message) => message.text),
+        ["Check the clamp bounds"],
+      );
+      // The sent message is not left behind as a draft.
+      const { local = {} } = yield* storedLocally;
+      assert.notInclude(local["t3code:composer-drafts:v1"] ?? "", "Check the clamp bounds");
+    }).pipe(
+      Effect.provide(
+        openSideChat({ runs: [], messages: [], visibleTurnItems: [] }, undefined, {
+          decide: (command) =>
+            command.type === "message.dispatch" ? Deferred.await(messageArrives) : Effect.void,
+        }),
+      ),
+    ),
 );
