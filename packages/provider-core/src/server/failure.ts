@@ -395,14 +395,19 @@ function replaceUnsafeControlCharacters(value: string): string {
   return sanitized.join("");
 }
 
+// A cookie value may be quoted (escaped inside JSON) or left unterminated by truncation.
+const COOKIE_VALUE = String.raw`(?:\\?"[^"]*"|\\?'[^']*'|[^\s;,"']+|\\?["'][^\s;,"']+)?`;
+const COOKIE_NAME = String.raw`[^\s;,"'=]+`;
+const COOKIE_HEADER_VALUE = new RegExp(
+  String.raw`((?<![\w-])(?:set-)?cookie["']?\s*[:=]\s*["']?)${COOKIE_NAME}(?:=${COOKIE_VALUE})?(?:;\s*${COOKIE_NAME}=${COOKIE_VALUE})*`,
+  "giu",
+);
+
 function redactProviderFailureText(value: string): string {
   return replaceUnsafeControlCharacters(value)
     .replace(/\bhttps?:\/\/[^\s<>"']+/giu, redactUrl)
     .replace(/\b(Bearer|Basic)\s+[^\s,;]+/giu, "$1 [REDACTED]")
-    .replace(
-      /((?<![\w-])(?:set-)?cookie["']?\s*[:=]\s*["']?)[^\s;,"']+(?:;\s*[^\s;,"'=]+=[^\s;,"']*)*/giu,
-      "$1[REDACTED]",
-    )
+    .replace(COOKIE_HEADER_VALUE, "$1[REDACTED]")
     .replace(
       /(["'][\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)["']\s*:\s*["'])[^"']*(["'])/giu,
       "$1[REDACTED]$2",
