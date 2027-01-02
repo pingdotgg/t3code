@@ -12861,5 +12861,8 @@
   "8f9738d294fca573": ["“", ["title"], "” will move to Settings → Archive."],
   "af806590f5752d2e": "These threads will move to Settings → Archive.",
   "806b472e3a8c9649": "Archive",
-  "024836ca0705c167": ["“", ["title"], "” will move out of your pinned section."]
+  "024836ca0705c167": ["“", ["title"], "” will move out of your pinned section."],
+  "97b1c933652c3404": "The connection dropped before the tasks loaded.",
+  "5c8385206c044a41": "Can't run",
+  "317de69d0b76a9ae": ["Paused · ", ["schedule"]]
 }

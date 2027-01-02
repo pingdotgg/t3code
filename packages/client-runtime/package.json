@@ -57,6 +57,8 @@
     "./typed-text": "./src/typedText.ts",
     "./clock-format": "./src/clockFormat.ts",
     "./state/thread-confirmations": "./src/state/threadConfirmations.ts",
+    "./scheduled-task-runs": "./src/scheduledTaskRuns.ts",
+    "./scheduled-task-list": "./src/scheduledTaskList.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./color-picker": "./src/colorPicker.ts",
     "./hex-color": "./src/hexColor.ts",

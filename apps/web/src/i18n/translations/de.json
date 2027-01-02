@@ -13657,5 +13657,8 @@
   "8f9738d294fca573": ["„", ["title"], "“ wird nach Einstellungen → Archiv verschoben."],
   "af806590f5752d2e": "Diese Threads werden nach Einstellungen → Archiv verschoben.",
   "806b472e3a8c9649": "Archivieren",
-  "024836ca0705c167": ["„", ["title"], "“ wird aus deinem Bereich „Angeheftet“ entfernt."]
+  "024836ca0705c167": ["„", ["title"], "“ wird aus deinem Bereich „Angeheftet“ entfernt."],
+  "97b1c933652c3404": "Die Verbindung brach ab, bevor die Aufgaben geladen waren.",
+  "5c8385206c044a41": "Kann nicht laufen",
+  "317de69d0b76a9ae": ["Pausiert · ", ["schedule"]]
 }

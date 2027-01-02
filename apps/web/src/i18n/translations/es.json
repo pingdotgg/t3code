@@ -13409,5 +13409,8 @@
   "8f9738d294fca573": ["“", ["title"], "” pasará a Ajustes → Archivados."],
   "af806590f5752d2e": "Estos hilos pasarán a Ajustes → Archivados.",
   "806b472e3a8c9649": "Archivar",
-  "024836ca0705c167": ["“", ["title"], "” saldrá de tu sección de fijados."]
+  "024836ca0705c167": ["“", ["title"], "” saldrá de tu sección de fijados."],
+  "97b1c933652c3404": "La conexión se cortó antes de que se cargaran las tareas.",
+  "5c8385206c044a41": "No se puede ejecutar",
+  "317de69d0b76a9ae": ["En pausa · ", ["schedule"]]
 }

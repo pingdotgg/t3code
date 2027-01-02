@@ -1,3 +1,10 @@
+import {
+  scheduledTaskList,
+  scheduledTaskListProblem,
+  scheduledTaskScheduleLine,
+} from "@t3tools/client-runtime/scheduled-task-list";
+import { scheduledTaskLastRun } from "@t3tools/client-runtime/scheduled-task-runs";
+import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import {
@@ -43,6 +50,7 @@ import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MAX_WEBHOOK_FILTERS,
   type ScheduledTask,
+  scheduledTaskThreadMode,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
 } from "@t3tools/contracts/scheduledTask";
@@ -51,10 +59,9 @@ import {
   resolveReportedProviderEnabled,
 } from "@t3tools/contracts/settings";
 import { resolvePastedPath } from "@t3tools/shared/path";
-import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg } from "gt-i18n";
-import { Fragment, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -63,7 +70,12 @@ import { m as mNow, type MessageResolver, useLocale, useMessages } from "../../i
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import {
+  environmentSession,
+  useEnvironmentsWithScope,
+  serverEnvironment,
+  useEnvironmentScope,
+} from "../../state/server.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
@@ -73,16 +85,30 @@ import { Pressable } from "../../ui/Pressable.tsx";
 import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { Switch } from "../../ui/Switch.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { copyText, pickDate, showAlert } from "../../ui/uikit.ts";
+import { alert, copyText, pickDate, showAlert } from "../../ui/uikit.ts";
 import { openModelPickerForDraft, RUNTIME_MODE_CHOICES } from "../modelPicker/ModelPicker.tsx";
 import { buildModelOptions, findModelOption } from "../modelPicker/modelOptions.ts";
-import { ActionRow, Note, SettingsPage, TextBlock, ValueRow } from "./controls.tsx";
+import {
+  ActionRow,
+  Note,
+  SETTINGS_SECTION_GAP,
+  SettingsPage,
+  StatusRow,
+  TextBlock,
+  ValueRow,
+} from "./controls.tsx";
 import { EllipsisMenu } from "./EllipsisMenu.tsx";
-import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
+import {
+  type SettingsTarget,
+  settingsTargetsAtom,
+  SettingsFilterBar,
+  useSettingsScopeFilter,
+} from "./EnvironmentPicker.tsx";
 import {
   changeDraftProject,
   createDraft,
   editDraft,
+  hasScheduledTaskDraftChanges,
   readScheduledTaskEditorSession,
   rebaseScheduledTaskEditorSession,
   resolveWorktreeBranchLabel,
@@ -92,6 +118,7 @@ import {
   updateScheduledTaskEditorDraft,
   withImplicitFastModeSelection,
   type ScheduledTaskDraft,
+  type ScheduledTaskEditorSession,
 } from "./scheduledTaskDraft.ts";
 import {
   DAYS,
@@ -105,6 +132,7 @@ import {
   type ScheduleDraft,
   toggleWeekday,
 } from "./scheduledTaskForm.ts";
+import { useLeaveGuard } from "./useGuardedDraft.ts";
 import {
   useScheduledTaskBranches,
   useScheduledTaskDestinationLabel,
@@ -131,24 +159,39 @@ function alertFailure(title: string, result: AtomCommandResult<unknown, unknown>
 
 export function ScheduledTasksScreen() {
   const m = useMessages();
-  const targets = useAtomValue(settingsTargetsAtom);
+  const { availableTargets, selectedTargets, projectGroups, selectedProjectKey } =
+    useSettingsScopeFilter();
+  const projects =
+    selectedProjectKey === null
+      ? null
+      : (projectGroups
+          .find((group) => group.key === selectedProjectKey)
+          ?.members.map((member) => member.project) ?? []);
+  const targets = selectedTargets.filter(
+    (target) =>
+      projects === null ||
+      projects.some((project) => project.environmentId === target.environmentId),
+  );
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(timer);
   }, []);
   return (
-    <SettingsPage lazy>
-      {targets.length === 0 ? (
-        <Note>{m(msg("Connect an environment to view and create scheduled tasks."))}</Note>
-      ) : null}
-      {targets.map((target) => (
-        <Fragment key={target.environmentId}>
-          <EnvironmentTasks target={target} now={now} />
-          <EnvironmentTaskTemplates target={target} />
-        </Fragment>
-      ))}
-    </SettingsPage>
+    <View layout={{ flex: 1 }}>
+      <SettingsFilterBar title={m(msg("Scheduled tasks"))} />
+      <SettingsPage lazy>
+        {targets.length === 0 ? (
+          <Note>
+            {availableTargets.length === 0
+              ? m(msg("Connect an environment to view and create scheduled tasks."))
+              : m(msg("No environments match these filters. Change the filter above."))}
+          </Note>
+        ) : (
+          <TaskList environments={targets} now={now} projects={projects} />
+        )}
+      </SettingsPage>
+    </View>
   );
 }
 
@@ -168,28 +211,111 @@ function taskSummary(
     : schedule;
 }
 
-function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now: number }) {
+/** Every task of the environments in the filter, each once. */
+function TaskList(props: {
+  readonly environments: ReadonlyArray<SettingsTarget>;
+  readonly now: number;
+  /** The selected project's checkouts; null lists every task. */
+  readonly projects: Parameters<typeof scheduledTaskList>[2];
+}) {
+  const m = useMessages();
+  const navigation = useNavigation<Navigation>();
+  const { environments, projects } = props;
+  const live = useAtomValue(
+    serverEnvironment.scheduledTasksLiveAcross(
+      JSON.stringify(environments.map((environment) => environment.environmentId)),
+    ),
+  );
+  const { rows, failures, loading, empty } = scheduledTaskList(environments, live, projects);
+  // The form's environment picker moves a new task elsewhere.
+  const permitted = useEnvironmentsWithScope(environments, AuthOrchestrationOperateScope);
+  const target = environments.find((entry) => permitted.has(entry.environmentId));
+  return (
+    <View layout={{ gap: SETTINGS_SECTION_GAP }}>
+      <GroupedSection separated>
+        {failures.map(({ environment, failure }) => (
+          <StatusRow
+            key={`failed:${environment.environmentId}`}
+            title={environment.label}
+            line={m(msg("Could not load tasks"))}
+            onPress={() => alert(environment.label, scheduledTaskListProblem(failure, m))}
+          />
+        ))}
+        {rows.map(({ environment, task, timeZone }) => (
+          <TaskRow
+            key={`${environment.environmentId}:${task.id}`}
+            environmentId={environment.environmentId}
+            environmentLabel={environments.length > 1 ? environment.label : null}
+            task={task}
+            timeZone={timeZone}
+            now={props.now}
+          />
+        ))}
+        {loading ? (
+          <TextBlock key="loading" lines={[m(msg("Loading tasks…"))]} />
+        ) : rows.length === 0 && failures.length === 0 ? (
+          <TextBlock
+            key="empty"
+            lines={[
+              projects === null
+                ? m(msg("No scheduled tasks yet."))
+                : m(msg("No tasks in this project.")),
+            ]}
+          />
+        ) : null}
+        {target === undefined ? null : (
+          <ActionRow
+            key="new"
+            icon="plus"
+            title={m(msg("New scheduled task"))}
+            onPress={() =>
+              navigation.push("ScheduledTask", {
+                environmentId: target.environmentId,
+                taskId: null,
+              })
+            }
+          />
+        )}
+      </GroupedSection>
+      {empty && target !== undefined ? (
+        <GroupedSection separated title={m(msg("Start from an example"))}>
+          {SCHEDULED_TASK_TEMPLATES.map((template) => (
+            <StatusRow
+              key={template.id}
+              title={m(template.title)}
+              line={m(template.badge)}
+              onPress={() =>
+                navigation.push("ScheduledTask", {
+                  environmentId: target.environmentId,
+                  taskId: null,
+                  templateId: template.id,
+                })
+              }
+            />
+          ))}
+        </GroupedSection>
+      ) : null}
+    </View>
+  );
+}
+
+function TaskRow(props: {
+  readonly environmentId: EnvironmentId;
+  /** Null while the list shows one environment, which leaves the line to the next run. */
+  readonly environmentLabel: string | null;
+  readonly task: ScheduledTask;
+  readonly timeZone: string | undefined;
+  readonly now: number;
+}) {
+  const { environmentId, task } = props;
   const m = useMessages();
   const locale = useLocale();
   const theme = useTheme();
   const navigation = useNavigation<Navigation>();
-  const environmentId = props.target.environmentId;
-  const result = useAtomValue(tasksAtom(environmentId));
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const data = AsyncResult.getOrElse(result, () => null);
-  const tasks = data?.tasks ?? [];
-  const status =
-    result._tag === "Failure"
-      ? Cause.hasInterruptsOnly(result.cause)
-        ? m(msg("The connection dropped before the tasks loaded."))
-        : m(msg("Could not load scheduled tasks."))
-      : data === null
-        ? m(msg("Loading tasks…"))
-        : tasks.length === 0
-          ? m(msg("No scheduled tasks yet."))
-          : null;
+  const lastRun = scheduledTaskLastRun(task);
 
-  const act = async (task: ScheduledTask, action: "run" | "toggle" | "delete") => {
+  const act = async (action: "run" | "toggle" | "delete") => {
     const input = { id: task.id };
     const outcome =
       action === "run"
@@ -215,139 +341,104 @@ function EnvironmentTasks(props: { readonly target: SettingsTarget; readonly now
       outcome,
     );
   };
-  const edit = (task: ScheduledTask) =>
-    navigation.push("ScheduledTask", { environmentId, taskId: task.id });
+  const edit = () => navigation.push("ScheduledTask", { environmentId, taskId: task.id });
 
   return (
-    <GroupedSection title={props.target.label}>
-      {status === null ? null : (
-        <TextBlock
-          key="status"
-          lines={[status]}
-          {...(result._tag === "Failure" ? { tone: "danger" as const } : {})}
-        />
-      )}
-      {tasks.map((task) => (
-        <View
-          key={task.id}
-          layout={{
-            flexDirection: "row",
-            alignItems: "flex-start",
-            gap: 4,
-            paddingLeft: 18,
-            paddingRight: 10,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          <Pressable onPress={() => edit(task)} layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={17} color={theme.foreground} numberOfLines={1} iosRenderer="label">
-              {task.title}
+    <View
+      layout={{
+        flexDirection: "row",
+        alignItems: "flex-start",
+        gap: 4,
+        paddingLeft: 18,
+        paddingRight: 10,
+        paddingTop: 12,
+        paddingBottom: 12,
+      }}
+    >
+      <Pressable onPress={edit} layout={{ flex: 1, gap: 4 }}>
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text
+            fontSize={17}
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+            layout={{ flex: 1 }}
+          >
+            {task.title}
+          </Text>
+          {lastRun === null ? null : (
+            <Text fontSize={14} color={lastRun.failed ? theme.danger : theme.secondary}>
+              {m(lastRun.label)}
             </Text>
-            <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {taskSummary(task, data?.timeZone, props.now, m, locale)}
-            </Text>
-            {task.blockedByPolicy ? (
-              <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-                {task.blockedByPolicy}
-              </Text>
-            ) : null}
-            {task.lastRunError ? (
-              <Text fontSize={14} color={theme.danger} numberOfLines={2}>
-                {m(msg`Last run failed: ${{ error: task.lastRunError }}`)}
-              </Text>
-            ) : null}
-          </Pressable>
-          <EllipsisMenu
-            accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
-            items={[
-              { id: "edit", title: m(msg("Edit")) },
-              {
-                id: "toggle",
-                title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
-                disabled: !canOperate,
-              },
-              ...(task.schedule.type === "webhook"
-                ? []
-                : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
-              { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
-            ]}
-            onSelect={(id) => {
-              if (id === "edit") edit(task);
-              else if (id === "delete") {
-                void showAlert(m(msg("Delete task?")), task.title, [
-                  { title: m(msg("Cancel")), style: "cancel" },
-                  { title: m(msg("Delete")), style: "destructive" },
-                ]).then((choice) => {
-                  if (choice === 1) void act(task, "delete");
-                });
-              } else if (id === "toggle" || id === "run") void act(task, id);
-            }}
-          />
+          )}
         </View>
-      ))}
-      {canOperate ? (
-        <ActionRow
-          key="new"
-          icon="plus"
-          title={m(msg("New scheduled task"))}
-          onPress={() => navigation.push("ScheduledTask", { environmentId, taskId: null })}
-        />
-      ) : null}
-    </GroupedSection>
-  );
-}
-
-/** Starting points while an environment has no tasks; each opens the editor prefilled. */
-function EnvironmentTaskTemplates(props: { readonly target: SettingsTarget }) {
-  const m = useMessages();
-  const theme = useTheme();
-  const navigation = useNavigation<Navigation>();
-  const environmentId = props.target.environmentId;
-  const data = AsyncResult.getOrElse(useAtomValue(tasksAtom(environmentId)), () => null);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  if (data === null || data.tasks.length > 0 || !canOperate) return null;
-  return (
-    <GroupedSection title={m(msg("Start from an example"))}>
-      {SCHEDULED_TASK_TEMPLATES.map((template) => (
-        <View
-          key={template.id}
-          layout={{
-            flexDirection: "row",
-            alignItems: "center",
-            gap: 8,
-            paddingLeft: 18,
-            paddingRight: 10,
-            paddingTop: 12,
-            paddingBottom: 12,
-          }}
-        >
-          <View layout={{ flex: 1, gap: 4 }}>
-            <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
-              {m(template.title)}
+        {props.environmentLabel !== null ? (
+          <View layout={{ flexDirection: "row", gap: 4 }}>
+            <Text
+              fontSize={14}
+              color={theme.secondary}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flexShrink: 1, minWidth: 0 }}
+            >
+              {props.environmentLabel}
             </Text>
-            <Text fontSize={14} color={theme.secondary} numberOfLines={2}>
-              {m(template.description)}
-            </Text>
-            <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-              {m(template.badge)}
+            <Text
+              fontSize={14}
+              color={theme.secondary}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              layout={{ flexShrink: 0, maxWidth: "85%" }}
+            >
+              {`· ${scheduledTaskScheduleLine(task, describeSchedule(task, props.timeZone, m, locale), m)}`}
             </Text>
           </View>
-          <Button
-            label={m(msg("Use template"))}
-            tone="text"
-            compact
-            onPress={() =>
-              navigation.push("ScheduledTask", {
-                environmentId,
-                taskId: null,
-                templateId: template.id,
-              })
-            }
-          />
-        </View>
-      ))}
-    </GroupedSection>
+        ) : (
+          <Text fontSize={14} color={theme.secondary} numberOfLines={1} ellipsizeMode="tail">
+            {task.blockedByPolicy ?? taskSummary(task, props.timeZone, props.now, m, locale)}
+          </Text>
+        )}
+      </Pressable>
+      <EllipsisMenu
+        accessibilityTitle={m(msg`Actions for ${{ title: task.title }}`)}
+        items={[
+          ...(lastRun?.error ? [{ id: "error", title: m(msg("Show last error")) }] : []),
+          ...(task.blockedByPolicy ? [{ id: "blocked", title: m(msg("Why it can't run")) }] : []),
+          { id: "edit", title: m(msg("Edit")) },
+          ...(task.threadId !== null && scheduledTaskThreadMode(task) !== "new_thread"
+            ? [{ id: "thread", title: m(msg("Open thread")) }]
+            : []),
+          {
+            id: "toggle",
+            title: task.enabled ? m(msg("Pause")) : m(msg("Resume")),
+            disabled: !canOperate,
+          },
+          ...(task.schedule.type === "webhook"
+            ? []
+            : [{ id: "run", title: m(msg("Run now")), disabled: !canOperate }]),
+          { id: "delete", title: m(msg("Delete")), destructive: true, disabled: !canOperate },
+        ]}
+        onSelect={(id) => {
+          if (id === "error") alert(m(msg("Last run failed")), lastRun?.error ?? "");
+          else if (id === "blocked") alert(task.title, task.blockedByPolicy ?? "");
+          else if (id === "thread" && task.threadId !== null) {
+            openAppLink({
+              kind: "thread",
+              environmentId,
+              threadId: task.threadId,
+            });
+          } else if (id === "edit") edit();
+          else if (id === "delete") {
+            void showAlert(m(msg("Delete task?")), task.title, [
+              { title: m(msg("Cancel")), style: "cancel" },
+              { title: m(msg("Delete")), style: "destructive" },
+            ]).then((choice) => {
+              if (choice === 1) void act("delete");
+            });
+          } else if (id === "toggle" || id === "run") void act(id);
+        }}
+      />
+    </View>
   );
 }
 
@@ -465,6 +556,9 @@ function newTaskDraft(
       };
 }
 
+/** Drafts of editors that closed unsaved, until their task is opened again. */
+const heldSessions = new Map<string, ScheduledTaskEditorSession>();
+
 function ScheduledTaskEditor(props: {
   readonly initialEnvironmentId: EnvironmentId;
   readonly task: ScheduledTask | null;
@@ -482,12 +576,21 @@ function ScheduledTaskEditor(props: {
   // read and update the same draft across navigation pushes. A live update of the task is merged
   // into the open draft instead of replacing it.
   const session = useAtomValue(scheduledTaskEditorAtom);
+  // Inputs take their text as they mount, before the effect below has started the session.
+  const [held] = useState(() => heldSessions.get(sessionKey));
   useEffect(() => {
     const existing = readScheduledTaskEditorSession();
     if (existing !== null && existing.key === sessionKey) {
       if (props.task !== null && existing.draft.task !== props.task) {
         setScheduledTaskEditorSession(rebaseScheduledTaskEditorSession(existing, props.task));
       }
+      return;
+    }
+    if (held !== undefined) {
+      heldSessions.delete(sessionKey);
+      setScheduledTaskEditorSession(
+        props.task === null ? held : rebaseScheduledTaskEditorSession(held, props.task),
+      );
       return;
     }
     const config = appAtomRegistry.get(
@@ -511,7 +614,7 @@ function ScheduledTaskEditor(props: {
       draft: initialDraft,
       base: initialDraft,
     });
-  }, [props.initialEnvironmentId, props.task, props.template, sessionKey]);
+  }, [held, props.initialEnvironmentId, props.task, props.template, sessionKey]);
   useEffect(
     () => () => {
       if (readScheduledTaskEditorSession()?.key === sessionKey) {
@@ -521,7 +624,12 @@ function ScheduledTaskEditor(props: {
     [sessionKey],
   );
 
-  const activeSession = session !== null && session.key === sessionKey ? session : null;
+  const activeSession =
+    session !== null && session.key === sessionKey
+      ? session
+      : held?.key === sessionKey
+        ? held
+        : null;
   const environmentId = activeSession?.environmentId ?? props.initialEnvironmentId;
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const fallbackProject = defaultProjectForEnvironment(allProjects, environmentId);
@@ -589,6 +697,21 @@ function ScheduledTaskEditor(props: {
   const [checkoutPathRevision, setCheckoutPathRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const submissionPending = useRef(false);
+  const guard = useLeaveGuard({
+    changed: !saving && hasScheduledTaskDraftChanges(base, draft),
+    hold: () => {
+      if (activeSession !== null) heldSessions.set(sessionKey, activeSession);
+    },
+    reopen: () => {
+      // Editors share one session, so the draft waits while another task is open.
+      if (readScheduledTaskEditorSession() !== null) return;
+      navigation.push("ScheduledTask", {
+        environmentId: props.initialEnvironmentId,
+        taskId: task?.id ?? null,
+        ...(props.template === undefined ? {} : { templateId: props.template.id }),
+      });
+    },
+  });
 
   const disabled = !canOperate || saving || environmentUnavailable;
   const webhookDenial = managedCapabilityDenial(config?.managedPolicy, "webhookTasks", m);
@@ -607,8 +730,7 @@ function ScheduledTaskEditor(props: {
     const nextConfig = appAtomRegistry.get(serverEnvironment.configValueAtom(nextEnvironmentId));
     const nextProject = defaultProjectForEnvironment(allProjects, nextEnvironmentId);
     const nextModel = scheduledTaskDefaultModel(nextConfig, nextProject);
-    const nextDraft = {
-      ...draft,
+    const moved = {
       projectId: nextProject?.id ?? null,
       threadId: null,
       modelSelection: nextModel,
@@ -619,8 +741,9 @@ function ScheduledTaskEditor(props: {
     setScheduledTaskEditorSession({
       key: sessionKey,
       environmentId: nextEnvironmentId,
-      draft: nextDraft,
-      base: nextDraft,
+      draft: { ...draft, ...moved },
+      // What was typed stays a change, so leaving still asks about it.
+      base: { ...base, ...moved },
     });
     setCheckoutPathRevision((revision) => revision + 1);
   };
@@ -765,10 +888,11 @@ function ScheduledTaskEditor(props: {
     setSaving(false);
     submissionPending.current = false;
     if (result._tag === "Failure") {
+      guard.restore();
       alertFailure(m(msg("Could not save task")), result);
       return;
     }
-    if (navigation.isFocused()) navigation.goBack();
+    if (navigation.isFocused()) guard.leave();
     // A covered editor now edits the task it created, so saving again does not create another.
     else if (task === null)
       navigation.setParams({ environmentId: currentEnvId, taskId: result.value.task.id });
@@ -853,7 +977,10 @@ function ScheduledTaskEditor(props: {
           />
         </GroupedSection>
       ) : null}
-      <GroupedSection title={m(msg({ context: "section heading for a scheduled task" })`Task`)}>
+      <GroupedSection
+        separated
+        title={m(msg({ context: "section heading for a scheduled task" })`Task`)}
+      >
         <FormField
           key={`title:${base.title}`}
           label={m(msg("Name"))}
@@ -872,7 +999,10 @@ function ScheduledTaskEditor(props: {
           onChange={(prompt) => updateDraft((current) => ({ ...current, prompt }))}
         />
       </GroupedSection>
-      <GroupedSection title={m(msg({ context: "section heading: project and model" })`Context`)}>
+      <GroupedSection
+        separated
+        title={m(msg({ context: "section heading: project and model" })`Context`)}
+      >
         <ValueRow
           label={m(msg("Project"))}
           value={
@@ -971,7 +1101,7 @@ function ScheduledTaskEditor(props: {
         />
       </GroupedSection>
       {offersThreadModes || draft.threadMode !== "new_thread" ? (
-        <GroupedSection title={m(msg("Destination"))} footer={destinationFooter}>
+        <GroupedSection separated title={m(msg("Destination"))} footer={destinationFooter}>
           {offersThreadModes ? (
             <ValueRow
               key="thread-mode"
@@ -1041,7 +1171,7 @@ function ScheduledTaskEditor(props: {
           ) : null}
         </GroupedSection>
       ) : null}
-      <GroupedSection title={m(msg("Workspace"))}>
+      <GroupedSection separated title={m(msg("Workspace"))}>
         <ValueRow
           label={m(msg("Run in"))}
           value={
@@ -1112,6 +1242,7 @@ function ScheduledTaskEditor(props: {
         ) : null}
       </GroupedSection>
       <GroupedSection
+        separated
         title={m(msg({ context: "noun, section heading" })`Schedule`)}
         {...(draft.schedule.mode === "fixed_time"
           ? {
@@ -1325,7 +1456,6 @@ function ScheduledTaskEditor(props: {
         )}
         {offersGateScripts && draft.schedule.mode !== "webhook" ? (
           <View key="gate">
-            <Hairline />
             <FormField
               key={base.gateScript}
               label={m(msg("Gate script (optional)"))}
@@ -1519,6 +1649,7 @@ function WebhookFilterRows(props: {
             disabled={props.disabled}
             onChange={(path) => update(filter.id, { path })}
           />
+          <Hairline />
           <ValueRow
             label={m(msg({ context: "noun, the comparison a webhook filter applies" })`Test`)}
             value={m(WEBHOOK_FILTER_OPS.find((option) => option.op === filter.op)?.label ?? "")}
@@ -1539,6 +1670,7 @@ function WebhookFilterRows(props: {
               />
             }
           />
+          {filter.op === "exists" ? null : <Hairline />}
           {filter.op === "exists" ? null : (
             <FormField
               label={filter.op === "in" ? m(msg("Values, comma-separated")) : m(msg("Value"))}

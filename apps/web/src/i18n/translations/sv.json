@@ -13135,5 +13135,8 @@
   "8f9738d294fca573": ["”", ["title"], "” flyttas till Inställningar → Arkiv."],
   "af806590f5752d2e": "De här trådarna flyttas till Inställningar → Arkiv.",
   "806b472e3a8c9649": "Arkivera",
-  "024836ca0705c167": ["”", ["title"], "” flyttas från dina fästa trådar."]
+  "024836ca0705c167": ["”", ["title"], "” flyttas från dina fästa trådar."],
+  "97b1c933652c3404": "Anslutningen bröts innan uppgifterna lästes in.",
+  "5c8385206c044a41": "Kan inte köras",
+  "317de69d0b76a9ae": ["Pausad · ", ["schedule"]]
 }

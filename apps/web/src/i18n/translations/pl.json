@@ -14287,5 +14287,8 @@
   "8f9738d294fca573": ["„", ["title"], "” trafi do Ustawienia → Archiwum."],
   "af806590f5752d2e": "Te wątki trafią do Ustawienia → Archiwum.",
   "806b472e3a8c9649": "Zarchiwizuj",
-  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."]
+  "024836ca0705c167": ["„", ["title"], "” opuści sekcję przypiętych."],
+  "97b1c933652c3404": "Połączenie zerwało się, zanim wczytano zadania.",
+  "5c8385206c044a41": "Nie można uruchomić",
+  "317de69d0b76a9ae": ["Wstrzymane · ", ["schedule"]]
 }

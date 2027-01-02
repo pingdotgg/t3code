@@ -13462,5 +13462,8 @@
   "8f9738d294fca573": ["« ", ["title"], " » ira dans Réglages → Archives."],
   "af806590f5752d2e": "Ces fils iront dans Réglages → Archives.",
   "806b472e3a8c9649": "Archiver",
-  "024836ca0705c167": ["« ", ["title"], " » sera retiré de votre section des épinglés."]
+  "024836ca0705c167": ["« ", ["title"], " » sera retiré de votre section des épinglés."],
+  "97b1c933652c3404": "La connexion a été interrompue avant le chargement des tâches.",
+  "5c8385206c044a41": "Exécution impossible",
+  "317de69d0b76a9ae": ["En pause · ", ["schedule"]]
 }
