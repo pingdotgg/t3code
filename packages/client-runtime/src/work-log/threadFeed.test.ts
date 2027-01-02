@@ -584,16 +584,14 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
       reply("status", "wake", 13, 7, "The review approved the PR. Checking the test logs now."),
     ].map((item, index) => projected(item, index)),
   );
-  const ids = deriveThreadFeedPresentation(
-    feed,
-    {
-      runId: RunId.make("wake"),
-      status: "completed",
-      startedAt: at(10),
-      completedAt: at(13),
-    },
-    new Set(),
-  ).map((entry) => entry.id);
+  const idsAfter = (latestRun: ThreadFeedLatestRun) =>
+    deriveThreadFeedPresentation(feed, latestRun, new Set()).map((entry) => entry.id);
+  const ids = idsAfter({
+    runId: RunId.make("wake"),
+    status: "completed",
+    startedAt: at(10),
+    completedAt: at(13),
+  });
   expect(ids.filter((id) => id.startsWith("run-fold:"))).toEqual([
     "run-fold:run-1",
     "run-fold:wake",
@@ -602,6 +600,13 @@ it("keeps a long answer visible when a delegated task wakes the run after it", (
   expect(ids.some((id) => id.includes("summary"))).toBe(true);
   expect(ids.some((id) => id.includes("status"))).toBe(true);
   expect(ids.some((id) => id.includes("read-logs"))).toBe(false);
+  const launching = {
+    runId: RunId.make("run-1"),
+    status: "running",
+    startedAt: at(1),
+    completedAt: null,
+  } as const;
+  expect(idsAfter(launching)).toContain("run-fold:wake");
 });
 
 it.each(["/compact", "Continue"])(
@@ -3278,15 +3283,177 @@ describe("streamed feed updates", () => {
   it.each([
     { folds: "collapsed", expandedRunIds: new Set<RunId>() },
     { folds: "expanded", expandedRunIds: new Set<RunId>(runs) },
+    { folds: "toggled", expandedRunIds: null },
   ])("matches a fresh build after every update with $folds runs", ({ expandedRunIds }) => {
     const cache = createThreadFeedCache();
-    const streamed = steps.map((step) => present(step, expandedRunIds, cache));
-    const fresh = steps.map((step) => present(step, expandedRunIds));
+    const expandedAt = (index: number) =>
+      expandedRunIds ?? new Set<RunId>(index % 2 === 0 ? [] : [runs[0]]);
+    const streamed = steps.map((step, index) => present(step, expandedAt(index), cache));
+    const fresh = steps.map((step, index) => present(step, expandedAt(index)));
     // Closures on activities are not part of what a row shows.
     const values = (rows: ReadonlyArray<ThreadFeedEntry>) => JSON.parse(JSON.stringify(rows));
     for (const [index, rows] of streamed.entries()) {
       expect(values(rows), `step ${index}`).toEqual(values(fresh[index]!));
     }
+  });
+
+  it("keeps a pending secret request below new replies until it is answered", () => {
+    const secret = (secretStatus: "pending" | "saved"): OrchestrationV2TurnItem => ({
+      ...item("secret", 14, runs[1]),
+      type: "secret_request",
+      label: "Token",
+      reason: "Sign in",
+      secretStatus,
+    });
+    const pending = secret("pending");
+    const cache = createThreadFeedCache();
+    const lastRows = [
+      { request: pending, text: "W" },
+      { request: pending, text: "Working" },
+      { request: secret("saved"), text: "Working" },
+    ].map(({ request, text }) => {
+      const items = [
+        ...history.slice(0, 8),
+        request,
+        ...history.slice(8),
+        reply("a3", 22, runs[2], text, true),
+      ];
+      const rows = present({ items, latestRun: running }, new Set(runs), cache);
+      const isRequest = (entry: ThreadFeedEntry) =>
+        entry.type === "activity-group" &&
+        entry.activities[0]?.projectedItem.item.type === "secret_request";
+      return [rows.filter(isRequest).length, rows.findIndex(isRequest) === rows.length - 1];
+    });
+    expect(lastRows).toEqual([
+      [1, true],
+      [1, true],
+      [1, false],
+    ]);
+  });
+
+  it("keeps every loaded row when an older page or a new prompt arrives", () => {
+    const cache = createThreadFeedCache();
+    const presentRows = (
+      rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+      latestRun: ThreadFeedLatestRun,
+    ) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(rows, { cache }),
+        latestRun,
+        new Set([runs[1]]),
+        new Set(),
+        latestRun.status === "running" ? at(20) : null,
+        false,
+        cache,
+      );
+    const loaded = [
+      user("u2", 10, runs[1]),
+      shell("s2", 11, runs[1]),
+      reply("a2", 13, runs[1]),
+    ].map((entry, position) => projected(entry, position));
+    const latest = { ...settled, runId: runs[1], startedAt: at(10), completedAt: at(13) };
+    const before = presentRows(loaded, latest);
+    const page = [user("u1", 1, runs[0]), reply("a1", 4, runs[0])];
+    const withPage = [
+      ...page.map((entry, position) => projected(entry, position)),
+      ...loaded.map((entry) => ({ ...entry, position: entry.position + page.length })),
+    ];
+    const afterPage = presentRows(withPage, latest);
+    expect(afterPage.slice(-before.length).every((entry, index) => entry === before[index])).toBe(
+      true,
+    );
+    const afterPrompt = presentRows([...withPage, projected(user("u3", 20, runs[2]), 5)], running);
+    expect(afterPage.every((entry, index) => entry === afterPrompt[index])).toBe(true);
+    const inherited = withPage.map((entry) => ({ ...entry, visibility: "inherited" as const }));
+    expect(
+      presentRows(inherited, latest).every(
+        (entry) => entry.type !== "message" || entry.message.visibility === "inherited",
+      ),
+    ).toBe(true);
+  });
+
+  it("retimes only the run that the loaded history starts inside", () => {
+    const cache = createThreadFeedCache();
+    const feed = buildThreadFeed(
+      [
+        shell("s1", 5, runs[0]),
+        reply("a1", 7, runs[0]),
+        user("u2", 10, runs[1]),
+        shell("s2", 11, runs[1]),
+        reply("a2", 13, runs[1]),
+        user("u3", 20, runs[2]),
+      ].map(row),
+      { cache },
+    );
+    const [before, after] = [undefined, { id: runs[0], startedAt: DateTime.makeUnsafe(at(1)) }].map(
+      (cutOffRun) =>
+        deriveThreadFeedPresentation(feed, running, new Set(), new Set(), at(20), false, cache, {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          cutOffRun,
+        }),
+    );
+    const fold = { type: "run-fold", runId: runs[0] };
+    expect(before![0]).toMatchObject({ ...fold, label: "Worked for 2s" });
+    expect(after![0]).toMatchObject({ ...fold, label: "Worked for 6s" });
+    const isSecondRun = (entry: ThreadFeedEntry) =>
+      entry.type === "run-fold" && entry.runId === runs[1];
+    expect(after!.find(isSecondRun)).toBe(before!.find(isSecondRun));
+  });
+
+  it("recounts an earlier run when its workflow gains agents", () => {
+    const cache = createThreadFeedCache();
+    const items = [user("u1", 1, runs[0]), lateChild, user("u3", 20, runs[2])];
+    const feed = buildThreadFeed(items.map(row), { cache });
+    const folds = [2, 5].map((total) =>
+      deriveThreadFeedPresentation(feed, running, new Set(), new Set(), at(20), false, cache, {
+        toolCallVisibility: "showAll",
+        revealedMessageId: null,
+        hasSubagents: true,
+        workflowAgents: new Map([["child", { live: 1, total }]]),
+      }).find((entry) => entry.type === "run-fold"),
+    );
+    expect(folds).toMatchObject([{ agents: { total: 2 } }, { agents: { total: 5 } }]);
+  });
+
+  it("regroups earlier work when its attempt or node arrives after it", () => {
+    const [first, second] = [NodeId.make("root-a"), NodeId.make("root-b")];
+    const step = NodeId.make("step-b");
+    const rows = [
+      user("u1", 1, runs[0]),
+      { ...shell("s1", 2, runs[0]), nodeId: first },
+      { ...shell("s2", 3, runs[0]), nodeId: step },
+      reply("a1", 4, runs[0]),
+      user("u2", 10, runs[1]),
+      shell("s3", 11, runs[1]),
+    ].map(row);
+    const attempt = (id: string, rootNodeId: NodeId) =>
+      ({ id: RunAttemptId.make(id), runId: runs[0], rootNodeId }) as OrchestrationV2RunAttempt;
+    const node = {
+      id: step,
+      rootNodeId: second,
+      parentNodeId: null,
+    } as OrchestrationV2ExecutionNode;
+    const attempts = [attempt("attempt-a", first), attempt("attempt-b", second)];
+    const cache = createThreadFeedCache();
+    const attemptIds = [
+      { attempts: [], nodes: [] },
+      { attempts, nodes: [] },
+      { attempts, nodes: [node] },
+      { attempts: attempts.slice(1), nodes: [node] },
+    ].map((records) =>
+      buildThreadFeed(rows, { ...records, cache }).flatMap((entry) =>
+        entry.type === "activity-group" && entry.runId === runs[0]
+          ? [entry.activities.map((activity) => activity.attemptId)]
+          : [],
+      ),
+    );
+    expect(attemptIds).toEqual([
+      [[null, null]],
+      [["attempt-a"], [null]],
+      [["attempt-a"], ["attempt-b"]],
+      [[null], ["attempt-b"]],
+    ]);
   });
 
   it("hides a delegation once its child reaches back into the earlier run", () => {

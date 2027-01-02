@@ -13,6 +13,7 @@ import {
   createRunFoldExpansionController,
   isRunFoldLoadFailed,
   type RunFoldExpansionState,
+  splitWorkDetails,
 } from "./runFoldExpansion.ts";
 
 async function drainPromises() {
@@ -276,4 +277,35 @@ describe("runFoldExpansion", () => {
     expect([...controller.getState().expandedRuns]).toEqual([readerRunId]);
     controller.dispose();
   });
+});
+
+it("splits an opened tool group into rows that keep every call and survive an append", () => {
+  const [user, command] = deferredTurnFeedItems();
+  const openGroup = (calls: number) => {
+    const items = Array.from({ length: calls }, (_, index) => {
+      const id = TurnItemId.make(`call-${index}`);
+      return { ...command!, sourceItemId: id, item: { ...command!.item, id } };
+    });
+    const present = (open: ReadonlySet<string>) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed([user!, ...items]),
+        null,
+        new Set([command!.item.runId!]),
+        open,
+      );
+    const toggle = present(new Set()).find((entry) => entry.type === "work-toggle");
+    return present(new Set([toggle!.groupId])).find((entry) => entry.type === "activity-group")!;
+  };
+  const group = openGroup(9);
+  const parts = splitWorkDetails(group);
+  expect(parts.flatMap((part) => (part.type === "activity-group" ? part.activities : []))).toEqual(
+    group.activities,
+  );
+  expect(parts.map((part) => part.continuesWorkLog)).toEqual([true, true, undefined]);
+  expect(splitWorkDetails(group).every((part, index) => part === parts[index])).toBe(true);
+  const ids = splitWorkDetails(openGroup(13)).map((part) => part.id);
+  expect(new Set(ids).size).toBe(4);
+  expect(ids.slice(0, 3)).toEqual(parts.map((part) => part.id));
+  const small = openGroup(4);
+  expect(splitWorkDetails(small)).toEqual([small]);
 });

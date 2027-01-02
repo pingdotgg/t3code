@@ -22,7 +22,7 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
 /// Follows `keyboardLayoutGuide` through a hidden tracker view. UIKit lays the tracker out inside the
 /// keyboard's own animation block, and frame by frame during interactive dismissal, so whatever
 /// `layoutSubviews` changes moves with the keyboard.
-final class KeyboardInsetHostView: UIView {
+final class KeyboardInsetHostView: UIView, EndAnchoringHost {
   private let tracker = UIView()
   private var appliedInset: CGFloat = 0
   private var appliedIndicatorInset: CGFloat = 0
@@ -112,7 +112,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+    let children = contentChildren
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
@@ -198,6 +198,18 @@ final class KeyboardInsetHostView: UIView {
     }
   }
 
+  private var contentChildren: [UIView] {
+    subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+  }
+
+  func pinsToEnd(_ list: AnyObject) -> Bool {
+    anchorsToEnd && scrollView(in: contentChildren.dropLast()) === list
+  }
+
+  private func scrollView(in children: ArraySlice<UIView>) -> UIScrollView? {
+    children.lazy.compactMap { self.firstScrollView(in: $0) }.first
+  }
+
   private func applyAnchoring() {
     guard let scrollView = insetScrollView else { return }
     (scrollView as? EndAnchoredList)?.anchorsToEnd = anchorsToEnd
@@ -233,7 +245,7 @@ final class KeyboardInsetHostView: UIView {
       insetScrollView?.panGestureRecognizer.removeTarget(self, action: #selector(listPanned(_:)))
       insetScrollView = nil
       offsetObservation = nil
-      if let scrollView = children.lazy.compactMap({ self.firstScrollView(in: $0) }).first {
+      if let scrollView = scrollView(in: children) {
         insetScrollView = scrollView
         scrollView.keyboardDismissMode = .interactive
         scrollView.panGestureRecognizer.addTarget(self, action: #selector(listPanned(_:)))
