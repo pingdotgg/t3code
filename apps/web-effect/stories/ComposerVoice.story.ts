@@ -6,6 +6,7 @@ import * as Router from "effect/ui/Router";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
+import * as TestFiles from "effect/ui/html/testing/TestFiles";
 import * as TestMediaQueries from "effect/ui/html/testing/TestMediaQueries";
 import * as Locator from "effect/ui/testing/Locator";
 import { assert, it } from "@effect/vitest";
@@ -1224,4 +1225,37 @@ it.effect(
         [["Also hello world", "steer", "start_immediately"]],
       );
     }).pipe(Effect.provide(playComposer())),
+);
+
+it.effect(
+  "a send waiting on the transcript shuts the model picker and drops Attach until it goes, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const microphone = yield* FakeMicrophone.FakeMicrophone;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const picker = HtmlLocator.role("button", { name: /^GPT-5/ });
+      const attach = HtmlLocator.role("button", { name: "Attach files" });
+      yield* play.mounted(MountPromptEditor, edited("Also"));
+      yield* play.expect(attach).toExist();
+      yield* play.click(startVoice);
+      yield* speak;
+      yield* play.click(picker);
+      yield* play.expect(HtmlLocator.label("Search models")).toExist();
+      const release = microphone.holdNextStop();
+      yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
+      yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
+      yield* play.expect(attach).toBeAbsent();
+      // The picker stays shut while the send waits.
+      yield* play.click(picker);
+      yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
+      yield* release;
+      yield* expectDraft(play, "");
+      yield* play.expect(attach).toExist();
+      yield* play.expect(HtmlLocator.label("Search models")).toBeAbsent();
+      assert.deepStrictEqual(
+        (yield* sentMessages).map((message) => message.text),
+        ["Also hello world"],
+      );
+    }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
