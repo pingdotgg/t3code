@@ -2162,11 +2162,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     contextIds: string[],
     textChanged: boolean,
     fromHistory = false,
+    fromPaste = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
     const updateTrigger = () => {
       if (textChanged) {
-        editComposerTrigger(nextPrompt, expandedCursor, cursorAdjacentToMention);
+        editComposerTrigger(nextPrompt, expandedCursor, cursorAdjacentToMention, fromPaste);
       } else {
         followComposerCaret(nextPrompt, expandedCursor, cursorAdjacentToMention);
       }
@@ -2337,6 +2338,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       expandedCursorAfterReplace?: number;
       selectionAfterReplace?: { start: number; end: number };
       focusEditorAfterReplace?: boolean;
+      fromPaste?: boolean;
       citationComment?: {
         start: number;
         sourceAnchor: AssistantCitationSourceAnchor | undefined;
@@ -2401,6 +2403,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerCursor(nextCursor);
     setComposerTrigger(
       isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
+      options?.fromPaste,
     );
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
@@ -3819,14 +3822,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       cursor,
       rangeEnd,
       `${boundary}${text}`,
-      options?.citationComment
+      options?.citationComment || options?.clipboardPaste
         ? {
-            citationComment: {
-              start: cursor + boundary.length,
-              sourceAnchor: options.citationComment.sourceAnchor,
-              insertedSpaces: { before: boundary !== "", after: rangeEnd === cursor },
-            },
-            focusEditorAfterReplace: false,
+            ...(options.citationComment
+              ? {
+                  citationComment: {
+                    start: cursor + boundary.length,
+                    sourceAnchor: options.citationComment.sourceAnchor,
+                    insertedSpaces: { before: boundary !== "", after: rangeEnd === cursor },
+                  },
+                  focusEditorAfterReplace: false,
+                }
+              : {}),
+            ...(options.clipboardPaste ? { fromPaste: true } : {}),
+            ...(options.focus === false ? { focusEditorAfterReplace: false } : {}),
           }
         : options?.focus === false
           ? { focusEditorAfterReplace: false }

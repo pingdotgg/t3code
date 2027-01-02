@@ -22,7 +22,17 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     setActiveTrigger(next);
   };
 
-  const applyEditCandidate = (candidate: ComposerTrigger | null) => {
+  const dismissTrigger = (candidate: ComposerTrigger | null) => {
+    dismissedTriggerRef.current = candidate;
+    activate(null);
+  };
+
+  const applyEditCandidate = (candidate: ComposerTrigger | null, fromPaste = false) => {
+    // A paste is not typing: a pasted `/rc` starts dismissed, while pasting into an open query keeps it open.
+    if (fromPaste && candidate && !isSameTrigger(activeTriggerRef.current, candidate)) {
+      dismissTrigger(candidate);
+      return;
+    }
     if (isSameTrigger(dismissedTriggerRef.current, candidate)) {
       activate(null);
       return;
@@ -31,13 +41,13 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     activate(candidate);
   };
 
-  const setTrigger = (candidate: ComposerTrigger | null) => {
+  const setTrigger = (candidate: ComposerTrigger | null, fromPaste = false) => {
     lastCaretRef.current = null;
-    applyEditCandidate(candidate);
+    applyEditCandidate(candidate, fromPaste);
   };
 
   /** After a text edit in the editor, keeping an active `@` search open across spaces. */
-  const editTrigger = (text: string, cursor: number, suppressed: boolean) => {
+  const editTrigger = (text: string, cursor: number, suppressed: boolean, fromPaste = false) => {
     const active = activeTriggerRef.current;
     const previous = lastCaretRef.current;
     lastCaretRef.current = { text, cursor };
@@ -54,6 +64,7 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
             text,
             cursor,
           }),
+      fromPaste,
     );
   };
 
@@ -63,7 +74,10 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
     const candidate = suppressed
       ? null
       : resolveActiveComposerTrigger(activeTriggerRef.current, text, cursor);
-    if (!isSameTrigger(dismissedTriggerRef.current, candidate)) {
+    const dismissed = suppressed
+      ? null
+      : resolveActiveComposerTrigger(dismissedTriggerRef.current, text, cursor);
+    if (!isSameTrigger(dismissedTriggerRef.current, dismissed)) {
       dismissedTriggerRef.current = null;
     }
     activate(candidate);
@@ -76,11 +90,6 @@ export function useComposerTriggerState(initialTrigger: () => ComposerTrigger | 
   /** Replaces the open trigger once its results settled, unless an edit came first. */
   const settleTrigger = (from: ComposerTrigger | null, to: ComposerTrigger | null) => {
     if (activeTriggerRef.current === from) activate(to);
-  };
-
-  const dismissTrigger = (candidate: ComposerTrigger | null) => {
-    dismissedTriggerRef.current = candidate;
-    activate(null);
   };
 
   const resetTrigger = (candidate: ComposerTrigger | null) => {
