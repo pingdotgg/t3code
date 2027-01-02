@@ -5,6 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
+import { SERVER_PORTS } from "@t3tools/shared/serverPorts";
 import { parseUrl, readPlainHttpUrl } from "@t3tools/shared/url";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
@@ -152,6 +153,33 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       );
     }
   }
+}
+
+/**
+ * The same host on the other ports its server may have moved to. Not for a public address, which
+ * is a proxy or port forward its owner set up.
+ */
+export function movedServerRoutes(route: ConnectionRoute): ReadonlyArray<ConnectionRoute> {
+  const profile = Option.getOrNull(route.profile);
+  if (profile?._tag !== "BearerConnectionProfile") return [];
+  if (connectionRouteKind(route) === "public") return [];
+  const saved = parseUrl(profile.httpBaseUrl);
+  if (saved?.protocol !== "http:") return [];
+  const onPort = (url: string, port: number) => {
+    const moved = new URL(url);
+    moved.port = String(port);
+    return moved.href;
+  };
+  return SERVER_PORTS.filter((port) => String(port) !== saved.port).map((port) => ({
+    target: route.target,
+    profile: Option.some(
+      new BearerConnectionProfile({
+        ...profile,
+        httpBaseUrl: onPort(profile.httpBaseUrl, port),
+        wsBaseUrl: onPort(profile.wsBaseUrl, port),
+      }),
+    ),
+  }));
 }
 
 /**

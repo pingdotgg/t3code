@@ -2150,6 +2150,196 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
+  it.effect.each([
+    { host: "100.101.102.51", learned: true },
+    // Loopback is never learned, so only the search finds it.
+    { host: "127.0.0.1", learned: false },
+  ])(
+    "[#19398] finds a server that moved to a backup port when its only route is $host",
+    ({ host, learned }) => {
+      const saved = `http://${host}:3773`;
+      const moved = `http://${host}:23773`;
+      const box = Story.Host.define("env-moved-port", {
+        label: "Moved Port",
+        httpBaseUrl: saved,
+        aliasOrigins: [moved],
+      });
+      const otherMachine = Story.Host.define("env-other-machine", {
+        label: "Other Machine",
+        httpBaseUrl: "http://192.168.1.77:3773",
+      });
+
+      return Story.make({
+        name: "finds-server-on-backup-port",
+        hosts: [box, otherMachine],
+      })(
+        Story.Client.registerBearer(box),
+        Auth.seedDirectDpop(box, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        // A firewall drops requests to the old port, and another T3 Code has the backup port.
+        Connection.setEndpoint(box, { origin: saved, httpSilent: true, failSocketOpen: true }),
+        Story.do("another install answers on the backup port", (state) => {
+          state.host(box).endpointBehavior(moved).descriptorOverride =
+            state.host(otherMachine).descriptor;
+        }),
+        Story.Host.dropSockets(box),
+        Story.advance("20 seconds"),
+        Story.do("the other install got no credential", (state) => {
+          const requests = state
+            .host(box)
+            .httpRequests.filter((request) => request.url.startsWith(moved));
+          expect(requests.length).toBeGreaterThan(0);
+          expect(new Set(requests.map((request) => request.pathname))).toEqual(
+            new Set(["/.well-known/t3/environment"]),
+          );
+          expect(requests.some((request) => "authorization" in request.headers)).toBe(false);
+        }),
+
+        Story.do("the server starts on the backup port", (state) => {
+          state.host(box).endpointBehavior(moved).descriptorOverride = null;
+        }),
+        Connection.stepUntil(box, {
+          step: "1 second",
+          maxSteps: 60,
+          preparedUrlIncludes: moved,
+          connected: true,
+        }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: moved },
+        }),
+        Connection.pushDiscovery(box, {
+          directEndpoints: [{ httpBaseUrl: moved, kind: "tailnet" }],
+        }),
+        Story.settle(2),
+        Connection.expectEntry(box, { hasLearnedBearerRoute: learned }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { name: "saved order, second direct route", routeOrder: "saved", second: "tailnet" },
+    { name: "responsive order, failing relay", routeOrder: "responsive", second: "relay" },
+  ] as const)(
+    "[#19398] finds a moved server among several silent routes: $name",
+    ({ routeOrder, second }) => {
+      const lan = "http://192.168.1.63:3773";
+      const tailnet = "http://100.101.102.63:3773";
+      const relay = "https://moved-relay.example.test";
+      const direct = second === "tailnet" ? tailnet : lan;
+      const moved = direct.replace(":3773", ":23773");
+      const box = Story.Host.define("env-moved-routes", {
+        label: "Moved Routes",
+        httpBaseUrl: lan,
+        aliasOrigins: [tailnet, relay, moved],
+      });
+
+      return Story.make({
+        name: `finds-moved-server-${second}`,
+        connection: { routeOrder },
+        initialCloudAccount: { accountId: "account-1" },
+        hosts: [box],
+      })(
+        Story.Relay.linkHost(box, { httpBaseUrl: relay }),
+        Story.Client.registerBearer(box, { httpBaseUrl: lan, connectionId: "bearer:lan" }),
+        second === "tailnet"
+          ? Story.Client.registerBearer(box, {
+              httpBaseUrl: tailnet,
+              connectionId: "bearer:tailnet",
+            })
+          : Story.Client.registerRelay(box),
+        ...["bearer:lan", "bearer:tailnet"].map((connectionId) =>
+          Auth.seedDirectDpop(box, {
+            connectionId,
+            accessToken: "direct-token",
+            expiresInMs: 3_600_000,
+          }),
+        ),
+        Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+        Connection.setEndpoint(box, { origin: lan, httpSilent: true, failSocketOpen: true }),
+        Connection.setEndpoint(box, { origin: tailnet, httpSilent: true, failSocketOpen: true }),
+        Auth.setRelay(box, { connectFault: { kind: "unavailable" } }),
+        Story.Client.restart(),
+        Connection.stepUntil(box, {
+          step: "500 millis",
+          maxSteps: 8,
+          preparedUrlIncludes: moved,
+          connected: true,
+        }),
+        Connection.expectState(box, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: moved },
+        }),
+      );
+    },
+  );
+
+  it.effect("[#19398] finds a server whose port another install took over", () => {
+    const saved = "http://100.101.102.54:3773";
+    const moved = "http://100.101.102.54:3774";
+    const box = Story.Host.define("env-taken-port", {
+      label: "Taken Port",
+      httpBaseUrl: saved,
+      aliasOrigins: [moved],
+    });
+    const otherInstall = Story.Host.define("env-other-install", {
+      label: "Other Install",
+      httpBaseUrl: "http://192.168.1.78:3773",
+    });
+
+    return Story.make({ name: "finds-server-behind-other-install", hosts: [box, otherInstall] })(
+      Story.Client.registerBearer(box),
+      Auth.seedDirectDpop(box, { accessToken: "direct-token", expiresInMs: 3_600_000 }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+      Story.do("another install answers on the saved port", (state) => {
+        state.host(box).endpointBehavior(saved).descriptorOverride =
+          state.host(otherInstall).descriptor;
+      }),
+      Story.Client.restart(),
+      Connection.stepUntil(box, {
+        step: "500 millis",
+        maxSteps: 8,
+        preparedUrlIncludes: moved,
+        connected: true,
+      }),
+      Connection.expectState(box, {
+        phase: "connected",
+        prepared: { httpBaseUrlContains: moved },
+      }),
+    );
+  });
+
+  it.effect("[#19398] does not send a reusable token to another port", () => {
+    const saved = "http://100.101.102.53:3773";
+    const other = "http://100.101.102.53:23773";
+    const box = Story.Host.define("env-reusable-token", {
+      label: "Reusable Token",
+      httpBaseUrl: saved,
+      aliasOrigins: [other],
+    });
+
+    return Story.make({ name: "reusable-token-stays-on-saved-port", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+
+      // The other port answers with this server's public descriptor, which any program can copy.
+      Connection.setEndpoint(box, { origin: saved, httpSilent: true, failSocketOpen: true }),
+      Story.Host.dropSockets(box),
+      Story.advance("20 seconds"),
+      Story.do("the other port got no credential", (state) => {
+        const sent = state
+          .host(box)
+          .httpRequests.filter(
+            (request) => request.url.startsWith(other) && "authorization" in request.headers,
+          );
+        expect(sent).toEqual([]);
+      }),
+    );
+  });
+
   it.effect(
     "keeps the relay session until a better LAN has connected, and reconnects over the last route",
     () => {

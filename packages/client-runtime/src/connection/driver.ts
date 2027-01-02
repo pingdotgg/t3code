@@ -9,6 +9,7 @@ import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -23,12 +24,15 @@ import type {
 } from "./model.ts";
 import { ConnectionTransientError } from "./model.ts";
 import { isHostCredentialRefusal, mapRemoteEnvironmentError } from "./errors.ts";
+import * as ConnectionCredentialStore from "./credentialStore.ts";
 import * as HeaderAddressStore from "./headerAddressStore.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
   connectionRoutes,
+  credentialConnectionId,
+  movedServerRoutes,
   routeEntry,
   routeHttpBaseUrl,
   routeKeepsItsHost,
@@ -92,6 +96,12 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 // farther direct route has answered, a LAN still silent gets only this long,
 // even the one used last: a better-route check moves back to it if it answers.
 const NEARBY_ROUTE_GRACE_MS = 100;
+// A firewall drops requests to a closed port, so waiting for the saved address to fail takes the
+// whole request timeout. Most servers answer sooner than this and are never searched for.
+const MOVED_SERVER_SEARCH_DELAY_MS = 1_000;
+// Ends with the check of a silent saved address, so searching adds no wait to it. After an address
+// that fails at once, the search can add this much to the attempt.
+const MOVED_SERVER_CHECK_TIMEOUT_MS = ROUTE_CHECK_TIMEOUT_MS - MOVED_SERVER_SEARCH_DELAY_MS;
 // A route that failed while others are still silent is tried once more this soon, so a relay that
 // fails once does not wait out the checks of a LAN the device has left and then a retry delay.
 const FAILED_ROUTE_RETRY_MS = 250;
@@ -151,8 +161,10 @@ export class ConnectionDriver extends Context.Service<
 const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(function* <R>(
   entry: ConnectionCatalogEntry,
   checkRoute: (route: ConnectionRoute) => Effect.Effect<RouteCheck>,
+  findMovedServer: (route: ConnectionRoute) => Effect.Effect<Option.Option<ConnectionRoute>>,
   connectRoute: (
     route: ConnectionRoute,
+    unchecked: boolean,
   ) => Effect.Effect<RouteConnection, ConnectionAttemptError, R | Scope.Scope>,
   routeOrder: Exclude<RouteOrder, "responsive-in-foreground">,
   pause: (ms: number) => Effect.Effect<void>,
@@ -170,9 +182,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   let relayRefused: ConnectionAttemptError | undefined;
   const refusedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute, unchecked: boolean) {
     const routeScope = yield* Scope.fork(attemptScope);
-    const result = yield* connectRoute(route).pipe(
+    const result = yield* connectRoute(route, unchecked).pipe(
       Scope.provide(routeScope),
       Effect.onError((cause) => Scope.close(routeScope, Exit.failCause(cause))),
       Effect.result,
@@ -200,8 +212,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     // in the cooled tier.
     let tierHasTransient = false;
     let failedRoute: ConnectionRoute | undefined;
-    const attemptInTier = (route: ConnectionRoute) =>
-      attempt(route).pipe(
+    const attemptInTier = (route: ConnectionRoute, unchecked = false) =>
+      attempt(route, unchecked).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
@@ -215,12 +227,30 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       routes.length === 1 &&
       ((blocked ?? relayRefused) === undefined || transient !== undefined)
     ) {
-      const result = yield* attemptInTier(routes[0]!);
+      const result = yield* attemptInTier(routes[0]!, true);
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
     const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+    // A server that answers any saved address has not moved, so only a tier with no answer is
+    // searched, beside the checks it already waits for.
+    const movedSearch = yield* Effect.raceFirst(
+      Effect.raceAll(
+        checks.map((check) =>
+          Fiber.join(check).pipe(Effect.filterOrFail((answer) => answer === "answered")),
+        ),
+      ).pipe(
+        Effect.as<ReadonlyArray<ConnectionRoute>>([]),
+        Effect.catch(() => Effect.never),
+      ),
+      // Joined, not awaited: checks stopped by a connection must not start a search.
+      Effect.forEach(checks, (check) => Fiber.join(check)).pipe(
+        Effect.timeoutOption(MOVED_SERVER_SEARCH_DELAY_MS),
+        Effect.andThen(Effect.forEach(routes, findMovedServer, { concurrency: "unbounded" })),
+        Effect.map((found) => found.flatMap(Option.toArray)),
+      ),
+    ).pipe(Effect.forkChild);
     const headStart =
       routeOrder === "responsive"
         ? yield* Effect.forkChild(pause(ROUTE_CHECK_HEAD_START_MS))
@@ -361,6 +391,14 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (result._tag === "Success") return { ...result.success, refusedRouteIds };
       if (result.failure.reason === "unsupported") return yield* result.failure;
     }
+    if (stillSilent.length > 0) {
+      for (const route of yield* Fiber.join(movedSearch)) {
+        // Not in the tier: its failure says nothing about the saved addresses still to try.
+        const result = yield* attempt(route, false);
+        if (result._tag === "Success") return { ...result.success, refusedRouteIds };
+        if (result.failure.reason === "unsupported") return yield* result.failure;
+      }
+    }
     stillSilent.sort((left, right) => left.index - right.index);
     const offset =
       routeOrder === "responsive" && stillSilent.length > 1
@@ -444,6 +482,7 @@ export const make = Effect.gen(function* () {
   const remote = yield* RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization;
   const routeOrder = yield* ConnectionRouteOrder;
   const httpClient = yield* HttpClient.HttpClient;
+  const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
   const connectivity = yield* Connectivity.Connectivity;
   const { appState, changes: wakeups } = yield* ConnectionWakeups.ConnectionWakeups;
 
@@ -502,11 +541,12 @@ export const make = Effect.gen(function* () {
     environmentId: string,
     keepsItsHost: boolean,
     checks?: AttemptChecks,
+    timeoutMs = ROUTE_CHECK_TIMEOUT_MS,
   ) {
     const network = networkChange;
     return yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
-      timeoutMs: ROUTE_CHECK_TIMEOUT_MS,
+      timeoutMs,
       // Probe timeout is 2.5s while hedging waits 2s; a second request would only run for 500ms.
       hedge: false,
     }).pipe(
@@ -565,6 +605,7 @@ export const make = Effect.gen(function* () {
     entry: ConnectionCatalogEntry,
     route: ConnectionRoute,
     checks: AttemptChecks,
+    timeoutMs?: number,
   ) => {
     const httpBaseUrl = routeHttpBaseUrl(route);
     if (httpBaseUrl === null) return Effect.succeed<RouteCheck>("unchecked");
@@ -573,12 +614,48 @@ export const make = Effect.gen(function* () {
       entry.target.environmentId,
       routeKeepsItsHost(route),
       checks,
+      timeoutMs,
     ).pipe(
       Effect.withSpan("ConnectionDriver.checkRoute", {
         attributes: { "connection.target.kind": route.target._tag },
       }),
     );
   };
+
+  /** A bearer token works for anyone who receives it. The others are bound to this device's key. */
+  const sendsReusableToken = (route: ConnectionRoute) => {
+    const profile = Option.getOrNull(route.profile);
+    if (profile?._tag === "BearerConnectionProfile" && profile.authorization === "t3-connect") {
+      return Effect.succeed(false);
+    }
+    return credentials.get(credentialConnectionId(connectionRouteId(route.target))).pipe(
+      Effect.map(Option.exists((credential) => credential._tag === "BearerConnectionCredential")),
+      Effect.orElseSucceed(() => true),
+    );
+  };
+
+  /**
+   * The route on another known port, when this environment's server answers there. Any program can
+   * answer with a copy of the public descriptor, so a reusable token stays on its saved port.
+   */
+  const findMovedServer = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    route: ConnectionRoute,
+    checks: AttemptChecks,
+  ) {
+    const elsewhere = movedServerRoutes(route);
+    if (elsewhere.length === 0 || (yield* sendsReusableToken(route))) {
+      return Option.none<ConnectionRoute>();
+    }
+    return yield* Effect.raceAll(
+      elsewhere.map((moved) =>
+        checkRoute(entry, moved, checks, MOVED_SERVER_CHECK_TIMEOUT_MS).pipe(
+          Effect.filterOrFail((check) => check === "answered"),
+          Effect.as(moved),
+        ),
+      ),
+    ).pipe(Effect.option);
+  });
 
   const checkHost = (prepared: PreparedConnection) =>
     checkDescriptor(
@@ -851,6 +928,99 @@ export const make = Effect.gen(function* () {
     return opened;
   });
 
+  const openRoute = Effect.fnUntraced(function* (
+    reportProgress: ReportProgress,
+    network: Deferred.Deferred<void>,
+    route: ConnectionRoute,
+    prepare: Effect.Effect<ConnectionResolver.PreparedSocket, ConnectionAttemptError>,
+  ) {
+    // A failed route must not be blamed for time the next route's check spends.
+    const socket = yield* prepare.pipe(
+      Effect.tapError(() => reportProgress({ stage: "preparing" })),
+    );
+    const address = routeHttpBaseUrl(route);
+    const headerRoute =
+      "withHeaders" in socket && address !== null
+        ? { target: route.target, address, keepsItsHost: routeKeepsItsHost(route), network }
+        : undefined;
+    if (headerRoute !== undefined && Deferred.isDoneUnsafe(network)) {
+      yield* checkAgain(headerRoute);
+    }
+    return "withHeaders" in socket &&
+      headerRoute !== undefined &&
+      !(yield* needsTicket(headerRoute.address)) &&
+      !Deferred.isDoneUnsafe(network) &&
+      // There the socket with the ticket does not wait, so this one would be wasted.
+      appState?.current() !== "background"
+      ? yield* openWithHeadersOrTicket(reportProgress, headerRoute, socket)
+      : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
+  });
+
+  /** Only the environment's own server gives these, so it has not moved. */
+  const isFromRightServer = (error: ConnectionAttemptError) =>
+    isHostCredentialRefusal(error) ||
+    error.reason === "unsupported" ||
+    error.reason === "approval-pending";
+
+  /** Opens a route nothing has checked, or its moved server when the saved address is silent. */
+  const openUnchecked = Effect.fnUntraced(function* (
+    entry: ConnectionCatalogEntry,
+    reportProgress: ReportProgress,
+    network: Deferred.Deferred<void>,
+    route: ConnectionRoute,
+    checks: AttemptChecks,
+  ) {
+    const prepare = prepareChecked(entry, route, checks);
+    if (movedServerRoutes(route).length === 0) {
+      return yield* openRoute(reportProgress, network, route, prepare);
+    }
+
+    const saved = yield* Effect.forkChild(prepare);
+    const savedAnswered = Fiber.join(saved).pipe(
+      Effect.asVoid,
+      Effect.catch((error) => (isFromRightServer(error) ? Effect.void : Effect.never)),
+      Effect.as(Option.none<never>()),
+    );
+    const moved = yield* Effect.raceFirst(
+      savedAnswered,
+      Fiber.join(saved).pipe(
+        Effect.ignore,
+        Effect.timeoutOption(MOVED_SERVER_SEARCH_DELAY_MS),
+        Effect.andThen(findMovedServer(entry, route, checks)),
+      ),
+    );
+    if (Option.isNone(moved))
+      return yield* openRoute(reportProgress, network, route, Fiber.join(saved));
+
+    // The saved address may only be slow, so it still wins if it answers before the other one has
+    // connected, and gets its turn if the other one fails.
+    const movedScope = yield* Scope.fork(yield* Scope.Scope);
+    const opened = yield* openRoute(
+      reportProgress,
+      network,
+      moved.value,
+      prepareChecked(entry, moved.value, checks),
+    ).pipe(
+      Scope.provide(movedScope),
+      Effect.asSome,
+      Effect.raceFirst(savedAnswered),
+      Effect.result,
+    );
+    if (Result.isSuccess(opened) && Option.isSome(opened.success)) {
+      yield* Fiber.interrupt(saved);
+      return opened.success.value;
+    }
+    yield* Scope.close(movedScope, Exit.void);
+    yield* reportProgress({ stage: "preparing", target: route.target });
+    const prepareSaved = Fiber.join(saved).pipe(
+      // A silent address explains less than what the server on the other port said.
+      Effect.mapError((error) =>
+        Result.isFailure(opened) && !isFromRightServer(error) ? opened.failure : error,
+      ),
+    );
+    return yield* openRoute(reportProgress, network, route, prepareSaved);
+  });
+
   const connect = Effect.fn("ConnectionDriver.connect")(function* (
     entry: ConnectionCatalogEntry,
     reportProgress: (progress: ConnectionDriverProgress) => Effect.Effect<void>,
@@ -870,32 +1040,15 @@ export const make = Effect.gen(function* () {
     return yield* connectOverRoutes(
       entry,
       (route) => checkRoute(entry, route, checks),
-      Effect.fnUntraced(function* (route) {
+      (route) => findMovedServer(entry, route, checks),
+      Effect.fnUntraced(function* (route, unchecked) {
         yield* reportProgress({ stage: "preparing", target: route.target });
         // From before the address is checked, so that a renewed token does not outlive the check. An
         // earlier check that still holds was made on this network too.
         const network = networkChange;
-        // A failed route must not be blamed for time the next route's check spends.
-        const socket = yield* prepareChecked(entry, route, checks).pipe(
-          Effect.tapError(() => reportProgress({ stage: "preparing" })),
-        );
-        const address = routeHttpBaseUrl(route);
-        const headerRoute =
-          "withHeaders" in socket && address !== null
-            ? { target, address, keepsItsHost: routeKeepsItsHost(route), network }
-            : undefined;
-        if (headerRoute !== undefined && Deferred.isDoneUnsafe(network)) {
-          yield* checkAgain(headerRoute);
-        }
-        const { prepared, session } =
-          "withHeaders" in socket &&
-          headerRoute !== undefined &&
-          !(yield* needsTicket(headerRoute.address)) &&
-          !Deferred.isDoneUnsafe(network) &&
-          // There the socket with the ticket does not wait, so this one would be wasted.
-          appState?.current() !== "background"
-            ? yield* openWithHeadersOrTicket(reportProgress, headerRoute, socket)
-            : yield* open(reportProgress, yield* ConnectionResolver.withTicket(socket));
+        const { prepared, session } = yield* unchecked
+          ? openUnchecked(entry, reportProgress, network, route, checks)
+          : openRoute(reportProgress, network, route, prepareChecked(entry, route, checks));
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote

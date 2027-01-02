@@ -51,6 +51,7 @@
     "./envTrampoline": "./src/envTrampoline.ts",
     "./semver": "./src/semver.ts",
     "./Net": "./src/Net.ts",
+    "./serverPorts": "./src/serverPorts.ts",
     "./DrainableWorker": "./src/DrainableWorker.ts",
     "./KeyedCoalescingWorker": "./src/KeyedCoalescingWorker.ts",
     "./KeyedLock": "./src/KeyedLock.ts",
