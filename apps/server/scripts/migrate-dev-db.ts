@@ -222,10 +222,68 @@ const CLEARED_TABLES: ReadonlyArray<string> = [
   "orchestration_v2_thread_launch_workflows",
   "orchestration_command_receipts",
   "provider_session_runtime",
+  "pending_settle_scripts",
+  "launch_notices",
   "auth_sessions",
   "auth_pairing_links",
   "peer_environment_links",
 ];
+// Durable workflow runs and the engine journal they resume from. Migration history stays.
+const CLEARED_TABLE_PREFIXES = ["workflow_", "cluster_"];
+
+// A row that points into a cleared table cannot be kept, so whatever references one is cleared
+// with it, however far down the chain a newer migration added it.
+const clearedTables = Effect.fn("clearedDevDbTables")(function* (schema: "main" | "src") {
+  const sql = yield* SqlClient.SqlClient;
+  const names = (yield* sql<{ name: string }>`
+    SELECT name FROM ${sql(schema)}.sqlite_master WHERE type = 'table'`).map((row) => row.name);
+  const references = yield* sql<{ name: string; parent: string }>`
+    SELECT m.name, f."table" AS parent
+    FROM ${sql(schema)}.sqlite_master m, pragma_foreign_key_list(m.name, ${schema}) f
+    WHERE m.type = 'table'`;
+  const cleared = new Set(CLEARED_TABLES.filter((name) => names.includes(name)));
+  for (const name of names) {
+    if (
+      CLEARED_TABLE_PREFIXES.some((prefix) => name.startsWith(prefix)) &&
+      !name.endsWith("_migrations")
+    ) {
+      cleared.add(name);
+    }
+  }
+  for (let grew = true; grew;) {
+    grew = false;
+    for (const { name, parent } of references) {
+      if (cleared.has(parent) && !cleared.has(name)) {
+        cleared.add(name);
+        grew = true;
+      }
+    }
+  }
+  return cleared;
+});
+
+// A copy keeps its history but must not start work by itself, seeded or copied by hand.
+const stopCopiedWork = Effect.fn("stopCopiedDevDbWork")(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`UPDATE orchestration_v2_projection_threads
+    SET payload_json = json_set(payload_json, '$.pullRequests', json((
+      SELECT json_group_array(json_remove(link.value, '$.watch') ORDER BY link.key)
+      FROM json_each(payload_json, '$.pullRequests') AS link)))
+    WHERE EXISTS (
+      SELECT 1 FROM json_each(payload_json, '$.pullRequests') AS link
+      WHERE json_extract(link.value, '$.watch') IS NOT NULL)`;
+  // Copied threads keep their real worktree paths, where a settle script would run.
+  yield* sql`UPDATE projection_projects
+    SET scripts_json = (
+      SELECT json_group_array(json_remove(script.value, '$.runOnSettle') ORDER BY script.key)
+      FROM json_each(scripts_json) AS script)
+    WHERE EXISTS (
+      SELECT 1 FROM json_each(scripts_json) AS script
+      WHERE json_extract(script.value, '$.runOnSettle') IS NOT NULL)`;
+  for (const table of yield* clearedTables("main")) {
+    yield* sql`DELETE FROM ${sql(table)}`;
+  }
+});
 
 const PROVIDER_SESSIONS_TABLE = "orchestration_v2_projection_provider_sessions";
 const FTS5_SHADOW_SUFFIXES = ["_data", "_idx", "_content", "_docsize", "_config"];
@@ -269,21 +327,7 @@ const copySourceSlice = Effect.fn("copyDevDbSourceSlice")(function* (sourcePath:
         );
       const tables = schema.filter((entry) => entry.type === "table" && !isShadowTable(entry.name));
       const filtered = tables.some((table) => table.name === "orchestration_v2_projection_threads");
-      // A row that points into a cleared table cannot be copied, so whatever references one is
-      // cleared with it, however far down the chain a newer migration added it.
-      const references = yield* sql<{ name: string; parent: string }>`
-        SELECT m.name, f."table" AS parent FROM src.sqlite_master m, pragma_foreign_key_list(m.name, 'src') f
-        WHERE m.type = 'table'`;
-      const cleared = new Set(CLEARED_TABLES);
-      for (let grew = true; grew;) {
-        grew = false;
-        for (const { name, parent } of references) {
-          if (cleared.has(parent) && !cleared.has(name)) {
-            cleared.add(name);
-            grew = true;
-          }
-        }
-      }
+      const cleared = yield* clearedTables("src");
 
       if (tables.some((table) => table.name === "projection_threads")) {
         // The V2 tables, application_event_version, and the partial index arrive in
@@ -377,8 +421,9 @@ export class MigrateDevDbResumableWorkError extends Schema.TaggedError<MigrateDe
 }
 
 /**
- * Drops, in place, every thread family a server started on `databasePath` would resume, and fails
- * if any remain. A database seeded by an older checkout can miss a recovery kind added since.
+ * Drops, in place, every thread family a server started on `databasePath` would resume, stops the
+ * rest of its pending work, and fails if a resumable thread remains. A database seeded by an older
+ * checkout can miss a recovery kind added since.
  */
 export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(function* (
   databasePath: string,
@@ -458,6 +503,7 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
         }),
       );
     }
+    yield* sql.withTransaction(stopCopiedWork());
     const left = yield* resumableThreadIds();
     if (left.length > 0) {
       return yield* new MigrateDevDbResumableWorkError({ databasePath, threads: left.length });
@@ -555,24 +601,7 @@ const pruneSnapshot = Effect.fn("pruneDevDbSnapshot")(function* (input: RunMigra
             AND stream_id NOT IN (SELECT thread_id FROM kept_threads))
            OR (aggregate_kind = 'project'
             AND stream_id NOT IN (SELECT project_id FROM kept_projects))`;
-      yield* sql`UPDATE orchestration_v2_projection_threads
-        SET payload_json = json_set(payload_json, '$.pullRequests', json((
-          SELECT json_group_array(json_remove(link.value, '$.watch') ORDER BY link.key)
-          FROM json_each(payload_json, '$.pullRequests') AS link)))
-        WHERE EXISTS (
-          SELECT 1 FROM json_each(payload_json, '$.pullRequests') AS link
-          WHERE json_extract(link.value, '$.watch') IS NOT NULL)`;
-      // Copied threads keep their real worktree paths, where a settle script would run.
-      yield* sql`UPDATE projection_projects
-        SET scripts_json = (
-          SELECT json_group_array(json_remove(script.value, '$.runOnSettle') ORDER BY script.key)
-          FROM json_each(scripts_json) AS script)
-        WHERE EXISTS (
-          SELECT 1 FROM json_each(scripts_json) AS script
-          WHERE json_extract(script.value, '$.runOnSettle') IS NOT NULL)`;
-      for (const table of CLEARED_TABLES) {
-        yield* sql`DELETE FROM ${sql(table)}`;
-      }
+      yield* stopCopiedWork();
     }),
   );
 
@@ -800,7 +829,7 @@ export const migrateDevDbCommand = Command.make(
     dropResumable: Flag.String("drop-resumable").pipe(
       Flag.optional,
       Flag.withDescription(
-        "Only drop, in place, the thread families a server started on this database would resume, and fail if any remain. Copies only; never the live database.",
+        "Only make a copy safe to serve, in place: drop the thread families a server started on it would resume, stop the rest of its pending work, sign everyone out, unlink other environments, and fail if a resumable thread remains. Copies only; never the live database.",
       ),
     ),
   },
@@ -808,7 +837,7 @@ export const migrateDevDbCommand = Command.make(
     Effect.gen(function* () {
       if (Option.isSome(dropResumable)) {
         const dropped = yield* dropResumableFamilies(dropResumable.value);
-        yield* Console.log(`Dropped ${dropped} resumable threads.`);
+        yield* Console.log(`Dropped ${dropped} resumable threads and stopped the pending work.`);
         return;
       }
       const result = yield* runMigrateDevDb({
