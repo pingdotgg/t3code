@@ -400,6 +400,8 @@ interface ThreadState {
   >;
   readonly stoppedChildren: Set<string>;
   readonly strandedSteers: Set<string>;
+  /** Steers OpenCode read, so a late retry does not run them again. T3 starts no turn before its last retry. */
+  readonly deliveredSteers: Set<string>;
   /** Prompts other clients queued while no T3 turn ran, shown once delivered; `leads` the next wake if no report preceded it. */
   readonly externalPrompts: Map<string, { readonly text: string; leads: boolean }>;
   mcp:
@@ -1347,6 +1349,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       leftovers: new Set(),
       stoppedChildren: new Set(),
       strandedSteers: new Set(),
+      deliveredSteers: new Set(),
       externalPrompts: new Map(),
       mcp: undefined,
       userMcp: [],
@@ -3283,6 +3286,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       state.strandedSteers.delete(inboxID);
       turn.settledInbox.add(inboxID);
       if (delivered) {
+        state.deliveredSteers.add(inboxID);
         recordAppNotes(state.deliveredAppNotes, steer.appNotes ?? []);
         yield* emit({
           ...steer.event,
@@ -3438,8 +3442,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           nativeTurnRef: ref(GOAL_SHOW + turn.providerTurn.id, "weak"),
         };
       }
-      state.active = undefined;
-      yield* stopSteerReconciliation(turn);
+      // Before the turn is cleared: a retry that finds no active turn is declined unless it is stranded.
       for (const [inboxID, steer] of turn.steers) {
         state.strandedSteers.add(inboxID);
         if (steer.status === "accepted") continue;
@@ -3451,6 +3454,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           }),
         );
       }
+      state.active = undefined;
+      yield* stopSteerReconciliation(turn);
       for (const entry of pending.values()) {
         const background = callsAbove(entry.sessionId).some((call) => call.background);
         if (
@@ -6923,6 +6928,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         });
       }
       state.active = turn;
+      state.deliveredSteers.clear();
       state.sessionScopedBackground = false;
       if (emitStart) yield* publishTurnStart(state, turn);
       return turn;
@@ -7820,23 +7826,34 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             ),
           ),
       ),
+      reportsSteerAcceptance: true,
       steerTurn: Effect.fn("OpenCode2Adapter.steerTurn")(
         function* (steerInput) {
           const sessionId = yield* sessionIdOf(steerInput.providerThread);
           const state = threads.get(sessionId);
           const turn = state?.active;
+          const inboxID = steerPromptId(sessionId, steerInput.message.messageId);
+          if (state?.deliveredSteers.has(inboxID)) return;
+          // The server runs a declined steer as its own turn, so one that may have arrived must fail.
+          const notActive = (declines: boolean) =>
+            declines
+              ? new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                  driver: OPENCODE_PROVIDER,
+                  providerThreadId: steerInput.providerThread.id,
+                  providerTurnId: steerInput.providerTurnId,
+                })
+              : new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: OPENCODE_PROVIDER,
+                  detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
+                });
           if (
             state === undefined ||
             turn === undefined ||
-            turn.providerTurn.id !== steerInput.providerTurnId ||
-            turn.interrupted
+            turn.providerTurn.id !== steerInput.providerTurnId
           ) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: OPENCODE_PROVIDER,
-              detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
-            });
+            return yield* notActive(state?.strandedSteers.has(inboxID) !== true);
           }
-          const inboxID = steerPromptId(sessionId, steerInput.message.messageId);
+          if (turn.interrupted) return yield* notActive(false);
           if (turn.settledInbox.has(inboxID)) return;
           const steer = {
             type: "steer.updated",
@@ -7857,8 +7874,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
             serverExits,
             appNotes: turn.steers.get(inboxID)?.appNotes,
           };
+          const earlier = turn.steers.get(inboxID);
           turn.steers.set(inboxID, admission);
-          const previouslyUnconfirmed = state.strandedSteers.delete(inboxID);
+          const previouslyUnconfirmed =
+            state.strandedSteers.delete(inboxID) ||
+            (earlier !== undefined && earlier.status !== "preparing");
           const releaseSubmission = (uncertain: boolean) => {
             if (!turn.steers.has(inboxID)) return;
             if (previouslyUnconfirmed || uncertain) state.strandedSteers.add(inboxID);
@@ -7904,10 +7924,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   }
                   yield* endIfSettled(state, turn);
                 }
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: OPENCODE_PROVIDER,
-                  detail: `OpenCode turn ${steerInput.providerTurnId} is not active`,
-                });
+                return yield* notActive(!turn.interrupted && !previouslyUnconfirmed);
               }
               // OpenCode can deliver before session.prompt returns.
               if (!previouslyUnconfirmed) yield* emit(steer);

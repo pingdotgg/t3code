@@ -1119,6 +1119,11 @@ export interface ProviderAdapterSessionRuntime {
   readonly supportsRestartSteerReceipts?: () => boolean;
   /** Native steers stay pending from submission until this session reports a receipt. */
   readonly reportsSteerAcceptance?: boolean;
+  /**
+   * Native steers stay pending until this session reports them `completed` as it sends them. That
+   * does not prove the model read one, so launch notices still queue.
+   */
+  readonly reportsSteerSend?: boolean;
   /** Like `reportsSteerAcceptance`, but only for steers sent with `requeuedIfUnread`. */
   readonly reportsLaunchNoticeReads?: boolean;
   readonly steerTurn: (

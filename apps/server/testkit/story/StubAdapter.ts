@@ -39,6 +39,7 @@ export interface StoryProviderConfig {
   readonly scriptNativeTurnKept?: boolean;
   readonly supportsResumeTurn?: boolean;
   readonly reportsSteerAcceptance?: boolean;
+  readonly reportsSteerSend?: boolean;
   readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
@@ -198,6 +199,7 @@ export const make = (input: {
         prefersMessageReferences: input.config.prefersMessageReferences === true,
         supportsRestartSteerReceipts: () => driver === "codex",
         reportsSteerAcceptance: input.config.reportsSteerAcceptance === true,
+        reportsSteerSend: input.config.reportsSteerSend === true,
         reportsLaunchNoticeReads: input.config.reportsLaunchNoticeReads === true,
         ...(input.config.backgroundTasksEndWithProcess === true
           ? { backgroundTasksEndWithProcess: true as const }

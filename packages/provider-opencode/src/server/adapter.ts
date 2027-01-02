@@ -599,6 +599,8 @@ interface OpenCodeThreadState {
   // null: a child resumed after a restart, whose next ordinal is recovered from OpenCode.
   nextChildTurnOrdinal: number | null;
   nextAdmissionGeneration: number;
+  /** Steers sent since the last turn began; OpenCode may have them even if the request failed. */
+  readonly sentSteers: Set<string>;
   wake: OpenCodeWake | null;
   readonly lifecyclePermit: Semaphore.Semaphore;
   permission: PermissionRuleset;
@@ -2104,6 +2106,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               parentSubagent: context,
               nextChildTurnOrdinal,
               nextAdmissionGeneration: 1,
+              sentSteers: new Set(),
               wake: null,
               lifecyclePermit: Semaphore.makeUnsafe(1),
               permission: childPermission,
@@ -4001,6 +4004,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             parentSubagent,
             nextChildTurnOrdinal: 1,
             nextAdmissionGeneration: 1,
+            sentSteers: new Set(),
             wake: null,
             lifecyclePermit: Semaphore.makeUnsafe(1),
             permission: nativeSession.permission ?? [],
@@ -4176,7 +4180,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
           {
             onPromptOffer = Effect.void,
             bareCommand,
-          }: Pick<ProviderAdapter.ProviderAdapterTurnInput, "onPromptOffer" | "bareCommand"> = {},
+            onSend,
+          }: Pick<ProviderAdapter.ProviderAdapterTurnInput, "onPromptOffer" | "bareCommand"> & {
+            readonly onSend?: () => void;
+          } = {},
         ) {
           const sendIfLive =
             <A>(send: (signal: AbortSignal) => Promise<A>) =>
@@ -4186,6 +4193,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               if (turn.unsentRootPromptId === inputPayload.messageID) {
                 turn.unsentRootPromptId = null;
               }
+              onSend?.();
               return send(requestSignal);
             };
           const { variant, ...payloadWithoutVariant } = inputPayload;
@@ -5194,6 +5202,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                       state.wake = null;
                       state.appThread = turnInput.appThread;
                       state.activeTurn = turn;
+                      state.sentSteers.clear();
                       state.providerTurns.set(String(providerTurnId), providerTurn);
                       yield* emitProviderTurn(state, turn, "running", null);
                       yield* updateProviderThread(state, {
@@ -5356,22 +5365,31 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 );
               }),
           ),
+          reportsSteerSend: true,
           steerTurn: Effect.fn("OpencodeAdapter.steerTurn")(
             function* (steerInput) {
               const sessionId = nativeThreadId(steerInput.providerThread);
               const state = threads.get(sessionId);
               const turn = state?.activeTurn;
+              const { messageId } = steerInput.message;
+              // The server runs a declined steer as its own turn, so one that may have arrived must fail.
+              const notActive = (stopping: boolean) =>
+                stopping || state?.sentSteers.has(messageId) === true
+                  ? protocolError(`OpenCode turn ${steerInput.providerTurnId} is not active`)
+                  : new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                      driver: OPENCODE_PROVIDER,
+                      providerThreadId: steerInput.providerThread.id,
+                      providerTurnId: steerInput.providerTurnId,
+                    });
               if (
                 state === undefined ||
                 turn === undefined ||
                 turn === null ||
-                turn.providerTurnId !== steerInput.providerTurnId ||
-                turn.interrupted
+                turn.providerTurnId !== steerInput.providerTurnId
               ) {
-                return yield* protocolError(
-                  `OpenCode turn ${steerInput.providerTurnId} is not active`,
-                );
+                return yield* notActive(false);
               }
+              if (turn.interrupted) return yield* notActive(true);
               const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(turn.modelSelection.model);
               if (parsedModel === null) {
                 return yield* protocolError(
@@ -5386,11 +5404,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   resolveExtractedTextPath: host.resolveExtractedTextPath,
                 }),
               );
-              if (state.activeTurn !== turn || turn.interrupted || turn.finalized) {
-                return yield* protocolError(
-                  `OpenCode turn ${steerInput.providerTurnId} is not active`,
-                );
-              }
+              if (!turnIsLive(state, turn)) return yield* notActive(turn.interrupted);
               const files = yield* OpenCodeRuntime.toOpenCodeFileParts({
                 attachments: steerInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,
@@ -5410,11 +5424,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 // Another waiting steer may have claimed admission first.
                 if (turn.admissionSettled === pendingAdmission) break;
               }
-              if (state.activeTurn !== turn || turn.finalized || turn.interrupted) {
-                return yield* protocolError(
-                  `OpenCode turn ${steerInput.providerTurnId} is not active`,
-                );
-              }
+              if (!turnIsLive(state, turn)) return yield* notActive(turn.interrupted);
               // A retry of a steer whose earlier attempt may have reached OpenCode stays uncertain.
               if (!turn.admissionPending) turn.admissionUncertain = false;
               turn.admissionGeneration = state.nextAdmissionGeneration++;
@@ -5452,6 +5462,20 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 admissionAbortController!,
                 steerInput.message.text,
                 steerInput.appContext,
+                {
+                  // Synchronous with the send, so the report precedes the turn's end.
+                  onSend: () => {
+                    state.sentSteers.add(messageId);
+                    Queue.offerUnsafe(events, {
+                      type: "steer.updated",
+                      driver: OPENCODE_PROVIDER,
+                      threadId: steerInput.threadId,
+                      runId: steerInput.runId,
+                      messageId,
+                      status: "completed",
+                    });
+                  },
+                },
               ).pipe(
                 Effect.tapError((error) => {
                   if (!promptAdmissionIsCurrent(state, turn, generation)) return Effect.void;
@@ -5473,18 +5497,23 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                   ]).pipe(Effect.asVoid),
                 ),
               );
+              // submitPrompt sends nothing once the turn has ended.
+              if (!state.sentSteers.has(messageId) && !turn.interrupted) {
+                return yield* notActive(false);
+              }
               yield* acceptAdmission;
             },
             (effect, steerInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterSteerRunError({
-                      driver: OPENCODE_PROVIDER,
-                      providerThreadId: steerInput.providerThread.id,
-                      providerTurnId: steerInput.providerTurnId,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  cause._tag === "ProviderAdapterSteerDeclinedError"
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterSteerRunError({
+                        driver: OPENCODE_PROVIDER,
+                        providerThreadId: steerInput.providerThread.id,
+                        providerTurnId: steerInput.providerTurnId,
+                        cause,
+                      }),
                 ),
               ),
           ),

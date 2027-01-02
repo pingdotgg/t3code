@@ -3698,6 +3698,8 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         else yield* send;
         yield* turn.interrupt();
         yield* turn.awaitTerminal();
+        // A retry after the turn must not decline a read steer: the server would run it again.
+        yield* send;
         assert.lengthOf(prompts, 2);
         assert.deepEqual(
           harness.eventsOf("steer.updated").map((e) => e.status),
@@ -4104,10 +4106,16 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
   );
 
   it.effect.each([
-    { answer: "refused", status: 400, tag: "InvalidRequestError" },
-    { answer: "lost", status: 502, tag: "UnknownError" },
-  ])("ends a turn whose first steer was $answer and second was read unseen", ({ status, tag }) =>
+    {
+      answer: "refused",
+      status: 400,
+      tag: "InvalidRequestError",
+      late: "ProviderAdapterSteerDeclinedError",
+    },
+    { answer: "lost", status: 502, tag: "UnknownError", late: "ProviderAdapterProtocolError" },
+  ])("ends a turn whose first steer was $answer and second was read unseen", (row) =>
     Effect.gen(function* () {
+      const { status, tag } = row;
       const lostMessage = MessageId.make("message:opencode2-adapter:lost-steer");
       const { harness, thread } = yield* openResumed([
         ...promptSeq("<any>", PROMPT_ID),
@@ -4140,6 +4148,92 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         )
         .pipe(Effect.timeout("5 seconds"), TestClock.withLive);
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const late = yield* turn.steer("lost", { messageId: lostMessage }).pipe(Effect.flip);
+      assert.equal(late._tag, row.late);
+    }),
+  );
+
+  it.effect.each([
+    { attempt: "first try", error: "ProviderAdapterSteerDeclinedError" },
+    { attempt: "retry after a lost reply", error: "ProviderAdapterProtocolError" },
+    { attempt: "retry after a late receipt", error: "ProviderAdapterProtocolError" },
+  ])("answers a steer's $attempt with $error when the turn fails during its lookup", (row) =>
+    Effect.gen(function* () {
+      const retries = row.attempt !== "first try";
+      const received = row.attempt === "retry after a late receipt";
+      const [lookingUp, release] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const gate = makeProviderReplayGate(["receipt", "failure"]);
+      const skill = {
+        id: "greet",
+        name: "greet",
+        path: `${WORK}/.opencode/skills/greet/SKILL.md`,
+        content: "Say hello.",
+      };
+      const skills = req("skill.list", { "location[directory]": WORK }, dirResp([skill]));
+      let lookups = 0;
+      const prompts: Array<unknown> = [];
+      const { harness, thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ...(retries
+            ? [
+                ...skills,
+                ...req("session.prompt", "<any>", {
+                  status: 500,
+                  body: { _tag: "UnknownError", message: "Lost reply" },
+                }),
+              ]
+            : []),
+          ...(received
+            ? [
+                ev(
+                  "session.inbox.enqueued",
+                  {
+                    inboxID: STEER_ID,
+                    sessionID: SESSION,
+                    item: { type: "user", payload: { text: "$greet" }, delivery: "steer" },
+                  },
+                  "receipt",
+                ),
+                textEnded(ASSISTANT, "Working"),
+              ]
+            : []),
+          ...skills,
+          ev(
+            "session.execution.failed",
+            { sessionID: SESSION, error: { type: "provider.unknown", message: "Failed" } },
+            "failure",
+          ),
+        ],
+        {
+          replayGate: gate,
+          onPrompt: (input) => prompts.push(input),
+          beforeResponse: (path) =>
+            path === "/api/skill" && ++lookups === (retries ? 2 : 1)
+              ? Deferred.succeed(lookingUp, undefined).pipe(Effect.andThen(Deferred.await(release)))
+              : Effect.void,
+        },
+      );
+      // The server requeues the steer itself when it stores the failure before this answer.
+      assert.isTrue(harness.session.reportsSteerAcceptance);
+      const turn = yield* thread.startTurn("hi");
+      const send = turn.steer("$greet", { messageId: STEER_MSG_ID }).pipe(Effect.flip);
+      if (retries) yield* send;
+      if (received) {
+        gate.release("receipt");
+        yield* harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Working",
+        );
+      }
+      const sending = yield* Effect.forkScoped(send);
+      yield* Deferred.await(lookingUp);
+      gate.release("failure");
+      assert.equal((yield* turn.awaitTerminal()).status, "failed");
+      yield* Deferred.succeed(release, undefined);
+      assert.equal((yield* Fiber.join(sending))._tag, row.error);
+      assert.lengthOf(prompts, retries ? 2 : 1);
     }),
   );
 

@@ -233,6 +233,58 @@ describe("Spec: Steering & Completion Races", () => {
     );
   });
 
+  it.effect(
+    "[#70658] requeues a steer once when its run fails before the provider reports it",
+    () => {
+      const t1 = Thread.ref("failed-before-steer-report");
+      return receipts(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "follow-up")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" })),
+        Story.runs(t1, ["failed", "queued:held"]),
+
+        Story.when(Thread.resumeQueue(t1)),
+        Story.turnStarts(t1, "follow-up"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["failed", "completed"]),
+      );
+    },
+  );
+
+  it.effect("[#70658] requeues only unsent steers of a failed run when sends are reported", () => {
+    const sends = Story.make({
+      name: "steer-sends",
+      providers: { codex: { driver: "codex", reportsSteerSend: true } },
+    });
+    const t1 = Thread.ref("failed-with-unsent-steers");
+    return sends(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "sent")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "sent" }),
+      Story.emit(Provider.steerUpdated(t1, { status: "completed" })),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.steer(t1, "preparing")),
+      Story.call(Provider.steerTurn, { threadId: t1, text: "preparing" }),
+      // The worker has not picked this one up when the run fails.
+      Story.when(Thread.steer(t1, "waiting")),
+      Story.emit(Provider.turnFailed(t1, { message: "provider disconnected" })),
+      Story.runs(t1, ["failed", "queued:held", "queued:held"]),
+
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "preparing"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "waiting"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["failed", "completed", "completed"]),
+
+      // A send is no proof of a read, so a launch notice still waits for the next turn.
+      Story.runningTurn(caller, "coordinate"),
+      Story.when(launchNotice("completed")),
+      Story.runs(caller, ["running", "queued"]),
+    );
+  });
+
   it.effect("keeps the queue held when a steer fails after Stop and provider completion", () => {
     const t1 = Thread.ref("stop-before-steer-failure");
     return story(
