@@ -763,10 +763,13 @@ describe("readAntigravityUsage", () => {
       );
 
       const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
-      assert.strictEqual(encoded.version, 4);
+      assert.strictEqual(encoded.version, 5);
       assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
       const reloaded = load(encoded);
       assert.deepStrictEqual(reloaded.databases, cache.databases);
+      // Folded version 4 caches remain readable on upgrade without losing deleted databases.
+      const reloadedV4 = load({ ...encoded, version: 4 });
+      assert.deepStrictEqual(reloadedV4.databases, cache.databases);
 
       // A folded row reports its earlier time, but its later raw time still keeps the deleted
       // database, whose model names price the live one.
@@ -794,6 +797,156 @@ describe("readAntigravityUsage", () => {
         );
       assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
       assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  const call = (fields: Record<string, unknown>) =>
+    JSON.stringify({ type: "PLANNER_RESPONSE", model: "gemini-4-neon", ...fields });
+
+  const writeTranscript = Effect.fn("writeTranscript")(function* (
+    dataRoot: string,
+    sessionId: string,
+    fileName: string,
+    lines: readonly string[],
+  ) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const logs = path.join(dataRoot, "brain", sessionId, ".system_generated", "logs");
+    yield* fs.makeDirectory(logs, { recursive: true });
+    const file = path.join(logs, fileName);
+    yield* fs.writeFileString(file, `${lines.join("\n")}\n`);
+    return file;
+  });
+
+  it.effect("counts calls found only in brain transcripts and database calls once", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dataRoot = yield* fs.realPath(yield* tempDir);
+      const conversations = path.join(dataRoot, "conversations");
+      yield* fs.makeDirectory(conversations);
+      const at = (time: string) => `2026-11-04T${time}Z`;
+      const ms = (time: string) => Date.parse(at(time));
+      const tokens = { input_tokens: 100, cache_read_tokens: 200, output_tokens: 40 };
+      const seed = (
+        sessionId: string,
+        rows: ReadonlyArray<{ readonly time: string; readonly id?: string }>,
+      ) =>
+        seedDatabase(path.join(conversations, `${sessionId}.db`), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [index, { time, id }] of rows.entries()) {
+              const usage = [
+                ...protoNumber(2, 100),
+                ...protoNumber(3, 40),
+                ...protoNumber(5, 200),
+                ...protoNumber(9, 15),
+                ...(id === undefined ? [] : protoText(11, id)),
+              ];
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                index,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoBytes(4, usage),
+                    ...protoText(19, "Gemini 4 Neon"),
+                    ...protoBytes(9, protoBytes(4, protoNumber(1, ms(time) / 1000))),
+                  ]),
+                ),
+              ]);
+            }
+          }),
+        );
+
+      yield* writeTranscript(dataRoot, "subagent", "transcript_full.jsonl", [
+        JSON.stringify({ type: "USER_INPUT", content: "inspect files" }),
+        // Large tool output must not hide the usage on the same line.
+        call({ ...tokens, created_at: at("10:00:00"), content: "x".repeat(1_100_000) }),
+        '{"type":"PLANNER_RESPONSE","input_tokens":999',
+      ]);
+
+      // The rewound call has the same token counts as the one still in the database.
+      yield* seed("rewound", [{ time: "10:05:00", id: "kept" }]);
+      yield* writeTranscript(dataRoot, "rewound", "transcript.jsonl", [
+        call({ ...tokens, created_at: at("10:05:00") }),
+        call({ ...tokens, created_at: at("10:02:00") }),
+        call({ ...tokens, created_at: at("10:06:00"), response_id: "not-in-database" }),
+      ]);
+
+      // The keyless call is closest to the keyless row, the only one call "b" can match.
+      yield* seed("mixed-keys", [{ time: "10:00:00", id: "a" }, { time: "10:00:01" }]);
+      yield* writeTranscript(dataRoot, "mixed-keys", "transcript.jsonl", [
+        call({ ...tokens, created_at: at("10:00:01") }),
+        call({ ...tokens, created_at: at("10:00:02"), response_id: "b" }),
+      ]);
+
+      const result = yield* readAntigravityUsage(conversations, 0);
+      assert.deepStrictEqual(result.errors, []);
+      const read = (sessionId: string) =>
+        records(result)
+          .filter((record) => record.sessionId === sessionId)
+          .map(({ timestampMs, totals }) => [timestampMs, totals.reasoningTokens])
+          .toSorted((a, b) => a[0]! - b[0]!);
+      assert.deepStrictEqual(read("subagent"), [[ms("10:00:00"), 0]]);
+      // Only database rows carry reasoning tokens, so they show which source was counted.
+      assert.deepStrictEqual(read("rewound"), [
+        [ms("10:02:00"), 0],
+        [ms("10:05:00"), 15],
+        [ms("10:06:00"), 0],
+      ]);
+      assert.deepStrictEqual(read("mixed-keys"), [
+        [ms("10:00:00"), 15],
+        [ms("10:00:01"), 15],
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps brain transcript usage across restarts, growth and deletion", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dataRoot = yield* fs.realPath(yield* tempDir);
+      const day1 = Date.parse("2026-11-04T13:00:00Z");
+      const day2 = Date.parse("2026-11-05T13:00:00Z");
+      const line = call({ step_index: 1, input_tokens: 333, output_tokens: 44 });
+      const fallback = yield* writeTranscript(dataRoot, "child", "transcript_full.jsonl", [line]);
+      yield* fs.utimes(fallback, day1 / 1000, day1 / 1000);
+      const cache = makeAntigravityUsageCache();
+      const first = records(yield* readAntigravityUsage(dataRoot, 0, cache));
+      assert.deepStrictEqual(
+        first.map(({ timestampMs, totals }) => [timestampMs, totals.uncachedInputTokens]),
+        [[day1, 333]],
+      );
+
+      const reloaded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache(
+        JSON.parse(encodeAntigravityUsageCache(cache)),
+      )) {
+        reloaded.databases.set(canonical, entry);
+      }
+      assert.deepStrictEqual(
+        records(yield* readAntigravityUsageFromCache([dataRoot], 0, reloaded)),
+        first,
+      );
+
+      // A call without a time keeps its first recorded day when the file grows later.
+      yield* fs.writeFileString(fallback, `${line}\n${JSON.stringify({ type: "USER_INPUT" })}\n`);
+      yield* fs.utimes(fallback, day2 / 1000, day2 / 1000);
+      assert.deepStrictEqual(records(yield* readAntigravityUsage(dataRoot, 0, reloaded)), first);
+
+      // The same call in the primary file replaces the fallback file's copy.
+      const primary = yield* writeTranscript(dataRoot, "child", "transcript.jsonl", [
+        call({
+          step_index: 1,
+          input_tokens: 333,
+          output_tokens: 44,
+          created_at: "2026-11-04T13:00:00Z",
+        }),
+      ]);
+      const replaced = records(yield* readAntigravityUsage(dataRoot, 0, reloaded));
+      assert.strictEqual(replaced.length, 1);
+
+      yield* fs.remove(primary);
+      yield* fs.remove(fallback);
+      assert.deepStrictEqual(records(yield* readAntigravityUsage(dataRoot, 0, reloaded)), replaced);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
