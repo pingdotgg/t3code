@@ -8096,6 +8096,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       expectedCode: "api_error_400",
     },
     {
+      name: "prompt_too_long with auto-compaction off",
+      environment: { DISABLE_AUTO_COMPACT: "1" },
+      isError: true,
+      result: "API Error: 400 Request rejected.",
+      apiErrorStatus: 400,
+      terminalReason: "prompt_too_long" as const,
+      expected:
+        "Claude stopped: the prompt exceeds the model's context window. Run /compact or start a new thread.",
+      expectedClass: "provider_error" as const,
+      expectedCode: "context_window_full",
+    },
+    {
       name: "model version error rewritten by custom endpoint",
       isError: true,
       result:

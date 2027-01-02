@@ -26,7 +26,7 @@ type Thread = NonNullable<
 interface CompactionInputs {
   readonly selection: ModelSelection | null;
   readonly config: Pick<ServerConfig, "providers" | "settings"> | null;
-  /** No run, queued message or compaction is under way. */
+  /** No run or compaction is under way; `compactBeforeSendTokens` checks queued messages. */
   readonly idle: boolean;
 }
 

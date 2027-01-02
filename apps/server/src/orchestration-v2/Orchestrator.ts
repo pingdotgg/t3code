@@ -80,6 +80,7 @@ import {
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
   RUN_STOPPED_BY_USER_REASON,
+  CONTEXT_WINDOW_FULL_ERROR_CODE,
   WORKSPACE_MISSING_ERROR_CODE,
   isNativeMaintenanceCommand,
 } from "@t3tools/contracts/orchestrationV2";
@@ -1565,6 +1566,35 @@ function instanceDisabledForProject(
     ? settings.providerInstances[providerInstanceId]
     : undefined;
   return machineInstance !== undefined && !resolveProviderInstanceEnabled(machineInstance);
+}
+
+/**
+ * The run that filled this session, unless a later one completed there. The next turn with that
+ * model fails too and would use up its message. A failed or stopped /compact leaves it full.
+ */
+function runThatFilledContext(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "turnItems">,
+  providerThreadId: ProviderThreadId,
+  modelSelection: ModelSelection,
+): OrchestrationV2Run | undefined {
+  const fullRunIds = new Set(
+    projection.turnItems.flatMap((item) =>
+      item.type === "error" && item.failure.code === CONTEXT_WINDOW_FULL_ERROR_CODE
+        ? [item.runId]
+        : [],
+    ),
+  );
+  if (fullRunIds.size === 0) return undefined;
+  const latest = latestExecutedRun(
+    projection.runs.filter(
+      (run) =>
+        run.providerThreadId === providerThreadId &&
+        (run.status === "completed" || (run.status === "failed" && fullRunIds.has(run.id))),
+    ),
+  );
+  return latest?.status === "failed" && modelSelectionsEqual(latest.modelSelection, modelSelection)
+    ? latest
+    : undefined;
 }
 
 /**
@@ -10994,8 +11024,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
+    const contextFullRun =
+      activeRun === undefined &&
+      latestRun !== null &&
+      latestRun.status !== "completed" &&
+      activeProviderThread !== undefined &&
+      !freshContext &&
+      pendingMergeBackTransfers.length === 0 &&
+      (delegatedCompletion !== undefined ||
+        (command.restartContinuationOfRunId === undefined &&
+          (notification === undefined
+            ? command.createdBy === "agent" &&
+              command.creationSource === "mcp" &&
+              command.scheduledTaskId === undefined &&
+              !isNativeMaintenanceCommand(command)
+            : !isBufferedProviderNotification(command))))
+        ? runThatFilledContext(projection, activeProviderThread.id, modelSelection)
+        : undefined;
     const queueBehindRun =
-      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
+      activeRun ??
+      worktreeMissingRun ??
+      steerFollowUpSource ??
+      deferredRun ??
+      limitedRun ??
+      contextFullRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -11226,6 +11278,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(worktreeMissingRun !== undefined ||
         // Released once a later run completes or the user sends a message.
         queueBehindRun === limitedRun ||
+        queueBehindRun === contextFullRun ||
         stoppedFollowUp ||
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&

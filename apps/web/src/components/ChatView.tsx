@@ -546,6 +546,7 @@ import {
   codexArtifactTemplatePromptToAppend,
   type CodexArtifactTemplate,
 } from "@t3tools/shared/codexArtifactTemplates";
+import { queuedRunsBlockReturnCompaction } from "@t3tools/shared/claudeCompaction";
 
 const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
@@ -1180,6 +1181,10 @@ export default function ChatView(props: ChatViewProps) {
     isServerThread &&
     serverProjection?.runs.some((run) => run.status === "queued" && run.queueHeld === true) ===
       true;
+  const queueBlocksReturnCompaction =
+    isServerThread &&
+    serverProjection !== null &&
+    queuedRunsBlockReturnCompaction(serverProjection.runs, serverProjection.messages);
   const resumableRunId = isServerThread ? (serverRunState?.resumableRunId ?? null) : null;
   const canResume =
     serverProjection !== null &&
@@ -3238,7 +3243,7 @@ export default function ChatView(props: ChatViewProps) {
     !resumeCompactionPermanentlyDismissed &&
     !nativeResumeCompactionDismissed &&
     !compactDisabled &&
-    !hasHeldQueuedRuns &&
+    !queueBlocksReturnCompaction &&
     multipleModelSelections === null
       ? resumeCompactionAvailableAtMs({
           provider: selectedProvider,

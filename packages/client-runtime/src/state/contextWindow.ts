@@ -10,6 +10,7 @@ import { resolveIdleCompaction, type ServerSettings } from "@t3tools/contracts/s
 import {
   CLAUDE_RESUME_COMPACTION_NEVER_ANSWER,
   isClaudeResumeCompactionQuestion,
+  queuedRunsBlockReturnCompaction,
   resumeCompactionAvailableAtMs,
 } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
@@ -302,6 +303,7 @@ export function compactBeforeSendTokens(input: {
     | "providerTurns"
     | "runtimeRequests"
     | "runs"
+    | "messages"
     | "attempts"
     | "visibleTurnItems"
   >;
@@ -326,7 +328,7 @@ export function compactBeforeSendTokens(input: {
     !provider.slashCommands.some((command) => command.name === "compact") ||
     resolvePendingHandoff(projection, input.selection, input.providers) !== null ||
     projection.runtimeRequests.some((request) => request.status === "pending") ||
-    projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
+    queuedRunsBlockReturnCompaction(projection.runs, projection.messages) ||
     (!input.visibleTurnItems.some(
       ({ item }) =>
         item.type === "user_message" &&

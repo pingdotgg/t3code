@@ -998,6 +998,12 @@ describe("IdleCompactionService", () => {
     },
     { label: "the cache expired", usage: { idleMs: 80 * MINUTE_MS }, compacts: true },
     { label: "the last run reported no usage", usage: null, compacts: true },
+    {
+      label: "only an agent's message is held",
+      usage: { idleMs: 80 * MINUTE_MS },
+      held: true,
+      compacts: true,
+    },
   ] as const)("on return, when $label, compacting is $compacts", (test) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -1033,10 +1039,42 @@ describe("IdleCompactionService", () => {
           status: "busy" in test ? ("running" as const) : ("completed" as const),
         };
         const turn = { ...data.providerTurns[0]!, runAttemptId: attemptId };
+        const heldRunId = RunId.make("held-run");
+        const heldMessageId = MessageId.make("held-message");
+        const held = "held" in test;
         const seed = {
           ...data,
-          runs: [run],
-          messages: [{ ...data.messages[0]!, text: "text" in test ? test.text : "Explain" }],
+          runs: [
+            run,
+            ...(held
+              ? [
+                  {
+                    ...data.runs[0]!,
+                    id: heldRunId,
+                    ordinal: 2,
+                    userMessageId: heldMessageId,
+                    status: "queued" as const,
+                    queueHeld: true,
+                    startedAt: null,
+                    completedAt: null,
+                  },
+                ]
+              : []),
+          ],
+          messages: [
+            { ...data.messages[0]!, text: "text" in test ? test.text : "Explain" },
+            ...(held
+              ? [
+                  {
+                    ...data.messages[0]!,
+                    id: heldMessageId,
+                    runId: heldRunId,
+                    createdBy: "agent" as const,
+                    creationSource: "mcp" as const,
+                  },
+                ]
+              : []),
+          ],
           providerTurns: [
             test.usage === null
               ? { ...turn, tokenUsage: undefined }
@@ -1089,7 +1127,7 @@ describe("IdleCompactionService", () => {
           dispatchMode: { type: "queue_after_active" },
         });
         const after = yield* projections.getThreadProjection(threadId);
-        expect(after.runs).toHaveLength(test.compacts ? 2 : 1);
+        expect(after.runs).toHaveLength(seed.runs.length + (test.compacts ? 1 : 0));
       }).pipe(Effect.provide(runtimeLayer));
     }),
   );

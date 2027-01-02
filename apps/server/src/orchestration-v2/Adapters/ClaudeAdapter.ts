@@ -169,6 +169,7 @@ import {
   type OrchestrationV2WorkflowRunHandles,
   type OrchestrationV2TurnItem,
   type OrchestrationV2WebSearchResult,
+  CONTEXT_WINDOW_FULL_ERROR_CODE,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -409,7 +410,7 @@ function isClaudeEnvTruthy(value: string | undefined): boolean {
 }
 
 function claudeContextWindowUsage(
-  autoCompactWindow: string,
+  autoCompactWindow: string | null,
   modelWindow: number | null,
 ): { readonly maxTokens: number | null; readonly autoCompactThreshold?: number } {
   const windowTokens = Number(autoCompactWindow);
@@ -451,7 +452,7 @@ function claudeProviderTurnTokenUsage(
   },
   modelWindow: number | null,
   updatedAt: string,
-  autoCompactWindow = "",
+  autoCompactWindow: string | null = null,
   requestedAt?: DateTime.Utc,
 ) {
   // After an advisor call, the response totals can count the same context twice.
@@ -6425,6 +6426,7 @@ function providerFailureFromResult(
   receivedAt: DateTime.Utc,
   failureHint?: string,
   usageLimited = false,
+  autoCompactOff = false,
 ): OrchestrationV2ProviderFailure | null {
   const gatewayResetAt =
     failureHint === undefined &&
@@ -6473,12 +6475,17 @@ function providerFailureFromResult(
     : !creditsRequired && message.subtype === "success" && message.api_error_status === 429
       ? "Claude API rate limit reached. Try again later."
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
+  // With auto-compaction on, the next turn compacts first and can succeed.
+  const contextFullCode =
+    autoCompactOff && structuredError === CONTEXT_WINDOW_FULL_ERROR
+      ? CONTEXT_WINDOW_FULL_ERROR_CODE
+      : undefined;
   if (message.subtype !== "success") {
     const text = listedError ?? structuredError ?? message.errors.join("\n");
     return makeProviderFailure({
       message: text,
       quotedFrom: text === structuredError ? undefined : claudeQuoteSource(text),
-      code: message.subtype,
+      code: contextFullCode ?? message.subtype,
       class: failureClass,
     });
   }
@@ -6512,11 +6519,12 @@ function providerFailureFromResult(
     quotedFrom:
       text === listedError || text === message.result ? claudeQuoteSource(text) : undefined,
     code:
-      apiErrorStatus === null
+      contextFullCode ??
+      (apiErrorStatus === null
         ? message.stop_reason === "refusal"
           ? "refusal"
           : (message.terminal_reason ?? "sdk_result_error")
-        : `api_error_${apiErrorStatus}`,
+        : `api_error_${apiErrorStatus}`),
     class: failureClass,
     retryable: !creditsRequired && (apiErrorStatus === 429 || apiErrorStatus === 529) ? true : null,
     resetAt: resetAt ?? null,
@@ -6696,7 +6704,8 @@ interface ActiveClaudeTurnContext {
   input: ProviderAdapter.ProviderAdapterTurnInput;
   // Loaded at turn start; a catalog refresh applies from the next turn.
   readonly modelCatalog: ClaudeModelCatalog;
-  readonly autoCompactWindow: string;
+  // Null when auto-compaction is off; empty when it is on without an explicit window.
+  readonly autoCompactWindow: string | null;
   readonly canPrepareCompaction: Deferred.Deferred<boolean>;
   nativeThreadId: string;
   readonly nativeTurnId: string;
@@ -7754,7 +7763,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       isClaudeEnvTruthy(launchEnvString("DISABLE_AUTO_COMPACT")) ||
       launchArgSettings?.autoCompactEnabled === false
     ) {
-      return "";
+      return null;
     }
     const { contents, readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     // With auto-compaction off Claude never compacts, so there is no threshold to report.
@@ -7762,7 +7771,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       isClaudeEnvTruthy(readEnv("DISABLE_COMPACT")) ||
       isClaudeEnvTruthy(readEnv("DISABLE_AUTO_COMPACT"))
     ) {
-      return "";
+      return null;
     }
     const compactSources = [
       launchArgSettings,
@@ -7771,7 +7780,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     const explicitEnabled = compactSources.find(
       (entry) => typeof entry?.autoCompactEnabled === "boolean",
     );
-    if (explicitEnabled?.autoCompactEnabled === false) return "";
+    if (explicitEnabled?.autoCompactEnabled === false) return null;
     if (adapterOptions.settings.autoCompactWindow !== "")
       return adapterOptions.settings.autoCompactWindow;
     const validWindow = (value: unknown) => {
@@ -8265,7 +8274,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
         const subagentProviderThreads = new Map<ThreadId, OrchestrationV2ProviderThread>();
-        const subagentAutoCompactWindows = new Map<ThreadId, string>();
+        const subagentAutoCompactWindows = new Map<ThreadId, string | null>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
         // Runs T3 stopped reading at their turn's end, though Claude can keep working on their agents.
@@ -16401,6 +16410,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     bufferedResultArrivals.get(message) ?? completedAt,
                     failureHint,
                     usageLimited,
+                    context.autoCompactWindow === null,
                   );
             const resultResetAt =
               resultFailure?.class === "usage_limit" ? resultFailure.resetAt : null;

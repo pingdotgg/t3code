@@ -32,7 +32,7 @@ function sendInput(
     readonly unstartedFork?: boolean;
     readonly slashCommands?: ReadonlyArray<string>;
     readonly dismissed?: boolean;
-    readonly heldQueue?: boolean;
+    readonly heldFrom?: "user" | "agent";
     readonly pendingRequest?: boolean;
     readonly onlyCompactMessages?: boolean;
     readonly promptOutsideWindow?: boolean;
@@ -116,10 +116,22 @@ function sendInput(
         startedAt: "2026-10-30T14:20:00.000Z",
         contextHandoffId: null,
       },
-      ...(overrides.heldQueue === true
-        ? [{ id: RunId.make("queued-run"), status: "queued", queueHeld: true, startedAt: null }]
-        : []),
+      ...(overrides.heldFrom === undefined
+        ? []
+        : [
+            {
+              id: RunId.make("queued-run"),
+              status: "queued",
+              queueHeld: true,
+              startedAt: null,
+              userMessageId: "held-message",
+            },
+          ]),
     ],
+    messages:
+      overrides.heldFrom === undefined
+        ? []
+        : [{ id: "held-message", createdBy: overrides.heldFrom }],
     attempts: [{ id: "attempt-1", runId: RunId.make("run-1") }],
     runtimeRequests: [
       ...(overrides.dismissed === true
@@ -192,6 +204,8 @@ describe("compactBeforeSendTokens", () => {
       expected: false,
     },
     { name: "while the thread is working", threadIdle: false, expected: false },
+    { name: "while a user's message is held", heldFrom: "user", expected: false },
+    { name: "while only an agent's message is held", heldFrom: "agent", expected: true },
     { name: "after the turn that filled it was rewound", rewound: true, expected: false },
   ] as const)("$name", ({ name: _name, expected, ...overrides }) => {
     expect(compactBeforeSendTokens(sendInput(overrides as Parameters<typeof sendInput>[0]))).toBe(

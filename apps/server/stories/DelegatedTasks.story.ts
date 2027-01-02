@@ -6,6 +6,8 @@ import {
   ScheduledTaskId,
   type ThreadId,
 } from "@t3tools/contracts/baseSchemas";
+import { CONTEXT_WINDOW_FULL_ERROR_CODE } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { ClaudeBackgroundWorkBlocksQueryReplacementError } from "../src/orchestration-v2/Adapters/ClaudeAdapter.ts";
@@ -1125,6 +1127,137 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
           );
         }),
         ...(limited === "parent" ? [] : [Story.turnStarts(outer)]),
+      );
+    },
+  );
+
+  const contextFull = (code: string = CONTEXT_WINDOW_FULL_ERROR_CODE) => ({
+    message: "Claude stopped: the prompt exceeds the model's context window.",
+    class: "provider_error" as const,
+    code,
+  });
+  const commandDone = {
+    createdBy: "agent",
+    creationSource: "server",
+    notification: {
+      source: { kind: "background_task" },
+      outcome: "completed",
+      summary: "Command finished",
+    },
+  } as const;
+
+  const fromAgent = { createdBy: "agent", creationSource: "mcp" } as const;
+
+  it.effect.each([
+    { full: "parent", sender: "user", release: "carry on" },
+    { full: "parent", sender: "another agent", release: "/compact" },
+    { full: "delegated parent", sender: "user", release: "/compact" },
+  ] as const)(
+    "[#48668] a $full with a full context window keeps automatic messages until $sender sends $release",
+    ({ full, sender, release }) => {
+      const failedCompact = sender === "another agent";
+      const outer = Thread.ref("full-parent-outer");
+      const parent = Thread.ref("full-parent");
+      const child = Thread.ref("full-parent-child");
+      return noContinueStory(
+        ...(full === "parent"
+          ? [Story.runningTurn(parent, "Delegate the work")]
+          : [
+              Story.runningTurn(outer, "Delegate the parent"),
+              Story.when(
+                Thread.delegate(outer, "Delegate the work", {
+                  as: parent,
+                  completionWake: "always",
+                }),
+              ),
+              Story.turnStarts(parent),
+              Story.emit(Provider.turnCompleted(outer)),
+            ]),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(Provider.turnFailed(parent, contextFull())),
+
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.when(Thread.queue(parent, "COMMAND_DONE", commandDone)),
+        ...(failedCompact
+          ? [
+              Story.when(Thread.send(parent, "/compact")),
+              Story.call(Provider.compactThread, { threadId: parent }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(parent)),
+              Story.emit(Provider.turnFailed(parent, usageLimit)),
+            ]
+          : []),
+        Story.when(Thread.send(parent, "PEER_MESSAGE", fromAgent)),
+        Story.runs(
+          parent,
+          failedCompact
+            ? ["failed", "queued", "queued", "failed", "queued:held"]
+            : ["failed", "queued:held", "queued:held", "queued:held"],
+        ),
+        // Nobody may ever free the context, so the outer parent hears about the failure now.
+        ...(full === "parent"
+          ? []
+          : [Story.turnStarts(outer, /context window/), Story.emit(Provider.turnCompleted(outer))]),
+
+        Story.when(Thread.send(parent, release, sender === "user" ? undefined : fromAgent)),
+        ...(release === "/compact"
+          ? [
+              Story.call(Provider.compactThread, { threadId: parent }),
+              Story.succeed(Provider.compactThread),
+              Story.emit(Provider.turnRunning(parent)),
+            ]
+          : [Story.turnStarts(parent, release)]),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /CHILD_DONE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /COMMAND_DONE/),
+        Story.emit(Provider.assistantMessage(parent, "PARENT_RECOVERED")),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /PEER_MESSAGE/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, [
+          "failed",
+          ...(failedCompact ? (["failed"] as const) : []),
+          "completed",
+          "completed",
+          "completed",
+          "completed",
+        ]),
+        ...(full === "parent" ? [] : [Story.turnStarts(outer, /PARENT_RECOVERED/)]),
+      );
+    },
+  );
+
+  it.effect.each(["Claude can still compact", "the thread changed model"] as const)(
+    "a full context window does not hold a result when %s",
+    (reason) => {
+      const parent = Thread.ref("full-not-held");
+      const child = Thread.ref("full-not-held-child");
+      return noContinueStory(
+        Story.runningTurn(parent, "Delegate the work"),
+        Story.when(Thread.delegate(parent, "Do it", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.emit(
+          Provider.turnFailed(
+            parent,
+            contextFull(reason === "Claude can still compact" ? "blocking_limit" : undefined),
+          ),
+        ),
+        ...(reason === "the thread changed model"
+          ? [
+              Story.when(
+                Thread.setModel(parent, {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "larger-model",
+                }),
+              ),
+            ]
+          : []),
+        Story.emit(Provider.assistantMessage(child, "CHILD_DONE")),
+        Story.emit(Provider.turnCompleted(child)),
+        Story.turnStarts(parent, /CHILD_DONE/),
       );
     },
   );
