@@ -24,19 +24,18 @@ function providerModelPickerNaturalWidth(picker: HTMLElement): number {
   if (renderedWidth === 0) return 0;
   const style = getComputedStyle(picker);
   const label = picker.querySelector<HTMLElement>('[data-chat-provider-model-picker-label="true"]');
-  const labelIsCollapsed = label?.clientWidth === 0 && getComputedStyle(label).flexGrow === "0";
   // A label with its own max width, such as a long model name, never grows past it.
   const labelMaxWidth = label ? Number.parseFloat(getComputedStyle(label).maxWidth) : Number.NaN;
-  const hiddenLabelWidth =
-    label && !labelIsCollapsed
-      ? Math.max(
-          0,
-          Math.min(
-            label.scrollWidth,
-            Number.isFinite(labelMaxWidth) ? labelMaxWidth : Number.POSITIVE_INFINITY,
-          ) - label.clientWidth,
-        )
-      : 0;
+  // A name squeezed to nothing counts in full, so the controls beside it compact first.
+  const hiddenLabelWidth = label
+    ? Math.max(
+        0,
+        Math.min(
+          label.scrollWidth,
+          Number.isFinite(labelMaxWidth) ? labelMaxWidth : Number.POSITIVE_INFINITY,
+        ) - label.clientWidth,
+      )
+    : 0;
   // The effort word and other labels after the name truncate before it does.
   let hiddenDetailWidth = 0;
   for (const detail of picker.querySelectorAll<HTMLElement>("[data-composer-control-label]")) {
