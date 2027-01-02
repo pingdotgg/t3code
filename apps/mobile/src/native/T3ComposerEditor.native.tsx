@@ -125,6 +125,7 @@ export function ComposerEditor({
   onChangeText,
   onSelectionChange,
   onPasteImages,
+  onPasteImagesPending,
   onPasteText,
   onFocus,
   onBlur,
@@ -156,7 +157,13 @@ export function ComposerEditor({
     setConfirmedTokens({ value: props.value, tokens });
   }
   const theme = useUniwindTheme();
-  const handlePaste = useNativePaste((uris) => onPasteImages?.(uris));
+  const handlePaste = useNativePaste(
+    (uris) => onPasteImages?.(uris),
+    (count) => {
+      onPasteImagesPending?.(count);
+      return () => onPasteImagesPending?.(-count);
+    },
+  );
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);

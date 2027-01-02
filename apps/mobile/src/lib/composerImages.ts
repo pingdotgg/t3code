@@ -804,7 +804,14 @@ export function isRawBytesDigest(digest: string): boolean {
   return digest.startsWith(RAW_BYTES_DIGEST_PREFIX);
 }
 
-async function rawBytesDigest(uri: string): Promise<string> {
+let upgradeSavedDigests: (() => Promise<void>) | null = null;
+
+/** The draft store rehashes images it saved with a base64-text digest before a paste is compared. */
+export function registerPastedImageDigestUpgrade(upgrade: () => Promise<void>): void {
+  upgradeSavedDigests = upgrade;
+}
+
+export async function hashPastedImageFile(uri: string): Promise<string> {
   const { File } = await import("expo-file-system");
   const { CryptoDigestAlgorithm, digest } = await import("expo-crypto");
   const hash = await digest(CryptoDigestAlgorithm.SHA256, await new File(uri).bytes());
@@ -844,6 +851,11 @@ export async function convertPastedImagesToAttachments(input: {
       : PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
   const attachments: DraftComposerImageAttachment[] = [];
   let error: string | null = null;
+  try {
+    await upgradeSavedDigests?.();
+  } catch (cause) {
+    console.warn("[composer-attachments] could not rehash saved pasted images", cause);
+  }
 
   for (const [index, uri] of input.uris.entries()) {
     const temporaryUris = isOwnedPastedImageUri(uri) ? [uri] : [];
@@ -911,7 +923,7 @@ export async function convertPastedImagesToAttachments(input: {
           ? originalName
           : `${originalName.replace(/\.[^.]+$/, "")}.${extension}`
         : `pasted-image.${extension}`;
-      const contentDigest = await rawBytesDigest(source.uri);
+      const contentDigest = await hashPastedImageFile(source.uri);
       const fileUri = await persistComposerAttachmentFile(
         source.uri,
         name,

@@ -156,9 +156,15 @@ vi.mock("expo-file-system", () => ({
   Paths: { document: { uri: "file:///documents" } },
 }));
 
+const pastedImageDigests = vi.hoisted(() => new Map<string, string>());
 vi.mock("../lib/composerImages", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/composerImages")>()),
   removePersistedComposerAttachmentFile: composerAttachmentCleanupMocks.remove,
+  hashPastedImageFile: async (uri: string) => {
+    const digest = pastedImageDigests.get(uri);
+    if (digest === undefined) throw new Error("unreadable file");
+    return digest;
+  },
 }));
 
 const showDialog = vi.hoisted(() => vi.fn());
@@ -186,7 +192,10 @@ vi.mock("../features/sharing/incoming-share-storage", () => ({
   loadIncomingShareDrafts: incomingShareStorageMocks.load,
 }));
 
-import type { DraftComposerAttachment } from "../lib/composerImages";
+import {
+  convertPastedImagesToAttachments,
+  type DraftComposerAttachment,
+} from "../lib/composerImages";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import { appAtomRegistry } from "./atom-registry";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -1017,12 +1026,16 @@ describe("mobile composer drafts", () => {
     });
     const storedKey = "new-task:environment-1:project-stored-pastes";
     appendComposerDraftAttachments(storedKey, [makeStoredPaste("red", "digest-red")]);
-    // A draft saved before pastes hashed raw bytes: pasting the same image again is still a repeat.
+    // A draft saved before pastes hashed raw bytes is rehashed when the next paste is prepared:
+    // the same image is still a repeat, and another image of the same size is not.
     const upgradedKey = "new-task:environment-1:project-upgraded-pastes";
-    appendComposerDraftAttachments(upgradedKey, [makeStoredPaste("saved", "digest-of-base64")]);
+    const saved = makeStoredPaste("saved", "digest-of-base64");
+    appendComposerDraftAttachments(upgradedKey, [saved]);
+    pastedImageDigests.set(saved.fileUri, "bytes:red");
+    await convertPastedImagesToAttachments({ uris: [] });
     appendComposerDraftAttachments(upgradedKey, [
-      makeStoredPaste("again", "bytes:010203"),
-      { ...makeStoredPaste("other", "bytes:0102030405"), sizeBytes: 5 },
+      makeStoredPaste("again", "bytes:red"),
+      makeStoredPaste("other", "bytes:blue"),
     ]);
     expect(
       appAtomRegistry.get(composerDraftsAtom)[upgradedKey]?.attachments.map(({ id }) => id),

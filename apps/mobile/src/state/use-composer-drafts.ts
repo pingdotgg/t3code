@@ -87,7 +87,9 @@ import {
   retainComposerAttachmentFileForPreview,
 } from "../lib/composerAttachmentPreviewRetention";
 import {
+  hashPastedImageFile,
   isRawBytesDigest,
+  registerPastedImageDigestUpgrade,
   type DraftComposerAttachment,
   type FileBackedComposerAttachment,
 } from "../lib/composerImages";
@@ -1343,6 +1345,49 @@ registerComposerAttachmentUnusedHandler((attachment) => {
   scheduleUnusedComposerAttachmentCleanup([attachment]);
 });
 
+// Older versions hashed a paste's base64 text. A new paste hashes bytes, so a saved image is
+// rehashed from its file before the first paste that could repeat it; nothing is read otherwise.
+registerPastedImageDigestUpgrade(async () => {
+  await waitForComposerDraftsLoaded();
+  const digests = new Map<string, string>();
+  for (const draft of Object.values(appAtomRegistry.get(composerDraftsAtom))) {
+    for (const attachment of draft.attachments) {
+      if (
+        attachment.type !== "image" ||
+        attachment.fileUri === undefined ||
+        attachment.contentDigest === undefined ||
+        isRawBytesDigest(attachment.contentDigest)
+      )
+        continue;
+      try {
+        digests.set(attachment.fileUri, await hashPastedImageFile(attachment.fileUri));
+      } catch (error) {
+        console.warn("[composer-drafts] could not rehash a pasted image", error);
+      }
+    }
+  }
+  if (digests.size === 0) return;
+  updateComposerDrafts((current) =>
+    Object.fromEntries(
+      Object.entries(current).map(([key, draft]) => {
+        const upgrades = (attachment: DraftComposerAttachment) =>
+          attachment.type === "image" &&
+          attachment.fileUri !== undefined &&
+          attachment.contentDigest !== undefined &&
+          !isRawBytesDigest(attachment.contentDigest) &&
+          digests.has(attachment.fileUri);
+        if (!draft.attachments.some(upgrades)) return [key, draft];
+        const attachments = draft.attachments.map((attachment) =>
+          upgrades(attachment)
+            ? { ...attachment, contentDigest: digests.get(attachment.fileUri!) }
+            : attachment,
+        );
+        return [key, { ...draft, attachments }];
+      }),
+    ),
+  );
+});
+
 export function schedulePersistComposerState(): void {
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
@@ -1702,12 +1747,7 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
   if (a.mimeType !== b.mimeType || a.sizeBytes !== b.sizeBytes || a.name !== b.name) return false;
   if (a.type !== "image" || b.type !== "image") return true;
   if (a.contentDigest !== undefined && b.contentDigest !== undefined) {
-    // A draft saved by an older version hashed base64 text, which cannot be compared with a hash
-    // of bytes without reading the file; the name, type and byte size checked above then decide.
-    return (
-      isRawBytesDigest(a.contentDigest) !== isRawBytesDigest(b.contentDigest) ||
-      a.contentDigest === b.contentDigest
-    );
+    return a.contentDigest === b.contentDigest;
   }
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }

@@ -107,15 +107,14 @@ export function QuestionAttachments(props: {
       addition,
     });
   };
-  const paste = useNativePaste((uris) => {
+  const pasteKey = () =>
+    props.disabled || !configs.get(environmentId)
+      ? null
+      : questionAttachmentDraftKey(environmentId, threadId, props.requestId, props.question.id);
+  const pasteImages = (uris: ReadonlyArray<string>) => {
     const scope = pickerScope.current;
-    if (props.disabled || !configs.get(environmentId)) return;
-    const key = questionAttachmentDraftKey(
-      environmentId,
-      threadId,
-      props.requestId,
-      props.question.id,
-    );
+    const key = pasteKey();
+    if (key === null) return;
     const preparation = startQuestionImagePreparation(key);
     void loadResizeImageAttachments()
       .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
@@ -136,7 +135,15 @@ export function QuestionAttachments(props: {
         Dialog.alert(gt`Could not paste image`, errorDisplayMessage(error, m) ?? gt`Try again.`),
       )
       .finally(preparation.finish);
-  });
+  };
+  const paste = useNativePaste(
+    pasteImages,
+    // Holds the answer while Android stages the images; their own preparation starts before this ends.
+    () => {
+      const key = pasteKey();
+      return key === null ? () => {} : startQuestionImagePreparation(key).finish;
+    },
+  );
   if (props.question.allowCustomAnswer === false) return null;
   const capabilities = configs.get(environmentId)?.environment.capabilities;
   const canAttach = capabilities !== undefined;

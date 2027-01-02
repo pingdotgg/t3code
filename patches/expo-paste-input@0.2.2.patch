@@ -1,5 +1,5 @@
 diff --git a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
-index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..4b135888bdd83caed1d88866f1126cc517210e06 100644
+index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..c335302a0c72d6589244cb3940cb4ef4aeff7ec6 100644
 --- a/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
 +++ b/android/src/main/java/expo/modules/pasteinput/ExpoPasteInputView.kt
 @@ -6,6 +6,8 @@ import android.graphics.Bitmap
@@ -33,18 +33,21 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..4b135888bdd83caed1d88866f1126cc5
          // Consume image content to prevent default EditText "can't paste image" UX.
          return@OnReceiveContentListener null
        }
-@@ -412,8 +420,31 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+@@ -412,8 +420,35 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
      return null
    }
    
 -  internal fun processMultipleImagePaste(imageUris: List<Uri>, gifUris: List<Uri> = emptyList()) {
 -    try {
++  // JS holds a send while `pending` is open: it opens before staging and closes after the result.
 +  // A keyboard's read access to its URIs ends when `grant`, its payload, is collected.
 +  internal fun processMultipleImagePaste(
 +    imageUris: List<Uri>,
 +    gifUris: List<Uri> = emptyList(),
 +    grant: ContentInfoCompat? = null
 +  ) {
++    val count = imageUris.size + gifUris.size
++    onPaste(mapOf("type" to "pending", "delta" to count))
 +    imagePasteExecutor.execute {
 +      val filePaths = stagePastedImages(imageUris, gifUris)
 +      mainHandler.post {
@@ -58,6 +61,7 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..4b135888bdd83caed1d88866f1126cc5
 +            "uris" to filePaths
 +          ))
 +        }
++        onPaste(mapOf("type" to "pending", "delta" to -count))
 +      }
 +    }
 +  }
@@ -67,7 +71,7 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..4b135888bdd83caed1d88866f1126cc5
        val filePaths = mutableListOf<String>()
        
        // Process GIFs first - copy them directly without decoding
-@@ -441,7 +472,7 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+@@ -441,7 +476,7 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
            val usePng = bitmap.hasAlpha()
            val fileExtension = if (usePng) "png" else "jpg"
            // Use UUID-like approach for better uniqueness: timestamp + counter
@@ -76,7 +80,7 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..4b135888bdd83caed1d88866f1126cc5
            val file = File(cacheDir, fileName)
            
            FileOutputStream(file).use { outputStream ->
-@@ -458,18 +489,9 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
+@@ -458,18 +493,9 @@ class ExpoPasteInputView(context: Context, appContext: AppContext) : ExpoView(co
          }
        }
        
@@ -97,3 +101,35 @@ index 99b0fa68814e57404d4c7f97c7fb47ced5ca59f1..4b135888bdd83caed1d88866f1126cc5
      }
    }
    
+diff --git a/build/TextInputWrapper.types.d.ts b/build/TextInputWrapper.types.d.ts
+index 4c430a252ef3e938622e6c56421ed283c6167913..52114ba1e774103be46325d2d5e65c597e90f274 100644
+--- a/build/TextInputWrapper.types.d.ts
++++ b/build/TextInputWrapper.types.d.ts
+@@ -7,6 +7,10 @@ export type PasteEventPayload = {
+     uris: string[];
+ } | {
+     type: "unsupported";
++} | {
++    /** Android: images being staged off the UI thread. Opens with their count, closes with its negative. */
++    type: "pending";
++    delta: number;
+ };
+ export interface TextInputWrapperViewProps extends ViewProps {
+     /**
+diff --git a/src/TextInputWrapper.types.ts b/src/TextInputWrapper.types.ts
+index a0e8b1b67e0a8db1ff825700f6e4c97037db89ef..624a8db5823e3ce128c0fbce706001ccd97ce1b3 100644
+--- a/src/TextInputWrapper.types.ts
++++ b/src/TextInputWrapper.types.ts
+@@ -3,7 +3,11 @@ import type { ViewProps } from "react-native";
+ export type PasteEventPayload =
+   | { type: "text"; value: string }
+   | { type: "images"; uris: string[] }
+-  | { type: "unsupported" };
++  | { type: "unsupported" } | {
++    /** Android: images being staged off the UI thread. Opens with their count, closes with its negative. */
++    type: "pending";
++    delta: number;
++};
+ 
+ export interface TextInputWrapperViewProps extends ViewProps {
+   /**
