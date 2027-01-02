@@ -885,7 +885,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const recentSearchesOverlay = (
     <RecentSearchList
-      active={searchActive && !searching}
+      active={searchActive}
+      hasQuery={searching}
       onSelect={props.onSearchQueryChange}
       surface="drawer"
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
