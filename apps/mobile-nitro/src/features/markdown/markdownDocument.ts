@@ -7,6 +7,7 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
   bareMarkdownLinkDestinationEnd,
+  blankMarkdownCode,
   decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
@@ -17,6 +18,7 @@ import {
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
+  SCRIPT_PUNCTUATION,
   visitMarkdownLines,
 } from "@t3tools/shared/markdownLinks";
 import { scriptNumber } from "@t3tools/shared/scriptNumber";
@@ -24,7 +26,6 @@ import {
   markdownWithInertLinkLabels,
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
-  needsOwnAutolinkParse,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import {
   linkProseFilePaths,
@@ -1572,18 +1573,37 @@ const wholeWithInertLinkLabels = cached(withInertLinkLabels);
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
 
+// A bare URL with Chinese, Japanese or Arabic punctuation right after it. Link labels, link
+// destinations and URLs inside other URLs are not bare.
+const URL_BEFORE_SCRIPT_PUNCTUATION = new RegExp(
+  String.raw`(?=https?:)(?<=^|[\s(*_~|:,;]|[^\0-\x7f])(?<!\[[^\]\n]*|\]\(|\]:[ \t]*)https?:\/\/[\w\-.~:/?#@!$&+,;=%]*[A-Za-z\d\-/?#@$&+=%](?=${SCRIPT_PUNCTUATION.source})`,
+  "gu",
+);
+
 /**
- * Android's own bare URL pattern runs on through Chinese, Japanese and Arabic punctuation, so text
- * that has any gets `<url>` there too.
+ * For the Android renderer, whose own bare URL pattern runs on through such punctuation: those URLs
+ * as `<url>`. A parse, as iOS needs, costs several milliseconds on each update of a long list.
  */
-const writesAutolinks = (text: string, nativeAutolinks: boolean): boolean =>
-  nativeAutolinks || needsOwnAutolinkParse(text);
+function markdownWithUrlsEndedAtPunctuation(markdown: string): string {
+  if (!markdown.includes("://") || !SCRIPT_PUNCTUATION.test(markdown)) return markdown;
+  let result = "";
+  let cursor = 0;
+  for (const { 0: url, index } of blankMarkdownCode(markdown).matchAll(
+    URL_BEFORE_SCRIPT_PUNCTUATION,
+  )) {
+    result += `${markdown.slice(cursor, index)}<${url}>`;
+    cursor = index + url.length;
+  }
+  return result + markdown.slice(cursor);
+}
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = wholeWithInertLinkLabels(
     markdownWithHtmlImages(markdownWithHtmlScriptNumbers(text)),
   );
-  return writesAutolinks(text, nativeAutolinks) ? markdownWithNativeAutolinks(markdown) : markdown;
+  return nativeAutolinks
+    ? markdownWithNativeAutolinks(markdown)
+    : markdownWithUrlsEndedAtPunctuation(markdown);
 }
 
 function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
@@ -1592,7 +1612,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     const scripted = htmlScriptNumbers(source);
     const block = withInertLinkLabels(scripted.markdown);
     const linked = multilineFileLinks(
-      nativeAutolinks ? wrapNativeAutolinks(block) : block,
+      nativeAutolinks ? wrapNativeAutolinks(block) : markdownWithUrlsEndedAtPunctuation(block),
       fileLink,
     );
     return {
@@ -1649,11 +1669,10 @@ export function preparedMarkdown(
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ): string {
-  const autolinks = writesAutolinks(text, nativeAutolinks);
-  const key = `${autolinks}:${windowsDrivePaths !== false}`;
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(autolinks, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);
