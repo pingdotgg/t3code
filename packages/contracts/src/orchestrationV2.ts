@@ -1006,6 +1006,8 @@ export const OrchestrationV2RestartCancelledBackgroundWork = Schema.Struct({
   id: Schema.optional(TrimmedNonEmptyString),
   /** The agent was waiting on this work, so its restart note wakes the agent even for a shell. */
   awaited: Schema.optional(Schema.Literal(true)),
+  /** T3 cannot tell whether this work stopped. It waits for the next prompt and wakes no agent. */
+  mayStillRun: Schema.optional(Schema.Literal(true)),
   /** The run that started this work, which can be earlier than the run this note is recorded on. */
   runId: Schema.optional(RunId),
 });
@@ -1395,6 +1397,15 @@ export const OrchestrationV2CheckpointScope = Schema.Struct({
 export type OrchestrationV2CheckpointScope = typeof OrchestrationV2CheckpointScope.Type;
 
 export const OrchestrationV2ProviderSession = Schema.Struct({
+  // Transport request ids change on reconnect. Keep native tool ids or a digest for idless permissions.
+  unansweredAcpApprovals: Schema.optionalKey(
+    Schema.Struct({
+      /** The root session. */
+      sessionId: Schema.String,
+      /** How many are open per asking session and tool id, which is unique only in its session. */
+      permissions: Schema.Record(Schema.String, Schema.Number),
+    }),
+  ),
   id: ProviderSessionId,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
@@ -1586,6 +1597,8 @@ export const OrchestrationV2ProviderThread = Schema.Struct({
       checkpointId: Schema.optional(CheckpointId),
     }),
   ),
+  /** Losing the connection does not establish that the provider stopped its workers. */
+  providerSubagentsMaySurviveRestart: Schema.optionalKey(Schema.Boolean),
   pendingBackgroundTasks: Schema.optional(Schema.Array(OrchestrationV2PendingBackgroundTask)).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

@@ -2235,6 +2235,9 @@ export const layerWithOptions = (
                   if (input.retireProcess === true) {
                     yield* entry.runtime.retireProcess ?? Effect.void;
                   }
+                  if (input.reason === "server_shutdown") {
+                    yield* entry.runtime.leaveApprovalsOpen ?? Effect.void;
+                  }
                   const detachedThread =
                     input.detachedThreadId === undefined
                       ? {}

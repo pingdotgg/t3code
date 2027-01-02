@@ -79,6 +79,8 @@ export interface AcpPatchedProtocolOptions {
   readonly serverRequestMethods: ReadonlySet<string>;
   /** Interrupts the handler of a request the agent withdraws with `$/cancel_request`. */
   readonly interruptCancelledRequests?: boolean;
+  /** On disconnect, leave this request unanswered instead of turning interruption into an error. */
+  readonly withholdInterruptedReply?: (requestId: string) => boolean;
   readonly logIncoming?: boolean;
   readonly logOutgoing?: boolean;
   readonly logger?: (event: AcpProtocolLogEvent) => Effect.Effect<void, never>;
@@ -289,19 +291,32 @@ const decodeElicitationComplete = Schema.decodeUnknownEffect(
 const CANCEL_REQUEST_METHOD = "$/cancel_request";
 const decodeCancelRequest = Schema.decodeUnknownEffect(AcpSchema.CancelRequestNotification);
 const parserFactory = RpcSerialization.ndJsonRpc();
+const decodeReplyBatch = Schema.decodeUnknownSync(
+  Schema.Array(Schema.Struct({ id: AcpError.AcpRequestId })),
+);
 // ndJsonRpc skips lines that are not JSON. A malformed agent line has to end the
 // session, so frames are split here and each nonblank one goes through the strict codec.
-const makeStrictNdJsonRpcParser = (answerCancelled = false) => {
+const makeStrictNdJsonRpcParser = (options: AcpPatchedProtocolOptions) => {
   const codec = RpcSerialization.jsonRpc().makeUnsafe();
   const decoder = new TextDecoder();
   let buffer = "";
-  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> =>
-    codec.decode(line).map((message) => ({
-      message: normalizeAcpJsonRpcError(
-        message as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
-      ),
-      lineLength: line.length,
-    }));
+  // The codec sends one frame for a whole batch. Its request ids are kept from the way in, so an
+  // ordinary reply needs no parsing.
+  const batches = new Map<AcpError.AcpRequestId, ReadonlyArray<AcpError.AcpRequestId>>();
+  const decodeLine = (line: string): ReadonlyArray<AcpDecodedWireMessage> => {
+    const messages = codec.decode(line);
+    let ids: Array<AcpError.AcpRequestId> | undefined;
+    return messages.map((decoded) => {
+      const message = normalizeAcpJsonRpcError(
+        decoded as RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
+      );
+      if (messages.length > 1 && message._tag === "Request" && message.id !== "") {
+        (ids ??= []).push(message.id);
+        batches.set(message.id, ids);
+      }
+      return { message, lineLength: line.length };
+    });
+  };
   return {
     // Every message in a batch line is charged the whole line.
     decode: (bytes: Uint8Array | string): ReadonlyArray<AcpDecodedWireMessage> => {
@@ -326,17 +341,30 @@ const makeStrictNdJsonRpcParser = (answerCancelled = false) => {
         return [];
       }
     },
-    encode: (response: Parameters<typeof codec.encode>[0]) => {
+    encode: (response: RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded) => {
       const encoded = codec.encode(response);
       if (encoded === undefined) return undefined;
       const json = typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded);
-      if (!json.includes('"_tag":"Cause"')) return `${json}\n`;
-      return `${JSON.stringify(normalizeOutgoingFrame(JSON.parse(json), answerCancelled))}\n`;
+      const batch = response._tag === "Exit" ? batches.get(response.requestId) : undefined;
+      for (const id of batch ?? []) batches.delete(id);
+      if (!json.includes('"_tag":"Cause"')) {
+        return batch === undefined
+          ? `${json}\n`
+          : { payload: `${json}\n`, ids: batch.map(acpRequestIdentity) };
+      }
+      const frame = normalizeOutgoingFrame(JSON.parse(json), options);
+      if (frame === undefined) return undefined;
+      const payload = `${JSON.stringify(frame)}\n`;
+      // The exit completing a batch may itself have been withheld.
+      return Array.isArray(frame)
+        ? { payload, ids: decodeReplyBatch(frame).map(({ id }) => acpRequestIdentity(id)) }
+        : payload;
     },
   };
 };
 const isCauseResponse = Schema.is(
   Schema.Struct({
+    id: Schema.optional(Schema.NullOr(AcpError.AcpRequestId)),
     error: Schema.TaggedStruct("Cause", { data: Schema.Array(Schema.Unknown) }),
   }),
 );
@@ -344,17 +372,28 @@ const isProtocolFailure = Schema.is(Schema.TaggedStruct("Fail", { error: AcpSche
 const isInterruptReason = Schema.is(Schema.TaggedStruct("Interrupt", {}));
 
 // Normalize only Effect's error envelope after the codec has completed batch tracking.
-function normalizeOutgoingFrame(frame: unknown, answerCancelled: boolean): unknown {
+function normalizeOutgoingFrame(frame: unknown, options: AcpPatchedProtocolOptions): unknown {
   if (Array.isArray(frame)) {
-    return frame.map((entry) => normalizeOutgoingFrame(entry, answerCancelled));
+    const replies = frame
+      .map((entry) => normalizeOutgoingFrame(entry, options))
+      .filter((entry) => entry !== undefined);
+    return replies.length === 0 ? undefined : replies;
   }
   if (!isCauseResponse(frame)) return frame;
   const reasons = frame.error.data.filter((reason) => !isInterruptReason(reason));
+  const interrupted = reasons.length === 0 && frame.error.data.length > 0;
+  if (
+    interrupted &&
+    frame.id != null &&
+    options.withholdInterruptedReply?.(acpRequestIdentity(frame.id))
+  ) {
+    return undefined;
+  }
   const [failure] = reasons;
   const error =
     reasons.length === 1 && isProtocolFailure(failure)
       ? failure.error
-      : (answerCancelled && reasons.length === 0 && frame.error.data.length > 0
+      : (options.interruptCancelledRequests && interrupted
           ? AcpError.AcpRequestError.requestCancelled()
           : AcpError.AcpRequestError.internalError()
         ).toProtocolError();
@@ -431,7 +470,7 @@ function normalizeAcpJsonRpcError(
 export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(function* (
   options: AcpPatchedProtocolOptions,
 ): Effect.fn.Return<AcpPatchedProtocol, never, Scope.Scope> {
-  const parser = makeStrictNdJsonRpcParser(options.interruptCancelledRequests);
+  const parser = makeStrictNdJsonRpcParser(options);
   const serverQueue = yield* Queue.unbounded<RpcMessage.FromClientEncoded>();
   const clientQueue = yield* Queue.unbounded<RpcMessage.FromServerEncoded>();
   const rawNotifications =
@@ -475,6 +514,7 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
 
   const offerOutgoing = Effect.fn("offerOutgoing")(function* (
     message: RpcMessage.FromClientEncoded | RpcMessage.FromServerEncoded,
+    onBatch?: (ids: ReadonlyArray<string>) => void,
   ) {
     // RpcClient emits `@effect/rpc/Interrupt` when a pending request's fiber is interrupted.
     // ACP has no such method; agents log it as an error and cannot act on it, so drop it.
@@ -496,16 +536,18 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
           ? message.requestId
           : undefined;
     const requestId = encodedRequestId === "" ? undefined : encodedRequestId;
-    const encoded = yield* Effect.try({
+    const frame = yield* Effect.try({
       try: () => parser.encode(message),
       catch: (cause) => AcpError.AcpProtocolParseError.fromEncodingError(method, requestId, cause),
     });
 
-    if (encoded) {
+    if (frame !== undefined) {
+      const encoded = typeof frame === "string" ? frame : frame.payload;
+      if (typeof frame !== "string") onBatch?.(frame.ids);
       yield* logProtocol({
         direction: "outgoing",
         stage: "raw",
-        payload: typeof encoded === "string" ? encoded : new TextDecoder().decode(encoded),
+        payload: encoded,
       });
 
       yield* ensureActive;
@@ -571,7 +613,9 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
         yield* Deferred.await(acknowledgement);
       }
       if (message._tag === "Exit" && options.onOutgoingResponse !== undefined) {
-        yield* options.onOutgoingResponse(acpRequestIdentity(message.requestId));
+        if (typeof frame === "string")
+          yield* options.onOutgoingResponse(acpRequestIdentity(message.requestId));
+        else yield* Effect.forEach(frame.ids, options.onOutgoingResponse, { discard: true });
       }
     }
   });
@@ -1165,12 +1209,17 @@ export const makeAcpPatchedProtocol = Effect.fn("makeAcpPatchedProtocol")(functi
     }),
     disconnects,
     send: Effect.fnUntraced(function* (_clientId, response) {
-      return yield* offerOutgoing(response).pipe(
-        Effect.tapError((error) =>
-          response._tag === "Exit" && options.onOutgoingResponseFailure !== undefined
-            ? options.onOutgoingResponseFailure(acpRequestIdentity(response.requestId), error)
-            : Effect.void,
-        ),
+      let batch: ReadonlyArray<string> | undefined;
+      return yield* offerOutgoing(response, (ids) => {
+        batch = ids;
+      }).pipe(
+        Effect.tapError((error) => {
+          const fail = options.onOutgoingResponseFailure;
+          if (response._tag !== "Exit" || fail === undefined) return Effect.void;
+          return batch === undefined
+            ? fail(acpRequestIdentity(response.requestId), error)
+            : Effect.forEach(batch, (id) => fail(id, error), { discard: true });
+        }),
         Effect.orDie,
       );
     }),

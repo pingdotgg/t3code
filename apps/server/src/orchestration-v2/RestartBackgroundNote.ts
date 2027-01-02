@@ -171,6 +171,18 @@ export function withRosterTask(
   };
 }
 
+/** Marks a subagent that its provider may keep running after T3 is gone. */
+export function withSurvival(
+  work: Work,
+  providerThread:
+    | Pick<OrchestrationV2ProviderThread, "providerSubagentsMaySurviveRestart">
+    | undefined,
+): Work {
+  return work.kind === "subagent" && providerThread?.providerSubagentsMaySurviveRestart === true
+    ? { ...work, mayStillRun: true }
+    : work;
+}
+
 const MAX_NOTE_ENTRIES = 10;
 
 /** Why background work stopped: a T3 server restart, or the provider process exiting under a live server. */
@@ -181,12 +193,25 @@ export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
-  return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
-    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
-  ].join("\n");
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
+  const listed = work.slice(0, MAX_NOTE_ENTRIES);
+  const section = (intro: string, entries: ReadonlyArray<Work>) =>
+    entries.length === 0
+      ? []
+      : [[intro, ...entries.map((entry) => `- ${entry.kind}: ${entry.label}`)].join("\n")];
+  const note = [
+    ...section(
+      `Note: ${event}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+      listed.filter((entry) => entry.mayStillRun !== true),
+    ),
+    ...section(
+      `Note: ${event} while this background work was running. It may still be running or may have stopped. Check its status before you start any of it again. If it is still running, wait for its result. If it stopped, resume or restart what you still need:`,
+      listed.filter((entry) => entry.mayStillRun === true),
+    ),
+  ].join("\n\n");
+  const omitted = work.length - listed.length;
+  return omitted > 0 ? `${note}\n- and ${omitted} more` : note;
 }
 
 /** The run's delegated tasks may include ones a Stop interrupted. */
@@ -393,9 +418,10 @@ function isNoteSource(
 /**
  * Matches the Working-section hold: a shell or monitor wakes it only when the agent said it
  * waits on it. Most are dev servers and their watchdogs, so their note waits for the next
- * user message.
+ * user message. So does work that may still run: its agent can report back by itself.
  */
-export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
+export function isAwaitedWork(work: Pick<Work, "kind" | "awaited" | "mayStillRun">): boolean {
+  if (work.mayStillRun === true) return false;
   return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 

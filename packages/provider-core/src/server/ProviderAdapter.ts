@@ -995,6 +995,11 @@ export interface ProviderAdapterSessionRuntime {
    * so that this one ends with it and serves no later session.
    */
   readonly retireProcess?: Effect.Effect<void>;
+  /**
+   * Called before a server quit closes the session. Set it when the agent's work can outlive the
+   * session, so that quitting does not answer an approval the user has yet to decide.
+   */
+  readonly leaveApprovalsOpen?: Effect.Effect<void>;
   /** A steering interrupt can leave session-owned work that an explicit Stop must end. */
   readonly closeSessionOnStop?: true;
   readonly getModelContextWindow?: (

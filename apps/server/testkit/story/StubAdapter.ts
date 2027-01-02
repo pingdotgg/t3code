@@ -42,6 +42,7 @@ export interface StoryProviderConfig {
   readonly reportsLaunchNoticeReads?: boolean;
   readonly prefersMessageReferences?: boolean;
   readonly backgroundTasksEndWithProcess?: true;
+  readonly providerSubagentsMaySurviveRestart?: true;
   readonly rollbackKeepsBackgroundWork?: true;
   /** Commands the provider has when a turn starts, read as OpenCode reads its live list. */
   readonly commands?: ReadonlyArray<string>;
@@ -150,6 +151,9 @@ export const make = (input: {
             nativeId: `native:${forkedFrom === null ? "" : "fork:"}${instanceId}:${threadId}`,
             strength: "strong",
           },
+          ...(input.config.providerSubagentsMaySurviveRestart
+            ? { providerSubagentsMaySurviveRestart: true as const }
+            : {}),
           firstRunOrdinal: null,
           lastRunOrdinal: null,
           forkedFrom,
