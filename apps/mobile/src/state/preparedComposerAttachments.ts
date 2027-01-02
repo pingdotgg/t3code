@@ -21,7 +21,10 @@ function setPrepared(id: symbol, prepared: PreparedAttachments | null): void {
   appAtomRegistry.set(preparedComposerAttachmentsAtom, [...preparedByImport.values()]);
 }
 
-/** Holds a batch's early uploads until `finish`, by which time its draft holds the attachments. */
+/**
+ * Holds a batch's early uploads and files until `finish`. Call it right after the draft takes the
+ * attachments: sooner stops their uploads, later keeps the files of rejected ones.
+ */
 export function trackPreparedAttachments(initialDraftKey: string) {
   const id = Symbol();
   let draftKey = initialDraftKey;

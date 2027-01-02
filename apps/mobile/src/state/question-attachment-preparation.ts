@@ -52,7 +52,9 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
     ) => {
       const target = currentDestination();
       if (target === null || (target === key && !scope.isActive())) {
-        await releaseUnusedComposerAttachmentFiles(result.attachments);
+        const unused = prepared.withUploads(result.attachments);
+        prepared.finish();
+        await releaseUnusedComposerAttachmentFiles(unused);
         return { error: null, rejected: 0 };
       }
       const attachments = prepared.withUploads(result.attachments);
@@ -60,6 +62,7 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
         target === key
           ? scope.append(attachments, addition)
           : appendUnsentQuestionAttachments(target, attachments, { addition });
+      prepared.finish();
       return { error: result.error, rejected };
     },
     finish: () => {

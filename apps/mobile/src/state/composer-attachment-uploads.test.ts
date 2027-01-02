@@ -355,12 +355,18 @@ it.effect("uploads again at send time when the server swept a finished upload", 
 it("uploads a photo once while the rest of its batch is prepared, then keeps it in the draft", async () => {
   appAtomRegistry.set(drafts.composerDraftsAtom, {});
   const queue = worker();
+  const fileUri = "file:///documents/t3-composer-attachments/photo.png";
+  const { dataUrl: _dataUrl, ...fields } = image;
+  const photo = { ...fields, fileUri } as DraftComposerAttachment;
+  native.files.set(fileUri, new Uint8Array([1, 2, 3]));
   const operation = startComposerDraftOperation(draftKey);
-  operation.prepared.add(image);
+  operation.prepared.add(photo);
   await queue.settled();
   expect(uploadState()).toEqual({ status: "ready" });
+  await drafts.releaseUnusedComposerAttachmentFiles([photo]);
+  expect(native.files.has(fileUri)).toBe(true);
 
-  const joined = operation.prepared.withUploads([image]);
+  const joined = operation.prepared.withUploads([photo]);
   drafts.appendComposerDraftAttachments(draftKey, joined);
   operation.finish();
   await queue.settled();

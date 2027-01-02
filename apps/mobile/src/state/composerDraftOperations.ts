@@ -61,7 +61,10 @@ export function startComposerDraftOperation(draftKey: string): {
   readonly startAttachmentImport: () => void;
   /** Keeps what this work attaches ahead of anything that joins a draft while it runs. */
   readonly addition: AttachmentAddition;
-  readonly prepared: Pick<ReturnType<typeof trackPreparedAttachments>, "add" | "withUploads">;
+  readonly prepared: Pick<
+    ReturnType<typeof trackPreparedAttachments>,
+    "add" | "withUploads" | "finish"
+  >;
 } {
   const addition = beginAttachmentAddition();
   const operation: ComposerDraftOperation = {

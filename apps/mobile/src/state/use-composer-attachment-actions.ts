@@ -94,6 +94,7 @@ export function useComposerAttachmentActions(props: {
               PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
               keptQueuedEditAttachments(edit, retained.context).length,
     });
+    operation.prepared.finish();
     await removeFiles(prepared.filter((attachment) => !attachments.includes(attachment)));
     return { rejected, problems: warnings };
   };
