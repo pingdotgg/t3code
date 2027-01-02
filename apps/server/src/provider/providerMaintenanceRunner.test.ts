@@ -909,6 +909,39 @@ describe("providerMaintenanceRunner", () => {
       ),
   );
 
+  it.effect("verifies the installed version after recovering a failed update command", () =>
+    Effect.gen(function* () {
+      const { registry } = yield* makeRegistry(baseProvider, {
+        installedVersionAfterUpdate: "1.0.0",
+      });
+      let attempts = 0;
+      const updater = yield* makeTestRunner({
+        ...registry,
+        getProviderMaintenanceCapabilitiesForInstance: () =>
+          Effect.succeed({
+            ...lifecycleFor(CODEX_DRIVER),
+            recoverCommandFailure: ({ exitCode, stderr }) =>
+              Effect.sync(() => {
+                attempts++;
+                return exitCode === 1 && stderr.includes("download interrupted");
+              }),
+          }),
+      });
+      const result = yield* updater.updateProvider(CODEX_DRIVER);
+      assert.strictEqual(result.providers[0]?.updateState?.status, "succeeded");
+      assert.strictEqual(result.providers[0]?.version, "1.0.0");
+      assert.strictEqual(attempts, 1);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("1.0.0"),
+          layerMockSpawner(() => ({ stderr: "Error: download interrupted", code: 1 })),
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "marks successful commands as unchanged when the refreshed provider is still outdated",
     () =>

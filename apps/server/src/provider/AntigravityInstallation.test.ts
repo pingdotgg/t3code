@@ -26,6 +26,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
+import { localBinaryFingerprint } from "./localBinaryProbe.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as VendorCliInstallation from "./VendorCliInstallation.ts";
 import { type AntigravityCliReleaseAsset } from "./antigravityCliRelease.ts";
@@ -780,18 +781,351 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect.each([
+    "success",
+    "checksum",
+    "changed",
+    "cancelled",
+    "locked",
+    "briefly locked",
+    "cleanup busy",
+    "before move",
+    "before publish",
+    "wrong range",
+    "publish denied",
+    "restore busy",
+    "restore failed",
+  ] as const)(
+    "recovers a standalone Windows update without activating a managed release (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const archive = Buffer.from(serverContents);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped();
+        const executablePath = path.join(yield* fs.realPath(baseDir), "agy.exe");
+        const handleBusy = yield* Deferred.make<void>();
+        let moves = 0;
+        let restores = 0;
+        let removals = 0;
+        const { installation, validations } = yield* makeHarness({
+          baseDir,
+          platform: "win32",
+          archive,
+          fileSystem: FileSystem.FileSystem.of({
+            ...fs,
+            remove: (target, options) => {
+              if (scenario !== "cleanup busy" || !path.basename(target).startsWith(".t3-agy-"))
+                return fs.remove(target, options);
+              return Effect.gen(function* () {
+                removals++;
+                yield* Deferred.succeed(handleBusy, undefined);
+                return yield* PlatformError.systemError({
+                  _tag: "Busy",
+                  module: "FileSystem",
+                  method: "remove",
+                  pathOrDescriptor: target,
+                });
+              });
+            },
+            link: (from, to) => {
+              if (
+                to === executablePath &&
+                from.endsWith(".rollback") &&
+                scenario.startsWith("restore")
+              ) {
+                return Effect.suspend(() => {
+                  if (++restores > 1 && scenario === "restore busy") return fs.link(from, to);
+                  return Deferred.succeed(handleBusy, undefined).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        PlatformError.systemError({
+                          _tag: "Busy",
+                          module: "FileSystem",
+                          method: "link",
+                          pathOrDescriptor: to,
+                        }),
+                      ),
+                    ),
+                  );
+                });
+              }
+              if (to === executablePath && path.basename(from) === "agy.exe") {
+                if (scenario === "before publish") {
+                  return fs
+                    .writeFileString(to, "external update")
+                    .pipe(Effect.andThen(fs.link(from, to)));
+                }
+                if (scenario === "publish denied" || scenario.startsWith("restore")) {
+                  return Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "PermissionDenied",
+                      module: "FileSystem",
+                      method: "link",
+                      pathOrDescriptor: to,
+                    }),
+                  );
+                }
+              }
+              return fs.link(from, to);
+            },
+            rename: (from, to) => {
+              if (from !== executablePath && to !== executablePath) return fs.rename(from, to);
+              if (scenario === "before move") {
+                return fs
+                  .writeFileString(executablePath, "external update")
+                  .pipe(Effect.andThen(fs.rename(from, to)));
+              }
+              if (scenario !== "locked" && scenario !== "briefly locked")
+                return fs.rename(from, to);
+              return Effect.suspend(() => {
+                if (++moves > 1 && scenario === "briefly locked") return fs.rename(from, to);
+                return Deferred.succeed(handleBusy, undefined).pipe(
+                  Effect.andThen(
+                    Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Busy",
+                        module: "FileSystem",
+                        method: "rename",
+                        pathOrDescriptor: to,
+                      }),
+                    ),
+                  ),
+                );
+              });
+            },
+          }),
+          ...(scenario === "wrong range"
+            ? {
+                download: (request: HttpClientRequest.HttpClientRequest) =>
+                  HttpClientResponse.fromWeb(
+                    request,
+                    new Response(archive, {
+                      status: 206,
+                      headers: {
+                        "content-range": `bytes 1-${archive.length}/${archive.length + 1}`,
+                      },
+                    }),
+                  ),
+              }
+            : {}),
+          ...(scenario === "checksum" ? { body: Stream.make(Buffer.alloc(archive.length)) } : {}),
+          validate: () =>
+            scenario === "changed"
+              ? fs.writeFileString(executablePath, "external update").pipe(Effect.orDie)
+              : Effect.void,
+        });
+        yield* fs.writeFileString(executablePath, "old");
+        const fingerprint = localBinaryFingerprint({
+          realExecutablePath: executablePath,
+          info: yield* fs.stat(executablePath),
+        });
+        const attempt = yield* installation
+          .recoverDownload({
+            executablePath,
+            version: previousVersion,
+            fingerprint,
+            onProgress: () => Effect.void,
+            canInstall: () => Effect.succeed(scenario !== "cancelled" || validations.length === 0),
+          })
+          .pipe(Effect.exit, Effect.forkScoped);
+        if (
+          scenario.startsWith("restore") ||
+          scenario.endsWith("locked") ||
+          scenario === "cleanup busy"
+        ) {
+          yield* Effect.raceFirst(Deferred.await(handleBusy), Fiber.await(attempt));
+          yield* TestClock.adjust("11 seconds");
+        }
+        const result = yield* Fiber.join(attempt);
+        const updated =
+          scenario === "success" || scenario === "briefly locked" || scenario === "cleanup busy";
+        if (scenario === "briefly locked") expect(moves).toBe(2);
+        if (scenario === "restore failed") {
+          expect(Exit.isFailure(result)).toBe(true);
+          const backup = (yield* fs.readDirectory(baseDir)).find((name) =>
+            name.endsWith(".rollback"),
+          );
+          if (!backup) return yield* Effect.die("Missing rollback file");
+          expect(yield* fs.readFileString(path.join(baseDir, backup))).toBe("old");
+          expect(String(result)).toContain(backup);
+          return;
+        }
+        if (
+          scenario === "checksum" ||
+          scenario === "wrong range" ||
+          scenario === "locked" ||
+          scenario === "before publish" ||
+          scenario === "restore busy" ||
+          scenario === "publish denied"
+        ) {
+          expect(Exit.isFailure(result)).toBe(true);
+          expect(validations).toHaveLength(
+            scenario === "checksum" || scenario === "wrong range" ? 0 : 1,
+          );
+        } else {
+          expect(result).toEqual(Exit.succeed(updated));
+          if (scenario === "cleanup busy") expect(removals).toBeGreaterThan(1);
+          expect(validations).toHaveLength(1);
+        }
+        expect(yield* fs.readFileString(executablePath)).toBe(
+          updated
+            ? serverContents
+            : scenario === "changed" || scenario === "before move" || scenario === "before publish"
+              ? "external update"
+              : "old",
+        );
+        expect(yield* fs.exists(path.join(installation.managedDirectory, "active.json"))).toBe(
+          false,
+        );
+        const entries = yield* fs.readDirectory(baseDir);
+        expect(entries.some((name) => name.startsWith(".t3-agy-"))).toBe(
+          scenario === "cleanup busy",
+        );
+        const backups = entries.filter((name) => name.endsWith(".rollback"));
+        expect(backups).toHaveLength(scenario === "before publish" ? 1 : 0);
+        for (const name of backups) {
+          expect(yield* fs.readFileString(path.join(baseDir, name))).toBe("old");
+        }
+      }),
+  );
+
+  it.effect("reassembles out-of-order Windows ranges and only retries missing bytes", () =>
+    Effect.gen(function* () {
+      const size = 4 * 1024 * 1024;
+      const archive = Buffer.alloc(4 * size + 17);
+      for (let i = 0; i < 5; i++)
+        archive.fill(i, i * size, Math.min((i + 1) * size, archive.length));
+      const lastPart = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const missing = `bytes=${size + 10}-${2 * size - 1}`;
+      const ranges: Array<string | undefined> = [];
+      const { installation, baseDir, path, fs } = yield* makeHarness({
+        archive,
+        platform: "win32",
+        download: (request) => {
+          const range = request.headers["range"];
+          ranges.push(range);
+          const match = /^bytes=(\d+)-(\d+)$/u.exec(range ?? "");
+          if (!match)
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 400 }));
+          const start = Number(match[1]);
+          const end = Number(match[2]);
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(null, {
+              status: 206,
+              headers: { "content-range": `bytes ${start}-${end}/${archive.length}` },
+            }),
+          );
+          const body = archive.subarray(start, start === size ? start + 10 : end + 1);
+          const stream = Stream.fromEffect(
+            Effect.gen(function* () {
+              if (start === 0) yield* Deferred.await(lastPart);
+              if (start === 3 * size) yield* Deferred.succeed(lastPart, undefined);
+              if (start === size) yield* Deferred.succeed(interrupted, undefined);
+              return body;
+            }),
+          );
+          return Object.defineProperty(response, "stream", { value: stream });
+        },
+      });
+      const executablePath = path.join(yield* fs.realPath(baseDir), "agy.exe");
+      yield* fs.writeFileString(executablePath, "old");
+      const fingerprint = localBinaryFingerprint({
+        realExecutablePath: executablePath,
+        info: yield* fs.stat(executablePath),
+      });
+      const recovery = yield* installation
+        .recoverDownload({
+          executablePath,
+          version: previousVersion,
+          fingerprint,
+          onProgress: () => Effect.void,
+          canInstall: () => Effect.succeed(true),
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(interrupted);
+      yield* TestClock.adjust("999 millis");
+      expect(ranges).not.toContain(missing);
+      yield* TestClock.adjust("1 milli");
+      expect(yield* Fiber.join(recovery)).toBe(true);
+      expect(ranges).toHaveLength(6);
+      expect(ranges).toContain(missing);
+      expect(Buffer.from(yield* fs.readFile(executablePath)).equals(archive)).toBe(true);
+    }),
+  );
+
+  it.effect("allows slow progress and resumes after a minute without bytes", () =>
+    Effect.gen(function* () {
+      const streaming = yield* Deferred.make<void>();
+      const second = yield* Deferred.make<void>();
+      const stalled = yield* Deferred.make<void>();
+      const ranges: Array<string | undefined> = [];
+      const { installation } = yield* makeHarness({
+        download: (request) => {
+          ranges.push(request.headers["range"]);
+          if (ranges.length > 1) {
+            return HttpClientResponse.fromWeb(
+              request,
+              new Response(completeArchive.subarray(10), {
+                status: 206,
+                headers: {
+                  "content-range": `bytes 10-${completeArchive.length - 1}/${completeArchive.length}`,
+                },
+              }),
+            );
+          }
+          const stream = Stream.make(
+            completeArchive.subarray(0, 5),
+            completeArchive.subarray(5, 10),
+          ).pipe(
+            Stream.mapEffect((part, index) =>
+              Deferred.succeed(index === 0 ? streaming : second, undefined).pipe(
+                Effect.andThen(Effect.sleep("40 seconds")),
+                Effect.as(part),
+              ),
+            ),
+            Stream.concat(
+              Stream.fromEffect(
+                Deferred.succeed(stalled, undefined).pipe(Effect.andThen(Effect.never)),
+              ),
+            ),
+          );
+          return Object.defineProperty(
+            HttpClientResponse.fromWeb(request, new Response(null)),
+            "stream",
+            { value: stream },
+          );
+        },
+      });
+      yield* installation.start;
+      yield* Deferred.await(streaming);
+      yield* TestClock.adjust("40 seconds");
+      yield* Deferred.await(second);
+      yield* TestClock.adjust("40 seconds");
+      yield* Deferred.await(stalled);
+      expect(ranges).toEqual([undefined]);
+      yield* TestClock.adjust("1 minute");
+      expect((yield* terminalState(installation)).phase).toBe("succeeded");
+      expect(ranges).toEqual([undefined, "bytes=10-"]);
+    }),
+  );
+
   it.effect("resumes a download after the connection drops mid-stream", () =>
     Effect.gen(function* () {
       const archive = completeArchive;
       const asset = yield* releaseAsset(archive);
       const dropAfter = 10;
       let attempts = 0;
+      const ranges: Array<string | undefined> = [];
       const { installation } = yield* makeHarness({
         archive,
         asset,
         previous: true,
         download: (request) => {
           attempts += 1;
+          ranges.push(request.headers["range"]);
           const range = /^bytes=(\d+)-$/u.exec(request.headers["range"] ?? "");
           const start = range ? Number(range[1]) : 0;
           const body = archive.subarray(start);
@@ -835,6 +1169,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         phase: "succeeded",
         installedVersion: assetVersion,
       });
+      expect(ranges).toEqual([undefined, `bytes=${dropAfter}-`]);
     }),
   );
 
