@@ -31,7 +31,8 @@ export const linkedThreadState = (view: LinkedThreadView | null): LinkedThreadSt
   const projection = view?.thread.projection ?? null;
   return {
     detail: projection === null ? null : projectThreadDetail(projection),
-    working: projection !== null && isLinkedThreadWorking(projection),
+    // A failed read is not working, as apps/web's failure argument says.
+    working: (view?.error ?? null) === null && isLinkedThreadWorking(projection, null),
     error: view?.error ?? null,
   };
 };

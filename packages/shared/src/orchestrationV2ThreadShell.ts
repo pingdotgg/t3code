@@ -19,6 +19,7 @@ import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
   deriveRunningSubagentCount,
+  deriveWorkflowAgentCounts,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 import {
   latestRootProviderFailure,
@@ -217,6 +218,7 @@ export function threadShellFromProjection(
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
     runs,
+    workflowAgents: deriveWorkflowAgentCounts(projection.subagents),
   });
   return {
     createdBy: projection.thread.createdBy,
@@ -337,6 +339,7 @@ export function threadShellFromProjection(
     autoSettleDisabledAt: projection.thread.autoSettleDisabledAt ?? null,
     pinOrderKey: projection.thread.pinOrderKey ?? null,
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
+    ...(projection.thread.captain ? { captain: projection.thread.captain } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
     ...(projection.thread.toolOverrides === undefined
       ? {}
@@ -416,13 +419,22 @@ function isBackgroundWakeRunForShell(
 
 /**
  * A scheduled task run that completed and said nothing: no text, attachment, steer, output,
- * sent message or rendered page.
+ * sent message or rendered page. A captain's own text is hidden, so only a sent message counts.
  */
 export function isQuietRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
-  projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "thread" | "messages" | "turnItems">,
 ): boolean {
+  const showedSomething = projection.turnItems.some(
+    (item) =>
+      item.runId === run.id &&
+      item.type === "dynamic_tool" &&
+      item.status === "completed" &&
+      isToolReply(item),
+  );
+  if (projection.thread.captain != null) return run.status === "completed" && !showedSomething;
   return (
+    !showedSomething &&
     run.status === "completed" &&
     run.output === undefined &&
     projection.messages.some(
@@ -433,13 +445,6 @@ export function isQuietRunForShell(
         message.runId === run.id &&
         message.id !== run.userMessageId &&
         (message.text.trim() !== "" || message.attachments.length > 0),
-    ) &&
-    !projection.turnItems.some(
-      (item) =>
-        item.runId === run.id &&
-        item.type === "dynamic_tool" &&
-        item.status === "completed" &&
-        isToolReply(item),
     )
   );
 }

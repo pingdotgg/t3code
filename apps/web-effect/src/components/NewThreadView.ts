@@ -2149,6 +2149,7 @@ const workspaceDefaultOf = (
     projectFile,
   );
   const envMode = resolveNewThreadEnvMode({
+    projectId: project?.id ?? null,
     projectSettings,
     workspaceRoot: project?.workspaceRoot ?? null,
     newProjectsRoot: facts.config.newProjectsRoot,

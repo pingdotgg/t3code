@@ -149,7 +149,7 @@ export type SubagentsPanelData = typeof SubagentsPanelData.Type;
 
 type Shell = OrchestrationV2ThreadShell;
 type Parent = Pick<OrchestrationV2ThreadProjection, "runs" | "subagents"> & {
-  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "branch">;
+  readonly thread: Pick<OrchestrationV2ThreadProjection["thread"], "id" | "branch" | "createdAt">;
 };
 
 /** apps/web descendantSubagentsAtom: the subagent threads under a thread, nested ones too. */

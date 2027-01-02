@@ -86,6 +86,8 @@ export const CoreFormProps = Schema.Struct({
   theme: Schema.optionalKey(Schema.Literals(["dark", "light"])),
   palette: Schema.optionalKey(ThemePaletteId),
   inAppNotifications: Schema.optionalKey(Schema.Boolean),
+  /** apps/web's useHiddenSettingsState `captainsEnabled`: on for any connected environment. */
+  captainsEnabled: Schema.optionalKey(Schema.Boolean),
 });
 export type CoreFormProps = typeof CoreFormProps.Type;
 

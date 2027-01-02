@@ -489,6 +489,7 @@ export const make = Effect.gen(function* () {
               entry.tier === tier &&
               entry.properties.tool === fields.tool &&
               entry.properties.callerProvider === fields.callerProvider &&
+              entry.properties.callerOrigin === fields.callerOrigin &&
               entry.properties.delivery === fields.delivery &&
               entry.properties.outcome === fields.outcome &&
               entry.properties.errorCode === fields.errorCode &&

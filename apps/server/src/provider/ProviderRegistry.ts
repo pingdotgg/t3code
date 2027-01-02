@@ -114,8 +114,8 @@ export class ProviderRegistry extends Context.Service<
       /** Directory the driver scans; the snapshot stays keyed by `cwd`. Defaults to `cwd`. */
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-      /** Skip providers whose scan finds only skills and commands. */
-      readonly modelsOnly?: boolean;
+      /** A rejected option can expose stale machine models even when a list could reuse them. */
+      readonly modelLookup?: "list" | "recheck";
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
@@ -359,9 +359,10 @@ const mergeProviderModels = (
   }
 
   const previousBySlug = new Map(previousModels.map((model) => [model.slug, model] as const));
-  // Copilot loads models and their options together, so a ready model without options has none.
+  // A complete Pi or Copilot inventory reports all options, including none on a new default.
   const optionsAreComplete =
-    provider.driver === ProviderDriverKind.make("githubCopilot") && provider.status === "ready";
+    (provider.driver === ProviderDriverKind.make("githubCopilot") && provider.status === "ready") ||
+    (provider.driver === ProviderDriverKind.make("pi") && !shouldRetainMissingModels);
   const preserveDefault =
     nextModels.length > 0 && !nextModels.some((model) => model.isDefault === true);
   const mergedModels = nextModels.map((model) => {
@@ -1446,7 +1447,7 @@ export const layer = Layer.effect(
       readonly cwd: string;
       readonly scanCwd?: string;
       readonly fresh?: boolean;
-      readonly modelsOnly?: boolean;
+      readonly modelLookup?: "list" | "recheck";
       // Set by an instance's own report that its workspace skills changed.
       readonly rescan?: ProviderInstance;
     }
@@ -1506,7 +1507,13 @@ export const layer = Layer.effect(
       const instance = yield* instanceRegistry.getInstance(input.instanceId);
       const snapshotForCwd = instance?.snapshotForCwd;
       if (!instance || !snapshotForCwd) return providers;
-      if (input.modelsOnly && !instance.listsWorkspaceModels) return providers;
+      // An old folder override still hides the machine models until a scan replaces it.
+      if (input.modelLookup && scannedFrom?.models === undefined) {
+        if (!instance.needsWorkspaceModelScan) return providers;
+        if (input.modelLookup === "list" && !(yield* instance.needsWorkspaceModelScan(scanCwd))) {
+          return providers;
+        }
+      }
       // A report never enrolls a cwd nobody requested, nor outlives the instance that made it.
       if (input.rescan && (input.rescan !== instance || (!runningScan && !scannedFrom))) {
         return providers;

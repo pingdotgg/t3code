@@ -122,12 +122,29 @@ export const archivedThreadRecord = (thread: ThreadRecord, now: DateTime.Utc): T
   updatedAt: now,
 });
 
+/** How long past its reset a usage-limited thread may still resume on its own. */
+export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+
 /** apps/server thread.unarchive. */
-export const unarchivedThreadRecord = (thread: ThreadRecord, now: DateTime.Utc): ThreadRecord => ({
-  ...thread,
-  archivedAt: null,
-  updatedAt: now,
-});
+export const unarchivedThreadRecord = (thread: ThreadRecord, now: DateTime.Utc): ThreadRecord => {
+  const recovery = thread.limitRecovery;
+  // Reopening a thread long after its resume was due must not start the agent. A snooze
+  // that outlasts the reset delays the resume until it ends.
+  const stale =
+    recovery?.autoResume === true &&
+    DateTime.toEpochMillis(now) -
+      Math.max(
+        Date.parse(recovery.resetAt),
+        thread.snoozedUntil == null ? 0 : DateTime.toEpochMillis(thread.snoozedUntil),
+      ) >
+      MAX_OVERDUE_ARM_MS;
+  return {
+    ...thread,
+    archivedAt: null,
+    ...(stale ? { limitRecovery: { ...recovery, autoResume: false } } : {}),
+    updatedAt: now,
+  };
+};
 
 /** apps/server thread.issue.link and unlink: a link is added once and removed if there. */
 export const issueLinkedThreadRecord = (
@@ -218,12 +235,17 @@ export const forkedThreadRecord = (input: {
     rollbackRequestId: _rollbackRequestId,
     // A side chat or a hidden fork joins no group, and no fork does while Thread groups is off.
     group: _group,
+    // The threads a captain runs stay with it, and a fork starts by talking normally.
+    captain,
+    takenOver: _takenOver,
+    linkedThreads: _linkedThreads,
     ...inherited
   } = input.source;
   const contextThreadId = input.sideChat ? null : sideChatContextThreadId(input.source.lineage);
   return {
     ...inherited,
     ...(input.group === undefined ? {} : { group: input.group }),
+    ...(captain ? { captainEndedAt: DateTime.formatIso(input.createdAt) } : {}),
     // PR context follows the conversation; watches and review ownership stay with the source.
     pullRequests: input.source.pullRequests?.map(
       ({ watch: _watch, endedWatch: _endedWatch, reviewTarget: _reviewTarget, ...link }) => link,

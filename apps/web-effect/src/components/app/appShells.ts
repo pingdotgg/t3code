@@ -111,7 +111,8 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     notificationsOnlyWhenNeeded: settings.notificationsOnlyWhenNeeded,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
     folderSidebar: settings.boringSidebarEnabled,
-    hiddenSettings: hiddenSettingsVisible(settings),
+    // Captains come from the servers' configs, which stateOf adds.
+    hiddenSettings: hiddenSettingsVisible({ ...settings, captainsEnabled: false }),
     threadPopoutsEnabled: isElectron && settings.threadPopoutWindowsEnabled,
     broadcastMode: settings.broadcastMode,
   };
@@ -378,11 +379,20 @@ export const stateOf = (
   },
 ): AppState => {
   const shells = shellsOf(queries.shells, model.environments);
+  const settings = settingsOf(queries.clientSettings);
+  const configs = serverConfigsOf(queries.config, queries.environmentConfigs);
+  // apps/web's useHiddenSettingsState: captains on for any connected environment.
+  const captainsEnabled = model.environments.some(
+    (env) =>
+      env.phase === "connected" &&
+      configs.serverConfigs.get(env.environmentId)?.settings.captainsEnabled === true,
+  );
   return {
     ...model,
     ...shells,
-    ...settingsOf(queries.clientSettings),
-    ...serverConfigsOf(queries.config, queries.environmentConfigs),
+    ...settings,
+    hiddenSettings: settings.hiddenSettings || captainsEnabled,
+    ...configs,
     shells,
     shellsBootstrapped: shellsBootstrapped(queries.shells, model),
   };

@@ -72,7 +72,11 @@ describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
   const child = childOf("child", "parent");
   const grandchild = childOf("grandchild", "child", waitingOnUser);
   const projection = {
-    thread: { id: ThreadId.make("parent"), branch: null },
+    thread: {
+      id: ThreadId.make("parent"),
+      branch: null,
+      createdAt: DateTime.makeUnsafe("2026-12-07T09:00:00.000Z"),
+    },
     runs: [],
     subagents: [],
   };
@@ -104,7 +108,11 @@ describe("apps/web ThreadSubagentsPanel's rows and its tab (#49751)", () => {
 it("hides the Subagents tab once a settled family read shows the only settled child archived, as apps/web (#59734)", () => {
   const at = DateTime.makeUnsafe("2026-12-07T10:00:00.000Z");
   const projection = {
-    thread: { id: ThreadId.make("parent"), branch: null },
+    thread: {
+      id: ThreadId.make("parent"),
+      branch: null,
+      createdAt: DateTime.makeUnsafe("2026-12-07T09:00:00.000Z"),
+    },
     runs: [{ id: RunId.make("run-1"), status: "completed", ordinal: 1, startedAt: at }] as never,
     subagents: [
       {
@@ -156,7 +164,11 @@ it("a compact row drops the whole model notice for a dotted version, as apps/web
 it("an app-owned subagent keeps the model it recorded, not its child thread's, as apps/web (#62504)", () => {
   const at = DateTime.makeUnsafe("2026-12-07T10:00:00.000Z");
   const projection = {
-    thread: { id: ThreadId.make("parent"), branch: null },
+    thread: {
+      id: ThreadId.make("parent"),
+      branch: null,
+      createdAt: DateTime.makeUnsafe("2026-12-07T09:00:00.000Z"),
+    },
     runs: [{ id: RunId.make("run-1"), status: "completed", ordinal: 1, startedAt: at }] as never,
     subagents: [
       {

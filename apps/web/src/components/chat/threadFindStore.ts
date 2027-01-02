@@ -12,6 +12,7 @@ import type { ThreadFindPositionReader, ThreadFindStart } from "./threadFind";
 
 export interface ThreadFindLocalSelection {
   readonly theme: ThemeAppearance;
+  readonly skipCaptainWork: boolean;
   readonly base: OrchestrationV2SearchThreadResult;
   readonly baseNavigationId: number;
   readonly activeIndex: number;

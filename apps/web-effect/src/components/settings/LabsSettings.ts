@@ -220,7 +220,7 @@ function LabsSettingsContent(
           : null,
       ],
     }),
-    HiddenSettingsSection(h, m, client),
+    HiddenSettingsSection(h, m, client, props.captainsEnabled === true),
   ];
 }
 
@@ -232,12 +232,14 @@ function HiddenSettingsSection(
   h: CoreFormH,
   m: CoreFormContext["m"],
   client: CoreFormContext["client"],
+  captainsEnabled: boolean,
 ) {
-  if (!hiddenSettingsVisible(client)) return null;
+  const hidden = { ...client, captainsEnabled };
+  if (!hiddenSettingsVisible(hidden)) return null;
   return Settings.Section(h, {
     id: "hidden-settings",
     title: m(hiddenSettingsTitle),
-    headerAction: hiddenSettingInUse(client)
+    headerAction: hiddenSettingInUse(hidden)
       ? null
       : Button(h, {
           size: "xs",

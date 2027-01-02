@@ -1015,6 +1015,7 @@ jobs:
           sparse-checkout: |
             /.github/actions/setup-ci-deps/
             /.github/scripts/
+            /apps/server/src/cloud/releasePatch.ts
             /package.json
             /pnpm-workspace.yaml
           sparse-checkout-cone-mode: false
@@ -1096,6 +1097,20 @@ jobs:
       - name: Wait for nightly Android APK
         wait: android_apk
 
+      # Lets servers update from the previous release by downloading only what changed.
+      # Without a patch they download the full archive, so a failure here never stops
+      # the release.
+      - name: Build CLI update patches
+        if: needs.preflight.outputs.release_channel != 'preview' && startsWith(needs.preflight.outputs.previous_tag, 'v')
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          PREVIOUS_TAG: ${{ needs.preflight.outputs.previous_tag }}
+          RELEASE_VERSION: ${{ needs.preflight.outputs.version }}
+        run: |
+          node .github/scripts/cli-patches.mjs "$PREVIOUS_TAG" "$RELEASE_VERSION" \
+            release-assets "$RUNNER_TEMP/cli-patches"
+
       # The desktop build omits the publish config for preview versions, so
       # electron-builder emits no updater manifests for them. Refuse to publish
       # if one shows up anyway: a `latest*.yml` or `nightly*.yml` on a preview
@@ -1159,6 +1174,13 @@ jobs:
                 [[ -f "$apk" ]] && echo "$apk"
               done
             fi
+            # The script moves only finished, verified patches here.
+            for patch in "$RUNNER_TEMP"/cli-patches/*.patch; do
+              [[ -f "$patch" ]] || continue
+              sum="$(cd "${patch%/*}" && sha256sum "${patch##*/}")" || continue
+              echo "$sum" >> release-assets/SHA256SUMS
+              echo "$patch"
+            done
             echo 'release-assets/SHA256SUMS'
             echo 'EOF'
           } >> "$GITHUB_OUTPUT"

@@ -91,7 +91,10 @@ export function sortProviderModelItems<T extends ProviderModelItem>(
  * in the saved order.
  */
 export function visibleModelsForProviderInstance<
-  T extends ModelSlugItem & { readonly isCustom?: boolean | undefined },
+  T extends ModelSlugItem & {
+    readonly isCustom?: boolean | undefined;
+    readonly isHidden?: boolean | undefined;
+  },
 >(
   models: ReadonlyArray<T>,
   preferences:
@@ -104,9 +107,11 @@ export function visibleModelsForProviderInstance<
 ): T[] {
   const hidden = new Set(preferences?.hiddenModels);
   return sortModelsForProviderInstance(
-    models.filter(
-      (model) => model.isCustom === true || !hidden.has(model.slug) || model.slug === keptSlug,
-    ),
+    models.flatMap((model) => {
+      if (model.isCustom === true || !hidden.has(model.slug)) return [model];
+      // The selected model stays listed, marked so pickers and suggestions can tell it is hidden.
+      return model.slug === keptSlug ? [{ ...model, isHidden: true }] : [];
+    }),
     { modelOrder: preferences?.modelOrder ?? [] },
   );
 }

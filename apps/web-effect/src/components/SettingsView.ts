@@ -1658,10 +1658,13 @@ const SettingsViewBase = SettingsDef.make({
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
     const client = loaded(h.queries.client);
+    const captainsEnabled = h.queries.connectedConfigs.some(
+      (entry) => loaded(entry.result)?.settings.captainsEnabled === true,
+    );
     const availability = {
       ...availabilityOf(model, h.queries),
       desktop: h.reads.desktop,
-      hiddenSettings: client !== null && hiddenSettingsVisible(client),
+      hiddenSettings: client !== null && hiddenSettingsVisible({ ...client, captainsEnabled }),
     };
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
@@ -1777,6 +1780,7 @@ const SettingsViewBase = SettingsDef.make({
       theme: h.props.theme,
       palette: h.props.palette,
       inAppNotifications: h.props.inAppNotifications,
+      captainsEnabled,
     };
     const section = renderSettingsSection(h, activeSection, {
       onSelectEnvironment: (environmentId) =>
