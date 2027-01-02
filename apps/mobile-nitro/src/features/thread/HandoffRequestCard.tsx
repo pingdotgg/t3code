@@ -1,8 +1,10 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffOptionUnanswered,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -37,7 +39,7 @@ import {
 } from "../../state/peerLinks.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { threadOutboxAtom } from "../../state/threadOutbox.ts";
+import { threadHasUnsentAtom } from "../../state/threadOutbox.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -54,6 +56,8 @@ function ChoiceRow(props: {
   readonly description?: string;
   readonly selected: boolean;
   readonly disabled: boolean;
+  /** Drawn as disabled while it can still be pressed. */
+  readonly dimmed?: boolean;
   readonly onPress: () => void;
 }) {
   const theme = useTheme();
@@ -71,7 +75,7 @@ function ChoiceRow(props: {
         paddingTop: 10,
         paddingBottom: 10,
       }}
-      style={{ opacity: props.disabled ? 0.5 : 1 }}
+      style={{ opacity: props.disabled || props.dimmed ? 0.5 : 1 }}
     >
       <View layout={{ flex: 1, gap: 2 }}>
         <Text
@@ -136,11 +140,10 @@ function PendingHandoffRequest(props: {
   const [busy, setBusy] = useState<"move" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const outboxWaiting = useAtomValue(threadOutboxAtom, (entries) =>
-    entries.some(
-      (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
-    ),
+  const unsentAtom = threadHasUnsentAtom(
+    scopedThreadKey({ environmentId: props.environmentId, threadId: item.threadId }),
   );
+  const outboxWaiting = useAtomValue(unsentAtom);
   const options = targetsData?.options ?? [];
   const mayLinkHere = useAtomValue(peerLinkEnvironment.link.permissionAtom(props.environmentId));
   const linkable = handoffLinkCandidates(useLinkableMachines(props.environmentId, true)).filter(
@@ -243,12 +246,7 @@ function PendingHandoffRequest(props: {
       if (failure !== "interrupted") setError(linkRequestFailureMessage(failure, mNow));
       return;
     }
-    const stillQueued = appAtomRegistry
-      .get(threadOutboxAtom)
-      .some(
-        (entry) => entry.environmentId === props.environmentId && entry.threadId === item.threadId,
-      );
-    if (stillQueued) return;
+    if (appAtomRegistry.get(unsentAtom)) return;
     refreshTargets();
     if (project.clone) project.clone();
     else {
@@ -300,10 +298,17 @@ function PendingHandoffRequest(props: {
                 selected={chosen?.environmentId === option.environmentId}
                 disabled={
                   busy !== null ||
-                  (option.reason !== null && !option.projectSelectionRequired) ||
-                  !canMove
+                  !canMove ||
+                  (handoffOptionUnanswered(option)
+                    ? targetsResult.waiting
+                    : option.reason !== null && !option.projectSelectionRequired)
                 }
-                onPress={() => setPicked(option.environmentId)}
+                dimmed={handoffOptionUnanswered(option)}
+                onPress={() => {
+                  // Asks again; once it answers, the row can be picked.
+                  if (handoffOptionUnanswered(option)) refreshTargets();
+                  else setPicked(option.environmentId);
+                }}
               />
             )),
             ...linkable.map((machine) => (

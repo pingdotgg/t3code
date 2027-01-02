@@ -339,6 +339,8 @@ const Preferences = Schema.Struct({
   openThreadsAtLastUserMessage: Schema.Boolean,
   /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
   usageLimitsShowUsed: Schema.Boolean,
+  /** List untouched Antigravity quotas for Claude and GPT models too. */
+  usageLimitsShowOtherModels: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -407,6 +409,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   resizeImageAttachments: true,
   openThreadsAtLastUserMessage: false,
   usageLimitsShowUsed: false,
+  usageLimitsShowOtherModels: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -700,6 +703,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
     usageLimitsShowUsed: boolOr(
       record.usageLimitsShowUsed,
       DEFAULT_PREFERENCES.usageLimitsShowUsed,
+    ),
+    usageLimitsShowOtherModels: boolOr(
+      record.usageLimitsShowOtherModels,
+      DEFAULT_PREFERENCES.usageLimitsShowOtherModels,
     ),
   };
 }

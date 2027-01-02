@@ -1420,7 +1420,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
   using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
   const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
   const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
-  const preview = (mutation: string) => (
+  const preview = (mutation: string, refreshRevision = 0) => (
     <WorkspaceBrowserPreview
       environmentId={EnvironmentId.make("test")}
       threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
@@ -1429,6 +1429,7 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
       absolutePath="/repo/planning.pdf"
       title="Planning PDF"
       workspaceMutationId={mutation}
+      refreshRevision={refreshRevision}
     />
   );
   assetUrlState.mockReturnValue({
@@ -1453,16 +1454,29 @@ it("keeps a workspace PDF open across URL renewals and reloads it when the file 
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
     expect(screen.container.querySelector("iframe")).toBe(opened);
 
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: edited,
-      expiresAt: 0,
-      fileRevision: "two",
-    });
+    const current = { _tag: "Success" as const, url: edited, expiresAt: 0, fileRevision: "two" };
+    assetUrlState.mockReturnValue(current);
     await screen.rerender(preview("third"));
     const reloaded = screen.container.querySelector("iframe");
     expect(reloaded).not.toBe(opened);
     expect(reloaded?.src.startsWith(edited)).toBe(true);
+
+    assetUrlState.mockReturnValue({ _tag: "Loading" });
+    await screen.rerender(preview("third"));
+    assetUrlState.mockReturnValue(current);
+    await screen.rerender(preview("third"));
+    expect(screen.container.querySelector("iframe")).toBe(reloaded);
+
+    // A refresh requested offline must wait for its URL, even if the file revision stays the same.
+    assetUrlState.mockReturnValue({ _tag: "Loading" });
+    await screen.rerender(preview("third", 1));
+    expect(screen.container.querySelector("iframe")).toBe(reloaded);
+    assetUrlState.mockReturnValue({ ...current, waiting: true });
+    await screen.rerender(preview("third", 1));
+    expect(screen.container.querySelector("iframe")).toBe(reloaded);
+    assetUrlState.mockReturnValue({ ...current, url: original });
+    await screen.rerender(preview("third", 1));
+    expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
     assetUrlState.mockReturnValue({

@@ -893,6 +893,7 @@ export function HomeScreen(props: HomeScreenProps) {
         groupEnd={item.item.groupEnd}
         groupActive={item.item.groupActive}
         canGroupThreads={rowPermissions.canGroupThreads}
+        captainsEnabled={rowPermissions.captainsEnabled}
         threadGroups={listedThreadGroups}
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
@@ -989,7 +990,8 @@ export function HomeScreen(props: HomeScreenProps) {
 
   const recentSearchesOverlay = (
     <RecentSearchList
-      active={Boolean(props.searchActive) && !hasSearchQuery}
+      active={Boolean(props.searchActive)}
+      hasQuery={hasSearchQuery}
       onSelect={props.onSearchQueryChange}
       surface={sidebarSurface ? "drawer" : "screen"}
       contentInsetAdjustmentBehavior="never"
@@ -1074,6 +1076,7 @@ export function HomeScreen(props: HomeScreenProps) {
           ).map((scope) => ({
             key: scope.key,
             label: scope.title,
+            offline: scope.offline,
           }))}
           selectedEnvironmentId={props.selectedEnvironmentId}
           selectedProjectKey={props.selectedProjectKey}

@@ -6,6 +6,7 @@ import {
   type DesktopBrowserEvent as DesktopBrowserEventType,
 } from "@t3tools/contracts/desktopBrowser";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -179,7 +180,10 @@ interface AttachedTab {
   relayedPresses: number;
   /** The guest's last press was made at this window, not relayed for the agent or a viewer. */
   pressedLocally: boolean;
-  readonly onLocalInput: (event: Electron.Event, input: { readonly type: string }) => void;
+  readonly onLocalInput: (
+    event: Electron.Event,
+    input: { readonly type: string; readonly button?: string },
+  ) => void;
   focusEmulated: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
@@ -193,8 +197,10 @@ interface AttachedTab {
     object,
     { readonly owner: string | undefined; readonly sessionId: string | undefined }
   >;
-  /** Screenshots Chromium was sent and has not answered; each keeps its wake lock until then. */
-  readonly capturing: Set<object>;
+  /** Screenshots not yet answered; Chromium keeps its wake lock for each from `sent` until then. */
+  readonly capturing: Set<{ sent: boolean }>;
+  /** Whether emulated focus may hold the guest's wake lock: no capture has ended since it began. */
+  wakeLocked: boolean;
   /** Each wait on the guest's next frame, as whether it still waits; the guest is prodded until none do. */
   readonly frameWaits: Set<() => boolean>;
   /** Sessions of the guest's cross-site frames that Chromium attached, by frame id. */
@@ -301,6 +307,7 @@ export const make = Effect.gen(function* () {
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const linux = (yield* HostProcess.Platform) === "linux";
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
@@ -388,6 +395,7 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
+    tab.wakeLocked = enabled;
     for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
@@ -465,8 +473,25 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  /** Asks the guest for one frame, as a capture does, without counting as one of its capturers. */
+  const frameProds = new WeakSet<Electron.WebContents>();
+  const endFrameProd = (webContents: Electron.WebContents) => {
+    if (frameProds.delete(webContents) && !webContents.isDestroyed()) {
+      webContents.endFrameSubscription();
+    }
+  };
+  const prodFrame = (webContents: Electron.WebContents) => {
+    if (frameProds.has(webContents)) return;
+    frameProds.add(webContents);
+    // Ended a turn later: ending it in its own callback frees the subscriber that is calling.
+    webContents.beginFrameSubscription(() =>
+      runFork(Effect.yieldNow.pipe(Effect.andThen(Effect.sync(() => endFrameProd(webContents))))),
+    );
+  };
+
   const endNudging = (tab: AttachedTab) => {
     tab.nudging = null;
+    endFrameProd(tab.debuggee.webContents);
     if (!tab.frameStalled) return;
     tab.frameStalled = false;
     syncPainting(tab);
@@ -496,11 +521,20 @@ export const make = Effect.gen(function* () {
             tab.frameStalled = true;
             syncPainting(tab);
           }
+          /*
+           * Once a screenshot or recording has made a guest's wake lock, Chromium 152 takes it for
+           * every capturer, emulated focus and capturePage included, and frees it when any of them
+           * ends outside a screenshot or recording. On Linux that lock is the desktop's screensaver
+           * inhibitor, so a capture is made only where it leaves the lock as it was or frees it.
+           */
           const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
+          if (linux && !tab.wakeLocked && !tab.capturing.values().some(({ sent }) => sent)) {
+            prodFrame(webContents);
+          } else if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
             nativeCaptures.set(webContents, inFlight + 1);
             const settled = () => {
               nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
+              tab.wakeLocked = false;
             };
             webContents.capturePage().then(settled, settled);
           }
@@ -569,14 +603,20 @@ export const make = Effect.gen(function* () {
 
   /** Chromium answers a capture, and frees its wake lock, only once the guest paints a frame. */
   const paintUntilAnswered = <A>(tab: AttachedTab, send: () => Promise<A>) => {
-    const sent = {};
-    tab.capturing.add(sent);
+    const capture = { sent: false };
+    tab.capturing.add(capture);
     syncPainting(tab);
-    const sendNudged = () => nudgedUntilSettled(tab, () => tab.capturing.has(sent), send);
+    const sendNudged = () => {
+      capture.sent = true;
+      return nudgedUntilSettled(tab, () => tab.capturing.has(capture), send).then((answer) => {
+        tab.wakeLocked = false;
+        return answer;
+      });
+    };
     // Sent at once when already drawn, so it keeps its place among the commands after it.
     return (drawnTabs.has(keyOf(tab.key)) ? sendNudged() : whenDrawn(tab).then(sendNudged)).finally(
       () => {
-        tab.capturing.delete(sent);
+        tab.capturing.delete(capture);
         syncPainting(tab);
       },
     );
@@ -968,7 +1008,8 @@ export const make = Effect.gen(function* () {
       relayedPresses: 0,
       pressedLocally: false,
       onLocalInput: (_event, input) => {
-        if (!LOCAL_PRESS.has(input.type)) return;
+        // The press without a button only hands the keyboard back; nobody pressed the page.
+        if (!LOCAL_PRESS.has(input.type) || input.button === "none") return;
         tab.pressedLocally = tab.relayedPresses === 0;
         if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
@@ -978,6 +1019,7 @@ export const make = Effect.gen(function* () {
       focusUses: 0,
       focusPending: new Map(),
       capturing: new Set(),
+      wakeLocked: false,
       frameWaits: new Set(),
       frameSessions: new Map(),
       frameDetachListeners: new Map(),
@@ -1017,6 +1059,7 @@ export const make = Effect.gen(function* () {
         const attachedFrameSession = trackFrameSession(tab, method, params);
         if (attachedFrameSession !== undefined && tab.focusEmulated) {
           emulateFrameFocus(tab, attachedFrameSession, true);
+          tab.wakeLocked = true;
         }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;

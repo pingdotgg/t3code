@@ -232,7 +232,10 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   "autocomplete-popup",
 ]
   .map((slot) => `[data-slot="${slot}"]:is([data-open],[data-ending-style])`)
-  .concat('[data-context-menu="true"]')
+  .concat(
+    '[data-context-menu="true"]',
+    '[data-slot="sidebar"][data-mobile="true"]:is([data-open],[data-ending-style])',
+  )
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
@@ -556,7 +559,7 @@ function RightPanelEmptyState(props: {
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >

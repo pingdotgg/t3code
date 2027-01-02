@@ -3,6 +3,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsProcessSpawnError, VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -121,6 +122,7 @@ const withScratch = <A, E>(
     | ManagedProjectFolders.ManagedProjectFolders
     | ProjectService.ProjectService
     | GitWorkflow.GitWorkflowService
+    | ServerSettings.ServerSettingsService
     | NodeServices.NodeServices
     | Scope.Scope
   >,
@@ -426,6 +428,35 @@ it.effect("gives each Scratch thread its own folder, named from its message", ()
   ),
 );
 
+it.effect.each([
+  {
+    name: "long",
+    key: (site: string) =>
+      `review-the-pull-request-for-broken-links-in-the-${site}-documentation-and-report-every-page-that-returns-an-error-together-with-the-page-that-links-to-it-first-attempt`,
+  },
+  { name: "short Japanese", key: (site: string) => `${site}のリンク切れを調べて報告する` },
+])("gives delegated tasks with $name request keys their own Scratch folders", ({ key }) =>
+  withScratch(() =>
+    Effect.gen(function* () {
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      const { projectId } = yield* scratch.ensureScratchProject;
+      const folderFor = (site: string) =>
+        scratch.folderForThread({
+          projectId,
+          threadId: IdAllocator.derive.delegatedTaskThread({
+            commandId: CommandId.make(
+              `command:mcp:6f1c2f0e-5d0b-4a39-9a57-2f7f0c1f8f11:delegate-task:${encodeURIComponent(key(site))}`,
+            ),
+          }),
+          text: `Review the pull request for broken links in the ${site} docs`,
+        });
+      const first = Option.getOrThrow(yield* folderFor("server"));
+      const second = Option.getOrThrow(yield* folderFor("website"));
+      assert.notEqual(first, second);
+    }),
+  ),
+);
+
 it.effect(
   "does not give a Scratch thread a folder inside a repository that contains the data folder",
   () =>
@@ -570,6 +601,36 @@ it.effect("starts a named project as a committed repository, and suffixes a take
         const third = yield* folders.createNamedProject({ name: "Pinball Stats" });
         assert.equal(third.workspaceRoot, path.join(root, "pinball-stats-3"));
         assert.isFalse(yield* fileSystem.exists(first.workspaceRoot));
+      }),
+    ),
+  ),
+);
+
+it.effect("starts named projects in the chosen projects folder only while it exists", () =>
+  withScratch(({ baseDir }) =>
+    withGitEnv(
+      TEST_IDENTITY,
+      Effect.gen(function* () {
+        const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const create = folders
+          .createNamedProject({ name: "Pinball Stats", useProjectsFolder: true })
+          .pipe(Effect.provideService(HostProcess.HomeDirectory, baseDir));
+
+        yield* settings.updateSettings({ addProjectBaseDirectory: "~/code/" });
+        const missing = yield* Effect.flip(create);
+        assert.include(missing.message, path.join(baseDir, "code"));
+        assert.isFalse(yield* fileSystem.exists(path.join(baseDir, "code")));
+
+        yield* fileSystem.makeDirectory(path.join(baseDir, "code"));
+        const created = yield* create;
+        assert.equal(created.workspaceRoot, path.join(baseDir, "code", "pinball-stats"));
+
+        // Older clients preview T3's own folder, so theirs still goes there.
+        const legacy = yield* folders.createNamedProject({ name: "Pinball Stats" });
+        assert.equal(legacy.workspaceRoot, path.join(folders.namedProjectsRoot, "pinball-stats"));
       }),
     ),
   ),

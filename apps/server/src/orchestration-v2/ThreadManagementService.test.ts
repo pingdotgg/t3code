@@ -890,7 +890,7 @@ it.effect.each([
         threadId: child.id,
         projectId: child.projectId,
         timeoutMs: 45_000,
-        giveUp: threads.awaitUserSteer(caller.id),
+        giveUp: threads.awaitUserSteer(caller.id, child.id),
       })
       .pipe(
         Effect.zipWith(
@@ -918,6 +918,44 @@ it.effect.each([
       if (scenario.gaveUpAt === 45_000) yield* TestClock.adjust(44_000);
     }
     expect(yield* Fiber.join(waiter)).toEqual({ timedOut: true, after: scenario.gaveUpAt });
+  }).pipe(Effect.provide(makeLayer())),
+);
+
+// A script gets the wait's answer, not the agent, so the message is still unread when it waits again.
+it.effect("a wait after one the same unread steer ended holds", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const caller = makeThread(ThreadId.make("thread:steered-script"), now);
+    const child = makeThread(ThreadId.make("thread:waited-on-by-script"), now);
+    const run = makeRun(caller.id, RunId.make("caller-run"), now, { status: "running" });
+    yield* sink.write({
+      events: [
+        threadCreatedEvent("caller", caller),
+        threadCreatedEvent("child", child),
+        runEvent("caller-run", "run.created", run),
+        runEvent(
+          "child-run",
+          "run.created",
+          makeRun(child.id, RunId.make("child-run"), now, { status: "running" }),
+        ),
+        turnItemUpdatedEvent("user-steer", makeUserSteer(caller.id, run.id, now)),
+      ],
+    });
+    const wait = threads.waitForThread({
+      threadId: child.id,
+      projectId: child.projectId,
+      timeoutMs: 45_000,
+      giveUp: threads.awaitUserSteer(caller.id, child.id),
+    });
+    expect((yield* wait).timedOut).toBe(true);
+    // The agent may have asked for these before it could read the message.
+    yield* threads.awaitUserSteer(caller.id, "thread:another-child");
+    yield* threads.awaitUserSteer(caller.id, null);
+    const again = yield* wait.pipe(Effect.forkChild);
+    yield* TestClock.adjust(44_000);
+    expect(again.pollUnsafe()).toBeUndefined();
   }).pipe(Effect.provide(makeLayer())),
 );
 
@@ -1741,6 +1779,15 @@ it.effect.each([
   }).pipe(Effect.provide(makeLayer())),
 );
 
+const makeChildThread = (parentThreadId: ThreadId, threadId: ThreadId, now: DateTime.Utc) =>
+  makeThread(threadId, now, {
+    lineage: {
+      rootThreadId: parentThreadId,
+      parentThreadId,
+      relationshipToParent: "subagent",
+    },
+  });
+
 // Every run here has ended; `older` sits below the child's newest run.
 it.effect.each([
   { label: "leaves a finished child alone", stopped: false },
@@ -1775,7 +1822,7 @@ it.effect.each([
     const sql = yield* SqlClient.SqlClient;
     const now = yield* DateTime.now;
     const parent = makeThread(ThreadId.make("thread:stop-parent"), now);
-    const child = makeThread(ThreadId.make("thread:stop-child"), now);
+    const child = makeChildThread(parent.id, ThreadId.make("thread:stop-child"), now);
     const parentRun = makeRun(parent.id, RunId.make("parent-run"), now);
     const older = makeRun(child.id, RunId.make("older"), now, {
       ordinal: 2,
@@ -1864,7 +1911,7 @@ it.effect("stopDelegatedTasks reads no finished child on its own", () =>
         events: [
           threadCreatedEvent(parentId, makeThread(parentId, now)),
           ...childIds.flatMap((childId) => [
-            threadCreatedEvent(`created:${childId}`, makeThread(childId, now)),
+            threadCreatedEvent(`created:${childId}`, makeChildThread(parentId, childId, now)),
             runEvent(`run:${childId}`, "run.created", makeRun(childId, RunId.make(childId), now)),
             {
               id: EventId.make(`task:${childId}`),
@@ -1973,7 +2020,7 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
     yield* sink.write({
       events: [
         threadCreatedEvent("parent", makeThread(stopHistoryId, now)),
-        threadCreatedEvent("child", makeThread(childId, now)),
+        threadCreatedEvent("child", makeChildThread(stopHistoryId, childId, now)),
         runEvent("child-run", "run.created", makeRun(childId, RunId.make("child-run"), now)),
         delegatedTaskEvent("remote-old", now, { remoteChild: finishedRemoteChild }),
         delegatedTaskEvent("remote-new", now, {
@@ -1981,7 +2028,7 @@ it.effect("stopDelegatedTasks stops running work before finished remote tasks at
           startedAt: DateTime.add(now, { seconds: 1 }),
         }),
         // Walked before the running tasks, with a finished remote task of its own.
-        threadCreatedEvent("nested", makeThread(nestedId, now)),
+        threadCreatedEvent("nested", makeChildThread(stopHistoryId, nestedId, now)),
         { ...nestedTask, threadId: nestedId },
         delegatedTaskEvent("nested", now, {
           childThreadId: nestedId,

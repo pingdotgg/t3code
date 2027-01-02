@@ -60,7 +60,7 @@ import {
   makeLatestPromptSampler,
   offerablePromptSuggestion,
   promptSuggestionSource,
-  PROMPT_SUGGESTION_INSTRUCTION,
+  promptSuggestionInstruction,
 } from "@t3tools/provider-core/server/promptSuggestion";
 import {
   isProviderNativeImageAttachment,
@@ -2885,6 +2885,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             }
             // Clear overflow failures only when compaction will retry; ordinary compaction must retain exhausted retries.
             if (event["willRetry"] === true) turn.failure = null;
+            turn.lastMessageUsage = undefined;
+            turn.lastLiveUsedTokens = null;
             turn.latestCompactionAfterTokens =
               nonNegativeInteger(result, "estimatedTokensAfter") ?? null;
             const summary = recordString(result, "summary");
@@ -3671,7 +3673,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               ? {}
               : { environment: { [T3_PI_CACHE_SESSION_ID_ENV]: liveSessionId } }),
           });
-          yield* copy.request({ type: "prompt", message: PROMPT_SUGGESTION_INSTRUCTION });
+          yield* copy.request({
+            type: "prompt",
+            message: promptSuggestionInstruction(source.appThread),
+          });
           const replyText = (yield* Deferred.await(reply)) ?? "";
           // Stripping ANSI alone would leave any decorated extension text in the suggestion.
           if (/\p{Cc}/u.test(replyText.replaceAll(/[\t\n\r]/g, ""))) return;
@@ -3996,7 +4001,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       const registerThread = Effect.fnUntraced(
-        function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput, publish = true) {
+        function* (
+          threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput,
+          publish = true,
+          expectsHistory = false,
+        ) {
           if (rollbackBarrier !== null)
             return yield* protocolError("Cannot register a Pi thread during rollback");
           if (threadState !== null && threadState.activeTurn !== null) {
@@ -4083,6 +4092,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             stateData = undefined;
           }
           stateData ??= yield* request({ type: "get_state" });
+          // Pi opens an empty session at a missing path without an error. Failing instead lets the
+          // orchestrator carry the conversation into a fresh session.
+          if (expectsHistory && recordField(stateData, "messageCount") === 0) {
+            return yield* protocolError("Pi's session no longer holds the conversation");
+          }
           if (discoveredModels === null) yield* discoverModels();
           contextWindow = rememberModelContextWindow(recordField(stateData, "model"));
           // Capture each baseline before applying selections so our own choices cannot become Pi defaults.
@@ -4287,23 +4301,52 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       });
 
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
+      // Returns Pi's command list when it was read, for the rest of this turn only: Pi can reload.
       const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
-        if (yield* backgroundCompactionEnabled) {
-          if (continuation) return;
-          // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
-          yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` }).pipe(
-            Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
-            Effect.ignore,
-          );
-          return;
+        const enabled = yield* backgroundCompactionEnabled;
+        if (enabled) {
+          if (continuation) return undefined;
+        } else {
+          // Turned off since: nothing T3 handed over may outlive the setting.
+          yield* clearPreparedCompaction;
+          if (!compactionPointReporting) return undefined;
         }
-        // Turned off since: nothing T3 handed over may outlive the setting.
-        yield* clearPreparedCompaction;
-        if (!compactionPointReporting) return;
-        yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND} off` }).pipe(
-          Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
+        const listed = yield* request({ type: "get_commands" }).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        const commands = recordField(listed, "commands");
+        if (!Array.isArray(commands)) {
+          compactionPoint = null;
+          return undefined;
+        }
+        if (
+          !commands.some(
+            (command) =>
+              recordString(command, "name") === PI_T3_COMPACTION_POINT_COMMAND &&
+              recordString(command, "source") === "extension",
+          )
+        ) {
+          compactionPointReporting = false;
+          compactionPoint = null;
+          return listed;
+        }
+        // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
+        yield* request({
+          type: "prompt",
+          message: `/${PI_T3_COMPACTION_POINT_COMMAND}${enabled ? "" : " off"}`,
+        }).pipe(
+          Effect.tap((result) =>
+            Effect.sync(() => {
+              const disposition = recordString(result, "disposition");
+              if (!enabled) compactionPointReporting = false;
+              else if (disposition === undefined || disposition === "handled") {
+                compactionPointReporting = true;
+              }
+            }),
+          ),
           Effect.ignore,
         );
+        return listed;
       });
 
       const resolvePromptPayload = Effect.fnUntraced(function* (
@@ -4383,13 +4426,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ),
           ),
         resumeThread: (threadInput) =>
-          registerThread({
-            threadId:
-              threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
-            modelSelection: threadInput.modelSelection ?? input.modelSelection,
-            runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
-            existingProviderThread: threadInput.providerThread,
-          }).pipe(
+          registerThread(
+            {
+              threadId:
+                threadInput.threadId ?? threadInput.providerThread.appThreadId ?? input.threadId,
+              modelSelection: threadInput.modelSelection ?? input.modelSelection,
+              runtimePolicy: threadInput.runtimePolicy ?? input.runtimePolicy,
+              existingProviderThread: threadInput.providerThread,
+            },
+            true,
+            threadInput.hasDeliveredHistory === true || input.requireExistingSession === true,
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterResumeThreadError({
@@ -4456,7 +4503,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turnInput.message.createdBy === "agent" &&
               turnInput.message.creationSource === "provider";
             if (!continuation) yield* applySelection(turnInput.modelSelection);
-            yield* syncBackgroundCompaction(continuation);
+            const listedCommands = yield* syncBackgroundCompaction(continuation);
             if (turnInput.appThread.title !== appliedSessionName) {
               yield* request({
                 type: "set_session_name",
@@ -4481,9 +4528,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               bareCommand !== undefined &&
               bareCommandName !== undefined &&
               parsePiDiscoveredCommands(
-                yield* request({ type: "get_commands" }, PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS).pipe(
-                  Effect.orElseSucceed(() => undefined),
-                ),
+                listedCommands ??
+                  (yield* request({ type: "get_commands" }, PI_BARE_COMMAND_LOOKUP_TIMEOUT_MS).pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  )),
               ).slashCommands.some((command) => command.name === bareCommandName);
             const payload =
               continuation || compactCommand !== null
