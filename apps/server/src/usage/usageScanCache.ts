@@ -692,6 +692,8 @@ export function decodeScanCache(
     // modelCalls, v19 Claude thinking tokens, v21 Grok negative model costs, `grokTurnFallback`
     // all-zero Grok model counts, `piCacheWrite1h` Pi one-hour cache writes.
     const legacy =
+      // Copilot used to skip compactions and saved no session state.
+      (entry.p === "githubCopilot" && entry.cs == null) ||
       (entry.p === "claude" && version < 19) ||
       (entry.p === "grok" && (version < 21 || root.grokTurnFallback !== true)) ||
       (entry.p === "pi" && root.piCacheWrite1h !== true) ||
