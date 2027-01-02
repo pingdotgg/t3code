@@ -14623,6 +14623,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     });
 
     const unusedSweepPaths = sql.literal(unusedThreadPaths(SweepThread.fields));
+    const unusedPullRequestPaths = sql.literal(unusedThreadPaths(PullRequestThread.fields));
     // Matches the client's hasUnseenPermissionDenial.
     const unseenPermissionDenial = (alias: string) => sql`(
       ${permissionDeniedShellRun(alias)}
@@ -15452,7 +15453,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const { rows, snapshotSequence } = yield* sql.withTransaction(
         Effect.gen(function* () {
           const rows = yield* sql<ThreadPayloadRow>`
-          SELECT t.payload_json, t.updated_at FROM orchestration_v2_projection_threads t
+          SELECT json_remove(t.payload_json, ${unusedPullRequestPaths}) AS payload_json,
+            t.updated_at FROM orchestration_v2_projection_threads t
           WHERE ${visible}${settled === undefined ? sql`` : sql` AND (${unsettled}${backfill})`}
           ORDER BY t.updated_at ASC, t.thread_id ASC
         `;

@@ -8290,6 +8290,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.strictEqual(trace.queryTransactions.length, 2);
       assert.isNotNull(trace.queryTransactions[0]);
       assert.strictEqual(new Set(trace.queryTransactions).size, 1);
+      assert.isTrue(
+        trace.statements.some(
+          (query) => /json_remove\(t\.payload_json/i.test(query) && /'\$\.issues'/i.test(query),
+        ),
+      );
       assert.isFalse(
         trace.statements.some((query) =>
           /orchestration_v2_projection_(runs|messages|turn_items|provider_threads)/.test(query),
