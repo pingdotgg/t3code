@@ -18,11 +18,14 @@ export function useOpenThreadLink(viaEnvironmentId: EnvironmentId | null) {
   const openLinkedRead = useOpenLinkedThreadRead();
   const linkedName = useLinkedEnvironmentNameReader(viaEnvironmentId);
   return (thread: ScopedThreadRef, title: string | null = null) => {
-    const label = linkedName(thread.environmentId);
+    const openDirect = () =>
+      openThread({
+        environmentId: String(thread.environmentId),
+        threadId: String(thread.threadId),
+      });
     const own = registry.get(environmentPresentations.presentationAtom(thread.environmentId));
     if (
       viaEnvironmentId !== null &&
-      label !== undefined &&
       resolveLinkedThreadOpen({
         environmentId: thread.environmentId,
         viaEnvironmentId,
@@ -30,12 +33,12 @@ export function useOpenThreadLink(viaEnvironmentId: EnvironmentId | null) {
         linked: true,
       }) === "linked"
     ) {
-      openLinkedRead(thread, { viaEnvironmentId, label }, title);
+      void linkedName(thread.environmentId).then((label) => {
+        if (label === undefined) openDirect();
+        else openLinkedRead(thread, { viaEnvironmentId, label }, title);
+      });
       return;
     }
-    openThread({
-      environmentId: String(thread.environmentId),
-      threadId: String(thread.threadId),
-    });
+    openDirect();
   };
 }

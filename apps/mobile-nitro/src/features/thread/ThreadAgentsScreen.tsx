@@ -43,7 +43,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useInspectorPane } from "../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { peerLinkEnvironment, useRefreshNamesLacking } from "../../state/peerLinks.ts";
 import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import {
@@ -169,16 +169,20 @@ export function useLinkedThreadReach(
     const own = presentations.get(id);
     return own && { connected: own.connection.phase === "connected" };
   };
-  const needsLinks = subagents.some(
-    (subagent) =>
-      subagent.childThreadId === null &&
-      subagent.remoteChild !== undefined &&
-      ownConnection(subagent.remoteChild.environmentId)?.connected !== true,
-  );
   const offered = offersLinkedEnvironments(presentations.get(environmentId)?.serverConfig);
+  const wanted = offered
+    ? subagents.flatMap((subagent) =>
+        subagent.childThreadId === null &&
+        subagent.remoteChild !== undefined &&
+        ownConnection(subagent.remoteChild.environmentId)?.connected !== true
+          ? [subagent.remoteChild.environmentId]
+          : [],
+      )
+    : [];
   const names = useAtomValue(
-    needsLinks && offered ? peerLinkEnvironment.names({ environmentId, input: {} }) : NO_LINK_NAMES,
+    wanted.length > 0 ? peerLinkEnvironment.names({ environmentId, input: {} }) : NO_LINK_NAMES,
   );
+  useRefreshNamesLacking(environmentId, wanted);
   const linked = new Set(
     (AsyncResult.getOrElse(names, () => null)?.links ?? []).map((link) => link.environmentId),
   );

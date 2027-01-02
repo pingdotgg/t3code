@@ -19,7 +19,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as Result from "effect/Result";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { buildPairingUrl } from "../features/settings/pairing.ts";
@@ -30,12 +30,33 @@ import {
   reachesEnvironment,
 } from "./environments.ts";
 import { appAtomRegistry } from "./registry.ts";
-import { environmentServerConfigsAtom } from "./threadList.ts";
+import { connectedEnvironmentIdsAtom, environmentServerConfigsAtom } from "./threadList.ts";
 
 export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
 export const threadHandoffEnvironment = createThreadHandoffEnvironmentAtoms(connectionAtomRuntime);
 
 const mintPairingCode = createPeerPairingCodeCommand(connectionAtomRuntime);
+
+/**
+ * The rule of apps/mobile's useLinkedEnvironments: links made outside this app are not pushed, so
+ * meeting a machine this app is not connected to and `environmentId`'s link names lack asks for
+ * them once more. Pass none unless `environmentId` offers links.
+ */
+export function useRefreshNamesLacking(
+  environmentId: EnvironmentId,
+  wanted: ReadonlyArray<EnvironmentId>,
+) {
+  const key = JSON.stringify([...new Set(wanted)].sort());
+  useEffect(() => {
+    const connected = appAtomRegistry.get(connectedEnvironmentIdsAtom);
+    const ids = (JSON.parse(key) as ReadonlyArray<EnvironmentId>).filter(
+      (id) => !connected.includes(id),
+    );
+    if (ids.length > 0) {
+      peerLinkEnvironment.refreshNamesLacking(appAtomRegistry, environmentId, ids);
+    }
+  }, [environmentId, key]);
+}
 
 const NO_LINKS = Atom.make(AsyncResult.initial<{ readonly links: ReadonlyArray<never> }>());
 const NO_PERMISSION = Atom.make(false);

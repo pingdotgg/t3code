@@ -6,6 +6,7 @@ import {
   offersLinkedEnvironments,
 } from "@t3tools/client-runtime/link-request";
 import { createPeerLinkEnvironmentAtoms } from "@t3tools/client-runtime/state/peerLinks";
+import { executeAtomQuery } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent, useMemo } from "react";
@@ -112,7 +113,8 @@ export function useLinkedEnvironments(
 
 /**
  * Reads, when called, the name `environmentId` links `target` by, or `undefined`. Keeps the
- * names loaded without re-rendering on any machine's local name, for press handlers.
+ * names loaded without re-rendering on any machine's local name, for press handlers. A machine
+ * the names lack makes a connected environment read them once more first.
  */
 export function useLinkedEnvironmentNameReader(environmentId: EnvironmentId | null) {
   const offered = useAtomValue(
@@ -125,17 +127,33 @@ export function useLinkedEnvironmentNameReader(environmentId: EnvironmentId | nu
   );
   const registry = useContext(RegistryContext);
   const linkRows = offered ? links.data?.links : undefined;
-  return (target: EnvironmentId): string | undefined =>
-    linkRows === undefined
-      ? undefined
-      : linkedEnvironmentName({
-          links: linkRows,
-          environmentId: target,
-          localLabel:
-            registry
-              .get(environmentIdentitiesAtom)
-              .find((identity) => identity.environmentId === target)?.label ?? null,
-        });
+  return async (target: EnvironmentId): Promise<string | undefined> => {
+    const nameIn = (rows: NonNullable<typeof linkRows>) =>
+      linkedEnvironmentName({
+        links: rows,
+        environmentId: target,
+        localLabel:
+          registry
+            .get(environmentIdentitiesAtom)
+            .find((identity) => identity.environmentId === target)?.label ?? null,
+      });
+    const known = linkRows && nameIn(linkRows);
+    if (
+      known !== undefined ||
+      !offered ||
+      environmentId === null ||
+      !registry.get(connectedEnvironmentIdsAtom).includes(environmentId)
+    ) {
+      return known;
+    }
+    peerLinkEnvironment.refreshNamesLacking(registry, environmentId, [target]);
+    const names = await executeAtomQuery(
+      registry,
+      peerLinkEnvironment.names({ environmentId, input: {} }),
+      { label: "thread link environments", reportFailure: false },
+    );
+    return names._tag === "Success" ? nameIn(names.value.links) : undefined;
+  };
 }
 
 /**

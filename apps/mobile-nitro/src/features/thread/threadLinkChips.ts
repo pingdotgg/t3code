@@ -10,7 +10,7 @@ import { useMemo } from "react";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
-import { peerLinkEnvironment } from "../../state/peerLinks.ts";
+import { peerLinkEnvironment, useRefreshNamesLacking } from "../../state/peerLinks.ts";
 import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadShells } from "../../state/threads.ts";
 import { useAppearanceTypography } from "../../ui/fonts.ts";
@@ -107,6 +107,20 @@ export function useThreadLinkChips(
     [parsed, environmentId],
   );
   const titles = useAtomValue(threadLinkTitlesAtom(key));
+  const offered = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    offersLinkedEnvironments,
+  );
+  useRefreshNamesLacking(
+    environmentId,
+    offered && parsed
+      ? threadLinkRefs(parsed, environmentId).flatMap((ref) =>
+          ref.environmentId !== environmentId && typeof titles.get(threadLinkKey(ref)) === "object"
+            ? [ref.environmentId]
+            : [],
+        )
+      : [],
+  );
   const { regular, medium } = typography.nativeUiFonts;
   return useMemo(() => {
     const live = parsed ? liveThreadLinkMarkdown(parsed, environmentId, titles, m) : text;
