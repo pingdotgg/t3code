@@ -1018,35 +1018,23 @@ function captainThreadGroup(
 }
 
 /**
- * Whether a captain's flat list has this row: its own threads, and of the threads those run only
- * the ones at work or asking for the user. What a thread's subagents did before stays with it.
+ * Sorts a captain's threads by what the user should know about them first. Of the threads those
+ * run it keeps the ones still at work, failed or asking: what a thread's subagents finished stays
+ * with that thread.
  */
-export function isCaptainRowListed(
-  row: Pick<
-    ThreadSubagentOverviewRow,
-    "depth" | "active" | "childThreadId" | "subagent" | "rawSubagent"
-  >,
-  requestThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id">>,
-  environmentId: EnvironmentId,
-): boolean {
-  if (row.depth === 0 || row.active) return true;
-  const key = captainRowThreadKey(row, environmentId);
-  return (
-    key !== null &&
-    requestThreads.some((thread) => threadKey({ ...thread, threadId: thread.id }) === key)
-  );
-}
-
-/** Sorts a captain's threads by what the user should know about them first. */
 export function groupCaptainThreads(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
-  requestThreads: ReadonlyArray<EnvironmentThreadShell>,
+  requestThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id">>,
   environmentId: EnvironmentId,
 ): ReadonlyMap<CaptainThreadGroup, ReadonlyArray<ThreadSubagentOverviewRow>> {
   const needsYou = threadKeys(requestThreads);
   const groups = new Map<CaptainThreadGroup, ThreadSubagentOverviewRow[]>();
   for (const group of CAPTAIN_THREAD_GROUPS) groups.set(group, []);
-  for (const row of rows) groups.get(captainThreadGroup(row, needsYou, environmentId))!.push(row);
+  for (const row of rows) {
+    const group = captainThreadGroup(row, needsYou, environmentId);
+    if (row.depth > 0 && (group === "done" || group === "stopped")) continue;
+    groups.get(group)!.push(row);
+  }
   // The order their cards have.
   const order = [...needsYou];
   const place = (row: ThreadSubagentOverviewRow) =>

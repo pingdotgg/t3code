@@ -1,33 +1,61 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { isCaptainRowListed } from "./captain.ts";
+import { groupCaptainThreads } from "./captain.ts";
+import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
 const environmentId = EnvironmentId.make("here");
-const row = (id: string, depth: number, active = false) => ({
-  depth,
-  active,
-  childThreadId: ThreadId.make(id),
-  subagent: null,
-  rawSubagent: null,
-});
+const row = (
+  id: string,
+  depth: number,
+  status: ThreadSubagentOverviewRow["status"],
+): ThreadSubagentOverviewRow => {
+  const active = status === "running" || status === "pending" || status === "waiting";
+  return {
+    key: id,
+    depth,
+    parentThreadId: ThreadId.make("parent"),
+    childThreadId: ThreadId.make(id),
+    subagent: null,
+    rawSubagent: null,
+    childShell: null,
+    workflowGroup: null,
+    stopTarget: null,
+    status,
+    active,
+    subtreeActive: active,
+    childCount: 0,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: null,
+    sortTimeMs: 0,
+  };
+};
 
-describe("the rows a captain's flat list has", () => {
-  it("lists the captain's own threads whatever their state", () => {
-    expect(isCaptainRowListed(row("own", 0), [], environmentId)).toBe(true);
-  });
-
-  it("leaves out what one of its threads ran before", () => {
-    expect(isCaptainRowListed(row("old", 1), [], environmentId)).toBe(false);
-  });
-
-  it("lists a thread one of its threads is running", () => {
-    expect(isCaptainRowListed(row("live", 1, true), [], environmentId)).toBe(true);
-  });
-
-  it("lists a nested thread that asks for the user", () => {
-    const asking = [{ environmentId, id: ThreadId.make("asking") }];
-    expect(isCaptainRowListed(row("asking", 2), asking, environmentId)).toBe(true);
-    expect(isCaptainRowListed(row("other", 2), asking, environmentId)).toBe(false);
+describe("a captain's threads by group", () => {
+  it("leaves out what its threads' subagents finished, and keeps those at work, failed or asking", () => {
+    const groups = groupCaptainThreads(
+      [
+        row("own-done", 0, "completed"),
+        row("old-done", 1, "completed"),
+        row("old-idle", 1, "idle"),
+        row("own-idle", 0, "idle"),
+        row("nested-running", 1, "running"),
+        row("nested-failed", 1, "failed"),
+        row("nested-asking", 2, "idle"),
+      ],
+      [{ environmentId, id: ThreadId.make("nested-asking") }],
+      environmentId,
+    );
+    expect(
+      Object.fromEntries([...groups].map(([group, rows]) => [group, rows.map(({ key }) => key)])),
+    ).toEqual({
+      needsYou: ["nested-asking"],
+      working: ["nested-running"],
+      waiting: [],
+      failed: ["nested-failed"],
+      done: ["own-done"],
+      stopped: ["own-idle"],
+    });
   });
 });
