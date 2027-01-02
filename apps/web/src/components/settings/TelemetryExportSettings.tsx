@@ -18,6 +18,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { useScopedSettings } from "./useScopedSettings";
 import { SettingsSection } from "./settingsLayout";
 import { SettingsScopeNotice } from "./SettingsScopeNotice";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const SIGNALS = [
   {
@@ -139,7 +140,6 @@ function TelemetryExportForm() {
       }),
     ),
   );
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: true });
   const checkOtlpEndpoint = useAtomCommand(serverEnvironment.checkOtlpEndpoint);
   const values = { ...saved, ...draft };
   const changedSignals = SIGNALS.filter(({ key }) => values[key].trim() !== saved[key]);
@@ -186,16 +186,15 @@ function TelemetryExportForm() {
           if (!environment || saving) return;
           setSaving(true);
           setMessage(null);
-          const result = await updateSettings({
-            environmentId: environment.environmentId,
-            input: {
-              patch: {
-                observability: Object.fromEntries(
-                  changedSignals.map(({ key }) => [key, values[key]]),
-                ),
-              },
+          const result = await saveEnvironmentSettings(
+            environment.environmentId,
+            {
+              observability: Object.fromEntries(
+                changedSignals.map(({ key }) => [key, values[key]]),
+              ),
             },
-          });
+            messages,
+          );
           setSaving(false);
           if (result._tag === "Success") {
             setDraft({});

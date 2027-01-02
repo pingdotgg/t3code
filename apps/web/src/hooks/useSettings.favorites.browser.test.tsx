@@ -61,41 +61,24 @@ vi.mock("~/localApi", () => ({
 
 vi.mock(import("~/state/server"), async (original) => {
   const actual = await original();
-  const Effect = await import("effect/Effect");
   return {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
-      updateSettings: {
-        ...actual.serverEnvironment.updateSettings,
-        run: (_registry: unknown, input: unknown) =>
-          Effect.promise(
-            () =>
-              state.persist(input) as Promise<
-                AsyncResult.Success<ServerSettings> | AsyncResult.Failure<ServerSettings, Error>
-              >,
-          ).pipe(
-            Effect.flatMap((result) =>
-              result._tag === "Failure"
-                ? Effect.failCause(result.cause)
-                : Effect.succeed(result.value),
-            ),
-          ),
-      } as never,
     },
   };
 });
-vi.mock(import("~/state/use-atom-command"), async (original) => ({
-  ...(await original()),
-  useAtomCommand: (() => state.persist) as never,
+vi.mock("~/state/settingsWriter", () => ({
+  saveEnvironmentSettings: (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
+    state.persist({ environmentId, input: { patch } }),
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
-  useToggleEnvironmentModelFavorite,
+  useEnvironmentModelFavorites,
 } from "./useSettings";
 
 const primaryId = EnvironmentId.make("primary");
@@ -125,10 +108,14 @@ function FavoriteEditor({
   toggles: Array<() => Promise<void>>;
   onClicked: (pending: Promise<void>) => void;
 }) {
-  const toggle = useToggleEnvironmentModelFavorite(environmentId);
+  const { favorites, toggle } = useEnvironmentModelFavorites(environmentId);
   const onClick = () => toggle(provider, model);
   toggles.push(onClick);
-  return <button onClick={() => onClicked(onClick())}>Toggle favorite</button>;
+  return (
+    <button aria-pressed={favorites.length > 0} onClick={() => onClicked(onClick())}>
+      Toggle favorite
+    </button>
+  );
 }
 
 async function setup() {
@@ -226,6 +213,30 @@ describe("environment favorite toggles", () => {
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
     },
   );
+
+  it("shows a star while it saves and takes it back when the save fails", async () => {
+    await using fixture = await setup();
+    const { registry, durable, writes, mount, click } = fixture;
+    await mount();
+    const starred = () => document.querySelector("button")!.getAttribute("aria-pressed") === "true";
+
+    const first = click();
+    await act(async () => {});
+    expect(starred()).toBe(true);
+    writes[0]!.finish();
+    await act(() => first);
+    // The reply is in and the settings update is not: the star stays.
+    expect(starred()).toBe(true);
+    await act(async () => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    expect(starred()).toBe(true);
+
+    const second = click();
+    await act(async () => {});
+    expect(starred()).toBe(false);
+    writes[1]!.finish(false);
+    await act(() => second);
+    expect(starred()).toBe(true);
+  });
 });
 
 describe("legacy model preferences migration", () => {
