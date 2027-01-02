@@ -2,6 +2,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import type { AssetResource } from "@t3tools/contracts/assets";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
 import { PullRequestMarkdown, PullRequestMarkdownContext } from "./PullRequestMarkdown";
@@ -25,7 +26,7 @@ async function renderBody(
 ) {
   const { repository = null, text = "first line\nsecond line", ...props } = options;
   const context = {
-    extensions: {},
+    extensions: { githubEmoji: host === "github" },
     lineBreaks: sourceControlClients.get(host).hardLineBreaks ?? false,
     threadRef: null,
     repository,
@@ -108,4 +109,31 @@ it("decodes a media link label's character references as the host does", async (
     text: "[Fix &amp; demo](https://example.com/shot.png)",
   });
   await expect.element(screen.getByRole("img", { name: "Fix & demo" })).toBeInTheDocument();
+});
+
+it("renders formatted summaries while keeping nested media in its fold", async () => {
+  await using screen = await renderBody("github", {
+    text: [
+      "<details>",
+      "<summary><b>:rocket: Outer</b></summary>",
+      "",
+      "<details>",
+      "<summary>Inner</summary>",
+      "",
+      "https://example.com/inner.mp4",
+      "",
+      "</details>",
+      "</details>",
+    ].join("\n"),
+  });
+  const outer = screen.getByRole("button", { name: "🚀 Outer" });
+  expect(screen.container.querySelector("[data-markdown-details-summary] b")).toHaveTextContent(
+    "🚀 Outer",
+  );
+  await expect.element(outer).toHaveAttribute("aria-expanded", "false");
+  await userEvent.click(outer);
+  await expect.element(screen.getByRole("button", { name: "Inner" })).toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("button", { name: "Inner" }))
+    .toHaveAttribute("aria-expanded", "false");
 });
