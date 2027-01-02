@@ -107,3 +107,24 @@ it.each(["niri"] as const)(
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ type: "success" }));
   },
 );
+
+it("keeps recording through repeated keys and chords the desktop cannot save", async () => {
+  using _env = setup();
+  await using screen = await renderConfig("niri");
+
+  await userEvent.click(screen.recorder());
+  await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("{Enter>2/}");
+  await userEvent.keyboard("{Control>}{Shift>}{Escape}{/Shift}{/Control}");
+  await expect
+    .element(screen.getByText("Choose a letter, number, or function key with Ctrl, Alt, or Super."))
+    .toBeVisible();
+  await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.keyboard("{Control>}{Alt>}y{/Alt}{/Control}");
+  await expect.element(screen.recorder()).toHaveAttribute("aria-pressed", "false");
+  await screen.click("Review changes");
+  expect(bridge.previewSnapShotConfig).toHaveBeenCalledWith(
+    expect.objectContaining({ shortcut: "ctrl+alt+y" }),
+  );
+});

@@ -10602,6 +10602,7 @@
   "d0ffdce542456c62": "Checking relay status…",
   "d10b9053652c352a": "App",
   "d10c9348f818220f": "The diagram renderer failed to load.",
+  "d11061045c66dec5": "Choose a letter, number, or function key with Ctrl, Alt, or Super.",
   "d11234c744676a1e": ["Show ", ["label"]],
   "d1138fa17117bacc": "Stashed prompt will not survive a reload",
   "d11f4f2cd0f13fc3": "Could not get relay environment status.",

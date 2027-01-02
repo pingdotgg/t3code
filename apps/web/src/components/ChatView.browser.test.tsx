@@ -27,6 +27,7 @@ import type {
   DesktopSnapShotId,
 } from "@t3tools/contracts/ipc";
 import {
+  missingWorkspaceMessage,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -94,11 +95,13 @@ import {
   answerRpc,
   dispatchedCommands,
   finishThread,
+  startThread,
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -2171,6 +2174,62 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
 
+it("a side chat with a missing folder offers no project-less move on a server that refuses it", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-missing-folder", 1);
+  const history = threadWithHistory("side-missing-folder", 1);
+  const run = history.runs[0]!;
+  const sideChat: FakeThread = {
+    ...history,
+    sideChatOf: parent.id,
+    runs: [{ ...run, status: "failed" }],
+    items: [
+      history.items[0]!,
+      {
+        id: TurnItemId.make("side-missing-folder-error"),
+        threadId: history.id,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: null,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        updatedAt: run.requestedAt,
+        type: "error",
+        failure: {
+          class: "provider_error",
+          message: missingWorkspaceMessage("/workspace/render"),
+          code: null,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  // Server 0.1.18 advertises threadWorkspaceMoves but refuses "scratch" for every side chat.
+  using _environment = installFakeEnvironment([parent, sideChat], { threadWorkspaceMoves: true });
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByRole("button", { name: "Change project folder" })).toBeVisible();
+  // regression: #71690
+  await expect
+    .element(pane.getByRole("button", { name: "Continue without project" }))
+    .not.toBeInTheDocument();
+});
+
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-draft", 1);
@@ -2376,6 +2435,31 @@ it("a captain's thread list counts the thread moved to it, not that thread's old
   const list = page.getByTestId("captain-threads");
   await expect.element(list.getByText("Thread moved")).toBeVisible();
   await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
+});
+
+it("a group folded in a captain's thread list stays folded while its threads start and finish", async () => {
+  const captain = { ...threadWithHistory("folding-captain", 1), captain: true as const };
+  const [finished, next] = ["finished", "next"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: captain.id,
+  }));
+  using _environment = installFakeEnvironment([captain, finished!, next!]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  const done = list.getByRole("button", { name: /^Done/ });
+  await expect.element(done).toHaveAttribute("aria-expanded", "true");
+  await done.click();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  startThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).toBeVisible();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  finishThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).not.toBeInTheDocument();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
 });
 
 it("a captain's thread search can still be closed once a nested thread ends and the list gets short", async () => {
