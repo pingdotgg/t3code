@@ -66,6 +66,13 @@ describe("scratchEnvironmentId", () => {
 
     const connected = scratchEnvironment(remote, "/remote/scratch");
     expect(withEnvironments([offline, connected]).scratchEnvironmentId(remote)).toBe(remote);
+    const ambiguous = withEnvironments([
+      offline,
+      connected,
+      scratchEnvironment(other, "/other/scratch"),
+    ]);
+    expect(ambiguous.scratchEnvironmentId(null)).toBeNull();
+    expect(ambiguous.scratchEnvironmentId(local)).toBeNull();
     const onlyOffline = withEnvironments([offline]);
     expect(onlyOffline.scratchEnvironmentId(null)).toBe(local);
     await expect(onlyOffline.openScratchProject(local)).resolves.toBe(cachedScratch);

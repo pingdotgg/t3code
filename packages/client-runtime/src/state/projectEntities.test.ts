@@ -12,6 +12,7 @@ import {
   type SupervisorConnectionState,
 } from "../connection/model.ts";
 import { createEnvironmentProjectAtoms } from "./projectEntities.ts";
+import { EMPTY_SHELL_STATE } from "./environmentShells.ts";
 import { v2Project, v2ShellSnapshot } from "./orchestrationV2TestFixtures.ts";
 
 const environmentId = EnvironmentId.make("local");
@@ -36,6 +37,9 @@ function makeHarness(withConfig = true) {
     Atom.make<(Pick<ServerConfig, "scratchWorkspaceRoot"> & { revision?: number }) | null>(null),
   );
   const configLoadedAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(false));
+  const shellStateAtom = Atom.family((_environmentId: EnvironmentId) =>
+    Atom.make({ ...EMPTY_SHELL_STATE }),
+  );
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -61,6 +65,7 @@ function makeHarness(withConfig = true) {
     connectionStateAtom: connectionAtom,
     catalogValueAtom,
     snapshotAtom,
+    shellStateValueAtom: shellStateAtom,
     ...(withConfig
       ? { serverConfigValueAtom: configAtom, serverConfigLoadedAtom: configLoadedAtom }
       : {}),
@@ -72,6 +77,7 @@ function makeHarness(withConfig = true) {
     configLoadedAtom,
     connectionAtom,
     snapshotAtom,
+    shellStateAtom,
     catalogValueAtom,
   };
 }
@@ -138,6 +144,26 @@ describe("project scratch identity", () => {
         })),
       });
       expect(registry.get(projects.offlineScratchProjectsAtom).size).toBe(0);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("holds offline scratch readiness until the cached shell is read, even with no saved shell", () => {
+    const { registry, projects, configLoadedAtom, connectionAtom, shellStateAtom } = makeHarness();
+    try {
+      registry.set(
+        connectionAtom(remoteEnvironmentId),
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
+      );
+      // A connected environment's unread shell does not count.
+      registry.set(shellStateAtom(remoteEnvironmentId), EMPTY_SHELL_STATE);
+      registry.set(shellStateAtom(environmentId), EMPTY_SHELL_STATE);
+      registry.set(configLoadedAtom(environmentId), true);
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
+
+      registry.set(shellStateAtom(environmentId), { ...EMPTY_SHELL_STATE });
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
     } finally {
       registry.dispose();
     }

@@ -266,7 +266,7 @@ export function newThreadLinkNeedsScratchProject(search: string): boolean {
 /**
  * Holds a pending `/new` prompt link until its screen is focused and the state it needs has
  * settled. Links that open a "No project" draft also wait for disconnected environments' cached
- * server configs to finish loading; repo and PR links keep waiting only for shells to settle.
+ * server configs and shells to finish loading; repo and PR links keep waiting only for shells to settle.
  */
 export function createPendingNewTaskPromptLink(input: {
   readonly registry: AtomRegistry.AtomRegistry;
@@ -275,7 +275,7 @@ export function createPendingNewTaskPromptLink(input: {
   readonly label?: string;
 }) {
   const scratchReadyAtom = Atom.make((get) => {
-    // Read both so cached config loads start while shells are still settling.
+    // Read both so cached loads start while shells are still settling.
     const shellsSettled = get(input.shellsSettledAtom);
     const offlineScratchReady = get(input.offlineScratchReadyAtom);
     return shellsSettled && offlineScratchReady;

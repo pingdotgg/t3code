@@ -79,6 +79,10 @@ export function createScratchProjectActions(input: {
     const connected = pickEnvironment(fallback, (id) => scratchWorkspaceRootFor(id) !== null);
     const offlineProjects = input.offlineScratchProjects();
     if (connected !== null || offlineProjects.size === 0) return connected;
+    // Several connected environments with no clear winner stay a choice for the user.
+    for (const entry of input.environments()) {
+      if (scratchWorkspaceRootFor(entry.environmentId) !== null) return null;
+    }
     return pickEnvironment(fallback, (id) => {
       const environment = findEnvironment(id);
       return scratchProjectAvailability({
