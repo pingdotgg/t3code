@@ -1276,6 +1276,32 @@ export function rewriteInlineMarkdownImageUrls(
     : result;
 }
 
+/**
+ * Which written URL each image is drawn by, once `rewriteInlineMarkdownImageUrls` has put a signed
+ * URL in its place. The native renderer reports a tap by the URL it drew, and a gallery knows
+ * the written one.
+ */
+export function drawnImageUrls() {
+  const drawnByHref = new Map<string, string>();
+  const hrefByDrawn = new Map<string, string>();
+  return {
+    set(href: string, drawn: string | null) {
+      const previous = drawnByHref.get(href);
+      if (previous === (drawn ?? undefined)) return;
+      if (previous !== undefined && hrefByDrawn.get(previous) === href) {
+        hrefByDrawn.delete(previous);
+      }
+      if (drawn === null) {
+        drawnByHref.delete(href);
+      } else {
+        drawnByHref.set(href, drawn);
+        hrefByDrawn.set(drawn, href);
+      }
+    },
+    written: (url: string) => hrefByDrawn.get(url) ?? url,
+  };
+}
+
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
 
 /** Native callbacks identify a link only by its rendered destination. */

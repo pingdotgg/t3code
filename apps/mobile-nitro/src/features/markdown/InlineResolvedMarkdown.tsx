@@ -2,8 +2,8 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useImageAssetUrlState } from "../../state/assets.ts";
-import { Markdown, type MarkdownProps } from "./Markdown.tsx";
-import { rewriteInlineMarkdownImageUrls } from "./markdownDocument.ts";
+import { Markdown, type MarkdownImage, type MarkdownProps } from "./Markdown.tsx";
+import { drawnImageUrls, rewriteInlineMarkdownImageUrls } from "./markdownDocument.ts";
 
 /** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
 function InlineImageAssetResolver(props: {
@@ -28,6 +28,7 @@ export interface InlineAssetEntry {
   readonly srcFragment: string;
 }
 
+/** Draws inline images by their signed URLs; `onImagePress` and `renderImage` get them as written. */
 export function InlineResolvedMarkdown({
   environmentId,
   inlineAssets,
@@ -37,24 +38,44 @@ export function InlineResolvedMarkdown({
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
 }) {
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const onResolved = useCallback((href: string, signedUrl: string | null) => {
-    setSignedByHref((prev) => {
-      if (signedUrl === null) {
-        if (!prev.has(href)) return prev;
+  // Kept outside state so a newly signed URL rebinds no native listener.
+  const [drawn] = useState(drawnImageUrls);
+  const onResolved = useCallback(
+    (href: string, signedUrl: string | null) => {
+      drawn.set(href, signedUrl);
+      setSignedByHref((prev) => {
+        if (signedUrl === null) {
+          if (!prev.has(href)) return prev;
+          const next = new Map(prev);
+          next.delete(href);
+          return next;
+        }
+        if (prev.get(href) === signedUrl) return prev;
         const next = new Map(prev);
-        next.delete(href);
+        next.set(href, signedUrl);
         return next;
-      }
-      if (prev.get(href) === signedUrl) return prev;
-      const next = new Map(prev);
-      next.set(href, signedUrl);
-      return next;
-    });
-  }, []);
+      });
+    },
+    [drawn],
+  );
 
   const rewrittenText = useMemo(
     () => rewriteInlineMarkdownImageUrls(props.text, signedByHref),
     [props.text, signedByHref],
+  );
+
+  const { onImagePress, renderImage } = props;
+  const pressWritten = useCallback(
+    (url: string) => onImagePress?.(drawn.written(url)),
+    [drawn, onImagePress],
+  );
+  // An image alone on a line shares its URL with a nested copy, and so its signed replacement.
+  const renderWritten = useCallback(
+    (image: MarkdownImage, index: number) => {
+      const url = drawn.written(image.url);
+      return renderImage?.(url === image.url ? image : { ...image, url }, index);
+    },
+    [drawn, renderImage],
   );
 
   return (
@@ -69,7 +90,12 @@ export function InlineResolvedMarkdown({
           onResolved={onResolved}
         />
       ))}
-      <Markdown {...props} text={rewrittenText} />
+      <Markdown
+        {...props}
+        text={rewrittenText}
+        {...(onImagePress ? { onImagePress: pressWritten } : {})}
+        {...(renderImage ? { renderImage: renderWritten } : {})}
+      />
     </>
   );
 }
