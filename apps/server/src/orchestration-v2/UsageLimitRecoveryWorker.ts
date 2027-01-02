@@ -125,9 +125,9 @@ const makeSweep = Effect.gen(function* () {
         thread.refusedContinuationOfRunId === undefined ? 0 : (earlyTries.get(thread.id) ?? 0);
       // Another refusal without a reset would lose the one this thread still waits for.
       const mayResumeEarly = !thread.refusedWithoutReset && tries < MAX_EARLY_TRIES;
-      const commandFor = (refilled: boolean) =>
+      const commandFor = (refilled: boolean, candidate = thread) =>
         limitRecoveryCommand(
-          thread,
+          candidate,
           preferences.autoResumeLimitedThreads,
           nowMs,
           preferences.snoozeLimitedThreads,
@@ -139,11 +139,16 @@ const makeSweep = Effect.gen(function* () {
           refills?.hasRefilled(thread, nowMs) === true,
       );
       if (command === null) {
-        const { providerInstanceId, latestRunCompletedAt } = thread;
+        const { providerInstanceId, latestRunCompletedAt, snoozedUntil } = thread;
+        // Reads go on through a snooze that ends before the reset, so its refill is not missed.
+        const wakesEarly =
+          snoozedUntil != null &&
+          DateTime.toEpochMillis(snoozedUntil) < Date.parse(thread.usageLimitResetAt ?? "");
         if (
           mayResumeEarly &&
           latestRunCompletedAt != null &&
-          commandFor(true)?.type === "message.dispatch"
+          commandFor(true, wakesEarly ? { ...thread, snoozedUntil: null } : thread)?.type ===
+            "message.dispatch"
         )
           waiting.set(
             providerInstanceId,

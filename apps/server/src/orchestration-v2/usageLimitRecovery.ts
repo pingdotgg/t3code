@@ -141,7 +141,11 @@ export const makeRefillTracker = () => {
           ? readAtMs + intervalMs
           : Math.max(probedAtMs + MINUTE_MS, attemptedAtMs + FIRST_REREAD_MS);
       const firstAtMs = sinceMs + FIRST_REREAD_MS;
-      if (readAtMs < firstAtMs) return firstAtMs;
+      if (readAtMs < firstAtMs)
+        return Math.max(
+          firstAtMs,
+          readAtMs + (minIntervalMs > 5 * MINUTE_MS ? minIntervalMs : MINUTE_MS),
+        );
       // Without a used-up window there is no refill to see. Failed reads get a few more tries.
       if (seen.usedUp.size === 0 && (probedAtMs >= firstAtMs || waitedMs > HOUR_MS))
         return Infinity;

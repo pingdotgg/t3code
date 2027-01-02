@@ -222,9 +222,9 @@ it.effect.each([
   },
   {
     name: "waits out a snooze the user chose before the automatic arm",
-    readings: [[100], [20]],
+    readings: [[95]],
+    rereads: [[100], [20]],
     manualSnooze: true,
-    waits: true,
   },
 ])("a thread armed until the reset $name", (row) =>
   Effect.gen(function* () {
@@ -419,6 +419,13 @@ it.effect.each([
           yield* TestClock.adjust("5 minutes");
         }
         assert.equal(reads, rereads.length);
+        if (manualSnooze) {
+          const { runs, thread } = yield* getThread;
+          assert.lengthOf(runs, 1);
+          assert.deepInclude(thread.limitRecovery, { autoResume: true, snooze: false });
+          assert.deepEqual(thread.snoozedUntil, snoozedUntil);
+          yield* TestClock.adjust("1 hour");
+        }
         assert.lengthOf((yield* getThread).runs, 2);
         yield* TestClock.adjust("30 minutes");
         assert.equal(reads, rereads.length);
@@ -427,12 +434,6 @@ it.effect.each([
       if (betweenSweeps) yield* TestClock.adjust("10 seconds");
       const { runs, thread } = yield* getThread;
       assert.lengthOf(runs, waits ? 1 : 2);
-      if (manualSnooze) {
-        assert.deepInclude(thread.limitRecovery, { autoResume: true, snooze: false });
-        assert.deepEqual(thread.snoozedUntil, snoozedUntil);
-        yield* TestClock.adjust("1 hour");
-        assert.lengthOf((yield* getThread).runs, 2);
-      }
       if (waits) return;
       assert.isNull(thread.snoozedUntil);
       if (betweenSweeps) return;
