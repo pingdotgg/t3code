@@ -81,7 +81,7 @@ import {
   type ThreadStatusLineModel,
 } from "./thread-context-divider";
 import { ThreadMovedDivider, ThreadHandoffRow, ThreadModelSwitchNote } from "./thread-handoff-row";
-import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
+import { GUEST_BUBBLE_TINT, GuestBubbleTint, GuestMessageName } from "./guestMessageStyle";
 import { ThreadGuestPendingMessage, useThreadGuestShare } from "./ThreadGuestShareBar";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { FeedbackRequestCard } from "./FeedbackRequestCard";
@@ -1409,6 +1409,7 @@ interface MarkdownLinkHandlers {
 
 interface MarkdownStyleSets {
   readonly user: MarkdownStyleSet;
+  readonly guest: MarkdownStyleSet;
   readonly assistant: MarkdownStyleSet;
 }
 
@@ -1768,28 +1769,35 @@ function useMarkdownStyles(): MarkdownStyleSets {
   const regularFontFamily = fontFamilies.regular;
   const boldFontFamily = fontFamilies.bold;
 
+  const userTextStyle: NativeMarkdownTextStyle = {
+    color: markdownUserBodyColor,
+    strongColor: markdownUserBodyColor,
+    mutedColor: markdownUserBodyColor,
+    linkColor: themeColorWithContrast(markdownLinkColor, theme["--color-user-bubble"]),
+    inlineCodeColor: markdownUserInlineCodeText,
+    codeColor: markdownUserCodeText,
+    codeBackgroundColor: markdownUserCodeBg,
+    codeBlockBackgroundColor: markdownUserFenceBg,
+    surfaceColor: theme["--color-user-bubble"],
+    fileTextColor: markdownUserBodyColor,
+    quoteMarkerColor: markdownUserBodyColor,
+    dividerColor: markdownUserBodyColor,
+    contextChipBorderColor,
+    fontSize: nativeMarkdownTypography.fontSize,
+    lineHeight: nativeMarkdownTypography.lineHeight,
+    headingFontSizes: nativeMarkdownTypography.headingFontSizes,
+    fontFamily: regularFontFamily,
+    headingFontFamily: boldFontFamily,
+    boldFontFamily,
+    monoFontFamily,
+  };
+
   return {
-    user: {
+    user: { nativeTextStyle: userTextStyle },
+    guest: {
       nativeTextStyle: {
-        color: markdownUserBodyColor,
-        strongColor: markdownUserBodyColor,
-        mutedColor: markdownUserBodyColor,
-        linkColor: themeColorWithContrast(markdownLinkColor, theme["--color-user-bubble"]),
-        inlineCodeColor: markdownUserInlineCodeText,
-        codeColor: markdownUserCodeText,
-        codeBackgroundColor: markdownUserCodeBg,
-        codeBlockBackgroundColor: markdownUserFenceBg,
-        fileTextColor: markdownUserBodyColor,
-        quoteMarkerColor: markdownUserBodyColor,
-        dividerColor: markdownUserBodyColor,
-        contextChipBorderColor,
-        fontSize: nativeMarkdownTypography.fontSize,
-        lineHeight: nativeMarkdownTypography.lineHeight,
-        headingFontSizes: nativeMarkdownTypography.headingFontSizes,
-        fontFamily: regularFontFamily,
-        headingFontFamily: boldFontFamily,
-        boldFontFamily,
-        monoFontFamily,
+        ...userTextStyle,
+        surfaceColor: flattenThemeColor(GUEST_BUBBLE_TINT, userTextStyle.surfaceColor),
       },
     },
     assistant: {
@@ -1802,6 +1810,7 @@ function useMarkdownStyles(): MarkdownStyleSets {
         codeColor: markdownCodeText,
         codeBackgroundColor: markdownCodeBg,
         codeBlockBackgroundColor: markdownCodeBg,
+        surfaceColor: theme["--color-thread-canvas"],
         fileTextColor: markdownCodeText,
         quoteMarkerColor: markdownBlockquoteBorder,
         dividerColor: markdownHrColor,
@@ -2705,7 +2714,11 @@ function renderFeedEntry(
     const { message } = entry;
     const isUser = message.role === "user";
     const presentation = resolveUserMessagePresentation(message);
-    const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
+    const styles = !isUser
+      ? markdownStyles.assistant
+      : presentation.attribution === "guest"
+        ? markdownStyles.guest
+        : markdownStyles.user;
     const attachments = message.attachments ?? [];
     const pendingAttachments = entry.pendingMessage?.attachments ?? [];
     const renderedText = isUser

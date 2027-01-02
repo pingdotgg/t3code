@@ -2095,6 +2095,23 @@ code {
   --pele-critical: var(--destructive);
 }
 
+/* The default dark surfaces are translucent, so lifelines would show through notes.
+   Mix the same tones into what is behind the diagram; bubbles and cards set --code-block-backdrop. */
+html:not([data-theme-id]) .pele {
+  @variant dark {
+    --pele-surface: color-mix(
+      in srgb,
+      var(--color-white) 3%,
+      var(--code-block-backdrop, var(--background))
+    );
+    --pele-surface-alt: color-mix(
+      in srgb,
+      var(--color-white) 4%,
+      var(--code-block-backdrop, var(--background))
+    );
+  }
+}
+
 /* Window drag region (frameless titlebar) */
 .drag-region {
   -webkit-app-region: drag;

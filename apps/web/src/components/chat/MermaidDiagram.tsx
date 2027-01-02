@@ -207,10 +207,13 @@ let expandedImageUrl: string | null = null;
 function diagramImageUrl(svg: SVGSVGElement): string {
   const element = svg.cloneNode(true) as SVGSVGElement;
   const computed = getComputedStyle(svg);
+  // The image sits on the page background, not on the message bubble.
+  svg.style.setProperty("--code-block-backdrop", "var(--background)");
   for (const name of PELE_COLOR_VARIABLES) {
     const value = computed.getPropertyValue(name).trim();
     if (value) element.style.setProperty(name, value);
   }
+  svg.style.removeProperty("--code-block-backdrop");
   element.style.maxWidth = "none";
   element.style.backgroundColor = getComputedStyle(document.body).backgroundColor;
   if (expandedImageUrl) URL.revokeObjectURL(expandedImageUrl);
