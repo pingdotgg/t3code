@@ -2403,7 +2403,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
     );
     if (options?.focusEditorAfterReplace !== false) {
-      window.requestAnimationFrame(() => {
+      view.requestAnimationFrame(() => {
         if (promptRef.current !== next.text) return;
         composerEditorRef.current?.focusAt(nextCursor);
       });
@@ -2765,7 +2765,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const onSelectComposerItem = (item: ComposerCommandItem) => {
     if (speechInput.freezesEditor || composerSelectLockRef.current) return;
     composerSelectLockRef.current = true;
-    window.requestAnimationFrame(() => {
+    view.requestAnimationFrame(() => {
       composerSelectLockRef.current = false;
     });
     const { snapshot, trigger } = resolveActiveComposerTrigger();
@@ -3040,7 +3040,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const blurMobileComposerAfterSend = () => {
     if (!isSoftwareKeyboardOpen) return;
     if (composerBlurFrameRef.current !== null) {
-      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      view.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
     const activeElement = view.document.activeElement;
@@ -3398,21 +3398,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const compactThreadContextStable = useStableCallback(compactThreadContext);
   const expandMobileComposer = () => {
     if (composerBlurFrameRef.current !== null) {
-      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      view.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
     if (mobileComposerExpandFrameRef.current !== null) {
-      window.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
+      view.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
     }
     if (mobileComposerExpandReleaseFrameRef.current !== null) {
-      window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
+      view.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
     }
     mobileComposerExpandInFlightRef.current = true;
     setIsComposerFocused(true);
-    mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
+    mobileComposerExpandFrameRef.current = view.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
       composerEditorRef.current?.focusWhereLeft();
-      mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
+      mobileComposerExpandReleaseFrameRef.current = view.requestAnimationFrame(() => {
         mobileComposerExpandReleaseFrameRef.current = null;
         mobileComposerExpandInFlightRef.current = false;
       });
@@ -4704,9 +4704,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (composerBlurFrameRef.current !== null) {
-      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      view.cancelAnimationFrame(composerBlurFrameRef.current);
     }
-    composerBlurFrameRef.current = window.requestAnimationFrame(() => {
+    composerBlurFrameRef.current = view.requestAnimationFrame(() => {
       composerBlurFrameRef.current = null;
       if (mobileComposerExpandInFlightRef.current) {
         return;
@@ -4741,21 +4741,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useEffect(() => {
     return () => {
       if (composerBlurFrameRef.current !== null) {
-        window.cancelAnimationFrame(composerBlurFrameRef.current);
+        view.cancelAnimationFrame(composerBlurFrameRef.current);
       }
       if (mobileComposerExpandFrameRef.current !== null) {
-        window.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
+        view.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
       }
       if (mobileComposerExpandReleaseFrameRef.current !== null) {
-        window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
+        view.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
       }
     };
-  }, []);
+  }, [composerBlurFrameRef, view]);
 
   const openModelPicker = () => {
     if (composerControlsHidden) {
       if (composerBlurFrameRef.current !== null) {
-        window.cancelAnimationFrame(composerBlurFrameRef.current);
+        view.cancelAnimationFrame(composerBlurFrameRef.current);
         composerBlurFrameRef.current = null;
       }
       setIsComposerFocused(true);
@@ -4910,7 +4910,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       openControl: (command) => {
         if (composerBlurFrameRef.current !== null) {
-          window.cancelAnimationFrame(composerBlurFrameRef.current);
+          view.cancelAnimationFrame(composerBlurFrameRef.current);
           composerBlurFrameRef.current = null;
         }
         flushSync(() => setIsComposerFocused(true));
@@ -5011,7 +5011,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         promptRef.current = insertion.prompt;
         setComposerCursor(nextCollapsedCursor);
         setComposerTrigger(detectComposerTrigger(insertion.prompt, insertion.cursor));
-        window.requestAnimationFrame(() => {
+        view.requestAnimationFrame(() => {
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
         });
       },
@@ -5243,7 +5243,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           return;
         }
         if (composerBlurFrameRef.current !== null) {
-          window.cancelAnimationFrame(composerBlurFrameRef.current);
+          view.cancelAnimationFrame(composerBlurFrameRef.current);
           composerBlurFrameRef.current = null;
         }
         setIsComposerFocused(true);
