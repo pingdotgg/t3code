@@ -178,7 +178,7 @@ type PreparationInput = Pick<
   | "projectCheckStartedAt"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
-  /** This launch just made the thread's Scratch folder, so it holds no repository yet. */
+  /** This launch or delegation just made the thread's Scratch folder, so it holds no repository yet. */
   readonly newScratchFolder?: boolean;
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
@@ -2224,6 +2224,11 @@ const make = Effect.gen(function* () {
         commandId: input.commandId,
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
+        // A delegated task starts in an existing folder only when `admitChild` just made it. A
+        // later retry has its own command id, so it looks the branch up.
+        newScratchFolder:
+          workspacePreparation.type === "existing_worktree" &&
+          input.threadId === ids.derive.delegatedTaskThread({ commandId: reservation }),
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),

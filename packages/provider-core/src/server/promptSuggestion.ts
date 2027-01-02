@@ -4,6 +4,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 import { causeErrorTag } from "@t3tools/shared/observability";
+import { MESSAGE_USER_TOOL_NAME } from "@t3tools/shared/toolOutput";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import type * as Scope from "effect/Scope";
@@ -43,9 +44,21 @@ export function canSuggestPrompt(turn: {
   );
 }
 
+const suggestionInstruction = (role = "") =>
+  `Predict the human user's next message in their own words, under 20 words. ${role}Never mimic automatic notifications. If there's no clear follow-up, reply with nothing. Output only the message. Do not use tools.`;
+
 /** Instruction for providers that predict the next prompt by sampling a throwaway turn. */
-export const PROMPT_SUGGESTION_INSTRUCTION =
-  "Predict the human user's next message in their own words, under 20 words. Never mimic automatic notifications. If there's no clear follow-up, reply with nothing. Output only the message. Do not use tools.";
+export const PROMPT_SUGGESTION_INSTRUCTION = suggestionInstruction();
+
+// A captain's brief says its plain text is hidden, so without this it often predicts nothing.
+const CAPTAIN_PROMPT_SUGGESTION_INSTRUCTION = suggestionInstruction(
+  `This prediction is not a captain turn: write it as your plain reply, without \`${MESSAGE_USER_TOOL_NAME}\`. `,
+);
+
+export const promptSuggestionInstruction = (
+  appThread: Pick<ProviderAdapterTurnInput["appThread"], "captain">,
+) =>
+  appThread.captain == null ? PROMPT_SUGGESTION_INSTRUCTION : CAPTAIN_PROMPT_SUGGESTION_INSTRUCTION;
 
 const ATTACHMENT_PLACEHOLDER_OPENING = ATTACHMENT_ONLY_BOOTSTRAP_PROMPT.slice(
   0,

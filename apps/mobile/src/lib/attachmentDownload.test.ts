@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   available: vi.fn(),
   open: vi.fn(),
   uuid: vi.fn(),
+  platform: { OS: "android" },
 }));
 
 vi.mock("expo-file-system", () => {
@@ -62,7 +63,7 @@ vi.mock("expo-file-system", () => {
 });
 
 vi.mock("expo", () => ({ requireNativeModule: () => ({ openFile: mocks.open }) }));
-vi.mock("react-native", () => ({ Platform: { OS: "android" } }));
+vi.mock("react-native", () => ({ Platform: mocks.platform }));
 
 vi.mock("expo-sharing", () => ({
   isAvailableAsync: mocks.available,
@@ -86,6 +87,7 @@ const input = {
 };
 
 beforeEach(() => {
+  mocks.platform.OS = "android";
   mocks.open.mockReset();
   mocks.open.mockResolvedValue(undefined);
   mocks.directories.clear();
@@ -131,6 +133,23 @@ describe("downloadAndShareAttachment", () => {
       },
     );
     expect(mocks.deleted).not.toHaveBeenCalled();
+  });
+
+  it("declares no type on iOS when it came from the name, which iOS would rename", async () => {
+    mocks.platform.OS = "ios";
+    const share = (mimeType: string) =>
+      downloadAndShareAttachment({
+        ...input,
+        attachment: { name: "SCAN.PDF", mimeType },
+        signal: new AbortController().signal,
+      });
+    await share("application/octet-stream");
+    expect(mocks.share).toHaveBeenLastCalledWith(expect.any(String), { dialogTitle: "SCAN.PDF" });
+    await share("application/pdf");
+    expect(mocks.share).toHaveBeenLastCalledWith(expect.any(String), {
+      mimeType: "application/pdf",
+      dialogTitle: "SCAN.PDF",
+    });
   });
 
   it.each([
