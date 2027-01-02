@@ -7,11 +7,14 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import {
+  boundedProviderText,
+  MAX_PROVIDER_FAILURE_MESSAGE_LENGTH,
+} from "@t3tools/provider-core/server/failure";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
 import { acpChoiceId, flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
-import { sanitizeAcpStderrExcerpt } from "@t3tools/provider-acp/server/stderr";
 
 import * as AcpRegistrySupport from "./AcpRegistrySupport.ts";
 import {
@@ -22,44 +25,17 @@ import {
 const TIMEOUT = "3 minutes";
 const DEFAULT_ERROR_DETAIL = "The ACP text generation request failed.";
 const AUTH_REQUIRED_CODE = -32000;
-const AUTH_REQUIRED_DETAIL = "The ACP agent requires authentication.";
 const isTextGenerationError = Schema.is(TextGenerationError);
 
-function isAcpRequestError(cause: unknown): cause is EffectAcpErrors.AcpRequestError {
-  return (
-    typeof cause === "object" &&
-    cause !== null &&
-    "_tag" in cause &&
-    cause._tag === "AcpRequestError" &&
-    "code" in cause &&
-    typeof cause.code === "number" &&
-    "errorMessage" in cause &&
-    typeof cause.errorMessage === "string"
-  );
-}
+const hasMessage = Schema.is(Schema.Struct({ message: Schema.String }));
 
-function acpRequestDataMessage(data: unknown): string | undefined {
-  if (typeof data !== "object" || data === null) return undefined;
-  if (!("message" in data) || typeof data.message !== "string") return undefined;
-  const trimmed = data.message.trim();
-  return trimmed.length > 0 ? trimmed : undefined;
-}
-
-function acpRequestErrorDetail(cause: unknown, environment: NodeJS.ProcessEnv): string {
-  if (!isAcpRequestError(cause)) return DEFAULT_ERROR_DETAIL;
-  // ACP reserves -32000 for auth_required; keep the agent's own auth text out of the error.
-  if (cause.code === AUTH_REQUIRED_CODE) return AUTH_REQUIRED_DETAIL;
-  const raw =
-    acpRequestDataMessage(cause.data) ??
-    (cause.errorMessage.trim().toLowerCase() !== "internal error"
-      ? cause.errorMessage.trim()
-      : undefined);
-  if (raw === undefined || raw.length === 0) return DEFAULT_ERROR_DETAIL;
-  const homeDirectory = environment.HOME ?? environment.USERPROFILE ?? "";
-  const sanitized = sanitizeAcpStderrExcerpt(raw, homeDirectory, environment)
-    .replace(/[\r\n]+/g, " ")
-    .trim();
-  return sanitized.length > 0 ? sanitized : DEFAULT_ERROR_DETAIL;
+function requestErrorDetail(error: EffectAcpErrors.AcpRequestError): string {
+  if (error.code === AUTH_REQUIRED_CODE) return "The ACP agent requires authentication.";
+  // JSON-RPC's stock "Internal error" says nothing; agents put the reason in `data`.
+  const reason = hasMessage(error.data) ? error.data.message.trim() : "";
+  const text = reason || error.errorMessage.trim();
+  if (text.length === 0 || /^internal error\.?$/iu.test(text)) return DEFAULT_ERROR_DETAIL;
+  return boundedProviderText(text.replace(/\s+/gu, " "), MAX_PROVIDER_FAILURE_MESSAGE_LENGTH);
 }
 
 export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneration.make")(function* (
@@ -191,7 +167,10 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
             ? cause
             : new TextGenerationError({
                 operation: request.operation,
-                detail: acpRequestErrorDetail(cause, input.environment),
+                detail:
+                  cause._tag === "AcpRequestError"
+                    ? requestErrorDetail(cause)
+                    : DEFAULT_ERROR_DETAIL,
                 cause,
               }),
         ),

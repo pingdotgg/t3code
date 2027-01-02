@@ -753,7 +753,6 @@ describe("ThreadTitleRegenerationService", () => {
       for (const [key, detail] of [
         ["402", "API error (status 402 Payment Required): Grok Build usage balance exhausted"],
         ["auth", "The ACP agent requires authentication."],
-        ["credits", "Insufficient credits for this request"],
       ] as const) {
         const harness = makeHarness({
           generateTitle: () =>

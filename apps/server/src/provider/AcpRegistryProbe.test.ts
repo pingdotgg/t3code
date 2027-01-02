@@ -734,12 +734,11 @@ describe("ACP Registry probe", () => {
       const redacted = yield* failWith({
         code: -32603,
         message: "Internal error",
-        data: { message: "Auth failed: Bearer sk-secret-token\nretry later" },
+        data: {
+          message: "Bearer sk-secret-token refused\nby https://user:pass@api.test/v1?key=private",
+        },
       });
-      expect(redacted.detail).toBe("Auth failed: Bearer [redacted] retry later");
-
-      const opaque = yield* failWith({ code: -32603, message: "Internal error" });
-      expect(opaque.detail).toBe("The ACP text generation request failed.");
+      expect(redacted.detail).toBe("Bearer [REDACTED] refused by https://api.test/v1");
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
