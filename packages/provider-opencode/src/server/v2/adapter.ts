@@ -4588,8 +4588,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       end: TurnTerminal,
       marker?: ExecutionMarker,
     ) {
-      // OpenCode's own run for a background report can end before this turn's message is sent.
-      if (turn.unsent && !turn.interrupted) return;
+      // OpenCode's own run for a background report can end before OpenCode has this turn's message.
+      // Commands have no prompt ID to match, and a reconnect can miss the inbox event.
+      const inFlight =
+        turn.submitting &&
+        !turn.promptQueued &&
+        !turn.missedEvents &&
+        turn.before === undefined &&
+        promptOf(turn.providerTurn) !== turn.promptId;
+      if ((turn.unsent || inFlight) && !turn.interrupted) return;
       if (end.status === "failed" && marker !== undefined && shouldHoldEnd(state, turn, end)) {
         yield* stopSteerReconciliation(turn);
         turn.heldEnd = { ...end, marker };
