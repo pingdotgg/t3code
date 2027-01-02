@@ -330,6 +330,18 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterSessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  /** The running session, or the released one reopened, unless its thread was deleted by then. */
+  readonly getOrReopen: <E>(input: {
+    readonly threadId: ThreadId;
+    readonly providerSessionId: ProviderSessionId;
+    readonly modelSelection: ModelSelection;
+    readonly runtimePolicy: Effect.Effect<ProviderAdapter.ProviderAdapterRuntimePolicy, E>;
+    readonly expectedDriver: ProviderDriverKind;
+  }) => Effect.Effect<
+    ProviderAdapter.ProviderAdapterSessionRuntime,
+    ProviderSessionManagerV2Error | E,
+    Scope.Scope
+  >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -1125,7 +1137,7 @@ export const layerWithOptions = (
                 const watches = threadPullRequestsOf(thread).flatMap((link) =>
                   link.watch !== undefined &&
                   pullRequestWatchWillWake(link) &&
-                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link.number))
+                  !agentEnds.some((end) => AgentPullRequestEnds.endsPullRequest(end, link))
                     ? [link.watch]
                     : [],
                 );
@@ -2934,7 +2946,7 @@ export const layerWithOptions = (
           });
           // The task record of a child from a linked environment is there, and its result is read
           // from the projection here, so only its own work decides.
-          if (thread.delegatedFrom != null) {
+          if (thread.delegatedFrom != null && thread.takenOver == null) {
             const status = runs.at(-1)?.status;
             return status === undefined ||
               (status !== "queued" && !WORKING_RUN_STATUSES.includes(status))
@@ -3593,7 +3605,12 @@ export const layerWithOptions = (
             : {
                 applyPreparedCompaction: (input) =>
                   applyPreparedCompaction(input).pipe(
-                    Effect.ensuring(releaseReadyCompaction(input.prepared)),
+                    Effect.onExit((exit) =>
+                      Exit.isSuccess(exit) &&
+                      exit.value?.nativeThreadRef?.nativeId === input.prepared.sourceNativeThreadId
+                        ? Effect.void
+                        : releaseReadyCompaction(input.prepared),
+                    ),
                   ),
               }),
           ...(discardPreparedCompaction === undefined
@@ -3823,6 +3840,7 @@ export const layerWithOptions = (
               failure: { ...stalled.failure, retryable: false },
               retry: stalled.retry,
               ...(stalled.startedAt === null ? {} : { retryStartedAt: stalled.startedAt }),
+              ...(event.childTurnsContinue === true ? { childTurnsContinue: true } : {}),
               threadDisposition: event.threadDisposition,
               ...(event.retainedRuntimeRequestIds === undefined
                 ? {}
@@ -4265,7 +4283,7 @@ export const layerWithOptions = (
           ),
         );
 
-      return ProviderSessionManagerV2.of({
+      const manager: ProviderSessionManagerV2Shape = {
         shutdown,
         checkCompatible: Effect.fn("ProviderSessionManagerV2.checkCompatible")(function* (input) {
           const live = (yield* Ref.get(sessions)).get(sessionKey(input.providerSessionId));
@@ -4599,6 +4617,27 @@ export const layerWithOptions = (
               return exposedRuntime;
             }),
           ),
+        getOrReopen: Effect.fn("ProviderSessionManager.getOrReopen")(function* (input) {
+          const { threadId, providerSessionId } = input;
+          const live = yield* manager.get(providerSessionId);
+          const runtime = Option.isSome(live)
+            ? live.value
+            : yield* manager.open({ ...input, runtimePolicy: yield* input.runtimePolicy });
+          // Deletion commits under this lock. A shared process outlives it, so open can still succeed.
+          const thread = yield* withActivityError(
+            providerSessionId,
+            threadCommands.withLock(threadId, projectionStore.findThread(threadId)),
+          );
+          if (thread === null || thread.deletedAt !== null) {
+            yield* manager.detach({ providerSessionId, threadId, revokeMcpCredential: true });
+            return yield* new ProviderSessionOpenError({
+              instanceId: input.modelSelection.instanceId,
+              providerSessionId,
+              cause: `Thread ${threadId} was deleted.`,
+            });
+          }
+          return runtime;
+        }),
         isLive: (providerSessionId) =>
           Ref.get(sessions).pipe(
             Effect.map((current) => current.has(sessionKey(providerSessionId))),
@@ -4764,9 +4803,46 @@ export const layerWithOptions = (
                   projection.value.providerThreads.map((thread) => [thread.id, thread] as const),
                 );
                 detachedProviderThreads = [...providerThreads.values()];
-                const activeTurns = projection.value.providerTurns.filter(
+                const { thread, providerTurns } = projection.value;
+                const deleted = thread.deletedAt !== null;
+                const activeTurns = providerTurns.filter(
                   (turn) => turn.status === "running" && providerThreads.has(turn.providerThreadId),
                 );
+                if (deleted) {
+                  const { runtime } = currentEntry;
+                  // The read above holds running turns only, and the deletion already ended this one.
+                  const ended = yield* Effect.option(
+                    projectionStore.getThreadRecords(input.threadId, ["providerTurns"]),
+                  );
+                  // Turns are read in ordinal order, so each provider thread keeps its latest.
+                  const latestTurns = new Map(
+                    (Option.isSome(ended) ? ended.value.providerTurns : []).map(
+                      (turn) => [turn.providerThreadId, turn] as const,
+                    ),
+                  );
+                  for (const providerThread of detachedProviderThreads) {
+                    const turn = latestTurns.get(providerThread.id);
+                    if (
+                      turn === undefined ||
+                      turn.status === "running" ||
+                      providerThread.appThreadId !== input.threadId
+                    ) {
+                      continue;
+                    }
+                    // The deletion recorded a running turn as cancelled. A turn that ended before
+                    // it only needs stopping for the background work it left.
+                    if (
+                      turn.status === "cancelled" ||
+                      (yield* (
+                        runtime.hasPendingBackgroundWorkForThread?.(providerThread) ??
+                        runtime.hasPendingBackgroundWork ??
+                        Effect.succeed(false)
+                      ))
+                    ) {
+                      activeTurns.push(turn);
+                    }
+                  }
+                }
                 yield* Effect.forEach(
                   activeTurns,
                   (turn) =>
@@ -4774,6 +4850,7 @@ export const layerWithOptions = (
                       .interruptTurn({
                         providerThread: providerThreads.get(turn.providerThreadId)!,
                         providerTurnId: turn.id,
+                        ...(deleted ? { requestRuntimeRestart: true } : {}),
                       })
                       .pipe(
                         Effect.catchCause((cause) =>
@@ -4968,7 +5045,8 @@ export const layerWithOptions = (
             ),
             Stream.changes,
           ),
-      } satisfies ProviderSessionManagerV2Shape);
+      };
+      return ProviderSessionManagerV2.of(manager);
     }),
   );
 
