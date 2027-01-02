@@ -1113,15 +1113,39 @@ export const layer: Layer.Layer<
             }
             if (input.writeIfRunCurrent === undefined) {
               const update = events[0];
+              const noLaterEnd =
+                input.keepLaterEnd === true
+                  ? endedAfterSnapshot(input).pipe(
+                      Effect.map((ended) => !ended),
+                      Effect.orDie,
+                    )
+                  : undefined;
+              // Stop can cancel the steer between normalize's read and this commit.
+              const steerStillOpen =
+                input.event.type === "steer.updated"
+                  ? projections
+                      .getTurnItem({
+                        threadId: input.event.threadId,
+                        itemId: idAllocator.derive.userTurnItem({
+                          messageId: input.event.messageId,
+                        }),
+                      })
+                      .pipe(
+                        Effect.map(
+                          (item) => item?.status === "pending" || item?.status === "completed",
+                        ),
+                      )
+                  : undefined;
+              const onlyIf =
+                noLaterEnd === undefined || steerStillOpen === undefined
+                  ? (noLaterEnd ?? steerStillOpen)
+                  : noLaterEnd.pipe(
+                      Effect.flatMap((holds) => (holds ? steerStillOpen : Effect.succeed(false))),
+                    );
               return yield* eventSink
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
-                  ...(input.keepLaterEnd === true && {
-                    onlyIf: endedAfterSnapshot(input).pipe(
-                      Effect.map((ended) => !ended),
-                      Effect.orDie,
-                    ),
-                  }),
+                  ...(onlyIf !== undefined && { onlyIf }),
                   ...(events.every((event) => decodedEvents.has(event)) && { decoded: true }),
                   guardPendingRequestCancellations,
                   ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
