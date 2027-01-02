@@ -1211,6 +1211,7 @@ function matchSearchFields(
   let singlePrimaryEnd = -1;
   let singlePrimaryLetters: ReadonlyArray<SearchRange> | undefined;
   let primaryRanges: SearchRange[] | null = null;
+  let primaryHasContent = false;
   let total = 0;
   let counted = 0;
   let notWhole = false;
@@ -1258,6 +1259,7 @@ function matchSearchFields(
     strong &&= atWordStart;
     if (inContent && !(fillerOptional && token.isFiller)) contextOnly = false;
     if (hasTokenPrimary) {
+      if (!fillerOptional || !token.isFiller) primaryHasContent = true;
       if (!hasSinglePrimary && primaryRanges === null) {
         hasSinglePrimary = true;
         singlePrimaryStart = tokenPrimaryStart;
@@ -1295,14 +1297,14 @@ function matchSearchFields(
       quality += NAME_PHRASE_BONUS;
   }
   let resolvedRanges: ReadonlyArray<SearchRange>;
-  if (primaryRanges !== null) {
+  if (!primaryHasContent) {
+    resolvedRanges = EMPTY_RANGES;
+  } else if (primaryRanges !== null) {
     resolvedRanges = mergeRanges(primaryRanges);
-  } else if (hasSinglePrimary) {
+  } else {
     resolvedRanges = singlePrimaryLetters
       ? mergeRanges(singlePrimaryLetters)
       : [{ start: singlePrimaryStart, end: singlePrimaryEnd }];
-  } else {
-    resolvedRanges = EMPTY_RANGES;
   }
   return {
     quality,
