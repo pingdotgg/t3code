@@ -43,6 +43,7 @@ import * as Argument from "effect/cli/Argument";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as GlobalFlag from "effect/cli/GlobalFlag";
+import * as SqlError from "effect/sql/SqlError";
 
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
@@ -274,6 +275,16 @@ export const ThreadToolSessionConnector = Context.Reference<typeof mcpToolSessio
   },
 );
 
+const isSessionWriteBusy = (error: unknown): boolean =>
+  SqlError.isSqlError(error)
+    ? error.reason._tag === "LockTimeoutError"
+    : error instanceof Error && isSessionWriteBusy(error.cause);
+
+export const makeSessionRetry = () => {
+  let retries = 0;
+  return (error: unknown) => isSessionWriteBusy(error) && retries++ < 2;
+};
+
 /**
  * Signs in as a short-lived MCP client of the running server, the same way an
  * outside agent does, and revokes that session when the command ends.
@@ -283,6 +294,7 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
     readonly baseDir: Option.Option<string>;
     readonly json: boolean;
     readonly clientLabel?: string;
+    readonly retrySession?: (error: unknown) => boolean;
   },
   run: (tools: ThreadTools) => Effect.Effect<A, E, R>,
 ) {
@@ -300,15 +312,28 @@ export const withThreadTools = Effect.fn("cli.thread.withThreadTools")(function*
   const EnvironmentAuth = yield* Effect.promise(() => import("../auth/EnvironmentAuth.ts"));
   return yield* Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    const issueSession = environmentAuth.issueMcpClientSession({
+      label: flags.clientLabel ?? "t3 thread cli",
+      // The CLI runs as the machine's owner. New threads still start at
+      // the project's default mode, never at this ceiling by default.
+      access: "full-access",
+      peerLink: false,
+      client: { deviceType: "bot" },
+    });
     const issued = yield* Effect.acquireRelease(
-      environmentAuth.issueMcpClientSession({
-        label: flags.clientLabel ?? "t3 thread cli",
-        // The CLI runs as the machine's owner. New threads still start at
-        // the project's default mode, never at this ceiling by default.
-        access: "full-access",
-        peerLink: false,
-        client: { deviceType: "bot" },
-      }),
+      issueSession.pipe(
+        // The server can hold the writer longer than SQLite's five-second wait.
+        // Retrying the command itself could send a message twice.
+        Effect.retry({ while: flags.retrySession ?? makeSessionRetry() }),
+        Effect.catchIf(isSessionWriteBusy, (cause) =>
+          Effect.fail(
+            new ThreadUsageError({
+              detail: "The T3 Code database is busy. No request was sent. Try again in a moment.",
+              cause,
+            }),
+          ),
+        ),
+      ),
       (session) =>
         environmentAuth.revokeSession(session.sessionId).pipe(Effect.ignore({ log: true })),
     );

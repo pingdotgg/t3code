@@ -1,5 +1,6 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Junction fixtures work without symlink privileges on Windows.
+// oxlint-disable effecttsgo/node-builtin-import -- Windows junctions and a second SQLite writer for CLI fixtures.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -16,6 +17,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as Command from "effect/cli/Command";
@@ -351,7 +353,7 @@ it.effect("list shows that a thread is waiting for an answer, not only that it i
   ),
 );
 
-it.effect("send answers the question a thread waits on instead of queuing behind it", () =>
+it.effect("send answers a pending question or queues one message after a busy session write", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
@@ -470,8 +472,30 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     assert.match(refused.message, /waiting on a question.*--fresh/);
     assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
 
+    // A server write outlasts the first session insert. Release it on the next attempt.
+    const writer = yield* Effect.acquireRelease(
+      Effect.sync(
+        () => new NodeSqlite.DatabaseSync(path.join(baseDir, "userdata", "statev2.sqlite")),
+      ),
+      (db) => Effect.sync(() => db.close()),
+    );
+    yield* Effect.sync(() => writer.exec("BEGIN IMMEDIATE"));
+    let inserts = 0;
     requestIds = [];
-    yield* send("Start over", "--fresh");
+    yield* send("Start over", "--fresh").pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement, sql) => {
+        const [query] = statement.compile();
+        if (query.startsWith("PRAGMA busy_timeout")) {
+          return Effect.succeed(sql`PRAGMA busy_timeout = 0`);
+        }
+        if (query.includes("INSERT INTO auth_sessions") && ++inserts === 2) {
+          writer.exec("ROLLBACK");
+        }
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.equal(inserts, 2);
+    assert.equal(calls.filter((call) => call.tool === "t3_thread_send").length, 1);
     assert.deepStrictEqual(calls.at(-1), {
       tool: "t3_thread_send",
       args: { threadId, message: "Start over", mode: "queue", freshContext: true },

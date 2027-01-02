@@ -13,6 +13,7 @@ import { WorkflowRun, WorkflowStep } from "../workflows/WorkflowStore.ts";
 import { projectLocationFlags } from "./config.ts";
 import {
   jsonFlag,
+  makeSessionRetry,
   printJson,
   reportThreadErrors,
   type ThreadTools,
@@ -292,12 +293,13 @@ const signalCommand = Command.make("signal", {
           detail: "Address a signal with --run and --wait, or with --workflow and --channel.",
         });
       }
-      // An agent answers through this command, so its answer is named after its thread.
+      // Looking up the agent's name and sending its answer share the two session retries.
+      const toolFlags = { ...flags, json: false, retrySession: makeSessionRetry() };
       const callingThread = (yield* HostProcess.Environment).T3CODE_THREAD_ID?.trim();
       const threadTitle =
         callingThread === undefined || callingThread === ""
           ? undefined
-          : yield* withThreadTools({ ...flags, json: false }, (tools) =>
+          : yield* withThreadTools(toolFlags, (tools) =>
               tools.call(
                 "t3_thread_read",
                 { threadId: callingThread, limit: 1, runLimit: 1 },
@@ -309,7 +311,7 @@ const signalCommand = Command.make("signal", {
             );
       yield* withThreadTools(
         // Named on the answer to a question it sends.
-        { ...flags, json: false, clientLabel: threadTitle || "t3 workflow signal" },
+        { ...toolFlags, clientLabel: threadTitle || "t3 workflow signal" },
         Effect.fn("cli.workflow.signal")(function* (tools) {
           const { delivery, alreadyDelivered } = yield* tools.call(
             "t3_workflow",
