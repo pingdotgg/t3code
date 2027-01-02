@@ -337,6 +337,7 @@ describe("CodexAdapter runtime policy", () => {
       const workspace = {
         folders: [{ name: "api", path: "/work/api", isGitRepository: true }],
         extraRoots: ["/work/api"],
+        vcsRoots: ["/work/main/.git"],
       };
       const build = (runtimeMode: "approval-required" | "auto-accept-edits" | "full-access") =>
         CodexAdapter.buildCodexTurnStartParams({

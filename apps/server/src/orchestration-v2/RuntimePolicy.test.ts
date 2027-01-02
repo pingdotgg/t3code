@@ -94,13 +94,16 @@ const trackedWorkspace = {
   extraRoots: ["/elsewhere/docs"],
 };
 
-const layerWorkspaceFoldersTest = (onLookup?: () => void) =>
+const layerWorkspaceFoldersTest = (
+  onLookup?: () => void,
+  worktreeWorkspace: WorkspaceFolders.ThreadWorkspace = noWorkspace,
+) =>
   Layer.succeed(
     WorkspaceFolders.WorkspaceFolders,
     WorkspaceFolders.WorkspaceFolders.of({
       forThread(input) {
         onLookup?.();
-        return Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace);
+        return Effect.succeed(input.worktreePath === null ? trackedWorkspace : worktreeWorkspace);
       },
       submodules: () => Effect.succeed([]),
       list: () => Effect.succeed({ folders: [] }),
@@ -217,6 +220,26 @@ it.effect("resolves the checkpoint root without walking the workspace until turn
     assert.equal(turn.cwd, checkpoint.cwd);
     assert.deepEqual(turn.workspace, trackedWorkspace);
   }).pipe(Effect.provide(layerWithPolicy(undefined, { workspaceFolders })));
+});
+
+it.effect("keeps vcsRoots when a single-folder worktree has no tracked folders", () => {
+  const worktreeWorkspace = {
+    folders: [],
+    extraRoots: [],
+    vcsRoots: ["/project-root/.git"],
+  };
+  return Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: "/worktrees/wt" });
+    const resolved = yield* policy.resolve({ thread, modelSelection });
+    assert.deepEqual(resolved.workspace, worktreeWorkspace);
+  }).pipe(
+    Effect.provide(
+      layerWithPolicy(undefined, {
+        workspaceFolders: layerWorkspaceFoldersTest(undefined, worktreeWorkspace),
+      }),
+    ),
+  );
 });
 
 it.effect(

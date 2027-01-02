@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
+import { isNetworkPath, isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
@@ -49,6 +49,8 @@ export interface ThreadWorkspace {
   readonly folders: ReadonlyArray<ThreadFolder>;
   /** Paths of the folders outside the thread's cwd, which an agent needs granted to reach. */
   readonly extraRoots: ReadonlyArray<string>;
+  /** Shared linked-worktree VCS dirs outside cwd for mount-isolated sandboxes (kept out of extraRoots). */
+  readonly vcsRoots?: ReadonlyArray<string>;
 }
 
 const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
@@ -624,7 +626,99 @@ const make = Effect.gen(function* () {
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const git = yield* GitVcsDriver.GitVcsDriver;
 
-  const { exists, realPath, classify } = yield* folderProbes();
+  const { exists, realPath, classify, stat, gitEntry } = yield* folderProbes();
+  const hostPlatform = yield* HostProcess.Platform;
+  const lstat = (target: string) =>
+    probe(fileSystem.lstat(target)).pipe(Effect.orElseSucceed(() => undefined));
+  // Match TaskFolders path normalization: macOS accepts NFD/NFC interchangeably and Windows ignores case.
+  const comparablePath = (target: string) => {
+    const normalized = hostPlatform === "darwin" ? target.normalize("NFC") : target;
+    return hostPlatform === "win32" ? normalized.toLowerCase() : normalized;
+  };
+  const isWithinNormalizedRoot = (candidate: string, root: string) =>
+    isWithinRoot(path, comparablePath(candidate), comparablePath(root));
+
+  const isGitCommonDir = Effect.fnUntraced(function* (candidate: string) {
+    const [head, objects] = yield* Effect.all([
+      stat(path.join(candidate, "HEAD")),
+      stat(path.join(candidate, "objects")),
+    ]);
+    return head?.type === "File" && objects?.type === "Directory";
+  });
+
+  const gitCommonDir = Effect.fnUntraced(function* (dir: string) {
+    const dotGit = path.join(dir, ".git");
+    const info = yield* stat(dotGit);
+    if (info?.type === "Directory") {
+      return (yield* isGitCommonDir(dotGit)) ? dotGit : undefined;
+    }
+    if (info?.type !== "File" || info.size > 1024n * 1024n) return undefined;
+    const raw = yield* probe(fileSystem.readFileString(dotGit)).pipe(
+      Effect.orElseSucceed(() => undefined),
+    );
+    const target = raw === undefined ? undefined : parseGitfileTarget(raw);
+    if (target === undefined || isNetworkPath(target)) return undefined;
+    const rawGitDir = path.resolve(dir, target);
+    // Linked worktree admin dirs live under `<common>/worktrees/<name>`. Resolve the enclosing
+    // common dir lexically first so a symlink planted in writable `worktrees/` cannot redirect auth.
+    const parent = path.dirname(rawGitDir);
+    if (path.basename(parent) === "worktrees") {
+      const common = path.dirname(parent);
+      if (yield* isGitCommonDir(common)) return common;
+      // Standalone separate-git-dir repos can live under a folder named `worktrees`; reject if
+      // `worktrees` or `<name>` itself was replaced by a symlink.
+      const [parentInfo, leafInfo] = yield* Effect.all([lstat(parent), lstat(rawGitDir)]);
+      if (parentInfo?.type !== "Directory" || leafInfo?.type !== "Directory") return undefined;
+      return (yield* isGitCommonDir(rawGitDir)) ? rawGitDir : undefined;
+    }
+    if ((yield* lstat(rawGitDir))?.type !== "Directory") return undefined;
+    return (yield* isGitCommonDir(rawGitDir)) ? rawGitDir : undefined;
+  });
+
+  const strictRealPath = (target: string) =>
+    probe(fileSystem.realPath(target)).pipe(Effect.orElseSucceed(() => undefined));
+
+  const authorizedGitRoot = Effect.fnUntraced(function* (anchor: string) {
+    let current = anchor;
+    for (;;) {
+      // Stop at any existing `.git` entry so invalidating a nested repo's metadata cannot jump to an outer repo.
+      if ((yield* lstat(path.join(current, ".git"))) !== undefined) {
+        const gitDir = yield* gitCommonDir(current);
+        return gitDir === undefined ? undefined : yield* strictRealPath(gitDir);
+      }
+      const parent = path.dirname(current);
+      if (parent === current) return undefined;
+      current = parent;
+    }
+  });
+
+  // Linked Git worktrees store shared metadata outside the thread's writable roots. Bind
+  // discovered targets to the trusted anchor outside writableRoots and grant only the canonical path.
+  const linkedGitRoots = Effect.fnUntraced(function* (
+    checkout: string,
+    anchor: string,
+    writableRoots: ReadonlyArray<string>,
+  ) {
+    const anchorReal = yield* strictRealPath(anchor);
+    if (anchorReal === undefined) return [];
+    if (writableRoots.some((root) => isWithinNormalizedRoot(anchorReal, root))) return [];
+    const allowed = yield* authorizedGitRoot(anchorReal);
+    if (allowed === undefined) return [];
+    if (
+      writableRoots.some(
+        (root) => isWithinNormalizedRoot(allowed, root) || isWithinNormalizedRoot(root, allowed),
+      )
+    ) {
+      return [];
+    }
+    const checkoutReal = yield* strictRealPath(checkout);
+    if (checkoutReal === undefined) return [];
+    const gitDir = yield* gitCommonDir(checkoutReal);
+    if (gitDir === undefined) return [];
+    const real = yield* strictRealPath(gitDir);
+    if (real === undefined) return [];
+    return comparablePath(real) === comparablePath(allowed) ? [allowed] : [];
+  });
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(
@@ -766,16 +860,56 @@ const make = Effect.gen(function* () {
     "WorkspaceFolders.forThread",
   )(function* (input) {
     if (input.worktreePath !== null) {
+      const cwd = input.worktreePath;
       const taskFolder = yield* taskFolders
-        .findContaining(input.worktreePath)
+        .findContaining(cwd)
         .pipe(
           Effect.mapError(
             (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
           ),
         );
-      return taskFolder === null
+      let base: ThreadWorkspace;
+      let vcsPairs: ReadonlyArray<readonly [checkout: string, anchor: string]> = [];
+      if (taskFolder === null) {
+        base = EMPTY_WORKSPACE;
+        if ((yield* gitEntry(cwd))?.type === "File") {
+          const project = yield* readProject(input.projectId).pipe(Effect.option);
+          if (Option.isSome(project)) vcsPairs = [[cwd, project.value.workspaceRoot]];
+        }
+      } else {
+        base = yield* forTaskFolder(cwd, taskFolder);
+        // Only recorded task-folder repositories may grant external Git metadata, never agent-created checkouts.
+        vcsPairs = [
+          ...(taskFolder.projectIsWorktree
+            ? ([[taskFolder.projectPath, taskFolder.projectRoot]] as const)
+            : []),
+          ...taskFolder.repositories.map(
+            (repository) => [repository.worktreePath, repository.repositoryPath] as const,
+          ),
+        ];
+      }
+      const writableRoots =
+        vcsPairs.length === 0
+          ? []
+          : yield* Effect.forEach([cwd, ...base.extraRoots], strictRealPath, {
+              concurrency: DETECTION_CONCURRENCY,
+            });
+      // An unresolved writable root could overlap the Git metadata unseen, so nothing is granted.
+      const gitRoots = writableRoots.every((root) => root !== undefined)
+        ? yield* Effect.forEach(
+            vcsPairs,
+            ([checkout, anchor]) => linkedGitRoots(checkout, anchor, writableRoots),
+            { concurrency: DETECTION_CONCURRENCY },
+          )
+        : [];
+      const vcsRoots = [...new Set(gitRoots.flat())];
+      return base.folders.length === 0 && base.extraRoots.length === 0 && vcsRoots.length === 0
         ? EMPTY_WORKSPACE
-        : yield* forTaskFolder(input.worktreePath, taskFolder);
+        : {
+            folders: base.folders,
+            extraRoots: base.extraRoots,
+            ...(vcsRoots.length === 0 ? {} : { vcsRoots }),
+          };
     }
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);
