@@ -548,6 +548,8 @@ export function decodePipelineStageChecksJson(
         ...(downstream || projectId === undefined || jobId === undefined
           ? {}
           : { nativeId: `${projectId}/${jobId}` }),
+        // Retrying a native job creates a new one. Statuses and downstream pipelines keep their ID.
+        ...(downstream || jobId === undefined ? {} : { attemptFingerprint: jobId }),
       });
     }
   }

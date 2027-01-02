@@ -292,6 +292,7 @@ export class PullRequestWatchSource extends Context.Service<
     | "checks"
     | "pollsChecks"
     | "watchFingerprint"
+    | "invalidateReference"
     | "invalidate"
     | "changes"
     | "withSharedProjectReads"
@@ -324,6 +325,21 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     };
     lives.set(lifeKey(target), life);
     return life;
+  };
+  const noteDetailRead = (group: WatchGroup, detail: PullRequestDetail, now: number) => {
+    for (const target of group.targets) {
+      const life = lifeOf(target);
+      const headSha = detail.headSha ?? life.headSha;
+      const pushed = life.headSha !== null && headSha !== life.headSha;
+      lives.set(lifeKey(target), {
+        ...life,
+        headSha,
+        reads: life.reads + 1,
+        ...(pushed
+          ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
+          : {}),
+      });
+    }
   };
   const woke = (target: WatchTarget) =>
     Effect.sync(() => {
@@ -759,20 +775,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       return yield* Effect.failCause(detailRead.cause);
     }
     readFailures.delete(group.key);
-    const detail = detailRead.value;
-    for (const target of group.targets) {
-      const life = lifeOf(target);
-      const headSha = detail.headSha ?? life.headSha;
-      const pushed = life.headSha !== null && headSha !== life.headSha;
-      lives.set(lifeKey(target), {
-        ...life,
-        headSha,
-        reads: life.reads + 1,
-        ...(pushed
-          ? { pushedAt: now, longestQuietMs: Math.max(life.longestQuietMs, now - life.pushedAt) }
-          : {}),
-      });
-    }
+    let detail = detailRead.value;
+    noteDetailRead(group, detail, now);
     if (detail.state !== "open") {
       lastReads.delete(group.key);
       return yield* eachTarget(group, (target) => finished(group.key, target, detail));
@@ -795,6 +799,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     const page = Exit.isSuccess(activityRead)
       ? Option.getOrUndefined(activityRead.value)
       : undefined;
+    // A continued scan keeps only recent remarks, so it cannot establish the full review history.
+    const reviewsComplete = page?.commentsTruncated === false && !pending;
     let remarks: ReadonlyArray<PullRequestComment> | null = null;
     let reread = false;
     let deferredThrough = last?.deferredThrough;
@@ -870,6 +876,33 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
         (detail.headSha !== undefined && detail.headSha !== watch.headSha) ||
         now - Date.parse(watch.pushedAt) >= PUSH_GRACE_MS,
     );
+    const evaluate = (watch: WatchTarget["watch"]) =>
+      evaluatePullRequestWatch(watch, detail, remarks, { now, reviewsComplete });
+    const reports = new Map(targets.map((target) => [target, evaluate(target.watch)]));
+    // A retry can finish while remarks load. The whole group and its next poll must use the
+    // same post-comment detail, even if only one watch would skip the save.
+    if (reports.values().some((report) => report.repeatedSave)) {
+      const latest = yield* pullRequests
+        .invalidateReference(reference)
+        .pipe(
+          Effect.andThen(pullRequests.detail({ ...reference, allowStale: false })),
+          Effect.option,
+        );
+      if (Option.isSome(latest)) {
+        detail = latest.value;
+        noteDetailRead(group, detail, yield* Clock.currentTimeMillis);
+        if (detail.state !== "open") {
+          lastReads.delete(group.key);
+          return yield* eachTarget(group, (target) => finished(group.key, target, detail));
+        }
+        for (const target of targets) reports.set(target, evaluate(target.watch));
+      } else {
+        for (const [target, report] of reports) {
+          if (report.repeatedSave)
+            reports.set(target, evaluate({ ...target.watch, botUpdate: undefined }));
+        }
+      }
+    }
     const running = detail.checks.some((check) => check.status === "pending");
     lastReads.set(group.key, {
       ...(pending && { pending }),
@@ -896,8 +929,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+    const apply = Effect.fnUntraced(function* (target: WatchTarget) {
+      const report = reports.get(target)!;
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -910,7 +943,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           includesRemarks: report.changes.some((change) => change.kind === "remarks"),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
-        return hold(
+        return yield* hold(
           report.exhausted
             ? {
                 groupKey: group.key,
@@ -923,8 +956,9 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
             : { groupKey: group.key, target, next: report.next, wake },
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
+      if (!watchesEqual(report.next, target.watch)) yield* record(target, report.next);
     });
+    yield* eachTarget({ ...group, targets }, apply);
   });
 
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {

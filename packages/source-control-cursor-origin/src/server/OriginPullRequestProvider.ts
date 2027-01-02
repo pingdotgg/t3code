@@ -310,7 +310,7 @@ export const make = Effect.gen(function* () {
   // The detail and the checks tab both list the head commit's check runs, usually together.
   const checkRuns = yield* Cache.makeWith(
     (key: string) => {
-      const [cwd = "", repository = "", sha = ""] = key.split("\n");
+      const [cwd = "", repository = "", , sha = ""] = key.split("\n");
       return readPages(
         {
           cwd,
@@ -320,14 +320,22 @@ export const make = Effect.gen(function* () {
         OriginCheckRunListSchema,
         (page) => page.checkRuns,
       ).pipe(
-        Effect.map((page) => ({ checks: page.items.map(originCheck), truncated: page.truncated })),
+        Effect.map(({ items, truncated }) => ({
+          checks: items.map((run) => originCheck(run, truncated)),
+          truncated,
+        })),
       );
     },
     { capacity: 256, timeToLive: (exit) => (Exit.isSuccess(exit) ? "1 second" : 0) },
   );
-  const listChecks = (input: ProviderRepositoryRef & { readonly sha: string | null | undefined }) =>
+  const listChecks = (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly sha: string | null | undefined;
+    },
+  ) =>
     input.sha
-      ? Cache.get(checkRuns, `${input.cwd}\n${input.repository}\n${input.sha}`)
+      ? Cache.get(checkRuns, `${pullKey(input)}\n${input.sha}`)
       : Effect.succeed({ checks: [], truncated: false });
 
   const readPatch = (cwd: string, path: string) =>
@@ -719,6 +727,30 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestSummary")),
       ),
 
+    forgetChangeRequestReads: Effect.fn("OriginPullRequestProvider.forgetChangeRequestReads")(
+      function* (scope) {
+        if (!scope) {
+          yield* Cache.invalidateAll(pulls);
+          yield* Cache.invalidateAll(checkRuns);
+          return;
+        }
+        const repository = scope.repository.toLowerCase();
+        const matches = (key: string) => {
+          const [, repo, number] = key.split("\n");
+          return (
+            repo?.toLowerCase() === repository &&
+            (scope.number === undefined || number === String(scope.number))
+          );
+        };
+        for (const key of Array.from(yield* Cache.keys(pulls)).filter(matches)) {
+          yield* Cache.invalidate(pulls, key);
+        }
+        for (const key of Array.from(yield* Cache.keys(checkRuns)).filter(matches)) {
+          yield* Cache.invalidate(checkRuns, key);
+        }
+      },
+    ),
+
     getChangeRequestChecks: (input) =>
       withPull(input, (pullRequest) => listChecks({ ...input, sha: pullRequest.head.sha })).pipe(
         Effect.map(([pullRequest, { checks }]) => ({ state: originState(pullRequest), checks })),
@@ -770,7 +802,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError(fail("getChangeRequest")),
     ),
 
-    getChangeRequestActivity: (input) => {
+    getChangeRequestActivity: (input, mode) => {
       // A part that cannot be read shows as empty and truncated rather than failing the rest.
       const part = (operation: string, suffix: string) => ({
         cwd: input.cwd,
@@ -778,26 +810,24 @@ export const make = Effect.gen(function* () {
         path: pullPath(input.repository, input.number, suffix),
       });
       const unread = { items: [], truncated: true };
+      const readComments = recover(
+        readPages(
+          part("listComments", "/comments"),
+          OriginCommentListSchema,
+          (page) => page.comments,
+        ),
+        unread,
+        true,
+      );
+      const readReviews = recover(
+        readPages(part("listReviews", "/reviews"), OriginReviewListSchema, (page) => page.reviews),
+        unread,
+        true,
+      );
       return Effect.all(
         [
-          recover(
-            readPages(
-              part("listComments", "/comments"),
-              OriginCommentListSchema,
-              (page) => page.comments,
-            ),
-            unread,
-            true,
-          ),
-          recover(
-            readPages(
-              part("listReviews", "/reviews"),
-              OriginReviewListSchema,
-              (page) => page.reviews,
-            ),
-            unread,
-            true,
-          ),
+          // A watch must see dismissals that preceded a bot edit, even if comments load slowly.
+          Effect.zip(readComments, readReviews, { concurrent: mode !== "conversation" }),
           recover(
             readPages(
               part("listCommits", "/commits"),
@@ -810,9 +840,9 @@ export const make = Effect.gen(function* () {
           // The detail is read alongside, so this is usually its cached answer.
           recover(getPull(input), null),
         ],
-        { concurrency: 4 },
+        { concurrency: 3 },
       ).pipe(
-        Effect.flatMap(([comments, reviews, commits, pullRequest]) =>
+        Effect.flatMap(([[comments, reviews], commits, pullRequest]) =>
           avatarsFor(
             input.cwd,
             [

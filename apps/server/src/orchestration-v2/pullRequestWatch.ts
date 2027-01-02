@@ -12,6 +12,7 @@ import type {
   ThreadPullRequestLink,
   ThreadPullRequestWatch,
 } from "@t3tools/contracts/threadPullRequest";
+import type { ServerPullRequestDetail } from "../pullRequest/PullRequestService.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -49,6 +50,8 @@ export interface PullRequestWatchReport {
   readonly currentFailures: ReadonlyArray<PullRequestCheck>;
   readonly next: ThreadPullRequestWatch;
   readonly exhausted: boolean;
+  /** An identical bot save was skipped, which holds only if `detail` was read after the save. */
+  readonly repeatedSave: boolean;
 }
 
 // A cancellation blocks a pass like a failure, but the watch reports the two separately.
@@ -229,6 +232,10 @@ function isRoutineBotUpdate(
   return failures === null || (reported?.remarkId === remark.id && reported.digest === failures);
 }
 
+function watchDigest(value: unknown): string {
+  return NodeCrypto.createHash("sha256").update(JSON.stringify(value)).digest("base64url");
+}
+
 /** The host has shown checks running, not just none yet. */
 export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
   watch.checksPending === true && watch.checksAwaitedSince == null;
@@ -236,7 +243,7 @@ export const pullRequestWatchChecksRunning = (watch: ThreadPullRequestWatch) =>
 export function evaluatePullRequestWatch(
   watch: ThreadPullRequestWatch,
   detail: Pick<
-    PullRequestDetail,
+    ServerPullRequestDetail,
     | "capabilities"
     | "headSha"
     | "checks"
@@ -244,10 +251,11 @@ export function evaluatePullRequestWatch(
     | "viewer"
     | "author"
     | "rebaseRequired"
+    | "reviewDecision"
     | "mergeQueueRemoval"
   >,
   remarks: ReadonlyArray<PullRequestComment> | null,
-  now: number,
+  { now, reviewsComplete }: { readonly now: number; readonly reviewsComplete: boolean },
 ): PullRequestWatchReport {
   const changes: Array<PullRequestWatchChange> = [];
   // A read without a head says nothing about pushes, so it keeps the last known one.
@@ -467,10 +475,49 @@ export function evaluatePullRequestWatch(
       remark.author?.login.toLowerCase() !== own
     );
   });
+  // A bot can save the same comment again after a new review, so an identical save is quiet only
+  // when every check is provably the same finished attempt as before, whatever its result.
+  const bot = fresh.length === 1 ? fresh[0] : undefined;
+  let botUpdate = fresh.length === 0 ? watch.botUpdate : undefined;
+  if (
+    bot?.kind === "issue-comment" &&
+    bot.author?.isBot === true &&
+    bot.body.trim() !== "" &&
+    detail.headSha !== undefined &&
+    detail.mergeability === "mergeable" &&
+    !detail.rebaseRequired &&
+    !unread &&
+    (detail.reviewDecision !== undefined || reviewsComplete) &&
+    checks.length > 0 &&
+    unfinished.length === 0 &&
+    checks.every((check) => check.attemptFingerprint !== undefined)
+  ) {
+    botUpdate = {
+      evidence: watchDigest([
+        detail.headSha,
+        // Not every host reports a decision; the reviews themselves then say what changed.
+        detail.reviewDecision === undefined
+          ? remarks
+              ?.filter((remark) => remark.kind === "review")
+              .map((review) => [review.id, review.reviewState, review.approvalConfirmed])
+          : detail.reviewDecision,
+        checks,
+        detail.mergeQueueRemoval,
+      ]),
+      comment: watchDigest({ ...bot, editedAt: null }),
+    };
+  }
+  const repeatedSave =
+    bot?.editedAt != null &&
+    botUpdate !== undefined &&
+    botUpdate.evidence === watch.botUpdate?.evidence &&
+    botUpdate.comment === watch.botUpdate.comment &&
+    !headMoved &&
+    changes.length === 0;
   let reportedPreMergeFailures = watch.reportedPreMergeFailures;
-  const actionable = fresh.filter(
-    (remark) => !isRoutineBotUpdate(remark, watch.reportedPreMergeFailures),
-  );
+  const actionable = repeatedSave
+    ? []
+    : fresh.filter((remark) => !isRoutineBotUpdate(remark, watch.reportedPreMergeFailures));
   for (const remark of actionable) {
     if (remark.kind !== "issue-comment" || botLogin(remark) !== "coderabbitai") continue;
     const digest = preMergeFailuresDigest(remark.body);
@@ -535,6 +582,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval,
       remarksThrough,
       remarkIds,
+      ...(botUpdate !== undefined && { botUpdate }),
       ...(reportedPreMergeFailures !== undefined && { reportedPreMergeFailures }),
       conflicting,
       rebaseRequired,
@@ -552,6 +600,7 @@ export function evaluatePullRequestWatch(
       ...(watch.until !== undefined && { until: watch.until }),
     },
     exhausted: commentsOnly && wakes >= PULL_REQUEST_WATCH_WAKE_LIMIT,
+    repeatedSave,
   };
 }
 

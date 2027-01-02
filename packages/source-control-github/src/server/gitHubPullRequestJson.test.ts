@@ -306,6 +306,7 @@ describe("pull request detail decoding", () => {
   const check = (fields: Record<string, unknown>) =>
     fields["__typename"] === "StatusContext"
       ? {
+          statusId: "status-1",
           context: "",
           state: "PENDING",
           targetUrl: null,
@@ -512,6 +513,35 @@ describe("pull request detail decoding", () => {
       ),
       commits: page.commits ?? [],
     }));
+
+  it("tells attempts of an app check or commit status apart", () => {
+    const attempt = (fields: Parameters<typeof check>[0]) =>
+      detailOf([check(fields)]).checks[0]?.attemptFingerprint;
+    const app = { name: "Review", status: "COMPLETED", conclusion: "SUCCESS" };
+    const startedAt = "2026-10-08T04:06:10Z";
+    const run = { ...app, startedAt, completedAt: "2026-10-08T04:07:10Z" };
+    const first = attempt(run);
+    expect(first).toBeDefined();
+    expect(attempt({ ...run, id: "run-2" })).not.toBe(first);
+    expect(attempt({ ...run, id: "" })).toBeUndefined();
+    expect(attempt({ ...app, startedAt, completedAt: "2026-10-08T04:09:10Z" })).not.toBe(first);
+    expect(attempt({ ...app, startedAt, completedAt: "0001-01-01T00:00:00Z" })).toBeUndefined();
+    const status = { __typename: "StatusContext" as const, context: "deploy", state: "SUCCESS" };
+    const failed = detailOf([
+      check({ ...run, conclusion: "FAILURE", id: "CR_failed" }),
+      check({ ...status, state: "FAILURE" }),
+    ]).checks;
+    expect(failed.find((item) => item.name === "Review")?.attemptId).toBe("CR_failed");
+    expect(failed.find((item) => item.name === "deploy")).toMatchObject({
+      attemptFingerprint: "status-1/2026-07-01T00:00:00Z",
+    });
+    expect(failed.find((item) => item.name === "deploy")?.attemptId).toBeUndefined();
+    const posted = attempt(status);
+    expect(posted).toBeDefined();
+    expect(attempt({ ...status, statusId: "status-2" })).not.toBe(posted);
+    expect(attempt({ ...status, statusId: "" })).toBeUndefined();
+    expect(attempt({ ...status, createdAt: "2026-10-08T04:08:10Z" })).not.toBe(posted);
+  });
 
   it("keeps a workflow waiting for approval out of the passing state", () => {
     const detail = detailOf([

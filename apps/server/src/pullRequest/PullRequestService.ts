@@ -112,6 +112,7 @@ import {
   type ProviderChangeRequestStack,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
+  type ProviderCheck,
   type PullRequestProviderApi,
   type ProviderRepositoryRef,
   PullRequestProviderError,
@@ -195,6 +196,11 @@ const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
+
+/** Clients never receive `attemptFingerprint`: the contract does not declare it, so encoding drops it. */
+export type ServerPullRequestDetail = Omit<PullRequestDetail, "checks"> & {
+  readonly checks: ReadonlyArray<Omit<ProviderCheck, "nativeId">>;
+};
 
 export class PullRequestService extends Context.Service<
   PullRequestService,
@@ -284,7 +290,9 @@ export class PullRequestService extends Context.Service<
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    readonly detail: (input: PullRequestRef) => Effect.Effect<PullRequestDetail, PullRequestError>;
+    readonly detail: (
+      input: PullRequestRef,
+    ) => Effect.Effect<ServerPullRequestDetail, PullRequestError>;
     readonly preview: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestPreview, PullRequestError>;
@@ -382,6 +390,10 @@ export class PullRequestService extends Context.Service<
     ) => Effect.Effect<PullRequestLabelCandidateList, PullRequestError>;
     readonly setLabels: (
       input: PullRequestLabelChangeInput,
+    ) => Effect.Effect<void, PullRequestError>;
+    /** Propagate lookup failures when the next read must be fresh. */
+    readonly invalidateReference: (
+      reference: PullRequestRef,
     ) => Effect.Effect<void, PullRequestError>;
     readonly invalidate: (
       input: PullRequestInvalidateInput,
@@ -2522,7 +2534,7 @@ const make = Effect.gen(function* () {
           ],
           { concurrency: 2 },
         ).pipe(
-          Effect.map(([{ value: changeRequest, observedAt }, viewer]): PullRequestDetail => ({
+          Effect.map(([{ value: changeRequest, observedAt }, viewer]): ServerPullRequestDetail => ({
             provider: project.api.kind,
             capabilities: project.api.capabilities,
             projectId: project.project.id,
@@ -3671,7 +3683,7 @@ const make = Effect.gen(function* () {
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
   const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
-  const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
+  const lastGoodDetail = makeLastGoodRead<ServerPullRequestDetail>(DETAIL_CACHE_CAPACITY);
 
   // A shared monotonic counter prevents evicted scopes reusing epochs held by old entries.
   let epochCounter = 0;
@@ -4849,6 +4861,19 @@ const make = Effect.gen(function* () {
     });
   };
 
+  const invalidateReference = Effect.fn("PullRequestService.invalidateReference")(function* (
+    reference: PullRequestRef,
+    notifyReaders = false,
+  ) {
+    const { project, ref } = yield* resolveCanonicalRef(reference);
+    yield* forgetProviderReads({ repository: ref.repository, number: ref.number });
+    yield* invalidateRefAndEmit(ref, "invalidate", {
+      emit: notifyReaders,
+      project,
+      inputRef: reference,
+    });
+  });
+
   const invalidate: PullRequestService["Service"]["invalidate"] = Effect.fn(
     "PullRequestService.invalidate",
   )(function* (input, options) {
@@ -4862,18 +4887,7 @@ const make = Effect.gen(function* () {
           );
     }
     if (reference !== undefined) {
-      yield* resolveCanonicalRef(reference).pipe(
-        Effect.flatMap(({ project, ref }) =>
-          forgetProviderReads({ repository: ref.repository, number: ref.number }).pipe(
-            Effect.andThen(
-              invalidateRefAndEmit(ref, "invalidate", {
-                emit: options?.notifyReaders === true,
-                project,
-                inputRef: reference,
-              }),
-            ),
-          ),
-        ),
+      yield* invalidateReference(reference, options?.notifyReaders).pipe(
         Effect.catch(() =>
           options?.notifyReaders === true
             ? emitRefresh(
@@ -5426,6 +5440,7 @@ const make = Effect.gen(function* () {
     requestReviewers: invalidatedByMutation(requestReviewers),
     labelCandidates,
     setLabels: invalidatedByMutation(setLabels),
+    invalidateReference,
     invalidate,
   });
 });

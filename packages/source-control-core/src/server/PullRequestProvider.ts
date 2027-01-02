@@ -224,7 +224,11 @@ export interface ProviderCheckReference {
   readonly nativeId?: string;
 }
 
-export type ProviderCheck = PullRequestCheck & ProviderCheckReference;
+export type ProviderCheck = PullRequestCheck &
+  ProviderCheckReference & {
+    /** Differs between executions of this check. Omitted when a retry cannot be distinguished. */
+    readonly attemptFingerprint?: string | undefined;
+  };
 
 export interface ProviderCheckLog {
   readonly name: string;

@@ -12,6 +12,7 @@ import type {
   ProviderChangeRequest,
   ProviderChangeRequestActivity,
   ProviderChangeRequestStack,
+  ProviderCheck,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
@@ -343,7 +344,7 @@ export function toChecks(input: {
   readonly runs: ReadonlyArray<SourceCheckRun>;
   readonly jobs: ReadonlyMap<string, SourceCiJob>;
   readonly required: ReadonlySet<string>;
-}): ReadonlyArray<PullRequestCheck> {
+}): ReadonlyArray<ProviderCheck> {
   const newest = new Map<string, { readonly run: SourceCheckRun; readonly at: number }>();
   for (const run of input.runs) {
     if (run.view === "superseded") continue;
@@ -362,6 +363,10 @@ export function toChecks(input: {
         description: run.summary?.split("\n", 1)[0]?.replace(/^#+\s*/u, "") || null,
         url: job === undefined ? (run.url ?? null) : ciJobUrl(job),
         ...(input.required.has(name) ? { required: true } : {}),
+        // Synced checks can share timestamps across retries without a Source job ID.
+        ...(run.jobId?.trim() && run.startedAt != null && run.completedAt != null
+          ? { attemptFingerprint: `${run.jobId}/${run.startedAt}/${run.completedAt}` }
+          : {}),
       };
     }),
   );

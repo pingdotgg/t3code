@@ -30,11 +30,13 @@ describe("toChecks", () => {
         // A job Source CI has not reported a run for yet still shows, under its own name.
         run({ jobId: "unread", name: "lint", conclusion: "failure", startedAt: 0 }),
         run({ jobId: "new", name: "test (shard: 1)", startedAt: 5, summary: "### Passed\nmore" }),
+        run({ name: "synced", source: "github" }),
         run({
           jobId: "",
           name: "CodeRabbit",
           status: "in_progress",
           conclusion: null,
+          completedAt: null,
           url: "https://coderabbit.ai",
           source: "github",
         }),
@@ -53,12 +55,20 @@ describe("toChecks", () => {
           description: "Passed",
           url: `${job.runUrl}?job=test+%28shard%3A+1%29`,
           required: true,
+          attemptFingerprint: "new/5/2",
         },
+        { name: "synced", status: "success", description: null, url: null },
         { name: "CodeRabbit", status: "pending", description: null, url: "https://coderabbit.ai" },
-        { name: "lint", status: "failure", description: null, url: null },
+        {
+          name: "lint",
+          status: "failure",
+          description: null,
+          url: null,
+          attemptFingerprint: "unread/0/2",
+        },
       ]),
     );
-    expect(checks).toHaveLength(3);
+    expect(checks).toHaveLength(4);
     expect(Json.checksStateOf(checks)).toBe("failing");
     expect(Json.parseCiJobUrl(checks.find((check) => check.required)!.url, HOST)).toEqual({
       runId: job.runId,

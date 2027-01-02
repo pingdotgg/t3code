@@ -265,13 +265,14 @@ it.effect(
       assert.isDefined(provider.getChangeRequestChecks);
       const { checks } = yield* provider.getChangeRequestChecks(reference);
       expect(checks).toMatchObject([
-        { ...job, status: "failure", nativeId: "42/11" },
+        { ...job, status: "failure", nativeId: "42/11", attemptFingerprint: "11" },
         { ...external, status: "failure" },
       ]);
       const [nativeJob, externalStatus] = checks;
       assert.isDefined(nativeJob);
       assert.isDefined(externalStatus);
       expect(externalStatus).not.toHaveProperty("nativeId");
+      expect(externalStatus).not.toHaveProperty("attemptFingerprint");
       const unavailable = [externalStatus, ...unsupported];
 
       const logs = yield* provider.getCheckLogs({

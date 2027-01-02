@@ -12,8 +12,8 @@ import {
 
 // These cases read the head once or at one moment, so the no-checks notice never comes due.
 const evaluatePullRequestWatch = (
-  ...args: Parameters<typeof evaluate> extends [...infer Head, number] ? Head : never
-) => evaluate(...args, 0);
+  ...args: Parameters<typeof evaluate> extends [...infer Head, unknown] ? Head : never
+) => evaluate(...args, { now: 0, reviewsComplete: true });
 
 const STARTED = "2026-10-02T12:00:00.000Z";
 
@@ -948,6 +948,62 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(unreadable.next, failed, noRemarks).changes, []);
   });
 
+  it("ignores an identical bot save only while the review and check attempts are the same", () => {
+    const status = {
+      ...remark("automation", "2026-10-02T12:04:00Z", "Review complete"),
+      kind: "issue-comment" as const,
+      author: { login: "automation", name: null, avatarUrl: null, isBot: true },
+      path: null,
+    };
+    const job = { ...check("build", "success"), attemptFingerprint: "job-101" };
+    const skipped = { ...check("deploy", "skipped"), attemptFingerprint: "job-102" };
+    const green = { ...detail({ checks: [job, skipped] }), reviewDecision: "approved" as const };
+    const first = evaluatePullRequestWatch(watch(), green, [status]);
+    assert.deepEqual(first.changes.find((change) => change.kind === "remarks")?.remarks, [status]);
+    const saved = { ...status, editedAt: "2026-10-02T12:06:00Z" };
+    const repeat = evaluatePullRequestWatch(first.next, green, [saved]);
+    assert.deepEqual(repeat.changes, []);
+    assert.equal(repeat.next.wakes, 0);
+    assert.equal(repeat.next.remarksThrough, saved.editedAt);
+
+    const again = { ...saved, editedAt: "2026-10-02T12:07:00Z" };
+    const told = [{ kind: "remarks" as const, remarks: [again] }];
+    for (const variation of [
+      { ...green, reviewDecision: "changes-requested" as const },
+      { ...green, checks: [job, { ...skipped, attemptFingerprint: "job-103" }] },
+      { ...green, checks: [{ ...job, attemptFingerprint: undefined }, skipped] },
+    ]) {
+      assert.deepEqual(evaluatePullRequestWatch(repeat.next, variation, [again]).changes, told);
+    }
+    // A host without a review decision is judged by its reviews, the viewer's own included.
+    const undecided = detail({ checks: [job] });
+    const approval = {
+      ...remark("agent-user", "2026-10-02T12:03:00Z", ""),
+      kind: "review" as const,
+      reviewState: "APPROVED",
+    };
+    const unapproved = evaluatePullRequestWatch(watch(), undecided, [status]);
+    assert.deepEqual(evaluatePullRequestWatch(unapproved.next, undecided, [saved]).changes, []);
+    assert.deepEqual(
+      evaluatePullRequestWatch(unapproved.next, undecided, [approval, saved]).changes,
+      [{ kind: "remarks", remarks: [saved] }],
+    );
+    // A failure the agent already knows about is as unchanged as a pass.
+    const failing = { ...green, checks: [job, { ...skipped, status: "failure" as const }] };
+    const reported = evaluatePullRequestWatch(watch(), failing, [status]);
+    assert.deepEqual(
+      reported.changes.map((change) => change.kind),
+      ["checks-failed", "checks-finished", "remarks"],
+    );
+    assert.deepEqual(evaluatePullRequestWatch(reported.next, failing, [saved]).changes, []);
+    const human = remark("reviewer", "2026-10-02T12:07:00Z");
+    for (const remarks of [[again, human], [{ ...again, body: "New finding" }]]) {
+      assert.deepEqual(evaluatePullRequestWatch(repeat.next, green, remarks).changes, [
+        { kind: "remarks", remarks },
+      ]);
+    }
+  });
+
   it("reports remarks from others once and never the agent's own", () => {
     const comments = [
       remark("agent-user", "2026-10-02T12:05:00Z", "Fixed in the latest push."),
@@ -1277,7 +1333,10 @@ The guide gains a section called Failed checks.
     const kinds: Array<ReadonlyArray<string>> = [];
     let current = first;
     for (let minute = 0; minute <= 60; minute += 10) {
-      const { changes, next } = evaluate(current, read, noRemarks, minute * 60_000);
+      const { changes, next } = evaluate(current, read, noRemarks, {
+        now: minute * 60_000,
+        reviewsComplete: true,
+      });
       kinds.push(changes.map((change) => change.kind));
       current = next;
     }
@@ -1323,6 +1382,7 @@ describe("pullRequestWatchMessage", () => {
         currentFailures: [],
         next: watch(),
         exhausted: false,
+        repeatedSave: false,
       },
     });
     const turn = {

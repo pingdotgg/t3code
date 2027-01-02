@@ -9,7 +9,6 @@ import type {
   PullRequestActor,
   PullRequestReferenceCandidate,
   PullRequestPreview,
-  PullRequestCheck,
   PullRequestCheckStatus,
   PullRequestChecksState,
   PullRequestComment,
@@ -43,7 +42,10 @@ import {
   dedupeChecks,
   rollupCheckStatuses,
 } from "@t3tools/source-control-core/server/pullRequestChecks";
-import type { ProviderChangeRequestSummary } from "@t3tools/source-control-core/server/PullRequestProvider";
+import type {
+  ProviderChangeRequestSummary,
+  ProviderCheck,
+} from "@t3tools/source-control-core/server/PullRequestProvider";
 
 import type * as GitHubSchema from "../../schema/github.graphql.ts";
 import type {
@@ -175,6 +177,7 @@ interface WorkflowRunFields {
 
 /** Check runs use status/conclusion; commit statuses use a single state. */
 interface CheckFields {
+  readonly statusId?: string | undefined;
   readonly id?: string | undefined;
   readonly name?: string | null | undefined;
   readonly context?: string | null | undefined;
@@ -191,6 +194,8 @@ interface CheckFields {
   readonly workflowRun?: WorkflowRunFields | null | undefined;
   readonly startedAt?: string | null | undefined;
   readonly completedAt?: string | null | undefined;
+  /** Commit statuses only. */
+  readonly createdAt?: string | null | undefined;
   /** Branch protection requires this check; asked for on github.com only. */
   readonly isRequired?: boolean | null | undefined;
   readonly placeholder?: boolean;
@@ -454,7 +459,7 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly changedFiles: number;
   readonly mergedAt: string | null;
   readonly closedAt: string | null;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
   readonly mergeQueue?: PullRequestMergeQueueEntry;
@@ -757,7 +762,7 @@ const PULL_REQUEST_EVENTS = new Set(["pull_request", "pull_request_target"]);
  * different scopes (a branch and a tag, dispatch inputs), so their runs replace nothing.
  */
 function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): ReadonlyArray<{
-  readonly check: PullRequestCheck;
+  readonly check: ProviderCheck;
   readonly workflowName: string | null;
   readonly at: string | null;
 }> {
@@ -784,11 +789,17 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
       const replacedBy = check.isRequired === true ? `${lineageOf(run)} ${name}` : lineageOf(run);
       if (run.runNumber < (newestRunNumber.get(replacedBy) ?? run.runNumber)) return [];
     }
+    const started = realTimestamp(check.startedAt);
+    const completed = realTimestamp(check.completedAt);
+    // Apps can reuse timestamps across runs, and two statuses can arrive in the same second.
+    const id = trimmed(check.id ?? check.statusId);
+    const timing = started && completed ? `${started}/${completed}` : trimmed(check.createdAt);
     return [
       {
         check: {
           name,
           status,
+          ...(id && timing && { attemptFingerprint: `${id}/${timing}` }),
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(check.id !== undefined &&
@@ -805,7 +816,7 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
             ? STILL_RUNNING
             : check.status?.trim().toUpperCase() === "WAITING"
               ? STILL_HELD
-              : (realTimestamp(check.completedAt) ?? realTimestamp(check.startedAt)),
+              : (completed ?? started),
       },
     ];
   });
@@ -857,7 +868,7 @@ function rollupChecksState(
 
 function toChecks(
   raw: ReadonlyArray<CheckFields> | null | undefined,
-): ReadonlyArray<PullRequestCheck> {
+): ReadonlyArray<ProviderCheck> {
   return dedupeChecks(toCheckEntries(raw));
 }
 

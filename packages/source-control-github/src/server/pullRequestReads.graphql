@@ -64,6 +64,7 @@ fragment CheckContext on StatusCheckRollupContext {
 
 fragment CheckContextBase on StatusCheckRollupContext {
   ... on StatusContext {
+    statusId: id
     context
     state
     targetUrl

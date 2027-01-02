@@ -110,6 +110,7 @@ const layerWatchSource = (
     checks: () => Effect.die("unused PullRequestWatchSource.checks"),
     pollsChecks: () => false,
     watchFingerprint: () => Effect.succeed(null),
+    invalidateReference: () => Effect.void,
     invalidate: () => Effect.void,
     changes: () => Effect.succeed(Stream.never),
     withSharedProjectReads: (effect) => effect,
@@ -1473,6 +1474,110 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     }
     return { threadId, key, watch, snapshotSyncedAt };
   });
+
+  it.effect("reports an identical bot save on a concurrent retry or unverified evidence", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { threadId, key, watch } = yield* createWatchedThread("bot-retry");
+      const projectId = ProjectId.make(`${threadId}-project`);
+      const detail = watchedPullRequestDetail({
+        projectId,
+        number: key.number,
+        at: watch.startedAt,
+      });
+      const comment: PullRequestComment = {
+        id: "status",
+        kind: "issue-comment",
+        author: { login: "automation", name: null, avatarUrl: null, isBot: true },
+        body: "Review complete",
+        createdAt: watch.startedAt,
+        url: null,
+        path: null,
+        reviewState: null,
+      };
+      let status: "success" | "pending" | "failure" = "success";
+      let startRetry = false;
+      let failRefresh = false;
+      let reviewsTruncated = false;
+      let attemptFingerprint = "first";
+      let editedAt: string | null = null;
+      const source = layerWatchSource({
+        invalidateReference: () =>
+          failRefresh
+            ? Effect.fail(
+                new PullRequestOperationError({ operation: "listProjects", detail: "Unavailable" }),
+              )
+            : Effect.void,
+        watchFingerprint: () =>
+          Effect.succeed(
+            status === "success" ? { status: attemptFingerprint, remarks: editedAt ?? "" } : null,
+          ),
+        detail: () =>
+          Effect.sync(() => ({
+            ...detail,
+            checks: [{ ...detail.checks[0]!, status, attemptFingerprint }],
+          })),
+        activity: (ref) =>
+          Effect.gen(function* () {
+            yield* Effect.yieldNow;
+            if (ref.projectId === projectId && editedAt !== null) attemptFingerprint = "retry";
+            if (startRetry) status = "pending";
+            return {
+              comments: [{ ...comment, editedAt }],
+              commentCount: 1,
+              commentsTruncated: reviewsTruncated,
+              reviewThreadsTruncated: false,
+              reviewThreads: [],
+              commits: [],
+            };
+          }),
+      });
+      const reactor = yield* PullRequestWatchReactor.makeFromSource.pipe(
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, source)),
+      );
+      const records = orchestrator.getThreadRecords(threadId, ["runs"]);
+      const save = (expectedRuns: number) =>
+        Effect.gen(function* () {
+          yield* TestClock.adjust("1 second");
+          editedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* reactor.sweep;
+          assert.lengthOf((yield* records).runs, expectedRuns);
+        });
+      yield* reactor.sweep;
+      yield* save(2);
+
+      // The detail-only poll must preserve the comparison for the next save on the same attempt.
+      yield* reactor.sweep;
+      yield* save(2);
+      reviewsTruncated = true;
+      yield* save(3);
+      reviewsTruncated = false;
+      yield* save(4);
+
+      // Report the save if invalidation fails, then skip the next identical save after recovery.
+      failRefresh = true;
+      yield* save(5);
+      failRefresh = false;
+      yield* save(5);
+
+      // Only the post-comment refresh sees this retry start. No fingerprint announces its failure.
+      startRetry = true;
+      yield* save(6);
+      startRetry = false;
+      status = "failure";
+      yield* reactor.sweep;
+      assert.lengthOf((yield* records).runs, 7);
+
+      // Later sweeps share this test layer and would also read this watch.
+      yield* orchestrator.dispatch({
+        type: "thread.pull-request.watch",
+        commandId: CommandId.make(`${threadId}-stop`),
+        threadId,
+        ...key,
+        watching: false,
+      });
+    }),
+  );
 
   // regression: #68065 one slow host held the wakes of every other thread until the pass ended
   it.effect("wakes a thread while another thread's pull request is still being read", () =>
