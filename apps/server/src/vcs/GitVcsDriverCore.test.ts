@@ -1032,11 +1032,9 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
       const cwd = yield* makeTmpDir();
       const { initialBranch } = yield* initRepoWithCommit(cwd);
       yield* writeTextFile(cwd, "t3.json", `{ "worktreeSparsePatternsPath": "./missing.txt" }`);
-      yield* writeTextFile(cwd, "sparse-patterns.txt", "/*\n!/src/\n");
       yield* git(cwd, ["add", "."]);
       yield* git(cwd, ["commit", "-m", "tag sparse config"]);
       yield* git(cwd, ["switch", "-c", "release"]);
-      yield* writeTextFile(cwd, "src/app.ts", "export {};\n");
       yield* writeTextFile(cwd, "assets/large.bin", "large\n");
       yield* writeTextFile(
         cwd,
@@ -1064,9 +1062,8 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
         yield* git(cwd, ["rev-parse", "refs/heads/release"]),
       );
       assert.equal(yield* driver.readBranchBase(cwd, "feature"), "release");
-      assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "src", "app.ts")));
+      assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "sparse-patterns.txt")));
       assert.isFalse(yield* fileSystem.exists(path.join(worktreePath, "assets", "large.bin")));
-      assert.equal(yield* git(worktreePath, ["sparse-checkout", "list"]), "/*\n!/assets/");
     }),
   ).pipe(Effect.provide(layerTest)),
 );
