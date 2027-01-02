@@ -25,6 +25,7 @@ import {
   makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
 } from "./AntigravityAcpSupport.ts";
+import { antigravitySharesProcess } from "./AntigravityConfig.ts";
 
 const modelConfig = {
   id: "model",
@@ -68,6 +69,26 @@ describe("antigravityServesT3Code", () => {
     ["1.5.1", true],
   ] as const)("%s → %s", (version, serves) => {
     expect(antigravityServesT3Code(version)).toBe(serves);
+  });
+});
+
+describe("antigravitySharesProcess", () => {
+  it.each([
+    ["agent-platform", "1.6.1", "1", false],
+    ["agent-platform", "1.6.2", "1", true],
+    ["agent-platform", "1.6.5", undefined, false],
+    ["agent-platform", null, "1", false],
+    ["oauth-personal", "1.6.1", "1", true],
+  ] as const)("%s on %s with opt-in %s → %s", (authMethod, version, setting, expected) => {
+    expect(
+      antigravitySharesProcess({
+        platform: "linux",
+        authMethod,
+        version,
+        environment: { T3CODE_ANTIGRAVITY_SHARED_PROCESS: setting },
+        mcpServers: [],
+      }),
+    ).toBe(expected);
   });
 });
 
