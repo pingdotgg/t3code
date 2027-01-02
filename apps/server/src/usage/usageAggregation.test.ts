@@ -256,12 +256,13 @@ it("counts a forked session's shared usage once, as T3 Code's when it ran either
     sinceDay: "2026-08-01",
     untilDay: "2026-08-31",
     rates,
-    t3Sessions: new Set(["t3-fork"]),
+    t3Sessions: new Map([["t3-fork", { id: "p", title: "App" }]]),
   });
   aggregator.add(record({ sessionId: "original", dedupeKey: "shared" }));
   aggregator.add(record({ sessionId: "t3-fork", dedupeKey: "shared" }));
   aggregator.add(record({ sessionId: "elsewhere", dedupeKey: "own" }));
   const [bucket] = aggregator.finish().buckets;
   expect(bucket?.records).toBe(2);
+  expect(bucket?.projects?.map((row) => row.id)).toEqual(["p", null]);
   expect(bucket?.t3CostUsd).toBeCloseTo(bucket!.costUsd / 2);
 });

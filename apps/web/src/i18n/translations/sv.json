@@ -11648,6 +11648,8 @@
   "d31a081b889a9bd7": "Användningsfördelning",
   "867635f7b1a0258b": "Timme",
   "1a0bf0162853daed": "Dag",
+  "3ec92236be098c6d": "Användning per projekt",
+  "29f58b1010eb245a": "Ej tilldelat",
   "0aa37dcd9bafb7d8": "Användningsfördelning över tid",
   "59e2cb8caa77614c": ["Räknas en gång för miljöer som delar en transkriptkatalog: ", ["sources"]],
   "5758f87ffa26c1a3": [["count", "plural", { "one": [["count"], " miljö"], "other": [["count"], " miljöer"] }]],

@@ -28,6 +28,7 @@ import {
   isModelCostUnknown,
   type DailyTotals,
   type HourlyTotals,
+  type ProjectTotals,
   type MergedUsage,
 } from "@t3tools/shared/usageMerge";
 
@@ -662,7 +663,7 @@ function UsageOverview({
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const [breakdown, setBreakdown] = useState<"model" | "time">("model");
+  const [breakdown, setBreakdown] = useState<"model" | "time" | "project">("model");
   const shownHourly = shownWindow.resolution === "hour";
   const loading = usageLoading(showingKept, selectedEnvironments, refreshingUsage, hiddenProviders);
   // Copy the primitive; JSX reads of loading.partial would merge all derivations into one compiler cache
@@ -690,9 +691,12 @@ function UsageOverview({
     ),
     m,
   );
-  const breakdownPeriods: readonly (DailyTotals | HourlyTotals)[] = (
-    shownHourly ? merged.hourly : merged.daily
-  ).toReversed();
+  const byProject = breakdown === "project";
+  const breakdownPeriods: readonly (DailyTotals | HourlyTotals | ProjectTotals)[] = byProject
+    ? merged.projects.toSorted((a, b) =>
+        metric === "tokens" ? b.totalTokens - a.totalTokens : b.costUsd - a.costUsd,
+      )
+    : (shownHourly ? merged.hourly : merged.daily).toReversed();
   const breakdownModels =
     breakdown === "model" && metric === "tokens"
       ? sortModelsByTokens(merged.models)
@@ -935,12 +939,13 @@ function UsageOverview({
             value={[breakdown]}
             onValueChange={(next) => {
               const value = next[0];
-              if (value === "model" || value === "time") setBreakdown(value);
+              if (value === "model" || value === "time" || value === "project") setBreakdown(value);
             }}
           >
             {(
               [
                 { value: "model", label: gt`Model` },
+                { value: "project", label: gt`Project` },
                 { value: "time", label: shownHourly ? gt`Hour` : gt`Day` },
               ] as const
             ).map((option) => (
@@ -1039,7 +1044,7 @@ function UsageOverview({
           <div
             className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             role="region"
-            aria-label={gt`Usage breakdown by time`}
+            aria-label={byProject ? gt`Usage breakdown by project` : gt`Usage breakdown by time`}
             tabIndex={0}
           >
             <table className="w-full text-sm whitespace-nowrap">
@@ -1048,7 +1053,9 @@ function UsageOverview({
               </colgroup>
               <thead>
                 <tr className="border-b border-border text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-2 font-normal">{shownHourly ? gt`Hour` : gt`Day`}</th>
+                  <th className="py-2 pl-2 font-normal">
+                    {byProject ? gt`Project` : shownHourly ? gt`Hour` : gt`Day`}
+                  </th>
                   {activeProviders.map((provider) => (
                     <th key={provider} className="py-2 pl-4 text-right font-normal">
                       {PROVIDER_PRESENTATION[provider].label}
@@ -1075,19 +1082,27 @@ function UsageOverview({
                 ) : (
                   breakdownPeriods.map((period) => (
                     <tr
-                      key={"hourStart" in period ? period.hourStart : period.day}
+                      key={
+                        "id" in period
+                          ? (period.id ?? "")
+                          : "hourStart" in period
+                            ? period.hourStart
+                            : period.day
+                      }
                       className="border-b border-border/50 transition-colors hover:bg-muted/50"
                     >
                       <td className="py-2 pl-2 text-foreground">
-                        {"hourStart" in period
-                          ? breakdownHourLabel(
-                              period.hourStart,
-                              hours,
-                              shownWindow.timeZone,
-                              hour12,
-                              locale,
-                            )
-                          : formatDayShort(period.day, locale)}
+                        {"id" in period
+                          ? period.title || gt`Unattributed`
+                          : "hourStart" in period
+                            ? breakdownHourLabel(
+                                period.hourStart,
+                                hours,
+                                shownWindow.timeZone,
+                                hour12,
+                                locale,
+                              )
+                            : formatDayShort(period.day, locale)}
                       </td>
                       {activeProviders.map((provider) => (
                         <td

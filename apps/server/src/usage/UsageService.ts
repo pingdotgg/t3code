@@ -70,6 +70,7 @@ import {
   usageTimestampFilter,
   UsageAggregator,
   type PreAggregatedFileRollup,
+  type UsageProject,
 } from "./usageAggregation.ts";
 import {
   createOverrideRateTable,
@@ -377,38 +378,51 @@ export const make = Effect.gen(function* () {
 
   // Without them usage still adds up, only not how much of it T3 Code ran. An imported session ran
   // elsewhere until T3 Code resumes it, and then a run attempt names it.
-  const readT3Sessions = sql<{ readonly sessionId: string; readonly driver: string | null }>`
-    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId') AS "sessionId", driver
+  const readT3Sessions = sql<{
+    readonly sessionId: string;
+    readonly driver: string | null;
+    id: string | null;
+    title: string | null;
+  }>`
+    WITH sessions(sessionId, driver, thread_id) AS (
+    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId'), driver, thread_id
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
       AND COALESCE(thread_id, '') NOT LIKE 'import:%'
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
-    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver
+    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver, thread_id
     FROM orchestration_v2_projection_provider_threads
     WHERE json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') IS NOT NULL
       AND COALESCE(thread_id, '') NOT LIKE 'import:%'
       AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
     UNION
     -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
-    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver
+    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver, attempt.thread_id
     FROM orchestration_v2_projection_run_attempts AS attempt
     LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
       ON provider_thread.provider_thread_id = attempt.provider_thread_id
     WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
+    )
+    SELECT sessions.sessionId, sessions.driver, project.project_id AS id, project.title
+    FROM sessions
+    LEFT JOIN orchestration_v2_projection_threads AS thread USING (thread_id)
+    LEFT JOIN projection_projects AS project ON project.project_id = thread.project_id
   `.pipe(
     readOnly,
     Effect.map((rows) => {
-      const t3Sessions = new Set<string>();
-      const t3ProviderSessions = new Map<UsageProviderKind, Set<string>>();
-      for (const { sessionId, driver } of rows) {
-        t3Sessions.add(sessionId);
+      const t3Sessions = new Map<string, UsageProject>();
+      const t3ProviderSessions = new Map<UsageProviderKind, Map<string, UsageProject>>();
+      for (const { sessionId, driver, id, title } of rows) {
+        const project = { id, title: title ?? "" };
+        t3Sessions.set(sessionId, project);
         const reader = driver === null ? undefined : readersByDriver.get(driver);
         const recordedId = reader?.sessionIdOf?.(sessionId);
         if (reader === undefined || recordedId === undefined) continue;
         const ids = t3ProviderSessions.get(reader.provider);
-        if (ids === undefined) t3ProviderSessions.set(reader.provider, new Set([recordedId]));
-        else ids.add(recordedId);
+        if (ids === undefined)
+          t3ProviderSessions.set(reader.provider, new Map([[recordedId, project]]));
+        else ids.set(recordedId, project);
       }
       return { t3Sessions, t3ProviderSessions };
     }),

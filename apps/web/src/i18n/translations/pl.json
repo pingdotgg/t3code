@@ -12671,6 +12671,8 @@
   "d31a081b889a9bd7": "Podział użycia",
   "867635f7b1a0258b": "Godzina",
   "1a0bf0162853daed": "Dzień",
+  "3ec92236be098c6d": "Użycie według projektu",
+  "29f58b1010eb245a": "Nieprzypisane",
   "0aa37dcd9bafb7d8": "Podział użycia w czasie",
   "59e2cb8caa77614c": ["Liczone raz w środowiskach współdzielących katalog transkrypcji: ", ["sources"]],
   "5758f87ffa26c1a3": [["count", "plural", { "few": [["count"], " środowiska"], "many": [["count"], " środowisk"], "one": [["count"], " środowisko"], "other": [["count"], " środowisk"] }]],

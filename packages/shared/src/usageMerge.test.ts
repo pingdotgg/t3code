@@ -115,14 +115,16 @@ describe("mergeUsage", () => {
 
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
+    const usage = summary(
+      [bucket({ projects: [{ id: "p", title: "App", costUsd: 10, totalTokens: 1160 }] })],
+      [shared],
+    );
     const merged = mergeUsage(
-      [
-        environment("env-a", summary([bucket()], [shared])),
-        environment("env-b", summary([bucket()], [shared])),
-      ],
+      [environment("env-a", usage), environment("env-b", structuredClone(usage))],
       USAGE_CONTRACT_VERSION,
     );
 
+    expect(merged.projects).toMatchObject([{ title: "App", costUsd: 10, totalTokens: 1160 }]);
     expect(merged.costUsd).toBe(10);
     expect(merged.records).toBe(5);
     expect(merged.sessions).toBe(1);

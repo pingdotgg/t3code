@@ -4592,6 +4592,11 @@ describe("UsageService", () => {
       });
       yield* Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
+        yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+          VALUES ('p', 'App', '/app', '[]', '2026-08-01', '2026-08-01')`;
+        yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode, created_at, updated_at, payload_json)
+          VALUES ('thread', 'p', 'Chat', 'pi', 'full-access', 'default', '2026-08-01', '2026-08-01', '{}')`;
         const thread = (id: string) =>
           encodeUnknownJsonString({ nativeThreadRef: { nativeId: file(id) } });
         yield* sql`
@@ -4614,6 +4619,15 @@ describe("UsageService", () => {
         })}`;
         const service = yield* UsageService.make;
         const { buckets } = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          buckets[1]?.projects?.find((row) => row.id === "p"),
+          {
+            id: "p",
+            title: "App",
+            costUsd: 3,
+            totalTokens: 240,
+          },
+        );
         assert.deepStrictEqual(
           buckets.map(({ provider, costUsd, t3CostUsd }) => ({ provider, costUsd, t3CostUsd })),
           [
