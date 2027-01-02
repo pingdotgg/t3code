@@ -1,20 +1,18 @@
 import { useAtomValue } from "@effect/atom-react";
 import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { appendBranchPageCursor, summarizeBranchRefPages } from "@t3tools/client-runtime/state/vcs";
 import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { formatQueryError } from "../../../state/forge.ts";
-import { appAtomRegistry } from "../../../state/registry.ts";
-import { vcsEnvironment } from "../../../state/vcs.ts";
+import { useRefreshBranchesOnOpen, vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { GroupedSection } from "../../../ui/Grouped.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
@@ -50,16 +48,7 @@ export function GitBranchesScreen() {
   const busy = git.operationLabel !== null;
   const allowed = git.canChangeBranch && !busy && target !== null;
 
-  // Like apps/mobile's picker, a quick local status read so checkouts see current worktrees.
-  useEffect(() => {
-    if (cwd === null) return;
-    void runAtomCommand(
-      appAtomRegistry,
-      vcsEnvironment.refreshLocalStatusForPicker,
-      { environmentId: threadRef.environmentId, input: { cwd } },
-      { reportFailure: false },
-    );
-  }, [cwd, threadRef.environmentId]);
+  useRefreshBranchesOnOpen(threadRef.environmentId, cwd);
 
   const targetKey = cwd === null ? null : JSON.stringify([threadRef.environmentId, cwd]);
   const [pagination, setPagination] = useState<{

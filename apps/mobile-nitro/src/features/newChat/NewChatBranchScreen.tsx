@@ -17,7 +17,7 @@ import { formatQueryError } from "../../state/forge.ts";
 import { type NewChatDraft, newChatDraftAtom, updateNewChat } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
-import { vcsEnvironment } from "../../state/vcs.ts";
+import { useRefreshBranchesOnOpen, vcsEnvironment } from "../../state/vcs.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -201,18 +201,7 @@ function BranchPicker(props: { readonly draft: NewChatDraft }) {
   const { project, workspaceMode } = context;
   const worktree = workspaceMode === "worktree";
   const canSwitch = useEnvironmentScope(context.environmentId, AuthSourceControlWriteScope);
-  const environmentId = project?.environmentId ?? null;
-  const cwd = project?.workspaceRoot || null;
-  // Like the thread's branch picker, a quick local status read so the list has current worktrees.
-  useEffect(() => {
-    if (environmentId === null || cwd === null) return;
-    void runAtomCommand(
-      appAtomRegistry,
-      vcsEnvironment.refreshLocalStatusForPicker,
-      { environmentId, input: { cwd } },
-      { reportFailure: false },
-    );
-  }, [cwd, environmentId]);
+  useRefreshBranchesOnOpen(project?.environmentId ?? null, project?.workspaceRoot ?? null);
   const [query, setQuery] = useState("");
   const sanitizedQuery = sanitizeNewRefName(query);
   const pages = useBranchPages(project, sanitizedQuery, m);

@@ -29,7 +29,7 @@ import {
   environmentThreadShells,
   threadFamilies,
 } from "../../state/threads.ts";
-import { vcsEnvironment } from "../../state/vcs.ts";
+import { useRefreshBranchesOnOpen, vcsEnvironment } from "../../state/vcs.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -193,6 +193,7 @@ export function ScheduledTaskBranchScreen() {
           (entry) =>
             entry.environmentId === session.environmentId && entry.id === session.draft.projectId,
         ) ?? null);
+  useRefreshBranchesOnOpen(project?.environmentId ?? null, project?.workspaceRoot ?? null);
   const pages = useScheduledTaskBranches(
     session?.environmentId ?? null,
     project?.workspaceRoot ?? null,
