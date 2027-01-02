@@ -1608,17 +1608,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
             text: messages.find((message) => message.id === run.userMessageId)?.text ?? "",
           })),
       );
-      // Any other notice would join the queued one, so each batch below starts from an empty queue.
-      const clearQueue = Effect.gen(function* () {
-        const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-        const runId = runs.at(-1)!.id;
-        yield* orchestrator.dispatch({
-          type: "queued-run.cancel",
-          commandId: CommandId.make(`${runId}-cancel`),
-          threadId,
-          runId,
-        });
-      });
       const pending = yield* notices;
       assert.deepEqual(
         pending.map((notice) => notice.status),
@@ -1636,7 +1625,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(batched, 2);
       assert.include(batched[1]!.text, "and 20 more");
 
-      yield* clearQueue;
       headSha = "bbbbbbbbbb";
       checks = [approval("Deploy")];
       yield* reactor.sweep;
@@ -1644,7 +1632,14 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.lengthOf(pushed, 3);
       assert.include(pushed[2]!.text, "Deploy");
       assert.notInclude(pushed[2]!.text, "Preview");
-      yield* clearQueue;
+      // Failures would join the queued approval, so they start from an empty queue.
+      const approvalRun = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs[2]!;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`${threadId}-cancel-approval`),
+        threadId,
+        runId: approvalRun.id,
+      });
 
       const failure = (name: string, attemptId: string) => ({
         name,
@@ -1684,7 +1679,6 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       assert.notInclude(retried[3]!.text, "/job/3");
       assert.notInclude(retried[3]!.text, "/job/2");
 
-      yield* clearQueue;
       headSha = "cccccccccc";
       checks = [failure("Deploy", "5")];
       yield* reactor.sweep;

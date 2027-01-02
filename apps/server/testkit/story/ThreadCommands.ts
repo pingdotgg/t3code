@@ -758,6 +758,8 @@ export const Thread = {
       readonly checksPending?: boolean;
       readonly headSha?: string;
       readonly includesRemarks?: true;
+      /** The read ends the watch, as a merge does. */
+      readonly ended?: true;
     },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
@@ -777,11 +779,13 @@ export const Thread = {
           repository: "pingdotgg/t3code",
           number,
           startedAt: watch.startedAt,
-          watch: {
-            ...watch,
-            headSha: options.headSha ?? watch.headSha,
-            checksPending: options.checksPending ?? false,
-          },
+          watch: options.ended
+            ? null
+            : {
+                ...watch,
+                headSha: options.headSha ?? watch.headSha,
+                checksPending: options.checksPending ?? false,
+              },
           wake: {
             messageId: ctx.nextMessageId("pr-news"),
             text,
@@ -794,6 +798,19 @@ export const Thread = {
           },
         })),
       ),
+  }),
+
+  /** What a push by the agent records before the watch reads the new head. */
+  pushPr: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "pushPr",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: ctx.nextCommandId("push-pr"),
+        threadId: tid,
+      }),
   }),
 
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({

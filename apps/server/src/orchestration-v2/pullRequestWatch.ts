@@ -882,11 +882,15 @@ export function combineQueuedCheckNotice(
   }
 }
 
-/** Each update a wake tells, with its own section; none when a part cannot be told alone. */
+/**
+ * Each update a wake tells, with its own section. None when a part cannot be told alone, or when
+ * one ends its watch: the closing for watched PRs would contradict it.
+ */
 function sectionedStamps({ text, notification }: PullRequestWatchWake) {
   const { source, outcome, summary } = notification;
   if (source.kind !== "monitor" || source.pullRequest === undefined) return [];
   const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
+  if (stamps.some((stamp) => stamp.watchEnded === true)) return [];
   const sectioned = stamps.flatMap((stamp) => {
     const section = stamp.section ?? (stamps.length === 1 ? { text, outcome, summary } : undefined);
     return section === undefined ? [] : [{ ...stamp, section }];
@@ -901,6 +905,7 @@ function sectionedStamps({ text, notification }: PullRequestWatchWake) {
 export function foldIntoQueuedWake(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   wake: PullRequestWatchWake,
+  isStale: (stamp: ReturnType<typeof sectionedStamps>[number]) => boolean,
 ) {
   const incoming = sectionedStamps(wake);
   if (incoming.length === 0) return;
@@ -911,7 +916,9 @@ export function foldIntoQueuedWake(
     text: message.text,
     notification: message.notification,
   });
-  if (first === undefined) return;
+  // Beside a wake that is all outdated, as after a push, a check notice keeps its own run, where
+  // later check notices can still refresh it.
+  if (first === undefined || [first, ...rest].every(isStale)) return;
   const otherPullRequests = [...rest, ...incoming];
   const sectionWake = ({ section: { text, outcome, summary } }: typeof first) => ({
     text,

@@ -673,6 +673,32 @@ describe("Spec: Queue and Holds", () => {
       ),
     );
 
+    it.effect("wait for the read after a push, so an outdated failure is left out", () =>
+      story(
+        ...working,
+        Story.when(comment(7, "Comment on 7"), failed(7, "Checks failed on 7")),
+        Story.advance("1 second"),
+        Story.when(Thread.queue(t1, "User message"), Thread.pushPr(t1)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "User message"),
+        Story.when(comment(7, "Comment after the push", b)),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "Comment on 7\n\nComment after the push"),
+      ),
+    );
+
+    it.effect("leave the notice that ends a watch to its own turn", () =>
+      story(
+        ...working,
+        Story.when(
+          comment(7, "Comment on 7"),
+          Thread.prNews(t1, 7, "7 was merged", { outcome: "completed", ended: true }),
+          comment(8, "Comment on 8"),
+        ),
+        Story.runs(t1, ["running", "queued", "queued", "queued"]),
+      ),
+    );
+
     it.effect("stay behind a user message queued before them", () =>
       story(
         ...working,
@@ -696,7 +722,7 @@ describe("Spec: Queue and Holds", () => {
       (watch) =>
         story(
           ...working,
-          Story.when(comment(7, "On 7"), failed(8, "On 8")),
+          Story.when(failed(7, "On 7"), comment(8, "On 8")),
           Story.advance("1 second"),
           Story.when(Thread.unwatchPr(t1, 8)),
           ...(watch === "resumed"

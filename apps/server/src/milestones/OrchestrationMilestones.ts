@@ -1,4 +1,9 @@
-import type { GuestMessageId, GuestShareId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GuestMessageId,
+  GuestShareId,
+  MessageId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import {
   type MilestoneActor,
   type MilestoneEvent,
@@ -19,6 +24,7 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { combinePullRequestWatchWakes } from "../orchestration-v2/pullRequestWatch.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as MilestoneHub from "./MilestoneHub.ts";
 
@@ -36,6 +42,9 @@ const inputKind = (kind: OrchestrationV2RuntimeRequest["kind"]): MilestoneInputK
       return null;
   }
 };
+
+// Matches the milestones the hub keeps.
+const WAKES_KEPT = 1_000;
 
 /** Turns orchestration events into thread, guest and pull request watch milestones. */
 export class OrchestrationMilestones extends Context.Service<
@@ -60,6 +69,8 @@ const make = Effect.gen(function* () {
     DateTime.isGreaterThanOrEqualTo(typeof at === "string" ? DateTime.makeUnsafe(at) : at, since);
   /** Each thread's waiting guest messages, so a resolution is told once and a closed link is seen. */
   let guestPending = new Map<ThreadId, Map<GuestMessageId, GuestShareId>>();
+  /** How many updates each recent pull request wake held, to tell the ones that join it later. */
+  const wakeSizes = new Map<MessageId, number>();
 
   const envelope = (
     id: string,
@@ -208,21 +219,49 @@ const make = Effect.gen(function* () {
           const source = message.notification?.source;
           if (source?.kind !== "monitor" || source.pullRequest === undefined) return;
           if (!isNew(message.createdAt)) return;
-          const stamps = [source.pullRequest, ...(source.otherPullRequests ?? [])];
+          const all = [source.pullRequest, ...(source.otherPullRequests ?? [])];
+          const told = wakeSizes.get(message.id) ?? 0;
+          wakeSizes.set(message.id, all.length);
+          if (wakeSizes.size > WAKES_KEPT) wakeSizes.delete(wakeSizes.keys().next().value!);
+          // Updates that arrive while a wake is queued join its end. Other rewrites add none.
+          const stamps = all.slice(told);
+          if (stamps.length === 0) return;
+          const [first, ...rest] = (told === 0 ? [] : stamps).flatMap(({ section }) =>
+            section === undefined
+              ? []
+              : [
+                  {
+                    text: section.text,
+                    notification: {
+                      source: { kind: "monitor" as const },
+                      outcome: section.outcome,
+                      summary: section.summary,
+                    },
+                  },
+                ],
+          );
+          const { outcome, summary } =
+            first === undefined
+              ? message.notification!
+              : combinePullRequestWatchWakes([first, ...rest]).notification;
           const thread = yield* projections.getThread(event.threadId);
           out.push({
-            ...envelope(`pr.watch_wake:${message.id}`, thread, message.createdAt, {
-              type: "system",
-              label: "pull request watch",
-            }),
+            ...envelope(
+              told === 0
+                ? `pr.watch_wake:${message.id}`
+                : `pr.watch_wake:${message.id}:${event.id}`,
+              thread,
+              told === 0 ? message.createdAt : message.updatedAt,
+              { type: "system", label: "pull request watch" },
+            ),
             type: "pr.watch_wake",
             pullRequests: stamps.map(({ host, repository, number }) => ({
               host,
               repository,
               number,
             })),
-            outcome: message.notification!.outcome,
-            summary: message.notification!.summary,
+            outcome,
+            summary,
             watchEnded: stamps.some((stamp) => stamp.watchEnded === true),
           });
           break;
