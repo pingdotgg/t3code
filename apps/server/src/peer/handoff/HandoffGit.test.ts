@@ -2504,4 +2504,35 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
         }),
       ),
   );
+
+  it.effect("refuses an option-like branch name before touching the repository", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = yield* HandoffGit.HandoffGit;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptop, box, outDir } = yield* repos;
+        yield* workOnLaptop(laptop);
+        const packed = yield* handoff.pack({ cwd: laptop, handoffId: "option-like", outDir });
+        const worktreePath = path.join(root, "option-like");
+        const refsBefore = yield* sh(box, ["for-each-ref"]);
+
+        // As a flag, `--lock` leaves a locked worktree that the rollback cannot remove.
+        const refused = yield* Effect.flip(
+          handoff.apply({
+            repoRoot: box,
+            worktreePath,
+            handoffId: "option-like",
+            bundlePath: packed.bundlePath,
+            branch: "--lock",
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          }),
+        );
+        assert.match(refused.message, /Branch names cannot start with '-'/);
+        assert.isFalse(yield* fileSystem.exists(worktreePath));
+        assert.equal(yield* sh(box, ["for-each-ref"]), refsBefore);
+      }),
+    ),
+  );
 });

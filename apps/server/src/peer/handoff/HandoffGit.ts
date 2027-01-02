@@ -1683,7 +1683,7 @@ const make = Effect.gen(function* () {
     repoRoot: string,
     name: string,
   ) {
-    const remoteUrl = yield* git(repoRoot, ["remote", "get-url", name], {
+    const remoteUrl = yield* git(repoRoot, ["remote", "get-url", "--", name], {
       allowNonZeroExit: true,
     });
     return remoteUrl.exitCode === 0 && remoteUrl.stdout.trim() !== ""
@@ -2106,6 +2106,20 @@ const make = Effect.gen(function* () {
         "--git-common-dir",
       ]);
       commonDir = resolvedCommonDir;
+      if (input.branch !== null) {
+        if (input.branch.startsWith("-")) {
+          return yield* new HandoffGitStepError({
+            step: "worktree",
+            detail: "Branch names cannot start with '-'.",
+          });
+        }
+        if (!(yield* ok(repoRoot, ["check-ref-format", `refs/heads/${input.branch}`]))) {
+          return yield* new HandoffGitStepError({
+            step: "worktree",
+            detail: "Invalid branch name.",
+          });
+        }
+      }
       const hookDisables = yield* readConfiguredHookDisables(repoRoot);
       const noHooksEnv = withGitConfigs(
         {},
@@ -2154,6 +2168,7 @@ const make = Effect.gen(function* () {
               "--quiet",
               "--no-recurse-submodules",
               ...(missing === null ? [] : ["--no-tags", "--stdin"]),
+              "--",
               name,
             ],
             {
@@ -2196,6 +2211,7 @@ const make = Effect.gen(function* () {
           "--quiet",
           "--no-tags",
           "--no-recurse-submodules",
+          "--",
           input.bundlePath,
           // Forced: a try cut off mid-apply (a quit or crash) leaves this ref behind, and a
           // retry's new snapshot is not a fast-forward of it.
@@ -2478,9 +2494,13 @@ const make = Effect.gen(function* () {
               }
               // Registered first: a failing checkout leaves the worktree behind.
               undo.push(
-                git(repoRoot, [...NO_HOOKS_ARGS, "worktree", "remove", "--force", worktreePath], {
-                  env: noHooksEnv,
-                }).pipe(Effect.ignore),
+                git(
+                  repoRoot,
+                  [...NO_HOOKS_ARGS, "worktree", "remove", "--force", "--", worktreePath],
+                  {
+                    env: noHooksEnv,
+                  },
+                ).pipe(Effect.ignore),
               );
               // Create without checking out first so worktree-scoped includeIf hooks are read before
               // any checkout runs inside the new worktree.
@@ -2489,8 +2509,16 @@ const make = Effect.gen(function* () {
                 [
                   ...NO_HOOKS_ARGS,
                   ...(targetBranch === null
-                    ? ["worktree", "add", "--no-checkout", "--detach", worktreePath, input.tip]
-                    : ["worktree", "add", "--no-checkout", worktreePath, targetBranch]),
+                    ? [
+                        "worktree",
+                        "add",
+                        "--no-checkout",
+                        "--detach",
+                        "--",
+                        worktreePath,
+                        input.tip,
+                      ]
+                    : ["worktree", "add", "--no-checkout", "--", worktreePath, targetBranch]),
                 ],
                 { env: noHooksEnv },
               );
