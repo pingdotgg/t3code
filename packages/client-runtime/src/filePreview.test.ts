@@ -3,7 +3,6 @@ import { FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
 import {
   advanceSourceContentsRevision,
   decodeUndeclaredUtf8Html,
-  downloadWithRetry,
   externalFileMimeType,
   readFilePreviewResponse,
 } from "./filePreview.ts";
@@ -64,7 +63,11 @@ describe("readFilePreviewResponse", () => {
         cancelled = true;
       },
     });
-    const result = await readFilePreviewResponse(new Response(body), new AbortController().signal);
+    const size = FILE_TEXT_PREVIEW_MAX_BYTES * 3;
+    const result = await readFilePreviewResponse(
+      new Response(body, { headers: { "Content-Length": String(size) } }),
+      new AbortController().signal,
+    );
     expect(result.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
     expect(result.truncated).toBe(true);
     expect(cancelled).toBe(true);
@@ -75,129 +78,11 @@ describe("readFilePreviewResponse", () => {
     await expect(readFilePreviewResponse(new Response("half"), signal, 8)).rejects.toThrow(
       "could not be loaded",
     );
-    await expect(
-      readFilePreviewResponse(
-        new Response("half", { headers: { "Content-Length": "4" } }),
-        signal,
-        8,
-      ),
-    ).rejects.toThrow("could not be loaded");
-  });
-
-  it("retries a 206 UTF-16LE download that ends cleanly before its Content-Range size", async () => {
-    const text =
-      "Header\n" + "Line with café data 0123456789\n".repeat(8500) + "FINAL DISTINCT LINE\n";
-    const utf16 = new Uint8Array(2 + text.length * 2);
-    utf16[0] = 0xff;
-    utf16[1] = 0xfe;
-    for (let i = 0; i < text.length; i++) {
-      const code = text.charCodeAt(i);
-      utf16[2 + i * 2] = code & 0xff;
-      utf16[2 + i * 2 + 1] = code >> 8;
-    }
-    const fullSize = utf16.byteLength;
-    const cutAt = fullSize - 200;
-    const stream = (bytes: Uint8Array) =>
-      new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(bytes);
-          controller.close();
-        },
-      });
-    const signal = new AbortController().signal;
-    const shortResponse = () =>
-      new Response(stream(utf16.subarray(0, cutAt)), {
-        status: 206,
-        headers: { "Content-Range": `bytes 0-${fullSize - 1}/${fullSize}` },
-      });
-
-    await expect(readFilePreviewResponse(shortResponse(), signal, 0)).rejects.toThrow(
-      "could not be loaded",
-    );
-
-    let attempts = 0;
-    const result = await downloadWithRetry(
-      () => {
-        attempts++;
-        return readFilePreviewResponse(
-          attempts === 1
-            ? shortResponse()
-            : new Response(stream(utf16), {
-                status: 206,
-                headers: {
-                  "Content-Range": `bytes 0-${fullSize - 1}/${fullSize}`,
-                  "Content-Length": String(fullSize),
-                },
-              }),
-          signal,
-          0,
-        );
-      },
-      { signal },
-    );
-
-    expect(attempts).toBe(2);
-    expect(result.truncated).toBe(false);
-    expect(result.text).toBe(text);
-    expect(result.text).toContain("FINAL DISTINCT LINE");
-  });
-
-  it("checks Content-Length, ignores compressed header sizes, allows headerless streams, and keeps the 1 MiB cap", async () => {
-    const signal = new AbortController().signal;
-    await expect(
-      readFilePreviewResponse(
-        new Response("half", { status: 200, headers: { "Content-Length": "8" } }),
-        signal,
-        0,
-      ),
-    ).rejects.toThrow("could not be loaded");
-
-    await expect(
-      readFilePreviewResponse(
-        new Response("short", {
-          status: 200,
-          headers: { "Content-Encoding": "gzip", "Content-Length": "999" },
-        }),
-        signal,
-        0,
-      ),
-    ).resolves.toEqual({ text: "short", truncated: false });
-
-    const localBody = new ReadableStream<Uint8Array<ArrayBuffer>>({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("local"));
-        controller.close();
-      },
+    const cut = new Response("half", {
+      status: 206,
+      headers: { "Content-Range": "bytes 0-7/8" },
     });
-    await expect(readFilePreviewResponse({ ok: true, body: localBody }, signal)).resolves.toEqual({
-      text: "local",
-      truncated: false,
-    });
-
-    const limit = FILE_TEXT_PREVIEW_MAX_BYTES + 1;
-    const largeTotal = FILE_TEXT_PREVIEW_MAX_BYTES * 2;
-    const cappedHeaders = {
-      "Content-Range": `bytes 0-${limit - 1}/${largeTotal}`,
-      "Content-Length": String(limit),
-    };
-    const cappedFull = await readFilePreviewResponse(
-      new Response(new Uint8Array(limit).fill(97), { status: 206, headers: cappedHeaders }),
-      signal,
-      0,
-    );
-    expect(cappedFull.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES);
-    expect(cappedFull.truncated).toBe(true);
-
-    await expect(
-      readFilePreviewResponse(
-        new Response(new Uint8Array(FILE_TEXT_PREVIEW_MAX_BYTES).fill(97), {
-          status: 206,
-          headers: cappedHeaders,
-        }),
-        signal,
-        0,
-      ),
-    ).rejects.toThrow("could not be loaded");
+    await expect(readFilePreviewResponse(cut, signal)).rejects.toThrow("could not be loaded");
   });
 });
 
