@@ -1135,6 +1135,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         text={videoLinks?.text ?? text}
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
+        threadRef={threadRef}
         inlineAssets={inlineAssets}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
@@ -1380,6 +1381,8 @@ function EnvironmentMessageImage(props: {
   const bitmap = useAssetImageLoader(environmentId, props.resource, props.svg ? null : state);
   const loader = props.svg && url !== null ? svgImageLoaderFor(url) : bitmap;
   const serverDimensions = state._tag === "Success" ? state.imageDimensions : undefined;
+  // A rewritten file can have another shape, so a measured size holds for one revision.
+  const measuredKey = `${cacheKey}@${(state._tag === "Success" && state.fileRevision) || ""}`;
   const [measured, setMeasured] = useState<{
     readonly key: string;
     readonly dimensions: { readonly width: number; readonly height: number };
@@ -1387,8 +1390,8 @@ function EnvironmentMessageImage(props: {
   const knownDimensions =
     serverDimensions ??
     props.storedSize ??
-    (measured?.key === cacheKey ? measured.dimensions : undefined) ??
-    cachedImageDimensions(cacheKey);
+    (measured?.key === measuredKey ? measured.dimensions : undefined) ??
+    cachedImageDimensions(measuredKey);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
 
   // Only probe dimensions via loadImage() when the server didn't provide them (e.g. SVG or older server).
@@ -1399,7 +1402,8 @@ function EnvironmentMessageImage(props: {
       (loaded) => {
         const dimensions = { width: loaded.width, height: loaded.height };
         rememberImageDimensions(cacheKey, dimensions);
-        if (live) setMeasured({ key: cacheKey, dimensions });
+        rememberImageDimensions(measuredKey, dimensions);
+        if (live) setMeasured({ key: measuredKey, dimensions });
       },
       () => {
         if (live) setFailedUrl(url);
@@ -1408,7 +1412,7 @@ function EnvironmentMessageImage(props: {
     return () => {
       live = false;
     };
-  }, [cacheKey, knownDimensions, loader, url]);
+  }, [cacheKey, knownDimensions, loader, measuredKey, url]);
 
   if (state._tag === "Failure") {
     const detail =
@@ -1422,7 +1426,8 @@ function EnvironmentMessageImage(props: {
     return <ImageUnavailableBox width={props.width} alt={props.alt} />;
   }
 
-  const size = displaySize(props.width, knownDimensions);
+  // Until this revision is measured, the last known size keeps the row from jumping.
+  const size = displaySize(props.width, knownDimensions ?? cachedImageDimensions(cacheKey));
   if (loader === null) {
     return (
       <View layout={IMAGE_BLOCK_LAYOUT}>
