@@ -454,6 +454,11 @@ describe("workflowOneLine", () => {
     expect(workflowOneLine(text)).toBe(expected);
   });
 
+  it("keeps an error's first line above dashes", () => {
+    const error = "failed: Build failed\n------\nStep 2 of 5";
+    expect(workflowOneLine(error, false)).toBe("failed: Build failed");
+  });
+
   it("reads a reply's first sentence as plain words", () => {
     expect(workflowOneLine("## Done\n\nI added `clamp` next to **sum**. Tests pass.")).toBe(
       "I added clamp next to sum.",

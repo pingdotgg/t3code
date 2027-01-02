@@ -1360,7 +1360,7 @@ function WorkflowBeatRow({
     }
   })();
   const aside = (() => {
-    if (failed) return workflowOneLine(beat.detail ?? gt`failed`);
+    if (failed) return workflowOneLine(beat.detail ?? gt`failed`, false);
     if (under) return null;
     switch (beat.kind) {
       case "agent":
