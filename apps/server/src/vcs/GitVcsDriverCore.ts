@@ -3113,9 +3113,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteName,
     ];
     const objectsPath = path.join(gitCommonDir, "objects");
+    let foundBadRef = false;
     const fetchOptions = {
       fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
       timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
+      progress: {
+        onStderrLine: (line: string) =>
+          Effect.sync(() => {
+            foundBadRef ||= line.startsWith("fatal: bad object refs/remotes/");
+          }),
+      },
     };
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
     // from another Git process's. So the download goes to a directory only this fetch writes to,
@@ -3148,6 +3155,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           env: {
             ...refreshEnv,
             ...sshEnv,
+            // English diagnostics, for `foundBadRef`.
+            LANGUAGE: "C",
             T3CODE_FETCHED_OBJECTS: hookPath(writableObjects),
             T3CODE_REPOSITORY_OBJECTS: hookPath(objectsPath),
             ...privateObjectDirectoryEnv(writableObjects, objectsPath, objectDirectories),
@@ -3309,7 +3318,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ),
           Effect.tap((sshEnv) => refreshRemoteHead(gitCommonDir, remoteName, sshEnv)),
           Effect.asVoid,
-          Effect.tapError(() => removeBlankTrackingRefs(gitCommonDir, fetchCwd)),
+          Effect.tapError(() =>
+            foundBadRef ? removeBlankTrackingRefs(gitCommonDir, fetchCwd) : Effect.void,
+          ),
           Effect.tapError(() => recordStatusRemoteRefreshFailure(key)),
           Effect.tapCause((cause) => Effect.logWarning("Background Git fetch failed", cause)),
         );
