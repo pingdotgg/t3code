@@ -2,10 +2,7 @@ import {
   createCaptainRequestAtoms,
   createRunningCaptainAtom,
 } from "@t3tools/client-runtime/state/captain";
-import {
-  createChildThreadApprovalsAtom,
-  loadThreadRequestsListenerOnDemand,
-} from "@t3tools/client-runtime/state/thread-requests";
+import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomMount } from "@effect/atom-react";
 import {
   EnvironmentThreads,
@@ -220,7 +217,6 @@ export async function startOpeningLaunchThread(
 ): Promise<void> {
   // Queued creations are still on disk this early.
   await threadOutboxManager.load();
-  loadThreadRequestsListenerOnDemand(() => require("./use-selected-thread-requests"));
   EnvironmentThreads.syncThreadFirst(ref);
   const release = holdEnvironmentThread(ref.environmentId, ref.threadId);
   if (release === undefined) return;

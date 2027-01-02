@@ -16,11 +16,9 @@ import { scopedThreadKey } from "../lib/scopedEntities";
 import {
   clearComposerDraft,
   composerDraftsAtom,
-  composerDraftsLoadedAtom,
   getComposerDraftSnapshot,
   questionAttachmentDraftsAtom,
   setComposerDraftText,
-  waitForComposerDraftsLoaded,
 } from "./use-composer-drafts";
 import {
   composerAttachmentUploadsAtom,
@@ -35,7 +33,6 @@ import type { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contrac
 import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import {
   type PendingThreadRequests,
-  type ThreadRequestsResolved,
   type ThreadUserInputQuestion,
   appendUnsentAnswers,
   displacedCustomAnswer,
@@ -189,26 +186,9 @@ function returnUnsentAnswersToThreadDraft(
 
 // Resolution can come from anywhere: another device, an interrupt, the turn
 // ending, or a reload over drafts for requests that resolved meanwhile.
-function settleRequestDrafts({
-  environmentId,
-  threadId,
-  pendingRequestIds,
-  unansweredRequestIds,
-}: ThreadRequestsResolved) {
+onThreadRequestsResolved(({ environmentId, threadId, pendingRequestIds, unansweredRequestIds }) => {
   returnUnsentAnswersToThreadDraft(environmentId, threadId, unansweredRequestIds);
   pruneResolvedRequestDrafts(environmentId, threadId, pendingRequestIds, unansweredRequestIds);
-}
-
-onThreadRequestsResolved((event) => {
-  if (appAtomRegistry.get(composerDraftsLoadedAtom)) {
-    settleRequestDrafts(event);
-    return;
-  }
-  // A thread that a launch opens can sync before saved drafts are read. Those would then load
-  // under a question that is gone. Drafts that cannot be read leave the ones in memory.
-  void waitForComposerDraftsLoaded()
-    .catch(() => undefined)
-    .then(() => settleRequestDrafts(event));
 });
 
 /**

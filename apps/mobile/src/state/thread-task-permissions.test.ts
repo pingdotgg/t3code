@@ -29,7 +29,6 @@ import * as Atom from "effect/reactivity/Atom";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
-  draftsLoading: Promise.resolve(),
   grantedEnvironments: new Set<string>(),
   connectionState: "connected",
   draft: {
@@ -218,8 +217,6 @@ vi.mock("./use-composer-drafts", async () => {
   const { Atom } = await import("effect/reactivity");
   return {
     composerDraftsAtom: Atom.make({}),
-    composerDraftsLoadedAtom: Atom.make(true),
-    waitForComposerDraftsLoaded: () => state.draftsLoading,
     composerContextImportsAtom: Atom.make({}),
     getComposerDraftSnapshot: () => state.draft,
     isFreshSessionPending: () => state.freshPending,
@@ -268,11 +265,7 @@ import {
   questionAttachmentDraftKey,
   questionAttachmentPreparationAtom,
 } from "./question-attachments";
-import {
-  appendComposerDraftText,
-  composerDraftsAtom,
-  composerDraftsLoadedAtom,
-} from "./use-composer-drafts";
+import { appendComposerDraftText, composerDraftsAtom } from "./use-composer-drafts";
 import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
 
 const NO_SIDE_CHATS = { startSideChat: async () => false };
@@ -807,7 +800,6 @@ describe("mobile task permissions", () => {
     { closed: "cancelled", status: "cancelled" },
     { closed: "expired", status: "expired" },
     { closed: "dismissed", status: "resolved" },
-    { closed: "cancelled before drafts load", status: "cancelled" },
   ] as const)(
     "returns a typed custom answer to the thread draft when its question is $closed",
     async ({ closed, status }) => {
@@ -839,21 +831,9 @@ describe("mobile task permissions", () => {
         await useSelectedThreadRequests().onDismissUserInput();
         expect(state.dismiss).toHaveBeenCalledOnce();
       }
-      const loading = Promise.withResolvers<void>();
-      const early = closed === "cancelled before drafts load";
-      if (early) {
-        state.draftsLoading = loading.promise;
-        appAtomRegistry.set(composerDraftsLoadedAtom, false);
-      }
       const announce = makeThreadRequestsResolvedAnnouncer(environmentId, threadId);
       announce([{ id: requestId, status: "pending" }]);
       announce([{ id: requestId, status }]);
-      if (early) {
-        expect(state.draft.text).toBe("");
-        appAtomRegistry.set(composerDraftsLoadedAtom, true);
-        loading.resolve();
-        for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
-      }
 
       const threadDraftWrites = [
         state.draft.text,

@@ -114,7 +114,6 @@ describe("yields on React Native", () => {
         now += 120;
       }, 0);
     run("first");
-    await settle();
     run("second");
     run("third");
     await settle();
