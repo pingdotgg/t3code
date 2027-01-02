@@ -3385,6 +3385,8 @@
   "0e45d94d1401d20c": ["(", ["selected"], " de ", ["total"], ")"],
   "303ee22b55e168c0": ["Incluir ", ["path"]],
   "89a3fea6475d9385": ["Abrir ", ["path"], " en el editor"],
+  "30dff16cc57dbab3": "Sin contar",
+  "6788ff99ac6aa148": "Total no disponible",
   "b8d3d9ed62bb71cf": "Déjalo vacío para generarlo automáticamente",
   "63a7449d504a9ef5": "¿Ejecutar la acción en la rama predeterminada?",
   "2c9f15303f6643dd": "Proveedor",

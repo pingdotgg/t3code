@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
+import { formatDiffCount, sumCommitFileLines } from "@t3tools/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -130,8 +130,7 @@ export function GitCommitScreen() {
   const files = hasCurrentFiles ? status.workingTree.files : [];
   const selected = files.filter((file) => !excluded.has(file.path));
   const allSelected = selected.length === files.length;
-  const insertions = selected.reduce((sum, file) => sum + file.insertions, 0);
-  const deletions = selected.reduce((sum, file) => sum + file.deletions, 0);
+  const lines = sumCommitFileLines(selected);
   const canCommit =
     git.canWrite && hasCurrentFiles && selected.length > 0 && !busy && target !== null;
 
@@ -232,7 +231,9 @@ export function GitCommitScreen() {
               {hasCurrentFiles ? (
                 <Text fontSize={12} color={theme.secondary}>
                   {m(
-                    msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(insertions) }} −${{ deletions: formatDiffCount(deletions) }}`,
+                    lines === null
+                      ? msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · total unavailable`
+                      : msg`${{ selected: selected.length }} of ${{ total: files.length }} selected · +${{ insertions: formatDiffCount(lines.insertions) }} −${{ deletions: formatDiffCount(lines.deletions) }}`,
                   )}
                 </Text>
               ) : null}
@@ -298,14 +299,20 @@ export function GitCommitScreen() {
                       />
                     }
                     trailing={
-                      <View layout={{ flexDirection: "row", gap: 6 }}>
-                        <Text fontSize={12} color={diffColors.added}>
-                          {`+${formatDiffCount(file.insertions)}`}
+                      file.countUnavailable ? (
+                        <Text fontSize={12} color={theme.secondary}>
+                          {m(msg("Not counted"))}
                         </Text>
-                        <Text fontSize={12} color={diffColors.removed}>
-                          {`−${formatDiffCount(file.deletions)}`}
-                        </Text>
-                      </View>
+                      ) : (
+                        <View layout={{ flexDirection: "row", gap: 6 }}>
+                          <Text fontSize={12} color={diffColors.added}>
+                            {`+${formatDiffCount(file.insertions)}`}
+                          </Text>
+                          <Text fontSize={12} color={diffColors.removed}>
+                            {`−${formatDiffCount(file.deletions)}`}
+                          </Text>
+                        </View>
+                      )
                     }
                     onPress={() => toggle(file.path)}
                   />

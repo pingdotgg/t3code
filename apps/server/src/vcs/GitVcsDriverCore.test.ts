@@ -7574,6 +7574,132 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }).pipe(withGitFileProtocol),
     );
 
+    it.effect("counts untracked files against HEAD when the branch comparison pairs them", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        let headReads = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (
+            ChildProcess.isStandardCommand(command) &&
+            command.args.includes("--numstat") &&
+            command.args.includes("--no-renames") &&
+            command.options.env?.GIT_INDEX_FILE !== undefined
+          ) {
+            headReads++;
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const read = () => driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add file"]);
+        yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
+        yield* git(cwd, ["rm", "restored.txt"]);
+        yield* git(cwd, ["commit", "-m", "remove file"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\nthree\nfour\n");
+        yield* initRepoWithCommit(NodePath.join(cwd, "subrepo"));
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.rename(NodePath.join(cwd, "README.md"), NodePath.join(cwd, "moved.md"));
+        const index = NodePath.join(cwd, ".git", "index");
+        const before = yield* fs.readFile(index);
+        const status = yield* read();
+        assert.deepStrictEqual(status.branchChanges, {
+          baseRef: "main",
+          insertions: 3,
+          deletions: 1,
+        });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "moved.md", insertions: 1, deletions: 0 },
+          { path: "README.md", insertions: 0, deletions: 1 },
+          { path: "restored.txt", insertions: 3, deletions: 0 },
+          { path: "subrepo/", insertions: 1, deletions: 0 },
+        ]);
+        assert.equal(status.workingTree.insertions, 5);
+        assert.deepStrictEqual(yield* fs.readFile(index), before);
+        assert.deepStrictEqual((yield* read()).workingTree, status.workingTree);
+        assert.equal(headReads, 1, "polls reuse the HEAD comparison");
+        yield* writeTextFile(cwd, "moved.md", "# test\nmore\n");
+        assert.equal((yield* read()).workingTree.insertions, 6);
+      }),
+    );
+
+    it.effect("marks a count unavailable when the HEAD comparison fails", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["branch", "-M", "main"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\ntwo\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add file"]);
+        yield* git(cwd, ["checkout", "-b", "feature/untracked"]);
+        yield* git(cwd, ["rm", "restored.txt"]);
+        yield* git(cwd, ["commit", "-m", "remove file"]);
+        yield* writeTextFile(cwd, "restored.txt", "one\nthree\n");
+        yield* writeTextFile(cwd, "new.txt", "one\n");
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const spawner = ChildProcessSpawner.make((command) =>
+          ChildProcess.isStandardCommand(command) &&
+          command.args.includes("diff-index") &&
+          command.args.includes("--no-renames")
+            ? Effect.succeed(makeNonRepositoryHandle())
+            : delegate.spawn(command),
+        );
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "new.txt", insertions: 1, deletions: 0 },
+          { path: "restored.txt", insertions: 0, deletions: 0, countUnavailable: true },
+        ]);
+      }),
+    );
+
+    it.effect("counts untracked commit selections before and after the first commit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.initRepo({ cwd });
+        const read = () => driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        yield* writeTextFile(cwd, "README.md", "one\ntwo\nthree\n");
+        yield* writeTextFile(cwd, "src/a.txt", "a\nb");
+        yield* writeTextFile(cwd, "src/sub/b.txt", "1\n2\n3\n4\n5\n");
+        const initial = yield* read();
+        assert.deepStrictEqual(initial.workingTree.files, [
+          { path: "README.md", insertions: 3, deletions: 0 },
+          { path: "src/", insertions: 7, deletions: 0 },
+        ]);
+        assert.equal(initial.workingTree.insertions, 10);
+        assert.equal(yield* git(cwd, ["ls-files"]), "");
+
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@example.com",
+          "commit",
+          "-m",
+          "initial",
+        ]);
+        yield* writeTextFile(cwd, "README.md", "one\ntwo\nthree\nfour\nfive\n");
+        yield* writeTextFile(cwd, "new.txt", "1\n2\n3\n4\n");
+        const mixed = yield* read();
+        assert.equal(mixed.workingTree.insertions, 6);
+        assert.equal(mixed.workingTree.deletions, 0);
+        yield* git(cwd, ["add", "new.txt"]);
+        assert.deepStrictEqual((yield* read()).workingTree, mixed.workingTree);
+      }),
+    );
+
     it.effect("reads Changes totals with untracked files when requested", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
@@ -7601,6 +7727,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           insertions: 4,
           deletions: 0,
         });
+        assert.deepStrictEqual(status.workingTree.files, [
+          { path: "nested/", insertions: 2, deletions: 0 },
+          { path: "new [1].txt", insertions: 1, deletions: 0 },
+        ]);
+        assert.equal(status.workingTree.insertions, 3);
         yield* driver.ensureRemote({ cwd: alias, preferredName: "origin", url: cwd });
         assert.isTrue((yield* driver.statusDetailsLocal(alias)).hasOriginRemote);
         assert.isUndefined((yield* driver.statusDetailsLocal(cwd)).branchChanges);
@@ -7871,7 +8002,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const status = yield* driver.statusDetails(nestedCwd);
 
         assert.deepEqual(status.workingTree.files, [
-          { path: "nested/new.txt", insertions: 0, deletions: 0 },
+          { path: "nested/new.txt", insertions: 0, deletions: 0, countUnavailable: true },
           { path: "nested/tracked.txt", insertions: 1, deletions: 0 },
           { path: "README.md", insertions: 1, deletions: 0 },
         ]);

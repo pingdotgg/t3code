@@ -3411,6 +3411,8 @@
   "0e45d94d1401d20c": ["(", ["selected"], " sur ", ["total"], ")"],
   "303ee22b55e168c0": ["Inclure ", ["path"]],
   "89a3fea6475d9385": ["Ouvrir ", ["path"], " dans l’éditeur"],
+  "30dff16cc57dbab3": "Non compté",
+  "6788ff99ac6aa148": "Total indisponible",
   "b8d3d9ed62bb71cf": "Laissez vide pour générer automatiquement",
   "63a7449d504a9ef5": "Lancer l’action sur la branche par défaut ?",
   "2c9f15303f6643dd": "Fournisseur",

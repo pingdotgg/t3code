@@ -3349,6 +3349,8 @@
   "0e45d94d1401d20c": ["(", ["selected"], " de ", ["total"], ")"],
   "303ee22b55e168c0": ["Incluir ", ["path"]],
   "89a3fea6475d9385": ["Abrir ", ["path"], " no editor"],
+  "30dff16cc57dbab3": "Não contado",
+  "6788ff99ac6aa148": "Total indisponível",
   "b8d3d9ed62bb71cf": "Deixe vazio para gerar automaticamente",
   "63a7449d504a9ef5": "Executar a ação no branch padrão?",
   "2c9f15303f6643dd": "Provedor",

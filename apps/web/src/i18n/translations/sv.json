@@ -3161,6 +3161,8 @@
   "0e45d94d1401d20c": ["(", ["selected"], " av ", ["total"], ")"],
   "303ee22b55e168c0": ["Ta med ", ["path"]],
   "89a3fea6475d9385": ["Öppna ", ["path"], " i redigeraren"],
+  "30dff16cc57dbab3": "Inte räknat",
+  "6788ff99ac6aa148": "Summan är inte tillgänglig",
   "b8d3d9ed62bb71cf": "Lämna tomt för att generera automatiskt",
   "63a7449d504a9ef5": "Köra åtgärden på standardgrenen?",
   "2c9f15303f6643dd": "Leverantör",

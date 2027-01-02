@@ -248,6 +248,8 @@ const VcsStatusLocalShape = {
         path: GitFilePath,
         insertions: NonNegativeInt,
         deletions: NonNegativeInt,
+        // The server could not count this entry's lines, so its zeros are not a measurement.
+        countUnavailable: Schema.optional(Schema.Literal(true)),
       }),
     ),
     filesOmitted: Schema.optional(Schema.Boolean),

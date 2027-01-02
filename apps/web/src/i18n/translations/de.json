@@ -3541,6 +3541,8 @@
   "0e45d94d1401d20c": ["(", ["selected"], " von ", ["total"], ")"],
   "303ee22b55e168c0": [["path"], " einbeziehen"],
   "89a3fea6475d9385": [["path"], " im Editor öffnen"],
+  "30dff16cc57dbab3": "Nicht gezählt",
+  "6788ff99ac6aa148": "Summe nicht verfügbar",
   "b8d3d9ed62bb71cf": "Leer lassen für automatische Erzeugung",
   "63a7449d504a9ef5": "Aktion auf dem Standard-Branch ausführen?",
   "2c9f15303f6643dd": "Anbieter",
