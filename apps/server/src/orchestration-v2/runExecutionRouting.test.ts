@@ -260,6 +260,28 @@ const itemUpdated = (turnItem: OrchestrationV2TurnItem): Event => ({
   turnItem,
 });
 
+const childRootCompleted = (threadId: ThreadId): Event => ({
+  type: "node.updated",
+  driver,
+  node: {
+    id: NodeId.make(`node:${threadId}:child-root`),
+    threadId,
+    runId: null,
+    parentNodeId: null,
+    rootNodeId: NodeId.make(`node:${threadId}:child-root`),
+    kind: "root_turn",
+    status: "completed",
+    countsForRun: false,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: at,
+    completedAt: at,
+  },
+});
+
 describe("RunExecutionService provider event routing", () => {
   it("routes shared-runtime events only to their owning root run", () => {
     const first = identityFor("shared:first");
@@ -457,6 +479,21 @@ describe("RunExecutionService provider event routing", () => {
     const [takeAccepted, afterTake] = route(take, resuming, resumingState);
     assert.isTrue(takeAccepted);
     assert.isTrue(accepts(assistantMessage(resumed, null), resuming, afterTake));
+
+    const carried = ThreadId.make("thread:handoff:carried");
+    const [carriedAccepted, afterCarried] = route(
+      subagentUpdated({
+        ...subagent({ threadId: root, runId: nextRun, childThreadId: carried }),
+        status: "completed",
+      }),
+      resuming,
+      resumingState,
+    );
+    assert.isTrue(carriedAccepted);
+    assert.isTrue(
+      accepts(childRootCompleted(carried), resuming, afterCarried),
+      "a carried-over child can finish in its first update of the resumed run",
+    );
 
     // The pump sees the whole burst before the run processes the handoff.
     const forward = makeProviderSnapshotFilter(resuming, [sibling], resumedTurn);

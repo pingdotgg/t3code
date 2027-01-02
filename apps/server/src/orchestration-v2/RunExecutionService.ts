@@ -768,10 +768,10 @@ export function routeProviderEvent(
       const belongs = ownsRun(event.subagent.runId) || ownsChildThread(event.subagent.threadId);
       const coordinator = event.subagent;
       // Resumes reattribute child threads to the live run, which may not have observed their creation.
+      // A child carried over a restart can already have ended when this attempt first sees it.
       const adopted =
         ownsRun(coordinator.runId) &&
         !state.rootTurnEnded &&
-        isOrchestrationV2WorkActive(coordinator.status) &&
         coordinator.origin === "provider_native" &&
         coordinator.childThreadId !== null &&
         !ownsThread(coordinator.childThreadId)

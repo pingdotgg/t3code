@@ -5408,6 +5408,78 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each(["during", "before"] as const)(
+    "settles a carried-over subagent that finishes %s the restarted turn",
+    (finishes) =>
+      Effect.gen(function* () {
+        const prompt1Started = yield* Deferred.make<void>();
+        const releasePrompt1 = yield* Deferred.make<void>();
+        const finish = u.done("child-carry", {
+          _meta: {
+            "cognition.ai/subagent_completed": {
+              agentId: "child-carry",
+              success: true,
+              summary: "Audit complete",
+            },
+          },
+        });
+        let promptOrdinal = 0;
+        const acp = yield* openAcpHarness({
+          flavor: devinFlavor,
+          runtime: {
+            onCancel: () => Deferred.succeed(releasePrompt1, undefined).pipe(Effect.asVoid),
+            onPrompt: Effect.fn("subagentCarryover.onPrompt")(function* (_p, _o, ctrl) {
+              if (++promptOrdinal === 1) {
+                yield* ctrl.emitSessionUpdate(
+                  u.tcu("child-carry", {
+                    status: "in_progress",
+                    _meta: {
+                      "cognition.ai/subagent_started": {
+                        agentId: "child-carry",
+                        title: "Audit step",
+                        task: "Audit files",
+                      },
+                    },
+                  }),
+                );
+                yield* Deferred.succeed(prompt1Started, undefined);
+                yield* Deferred.await(releasePrompt1);
+                return { stopReason: "cancelled" as const };
+              }
+              if (finishes === "during") {
+                yield* emit(ctrl, u.tcu("child-carry", { status: "in_progress" }), finish);
+              }
+              return END_TURN;
+            }),
+          },
+        });
+
+        const t1 = yield* acp.thread.startTurn("turn 1");
+        yield* Deferred.await(prompt1Started);
+        yield* t1.interrupt();
+        assert.equal((yield* t1.awaitTerminal()).status, "interrupted");
+        if (finishes === "before") yield* acp.controller().emitSessionUpdate(finish);
+
+        const beforeTurn2 = acp.harness.events().length;
+        const t2 = yield* acp.thread.turn("turn 2", { runId: t1.runId });
+        assert.equal(t2.terminal.status, "completed");
+        assert.isEmpty(acp.items().filter((item) => item.type === "dynamic_tool"));
+        assert.equal(acp.items().findLast((item) => item.type === "subagent")?.status, "completed");
+        // A run drops a child's runless events until a coordinator update announces the child.
+        const carriedEvents = acp.harness.events().slice(beforeTurn2);
+        const announced = carriedEvents.findIndex((event) => event.type === "subagent.updated");
+        const childRoots = carriedEvents.flatMap((event, index) =>
+          event.type === "node.updated" &&
+          event.node.kind === "root_turn" &&
+          event.node.runId === null
+            ? [{ index, status: event.node.status }]
+            : [],
+        );
+        assert.equal(childRoots.at(-1)?.status, "completed");
+        assert.isTrue(announced >= 0 && childRoots.every(({ index }) => index > announced));
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("keeps a buffered continuation current when a user turn starts before dispatch", () =>
     Effect.gen(function* () {
       const userPromptStarted = yield* Deferred.make<void>();

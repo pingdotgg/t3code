@@ -2214,6 +2214,8 @@ interface ActiveAcpTurn {
   readonly heldOutput: Map<string, number>;
   readonly subagents: Map<string, ActiveAcpSubagent>;
   readonly subagentsBySessionId: Map<string, ActiveAcpSubagent>;
+  /** Only calls whose own row is suppressed in favor of the subagent's. */
+  readonly subagentsByToolCallId: Map<string, ActiveAcpSubagent>;
   readonly pendingSubagentNotifications: Map<string, Array<EffectAcpSchema.SessionNotification>>;
   readonly unawaitedToolCallIds: Set<string>;
   readonly plans: Map<
@@ -2406,6 +2408,8 @@ function acpCompletedTurnShouldTerminalizeTool(
 
 interface ActiveAcpSubagent {
   task: OrchestrationV2Subagent;
+  /** The launching call, which later turns no longer have in their own tools. */
+  sourceToolCall?: AcpToolCallState;
   readonly rootSessionId: string;
   readonly childThreadId: ThreadId;
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -7141,7 +7145,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           rawPayload?: unknown,
         ) {
           const previous = context.tools.get(incoming.toolCallId);
-          const next = mergeToolCallState(previous, incoming);
+          const launched = context.subagentsByToolCallId.get(incoming.toolCallId);
+          const next = mergeToolCallState(previous ?? launched?.sourceToolCall, incoming);
           const merged =
             context.liveCommandRows.get(incoming.toolCallId) === "streaming"
               ? boundStreamedOutput(next, MAX_AGENT_TERMINAL_OUTPUT_CHARS)
@@ -7196,9 +7201,27 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             );
             if (followsAgentWorkState) yield* syncNativeChildren(context);
             if (subagentUpdate.suppressNormalTool !== false) {
+              const projected =
+                context.subagents.get(subagentUpdate.nativeTaskId) ??
+                (subagentUpdate.childSessionId !== null
+                  ? context.subagentsBySessionId.get(subagentUpdate.childSessionId)
+                  : undefined);
+              if (projected !== undefined) {
+                // A later call can report on the same subagent; it must not replace the launch.
+                if (
+                  projected.sourceToolCall === undefined ||
+                  projected.sourceToolCall.toolCallId === toolCall.toolCallId
+                ) {
+                  projected.sourceToolCall = toolCall;
+                }
+                context.subagentsByToolCallId.set(toolCall.toolCallId, projected);
+              }
               yield* rearmDeferredFinalize(context);
               return;
             }
+          } else if (launched !== undefined) {
+            yield* rearmDeferredFinalize(context);
+            return;
           }
           if (
             stoppedStatus === undefined &&
@@ -13416,6 +13439,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               heldOutput: new Map(),
               subagents: new Map(),
               subagentsBySessionId: new Map(),
+              subagentsByToolCallId: new Map(),
               pendingSubagentNotifications: new Map(),
               unawaitedToolCallIds: new Set(),
               plans: new Map(),
@@ -13468,6 +13492,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (subagent.childSessionId !== null) {
                   context.subagentsBySessionId.set(subagent.childSessionId, subagent);
                 }
+                if (subagent.sourceToolCall !== undefined) {
+                  context.subagentsByToolCallId.set(subagent.sourceToolCall.toolCallId, subagent);
+                }
               }
             } else if (carryover !== null) {
               yield* Effect.forEach(carryover.subagents, stopSubagentTranscriptFollower, {
@@ -13485,6 +13512,19 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               threadId: turnInput.threadId,
               providerTurn: runningTurn,
             });
+            // A restarted run's new attempt drops these children's runless output until it sees the
+            // coordinator that owns them. Another run rejects the coordinator, and an attempt that
+            // still ingests the children must stay the only one.
+            if (carryover?.projectsLateUpdates === false) {
+              for (const subagent of rehydratedCarryoverSubagents) {
+                if (subagent.task.runId !== turnInput.runId) continue;
+                yield* emitProviderEvent({
+                  type: "subagent.updated",
+                  driver,
+                  subagent: subagent.task,
+                });
+              }
+            }
             const previousProviderThread = (yield* Ref.get(providerThreadByNativeSessionId)).get(
               requestedSessionId,
             );
