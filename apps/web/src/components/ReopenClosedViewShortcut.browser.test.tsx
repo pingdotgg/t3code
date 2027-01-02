@@ -29,6 +29,7 @@ const state = vi.hoisted(() => ({
   shellLive: true,
 }));
 
+vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
 vi.mock(import("./workflows/useWorkflowEnvironmentIds"), () => ({
   readWorkflowEnvironmentIds: () => state.workflowIds.map((id) => EnvironmentId.make(id)),
 }));

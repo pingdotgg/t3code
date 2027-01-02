@@ -657,6 +657,19 @@ export function isTerminalFindShortcut(
     : event.ctrlKey && event.shiftKey && !event.metaKey;
 }
 
+/** Browsers reopen a closed tab with Mod+Shift+T, which a focused terminal would send to the shell. */
+export function isBrowserReopenTabShortcut(
+  event: ShortcutEventLike,
+  platform = navigator.platform,
+): boolean {
+  if (isElectron || event.altKey || !event.shiftKey || !resolveEventKeys(event).has("t")) {
+    return false;
+  }
+  return isMacPlatform(platform)
+    ? event.metaKey && !event.ctrlKey
+    : event.ctrlKey && !event.metaKey;
+}
+
 export function isUseSelectionForFindShortcut(
   event: ShortcutEventLike,
   platform = navigator.platform,
