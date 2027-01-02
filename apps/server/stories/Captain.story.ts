@@ -1,8 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import * as Clock from "effect/Clock";
+import * as Effect from "effect/Effect";
 
+import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { projectionOf } from "../testkit/story/ThreadCommands.ts";
 
 describe("Spec: Captains", () => {
   const story = Story.make({
@@ -187,6 +192,52 @@ describe("Spec: Captains", () => {
       );
     },
   );
+
+  for (const cut of ["the user stopped", "a usage limit ended"] as const) {
+    const limited = cut === "a usage limit ended";
+    const resume = (autoResume: boolean) =>
+      Story.when({
+        _tag: "CommandBuilder",
+        label: autoResume ? "arm resume at reset" : "resume at reset",
+        threadId: captain,
+        build: Effect.fn("Story.resumeAtReset")(function* (ctx, threadId) {
+          const shell = ProjectionStore.threadShellFromProjection(
+            yield* projectionOf(ctx.orchestrator, threadId),
+          );
+          const command = limitRecoveryCommand(shell, autoResume, yield* Clock.currentTimeMillis);
+          assert.isNotNull(command);
+          return command;
+        }),
+      });
+    it.effect(`still owes the answer to a turn ${cut} once it goes on`, () =>
+      Story.make({
+        name: "captain-goes-on",
+        settings: { captainsEnabled: true },
+        captainReactor: true,
+      })(
+        Story.when(Thread.create(captain, { captain: true })),
+        Story.when(Thread.send(captain, "is the login fixed?")),
+        Story.turnStarts(captain),
+        Story.emit(
+          limited
+            ? Provider.turnFailed(captain, {
+                class: "usage_limit",
+                message: "Usage limit reached",
+                resetInMs: 60 * 60_000,
+              })
+            : Provider.turnInterrupted(captain, { promptDropped: true }),
+        ),
+        ...(limited
+          ? [resume(true), Story.advance("61 minutes"), resume(false)]
+          : [Story.when(Thread.continue(captain))]),
+        Story.turnStarts(captain),
+        Story.emit(Provider.assistantMessage(captain, "Yes, it is fixed.")),
+        Story.emit(Provider.turnCompleted(captain)),
+        Story.advance("0 seconds"),
+        Story.turnStarts(captain, /^Your turn ended without calling/),
+      ),
+    );
+  }
 
   it.effect("records no question for a turn the user stopped", () =>
     story(

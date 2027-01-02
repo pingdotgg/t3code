@@ -1,6 +1,7 @@
 import { CommandId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -33,6 +34,12 @@ const isUntoldMove = (
   event.payload.status === "completed" &&
   event.payload.captainThread?.told === false &&
   event.payload.captainThread.said === undefined;
+
+/** The run this one goes on for: after a restart, Continue or a usage limit. */
+const continuedRunId = (run: OrchestrationV2Run) =>
+  run.restartContinuationOfRunId ??
+  run.manualContinuationOfRunId ??
+  run.usageLimitContinuationOfRunId;
 
 /** Cards that wait for the user. A captain's chat also shows the ones of the threads it runs. */
 const ASKS_USER: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
@@ -105,13 +112,13 @@ const make = Effect.gen(function* () {
       }
       // What a run cut short was asked is still to be answered in the one that goes on for it.
       const runIds = [runId];
-      let source = event.payload.restartContinuationOfRunId;
+      let source = continuedRunId(event.payload);
       while (source !== undefined && !runIds.includes(source)) {
         runIds.push(source);
         const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
           runIds: [source],
         });
-        source = runs[0]?.restartContinuationOfRunId;
+        source = runs[0] && continuedRunId(runs[0]);
       }
       const { turnItems } = yield* projections.getThreadRecords(threadId, ["turnItems"], {
         turnItemRunIds: runIds,
