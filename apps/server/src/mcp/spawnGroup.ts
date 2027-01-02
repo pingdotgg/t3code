@@ -115,8 +115,9 @@ export const besideLinkedLaunches = <A, E, R>(
   );
 
 /**
- * Groups a thread launched on a linked machine. An ungrouped parent joins a new group first, so
- * racing launches share it. A retry looks like a first launch, so `once` is one key per thread.
+ * Groups a thread launched on a linked machine, while Thread groups is on, and returns its group.
+ * An ungrouped parent joins a new group first, so racing launches share it, and leaves it if none
+ * join. A retry looks like a first launch, so `once` is one key per thread.
  */
 export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(function* <E, R>(
   scope: McpInvocationScope,
@@ -125,8 +126,8 @@ export const groupSpawnedThread = Effect.fn("SpawnGroup.groupSpawnedThread")(fun
   joinChild: (group: ThreadGroup) => Effect.Effect<unknown, E, R>,
   once?: string,
 ) {
-  if (scope.threadGroups !== true) return;
-  yield* Effect.acquireUseRelease(
+  if (scope.threadGroups !== true) return null;
+  return yield* Effect.acquireUseRelease(
     enterBatch(parentId),
     (batch) => groupInBatch(batch, threads, parentId, joinChild, once),
     (batch) => leaveBatch(threads, parentId, batch),
@@ -147,10 +148,10 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
   );
   const parent = yield* threads.getThreadShell(parentId).pipe(Effect.orElseSucceed(() => null));
   // A subagent made before subagents stopped inheriting groups still carries its parent's.
-  if (parent === null || !canShareGroup(parent)) return;
+  if (parent === null || !canShareGroup(parent)) return null;
   const made = parent.group ? undefined : newGroupFor(parent);
   let group = parent.group ?? made;
-  if (group === undefined) return;
+  if (group === undefined) return null;
   if (made !== undefined || once !== undefined) {
     // Not interruptible, so a cancelled launch still records the group that it made.
     const claim = yield* threads
@@ -174,23 +175,23 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         ),
         Effect.uninterruptible,
       );
-    if (claim === "seen") return;
+    if (claim === "seen") return null;
     if (claim === "lost") {
       // Another launch or the user changed the parent's group first. The new thread follows it.
       // An unchanged group was refused for another reason, such as Thread groups turned off.
       const current = yield* groupOfParent;
-      if (sameThreadGroup(current, parent.group)) return;
+      if (sameThreadGroup(current, parent.group)) return null;
       group = current;
     }
-    if (group === undefined) return;
+    if (group === undefined) return null;
   }
   const used = group;
-  yield* joinChild(used).pipe(
+  return yield* joinChild(used).pipe(
     Effect.onExit((exit) =>
       Effect.sync(() => {
         if (Exit.isSuccess(exit) || Exit.hasInterrupts(exit)) batch.joined.add(used.id);
       }),
     ),
-    Effect.ignore,
+    Effect.match({ onSuccess: () => used, onFailure: () => null }),
   );
 });

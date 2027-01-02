@@ -500,6 +500,7 @@ const layerOrchestratorMcp = (
 const layerIsolatedMcpEnvironment = (options: {
   readonly name: string;
   readonly runtimePolicyOverride?: { readonly cwd?: string };
+  readonly threadGroupsEnabled?: boolean;
   readonly settings?: TestServerSettingsInput;
   readonly providers?: ReadonlyArray<ServerProvider>;
   readonly adapters: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
@@ -532,6 +533,9 @@ const layerIsolatedMcpEnvironment = (options: {
     {
       databaseLayer: layerDatabase,
       runEffectWorker: false,
+      ...(options.threadGroupsEnabled === undefined
+        ? {}
+        : { threadGroupsEnabled: options.threadGroupsEnabled }),
       continuationRequests: Layer.succeed(
         ProviderContinuationRequests.ProviderContinuationRequests,
         { offer: () => Effect.void, take: Effect.never },
@@ -3375,6 +3379,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const layerTest = layerIsolatedMcpEnvironment({
           name: "mcp-create-retry",
           runtimePolicyOverride: { cwd },
+          threadGroupsEnabled: true,
           adapters: [codexInstanceId, altInstanceId].map((instanceId) =>
             makeStubAdapter(instanceId, driver),
           ),
@@ -3448,6 +3453,35 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           assert.equal(child.providerInstanceId, selection.instanceId);
           assert.equal(child.model, selection.model);
           assert.deepEqual(yield* service.createThreads(scope, request), first);
+
+          // Each thread picks its own group; only one that names none brings its creator along.
+          const groupOf = (threadId: ThreadId) =>
+            orchestrator.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
+          yield* orchestrator.dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("parent:ungroup-for-choices"),
+            threadId: parentThreadId,
+            group: null,
+          });
+          const placed = (clientRequestId: string, groups: ReadonlyArray<object>) =>
+            service.createThreads(
+              { ...scope, threadGroups: true },
+              {
+                threads: groups.map((group) => ({ ...request.threads[0]!, ...group })),
+                clientRequestId,
+              },
+            );
+          const chosen = { id: "chosen", name: "Chosen" };
+          const picked = yield* placed("picked", [{ group: null }, { group: chosen }]);
+          assert.deepEqual(
+            picked.threads.map((thread) => thread.group),
+            [null, chosen],
+          );
+          assert.isNull(yield* groupOf(parentThreadId));
+          const [joined] = (yield* placed("joined", [{}])).threads;
+          assert.equal(joined?.group?.name, "MCP parent");
+          assert.deepEqual(yield* groupOf(joined!.threadId), joined!.group);
+          assert.deepEqual(yield* groupOf(parentThreadId), joined!.group);
 
           const savedSelection = {
             ...selection,

@@ -3872,8 +3872,8 @@ export const OrchestrationV2Command = Schema.Union([
         url: TrimmedNonEmptyString,
       }),
     ),
-    /** The group the new thread starts in. Ignored while Thread groups is off. */
-    group: Schema.optional(ThreadGroup),
+    /** The group the new thread starts in; null starts ungrouped. Ignored while Thread groups is off. */
+    group: Schema.optional(Schema.NullOr(ThreadGroup)),
     /** Starts the thread as a captain. Refused while T3 Captains is off. */
     captain: Schema.optional(Schema.Boolean),
     /** Only the server sets this; a client's thread.create never carries one. */

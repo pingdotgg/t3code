@@ -642,6 +642,7 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
         ...(input.generateTitle === true ? {} : { titleRenamed: true }),
         modelSelection,
+        ...(input.group === undefined ? {} : { group: input.group }),
         runtimeMode: startedRuntimeMode,
         interactionMode,
         // A worker gets its caller's tools as they are now; later changes stay with the caller.
@@ -730,6 +731,7 @@ const launchesThread = McpToolAccess.startsThreads(
         modelSelection: thread.modelSelection,
         runId: run?.id ?? null,
         status: run?.status ?? null,
+        ...(scope.threadGroups === true ? { group: thread.group ?? null } : {}),
       });
     }),
   // The launched thread carries the caller's link, if it has one.
@@ -752,10 +754,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             runId: launched.runId,
             link: launched.link ?? null,
           });
-        if (caller === undefined || Option.isNone(forwarding))
+        // A group the agent chose, or null, stands.
+        if (caller === undefined || Option.isNone(forwarding) || input.group !== undefined)
           return withOutsideNext(scope, launched, environmentId);
         // The machine there refuses while its Thread groups is off, and an older one has no such tool.
-        yield* SpawnGroup.groupSpawnedThread(
+        const group = yield* SpawnGroup.groupSpawnedThread(
           scope,
           threads,
           caller.id,
@@ -767,7 +770,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             }),
           `${environmentId}:${launched.threadId}`,
         );
-        return launched;
+        return group === null ? launched : { ...launched, group };
       }).pipe(Effect.orElseSucceed(() => launched)),
   ),
   t3_thread_import: McpToolAccess.startsThreads(

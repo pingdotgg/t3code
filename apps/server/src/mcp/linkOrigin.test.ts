@@ -150,6 +150,7 @@ const makeTestLayer = () => {
               interactionMode: input.interactionMode,
               branch: null,
               worktreePath: null,
+              ...(input.group === undefined ? {} : { group: input.group }),
               ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
               ...(input.launchedFrom === undefined ? {} : { launchedFrom: input.launchedFrom }),
               ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
@@ -257,7 +258,7 @@ const failureOf = (result: McpSchema.CallToolResult) => {
 };
 const failureCode = (result: McpSchema.CallToolResult) => failureOf(result)?.code;
 
-const launch = (
+const launchResult = (
   scope: McpInvocationContext.McpInvocationScope,
   title: string,
   extra: Record<string, unknown> = {},
@@ -270,9 +271,15 @@ const launch = (
   }).pipe(
     Effect.map((result) => {
       assert.equal(result.isError, false, JSON.stringify(result.content));
-      return (result.structuredContent as { threadId: ThreadId }).threadId;
+      return result.structuredContent as { threadId: ThreadId; group?: ThreadGroup | null };
     }),
   );
+
+const launch = (
+  scope: McpInvocationContext.McpInvocationScope,
+  title: string,
+  extra: Record<string, unknown> = {},
+) => launchResult(scope, title, extra).pipe(Effect.map((result) => result.threadId));
 
 const usersOwnThread = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -654,7 +661,8 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
         );
 
-      // Off: no offered tool names groups, and a direct call finds no tool.
+      // Off: only the launch tools' `group` input names groups, a direct call finds no tool, and a
+      // launch groups nothing.
       const whileOff = yield* offered(agent(false));
       assert.isTrue(whileOff.some((tool) => tool.name === "t3_thread_organize"));
       assert.deepEqual(
@@ -662,14 +670,19 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           .filter((tool) =>
             /group/i.test(JSON.stringify([tool.name, tool.description, tool.inputSchema])),
           )
-          .map((tool) => tool.name),
-        [],
+          .map((tool) => tool.name)
+          .toSorted(),
+        ["create_threads", "t3_thread_launch"],
       );
       const direct = yield* call(agent(false), "t3_thread_group", {
         action: "group",
         group: { id: "sneaky", name: "Sneaky" },
       }).pipe(Effect.flip);
       assert.include(String(direct), "not found");
+      const offRetry = { clientRequestId: "launched-while-off" };
+      const offResult = yield* launchResult(agent(false), "Launched while off", offRetry);
+      assert.notProperty(offResult, "group");
+      assert.deepEqual(yield* groupOf(offResult.threadId), yield* groupOf(parent));
       let commands = 0;
       const setGroup = (
         threadId: ThreadId,
@@ -683,6 +696,7 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
         });
 
       // On: a launch puts the parent and the new thread in one group named after the parent.
+      yield* setGroup(parent, null);
       assert.isTrue((yield* offered(agent(true))).some((tool) => tool.name === "t3_thread_group"));
       // An agent in a thread a link started passes the link on, but cannot claim a parent or run.
       const retry = {
@@ -699,27 +713,31 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
           step: "write",
         },
       };
-      const first = yield* launch(agent(true), "First worker", retry);
+      const firstResult = yield* launchResult(agent(true), "First worker", retry);
+      const first = firstResult.threadId;
       const worker = yield* projections.getThread(first);
       assert.equal(worker.linkOrigin?.sessionId, "trusted");
       assert.isUndefined(worker.delegatedFrom);
       assert.isUndefined(worker.workflowRun);
       const group = yield* groupOf(parent);
       assert.equal(group?.name, "Ship the importer");
+      assert.deepEqual(firstResult.group, group);
       // One command groups both, so no client sees the parent grouped alone or the worker ungrouped.
       const events = yield* EventStore.EventStoreV2;
       const [created] = yield* Stream.runCollect(
         events.read({ threadId: first, eventType: "thread.created" }),
       );
-      const [joined] = yield* Stream.runCollect(
+      const joinedEvents = yield* Stream.runCollect(
         events.read({ threadId: parent, eventType: "thread.tags-updated" }),
       );
       assert.deepEqual(
         created?.event.type === "thread.created" && created.event.payload.group,
         group,
       );
+      const joined = Array.from(joinedEvents).find(
+        (event) => event.commandId === created?.commandId,
+      );
       assert.isDefined(joined);
-      assert.equal(joined?.commandId, created?.commandId);
       assert.deepEqual(yield* groupOf(first), group);
       assert.deepEqual(yield* groupOf(yield* launch(agent(true), "Second worker")), group);
       assert.deepEqual((yield* listed(agent(true))).group, group);
@@ -899,6 +917,18 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       assert.isDefined(addedTo);
       assert.deepEqual(yield* groupOf(beside), addedTo);
       assert.deepEqual(yield* groupOf(parent), addedTo);
+
+      // A group the agent chooses, or null, is for the new thread alone.
+      const chosen = { id: "chosen", name: "Chosen" };
+      for (const parentGroup of [joinedGroup!, null]) {
+        yield* setGroup(parent, parentGroup);
+        for (const group of [chosen, null]) {
+          const launched = yield* launchResult(agent(true), "Placed worker", { group });
+          assert.deepEqual(launched.group, group);
+          assert.deepEqual(yield* groupOf(launched.threadId), group);
+          assert.deepEqual(yield* groupOf(parent), parentGroup);
+        }
+      }
       yield* setGroup(parent, shared);
 
       // Off again: the threads keep their group, and no result shows it.
