@@ -12,6 +12,7 @@ import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { vi } from "vite-plus/test";
 import * as McpAppModelContext from "../src/mcpApps/McpAppModelContext.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import { limitRecoveryCommand } from "../src/orchestration-v2/usageLimitRecovery.ts";
 
 const messageText = (projection: OrchestrationV2ThreadProjection, id: string) =>
   projection.messages.find((message) => message.id === id)?.text;
@@ -796,6 +797,40 @@ describe("Regressions: Run Execution", () => {
       );
     },
   );
+
+  it.effect("a crash of the shared provider process is not an error of its idle threads", () => {
+    const done = Thread.ref("shared-crash-done");
+    const limited = Thread.ref("shared-crash-limited");
+    const working = Thread.ref("shared-crash-working");
+    const resetInMs = 60 * 60_000;
+    return story(
+      Story.runningTurn(done, "finish first"),
+      Story.emit(Provider.turnCompleted(done)),
+      Story.runningTurn(limited, "hit the limit"),
+      Story.emit(
+        Provider.turnFailed(limited, {
+          message: "Plan limit reached.",
+          class: "usage_limit",
+          resetInMs,
+        }),
+      ),
+      Story.runningTurn(working, "keep working"),
+      Story.emit(Provider.streamFailed(working, { cause: "provider process exited" })),
+      Story.call(Provider.interruptTurn, { threadId: working }),
+      Story.fail(Provider.interruptTurn, Provider.interruptError("provider already exited")),
+      Story.runs(working, ["failed"]),
+      Story.shell(working, (shell) =>
+        assert.include(shell.lastError, "provider event stream closed unexpectedly"),
+      ),
+      Story.shell(done, (shell) => assert.isNull(shell.lastError)),
+      // The limit still counts, so auto-resume can continue the thread after the reset.
+      Story.shell(limited, (shell) => {
+        assert.equal(shell.lastError, "Plan limit reached.");
+        const now = DateTime.toEpochMillis(shell.updatedAt);
+        assert.equal(limitRecoveryCommand(shell, true, now)?.type, "thread.metadata.update");
+      }),
+    );
+  });
 
   it.effect("[#19127] fails the run when its event stream ends without a terminal", () => {
     const t1 = Thread.ref("stream-eof");
