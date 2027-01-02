@@ -464,6 +464,43 @@ describe("DesktopUpdates", () => {
     },
   );
 
+  it.effect.each(["check", "download"] as const)(
+    "a cancelled %s keeps the failed install found while it ran",
+    (cancelled) => {
+      const started = Deferred.makeUnsafe<void>();
+      const block = Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+      const harness = makeHarness({
+        env: { APPIMAGE: "/opt/AgentVela.AppImage" },
+        appVersion: "1.2.3",
+        installRecord: JSON.stringify({
+          fromVersion: "1.2.3",
+          targetVersion: "1.2.4",
+          startedAt: 1_000,
+        }),
+        ...(cancelled === "check"
+          ? { fetchManifest: () => block }
+          : { downloadAsset: () => block }),
+      });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(31_000);
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          if (cancelled === "download") yield* updates.check("manual");
+          const before = yield* updates.getState;
+          const running = yield* (
+            cancelled === "check" ? updates.check("manual") : updates.download
+          ).pipe(Effect.forkChild);
+          yield* Deferred.await(started);
+          yield* TestClock.adjust("5 minutes");
+          yield* Fiber.interrupt(running);
+          assert.deepEqual(yield* updates.getState, { ...before, notAppliedVersion: "1.2.4" });
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
   it.effect(
     "persists valid update mirror URLs, rejects invalid URLs, and respects managed policy",
     () => {

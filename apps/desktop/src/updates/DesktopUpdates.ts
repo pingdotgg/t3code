@@ -292,6 +292,13 @@ function shouldBroadcastDownloadProgress(
   );
 }
 
+function restoreUpdateState(
+  previous: DesktopUpdateState,
+  { notAppliedVersion }: DesktopUpdateState,
+): DesktopUpdateState {
+  return { ...previous, ...(notAppliedVersion === undefined ? {} : { notAppliedVersion }) };
+}
+
 const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
@@ -616,6 +623,9 @@ const make = Effect.gen(function* () {
           return true;
         }),
       ),
+      Effect.onInterrupt(() =>
+        updateState((s) => (s.status === "checking" ? restoreUpdateState(current, s) : s)),
+      ),
       Effect.ensuring(reservation === "acquire" ? finishUpdateAction("check") : Effect.void),
     );
   });
@@ -641,6 +651,7 @@ const make = Effect.gen(function* () {
       : yield* stateMutex.withPermits(1)(admit);
     if (decision !== "admitted") return { accepted: false, completed: false };
 
+    const beforeDownload = yield* Ref.get(updateStateRef);
     return yield* Effect.gen(function* () {
       const offered = Option.getOrThrow(yield* Ref.get(offeredReleaseRef));
       yield* updateState(reduceDesktopUpdateStateOnDownloadStart);
@@ -681,6 +692,11 @@ const make = Effect.gen(function* () {
           yield* logUpdaterError(message, { cause: describeUpdateErrorCause(error) });
           return { accepted: true, completed: false };
         }),
+      ),
+      Effect.onInterrupt(() =>
+        updateState((s) =>
+          s.status === "downloading" ? restoreUpdateState(beforeDownload, s) : s,
+        ),
       ),
       Effect.ensuring(finishUpdateAction("download")),
     );
@@ -874,10 +890,7 @@ const make = Effect.gen(function* () {
         refreshed.availableVersion === null ||
         compareSemverVersions(refreshed.availableVersion, retained.downloadedVersion) <= 0
       ) {
-        yield* updateState((s) => ({
-          ...retained,
-          ...(s.notAppliedVersion === undefined ? {} : { notAppliedVersion: s.notAppliedVersion }),
-        }));
+        yield* updateState((s) => restoreUpdateState(retained, s));
       } else {
         const download = yield* downloadAvailableUpdate(false);
         if (!download.completed) {
@@ -1057,10 +1070,7 @@ const make = Effect.gen(function* () {
         yield* Ref.set(downloadedArtifactRef, Option.none());
         const nextBase = yield* makeBaseState(persisted.settings.updateMirrorUrl);
         yield* Ref.set(desktopState.canInstallUpdates, nextBase.enabled);
-        yield* updateState((s) => ({
-          ...nextBase,
-          ...(s.notAppliedVersion === undefined ? {} : { notAppliedVersion: s.notAppliedVersion }),
-        }));
+        yield* updateState((s) => restoreUpdateState(nextBase, s));
         if (nextBase.enabled) {
           yield* checkForUpdates("mirror-change", "held");
         }

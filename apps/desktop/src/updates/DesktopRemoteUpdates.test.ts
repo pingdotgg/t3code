@@ -216,6 +216,7 @@ describe("DesktopRemoteUpdates", () => {
           requestId: "req-cancel",
         });
         yield* settle;
+        assert.equal((yield* (yield* DesktopUpdates.DesktopUpdates).getState).status, "idle");
         yield* Deferred.succeed(releaseFetch, undefined);
         yield* settle;
 
@@ -227,6 +228,48 @@ describe("DesktopRemoteUpdates", () => {
         yield* settle;
         assert.equal(harness.installCount(), 0);
         assert.isUndefined(terminalReports(reports).find((r) => r.outcome === "ready-to-install"));
+      }),
+    );
+  });
+
+  it.effect("offers the update again after a remote request is cancelled mid-download", () => {
+    const downloadStarted = Deferred.makeUnsafe<void>();
+    let blockDownload = true;
+    const harness = makeHarness({
+      env: { APPIMAGE: "/opt/AgentVela.AppImage" },
+      downloadAsset: (input) =>
+        Effect.gen(function* () {
+          if (input.onProgress) yield* input.onProgress(30);
+          yield* Deferred.succeed(downloadStarted, undefined);
+          if (blockDownload) return yield* Effect.never;
+          return `${input.targetDir}/${input.asset.fileName}`;
+        }),
+    });
+    return runRemoteUpdatesTest(harness, ({ reports, requests, cancellations }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* Queue.offer(requests, request("req-cancel-download", "1.2.4"));
+        yield* Deferred.await(downloadStarted);
+        assert.equal((yield* updates.getState).status, "downloading");
+        yield* Queue.offer(cancellations, {
+          version: 1,
+          type: "cancelDesktopUpdate",
+          requestId: "req-cancel-download",
+        });
+        yield* settle;
+        const cancelled = yield* updates.getState;
+        assert.deepEqual(
+          [cancelled.status, cancelled.availableVersion, cancelled.downloadPercent],
+          ["available", "1.2.4", null],
+        );
+
+        blockDownload = false;
+        yield* Queue.offer(requests, request("req-again", "1.2.4"));
+        yield* settle;
+        assert.deepEqual(
+          terminalReports(reports).map((r) => [r.requestId, r.outcome]),
+          [["req-again", "ready-to-install"]],
+        );
       }),
     );
   });
