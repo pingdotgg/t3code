@@ -1049,6 +1049,84 @@ it.effect("configure sets the model, then prints what the thread now uses", () =
   ),
 );
 
+it.effect("a thread link or --environment sends every call to the linked environment", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-linked-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const calls: Array<{ readonly tool: string; readonly args: Record<string, unknown> }> = [];
+    const run = (...args: ReadonlyArray<string>) =>
+      Command.runWith(threadCommand, { version: "0.0.0" })([...args, "--base-dir", baseDir]).pipe(
+        provideToolSession((tool, args) => {
+          calls.push({ tool, args });
+          return Effect.succeed({
+            structuredContent:
+              tool === "t3_pending_request"
+                ? { requestIds: [] }
+                : tool === "t3_thread_send"
+                  ? {
+                      threadId,
+                      messageId: "message-1",
+                      runId,
+                      status: "queued",
+                      delivery: "queued",
+                    }
+                  : tool === "t3_project_list"
+                    ? {
+                        projects: [{ id: "project-there", title: "There", workspaceRoot: baseDir }],
+                        nextCursor: null,
+                      }
+                    : { sequence: 1 },
+          });
+        }),
+      );
+    const link = `t3-thread://v2/env-2/${threadId}`;
+
+    yield* run("send", link, "Hello");
+    yield* run("settle", threadId, "--environment", "env-2");
+    assert.deepStrictEqual(
+      calls.map(({ tool, args }) => [tool, args.threadId, args.environmentId]),
+      [
+        ["t3_pending_request", threadId, "env-2"],
+        ["t3_thread_send", threadId, "env-2"],
+        ["t3_thread_organize", threadId, "env-2"],
+      ],
+    );
+
+    calls.length = 0;
+    const conflict = yield* run("send", link, "Hello", "--environment", "env-3").pipe(Effect.flip);
+    assert.include(String(conflict), "env-2");
+    assert.deepStrictEqual(calls, []);
+
+    // The same folder exists on both machines, but a path only ever names one here.
+    const samePath = yield* run("start", baseDir, "Hello", "--environment", "env-2").pipe(
+      Effect.flip,
+    );
+    assert.include(String(samePath), "There (project-there)");
+    assert.deepStrictEqual(
+      calls.map(({ tool, args }) => [tool, args.environmentId]),
+      [["t3_project_list", "env-2"]],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect("settle and unsettle organize the named thread and report its new state", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

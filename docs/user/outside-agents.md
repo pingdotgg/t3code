@@ -48,6 +48,7 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - Without `--worktree`, a thread starts where the project's new threads do by default. Pass `--local` to start it in the project folder even when that default is a new worktree.
+- To use a thread on a [linked environment](./remote-access.md#link-another-environment), pass its link instead of its ID, or add `--environment <id>`. `t3 environment list` shows the IDs. `t3 thread list` and `t3 thread start` also take `--environment`, with a project ID from that environment instead of a path.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `configure` changes the next turn's model. Wait for idle before switching providers.
 - `send` answers a pending question. Use `--fresh` for a new session after answering. Literal `/clear` here sends text.
