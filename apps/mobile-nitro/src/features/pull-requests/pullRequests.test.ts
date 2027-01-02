@@ -28,6 +28,7 @@ import {
   withListedPullRequests,
   withShownPullRequestStats,
 } from "./pullRequestList.ts";
+import { getCachedPullRequestDiffPages } from "../review/pullRequestDiffPages.ts";
 import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestReviewSummary, resolveMergeMethod } from "./pullRequestPresentation.ts";
 
@@ -311,6 +312,33 @@ const commit = (oid: string, committedDate: string) => ({
   oid,
   messageHeadline: oid,
   committedDate,
+});
+
+describe("getCachedPullRequestDiffPages", () => {
+  it("counts whitespace changes that hide whitespace leaves out of the rows", () => {
+    const pages = [
+      {
+        cursor: null,
+        result: {
+          patch: [
+            "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n-one\n-two\n+  one\n+three\n",
+            "diff --git a/b.ts b/b.ts\n--- a/b.ts\n+++ b/b.ts\n@@ -1 +1 @@\n-same\n+  same\n",
+          ].join(""),
+          truncated: false,
+          nextCursor: null,
+        },
+      },
+    ];
+    const parsed = getCachedPullRequestDiffPages(pages, "pr", undefined, "", true);
+    expect(parsed).toMatchObject({
+      additions: 3,
+      deletions: 3,
+      files: [
+        { path: "a.ts", additions: 2, deletions: 2 },
+        { path: "b.ts", additions: 1, deletions: 1 },
+      ],
+    });
+  });
 });
 
 describe("pullRequestReviewSummary", () => {

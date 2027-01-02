@@ -538,11 +538,13 @@ function mapRenderableFile(
   file: FileDiffMetadata,
   id: string,
   rawPatch?: string | null,
+  /** The file with its whitespace changes, which its line counts keep while the rows hide them. */
+  source = file,
 ): ReviewRenderableFile {
   const path = file.name || file.prevName || "";
   const previousPath = file.prevName || null;
-  const additions = file.hunks.reduce((total, hunk) => total + hunk.additionLines, 0);
-  const deletions = file.hunks.reduce((total, hunk) => total + hunk.deletionLines, 0);
+  const additions = source.hunks.reduce((total, hunk) => total + hunk.additionLines, 0);
+  const deletions = source.hunks.reduce((total, hunk) => total + hunk.deletionLines, 0);
   const cacheKey = file.cacheKey ?? `${previousPath ?? "none"}:${path}:${file.type}`;
 
   return {
@@ -748,6 +750,7 @@ export function buildReviewParsedDiff(
           rawFiles.get(
             `diff --git ${quoteGitPatchPath(`a/${file.name}`)} ${quoteGitPatchPath(`b/${file.name}`)}`,
           ),
+          file,
         ),
       ),
     );
