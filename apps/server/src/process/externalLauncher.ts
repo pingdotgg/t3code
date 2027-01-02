@@ -674,7 +674,9 @@ function buildFileManagerRevealPowerShellSource(target: string, parent: string):
   const literal = escapePowerShellStringLiteral(target);
   const folderClass = windowsFolderClass(parent);
   // Explorer's ordinary open/explore handlers may also be explicit defaults.
-  return String.raw`$ProgressPreference = 'SilentlyContinue'; $folderVerb = '${folderClass}', 'Folder' | ForEach-Object { $key = "Registry::HKEY_CLASSES_ROOT\$_\shell"; $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)'; if ($verb -and $verb -ne 'none') { $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction SilentlyContinue; if ($handler.DelegateExecute -ne '{11dbb47c-a525-400b-9e80-a54615a090c0}' -and $handler.'(default)' -notmatch '^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)') { $verb } } }; if ($folderVerb) { Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)} } else { Start-Process 'explorer.exe' -ArgumentList ('/select,"' + ${literal} + '"') }`;
+  // RustyFiles accepts a file via --select. Only invoke the known local install when
+  // the registered command matches it exactly. Never execute a registry command string.
+  return String.raw`$ProgressPreference = 'SilentlyContinue'; $rusty = "$env:LOCALAPPDATA\rustyfiles\current\rustyfiles.exe"; $folderVerb = '${folderClass}', 'Folder' | ForEach-Object { $key = "Registry::HKEY_CLASSES_ROOT\$_\shell"; $verb = (Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).'(default)'; if ($verb -and $verb -ne 'none') { $handler = Get-ItemProperty -LiteralPath "$key\$verb\command" -ErrorAction SilentlyContinue; if ($handler.DelegateExecute -ne '{11dbb47c-a525-400b-9e80-a54615a090c0}' -and $handler.'(default)' -notmatch '^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)') { if ($handler.'(default)' -eq ('"' + $rusty + '" "%1"')) { 'rustyfiles-select' } else { 'open' } } } }; if (@($folderVerb)[0] -eq 'rustyfiles-select' -and (Test-Path -LiteralPath $rusty -PathType Leaf)) { & $rusty --select ${literal} } elseif ($folderVerb) { Invoke-Item -LiteralPath ${escapePowerShellStringLiteral(parent)} } else { Start-Process 'explorer.exe' -ArgumentList ('/select,"' + ${literal} + '"') }`;
 }
 
 function powerShellFileManagerLaunch(
@@ -982,7 +984,21 @@ const queryWindowsRegistryValue = Effect.fn("externalLauncher.queryWindowsRegist
 const EXPLORER_DELEGATE_EXECUTE = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
 const EXPLORER_COMMAND = /^\s*"?(?:[^"]*[\\/])?explorer\.exe(?:["\s]|$)/i;
 
-type WindowsFolderHandlers = ReadonlyMap<string, "stock" | "replaced">;
+type WindowsFolderHandler = "stock" | "replaced" | "rustyfiles";
+type WindowsFolderHandlers = ReadonlyMap<string, WindowsFolderHandler>;
+
+function classifyFolderCommand(handler?: string, delegate?: string): WindowsFolderHandler {
+  if (
+    delegate?.toLowerCase() === EXPLORER_DELEGATE_EXECUTE ||
+    EXPLORER_COMMAND.test(handler ?? "")
+  ) {
+    return "stock";
+  }
+  // Let the PowerShell path recheck the full command before passing the file.
+  return /\\rustyfiles\\current\\rustyfiles\.exe" "%1"$/i.test(handler ?? "")
+    ? "rustyfiles"
+    : "replaced";
+}
 
 const windowsFolderHandlerNative = Effect.fn("externalLauncher.windowsFolderHandlerNative")(
   function* (native: WindowsNativeProbesService, folderClass: string) {
@@ -1013,10 +1029,7 @@ const windowsFolderHandlerNative = Effect.fn("externalLauncher.windowsFolderHand
     if (handlerResult._tag === "error" || delegateResult._tag === "error") return undefined;
     const handler = handlerResult._tag === "value" ? handlerResult.value.trim() : undefined;
     const delegate = delegateResult._tag === "value" ? delegateResult.value.trim() : undefined;
-    return delegate?.toLowerCase() === EXPLORER_DELEGATE_EXECUTE ||
-      EXPLORER_COMMAND.test(handler ?? "")
-      ? ("stock" as const)
-      : ("replaced" as const);
+    return classifyFolderCommand(handler, delegate);
   },
 );
 
@@ -1039,10 +1052,7 @@ const windowsFolderHandler = Effect.fn("externalLauncher.windowsFolderHandler")(
     ],
     { concurrency: "unbounded" },
   );
-  return delegate?.toLowerCase() === EXPLORER_DELEGATE_EXECUTE ||
-    EXPLORER_COMMAND.test(handler ?? "")
-    ? "stock"
-    : "replaced";
+  return classifyFolderCommand(handler, delegate);
 });
 
 // Stock Windows answers "none"; any other verb may be a replacement file manager. A class whose
@@ -1172,6 +1182,9 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
         // the desktop app selects the file in the running Explorer instead.
         if (yield* revealInDesktopApp(normalizeWindowsFileManagerPath(launch.target))) return;
         return yield* revealWindowsItem(launch.target);
+      }
+      if (ownClass === "rustyfiles" || (ownClass !== "replaced" && folder === "rustyfiles")) {
+        return yield* launchEditorProcess(launch);
       }
       // A replacement manager opens the parent like the PowerShell reveal's Invoke-Item, without
       // paying PowerShell's startup on every reveal.
