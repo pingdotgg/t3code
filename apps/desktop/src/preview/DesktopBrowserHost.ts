@@ -724,6 +724,7 @@ export const make = Effect.gen(function* () {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
           const accept = params["accept"] === true;
+          if (accept && annotated(blocked.method)) throw new Error(ANNOTATING_MESSAGE);
           if (accept) blocked.state = "approved";
           else tab.leave = null;
           tab.relay?.event("Page.javascriptDialogClosed", { result: accept, userInput: "" }, "");

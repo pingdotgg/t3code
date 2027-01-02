@@ -1369,7 +1369,8 @@ describe("DesktopBrowserHost", () => {
       Effect.gen(function* () {
         const host = yield* DesktopBrowserHost.make;
         const debuggee = makeDebuggee();
-        host.attach(key, debuggee.tab);
+        let annotating = false;
+        host.attach(key, { ...debuggee.tab, annotating: () => annotating });
         const dialogEvents: Array<string> = [];
         yield* host.events.pipe(
           Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
@@ -1417,6 +1418,13 @@ describe("DesktopBrowserHost", () => {
         yield* reload(20);
         yield* settle;
         expect(debuggee.blockUnload()).toBe(false);
+        // Not while the person at the window annotates the page: leaving would discard it.
+        annotating = true;
+        yield* answer(22, true);
+        yield* settle;
+        expect(dialogEvents).toHaveLength(3);
+        expect(debuggee.reloads()).toBe(2);
+        annotating = false;
         yield* answer(21, true);
         yield* settle;
         expect(dialogEvents).toEqual(["Opening", "Closed", "Opening", "Closed"]);
