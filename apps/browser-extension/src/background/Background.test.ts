@@ -1575,5 +1575,13 @@ it.effect("the store build looks at no page and pairs with nothing until the use
     yield* storage.local.written(({ key }) => key === "agreed");
     const restarted = yield* startWorkerOn(storage);
     assert.isUndefined((yield* now(restarted)).asksConsent);
+    assert.lengthOf((yield* now(restarted)).environments, 1);
+
+    // As when the browser could not save the answer: what was paired must not connect.
+    yield* Effect.promise(() => storage.local.area.remove("agreed"));
+    const unanswered = yield* startWorkerOn(storage);
+    assert.isTrue((yield* now(unanswered)).asksConsent);
+    assert.deepStrictEqual((yield* now(unanswered)).environments, []);
+    assert.deepStrictEqual(unanswered.requests, []);
   }).pipe(Effect.provideService(WorkerState.AsksConsent, true)),
 );

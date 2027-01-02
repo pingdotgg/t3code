@@ -217,6 +217,10 @@ const make = Effect.gen(function* () {
   const dismissed = KeyValueStore.toSchemaStore(session, DismissedOrigins);
   const random = yield* SecureRandom.SecureRandom;
 
+  const agreed =
+    !(yield* AsksConsent) ||
+    (yield* store.get(AGREED_KEY).pipe(Effect.orElseSucceed(() => undefined))) !== undefined;
+
   // Storage that cannot be read starts the extension over rather than stopping it.
   const nothingPaired: typeof Paired.Type = { environments: [] };
   const { environments, removedEnvironments = [] } = yield* paired.get(PAIRED_KEY).pipe(
@@ -252,14 +256,10 @@ const make = Effect.gen(function* () {
     .get(BROWSER_NAME_KEY)
     .pipe(Effect.orElseSucceed(() => undefined));
 
-  const agreed =
-    !(yield* AsksConsent) ||
-    (yield* store.get(AGREED_KEY).pipe(Effect.orElseSucceed(() => undefined))) !== undefined;
-
   const ref = yield* SubscriptionRef.make<State>({
-    ...restored,
+    // Without the agreement nothing paired counts, or it would connect before the user is asked.
+    ...(agreed ? { ...restored, environments } : { ...NO_AGENTS, environments: [] }),
     agreed,
-    environments,
     removedEnvironments,
     browserName: browserName ?? null,
     pairingOffers: [],
