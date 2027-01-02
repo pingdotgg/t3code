@@ -1029,6 +1029,35 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         `${table} is not read through ${index}`,
       );
     }
+    // A full read takes its order from the index, so payloads never spill into a temporary sort.
+    // Filters with a narrower index keep it instead of walking every subagent for that order.
+    for (const [filter, index, sorts] of [
+      [undefined, "subagents_thread_idx (thread_id=?)", false],
+      [{ subagentStatuses: ["running"] }, "subagents_settled_idx (thread_id=? AND status=?)", true],
+      [
+        {
+          subagentRemoteResult: {
+            environmentId: EnvironmentId.make("env:idle-compaction"),
+            threadId,
+            runId: found.runs[0]!.id,
+          },
+        },
+        "subagents_remote_result_idx (thread_id=? AND <expr>=?",
+        true,
+      ],
+    ] as const) {
+      const traced = traceSqlStatements();
+      yield* store
+        .getThreadRecords(threadId, ["subagents"], filter)
+        .pipe(Effect.withTracer(traced.tracer));
+      const plan = (yield* queryPlan(
+        traced.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_subagents AS subagent"),
+        ),
+      )).join("\n");
+      assert.include(plan, index);
+      assert.equal(plan.includes("TEMP B-TREE"), sorts, plan);
+    }
     // The filters every command reads with seek the rows they keep, not every row of the thread.
     const command = traceSqlStatements();
     yield* store
@@ -5454,16 +5483,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const now = yield* DateTime.now;
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:bounded-sql-history");
-      // The raw SQL edits below stand in for committed writes, which always append a thread event.
-      let revision = 0;
+      // A projection commit also advances the thread's durable head.
       const committed = <A, E, R>(read: Effect.Effect<A, E, R>) =>
-        sql`INSERT INTO orchestration_events (
-          event_id, aggregate_kind, stream_id, stream_version, event_type,
-          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-        ) VALUES (
-          ${`event:bounded-sql-history:revision:${++revision}`}, 'thread', ${threadId}, ${revision},
-          'turn-item.updated', ${nowIso}, 'user', '{}', '{}', 2
-        )`.pipe(Effect.andThen(read));
+        sql`UPDATE orchestration_v2_projection_threads SET last_sequence=last_sequence+1 WHERE thread_id=${threadId}`.pipe(
+          Effect.andThen(read),
+        );
       const historyPage = (...args: Parameters<typeof projectionStore.getThreadHistoryPage>) =>
         committed(projectionStore.getThreadHistoryPage(...args));
       yield* projectionStore.apply(
