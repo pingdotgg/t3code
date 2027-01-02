@@ -3427,10 +3427,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ) {
             activation.wakeObjective = undefined;
           }
-          if (goal?.status !== "paused") {
+          const cached = goalsByNativeThread.get(nativeThreadId);
+          if (
+            goal?.status !== "paused" ||
+            (cached != null && cached.objective !== goal.objective)
+          ) {
             goalsPausedForWake.delete(nativeThreadId);
           } else if (
-            !goalsByNativeThread.has(nativeThreadId) &&
+            cached === undefined &&
             previous?.status === "paused" &&
             previous.resumeOnWake === true &&
             previous.objective === goal.objective
@@ -10095,6 +10099,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // A goal already blocked before `/goal resume` is the one the user asked to reactivate.
             const goalAfterStart = goalsByNativeThread.get(threadId);
             if (goalAfterStart !== goalBeforeStart && goalAfterStart?.status === "blocked") return;
+            if (
+              turnInput.usageLimitContinuationOfRunId !== undefined &&
+              goalBeforeStart?.status === "usage_limited" &&
+              (goalAfterStart?.status !== "usage_limited" ||
+                goalAfterStart.objective !== goalBeforeStart.objective)
+            )
+              return;
             const { goal } = yield* client
               .request("thread/goal/set", { threadId, status: "active" })
               .pipe(withAppServerDeadline("thread/goal/set"));
@@ -10192,36 +10203,35 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Codex reports a thread's goal after it answers the load, so the report can still be in
         // flight. Reading the goal also delivers a turn Codex started before it answers the read.
         // A failed read leaves the goal unknown, and it fails: an unknown goal is not an absent one.
-        const readUnreportedGoal = (
+        const readNativeGoal = (
           threadId: string,
           previous?: OrchestrationV2ProviderGoal | null,
+          refresh = false,
         ) =>
-          Effect.suspend(() =>
-            goalsByNativeThread.has(threadId)
-              ? Effect.void
-              : client.request("thread/goal/get", { threadId }).pipe(
-                  withAppServerDeadline("thread/goal/get"),
-                  // A Codex without goals has none to read.
-                  Effect.catchIf(isCodexGoalsUnsupportedError, () =>
-                    Effect.succeed({ goal: null }),
-                  ),
-                  Effect.flatMap(({ goal }) => {
-                    if (goalsByNativeThread.has(threadId)) return Effect.void;
-                    recordNativeGoal(
-                      threadId,
-                      goal == null ? null : providerGoalFromCodex(goal),
-                      previous,
-                    );
-                    return emitGoalUpdate(threadId);
-                  }),
-                  // A report that arrived during a failed read is the answer. A read with no answer
-                  // retired the session, and that still fails.
-                  Effect.catchIf(
-                    () => !retired && goalsByNativeThread.has(threadId),
-                    () => Effect.void,
-                  ),
-                ),
-          );
+          Effect.suspend(() => {
+            const cached = goalsByNativeThread.get(threadId);
+            if (cached === null || (!refresh && cached !== undefined)) return Effect.void;
+            const goalWasUpdated = () => goalsByNativeThread.get(threadId) !== cached;
+            return client.request("thread/goal/get", { threadId }).pipe(
+              withAppServerDeadline("thread/goal/get"),
+              // A Codex without goals has none to read.
+              Effect.catchIf(isCodexGoalsUnsupportedError, () => Effect.succeed({ goal: null })),
+              Effect.flatMap(({ goal }) => {
+                if (goalWasUpdated()) return Effect.void;
+                recordNativeGoal(
+                  threadId,
+                  goal == null ? null : providerGoalFromCodex(goal),
+                  previous,
+                );
+                return emitGoalUpdate(threadId);
+              }),
+              // A report during the request can answer it, even if the RPC subsequently fails.
+              Effect.catchIf(
+                () => !retired && goalWasUpdated(),
+                () => Effect.void,
+              ),
+            );
+          });
 
         /**
          * Ends a restart load whose run did not take the goal over, so the goal pauses like it
@@ -10244,7 +10254,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           }
           goalUpdatesHeld.add(threadId);
           yield* Effect.gen(function* () {
-            yield* readUnreportedGoal(threadId);
+            yield* readNativeGoal(threadId);
             // The read took time: a retry of the run can own the load by now.
             if (!owned()) return;
             if (goalsByNativeThread.get(threadId)?.status === "active") {
@@ -10300,7 +10310,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             return false;
           }
           // A turn Codex started on load must stop before this one.
-          yield* readUnreportedGoal(threadId);
+          yield* readNativeGoal(threadId);
           return true;
         });
 
@@ -10968,10 +10978,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 !continuation &&
                 nativeThreadId != null &&
                 ((projectedGoal?.status === "paused" && projectedGoal.resumeOnWake === true) ||
-                  (resumesLimitedGoal && projectedGoal != null))
+                  (resumesLimitedGoal &&
+                    (projectedGoal != null || goalsByNativeThread.get(nativeThreadId) != null)))
               ) {
-                // The persisted status may predate the limit notification.
-                yield* readUnreportedGoal(nativeThreadId, projectedGoal);
+                // Another client can pause the goal while this thread is unloaded.
+                yield* readNativeGoal(nativeThreadId, projectedGoal, resumesLimitedGoal);
               }
               if (!continuation && nativeThreadId != null) {
                 const goalStatus = goalsByNativeThread.get(nativeThreadId)?.status;

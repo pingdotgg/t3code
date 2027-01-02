@@ -8057,13 +8057,20 @@ describe("CodexAdapter native goals", () => {
     (scenario) =>
       Effect.gen(function* () {
         const recovering = scenario === "usage-limit recovery";
+        const activated = yield* Deferred.make<void>();
         const { harness, thread, controller } = yield* openCodexHarness({
           scenario: `goal-continuation-${scenario}`,
           client: {
             onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get" && recovering) {
+                const { threadId } = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(threadId, "usageLimited") });
+              }
               if (method === "thread/goal/set") {
                 const p = params as { readonly threadId: string; readonly status?: string };
-                return Effect.succeed({ goal: codexGoal(p.threadId, p.status ?? "active") });
+                return (
+                  p.status === "active" ? Deferred.succeed(activated, undefined) : Effect.void
+                ).pipe(Effect.as({ goal: codexGoal(p.threadId, p.status ?? "active") }));
               }
               return fallback();
             },
@@ -8079,6 +8086,7 @@ describe("CodexAdapter native goals", () => {
                   });
                   return;
                 }
+                if (recovering) yield* Deferred.await(activated);
                 const nextTurnId = "goal-follow-up";
                 yield* controller.emitGoalUpdated({ threadId, turnId, status: "active" });
                 yield* controller.completeTurn({ threadId, turnId, status: "completed" });
@@ -8115,7 +8123,10 @@ describe("CodexAdapter native goals", () => {
         );
         if (recovering) {
           const requests = controller.requests();
-          assert.isFalse(requests.some((request) => request.method === "thread/goal/get"));
+          assert.lengthOf(
+            requests.filter((request) => request.method === "thread/goal/get"),
+            1,
+          );
           assert.isTrue(
             requests.some(
               (request) =>
@@ -8126,6 +8137,89 @@ describe("CodexAdapter native goals", () => {
         }
         assert.notInclude(providerGoals(harness), "paused");
         assert.equal(providerGoals(harness).at(-1), "complete");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
+    "while unloaded",
+    "during goal read",
+    "during turn start",
+    "goals disabled",
+  ] as const)(
+    "does not reactivate a cached usage-limited goal after a native change (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        let starts = 0;
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `stale-limited-goal-${scenario}`,
+          client: {
+            onRequest: (method, params, ctrl, fallback) => {
+              const threadId = (params as { readonly threadId: string } | undefined)?.threadId;
+              if (threadId === undefined) return fallback();
+              if (method === "thread/goal/get") {
+                if (scenario === "goals disabled") {
+                  return Effect.fail(codexRpcError(method, -32600, "goals feature is disabled"));
+                }
+                const goal = codexGoal(
+                  threadId,
+                  scenario === "while unloaded" ? "paused" : "usageLimited",
+                );
+                if (scenario === "during goal read") {
+                  return ctrl
+                    .emitGoalUpdated({ threadId, status: "paused" })
+                    .pipe(Effect.as({ goal }));
+                }
+                return Effect.succeed({ goal });
+              }
+              if (method === "turn/start" && ++starts === 2 && scenario === "during turn start") {
+                return ctrl
+                  .emitGoalUpdated({ threadId, status: "paused" })
+                  .pipe(Effect.andThen(fallback()));
+              }
+              if (method === "thread/goal/set") {
+                return ctrl
+                  .schedule(ctrl.emitGoalUpdated({ threadId, status: "complete" }))
+                  .pipe(Effect.as({ goal: codexGoal(threadId, "active") }));
+              }
+              return fallback();
+            },
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                if (turnId === "fake-codex-turn-1") {
+                  yield* controller.emitGoalUpdated({ threadId, turnId, status: "usageLimited" });
+                  yield* controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: "failed",
+                    error: { message: "Limit reached.", codexErrorInfo: "usageLimitExceeded" },
+                  });
+                  return;
+                }
+                yield* controller.completeTurn({ threadId, turnId });
+              }),
+          },
+        });
+        const limited = yield* thread.turn("Start the goal");
+        assert.equal(limited.terminal.failure?.class, "usage_limit");
+        assert.equal(thread.currentProviderThread().goal?.status, "usage_limited");
+        assert.isFalse(
+          controller.requests().some((request) => request.method === "thread/goal/get"),
+        );
+        yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+        yield* thread.resume();
+
+        const resumed = yield* thread.turn("Continue where you left off.", {
+          usageLimitContinuationOfRunId: limited.turn.runId,
+        });
+        assert.equal(resumed.terminal.status, "completed");
+        const goal = thread.currentProviderThread().goal;
+        assert.equal(goal?.status ?? null, scenario === "goals disabled" ? null : "paused");
+        const requests = controller.requests();
+        assert.lengthOf(
+          requests.filter((request) => request.method === "thread/goal/get"),
+          1,
+        );
+        assert.isFalse(requests.some((request) => request.method === "thread/goal/set"));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
@@ -8575,7 +8669,9 @@ describe("CodexAdapter native goals", () => {
             onRequest: (method, params, ctrl, fallback) => {
               const { threadId, status } = params as { threadId: string; status: string };
               if (method === "thread/goal/get") {
-                return Effect.succeed({ goal: newGoal ? null : codexGoal(threadId, "paused") });
+                return Effect.succeed({
+                  goal: newGoal && starts === 0 ? null : codexGoal(threadId, "paused"),
+                });
               }
               if (method === "thread/goal/set") {
                 return (
