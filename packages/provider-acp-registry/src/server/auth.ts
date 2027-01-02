@@ -138,6 +138,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             spawn,
             cwd: options.cwd,
             authenticateOnAuthRequired: false,
+            interruptCancelledRequests: true,
             clientCapabilities: {
               auth: { terminal: Option.isSome(pty) },
               elicitation: { url: {} },
@@ -319,6 +320,7 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
         const runtime = yield* makeRuntime(resolved.spawn).pipe(
           Effect.provideService(Scope.Scope, runtimeScope),
         );
+        let shownConsent: Deferred.Deferred<boolean> | undefined;
         yield* runtime.handleElicitation((request) =>
           Effect.gen(function* () {
             if (
@@ -333,16 +335,21 @@ export const makeAcpRegistryAuth = Effect.fn("makeAcpRegistryAuth")(function* (o
             const id = request.elicitationId.trim();
             if (!url || !id || id.length > 128) return { action: "decline" } as const;
             const consent = yield* Deferred.make<boolean>();
-            yield* context.setInteraction(
-              { type: "browser", id, url, requiresConsent: true },
-              (response) =>
+            shownConsent = consent;
+            const accepted = yield* context
+              .setInteraction({ type: "browser", id, url, requiresConsent: true }, (response) =>
                 response.type === "browser"
                   ? Deferred.succeed(consent, response.action === "accept").pipe(Effect.asVoid)
                   : Effect.void,
-            );
-            return (yield* Deferred.await(consent))
-              ? ({ action: "accept" } as const)
-              : ({ action: "decline" } as const);
+              )
+              .pipe(
+                Effect.andThen(Deferred.await(consent)),
+                // The agent withdrew this link; a newer one it asked for stays.
+                Effect.onInterrupt(() =>
+                  shownConsent === consent ? context.verifying : Effect.void,
+                ),
+              );
+            return accepted ? ({ action: "accept" } as const) : ({ action: "decline" } as const);
           }),
         );
         const initialized = yield* runtime
