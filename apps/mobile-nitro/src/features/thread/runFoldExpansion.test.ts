@@ -276,4 +276,103 @@ describe("runFoldExpansion", () => {
     expect([...controller.getState().expandedRuns]).toEqual([readerRunId]);
     controller.dispose();
   });
+
+  it("clears obsolete failures and invalidates in-flight loads when anchors leave or change", async () => {
+    const runId = RunId.make("run-reconnect");
+    const pending: Array<(ok: boolean) => void> = [];
+    const requested: string[] = [];
+    const stateChanges: RunFoldExpansionState[] = [];
+    const controller = createRunFoldExpansionController({
+      loadAnchor: (workAnchorId) => {
+        requested.push(workAnchorId);
+        return new Promise<boolean>((resolve) => {
+          pending.push(resolve);
+        });
+      },
+      onStateChange: (next) => {
+        stateChanges.push(next);
+      },
+    });
+
+    const foldA = makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor-a"] });
+    const foldB = makeFoldEntry(runId, { expanded: true, deferredWorkItemIds: ["anchor-b"] });
+    const hydrated = makeFoldEntry(runId, { expanded: true });
+
+    // 1. Fail on anchor-a, drop the run on reconnect, then restore it expanded.
+    controller.toggle(runId, foldA.deferredWorkItemIds);
+    expect(requested).toEqual(["anchor-a"]);
+    pending.shift()!(false);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(foldA, controller.getState().failedAnchorsByRun)).toBe(true);
+
+    const changesBeforeDrop = stateChanges.length;
+    controller.syncPresentedFolds([]);
+    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+    expect(stateChanges.length).toBe(changesBeforeDrop + 1);
+    // Syncing again with nothing left to prune does not emit another state update.
+    controller.syncPresentedFolds([]);
+    expect(stateChanges.length).toBe(changesBeforeDrop + 1);
+
+    controller.syncPresentedFolds([foldA]);
+    expect(requested).toEqual(["anchor-a", "anchor-a"]);
+    expect(isRunFoldLoadFailed(foldA, controller.getState().failedAnchorsByRun)).toBe(false);
+
+    // 2. While anchor-a is in flight, hydrate it away; a late failure must not stick.
+    controller.syncPresentedFolds([hydrated]);
+    pending.shift()!(false);
+    await drainPromises();
+    expect(controller.getState().expandedRuns.has(runId)).toBe(true);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    // Re-deferring anchor-a reloads it fresh instead of showing the dropped failure.
+    controller.syncPresentedFolds([foldA]);
+    expect(requested).toEqual(["anchor-a", "anchor-a", "anchor-a"]);
+    expect(isRunFoldLoadFailed(foldA, controller.getState().failedAnchorsByRun)).toBe(false);
+
+    // 3. Switching anchors invalidates the previous in-flight load and loads the new anchor.
+    controller.syncPresentedFolds([foldB]);
+    expect(requested).toEqual(["anchor-a", "anchor-a", "anchor-a", "anchor-b"]);
+    pending.shift()!(false);
+    await drainPromises();
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    // Fail on anchor-b, then switch back to anchor-a: old failure clears and anchor-a reloads.
+    pending.shift()!(false);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(foldB, controller.getState().failedAnchorsByRun)).toBe(true);
+    controller.syncPresentedFolds([foldA]);
+    expect(requested).toEqual(["anchor-a", "anchor-a", "anchor-a", "anchor-b", "anchor-a"]);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    // 4. Dropping a run with an in-flight request and restoring it ignores the older request.
+    controller.syncPresentedFolds([]);
+    controller.syncPresentedFolds([foldA]);
+    expect(requested).toEqual([
+      "anchor-a",
+      "anchor-a",
+      "anchor-a",
+      "anchor-b",
+      "anchor-a",
+      "anchor-a",
+    ]);
+    pending.shift()!(false);
+    await drainPromises();
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    // Fail the current request, hydrate it away, then re-defer anchor-a.
+    pending.shift()!(false);
+    await drainPromises();
+    expect(isRunFoldLoadFailed(foldA, controller.getState().failedAnchorsByRun)).toBe(true);
+    controller.syncPresentedFolds([hydrated]);
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+    controller.syncPresentedFolds([foldA]);
+    expect(requested).toHaveLength(7);
+    expect(isRunFoldLoadFailed(foldA, controller.getState().failedAnchorsByRun)).toBe(false);
+    pending.shift()!(true);
+    await drainPromises();
+    expect(controller.getState().failedAnchorsByRun.size).toBe(0);
+
+    controller.dispose();
+  });
 });
