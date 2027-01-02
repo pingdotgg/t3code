@@ -219,7 +219,7 @@ function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
   }
   return (
     // As tall as the menu row it takes turns with, so picking a count moves nothing.
-    <View className="min-h-18 flex-row items-center gap-3 px-4 py-3">
+    <View className="min-h-18 flex-row items-center gap-3 px-4 py-1">
       <View className="size-6" />
       <View className="min-w-0 flex-1 gap-1">
         <Text textRole="body" className="text-foreground">
