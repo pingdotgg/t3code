@@ -124,6 +124,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -3474,6 +3475,36 @@ const make = Effect.gen(function* () {
       const turnItemId = TurnItemId.make(
         `turn-item:secret-request:${stablePart(threadId)}:${stablePart(key)}`,
       );
+      // The key alone names the card, so a replay under it would hand another secret's answer back.
+      if (input.clientRequestId !== undefined) {
+        const asked = yield* threadManagement
+          .getThreadRecords(threadId, ["turnItems"], {
+            turnItemRunIds: [runId],
+            turnItemTypes: ["secret_request"],
+            messageRoles: [],
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to read the secret request: ${errorMessage(error)}`,
+              ),
+            ),
+          );
+        const card = asked.turnItems.find((candidate) => candidate.id === turnItemId);
+        if (
+          card?.type === "secret_request" &&
+          (card.label !== input.label ||
+            card.reason !== input.reason ||
+            card.url !== input.url ||
+            !Equal.equals(card.fields, input.fields))
+        ) {
+          return yield* failure(
+            "invalid_request",
+            `clientRequestId ${input.clientRequestId} was already used for a different secret request. Use a new clientRequestId.`,
+          );
+        }
+      }
       const record = (secretStatus: "pending" | "cancelled") =>
         threadManagement
           .dispatch({

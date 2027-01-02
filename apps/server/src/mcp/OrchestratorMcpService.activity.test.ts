@@ -19,9 +19,16 @@ import type {
   OrchestrationV2ThreadShell,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
-import { OrchestratorMcpThreadReadPage } from "@t3tools/contracts/orchestratorMcp";
+import {
+  type OrchestratorMcpRequestSecretInput,
+  OrchestratorMcpThreadReadPage,
+} from "@t3tools/contracts/orchestratorMcp";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import { SECRET_FILE_NOTE, SECRET_REQUEST_UNSAVED_NOTE } from "@t3tools/contracts/secretRequest";
+import {
+  SECRET_FILE_NOTE,
+  SECRET_REQUEST_UNSAVED_NOTE,
+  type SecretRequestAnswerInput,
+} from "@t3tools/contracts/secretRequest";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
   expandAssistantCitationsForProvider,
@@ -43,6 +50,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { descriptorOf } from "../peer/PeerLinks.testkit.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -1653,6 +1661,139 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         });
         yield* TestClock.adjust("500 millis");
         expect(yield* Fiber.join(stopped)).toMatchObject({ status: "cancelled" });
+      }).pipe(
+        Effect.provide(
+          layerService({
+            dispatch: (command) =>
+              threads
+                .dispatch(command)
+                .pipe(
+                  Effect.tap(() =>
+                    command.type === "secret_request.record" && command.secretStatus === "pending"
+                      ? Queue.offer(cards, command)
+                      : Effect.void,
+                  ),
+                ),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("requestSecret refuses a clientRequestId already used for a different secret", () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread-mcp-secret-reused-key");
+      const scope = { ...makeScope(), thread: { ...makeScope().thread!, threadId } };
+      const run = {
+        ...makeRun({ id: RunId.make("run-mcp-secret-reused-key"), ordinal: 1, status: "running" }),
+        threadId,
+        rootNodeId: taskId,
+      };
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      yield* store.apply({
+        id: EventId.make("event-mcp-secret-reused-key-thread"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: idleThreadProjection(makeShell({ threadId, title: "Parent" })).thread,
+      });
+      yield* store.apply({
+        id: EventId.make("event-mcp-secret-reused-key-run"),
+        type: "run.created",
+        threadId,
+        occurredAt: now,
+        payload: run,
+      });
+
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const secrets = yield* SecretRequests.SecretRequests;
+      const cards = yield* Queue.unbounded<SecretRequestRecord>();
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const github = {
+          label: "GitHub token",
+          reason: "Pushes the release branch.",
+          url: "https://github.com/settings/tokens",
+        };
+        const login = {
+          label: "Staging login",
+          reason: "Signs in the QA account.",
+          fields: [
+            { name: "email", label: "Email", secret: false },
+            { name: "password", label: "Password" },
+          ],
+          clientRequestId: "login",
+        };
+        const answerCard = (
+          request: OrchestratorMcpRequestSecretInput,
+          answer: SecretRequestAnswerInput["answer"],
+        ) =>
+          Effect.gen(function* () {
+            const asked = yield* service
+              .requestSecret(scope, request)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            const card = yield* Queue.take(cards);
+            yield* secrets.answer({ threadId, turnItemId: card.turnItemId, answer });
+            yield* TestClock.adjust("500 millis");
+            return yield* Fiber.join(asked);
+          });
+        const declined = yield* answerCard(
+          { ...github, clientRequestId: "declined" },
+          { type: "decline" },
+        );
+        expect(declined).toMatchObject({ status: "declined" });
+        const saved = yield* answerCard(
+          { ...github, clientRequestId: "saved" },
+          { type: "save", secret: "ghp_first" },
+        );
+        expect(saved).toMatchObject({ status: "saved" });
+        const loginDeclined = yield* answerCard(login, { type: "decline" });
+
+        // Each changes one part of the GitHub token request but keeps its clientRequestId.
+        const changes = {
+          label: { label: "OpenAI API key" },
+          reason: { reason: "Runs the nightly evals." },
+          url: { url: "https://platform.openai.com/api-keys" },
+          fields: { fields: [{ name: "api_key", label: "API key" }] },
+        };
+        const outcomes = yield* Effect.forEach(["declined", "saved"], (clientRequestId) =>
+          Effect.forEach(Object.entries(changes), ([changed, change]) =>
+            service.requestSecret(scope, { ...github, ...change, clientRequestId }).pipe(
+              Effect.match({
+                onFailure: (error) => `${clientRequestId}, ${changed}: ${error.code}`,
+                onSuccess: (result) =>
+                  `${clientRequestId}, ${changed}: answered ${JSON.stringify(result)}`,
+              }),
+            ),
+          ),
+        );
+        expect(outcomes.flat()).toEqual([
+          "declined, label: invalid_request",
+          "declined, reason: invalid_request",
+          "declined, url: invalid_request",
+          "declined, fields: invalid_request",
+          "saved, label: invalid_request",
+          "saved, reason: invalid_request",
+          "saved, url: invalid_request",
+          "saved, fields: invalid_request",
+        ]);
+        const refused = yield* service
+          .requestSecret(scope, { ...github, label: "OpenAI API key", clientRequestId: "saved" })
+          .pipe(Effect.flip);
+        expect(refused.message).toBe(
+          "clientRequestId saved was already used for a different secret request. Use a new clientRequestId.",
+        );
+        // Refused before recording, so no card opened for the other secret.
+        expect(yield* Queue.size(cards)).toBe(0);
+
+        // The same request again is a retry and still gets the first answer.
+        expect(
+          yield* service.requestSecret(scope, { ...github, clientRequestId: "declined" }),
+        ).toEqual(declined);
+        expect(
+          yield* service.requestSecret(scope, { ...github, clientRequestId: "saved" }),
+        ).toEqual(saved);
+        expect(yield* service.requestSecret(scope, login)).toEqual(loginDeclined);
       }).pipe(
         Effect.provide(
           layerService({
