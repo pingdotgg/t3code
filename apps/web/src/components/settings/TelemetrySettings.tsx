@@ -5,12 +5,14 @@ import {
   initialRaiseSelection,
   OFF_CONFIRMATION,
   planTelemetryChange,
+  telemetryChangeStep,
   TIER_DESCRIPTIONS,
   TIER_LABELS,
   TIERS,
   type TelemetryChangeResult,
   type TelemetryHost,
 } from "~/lib/telemetryFleet.logic";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { TelemetryTier } from "@t3tools/contracts/settings";
 import { T, useGT, useMessages } from "gt-react";
 import { useState, useSyncExternalStore } from "react";
@@ -111,9 +113,14 @@ function useFailedNames() {
  */
 function TelemetryChangeDialog({
   tier,
+  apply,
   onClose,
 }: {
   readonly tier: TelemetryTier;
+  readonly apply: (
+    tier: TelemetryTier,
+    selectedRaises: ReadonlySet<EnvironmentId>,
+  ) => Promise<TelemetryChangeResult>;
   /** Receives the names the change did not reach, or none when it was cancelled. */
   readonly onClose: (failed: ReadonlyArray<string>) => void;
 }) {
@@ -141,8 +148,7 @@ function TelemetryChangeDialog({
     .join(", ");
   const confirm = () => {
     setSaving(true);
-    void telemetryFleet
-      .apply(tier, { selectedRaises: selected })
+    void apply(tier, selected)
       .then((result) => onClose(failedNames(result)))
       .finally(() => setSaving(false));
   };
@@ -205,6 +211,9 @@ function TelemetryChangeDialog({
   );
 }
 
+/** How long a host has to report a level it saved before the row lists it as different. */
+const HOST_REPORT_MS = 400;
+
 /** The telemetry level of this device and the hosts it reaches. */
 export function TelemetrySettings() {
   const gt = useGT();
@@ -212,6 +221,12 @@ export function TelemetrySettings() {
   const setting = useSearchableSetting();
   const failedNames = useFailedNames();
   const loaded = useLocalTelemetryTier();
+  // Saving a reduction clears the retry without changing the level already shown.
+  const unsaved = useSyncExternalStore(
+    telemetryFleet.subscribeLocalTier,
+    telemetryFleet.hasUnsavedReduction,
+    () => false,
+  );
   // Settings that cannot be read send nothing. The control shows Off and stays usable, so the
   // user can still lower their hosts.
   const unreadable = useClientSettingsHydrationStatus() === "failed";
@@ -223,21 +238,21 @@ export function TelemetrySettings() {
   const hosts = useAtomValue(telemetryFleet.hostsAtom);
   const [confirming, setConfirming] = useState<TelemetryTier | null>(null);
   const [failed, setFailed] = useState<ReadonlyArray<string>>([]);
+  const [pendingSaves, setPendingSaves] = useState(0);
 
-  const choose = (next: TelemetryTier) => {
-    setFailed([]);
-    const step = telemetryFleet.changeStep(next);
-    if (step === "confirm_off" || step === "review") setConfirming(next);
-    else if (step === "apply") {
-      void telemetryFleet
-        .apply(next, {
-          selectedRaises: new Set(fullTelemetryTargets(hosts).map((host) => host.environmentId)),
-        })
-        .then((result) => setFailed(failedNames(result)));
-    }
-  };
+  // The hosts each running change writes that were not listed when it began. This device shows the
+  // new level first, so they differ until they report it. They are not listed, or raised, until then.
+  const [writing, setWriting] = useState<ReadonlyArray<ReadonlySet<EnvironmentId>>>([]);
+  const visibleHosts =
+    writing.length === 0
+      ? hosts
+      : hosts.filter(
+          (host) =>
+            host.status?.effectiveTier === tier ||
+            !writing.some((ids) => ids.has(host.environmentId)),
+        );
   // Only the computers that are not at this device's level need a line.
-  const differing = hosts.filter(
+  const differing = visibleHosts.filter(
     (host) =>
       host.status !== undefined &&
       // A paused computer sends nothing yet, so it is listed also at this level.
@@ -246,7 +261,36 @@ export function TelemetrySettings() {
   // The menu cannot pick the level it shows, so this applies it again: to a computer that still
   // differs, or to this device after a save that failed.
   const canApplyAgain =
-    lock === null && tier !== null && telemetryFleet.changeStep(tier) !== "none";
+    lock === null &&
+    tier !== null &&
+    telemetryChangeStep(tier, loaded, visibleHosts, unsaved && pendingSaves === 0) !== "none";
+
+  const apply = async (next: TelemetryTier, selectedRaises: ReadonlySet<EnvironmentId>) => {
+    const ids = new Set(
+      planTelemetryChange(next, hosts, selectedRaises)
+        .writes.filter(({ host }) => !differing.includes(host))
+        .map(({ host }) => host.environmentId),
+    );
+    setPendingSaves((count) => count + 1);
+    setWriting((current) => [...current, ids]);
+    const result = await telemetryFleet.apply(next, { selectedRaises });
+    const settle = () => setWriting((current) => current.filter((other) => other !== ids));
+    setPendingSaves((count) => count - 1);
+    if (result.localSaved && result.failed.length === 0) setTimeout(settle, HOST_REPORT_MS);
+    else settle();
+    return result;
+  };
+  const choose = (next: TelemetryTier) => {
+    setFailed([]);
+    const step = telemetryFleet.changeStep(next);
+    if (step === "confirm_off" || step === "review") setConfirming(next);
+    else if (step === "apply") {
+      void apply(
+        next,
+        new Set(fullTelemetryTargets(visibleHosts).map((host) => host.environmentId)),
+      ).then((result) => setFailed(failedNames(result)));
+    }
+  };
 
   return (
     <SettingsRow
@@ -301,7 +345,12 @@ export function TelemetrySettings() {
           ) : null}
           {differing.length > 0 ? <HostList hosts={differing} /> : null}
           {canApplyAgain ? (
-            <Button variant="outline" size="xs" onClick={() => choose(tier)}>
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={pendingSaves > 0}
+              onClick={() => choose(tier)}
+            >
               <T>Apply everywhere</T>
             </Button>
           ) : null}
@@ -310,6 +359,7 @@ export function TelemetrySettings() {
       {confirming === null ? null : (
         <TelemetryChangeDialog
           tier={confirming}
+          apply={apply}
           onClose={(names) => {
             setConfirming(null);
             setFailed(names);
