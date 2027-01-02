@@ -830,3 +830,87 @@ describe("checkpoint scope and turn diff repository paths", () => {
     expect(() => decodeRepoDiff({ ...repoDiff, repositoryPath: " " })).toThrow();
   });
 });
+
+describe("file_change item paths", () => {
+  const sendTurnItemOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
+  const decodeTurnItemFromWire = Schema.decodeUnknownSync(
+    Schema.toCodecJson(OrchestrationV2TurnItem),
+  );
+  const fileChange = (overrides: {
+    readonly fileName: string;
+    readonly changes?: ReadonlyArray<{
+      readonly operation: string;
+      readonly path: string;
+      readonly oldPath?: string;
+    }>;
+  }) => ({
+    id: "item-1",
+    threadId: "thread-1",
+    runId: "run-1",
+    nodeId: "node-1",
+    providerThreadId: "pt-1",
+    providerTurnId: "pturn-1",
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed" as const,
+    title: null,
+    startedAt: DateTime.formatIso(now),
+    completedAt: DateTime.formatIso(now),
+    updatedAt: DateTime.formatIso(now),
+    type: "file_change" as const,
+    ...overrides,
+  });
+
+  it("preserves leading, trailing, and whitespace-only paths across JSON and wire codecs", () => {
+    const raw = fileChange({
+      fileName: " trailing.ts ",
+      changes: [
+        { operation: "move", path: " reports/final.ts ", oldPath: " drafts/initial.ts " },
+        { operation: "edit", path: " " },
+      ],
+    });
+    const decodedJson = decodeOrchestrationV2TurnItemJson(raw);
+    expect(decodedJson).toMatchObject({
+      type: "file_change",
+      fileName: " trailing.ts ",
+      changes: [
+        { operation: "move", path: " reports/final.ts ", oldPath: " drafts/initial.ts " },
+        { operation: "edit", path: " " },
+      ],
+    });
+    expect(encodeOrchestrationV2TurnItemJson(decodedJson)).toMatchObject({
+      fileName: " trailing.ts ",
+      changes: [
+        { operation: "move", path: " reports/final.ts ", oldPath: " drafts/initial.ts " },
+        { operation: "edit", path: " " },
+      ],
+    });
+    const wire = sendTurnItemOverWire(decodedJson);
+    expect(wire).toMatchObject({
+      fileName: " trailing.ts ",
+      changes: [
+        { operation: "move", path: " reports/final.ts ", oldPath: " drafts/initial.ts " },
+        { operation: "edit", path: " " },
+      ],
+    });
+    expect(decodeTurnItemFromWire(wire)).toEqual(decodedJson);
+  });
+
+  it("still rejects empty file_change paths", () => {
+    expect(() => decodeOrchestrationV2TurnItemJson(fileChange({ fileName: "" }))).toThrow();
+    expect(() =>
+      decodeOrchestrationV2TurnItemJson(
+        fileChange({ fileName: "ok.ts", changes: [{ operation: "edit", path: "" }] }),
+      ),
+    ).toThrow();
+    expect(() =>
+      decodeOrchestrationV2TurnItemJson(
+        fileChange({
+          fileName: "ok.ts",
+          changes: [{ operation: "move", path: "new.ts", oldPath: "" }],
+        }),
+      ),
+    ).toThrow();
+  });
+});
