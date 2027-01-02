@@ -6906,32 +6906,29 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const isStopHook =
               eventName === "stop" || (eventName === "subagentstop" && context.subagent !== null);
             if (payload.run.status === "blocked" && isStopHook) {
-              // A blocked Stop hook asks the model to revise its reply in the same native turn;
-              // demote the rejected final so only the accepted reply stays prominent while
-              // preserving the rejected text in expanded activity.
-              const rejected = context.completedFinalAnswers.splice(0);
-              if (rejected.length === 0) return;
-              for (const item of rejected) {
-                context.messagePhases.set(item.id, "commentary");
-                context.finalAnswerItemIds.delete(item.id);
-                context.completedFinalAnswerTexts.delete(item.text);
-                const artifacts = yield* buildAgentMessageArtifacts(context, item, true);
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver: CODEX_PROVIDER,
-                  turnItem: {
-                    ...artifacts.turnItem,
-                    completedAt: item.completedAt,
-                  },
-                });
-              }
+              // The model revises its reply in the same native turn. Demote the rejected one so only
+              // the accepted reply stays outside the fold and the correction is not a duplicate.
+              yield* Effect.gen(function* () {
+                // The turn can settle while this waits for the permit.
+                if ((yield* Ref.get(activeTurns)).get(context.nativeTurnId) !== context) return;
+                for (const item of context.completedFinalAnswers.splice(0)) {
+                  context.messagePhases.set(item.id, "commentary");
+                  context.completedFinalAnswerTexts.delete(item.text);
+                  const { turnItem } = yield* buildAgentMessageArtifacts(context, item, true);
+                  yield* emitProviderEvent({
+                    type: "turn_item.updated",
+                    driver: CODEX_PROVIDER,
+                    turnItem: { ...turnItem, completedAt: item.completedAt },
+                  });
+                }
+              }).pipe(turnTerminalizationPermit.withPermits(1));
               return;
             }
             if (payload.run.status !== "stopped") return;
             const reason = entryText("stop");
             if (!reason) return;
             context.hookStopReason = `${hookLabel}: ${reason}`;
-          }).pipe(turnTerminalizationPermit.withPermits(1)),
+          }),
         );
 
         yield* client.handleServerNotification("turn/started", (payload) =>

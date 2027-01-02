@@ -3530,25 +3530,6 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Effect.gen(function* () {
       const correctionDeltaSent = yield* Deferred.make<void>();
       const releaseCorrection = yield* Deferred.make<void>();
-      const stopHookRun = (
-        status: "blocked" | "completed",
-        entries: ReadonlyArray<{ readonly kind: "feedback"; readonly text: string }>,
-      ) => ({
-        id: "stop:0:/workspace/.codex/hooks.json",
-        eventName: "stop",
-        handlerType: "command" as const,
-        executionMode: "sync" as const,
-        scope: "turn" as const,
-        sourcePath: "/workspace/.codex/hooks.json",
-        source: "project" as const,
-        displayOrder: 0,
-        status,
-        statusMessage: null,
-        startedAt: 1_782_622_440,
-        completedAt: 1_782_622_441,
-        durationMs: 12,
-        entries,
-      });
       const finalItem = (id: string, text: string) => ({
         type: "agentMessage" as const,
         id,
@@ -3570,9 +3551,22 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
               yield* controller.emitNotification("hook/completed", {
                 threadId,
                 turnId,
-                run: stopHookRun("blocked", [
-                  { kind: "feedback", text: "Revise the answer before finishing." },
-                ]),
+                run: {
+                  id: "stop:0:/workspace/.codex/hooks.json",
+                  eventName: "stop",
+                  handlerType: "command",
+                  executionMode: "sync",
+                  scope: "turn",
+                  sourcePath: "/workspace/.codex/hooks.json",
+                  source: "project",
+                  displayOrder: 0,
+                  status: "blocked",
+                  statusMessage: null,
+                  startedAt: 1_782_622_440,
+                  completedAt: 1_782_622_441,
+                  durationMs: 12,
+                  entries: [{ kind: "feedback", text: "Revise the answer before finishing." }],
+                },
               });
               yield* controller.emitItem({
                 phase: "started",
@@ -3593,11 +3587,6 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
                 threadId,
                 turnId,
                 item: finalItem("accepted-final", "Corrected answer."),
-              });
-              yield* controller.emitNotification("hook/completed", {
-                threadId,
-                turnId,
-                run: stopHookRun("completed", []),
               });
               yield* controller.completeTurn({
                 threadId,
