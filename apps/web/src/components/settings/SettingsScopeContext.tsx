@@ -1,3 +1,4 @@
+import type { SettingsTextDrafts } from "@t3tools/client-runtime/settings-text-drafts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
@@ -5,7 +6,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useState } from "react";
 
 import { environmentCatalog } from "../../connection/catalog";
 import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
@@ -110,12 +111,17 @@ function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironm
   return { scope, groups, search, ...selected, targets, target };
 }
 
+type TextDraftsBySetting = Readonly<Partial<Record<string, SettingsTextDrafts<"text">>>>;
+
 const SettingsScopeContext = createContext<
   | (ReturnType<typeof useResolvedSettingsScope> & {
       singleEnvironment: boolean;
       deviceOnly: boolean;
       search: SettingsScopeSearch;
       selectScope: (next: SettingsScopeSearch) => void;
+      /** Unsaved text by setting. Kept here because choosing another scope remounts the page. */
+      textDrafts: TextDraftsBySetting;
+      updateTextDrafts: (update: (current: TextDraftsBySetting) => TextDraftsBySetting) => void;
     })
   | null
 >(null);
@@ -135,7 +141,15 @@ export function SettingsScopeProvider({
   children: ReactNode;
 }) {
   const resolved = useResolvedSettingsScope(search, singleEnvironment);
-  const value = { ...resolved, singleEnvironment, deviceOnly, selectScope: onChange };
+  const [textDrafts, updateTextDrafts] = useState<TextDraftsBySetting>({});
+  const value = {
+    ...resolved,
+    singleEnvironment,
+    deviceOnly,
+    selectScope: onChange,
+    textDrafts,
+    updateTextDrafts,
+  };
   return <SettingsScopeContext value={value}>{children}</SettingsScopeContext>;
 }
 

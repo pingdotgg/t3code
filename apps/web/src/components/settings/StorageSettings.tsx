@@ -67,14 +67,12 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 export function WorktreesDirectoryRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
-  const { scope, connectedEnvironments } = useSettingsScope();
+  const { connectedEnvironments } = useSettingsScope();
   const settings = useScopedSettings();
   const directory = useScopedTextSetting("worktreesDirectory");
   const edited = useRef(false);
   const draft = useRef("");
   if (
-    scope.kind === "project" ||
-    scope.kind === "checkout" ||
     connectedEnvironments.some(
       (environment) =>
         environment.serverConfig?.environment.capabilities.worktreesDirectory !== true,

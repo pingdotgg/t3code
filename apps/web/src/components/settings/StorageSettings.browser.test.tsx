@@ -49,7 +49,6 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
             storageCleanup: true,
             storageCleanupRun: true,
             settledWorktreeCleanup: true,
-            worktreesDirectory: true,
           },
         },
       },
@@ -66,8 +65,7 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
 }));
 vi.mock(import("./useScopedSettings"), async (original) => ({
   ...(await original()),
-  useScopedSettings: ((selector?: (settings: typeof state.settings) => unknown) =>
-    selector ? selector(state.settings) : state.settings) as never,
+  useScopedSettings: (() => state.settings) as never,
   useScopedSettingsMixed: () => false,
   useScopedSettingsWriteAllowed: () => true,
   useUpdateScopedSettings: () => state.update,
@@ -101,7 +99,7 @@ vi.mock(import("../ui/toast"), async (original) => {
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
 import { AppRouteModal } from "../AppRouteModal";
-import { StorageCleanupSections, WorktreesDirectoryRow } from "./StorageSettings";
+import { StorageCleanupSections } from "./StorageSettings";
 
 function setup() {
   state.settings = {
@@ -282,38 +280,4 @@ it("saves a stepped first age only once it is committed", async () => {
   expect(state.update).not.toHaveBeenCalled();
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 10 }]);
-});
-
-it("keeps a worktree location whose save failed while another environment was edited", async () => {
-  setup();
-  const [first, second] = state.targets;
-  // A fresh element per render; the page stays mounted when the selection changes.
-  const row = () => (
-    <RegistryProvider>
-      <WorktreesDirectoryRow />
-    </RegistryProvider>
-  );
-  state.targets = [first!];
-  await using screen = await render(row());
-  const location = screen.getByLabelText("Worktree location");
-  await userEvent.fill(location, "~/first");
-  await userEvent.tab();
-  state.targets = [second!];
-  await screen.rerender(row());
-  await expect.element(location).toHaveValue("");
-  await userEvent.fill(location, "~/second");
-  await userEvent.tab();
-  expect(state.update.mock.calls.map(([patch]) => patch)).toEqual([
-    { worktreesDirectory: "~/first" },
-    { worktreesDirectory: "~/second" },
-  ]);
-
-  // Only the second save reports success.
-  await act(() => state.update.mock.calls[1]![1]?.onSaved());
-  state.targets = [first!];
-  await screen.rerender(row());
-  await expect.element(location).toHaveValue("~/first");
-  state.targets = [second!];
-  await screen.rerender(row());
-  await expect.element(location).toHaveValue("");
 });

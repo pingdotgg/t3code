@@ -8,6 +8,7 @@ import { Textarea } from "../ui/textarea";
 import { SettingsRow, SettingResetButton } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import {
+  useClearScopedSettings,
   useScopedSettings,
   useScopedSettingsMixed,
   useUpdateScopedSettings,
@@ -30,6 +31,7 @@ export function BranchNamingSettings() {
   const prefixEdited = useRef(false);
   const instructionsEdited = useRef(false);
   const updateSettings = useUpdateScopedSettings();
+  const clearOverrides = useClearScopedSettings();
   const modeMixed = useScopedSettingsMixed(["branchNamingMode"]);
 
   return (
@@ -86,6 +88,10 @@ export function BranchNamingSettings() {
         <SettingsRow
           serverScoped
           settingKeys={["branchNamePrefix"]}
+          onResetOverride={() => {
+            prefix.discard();
+            clearOverrides(["branchNamePrefix"]);
+          }}
           title={gt`Branch prefix`}
           description={gt`For example, t3 or t3/ produces t3/add-search. Leave empty for no prefix.`}
           resetAction={
@@ -125,6 +131,10 @@ export function BranchNamingSettings() {
         <SettingsRow
           serverScoped
           settingKeys={["branchNameInstructions"]}
+          onResetOverride={() => {
+            instructions.discard();
+            clearOverrides(["branchNameInstructions"]);
+          }}
           title={gt`Branch naming instructions`}
           description={gt`Appended to the naming prompt. The model returns the complete branch name; no prefix or suffix is added.`}
           resetAction={

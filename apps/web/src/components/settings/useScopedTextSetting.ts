@@ -7,7 +7,6 @@ import {
   withSentTexts,
   withSettingsTextDraft,
 } from "@t3tools/client-runtime/settings-text-drafts";
-import { useState } from "react";
 
 import { useSettingsScope } from "./SettingsScopeContext";
 import {
@@ -20,18 +19,20 @@ import {
 export function useScopedTextSetting(
   key: "branchNamePrefix" | "branchNameInstructions" | "worktreesDirectory",
 ) {
-  const { targets } = useSettingsScope();
+  const { targets, textDrafts, updateTextDrafts } = useSettingsScope();
   const targetsKey = targets
     .map((target) => `${target.environmentId}:${target.projectId}`)
     .join(",");
   const value = useScopedSettings((settings) => settings[key]);
   const mixed = useScopedSettingsMixed([key]);
   const updateSettings = useUpdateScopedSettings();
-  const [held, setDrafts] = useState<SettingsTextDrafts<"text">>({ targetsKey, texts: {} });
   const saved = { text: mixed ? null : value };
-  const drafts = showSettingsTextDrafts(held, targetsKey, saved);
-  if (drafts !== held) setDrafts(drafts);
+  const none: SettingsTextDrafts<"text"> = { targetsKey, texts: {} };
+  const drafts = showSettingsTextDrafts(textDrafts[key] ?? none, targetsKey, saved);
   const unsaved = readSettingsTextDrafts(drafts, saved).typed("text");
+  const setDrafts = (next: SettingsTextDrafts<"text">) =>
+    updateTextDrafts((current) => ({ ...current, [key]: next }));
+  const discard = () => setDrafts(discardTextDrafts(drafts));
   return {
     mixed,
     /** Remounts the field, which holds its own text, when what it edits changes. */
@@ -43,7 +44,7 @@ export function useScopedTextSetting(
       const text = input.trim();
       if (text === saved.text) {
         // A save on its way shows as saved already, and may still fail.
-        if (text !== unsaved) setDrafts(discardTextDrafts);
+        if (text !== unsaved) discard();
         return;
       }
       const patch = { text };
@@ -54,11 +55,22 @@ export function useScopedTextSetting(
       setDrafts(sent);
       updateSettings(
         { [key]: text },
-        { onSaved: () => setDrafts((current) => withLandedTexts(current, sent, patch)) },
+        {
+          onSaved: () =>
+            updateTextDrafts((current) => {
+              const landed = withLandedTexts(current[key] ?? sent, sent, patch);
+              // The saved value shows at once here, so the text has nothing to wait for.
+              return {
+                ...current,
+                [key]: showSettingsTextDrafts(landed, landed.targetsKey, patch),
+              };
+            }),
+        },
       );
     },
+    discard,
     reset: (text: string) => {
-      setDrafts(discardTextDrafts);
+      discard();
       updateSettings({ [key]: text });
     },
   };
