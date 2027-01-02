@@ -98,6 +98,14 @@ const pairsWithItself = (url: URL) => {
   }
 };
 
+const isLocalPage = (href: string) => {
+  try {
+    return isLocalLoopbackHost(new URL(href).hostname);
+  } catch {
+    return false;
+  }
+};
+
 const isPairBrowserPage = (href: string) => {
   try {
     return isPairBrowserPath(new URL(href));
@@ -432,19 +440,21 @@ const layerPopup = PopupRpcs.toLayer(
     });
     // A pairing page opened before the extension was installed, or before the browser restarted,
     // is still waiting. Only its URL is read: the worker starts often, and pages are not probed.
-    yield* call("tabs.query", () => api.tabs.query({})).pipe(
-      Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
-      Effect.flatMap((tabs) =>
-        Effect.forEach(
-          tabs,
-          (tab) =>
-            tab.id !== undefined && tab.url !== undefined && isPairBrowserPage(tab.url)
-              ? checkPage({ ...tab, id: tab.id }, tab.url)
-              : Effect.void,
-          { discard: true },
+    const checkWaitingPages = (waits: (url: string) => boolean) =>
+      call("tabs.query", () => api.tabs.query({})).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
+        Effect.flatMap((tabs) =>
+          Effect.forEach(
+            tabs,
+            (tab) =>
+              tab.id !== undefined && tab.url !== undefined && waits(tab.url)
+                ? checkPage({ ...tab, id: tab.id }, tab.url)
+                : Effect.void,
+            { discard: true },
+          ),
         ),
-      ),
-    );
+      );
+    if ((yield* state.get).agreed) yield* checkWaitingPages(isPairBrowserPage);
     // An offer without a link needs its tab, so it goes with it and another tab may offer.
     yield* listen(api.tabs.onRemoved).pipe(
       Stream.runForEach(([tabId]) =>
@@ -472,10 +482,12 @@ const layerPopup = PopupRpcs.toLayer(
       Effect.forkScoped,
     );
     yield* listen(tabUpdates).pipe(
-      Stream.runForEach(([tabId, change, tab]) =>
-        change.status !== "complete" || tab.url === undefined
-          ? Effect.void
-          : checkPage({ ...tab, id: tabId }, tab.url),
+      Stream.runForEach(
+        Effect.fnUntraced(function* ([tabId, change, tab]) {
+          if (change.status !== "complete" || tab.url === undefined) return;
+          if (!(yield* state.get).agreed) return;
+          yield* checkPage({ ...tab, id: tabId }, tab.url);
+        }),
       ),
       Effect.forkScoped,
     );
@@ -485,10 +497,12 @@ const layerPopup = PopupRpcs.toLayer(
         state.changes.pipe(
           // The popup is open over one tab, so each change asks again what that tab is.
           Stream.mapEffect((current) =>
-            call("tabs.query", () =>
-              api.tabs.query({ active: true, lastFocusedWindow: true }),
+            (current.agreed
+              ? call("tabs.query", () =>
+                  api.tabs.query({ active: true, lastFocusedWindow: true }),
+                ).pipe(Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []))
+              : Effect.succeed<ReadonlyArray<BrowserTab>>([])
             ).pipe(
-              Effect.orElseSucceed((): ReadonlyArray<BrowserTab> => []),
               Effect.map(([active]) =>
                 WorkerState.toPopupSnapshot(
                   current,
@@ -499,6 +513,13 @@ const layerPopup = PopupRpcs.toLayer(
             ),
           ),
         ),
+      // T3 Code may be open here already, and what loaded before the answer was not looked at.
+      Agree: () =>
+        state
+          .update((current) => ({ ...current, agreed: true }))
+          .pipe(
+            Effect.andThen(checkWaitingPages((url) => isPairBrowserPage(url) || isLocalPage(url))),
+          ),
       PairFromLink: ({ link }) => pair(link),
       PairFromActiveTab: () => pairFromActiveTab(),
       AcceptPairingOffer: ({ origin }) => acceptOffer(origin),

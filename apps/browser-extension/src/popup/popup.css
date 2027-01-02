@@ -510,6 +510,48 @@ details > summary::-webkit-details-marker {
   color: var(--muted);
 }
 
+/* Opened as a page after the install too, where it sits in the middle. */
+.consent {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 8px 8px;
+}
+
+.popup:has(.consent) {
+  margin: 0 auto;
+}
+
+.consent .welcome {
+  padding-bottom: 4px;
+}
+
+.consent-points {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  color: var(--muted);
+}
+
+.consent-points strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.consent-note {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: center;
+}
+
+.consent-note a {
+  color: inherit;
+}
+
 .pair-form {
   display: flex;
   flex-direction: column;

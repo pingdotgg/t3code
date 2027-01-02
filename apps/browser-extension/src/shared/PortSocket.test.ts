@@ -43,6 +43,7 @@ it.effect("the popup's first request reaches a worker that has just accepted its
         Layer.provide(
           PopupRpcs.toLayer({
             Snapshot: () => Stream.make({ browserName: null, pairingOffers: [], environments: [] }),
+            Agree: () => Effect.void,
             PairFromLink: ({ link }) => Effect.sync(() => void paired.push(link)),
             PairFromActiveTab: () => Effect.void,
             SetEnvironmentEnabled: () => Effect.void,

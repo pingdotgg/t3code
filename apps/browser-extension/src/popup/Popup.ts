@@ -27,6 +27,7 @@ import { Button, Icon, IconButton, TextInput, Toggle } from "./ui.ts";
 // Copy is plain English: the extension has no i18n catalog yet.
 
 export const PopupMessage = UiSchema.TaggedEnum({
+  PressedAgree: {},
   UpdatedLink: { value: Schema.String },
   SubmittedLink: {},
   PressedPairWithTab: {},
@@ -96,6 +97,18 @@ const pairing = (request: Effect.Effect<void, RequestError>) =>
   Effect.match(request, { onSuccess: () => Msg.SucceededPair(), onFailure: failed });
 
 const Reply = Schema.Union([PopupMessage, Component.Noop]);
+
+export class Agree extends Command.Service<Agree>()("t3/Popup/Agree", {
+  args: {},
+  success: Reply,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Effect.service(PopupClient.PopupClient),
+      (worker) => () => quietly(worker.Agree({})),
+    ),
+  );
+}
 
 export class PairFromLink extends Command.Service<PairFromLink>()("t3/Popup/PairFromLink", {
   args: { link: Schema.String },
@@ -540,6 +553,59 @@ const browserNameForm = (h: Html.H<PopupMessage>, name: string) =>
       ),
   );
 
+const logoView = (h: Html.H<PopupMessage>) =>
+  h.img.class("logo").attr("src", "icons/128.png").attr("alt", "");
+
+/** The Chrome Web Store wants this said here, and agreed to, before the extension does anything. */
+const consentView = (h: Html.H<PopupMessage>, busy: boolean) =>
+  h.div.class("consent").children(
+    h.div
+      .class("welcome")
+      .children(
+        logoView(h),
+        h.h1.class("welcome-title").children("Let T3 Code agents use this browser?"),
+        h.p
+          .class("welcome-body")
+          .children("They get tabs of their own here, where you are already signed in."),
+      ),
+    h.ul
+      .class("consent-points")
+      .children(
+        h.li.children(
+          h.strong.children("In their tabs, agents see what you would. "),
+          "That includes personal and account information. They can also click, type and run scripts there.",
+        ),
+        h.li.children(
+          h.strong.children("What they see goes to the T3 Code you pair, "),
+          "and from there to the AI provider it uses. The extension sends nothing to T3 Tools.",
+        ),
+        h.li.children(
+          h.strong.children("Your other tabs stay private. "),
+          "The extension looks at pages you open only to spot T3 Code, and that check stays in this browser.",
+        ),
+        h.li.children(
+          h.strong.children("You stay in control. "),
+          "Take back a tab or remove T3 Code here at any time.",
+        ),
+      ),
+    Button(h, {
+      variant: "primary",
+      wide: true,
+      disabled: busy,
+      onPress: Msg.PressedAgree(),
+    }).children("Agree and continue"),
+    h.p
+      .class("consent-note")
+      .children(
+        "Nothing happens until you agree. ",
+        h.a
+          .attr("href", "https://t3.codes/privacy-policy")
+          .attr("target", "_blank")
+          .attr("rel", "noreferrer")
+          .children("Privacy policy"),
+      ),
+  );
+
 export const Popup = Html.component({
   name: "Popup",
   model: PopupModel,
@@ -550,6 +616,7 @@ export const Popup = Html.component({
   .make({
     init: () => ({ link: "", browserName: null, error: null }),
     update: {
+      PressedAgree: ($) => $.evolve({ error: null }).run(Agree.make()),
       UpdatedLink: ($, { value }) => $.evolve({ link: value, error: null }),
       SubmittedLink: ($) => {
         const link = $.model.link.trim();
@@ -594,7 +661,14 @@ export const Popup = Html.component({
           requestView(h, approval, environments.length > 1 ? environment.label : null),
         ),
       );
-      const logo = h.img.class("logo").attr("src", "icons/128.png").attr("alt", "");
+      const logo = logoView(h);
+      const error =
+        model.error === null
+          ? null
+          : h.p.class("error").attr("role", "alert").children(model.error);
+      if (snapshot?.asksConsent === true) {
+        return h.main.class("popup").children(consentView(h, h.isRunning(Agree)), error);
+      }
       return h.main.class("popup").children(
         snapshot !== null && environments.length === 0
           ? null
@@ -627,7 +701,7 @@ export const Popup = Html.component({
                 h.div
                   .class("welcome")
                   .children(
-                    logo,
+                    logoView(h),
                     h.h1.class("welcome-title").children("Let T3 Code agents use this browser"),
                     h.p
                       .class("welcome-body")
@@ -643,14 +717,13 @@ export const Popup = Html.component({
                   h.summary.children("Pair another environment"),
                   pairForm(h, model.link, pairingNow),
                 ),
-        model.error === null
-          ? null
-          : h.p.class("error").attr("role", "alert").children(model.error),
+        error,
       );
     },
   })
   .pipe(
     Component.provide(LiveSnapshot.layer),
+    Component.provide(Agree.layer),
     Component.provide(PairFromLink.layer),
     Component.provide(PairFromActiveTab.layer),
     Component.provide(AcceptPairingOffer.layer),

@@ -57,6 +57,8 @@ export type PopupEnvironment = typeof PopupEnvironment.Type;
 
 /** Everything the popup draws. The service worker owns it and sends each change. */
 export const PopupSnapshot = Schema.Struct({
+  /** The user has not agreed yet to what agents can see, and until then nothing else works. */
+  asksConsent: Schema.optionalKey(Schema.Boolean),
   /** The name the user gave this browser; without one, T3 Code names it. */
   browserName: Schema.NullOr(Schema.String),
   /** T3 Code on another machine, open in a tab, asking to pair. */
@@ -76,6 +78,8 @@ const tabTarget = { tabId: PreviewTabId };
 
 export const PopupRpcs = RpcGroup.make(
   Rpc.make("Snapshot", { payload: Schema.Struct({}), success: PopupSnapshot, stream: true }),
+  /** The user agreed to what agents can see and where it goes. */
+  Rpc.make("Agree", { payload: Schema.Struct({}) }),
   Rpc.make("PairFromLink", {
     payload: Schema.Struct({ link: Schema.String }),
     error: PopupRequestError,

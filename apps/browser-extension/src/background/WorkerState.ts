@@ -104,7 +104,18 @@ export interface PairingOffer {
   readonly link: string | null;
 }
 
+/**
+ * Whether the user must agree before this extension looks at a page or pairs. The Chrome Web Store
+ * requires it of an extension that handles what pages hold.
+ */
+export const AsksConsent = Context.Reference<boolean>(
+  "@t3tools/browser-extension/background/WorkerState/AsksConsent",
+  { defaultValue: () => __T3_STORE_BUILD__ },
+);
+
 export interface State extends Agents {
+  /** Always true in a build that does not ask. */
+  readonly agreed: boolean;
   readonly environments: ReadonlyArray<PairedEnvironment>;
   /**
    * Environments on this computer that the user removed. Their pages would pair again on their
@@ -125,6 +136,7 @@ const PAIRED_KEY = "state";
 const AGENTS_KEY = "agents";
 const CLIENT_ID_KEY = "client-id";
 const BROWSER_NAME_KEY = "browser-name";
+const AGREED_KEY = "agreed";
 const DISMISSED_ORIGINS_KEY = "dismissed-origins";
 const DismissedOrigins = Schema.Array(Schema.String);
 
@@ -134,6 +146,7 @@ export const toPopupSnapshot = (
   /** Whether the tab the user is looking at can be handed to this environment's agents. */
   canHandOver: (environment: PairedEnvironment) => boolean = () => false,
 ): PopupSnapshot => ({
+  ...(state.agreed ? {} : { asksConsent: true }),
   browserName: state.browserName,
   pairingOffers: state.pairingOffers.map(({ origin }) => ({ origin })),
   environments: state.environments.map((environment) => ({
@@ -239,8 +252,13 @@ const make = Effect.gen(function* () {
     .get(BROWSER_NAME_KEY)
     .pipe(Effect.orElseSucceed(() => undefined));
 
+  const agreed =
+    !(yield* AsksConsent) ||
+    (yield* store.get(AGREED_KEY).pipe(Effect.orElseSucceed(() => undefined))) !== undefined;
+
   const ref = yield* SubscriptionRef.make<State>({
     ...restored,
+    agreed,
     environments,
     removedEnvironments,
     browserName: browserName ?? null,
@@ -249,6 +267,19 @@ const make = Effect.gen(function* () {
     connections: {},
   });
 
+  yield* SubscriptionRef.changes(ref).pipe(
+    Stream.map((current) => current.agreed),
+    Stream.changes,
+    Stream.drop(1),
+    Stream.runForEach(() =>
+      store
+        .set(AGREED_KEY, "1")
+        .pipe(
+          Effect.catch((cause) => Effect.logWarning("the agreement could not be saved", { cause })),
+        ),
+    ),
+    Effect.forkScoped,
+  );
   yield* SubscriptionRef.changes(ref).pipe(
     Stream.map((current) => current.browserName),
     Stream.changes,

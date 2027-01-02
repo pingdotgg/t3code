@@ -14,11 +14,10 @@ The package differs from the `dist` build that T3 Code hands out:
 
 - It leaves out the page engine for Firefox and Safari, which runs an agent's script with `eval`. The store allows code that is not in the package only [through the `debugger` and `userScripts` APIs](https://developer.chrome.com/docs/webstore/program-policies/mv3-requirements). The build fails if any bundled file could run text as code another way.
 - It is not minified, so reviewers can read it.
+- It asks the user to agree, in a page that opens after the install, before it looks at a page or pairs. The store requires the extension itself to say what it handles and to get agreement [before it handles any](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). If what it handles changes, change that text and ask again.
 - It does not ask for `activeTab`, which access to all sites already covers.
 
 ## Before the first submission
-
-The store requires the extension itself to say what data it handles and to get the user's agreement [before it handles any](https://developer.chrome.com/docs/webstore/program-policies/user-data-faq). Today it checks each page that loads for T3 Code, and pairs by itself with T3 Code on the same computer. The store build must do neither until the user has agreed.
 
 The [privacy policy](https://t3.codes/privacy-policy) must cover the extension, with the store's Limited Use statement.
 
@@ -58,7 +57,7 @@ Keep these true to the code. An answer that no longer matches is grounds for rem
 
 **`storage`**
 
-> Keeps the user's settings in the browser: the paired servers and their access tokens, the sites the user always allows, the name they gave this browser, and which tabs agents have. The list of tabs is cleared when the browser quits.
+> Keeps the user's settings in the browser: that they agreed to the data use, the paired servers and their access tokens, the sites the user always allows, the name they gave this browser, and which tabs agents have. The list of tabs is cleared when the browser quits.
 
 **`alarms`**
 
