@@ -1386,10 +1386,12 @@ const make = Effect.fn("makeWithDatabase")(function* (
               readerPool,
               whileWaiting,
               (change) => {
-                if (change < 0 || load.unanswered === 0) load.progressedAt = now();
                 load.unanswered += change;
+                if (load.claims.size > 1) {
+                  load.progressedAt = now();
+                  probeLag();
+                }
                 if (load.unanswered === 0) admitReaders();
-                else if (load.claims.size > 1) probeLag();
               },
             );
             return { acquire, lock: yield* Semaphore.make(1), load };
