@@ -480,7 +480,7 @@ interface ListCursor extends ProviderListCursor {
 }
 
 const LIST_CURSOR_PATTERN =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))\|(\d{1,9})\|(\d{1,9}(?:,\d{1,9})*)?(?:\|([\w.:~+-]{1,128}))?$/;
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2}))\|(\d{1,9})\|(\d{1,9}(?:,\d{1,9})*)?(?:\|([\w.:~+-]{1,128}|cc:[\w+/=-]{1,2048}))?$/;
 
 function parseListCursor(raw: string): ListCursor | null {
   const match = LIST_CURSOR_PATTERN.exec(raw);
@@ -494,8 +494,10 @@ function parseListCursor(raw: string): ListCursor | null {
   };
 }
 
+const { repositorySpelling } = sourceControlDefinitions;
+
 function listCursorKey(host: string, repository: string): string {
-  return `${host} ${repository.toLowerCase()}`;
+  return `${host} ${repositorySpelling(host, repository)}`;
 }
 
 function splitRepositoryKey(key: string): PullRequestRefreshRepository | null {
@@ -1334,8 +1336,9 @@ const make = Effect.gen(function* () {
       const canonicalKey =
         repositoryKey === null
           ? null
-          : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey.toLowerCase());
-      const key = listCursorKey(host, repositoryKey ?? repository);
+          : sourceControlDefinitions.canonicalRepositoryKey(repositoryKey);
+      const key =
+        canonicalKey === null ? listCursorKey(host, repository) : `${host} ${canonicalKey}`;
       if (api !== null) {
         const repoProjects = projectIdsByRepoKey.get(key);
         if (repoProjects === undefined) projectIdsByRepoKey.set(key, [project.id]);
@@ -1446,7 +1449,8 @@ const make = Effect.gen(function* () {
         const host = ref.host?.trim().toLowerCase();
         const match = supported.find(
           (candidate) =>
-            candidate.repository.toLowerCase() === repository.toLowerCase() &&
+            repositorySpelling(candidate.host, candidate.repository) ===
+              repositorySpelling(candidate.host, repository) &&
             (host === undefined || host === candidate.host),
         );
         if (match !== undefined) return Effect.succeed(match);
@@ -1461,7 +1465,7 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        const referenceKey = `${host}/${repository}`.toLowerCase();
+        const referenceKey = `${host}/${repository}`;
         const repositoryKey = sourceControlDefinitions.canonicalRepositoryKey(referenceKey);
         // A host that spells one repository several ways (Azure's SSH and legacy clone hosts)
         // can differ from the browser URL's host. Compare the complete repository identity
@@ -1479,7 +1483,8 @@ const make = Effect.gen(function* () {
               onHost.find(
                 (candidate) =>
                   candidate.repositoryKey === null &&
-                  candidate.repository.toLowerCase() === repository.toLowerCase(),
+                  repositorySpelling(candidate.host, candidate.repository) ===
+                    repositorySpelling(candidate.host, repository),
               ) ??
               onHost.find((candidate) => candidate.repositoryKey === null);
             if (route === undefined) {
@@ -1531,7 +1536,8 @@ const make = Effect.gen(function* () {
               });
             }
             return route.repositoryKey !== null ||
-              route.repository.toLowerCase() === repository.toLowerCase()
+              repositorySpelling(route.host, route.repository) ===
+                repositorySpelling(route.host, repository)
               ? Effect.succeed(route)
               : withCredentialScope({
                   ...route,
@@ -2256,7 +2262,8 @@ const make = Effect.gen(function* () {
               (project) =>
                 project.project.id === entry.projectId &&
                 project.host === entry.host.toLowerCase() &&
-                project.repository.toLowerCase() === entry.repository.toLowerCase(),
+                repositorySpelling(project.host, project.repository) ===
+                  repositorySpelling(project.host, entry.repository),
             )?.credentialScope ?? "";
           return [
             refCacheKey(scope === "" ? entry : { ...entry, [credentialNamespace]: scope }),
@@ -3690,14 +3697,14 @@ const make = Effect.gen(function* () {
     JSON.stringify([
       ref.projectId,
       ref.host?.toLowerCase() ?? "",
-      ref.repository.toLowerCase(),
+      repositorySpelling(ref.host, ref.repository),
       ref.number,
     ]);
   const repoScopeKey = (ref: Pick<PullRequestRef, "host" | "repository">): string | null => {
     if (ref.host === undefined) return null;
     const host = ref.host.toLowerCase();
     const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey(
-      `${host}/${ref.repository.toLowerCase()}`,
+      `${host}/${ref.repository}`,
     );
     return JSON.stringify(["repo", host, canonicalKey]);
   };
@@ -3707,7 +3714,7 @@ const make = Effect.gen(function* () {
     if (ref.host === undefined) return null;
     const host = ref.host.toLowerCase();
     const canonicalKey = sourceControlDefinitions.canonicalRepositoryKey(
-      `${host}/${ref.repository.toLowerCase()}`,
+      `${host}/${ref.repository}`,
     );
     return JSON.stringify(["repoRef", host, canonicalKey, ref.number]);
   };
@@ -3743,7 +3750,7 @@ const make = Effect.gen(function* () {
       refEpoch(ref),
       ref.projectId,
       ref.host?.toLowerCase() ?? null,
-      ref.repository.toLowerCase(),
+      repositorySpelling(ref.host, ref.repository),
       ref.number,
       ref.expectedAccountId ?? null,
       ref[credentialNamespace] ?? null,
@@ -3888,7 +3895,7 @@ const make = Effect.gen(function* () {
       operation,
       project.api.kind,
       project.host.toLowerCase(),
-      project.repository.toLowerCase(),
+      repositorySpelling(project.host, project.repository),
       project.project.id,
       project.project.workspaceRoot,
       project.credentialScope,
@@ -4680,11 +4687,11 @@ const make = Effect.gen(function* () {
     }>;
   } => {
     const targetHost = target.host.toLowerCase();
-    const targetRepo = target.repository.toLowerCase();
+    const targetRepo = repositorySpelling(targetHost, target.repository);
     const targetCanonicalKey =
       target.canonicalKey ??
       sourceControlDefinitions.canonicalRepositoryKey(`${targetHost}/${targetRepo}`);
-    const canonicalCursorKey = listCursorKey(targetHost, targetCanonicalKey);
+    const canonicalCursorKey = `${targetHost} ${targetCanonicalKey}`;
     const affected = new Set<ProjectId>(initialProjectIds);
     const entries: Array<{ readonly projectId: ProjectId; readonly repo: IndexedProjectRepo }> = [];
     for (const [projectId, repos] of reposByProjectId) {
@@ -4696,7 +4703,7 @@ const make = Effect.gen(function* () {
           repo.key === canonicalCursorKey ||
           (target.canonicalKey == null &&
             repo.host === targetHost &&
-            repo.repository.toLowerCase() === targetRepo);
+            repositorySpelling(repo.host, repo.repository) === targetRepo);
         if (matched) {
           projectMatched = true;
           entries.push({ projectId, repo });

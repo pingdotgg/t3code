@@ -172,7 +172,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
   if (host === undefined) {
     return yield* new PullRequestHostRequiredError({});
   }
-  const repository = (own?.repository ?? inputRepository).toLowerCase();
+  const written = own?.repository ?? inputRepository;
   // Without a URL, a public forge host says what shape its change request URLs take;
   // any other host is taken to run the project's own forge.
   const recognizedKind = sourceControlDefinitions.recognizeRemote(`https://${host}`)?.kind;
@@ -180,6 +180,7 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     sourceControlDefinitions.findByPublicHost(host)?.kind ??
     (recognizedKind === "gitcafe" ? recognizedKind : projectHost.kind);
   const definition = kind === null ? null : sourceControlDefinitions.get(kind);
+  const repository = definition?.caseSensitiveRepositoryNames ? written : written.toLowerCase();
   const ownIdentity = project?.repositoryIdentity;
   // `onProjectHost` compares names only, and another port is another server.
   const requestedHost = URL.parse(`https://${input.host}`);
@@ -192,7 +193,10 @@ export const resolveTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(func
     ownIdentity != null &&
     onProjectHost &&
     !namesOtherPort &&
-    sourceControlDefinitions.repositorySelector(ownIdentity)?.toLowerCase() === repository;
+    sourceControlDefinitions.repositorySpelling(
+      host,
+      sourceControlDefinitions.repositorySelector(ownIdentity) ?? "",
+    ) === repository;
   const url =
     definition?.changeRequestUrl({
       host,

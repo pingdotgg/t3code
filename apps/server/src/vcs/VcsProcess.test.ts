@@ -17,6 +17,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts/vcs";
+import { ServerSettingsError } from "@t3tools/contracts/settings";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -592,4 +594,74 @@ describe("VcsProcess.run", () => {
       expect(Buffer.concat(chunks).toString()).toBe("x".repeat(131072) + "\0S final\0");
     }).pipe(provideLive),
   );
+});
+
+it.effect("scopes the selected CodeCommit helper to AWS even with an exact regional helper", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped();
+    const host = "git-codecommit.us-east-1.amazonaws.com";
+    const helper = "!f() { echo username=existing; echo password=dummy; }; f";
+    const env = {
+      GIT_CONFIG_GLOBAL: cwd + "/config",
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "credential.helper",
+      GIT_CONFIG_VALUE_0: helper,
+      GIT_CONFIG_KEY_1: "credential.https://" + host + ".helper",
+      GIT_CONFIG_VALUE_1: helper,
+    };
+    const injected = VcsProcess.serverGitConfigEnv(env, "linux", "sandbox");
+    // Substitute a local helper so the test exercises Git's credential matching offline.
+    for (const [key, value] of Object.entries(injected)) {
+      if (value?.startsWith("!aws "))
+        injected[key] = '!f() { echo username="$T3_CODECOMMIT_PROFILE"; echo password=dummy; }; f';
+    }
+    const fill = (hostname: string, config = injected) =>
+      run({
+        ...baseInput,
+        cwd,
+        args: ["credential", "fill"],
+        env: { ...env, ...config },
+        stdin: "url=https://" + hostname + "/v1/repos/example\n\n",
+      });
+    const settings = yield* ServerSettingsService;
+    const read = yield* VcsProcess.makeCodeCommitProfile.pipe(
+      Effect.provideService(ServerSettingsService, {
+        ...settings,
+        getSettings: Effect.fail(
+          new ServerSettingsError({ operation: "read-file", settingsPath: "settings.json" }),
+        ),
+      }),
+    );
+    const blocked = VcsProcess.serverGitConfigEnv(
+      { ...env, AWS_PROFILE: "inherited" },
+      "linux",
+      yield* read,
+    );
+    for (const name of [host, host.replace("codecommit", "codecommit-fips")]) {
+      expect(yield* Effect.flip(fill(name, blocked))).toBeInstanceOf(VcsProcessExitError);
+    }
+    expect((yield* fill("example.org", blocked)).stdout).toContain("username=existing");
+    expect((yield* fill(host)).stdout).toContain("username=sandbox");
+    expect((yield* fill("example.org")).stdout).toContain("username=existing");
+    expect(
+      VcsProcess.serverGitConfigEnv(
+        { AWS_PROFILE: "inherited", AWS_ACCESS_KEY_ID: "ambient" },
+        "linux",
+        "",
+      ).T3_CODECOMMIT_PROFILE,
+    ).toBeUndefined();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(layerLive, NodeServices.layer, ServerSettingsService.layerTest()),
+    ),
+  ),
+);
+
+it("applies network credentials to automatic remote HEAD discovery", () => {
+  expect(VcsProcess.networkGit(["remote", "set-head", "--auto", "--", "origin"])).toBe(true);
+  expect(VcsProcess.networkGit(["remote", "set-head", "origin", "-a"])).toBe(true);
+  expect(VcsProcess.networkGit(["remote", "set-head", "origin", "main"])).toBe(false);
 });

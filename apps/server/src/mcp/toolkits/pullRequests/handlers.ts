@@ -856,7 +856,10 @@ const make = Effect.gen(function* () {
         link.number === input.number &&
         (projectHost == null || link.host.toLowerCase() === projectHost) &&
         (targetRepository === undefined ||
-          link.repository.toLowerCase() === targetRepository.toLowerCase()),
+          sourceControlDefinitions.repositorySpelling(link.host, link.repository) ===
+            sourceControlDefinitions.repositorySpelling(link.host, targetRepository) ||
+          sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${link.repository}`) ===
+            sourceControlDefinitions.canonicalRepositoryKey(`${link.host}/${targetRepository}`)),
     );
     // A known PR's own URL names its host, which a project without a recognised remote cannot.
     const known = matchedLinks.length === 1 ? matchedLinks[0] : undefined;

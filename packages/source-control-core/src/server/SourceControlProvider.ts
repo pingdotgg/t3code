@@ -166,6 +166,8 @@ export class SourceControlProvider extends Context.Service<
     }) => {
       readonly headSelectors: ReadonlyArray<string>;
       readonly limit: number;
+      /** Maximum number of repository-wide pull requests to inspect for background status probes. */
+      readonly scanLimit?: number;
       /** Concurrent listings for these selectors can share a host request. */
       readonly batches?: boolean;
     };
@@ -242,6 +244,7 @@ export class SourceControlProvider extends Context.Service<
       readonly headSelector: string;
       readonly state: ChangeRequestState | "all";
       readonly limit?: number;
+      readonly scanLimit?: number;
       /**
        * `owner/name` to search instead of the repository `createChangeRequest` targets. Only a
        * host with `createsChangeRequestsIn` can target another repository, so others ignore it.

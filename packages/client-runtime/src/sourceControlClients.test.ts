@@ -1,6 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
+import { sourceControlInstallHintText } from "./contractLabels.ts";
 import { appSignInTargetForRemote, sourceControlClients } from "./sourceControlClients.ts";
 
 const parse = (url: string) => {
@@ -243,5 +244,13 @@ describe("appSignInTargetForRemote", () => {
         repository: "octocat/Hello-World",
       });
     }
+  });
+});
+
+describe("sourceControlInstallHintText", () => {
+  it("translates the AWS CodeCommit CLI install hint through the provided resolver", () => {
+    const hint = "Install AWS CLI v2 and configure a profile with CodeCommit access.";
+    const translated = sourceControlInstallHintText(hint, (() => "LOCALIZED_AWS_HINT") as never);
+    expect(translated).toBe("LOCALIZED_AWS_HINT");
   });
 });

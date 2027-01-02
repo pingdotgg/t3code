@@ -111,7 +111,7 @@ export function pullRequestProjectChoices<
 export function pullRequestListKey(
   item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
 ) {
-  return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
+  return `${item.host.toLowerCase()}:${sourceControlClients.repositorySpelling(item.host, item.repository)}:${item.number}`;
 }
 
 const FILTER_CHOICE_LIMIT = 100;
@@ -202,7 +202,7 @@ export interface PullRequestListAnsweredHead {
 }
 
 /**
- * Canonical repository keys (`host/path`, lowercased) mapped to the lowercased viewer logins that
+ * Canonical repository keys (`host/path`) mapped to the lowercased viewer logins that
  * listed them without error on a connected environment, so an offline environment's cached rows do
  * not keep closed or merged pull requests in the list for those repositories.
  */
@@ -220,11 +220,11 @@ export function pullRequestListCoveredRepositories(
   for (const source of answeredHeads) {
     if (!connectedEnvironmentIds.has(source.environmentId)) continue;
     const resolveProject = (project: (typeof projects)[number]) => {
-      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey?.toLowerCase();
+      const rawCanonicalKey = project.repositoryIdentity?.canonicalKey;
       if (!rawCanonicalKey) return null;
       const slash = rawCanonicalKey.indexOf("/");
       if (slash <= 0) return null;
-      const rawHost = rawCanonicalKey.slice(0, slash);
+      const rawHost = rawCanonicalKey.slice(0, slash).toLowerCase();
       const rawPath = rawCanonicalKey.slice(slash + 1);
       const provider =
         source.head.providers.find((item) => item.projectIds?.some((id) => id === project.id)) ??
@@ -278,16 +278,14 @@ function pullRequestListEntryRepositoryKey(
   if (parsed !== null) {
     const parsedHost = (parsed.link.authority ?? parsed.link.host).toLowerCase();
     const canonicalParsed = sourceControlClients.canonicalRepositoryKey(
-      `${parsedHost}/${parsed.link.repository}`.toLowerCase(),
+      `${parsedHost}/${parsed.link.repository}`,
     );
     const entryHost = entry.host.toLowerCase();
     if (parsedHost === entryHost || canonicalParsed.startsWith(`${entryHost}/`)) {
       return canonicalParsed;
     }
   }
-  return sourceControlClients.canonicalRepositoryKey(
-    `${entry.host}/${entry.repository}`.toLowerCase(),
-  );
+  return sourceControlClients.canonicalRepositoryKey(`${entry.host}/${entry.repository}`);
 }
 
 export function filterPullRequestList<

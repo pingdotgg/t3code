@@ -396,6 +396,27 @@ it.effect("lists GitHub Enterprise PRs for a stored unknown repository after hos
   }),
 );
 
+it.effect("preserves the exact CodeCommit repository for number and name targets", () =>
+  Effect.gen(function* () {
+    const host = "git-codecommit.us-east-1.amazonaws.com";
+    const repository = "v1/repos/MyRepo";
+    const checkout = project({
+      id: "p1",
+      title: "web",
+      workspaceRoot: "/w",
+      host,
+      repository,
+      provider: "aws-codecommit",
+      remoteUrl: `https://${host}/${repository}`,
+    });
+    for (const name of [undefined, "MyRepo", "myrepo"]) {
+      const target = yield* resolveTarget({ number: 7, repository: name }, checkout);
+      expect(target.repository).toBe("v1/repos/" + (name ?? "MyRepo"));
+      expect(target.url).toContain("/repositories/" + (name ?? "MyRepo") + "/");
+    }
+  }),
+);
+
 function batchedChangeRequest(number: number, repository: string, updatedAt: string) {
   return { ...changeRequest(number, updatedAt), repository };
 }
@@ -636,6 +657,8 @@ it.effect("cuts a merged page to its limit and still sends every row once", () =
       "acme/api": [changeRequest(1, at(8))],
       "acme/docs": [changeRequest(3, at(3)), changeRequest(2, at(1))],
     };
+    // AWS CLI continuation tokens can exceed 128 characters and contain Base64 padding.
+    const after = (number: number) => `cc:${"Ab+/".repeat(50)}${number}==`;
     let docsFails = false;
     const service = yield* makeService({
       projects: Object.keys(rows).map((repository) =>
@@ -650,16 +673,14 @@ it.effect("cuts a merged page to its limit and still sends every row once", () =
               const held = rows[repository]!;
               const token = cursor?.resumeAfter;
               const start =
-                token === undefined
-                  ? 0
-                  : held.findIndex((row) => `after-${row.number}` === token) + 1;
+                token === undefined ? 0 : held.findIndex((row) => after(row.number) === token) + 1;
               const items = held.slice(start, start + limit);
               const truncated = held.length > start + limit;
               return Effect.succeed({
                 items,
                 truncated,
                 continues: true,
-                ...(truncated ? { resumeAfter: `after-${items.at(-1)!.number}` } : {}),
+                ...(truncated ? { resumeAfter: after(items.at(-1)!.number) } : {}),
               });
             }),
         }),

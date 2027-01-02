@@ -258,8 +258,7 @@ const PROMPT_LINK_REPOSITORY_MIRRORS: Readonly<Record<string, ReadonlyArray<stri
   "github.com": ["git.cafe", "staging.git.cafe"],
 };
 
-const repositoryKey = (key: string) =>
-  sourceControlClients.canonicalRepositoryKey(key.toLowerCase());
+const repositoryKey = (key: string) => sourceControlClients.canonicalRepositoryKey(key);
 
 /**
  * The repository's projects in the order given. Callers pass projects most recently active

@@ -482,7 +482,7 @@ function samePullRequest(reader: PullRequestRef, acted: PullRequestRef) {
     reader.projectId === acted.projectId &&
     // A missing host is not a wildcard: one project can reach the same repository on two hosts.
     reader.host?.toLowerCase() === acted.host?.toLowerCase() &&
-    reader.repository.toLowerCase() === acted.repository.toLowerCase() &&
+    samePullRequestRepository(reader, acted) &&
     reader.number === acted.number &&
     reader.expectedAccountId === acted.expectedAccountId
   );
@@ -952,8 +952,14 @@ function samePullRequestRepository(
   left: Pick<PullRequestRef, "host" | "repository">,
   right: Pick<PullRequestRef, "host" | "repository">,
 ): boolean {
-  const leftRepo = left.repository.toLowerCase();
-  const rightRepo = right.repository.toLowerCase();
+  const leftRepo = sourceControlClients.repositorySpelling(
+    left.host ?? right.host,
+    left.repository,
+  );
+  const rightRepo = sourceControlClients.repositorySpelling(
+    right.host ?? left.host,
+    right.repository,
+  );
   const leftHost = left.host?.toLowerCase();
   const rightHost = right.host?.toLowerCase();
   if (
@@ -1188,7 +1194,7 @@ function refRefreshKey(environmentId: EnvironmentId, input: PullRequestRef): str
     {
       projectId: input.projectId,
       ...(input.host === undefined ? {} : { host: input.host.toLowerCase() }),
-      repository: input.repository.toLowerCase(),
+      repository: sourceControlClients.repositorySpelling(input.host, input.repository),
       number: input.number,
     },
   ]);
@@ -1215,7 +1221,7 @@ function listStatsRefreshKey(
       refs: input.refs.map((ref) => ({
         projectId: ref.projectId,
         ...(ref.host === undefined ? {} : { host: ref.host.toLowerCase() }),
-        repository: ref.repository.toLowerCase(),
+        repository: sourceControlClients.repositorySpelling(ref.host, ref.repository),
         number: ref.number,
       })),
     },

@@ -57,6 +57,7 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
 import { environmentProjects } from "./projects";
 import {
   deriveSavedPullRequestSummaries,
+  pullRequestObservationReference,
   withObservedMergeability,
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -512,6 +513,67 @@ describe("pull request list answers across a reload", () => {
         expect(
           useSharedPullRequestSummary(gitlabEnvironment, { ...hosted, host: "gitlab.example.com" }),
         ).toBeNull();
+      } finally {
+        projectLookup.mockRestore();
+      }
+    }),
+  );
+
+  effectIt.effect("keeps CodeCommit observations separate by repository casing", () =>
+    Effect.gen(function* () {
+      const provider = SourceControlProviderKind.make("aws-codecommit");
+      const codeCommitHost = "git-codecommit.eu-west-1.amazonaws.com";
+      const identity = {
+        provider,
+        canonicalKey: `${codeCommitHost}/v1/repos/MyRepo`,
+        displayName: "MyRepo",
+        locator: {
+          source: "git-remote" as const,
+          remoteName: "origin",
+          remoteUrl: `https://${codeCommitHost}/v1/repos/MyRepo`,
+        },
+      };
+      const ownRef = {
+        projectId: checkout.projectId,
+        host: codeCommitHost,
+        repository: "MyRepo",
+        number: 7,
+      };
+      const otherCaseRef = { ...ownRef, repository: "myrepo" };
+      expect(pullRequestObservationReference(ownRef, identity)).toEqual({
+        ...ownRef,
+        repository: "v1/repos/MyRepo",
+      });
+      expect(pullRequestObservationReference(otherCaseRef, identity)).toEqual(otherCaseRef);
+
+      const codeCommitEnvironment = EnvironmentId.make("codecommit-checkout");
+      const projectLookup = vi.spyOn(environmentProjects, "projectAtom").mockReturnValue(
+        Atom.make({
+          ...project,
+          environmentId: codeCommitEnvironment,
+          repositoryIdentity: identity,
+        }),
+      );
+      try {
+        const detail = observations.handlers!.detail!;
+        yield* detail(
+          {
+            environmentId: codeCommitEnvironment,
+            input: { ...ownRef, repository: "v1/repos/MyRepo" },
+          },
+          {
+            ...openMergeRequest,
+            provider,
+            repository: "v1/repos/MyRepo",
+            title: "Upper repo PR",
+            url: "https://eu-west-1.console.aws.amazon.com/codesuite/codecommit/repositories/MyRepo/pull-requests/7/details?region=eu-west-1",
+          },
+          registry,
+        );
+        expect(useSharedPullRequestSummary(codeCommitEnvironment, ownRef)?.title).toBe(
+          "Upper repo PR",
+        );
+        expect(useSharedPullRequestSummary(codeCommitEnvironment, otherCaseRef)).toBeNull();
       } finally {
         projectLookup.mockRestore();
       }

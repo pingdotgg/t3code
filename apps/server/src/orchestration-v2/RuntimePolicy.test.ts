@@ -5,10 +5,11 @@ import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
@@ -157,6 +158,7 @@ const layerWithPolicy = (
     readonly agentEnvironment?: Layer.Layer<AgentSourceControlEnvironment.AgentSourceControlEnvironment>;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly trackedFolders?: ReadonlyArray<{ readonly name: string; readonly path: string }>;
+    readonly providerInstance?: (instanceId: ProviderInstanceId) => ProviderInstance;
   },
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
@@ -165,7 +167,8 @@ const layerWithPolicy = (
     Layer.provide(options?.workspaceFolders ?? layerWorkspaceFoldersTest()),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
-        getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
+        getInstance: (instanceId) =>
+          Effect.succeed((options?.providerInstance ?? providerInstanceFor)(instanceId)),
         listInstances: Effect.succeed([]),
         listUnavailable: Effect.succeed([]),
         streamChanges: Stream.empty,
@@ -251,7 +254,7 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
     const policy = yield* RuntimePolicy.RuntimePolicyV2;
     const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
     const turn = yield* policy.resolve({ thread, modelSelection });
-    assert.isUndefined(turn.environment);
+    assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { AWS_ACCESS_KEY_ID: "" });
   }).pipe(
     Effect.provide(
       layerWithPolicy(undefined, {
@@ -259,7 +262,10 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
           AgentSourceControlEnvironment.AgentSourceControlEnvironment,
           AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
             forCheckout: Effect.fn("test.forCheckout")(function* () {
-              return yield* Effect.succeed({ GH_TOKEN: Redacted.make("work-token") });
+              return yield* Effect.succeed({
+                GH_TOKEN: Redacted.make("work-token"),
+                AWS_ACCESS_KEY_ID: Redacted.make(""),
+              });
             }),
           }),
         ),
@@ -274,6 +280,202 @@ it.effect("leaves a provider instance's own GitHub token in charge of its agents
       }),
     ),
   ),
+);
+
+it.effect("leaves a provider instance's own Bedrock configuration in charge of its agents", () =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const turn = yield* policy.resolve({ thread, modelSelection });
+    assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(turn), { GH_TOKEN: "work-token" });
+  }).pipe(
+    Effect.provide(
+      layerWithPolicy(undefined, {
+        agentEnvironment: Layer.succeed(
+          AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+          AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
+            forCheckout: Effect.fn("test.forCheckout")(function* () {
+              return yield* Effect.succeed({
+                GH_TOKEN: Redacted.make("work-token"),
+                AWS_ACCESS_KEY_ID: Redacted.make(""),
+              });
+            }),
+          }),
+        ),
+        settings: {
+          providerInstances: {
+            [modelSelection.instanceId]: {
+              driver: "codex",
+              environment: [{ name: "CLAUDE_CODE_USE_BEDROCK", value: "1", sensitive: true }],
+            },
+          },
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect(
+  "protects Claude Bedrock from checkout AWS variables via snapshot auth, host env, and ANTHROPIC_BEDROCK_BASE_URL",
+  () => {
+    const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
+    const claudeSelection = {
+      instanceId: claudeInstanceId,
+      model: "claude-sonnet-4-5",
+    } satisfies ModelSelection;
+    const checkoutAgentEnvironment = Layer.succeed(
+      AgentSourceControlEnvironment.AgentSourceControlEnvironment,
+      AgentSourceControlEnvironment.AgentSourceControlEnvironment.of({
+        forCheckout: Effect.fn("test.forCheckout")(function* () {
+          return yield* Effect.succeed({
+            GH_TOKEN: Redacted.make("work-token"),
+            AWS_PROFILE: Redacted.make("sandbox"),
+            AWS_ACCESS_KEY_ID: Redacted.make(""),
+            AWS_REGION: Redacted.make("eu-west-1"),
+          });
+        }),
+      }),
+    );
+
+    return Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const thread = makeThread({ now, worktreePath: null });
+
+      // 1. Instance snapshot auth.type === "bedrock" reuses the single snapshot read.
+      let snapshotReads = 0;
+      const snapshotBedrockTurn = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+        policy.resolve({ thread, modelSelection: claudeSelection }),
+      ).pipe(
+        Effect.provide(
+          layerWithPolicy(undefined, {
+            agentEnvironment: checkoutAgentEnvironment,
+            providerInstance: (instanceId) =>
+              ({
+                driverKind: ProviderDriverKind.make("claudeAgent"),
+                snapshot: {
+                  getSnapshot: Effect.sync(() => {
+                    snapshotReads += 1;
+                    return {
+                      instanceId,
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      auth: { status: "authenticated", type: "bedrock", label: "Amazon Bedrock" },
+                    } as ServerProvider;
+                  }),
+                },
+              }) as ProviderInstance,
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.equal(snapshotReads, 1);
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(snapshotBedrockTurn), {
+        GH_TOKEN: "work-token",
+      });
+
+      // 2. Host CLAUDE_CODE_USE_BEDROCK protects Claude, not unrelated providers.
+      const nonBedrockInstances = (instanceId: ProviderInstanceId) =>
+        ({
+          driverKind:
+            instanceId === claudeInstanceId
+              ? ProviderDriverKind.make("claudeAgent")
+              : ProviderDriverKind.make("codex"),
+          snapshot: {
+            getSnapshot: Effect.succeed({
+              instanceId,
+              driver:
+                instanceId === claudeInstanceId
+                  ? ProviderDriverKind.make("claudeAgent")
+                  : ProviderDriverKind.make("codex"),
+              auth: { status: "authenticated" },
+            } as ServerProvider),
+          },
+        }) as ProviderInstance;
+      const hostLayer = layerWithPolicy(undefined, {
+        agentEnvironment: checkoutAgentEnvironment,
+        providerInstance: nonBedrockInstances,
+      });
+
+      const claudeHostBedrock = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+        policy.resolve({ thread, modelSelection: claudeSelection }),
+      ).pipe(
+        Effect.provide(hostLayer),
+        Effect.provideService(HostProcess.Environment, { CLAUDE_CODE_USE_BEDROCK: "1" }),
+      );
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(claudeHostBedrock), {
+        GH_TOKEN: "work-token",
+      });
+
+      const codexHostBedrock = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+        policy.resolve({ thread, modelSelection }),
+      ).pipe(
+        Effect.provide(hostLayer),
+        Effect.provideService(HostProcess.Environment, { CLAUDE_CODE_USE_BEDROCK: "1" }),
+      );
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(codexHostBedrock), {
+        GH_TOKEN: "work-token",
+        AWS_PROFILE: "sandbox",
+        AWS_ACCESS_KEY_ID: "",
+        AWS_REGION: "eu-west-1",
+      });
+
+      // 3. ANTHROPIC_BEDROCK_BASE_URL in host env (for Claude only) or instance env.
+      const claudeHostBaseUrl = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+        policy.resolve({ thread, modelSelection: claudeSelection }),
+      ).pipe(
+        Effect.provide(hostLayer),
+        Effect.provideService(HostProcess.Environment, {
+          ANTHROPIC_BEDROCK_BASE_URL: "https://bedrock.internal.example",
+        }),
+      );
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(claudeHostBaseUrl), {
+        GH_TOKEN: "work-token",
+      });
+
+      const codexHostBaseUrl = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+        policy.resolve({ thread, modelSelection }),
+      ).pipe(
+        Effect.provide(hostLayer),
+        Effect.provideService(HostProcess.Environment, {
+          ANTHROPIC_BEDROCK_BASE_URL: "https://bedrock.internal.example",
+        }),
+      );
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(codexHostBaseUrl), {
+        GH_TOKEN: "work-token",
+        AWS_PROFILE: "sandbox",
+        AWS_ACCESS_KEY_ID: "",
+        AWS_REGION: "eu-west-1",
+      });
+
+      const instanceBaseUrlTurn = yield* Effect.flatMap(RuntimePolicy.RuntimePolicyV2, (policy) =>
+        policy.resolve({ thread, modelSelection: claudeSelection }),
+      ).pipe(
+        Effect.provide(
+          layerWithPolicy(undefined, {
+            agentEnvironment: checkoutAgentEnvironment,
+            providerInstance: nonBedrockInstances,
+            settings: {
+              providerInstances: {
+                [claudeInstanceId]: {
+                  driver: "claudeAgent",
+                  environment: [
+                    {
+                      name: "ANTHROPIC_BEDROCK_BASE_URL",
+                      value: "https://bedrock.instance.example",
+                      sensitive: false,
+                    },
+                  ],
+                },
+              },
+            },
+          }),
+        ),
+        Effect.provideService(HostProcess.Environment, {}),
+      );
+      assert.deepEqual(ProviderAdapter.runtimePolicyEnvironment(instanceBaseUrlTurn), {
+        GH_TOKEN: "work-token",
+      });
+    });
+  },
 );
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {

@@ -127,6 +127,29 @@ export const layerEnforcingCeiling: Layer.Layer<
   }),
 );
 
+const isTruthyEnvValue = (value: unknown): boolean => {
+  if (value === undefined) return false;
+  if (typeof value !== "string") return true;
+  const normalized = value.trim().toLowerCase();
+  return Boolean(normalized) && normalized !== "0" && normalized !== "false";
+};
+
+const hasEnvValue = (value: unknown): boolean =>
+  typeof value === "string" ? value.trim().length > 0 : value !== undefined;
+
+const readHostEnvValue = (
+  env: NodeJS.ProcessEnv,
+  name: string,
+  windows: boolean,
+): string | undefined => {
+  if (!windows) return env[name];
+  const target = name.toUpperCase();
+  for (const [key, value] of Object.entries(env)) {
+    if (key.toUpperCase() === target) return value;
+  }
+  return undefined;
+};
+
 export const layerFromProjectStore: Layer.Layer<
   RuntimePolicyV2,
   never,
@@ -151,10 +174,8 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
-        const supportedRuntimeModes =
-          instance === undefined
-            ? undefined
-            : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const snapshot = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        const supportedRuntimeModes = snapshot?.supportedRuntimeModes;
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -201,20 +222,58 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
-        // A GitHub token set on the provider instance itself names who that agent is.
+        const hostEnvironment = yield* HostProcess.Environment;
+        // Keep an instance's AWS environment together. Mixing a Bedrock region or
+        // credentials with checkout credentials can change the model's account.
         const readEnvironment = serverSettings.getSettings.pipe(
-          Effect.map((settings) =>
-            (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
-              (variable) => {
-                // Windows reads variable names without regard to case.
-                const name = windows ? variable.name.toUpperCase() : variable.name;
-                return name === "GH_TOKEN" || name === "GITHUB_TOKEN";
-              },
+          Effect.map((settings) => {
+            const instanceSettings = settings.providerInstances[input.modelSelection.instanceId];
+            return {
+              driver: instance?.driverKind ?? snapshot?.driver ?? instanceSettings?.driver,
+              variables: (instanceSettings?.environment ?? []).map(({ name, value }) => ({
+                name: windows ? name.toUpperCase() : name,
+                value,
+              })),
+            };
+          }),
+          Effect.orElseSucceed(() => ({
+            driver: instance?.driverKind ?? snapshot?.driver,
+            variables: [] as ReadonlyArray<{ readonly name: string; readonly value: unknown }>,
+          })),
+          Effect.flatMap(({ driver, variables }) =>
+            agentEnvironment.forCheckout(cwd).pipe(
+              Effect.map((environment) => {
+                const instanceEnvValue = (target: string) =>
+                  variables.findLast(({ name }) => name === target)?.value;
+                const github = variables.some(
+                  ({ name }) => name === "GH_TOKEN" || name === "GITHUB_TOKEN",
+                );
+                const isClaude = driver === "claudeAgent";
+                const bedrockUseFlag =
+                  instanceEnvValue("CLAUDE_CODE_USE_BEDROCK") ??
+                  (isClaude
+                    ? readHostEnvValue(hostEnvironment, "CLAUDE_CODE_USE_BEDROCK", windows)
+                    : undefined);
+                const bedrockBaseUrl =
+                  instanceEnvValue("ANTHROPIC_BEDROCK_BASE_URL") ??
+                  (isClaude
+                    ? readHostEnvValue(hostEnvironment, "ANTHROPIC_BEDROCK_BASE_URL", windows)
+                    : undefined);
+                const aws =
+                  snapshot?.auth?.type === "bedrock" ||
+                  variables.some(({ name }) => name.startsWith("AWS_")) ||
+                  isTruthyEnvValue(bedrockUseFlag) ||
+                  hasEnvValue(bedrockBaseUrl);
+                if (!github && !aws) return environment;
+                return Object.fromEntries(
+                  Object.entries(environment).filter(
+                    ([name]) =>
+                      !(github && (name === "GH_TOKEN" || name === "GITHUB_TOKEN")) &&
+                      !(aws && name.startsWith("AWS_")),
+                  ),
+                );
+              }),
             ),
-          ),
-          Effect.orElseSucceed(() => false),
-          Effect.flatMap((instanceSetsToken) =>
-            instanceSetsToken ? Effect.succeed({}) : agentEnvironment.forCheckout(cwd),
           ),
         );
         const [workspace, environment] = yield* Effect.all([readWorkspace, readEnvironment], {

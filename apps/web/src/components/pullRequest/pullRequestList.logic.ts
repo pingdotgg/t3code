@@ -599,7 +599,7 @@ export const pullRequestDiffStatKey = (row: {
   readonly repository: string;
   readonly number: number;
 }) =>
-  `${row.environmentId} ${row.projectId} ${row.host?.toLowerCase() ?? ""} ${row.repository.toLowerCase()} ${row.number}`;
+  `${row.environmentId} ${row.projectId} ${row.host?.toLowerCase() ?? ""} ${sourceControlClients.repositorySpelling(row.host, row.repository)} ${row.number}`;
 
 /** Older servers send counts without a host; those stand for the repository on any host. */
 export const readPullRequestDiffStat = <Stat>(
@@ -1014,7 +1014,7 @@ export function largestPullRequestReadCount(
     const read = `${entry.environmentId} ${entry.host.toLowerCase()} ${
       sourceControlClients.find(entry.provider)?.changeRequestListScope === "host"
         ? ""
-        : entry.repository.toLowerCase()
+        : sourceControlClients.repositorySpelling(entry.host, entry.repository)
     }`;
     counts.set(read, (counts.get(read) ?? 0) + 1);
   }
@@ -1037,7 +1037,6 @@ export function findProjectForRepository<
     readonly scopedEnvironmentId?: string | null | undefined;
   },
 ): Project | undefined {
-  const repository = input.repository.toLowerCase();
   const host = input.host?.toLowerCase();
   const candidates = projects.filter((project) => {
     if (
@@ -1047,20 +1046,41 @@ export function findProjectForRepository<
       return false;
     }
     const identity = project.repositoryIdentity;
-    if (
-      !identity ||
-      sourceControlClients.repositorySelector(identity)?.toLowerCase() !== repository
-    ) {
-      return false;
-    }
+    if (!identity) return false;
+    const projectHost = sourceControlClients.changeRequestHost(identity, identity.provider);
+    if (host !== undefined && projectHost !== host) return false;
+    const selector = sourceControlClients.repositorySelector(identity);
+    if (selector === null) return false;
+    const spellingHost = host ?? projectHost ?? undefined;
     return (
-      host === undefined ||
-      sourceControlClients.changeRequestHost(identity, identity.provider) === host
+      sourceControlClients.repositorySpelling(spellingHost, selector) ===
+      sourceControlClients.repositorySpelling(spellingHost, input.repository)
     );
   });
   // Azure repository names can collide across projects on the same host.
   const scoped = findScopedProject(candidates, input.scopedEnvironmentId, input.scopedProjectId);
   return scoped ?? candidates[0];
+}
+
+export function matchingSelectedPullRequestUrl(input: {
+  readonly selectedUrl?: string | undefined;
+  readonly repository?: string | undefined;
+  readonly number?: number | undefined;
+}): string | undefined {
+  if (
+    input.selectedUrl === undefined ||
+    input.repository === undefined ||
+    input.number === undefined
+  ) {
+    return undefined;
+  }
+  const selectedLink = sourceControlClients.parseChangeRequestUrl(input.selectedUrl)?.link;
+  return selectedLink !== undefined &&
+    selectedLink.number === input.number &&
+    sourceControlClients.repositorySpelling(selectedLink.host, selectedLink.repository) ===
+      sourceControlClients.repositorySpelling(selectedLink.host, input.repository)
+    ? input.selectedUrl
+    : undefined;
 }
 
 import { UNDATED_PULL_REQUEST_UPDATED_AT } from "./pullRequestSnapshotStorage";
