@@ -4410,6 +4410,18 @@ const make = Effect.gen(function* () {
                   "invalid_request",
                   `clientRequestId ${input.clientRequestId} was already used for a different prompt. Use a new clientRequestId to create other threads.`,
                 );
+              // Compare with what the first call stored, not the message a user may since have
+              // edited; with its events pruned, the replay stands.
+              const replaysOtherPrompt = (
+                result: Effect.Success<ReturnType<typeof threadManagement.dispatch>>,
+              ) =>
+                result.replayed === true &&
+                result.storedEvents.some(
+                  ({ event }) =>
+                    event.type === "message.updated" &&
+                    event.payload.id === messageId &&
+                    event.payload.text !== request.prompt,
+                );
               const created = yield* SpawnGroup.besideLinkedLaunches(
                 threadManagement,
                 scope.thread.threadId,
@@ -4448,20 +4460,13 @@ const make = Effect.gen(function* () {
                   ),
                 ),
               );
-              if (input.clientRequestId !== undefined && created.replayed === true) {
-                // Compare retries against the original stored event, not later edits in the
-                // projection; with its events pruned, the replay stands.
-                const createdMessage = created.storedEvents.find(
-                  ({ event }) => event.type === "message.updated" && event.payload.id === messageId,
-                )?.event;
-                if (
-                  (createdMessage?.type === "message.updated" &&
-                    createdMessage.payload.text !== initialMessage?.text) ||
-                  (initialMessage === undefined &&
-                    (yield* threadManagement.hasAcceptedReceipt(dispatchCommandId)))
-                ) {
-                  return yield* promptReplayConflict();
-                }
+              if (
+                replaysOtherPrompt(created) ||
+                (created.replayed === true &&
+                  request.prompt === undefined &&
+                  (yield* threadManagement.hasAcceptedReceipt(dispatchCommandId)))
+              ) {
+                return yield* promptReplayConflict();
               }
               // A replayed creation that carried no prompt has no run yet.
               if (
@@ -4532,19 +4537,7 @@ const make = Effect.gen(function* () {
                       ),
                     ),
                   );
-                const dispatchedMessage = dispatched.storedEvents.find(
-                  ({ event }) =>
-                    event.type === "message.updated" &&
-                    event.payload.id === initialMessage.messageId,
-                )?.event;
-                if (
-                  input.clientRequestId !== undefined &&
-                  dispatched.replayed === true &&
-                  dispatchedMessage?.type === "message.updated" &&
-                  dispatchedMessage.payload.text !== initialMessage.text
-                ) {
-                  return yield* promptReplayConflict();
-                }
+                if (replaysOtherPrompt(dispatched)) return yield* promptReplayConflict();
               }
               // Later messages can queue other runs, or restart this one as their own.
               const projection = yield* loadThreadRecords(
