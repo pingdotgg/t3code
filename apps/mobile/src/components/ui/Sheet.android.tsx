@@ -18,9 +18,7 @@ export function Sheet(props: SheetProps) {
   const isOpen = kept && props.open !== false;
   const { confirm, pages = [] } = props;
   const page = pages.at(-1);
-  const close = props.dismissDisabled
-    ? undefined
-    : (props.onCloseRequest ?? (() => setKept(false)));
+  const close = props.onCloseRequest ?? (() => setKept(false));
   return (
     <FormSheet
       isOpen={isOpen}
@@ -54,6 +52,7 @@ export function Sheet(props: SheetProps) {
                 sheet
                 title={props.title}
                 hideBottomBorder
+                dismissDisabled={props.dismissDisabled}
                 {...(confirm
                   ? { confirm, onClose: close, closeAccessibilityLabel: gt("Cancel") }
                   : { onBack: close })}

@@ -194,11 +194,13 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBack={props.onClose ? undefined : props.onBack}
+      backDisabled={props.dismissDisabled}
       leading={
         (props.onClose ? (
           <AndroidHeaderIconButton
             accessibilityLabel={props.closeAccessibilityLabel ?? gt("Close")}
             icon="xmark"
+            disabled={props.dismissDisabled}
             onPress={props.onClose}
           />
         ) : undefined) ??

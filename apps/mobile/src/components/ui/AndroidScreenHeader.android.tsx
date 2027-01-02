@@ -47,6 +47,7 @@ export function AndroidScreenHeader(props: {
   readonly leading?: ReactNode;
   readonly trailing?: ReactNode;
   readonly onBack?: () => void;
+  readonly backDisabled?: boolean;
   readonly embedded?: boolean;
   readonly hideBottomBorder?: boolean;
 }) {
@@ -87,6 +88,7 @@ export function AndroidScreenHeader(props: {
                   accessibilityLabel={gt("Navigate up")}
                   icon="arrow.left"
                   tintColorClassName="accent-header-foreground"
+                  disabled={props.backDisabled}
                   onPress={props.onBack}
                 />
               ) : null}

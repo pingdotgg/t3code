@@ -109,6 +109,11 @@ export interface AppBarProps {
   readonly onClose?: () => void;
   /** Defaults to "Close". */
   readonly closeAccessibilityLabel?: string;
+  /**
+   * Android: disables the close or back button. Compose doesn't draw one that is removed and then
+   * added again, so a sheet that can't be closed for a while keeps it.
+   */
+  readonly dismissDisabled?: boolean;
   /** A sheet's confirm button, last in the bar. */
   readonly confirm?: AppBarConfirm;
   /** Android: replaces the sidebar button at the start of the bar. */
