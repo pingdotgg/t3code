@@ -1,4 +1,5 @@
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
+import { parseCaptainCommand } from "@t3tools/shared/composerTrigger";
 import { T, useGT, useMessages, Var } from "gt-react-native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { DraftEnvironmentControl } from "./DraftEnvironmentControl";
@@ -63,6 +64,7 @@ import {
   clearComposerDraftContent,
   flushComposerDrafts,
   getComposerDraftSnapshot,
+  setComposerDraftText,
   updateComposerDraftSettings,
   scheduleUnusedComposerAttachmentCleanup,
   useComposerDraft,
@@ -86,6 +88,7 @@ import {
   useRemoteEnvironmentRuntime,
 } from "../../state/use-remote-environment-registry";
 import { useNewTaskFlow } from "./new-task-flow-provider";
+import { useNewTaskProjectScopes } from "./use-new-task-project-scopes";
 import {
   nextEnvironmentId,
   useHardwareKeyboardCommand,
@@ -210,7 +213,8 @@ export function NewTaskDraftScreen(props: {
   const currentRoute = useRoute();
   const flowKey = newTaskFlowKey(currentRoute);
   const { getShare, isLoading: isIncomingShareInboxLoading } = useIncomingShare();
-  const { projectScopes, selectedProject, selectedProjectKey, setProject } = flow;
+  const { selectedProject, selectedProjectKey, setProject } = flow;
+  const projectScopes = useNewTaskProjectScopes();
   // selectedProject falls back to the environment's first project; remember only a chosen one.
   const hasExplicitProject =
     selectedProject !== null &&
@@ -695,8 +699,15 @@ export function NewTaskDraftScreen(props: {
     ) {
       return null;
     }
-    const draft = getComposerDraftSnapshot(draftKey);
     if (appAtomRegistry.get(composerContextImportsAtom)[draftKey]) return null;
+    const captainCommand = selectedEnvironmentServerConfig?.settings.captainsEnabled
+      ? parseCaptainCommand(getComposerDraftSnapshot(draftKey).text)
+      : null;
+    if (captainCommand) {
+      updateComposerDraftSettings(draftKey, { captain: true });
+      setComposerDraftText(draftKey, captainCommand.prompt);
+    }
+    const draft = getComposerDraftSnapshot(draftKey);
     const modelSelection =
       resolveSelectableModelSelection(
         selectedEnvironmentServerConfig,
@@ -802,6 +813,7 @@ export function NewTaskDraftScreen(props: {
       clearWorkspaceSelection: true,
       deferAttachmentCleanup: true,
     });
+    updateComposerDraftSettings(draftKey, { captain: undefined });
     // The outbox already holds the task; a kill before the debounced save would bring the draft back.
     void flushComposerDrafts().catch((error) => {
       console.warn("[composer-drafts] failed to persist a sent draft", error);

@@ -248,6 +248,92 @@ export function withLegacyUltracodeEffort<
   ];
 }
 
+type OptionConflict = readonly [ProviderOptionSelection, ProviderOptionSelection];
+
+function providerOptionConflicts(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+): ReadonlyArray<OptionConflict> {
+  const conflicts: Array<OptionConflict> = [];
+  for (const descriptor of descriptors) {
+    if (descriptor.type !== "select") continue;
+    for (const { id: value, conflictsWith } of descriptor.options) {
+      if (conflictsWith) {
+        for (const other of conflictsWith) conflicts.push([{ id: descriptor.id, value }, other]);
+      }
+    }
+  }
+  return conflicts;
+}
+
+/** The first two `selections` the model cannot run together. */
+export function findProviderOptionConflict(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selections: ReadonlyArray<ProviderOptionSelection>,
+): OptionConflict | undefined {
+  const selected = ({ id, value }: ProviderOptionSelection) =>
+    getRawSelectionValueById(selections, id) === value;
+  return providerOptionConflicts(descriptors).find(
+    ([left, right]) => selected(left) && selected(right),
+  );
+}
+
+/** The descriptor's values, nearest to `value` first. A lower choice wins a tie. */
+function optionValuesByDistance(descriptor: ProviderOptionDescriptor, value: string | boolean) {
+  if (descriptor.type === "boolean") return [!value];
+  const from = descriptor.options.findIndex((choice) => choice.id === value);
+  const distance = (id: string) =>
+    Math.abs(descriptor.options.findIndex((choice) => choice.id === id) - from);
+  return copySorted(
+    selectableProviderOptionChoices(descriptor).map((choice) => choice.id),
+    (left, right) => distance(left) - distance(right),
+  );
+}
+
+/**
+ * Moves options the model cannot run together to the nearest value it can. `picked` options
+ * keep their value first, then `selected` ones, then defaults; ties go to the one listed first.
+ */
+export function settleProviderOptionConflicts(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  picked: ReadonlyArray<{ readonly id: string }>,
+  selected: ReadonlyArray<{ readonly id: string }> = [],
+): ReadonlyArray<ProviderOptionDescriptor> {
+  const conflicts = providerOptionConflicts(descriptors);
+  if (conflicts.length === 0) return descriptors;
+  const rank = (id: string) =>
+    picked.some((option) => option.id === id)
+      ? 0
+      : selected.some((option) => option.id === id)
+        ? 1
+        : 2;
+  const settled = new Map<string, string | boolean>();
+  const holds = ({ id, value }: ProviderOptionSelection) => settled.get(id) === value;
+  for (const descriptor of copySorted(
+    descriptors,
+    (left, right) => rank(left.id) - rank(right.id),
+  )) {
+    const { id } = descriptor;
+    const value = getProviderOptionCurrentValue(descriptor);
+    if (value === undefined) continue;
+    const fits = (candidate: string | boolean) =>
+      !conflicts.some(
+        ([left, right]) =>
+          (left.id === id && left.value === candidate && holds(right)) ||
+          (right.id === id && right.value === candidate && holds(left)),
+      );
+    settled.set(
+      id,
+      fits(value) ? value : (optionValuesByDistance(descriptor, value).find(fits) ?? value),
+    );
+  }
+  return descriptors.map((descriptor) => {
+    const value = settled.get(descriptor.id);
+    return value === getProviderOptionCurrentValue(descriptor)
+      ? descriptor
+      : withDescriptorCurrentValue(descriptor, value);
+  });
+}
+
 export function getProviderOptionDescriptors(input: {
   caps: ModelCapabilities;
   selections?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
@@ -256,12 +342,44 @@ export function getProviderOptionDescriptors(input: {
   const baseDescriptors = (caps.optionDescriptors ?? []).map(cloneDescriptor);
   const selections = withLegacyUltracodeEffort(baseDescriptors, input.selections);
 
-  return baseDescriptors.map((descriptor) =>
-    withDescriptorCurrentValue(
-      descriptor,
-      getRawSelectionValueById(selections, descriptor.id) ?? descriptor.currentValue,
+  return settleProviderOptionConflicts(
+    baseDescriptors.map((descriptor) =>
+      withDescriptorCurrentValue(
+        descriptor,
+        getRawSelectionValueById(selections, descriptor.id) ?? descriptor.currentValue,
+      ),
     ),
+    selections ?? [],
   );
+}
+
+/**
+ * `selections` after `settleProviderOptionConflicts`, with each moved option written out.
+ * Entries the catalog does not list pass through.
+ */
+export function compatibleProviderOptionSelections(
+  descriptors: ReadonlyArray<ProviderOptionDescriptor>,
+  selections: ReadonlyArray<ProviderOptionSelection>,
+  picked: ReadonlyArray<ProviderOptionSelection> = [],
+): ReadonlyArray<ProviderOptionSelection> {
+  if (providerOptionConflicts(descriptors).length === 0) return selections;
+  const current = descriptors.map((descriptor) =>
+    withDescriptorCurrentValue(descriptor, getRawSelectionValueById(selections, descriptor.id)),
+  );
+  const moved = new Map<string, ProviderOptionSelection>();
+  settleProviderOptionConflicts(current, picked, selections).forEach((descriptor, index) => {
+    const value = getProviderOptionCurrentValue(descriptor);
+    if (descriptor !== current[index] && value !== undefined) {
+      moved.set(descriptor.id, { id: descriptor.id, value });
+    }
+  });
+  if (moved.size === 0) return selections;
+  return [
+    ...selections.map((selection) => moved.get(selection.id) ?? selection),
+    ...[...moved.values()].filter(
+      ({ id }) => getRawSelectionValueById(selections, id) === undefined,
+    ),
+  ];
 }
 
 function getReportedOptionValue(
