@@ -263,17 +263,28 @@ describe("previewStateStore (single-tab)", () => {
       snapshot,
     });
 
-    reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 0 });
+    expect(reconcilePreviewServerSessions(ref, { sessions: [], serverEpoch, revision: 0 })).toBe(
+      false,
+    );
 
     expect(readThreadPreviewState(ref).sessions).toEqual({ [snapshot.tabId]: snapshot });
     expect(readThreadPreviewState(ref).listLoaded).toBe(false);
 
     const olderTab = makeSnapshot({ tabId: "tab_before_event" });
-    reconcilePreviewServerSessions(ref, {
-      sessions: [olderTab, snapshot],
-      serverEpoch,
-      revision: 2,
-    });
+    expect(
+      reconcilePreviewServerSessions(ref, {
+        sessions: [olderTab, snapshot],
+        serverEpoch,
+        revision: 2,
+      }),
+    ).toBe(true);
+    expect(
+      reconcilePreviewServerSessions(ref, {
+        sessions: [olderTab, snapshot],
+        serverEpoch,
+        revision: 2,
+      }),
+    ).toBe(true);
     expect(readThreadPreviewState(ref).listLoaded).toBe(true);
     expect(readThreadPreviewState(ref).sessions).toEqual({
       [olderTab.tabId]: olderTab,

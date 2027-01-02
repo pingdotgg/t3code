@@ -36,13 +36,29 @@ function makeSnapshot(threadId: string, tabId: string): PreviewSessionSnapshot {
 function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
   const listCalls = new Map<string, number>();
   const listResults = new Map<string, PreviewListResult>();
+  const listHandlers = new Map<
+    string,
+    (call: number) => PromiseWithResolvers<PreviewListResult> | undefined
+  >();
   const eventsAtom = Atom.make<AsyncResult.AsyncResult<PreviewEvent, never>>(
     AsyncResult.initial(),
   ).pipe(Atom.keepAlive);
 
   const listFamily = Atom.family((threadId: string) =>
-    Atom.make((): AsyncResult.AsyncResult<PreviewListResult, never> => {
-      listCalls.set(threadId, (listCalls.get(threadId) ?? 0) + 1);
+    Atom.make((get): AsyncResult.AsyncResult<PreviewListResult, never> => {
+      const count = (listCalls.get(threadId) ?? 0) + 1;
+      listCalls.set(threadId, count);
+      const deferred = listHandlers.get(threadId)?.(count);
+      if (deferred) {
+        let active = true;
+        get.addFinalizer(() => {
+          active = false;
+        });
+        void deferred.promise.then((value) => {
+          if (active) get.setSelf(AsyncResult.success(value));
+        });
+        return AsyncResult.initial(true);
+      }
       return AsyncResult.success(
         listResults.get(threadId) ?? {
           sessions: [],
@@ -66,6 +82,7 @@ function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
     eventsAtom,
     listCalls,
     listResults,
+    listHandlers,
     listCount: (threadId: ThreadId) => listCalls.get(threadId) ?? 0,
   };
 }
@@ -161,6 +178,83 @@ describe("createPreviewSessionSyncAtom", () => {
     await Promise.resolve();
     expect(h.listCount(THREAD_A.threadId)).toBe(2);
     expect(readThreadPreviewState(THREAD_A).sessions.tab_after_expiry).toEqual(tabAfterExpiry);
+
+    remountA();
+    h.registry.dispose();
+  });
+
+  it("refreshes again when a newer event overtakes a remount list response", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const h = makeHarness(10_000);
+
+    const tabX = makeSnapshot(THREAD_A.threadId, "tab_x");
+    const tabY = makeSnapshot(THREAD_A.threadId, "tab_y");
+    const tabZ = makeSnapshot(THREAD_A.threadId, "tab_z");
+    h.listResults.set(THREAD_A.threadId, {
+      sessions: [tabX],
+      serverEpoch: "epoch-1",
+      revision: 1,
+    });
+
+    const unmountA = h.registry.mount(h.syncAtom(scopedThreadKey(THREAD_A)));
+    await Promise.resolve();
+    expect(h.listCount(THREAD_A.threadId)).toBe(1);
+    expect(Object.keys(readThreadPreviewState(THREAD_A).sessions)).toEqual(["tab_x"]);
+    expect(readThreadPreviewState(THREAD_A).listLoaded).toBe(true);
+
+    unmountA();
+    await vi.advanceTimersByTimeAsync(60_000);
+    await Promise.resolve();
+
+    const deferredList = Promise.withResolvers<PreviewListResult>();
+    h.listHandlers.set(THREAD_A.threadId, (call) => {
+      if (call === 2) return deferredList;
+      return undefined;
+    });
+    h.listResults.set(THREAD_A.threadId, {
+      sessions: [tabY, tabZ],
+      serverEpoch: "epoch-1",
+      revision: 4,
+    });
+
+    const remountA = h.registry.mount(h.syncAtom(scopedThreadKey(THREAD_A)));
+    await Promise.resolve();
+    expect(h.listCount(THREAD_A.threadId)).toBe(2);
+
+    // Another client already closed X (rev 2) and opened Y (rev 3); Z (rev 4) arrives before list 2 settles.
+    h.registry.set(
+      h.eventsAtom,
+      AsyncResult.success({
+        type: "opened",
+        threadId: THREAD_A.threadId,
+        tabId: tabZ.tabId,
+        createdAt: tabZ.updatedAt,
+        snapshot: tabZ,
+        serverEpoch: "epoch-1",
+        revision: 4,
+      }),
+    );
+    expect(Object.keys(readThreadPreviewState(THREAD_A).sessions)).toEqual(["tab_x", "tab_z"]);
+    expect(readThreadPreviewState(THREAD_A).serverRevision).toBe(4);
+
+    // Release the older list containing Y (rev 3).
+    deferredList.resolve({
+      sessions: [tabY],
+      serverEpoch: "epoch-1",
+      revision: 3,
+    });
+    await deferredList.promise;
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(h.listCount(THREAD_A.threadId)).toBe(3);
+    expect(readThreadPreviewState(THREAD_A).sessions).toEqual({
+      tab_y: tabY,
+      tab_z: tabZ,
+    });
+    expect(readThreadPreviewState(THREAD_A).serverRevision).toBe(4);
+    expect(readThreadPreviewState(THREAD_A).listLoaded).toBe(true);
 
     remountA();
     h.registry.dispose();
