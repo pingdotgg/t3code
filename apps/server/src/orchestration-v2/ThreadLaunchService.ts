@@ -824,7 +824,7 @@ const make = Effect.gen(function* () {
                   yield* providerRegistry.getProviders,
                   input.projectId,
                 );
-          return yield* textGeneration.generateBranchName({
+          const name = textGeneration.generateBranchName({
             naming: {
               mode: settings.branchNamingMode,
               prefix: settings.branchNamePrefix,
@@ -838,6 +838,7 @@ const make = Effect.gen(function* () {
             projectId: input.projectId,
             responseTimeout: BRANCH_NAME_TIMEOUT,
           });
+          return yield* TextGeneration.retryNaming(name);
         },
       );
 

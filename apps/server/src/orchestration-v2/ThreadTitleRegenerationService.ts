@@ -185,6 +185,7 @@ const make = Effect.gen(function* () {
   const execute: ThreadTitleRegenerationService["Service"]["execute"] = Effect.fn(
     "ThreadTitleRegenerationService.execute",
   )(function* (input) {
+    const tried = new Set<string>();
     const outcome: Outcome | { readonly status: "stale" } = yield* Effect.gen(function* () {
       const projection = yield* threads.getThreadRecords(
         input.threadId,
@@ -248,6 +249,7 @@ const make = Effect.gen(function* () {
         yield* serverSettings.getSettings,
         projection.thread.projectId,
       ).settings;
+      if (tried.size && settings.threadTitleInstructions) return { status: "unchanged" as const };
       // Storage cleanup removes worktrees but keeps the path; CLIs cannot spawn in a missing cwd.
       const worktreePath = projection.thread.worktreePath;
       const worktreeExists =
@@ -277,10 +279,11 @@ const make = Effect.gen(function* () {
         ? { status: "unchanged" as const }
         : { status: "renamed" as const, title: result.title };
     }).pipe(
+      (task) => TextGeneration.retryNaming(task, tried),
       Effect.retry({
         times: input.kind.type === "initial" ? 2 : 0,
         schedule: Schedule.exponential("2 seconds"),
-        while: isRetryableFailure,
+        while: (error) => !tried.size && isRetryableFailure(error),
       }),
       timeoutResponse({
         operation: "generateThreadTitle",
