@@ -6,12 +6,14 @@ import {
 import * as Atom from "effect/reactivity/Atom";
 
 import { appAtomRegistry } from "./atom-registry";
+import { trackPreparedAttachments } from "./preparedComposerAttachments";
 
 interface ComposerDraftOperation {
   readonly controller: AbortController;
   draftKey: string;
   /** Files the user already chose, which can land in another draft when this one's content moves. */
   importsAttachments: boolean;
+  readonly prepared: ReturnType<typeof trackPreparedAttachments>;
 }
 
 const operationsByDraftKey = new Map<string, Set<ComposerDraftOperation>>();
@@ -59,22 +61,26 @@ export function startComposerDraftOperation(draftKey: string): {
   readonly startAttachmentImport: () => void;
   /** Keeps what this work attaches ahead of anything that joins a draft while it runs. */
   readonly addition: AttachmentAddition;
+  readonly prepared: Pick<ReturnType<typeof trackPreparedAttachments>, "add" | "withUploads">;
 } {
   const addition = beginAttachmentAddition();
   const operation: ComposerDraftOperation = {
     controller: new AbortController(),
     draftKey,
     importsAttachments: false,
+    prepared: trackPreparedAttachments(draftKey),
   };
   addOperation(operation);
   return {
     signal: operation.controller.signal,
     finish: () => {
       endAttachmentAddition(addition);
+      operation.prepared.finish();
       removeOperation(operation);
       if (operation.importsAttachments) publishAttachmentImportKeys();
     },
     addition,
+    prepared: operation.prepared,
     draftKey: () => operation.draftKey,
     startAttachmentImport: () => {
       operation.importsAttachments = true;
@@ -96,6 +102,7 @@ export function moveComposerAttachmentImports(from: string, to: string): void {
     if (!operation.importsAttachments) continue;
     removeOperation(operation);
     operation.draftKey = to;
+    operation.prepared.moveTo(to);
     addOperation(operation);
   }
   publishAttachmentImportKeys();
@@ -107,7 +114,10 @@ export function abortComposerDraftOperations(draftKey: string): void {
   const importing = hasComposerAttachmentImports(draftKey);
   operationsByDraftKey.delete(draftKey);
   if (importing) publishAttachmentImportKeys();
-  for (const { controller } of operations) controller.abort();
+  for (const { controller, prepared } of operations) {
+    prepared.finish();
+    controller.abort();
+  }
 }
 
 export function abortComposerDraftOperationsWhere(matches: (draftKey: string) => boolean): void {

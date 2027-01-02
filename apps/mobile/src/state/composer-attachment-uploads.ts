@@ -25,6 +25,10 @@ import {
   type ComposerAttachmentUploadState,
 } from "../lib/composerAttachmentUploadQueue";
 import { appAtomRegistry } from "./atom-registry";
+import {
+  preparedComposerAttachmentsAtom,
+  recordPreparedAttachmentUpload,
+} from "./preparedComposerAttachments";
 import { assetEnvironment } from "./assets";
 import { environmentServerConfigsAtom } from "./server";
 import {
@@ -83,6 +87,8 @@ type ComposerAttachmentUploadRequest = {
 
 export function composerAttachmentUploadRequests(input: {
   readonly drafts: Readonly<Record<string, Pick<ComposerDraft, "attachments" | "project">>>;
+  /** Ready attachments whose batch is still being prepared, by the draft they will join. */
+  readonly prepared: Atom.Type<typeof preparedComposerAttachmentsAtom>;
   readonly queuedMessagesByThreadKey: Parameters<typeof flattenQueuedThreadMessages>[0];
   /** An edited message's attachments upload through its editor draft. */
   readonly editingQueuedMessageIds: Readonly<Record<string, true>>;
@@ -118,6 +124,17 @@ export function composerAttachmentUploadRequests(input: {
       uploadable(
         composerDraftEnvironmentId(key, input.knownEnvironmentIds, queued, draft),
         draft.attachments,
+      ),
+    ),
+    ...input.prepared.flatMap(({ draftKey, attachments }) =>
+      uploadable(
+        composerDraftEnvironmentId(
+          draftKey,
+          input.knownEnvironmentIds,
+          queued,
+          input.drafts[draftKey],
+        ),
+        attachments,
       ),
     ),
     // Sending mid-upload hands the attachment to the outbox; requesting it here keeps that
@@ -197,6 +214,7 @@ const composerAttachmentUploadRequestsAtom = Atom.make((get) => {
   );
   const requests = composerAttachmentUploadRequests({
     drafts: get(composerDraftUploadSourcesAtom),
+    prepared: get(preparedComposerAttachmentsAtom),
     queuedMessagesByThreadKey,
     editingQueuedMessageIds: get(editingQueuedMessageIdsAtom),
     knownEnvironmentIds: environments.map((environment) => environment.environmentId),
@@ -234,6 +252,7 @@ const recordComposerAttachmentUpload = Effect.fn("ComposerAttachments.recordUplo
   const knownEnvironmentIds = appAtomRegistry
     .get(workspaceConnections.environmentsAtom)
     .map((environment) => environment.environmentId);
+  recordPreparedAttachmentUpload(uploaded);
   let draftsChanged = false;
   for (const [key, draft] of Object.entries(appAtomRegistry.get(composerDraftsAtom))) {
     if (

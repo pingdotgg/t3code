@@ -7,10 +7,13 @@ internal import UIKit
 internal import UniformTypeIdentifiers
 
 extension HybridT3UIKit {
-  func pickMedia(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func pickMedia(
+    options: AttachmentPickerOptions, onPicked: any Callback<(PickedAttachment), Void>
+  ) throws -> any Promise<AttachmentPickResult> {
     return .async {
       let picked = await AttachmentPicker.presentPhotos(options)
-      return await AttachmentPicker.copy(picked, options: options, fromDocuments: false)
+      return await AttachmentPicker.copy(
+        picked, options: options, fromDocuments: false, onPicked: onPicked)
     }
   }
 
@@ -35,16 +38,20 @@ extension HybridT3UIKit {
     }
   }
 
-  func pickDocuments(options: AttachmentPickerOptions) throws -> any Promise<AttachmentPickResult> {
+  func pickDocuments(
+    options: AttachmentPickerOptions, onPicked: any Callback<(PickedAttachment), Void>
+  ) throws -> any Promise<AttachmentPickResult> {
     return .async {
       let picked = await AttachmentPicker.presentDocuments()
-      return await AttachmentPicker.copy(picked, options: options, fromDocuments: true)
+      return await AttachmentPicker.copy(
+        picked, options: options, fromDocuments: true, onPicked: onPicked)
     }
   }
 
-  func importAttachmentFiles(fileURLs: [String], options: AttachmentPickerOptions) throws
-    -> any Promise<AttachmentPickResult>
-  {
+  func importAttachmentFiles(
+    fileURLs: [String], options: AttachmentPickerOptions,
+    onPicked: any Callback<(PickedAttachment), Void>
+  ) throws -> any Promise<AttachmentPickResult> {
     let picks = fileURLs.compactMap(URL.init(string:)).filter(\.isFileURL).map { url in
       // A pasted document was staged for this import alone, so it moves; it also stays a file
       // when it is a picture the composer could not load as an image.
@@ -58,7 +65,8 @@ extension HybridT3UIKit {
       }
     }
     return .async {
-      await AttachmentPicker.copy(picks, options: options, fromDocuments: false)
+      await AttachmentPicker.copy(
+        picks, options: options, fromDocuments: false, onPicked: onPicked)
     }
   }
 }
@@ -169,7 +177,8 @@ private enum AttachmentPicker {
 
   /// Copies each pick under Caches/t3code/composer-attachments, fitting images to the options.
   static func copy(
-    _ picks: [PendingPick], options: AttachmentPickerOptions, fromDocuments: Bool
+    _ picks: [PendingPick], options: AttachmentPickerOptions, fromDocuments: Bool,
+    onPicked: (any Callback<(PickedAttachment), Void>)? = nil
   ) async -> AttachmentPickResult {
     guard !picks.isEmpty, let directory = try? attachmentDirectory() else {
       return AttachmentPickResult(attachments: [], failedNames: picks.map(\.name))
@@ -182,10 +191,11 @@ private enum AttachmentPicker {
       let destination = directory.appendingPathComponent("\(id)-\(safeName)")
       do {
         try await pick.copy(destination)
-        attachments.append(
-          try describe(
-            destination, name: pick.name, id: id, directory: directory, options: options,
-            fromDocuments: fromDocuments || pick.isDocument))
+        let attachment = try describe(
+          destination, name: pick.name, id: id, directory: directory, options: options,
+          fromDocuments: fromDocuments || pick.isDocument)
+        attachments.append(attachment)
+        onPicked?.callAndForget(attachment)
       } catch {
         try? FileManager.default.removeItem(at: destination)
         failedNames.append(pick.name)

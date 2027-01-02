@@ -211,6 +211,8 @@ import {
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import * as Atom from "effect/reactivity/Atom";
 import { appAtomRegistry } from "./atom-registry";
+import { startComposerDraftOperation } from "./composerDraftOperations";
+import { preparedComposerAttachmentsAtom } from "./preparedComposerAttachments";
 import {
   composerAttachmentUploadRequests,
   composerAttachmentUploadsAtom,
@@ -248,6 +250,7 @@ const requestsAtom = Atom.make((get) => {
   const disconnected = new Set(get(connectedAtom) ? [] : [environmentId]);
   const requests = composerAttachmentUploadRequests({
     drafts: get(drafts.composerDraftUploadSourcesAtom),
+    prepared: get(preparedComposerAttachmentsAtom),
     queuedMessagesByThreadKey: get(threadOutboxManager.queuedMessagesByThreadKeyAtom),
     editingQueuedMessageIds: {},
     knownEnvironmentIds: [environmentId],
@@ -348,6 +351,26 @@ it.effect("uploads again at send time when the server swept a finished upload", 
     expect(native.transfer).toHaveBeenCalledTimes(2);
   }),
 );
+
+it("uploads a photo once while the rest of its batch is prepared, then keeps it in the draft", async () => {
+  appAtomRegistry.set(drafts.composerDraftsAtom, {});
+  const queue = worker();
+  const operation = startComposerDraftOperation(draftKey);
+  operation.prepared.add(image);
+  await queue.settled();
+  expect(uploadState()).toEqual({ status: "ready" });
+
+  const joined = operation.prepared.withUploads([image]);
+  drafts.appendComposerDraftAttachments(draftKey, joined);
+  operation.finish();
+  await queue.settled();
+
+  expect(native.transfer).toHaveBeenCalledOnce();
+  expect(uploadState()).toEqual({ status: "ready" });
+  expect(drafts.getComposerDraftSnapshot(draftKey).attachments).toMatchObject([
+    { id: image.id, uploadedAttachmentId: "pending-1", uploadEnvironmentId: environmentId },
+  ]);
+});
 
 it("keeps an upload running when its message is sent and the socket drops mid-upload", async () => {
   const transferStarted = Promise.withResolvers<void>();
@@ -459,6 +482,7 @@ it("uploads draft attachments for threads whose ids contain colons", () => {
   ];
   const requests = composerAttachmentUploadRequests({
     drafts: Object.fromEntries(keys.map((key) => [key, { attachments: [{ ...image, id: key }] }])),
+    prepared: [],
     queuedMessagesByThreadKey: {},
     editingQueuedMessageIds: {},
     knownEnvironmentIds: [environmentId],

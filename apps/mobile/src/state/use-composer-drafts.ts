@@ -1703,6 +1703,16 @@ function isSameAttachment(a: DraftComposerAttachment, b: DraftComposerAttachment
   return a.dataUrl === b.dataUrl && a.fileUri === b.fileUri;
 }
 
+/** Whether joining the draft would drop this attachment as a repeat. */
+export function composerDraftHoldsAttachment(
+  draftKey: string,
+  attachment: DraftComposerAttachment,
+): boolean {
+  return getComposerDraftSnapshot(draftKey).attachments.some((held) =>
+    isSameAttachment(held, attachment),
+  );
+}
+
 /**
  * Restore puts back attachments after failed sends, so it skips the duplicate check and the caps.
  * Returns how many attachments the caps rejected.

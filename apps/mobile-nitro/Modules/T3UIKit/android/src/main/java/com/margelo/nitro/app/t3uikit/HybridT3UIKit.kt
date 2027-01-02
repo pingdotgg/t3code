@@ -1157,7 +1157,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
     }
   }
 
-  override fun pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+  override fun pickMedia(
+    options: AttachmentPickerOptions,
+    onPicked: Callback<(attachment: PickedAttachment) -> Unit>,
+  ): Promise<AttachmentPickResult> =
     Promise.async {
       val limit = options.selectionLimit.toInt().coerceAtLeast(1)
       val mediaType = if (options.includeVideos) {
@@ -1196,7 +1199,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
       withContext(Dispatchers.IO) {
-        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
+        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true) {
+          onPicked.callAndForget(it)
+        }
       }
     }
 
@@ -1261,7 +1266,10 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
     }
 
-  override fun pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult> =
+  override fun pickDocuments(
+    options: AttachmentPickerOptions,
+    onPicked: Callback<(attachment: PickedAttachment) -> Unit>,
+  ): Promise<AttachmentPickResult> =
     Promise.async {
       val uris = suspendCancellableCoroutine<List<Uri>> { cont ->
         mainHandler.post {
@@ -1283,13 +1291,16 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
       }
       if (uris.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
       withContext(Dispatchers.IO) {
-        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = false)
+        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = false) {
+          onPicked.callAndForget(it)
+        }
       }
     }
 
   override fun importAttachmentFiles(
     fileURLs: Array<String>,
     options: AttachmentPickerOptions,
+    onPicked: Callback<(attachment: PickedAttachment) -> Unit>,
   ): Promise<AttachmentPickResult> =
     Promise.async {
       if (fileURLs.isEmpty()) return@async AttachmentPickResult(emptyArray(), emptyArray())
@@ -1298,7 +1309,9 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
         else Uri.fromFile(File(raw))
       }
       withContext(Dispatchers.IO) {
-        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true)
+        AttachmentImporter.importUris(AndroidHost.context, uris, options, treatImagesOnlyAsImage = true) {
+          onPicked.callAndForget(it)
+        }
       }
     }
 

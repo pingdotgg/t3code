@@ -209,6 +209,7 @@ import {
   releaseDraftAttachment,
   retryAttachmentUpload,
   startAttachmentUpload,
+  startPreparedImageUpload,
   useAttachmentUploadStore,
 } from "../../lib/attachmentUploadQueue";
 import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
@@ -4075,7 +4076,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (!attachmentUploadsCapabilityKnown || !supportsAttachmentUploads || !canOperateThread) {
           return;
         }
-        startAttachmentUpload({ environmentId, image, draftTarget: attachmentDraftTarget });
+        startPreparedImageUpload({ environmentId, image, draftTarget: attachmentDraftTarget });
       },
       removeComposerImageFromDraft,
       insertAttachmentReferences,

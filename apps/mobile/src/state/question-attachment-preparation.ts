@@ -10,6 +10,7 @@ import {
   endAttachmentAddition,
 } from "@t3tools/client-runtime/state/attachments";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { trackPreparedAttachments } from "./preparedComposerAttachments";
 import { changeQuestionAttachmentPreparation } from "./question-attachments";
 import {
   appendComposerDraftAttachments,
@@ -23,11 +24,14 @@ const imagePreparations = new Map<string, Set<(threadKey: string | null) => void
 /** A paste or accepted picker selection can finish in the thread draft. */
 export function startQuestionImagePreparation(key: string, waitingForSelection = false) {
   const addition = beginAttachmentAddition();
+  const prepared = trackPreparedAttachments(key);
   let destination: string | null = key;
   let threadOperation: ReturnType<typeof startComposerDraftOperation> | undefined;
   const resolve = (threadKey: string | null) => {
     destination = waitingForSelection ? null : threadKey;
-    if (destination !== null) threadOperation = startComposerDraftOperation(destination);
+    if (destination === null) return prepared.finish();
+    prepared.moveTo(destination);
+    threadOperation = startComposerDraftOperation(destination);
   };
   const pending = imagePreparations.get(key) ?? new Set();
   pending.add(resolve);
@@ -41,6 +45,7 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
       return true;
     },
     destination: currentDestination,
+    onPrepared: prepared.add,
     complete: async (
       result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
       scope: QuestionAttachmentScope,
@@ -50,14 +55,16 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
         await releaseUnusedComposerAttachmentFiles(result.attachments);
         return { error: null, rejected: 0 };
       }
+      const attachments = prepared.withUploads(result.attachments);
       const rejected =
         target === key
-          ? scope.append(result.attachments, addition)
-          : appendUnsentQuestionAttachments(target, result.attachments, { addition });
+          ? scope.append(attachments, addition)
+          : appendUnsentQuestionAttachments(target, attachments, { addition });
       return { error: result.error, rejected };
     },
     finish: () => {
       endAttachmentAddition(addition);
+      prepared.finish();
       threadOperation?.finish();
       if (imagePreparations.get(key) !== pending || !pending.delete(resolve)) return;
       if (pending.size === 0) imagePreparations.delete(key);
@@ -129,6 +136,7 @@ export async function pickQuestionAttachments(
             maxBytes: input.maxUploadBytes,
             acceptSelection,
             resizeImages: input.resizeImages,
+            onPrepared: preparation.onPrepared,
           })
         : await pickComposerMedia({
             existingCount,
@@ -136,6 +144,7 @@ export async function pickQuestionAttachments(
             maxVideoBytes: input.maxUploadBytes,
             acceptSelection,
             resizeImages: input.resizeImages,
+            onPrepared: preparation.onPrepared,
           });
     const attachments = "files" in result ? result.files : result.attachments;
     return await preparation.complete({ attachments, error: result.error }, input);

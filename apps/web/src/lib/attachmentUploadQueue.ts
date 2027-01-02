@@ -494,6 +494,20 @@ export function startAttachmentUpload(input: {
   });
 }
 
+/**
+ * Uploads an image before it joins its draft. A draft moved to another machine since then is left
+ * alone: its images upload to that machine once they join.
+ */
+export function startPreparedImageUpload(input: {
+  readonly environmentId: EnvironmentId;
+  readonly image: ComposerImageAttachment;
+  readonly draftTarget: ComposerThreadTarget;
+}): void {
+  const draft = useComposerDraftStore.getState().getDraftThread(input.draftTarget);
+  if (draft && draft.environmentId !== input.environmentId) return;
+  startAttachmentUpload(input);
+}
+
 function cancelAttachmentUpload(imageId: string): void {
   const held = heldUploads.get(imageId);
   if (!held) {

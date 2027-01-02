@@ -1,4 +1,5 @@
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -99,6 +100,7 @@ import {
   releaseDraftAttachments,
   retryAttachmentUpload,
   startAttachmentUpload,
+  startPreparedImageUpload,
   useAttachmentUploadStore,
 } from "./attachmentUploadQueue";
 
@@ -342,6 +344,29 @@ describe("attachmentUploadQueue", () => {
       },
       expect.anything(),
     );
+  });
+
+  it("never uploads a photo to the machine its draft left while the photo was prepared", () => {
+    const draftTarget = DraftId.make("draft-moved-machine");
+    const store = useComposerDraftStore.getState();
+    const project = (environmentId: EnvironmentId) =>
+      scopeProjectRef(environmentId, ProjectId.make("project"));
+    store.setLogicalProjectDraftThreadId("project", project(firstEnvironment), draftTarget, {
+      threadId: ThreadId.make("thread-moved-machine"),
+    });
+    const upload = (id: string) =>
+      startPreparedImageUpload({
+        environmentId: firstEnvironment,
+        image: makeImage(id),
+        draftTarget,
+      });
+
+    upload("before");
+    store.setDraftThreadContext(draftTarget, { projectRef: project(secondEnvironment) });
+    upload("after");
+
+    expect(readAttachmentUpload("before")?.environmentId).toBe(firstEnvironment);
+    expect(readAttachmentUpload("after")).toBeUndefined();
   });
 
   it("persists a background completion's ids to the draft with no composer mounted", async () => {

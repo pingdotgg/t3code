@@ -118,7 +118,13 @@ export function QuestionAttachments(props: {
     );
     const preparation = startQuestionImagePreparation(key);
     void loadResizeImageAttachments()
-      .then((resizeImages) => convertPastedImagesToAttachments({ uris, resizeImages }))
+      .then((resizeImages) =>
+        convertPastedImagesToAttachments({
+          uris,
+          resizeImages,
+          onPrepared: preparation.onPrepared,
+        }),
+      )
       .then((result) =>
         preparation.complete(result, {
           isActive: () => scope.active,

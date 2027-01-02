@@ -258,8 +258,12 @@ export declare class T3UIKit extends HybridObject {
   /**
    * The system photo picker (PHPickerViewController), multi-select up to the limit; picks are
    * copied into the cache so they outlive the picker. Resolves empty when cancelled.
+   * `onPicked` gets each pick once it is copied, while later ones still are.
    */
-  pickMedia(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+  pickMedia(
+    options: AttachmentPickerOptions,
+    onPicked: (attachment: PickedAttachment) => void,
+  ): Promise<AttachmentPickResult>;
 
   /**
    * Takes a photo or records a video with audio. Resolves empty when cancelled;
@@ -270,17 +274,23 @@ export declare class T3UIKit extends HybridObject {
   /**
    * The document picker (UIDocumentPickerViewController) for any file, multi-select. Pictures in
    * an image MIME type under `maxImageBytes` come back as fitted images; the rest as files.
+   * `onPicked` works as in {@linkcode pickMedia}.
    */
-  pickDocuments(options: AttachmentPickerOptions): Promise<AttachmentPickResult>;
+  pickDocuments(
+    options: AttachmentPickerOptions,
+    onPicked: (attachment: PickedAttachment) => void,
+  ): Promise<AttachmentPickResult>;
 
   /**
    * Copies `file://` URLs (pasted or dropped images) into the cache like the photo picker's picks,
    * fitting images to the options; the originals are left alone. A document the iOS composer
    * staged for a paste is moved instead, and keeps its staged `<uuid>-<name>` as its name.
+   * `onPicked` works as in {@linkcode pickMedia}.
    */
   importAttachmentFiles(
     fileURLs: string[],
     options: AttachmentPickerOptions,
+    onPicked: (attachment: PickedAttachment) => void,
   ): Promise<AttachmentPickResult>;
 
   /**
