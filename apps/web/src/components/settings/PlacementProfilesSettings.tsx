@@ -1,3 +1,16 @@
+import {
+  addPlacementEntry,
+  addPlacementProfile,
+  addPlacementProfileEntry,
+  listablePlacementProfiles,
+  movePlacementEntry,
+  removePlacementEntry,
+  removePlacementProfile,
+  renamePlacementProfile,
+  replacePlacementEntrySelection,
+  setPlacementEntryEnabled,
+  unifiedPlacementProfiles,
+} from "@t3tools/client-runtime/state/placement-profiles";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   isPlacementPick,
@@ -23,18 +36,6 @@ import { DraftInput } from "../ui/draft-input";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Switch } from "../ui/switch";
-import {
-  addPlacementEntry,
-  addPlacementProfile,
-  addPlacementProfileEntry,
-  listablePlacementProfiles,
-  movePlacementEntry,
-  removePlacementEntry,
-  removePlacementProfile,
-  renamePlacementProfile,
-  replacePlacementEntrySelection,
-  setPlacementEntryEnabled,
-} from "./PlacementProfilesSettings.logic";
 import { PlacementRulesSettings } from "./PlacementRulesSettings";
 import { SettingsGroup } from "./SettingsGroup";
 import { useSettingsScope } from "./SettingsScopeContext";
@@ -70,7 +71,7 @@ export function PlacementProfilesSettingsPanel() {
 function PlacementProfilesSettings() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const { target, scope } = useSettingsScope();
+  const { target, targets, scope } = useSettingsScope();
   // Rows say why they are inert; the list's own add and delete controls only turn off.
   const readOnly =
     !useScopedSettingsWriteAllowed() || scope.kind === "project" || scope.kind === "checkout";
@@ -87,7 +88,7 @@ function PlacementProfilesSettings() {
   const placementEntry = allEntries.find((entry) => entry.instanceId === PLACEMENT_INSTANCE_ID);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const profilesSetting = searchableSetting("placement-profiles");
-  const profiles = settings.placementProfiles;
+  const profiles = unifiedPlacementProfiles(targets.map((entry) => entry.settings));
   const profileIds = Object.keys(profiles);
   const shownId = selectedId !== null && selectedId in profiles ? selectedId : profileIds[0];
   const shown = shownId === undefined ? undefined : profiles[shownId];

@@ -54,6 +54,8 @@ const SETTINGS_ROW_TARGET: Readonly<
   SettingsUsageSource: "SettingsProviderAccounts",
   SettingsTextGenerator: "SettingsProviderAccounts",
   SettingsTextGeneratorModels: "SettingsProviderAccounts",
+  SettingsProfile: "SettingsProfiles",
+  SettingsProfileModel: "SettingsProfiles",
   SettingsEnvironmentNewThreads: "SettingsThreads",
   SettingsEnvironmentAgentBehavior: "SettingsThreads",
   SettingsModel: "SettingsThreads",

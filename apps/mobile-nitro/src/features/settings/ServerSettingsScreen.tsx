@@ -82,6 +82,7 @@ import {
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
+import { PlacementProfilesSection } from "./PlacementProfilesSection.tsx";
 import { PlacementRulesSections } from "./PlacementRulesSections.tsx";
 import { saveSettingsWrites } from "./settingsWrites.ts";
 import { SettingSwitch } from "./SettingSwitch.tsx";
@@ -99,7 +100,7 @@ import {
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
-  "profile-rules": msg("Profile rules"),
+  profiles: msg("Profiles"),
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -127,7 +128,7 @@ const PAGE_PROJECT_KEYS: Record<ServerSettingsPage, readonly ProjectScopedServer
     "removeAgentCreditsOnMerge",
     "defaultAutoPull",
   ],
-  "profile-rules": [],
+  profiles: [],
   worktrees: [
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
@@ -620,7 +621,7 @@ export function ServerSettingsScreen() {
             )}
           </Note>
         ) : null}
-        {projectSelected && page !== "profile-rules" ? (
+        {projectSelected && page !== "profiles" ? (
           <GroupedSection title={m(msg("Project"))}>
             <View
               layout={{
@@ -976,15 +977,14 @@ export function ServerSettingsScreen() {
           </>
         ) : null}
 
-        {page === "profile-rules" ? (
+        {page === "profiles" ? (
           projectSelected ? (
             <Note>{m(msg("Environment-wide setting. Select All projects to change it."))}</Note>
           ) : (
-            <PlacementRulesSections
-              targets={targets}
-              pending={pending}
-              onChange={(environmentId, patch) => executeWrites(() => [{ environmentId, patch }])}
-            />
+            <>
+              <PlacementProfilesSection />
+              <PlacementRulesSections />
+            </>
           )
         ) : null}
 

@@ -4,11 +4,77 @@ import {
   placementProfileCycle,
   type PlacementProfiles,
 } from "@t3tools/contracts/placement";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import { getProviderOptionCurrentLabel, getProviderOptionDescriptors } from "@t3tools/shared/model";
 import { sameEntry } from "@t3tools/shared/placement";
 
+import { resolveProviderInstanceDisplayName } from "./providerInstanceDisplay.ts";
+
 type Entries = PlacementProfiles[string]["entries"];
+export type PlacementProfileListEntry = Entries[number];
 
 const MAX_PROFILE_ID_LENGTH = 40;
+
+/**
+ * The profiles of every selected environment as one list, so saving it to all of them drops none.
+ * Of two with the same id, the first environment's counts.
+ */
+export function unifiedPlacementProfiles(
+  settings: ReadonlyArray<Pick<ServerSettings, "placementProfiles">>,
+): PlacementProfiles {
+  let unified: PlacementProfiles = {};
+  for (const { placementProfiles } of settings) {
+    for (const [id, profile] of Object.entries(placementProfiles)) {
+      if (Object.hasOwn(unified, id)) continue;
+      const next = { ...unified, [id]: profile };
+      // Profiles of two environments can list each other, which no server would save.
+      unified =
+        placementProfileCycle(next) === null
+          ? next
+          : {
+              ...unified,
+              [id]: {
+                ...profile,
+                entries: profile.entries.filter((entry) => !isPlacementProfileEntry(entry)),
+              },
+            };
+    }
+  }
+  return unified;
+}
+
+/** The name of a listed account's model or profile, and the provider and options behind it. */
+export function describePlacementEntry(
+  entry: PlacementProfileListEntry,
+  profiles: PlacementProfiles,
+  providers: ReadonlyArray<ServerProvider>,
+): { readonly title: string; readonly detail: string | null } {
+  if (isPlacementProfileEntry(entry)) {
+    return { title: profiles[entry.profile]?.label ?? entry.profile, detail: null };
+  }
+  const { selection } = entry;
+  const ofInstance = providers.filter(({ instanceId }) => instanceId === selection.instanceId);
+  const model = ofInstance
+    .flatMap(({ models }) => models)
+    .find(({ slug, aliases }) => slug === selection.model || aliases?.includes(selection.model));
+  const options = getProviderOptionDescriptors({
+    caps: model?.capabilities ?? {},
+    selections: selection.options,
+  })
+    .filter(
+      ({ id, type }) => type === "select" && selection.options?.some((option) => option.id === id),
+    )
+    .flatMap((descriptor) => getProviderOptionCurrentLabel(descriptor, selection) ?? []);
+  const provider = ofInstance[0];
+  return {
+    title: model?.name ?? selection.model,
+    detail: [
+      provider === undefined ? selection.instanceId : resolveProviderInstanceDisplayName(provider),
+      ...options,
+    ].join(" · "),
+  };
+}
 
 /** A profile id from its label: lowercase letters, digits and dashes, unique among `taken`. */
 export function placementProfileIdFor(label: string, taken: Iterable<string>): string {
@@ -128,6 +194,24 @@ export function replacePlacementEntrySelection(
           at === index && !isPlacementProfileEntry(entry) ? { ...entry, selection } : entry,
         ),
   );
+}
+
+/** Puts `selection` where `previous` is listed, or last when it is not. */
+export function putPlacementEntry(
+  profiles: PlacementProfiles,
+  id: string,
+  previous: ModelSelection | null,
+  selection: ModelSelection,
+) {
+  const index =
+    previous === null
+      ? -1
+      : (profiles[id]?.entries ?? []).findIndex(
+          (entry) => !isPlacementProfileEntry(entry) && sameEntry(entry.selection, previous),
+        );
+  return index === -1
+    ? addPlacementEntry(profiles, id, selection)
+    : replacePlacementEntrySelection(profiles, id, index, selection);
 }
 
 export function setPlacementEntryEnabled(

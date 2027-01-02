@@ -262,7 +262,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`binary path`,
     msg({ context: "settings search keyword" })`models`,
   ],
-  SettingsProfileRules: [
+  SettingsProfiles: [
+    msg("Profile rules"),
     msg({ context: "settings search keyword" })`placement profile`,
     msg({ context: "settings search keyword" })`usage limits`,
     msg({ context: "settings search keyword" })`account minimum`,

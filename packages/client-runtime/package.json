@@ -213,6 +213,7 @@
     "./state/provider-instance-display": "./src/state/providerInstanceDisplay.ts",
     "./state/issues": "./src/state/issues.ts",
     "./state/pull-requests": "./src/state/pullRequests.ts",
+    "./state/placement-profiles": "./src/state/placementProfiles.ts",
     "./state/placement-rules": "./src/state/placementRules.ts",
     "./state/project-grouping": "./src/state/projectGrouping.ts",
     "./state/scratch-project-title": "./src/state/scratchProjectTitle.ts",

@@ -41,20 +41,69 @@ export interface PlacementRuleAccount {
   readonly block: PlacementRuleBlock | null;
 }
 
-/** Whether a profile lists an account a rule could be for, or a rule is left to remove. */
-export function hasPlacementRuleAccounts(
-  settings: Pick<ServerSettings, "placementProfiles" | "placementRules">,
-): boolean {
-  return (
-    Object.keys(settings.placementRules).length > 0 ||
-    Object.values(settings.placementProfiles).some((profile) =>
-      profile.entries.some((entry) => !isPlacementProfileEntry(entry)),
-    )
-  );
+/** The rules of every selected environment; of two for one account, the first environment's counts. */
+export function unifiedPlacementRules(
+  settings: ReadonlyArray<Pick<ServerSettings, "placementRules">>,
+): ServerSettings["placementRules"] {
+  const unified: Record<string, PlacementRule> = {};
+  for (const { placementRules } of settings) {
+    for (const [key, rule] of Object.entries(placementRules)) unified[key] ??= rule;
+  }
+  return unified;
+}
+
+// An account is as usable as it is on the environment where a rule can do most.
+const BLOCK_ORDER: ReadonlyArray<PlacementRuleBlock | null> = [
+  null,
+  "no-profile",
+  "unread",
+  "no-limits",
+];
+
+/** The accounts of every selected environment as one list, each with what a rule limits anywhere. */
+export function unifiedPlacementRuleAccounts(
+  environments: ReadonlyArray<{
+    readonly settings: Pick<ServerSettings, "placementProfiles" | "placementRules">;
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly sources: UsageLimitSourceSnapshots;
+  }>,
+  now: number,
+): ReadonlyArray<PlacementRuleAccount> {
+  const placementRules = unifiedPlacementRules(environments.map(({ settings }) => settings));
+  const unified = new Map<string, PlacementRuleAccount>();
+  for (const { settings, providers, sources } of environments) {
+    const accounts = placementRuleAccounts({
+      settings: { placementProfiles: settings.placementProfiles, placementRules },
+      providers,
+      sources,
+      now,
+    });
+    for (const account of accounts) {
+      const known = unified.get(account.key);
+      if (known === undefined) {
+        unified.set(account.key, account);
+        continue;
+      }
+      const named = known.driver === null ? account : known;
+      unified.set(account.key, {
+        ...named,
+        hasSession: known.hasSession || account.hasSession,
+        hasWeekly: known.hasWeekly || account.hasWeekly,
+        hasCredit: known.hasCredit || account.hasCredit,
+        bankedResets:
+          known.bankedResets === null || account.bankedResets === null
+            ? (known.bankedResets ?? account.bankedResets)
+            : Math.max(known.bankedResets, account.bankedResets),
+        block:
+          BLOCK_ORDER.find((block) => block === known.block || block === account.block) ?? null,
+      });
+    }
+  }
+  return [...unified.values()];
 }
 
 /** Every account of the environment once: those with a rule in the order they were added first. */
-export function placementRuleAccounts(input: {
+function placementRuleAccounts(input: {
   readonly settings: Pick<ServerSettings, "placementProfiles" | "placementRules">;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly sources: UsageLimitSourceSnapshots;

@@ -8,6 +8,7 @@ import type {
 
 const SERVER_SETTINGS_PAGES: ReadonlySet<string> = new Set<ServerSettingsPage>([
   "threads",
+  "profiles",
   "source-control",
   "worktrees",
   "maintenance",
@@ -68,6 +69,7 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
   AddProviderSecret: "providers",
   AddProviderSignIn: "providers",
   TextSetting: "threads",
+  Profile: "profiles",
   ScheduledTasks: "scheduled-tasks",
   ScheduledTask: "scheduled-tasks",
   ScheduledTaskBranch: "scheduled-tasks",

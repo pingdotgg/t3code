@@ -1,10 +1,10 @@
 import {
   type PlacementRuleAccount,
-  placementRuleAccounts,
   placementRuleBlockCopy,
   placementRuleChoices,
   type PlacementRuleChange,
   placementRulePatch,
+  unifiedPlacementRuleAccounts,
 } from "@t3tools/client-runtime/state/placement-rules";
 import { MAX_PLACEMENT_MINIMUM_PERCENT } from "@t3tools/contracts/placement";
 import { ChevronDownIcon, PlusIcon, Trash2Icon } from "lucide-react";
@@ -30,11 +30,7 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsRow, SettingsSection, useSettingsControlLock } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import {
-  useScopedSettings,
-  useScopedSettingsMixed,
-  useUpdateScopedSettings,
-} from "./useScopedSettings";
+import { useScopedSettingsMixed, useUpdateScopedSettings } from "./useScopedSettings";
 
 const PERCENT: Intl.NumberFormatOptions = {
   style: "unit",
@@ -49,24 +45,22 @@ export function PlacementRulesSettings() {
   const gt = useGT();
   const m = useMessages();
   const searchableSetting = useSearchableSetting();
-  const { target, targets, connectedEnvironments } = useSettingsScope();
-  const settings = useScopedSettings();
+  const { targets, connectedEnvironments } = useSettingsScope();
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(RULE_KEYS);
   const lock = useSettingsControlLock({ serverScoped: true, settingKeys: RULE_KEYS });
   const providersByEnvironment = useEnvironmentProviders();
   const now = Date.parse(`${useNowMinute()}:00.000Z`);
-  const accounts = placementRuleAccounts({
-    settings,
-    providers:
-      (target ? providersByEnvironment.get(target.environmentId) : undefined) ??
-      EMPTY_SERVER_PROVIDERS,
-    sources:
-      connectedEnvironments.find(
-        (environment) => environment.environmentId === target?.environmentId,
-      )?.serverConfig?.usageLimitSources ?? [],
+  const accounts = unifiedPlacementRuleAccounts(
+    targets.map(({ environmentId, settings }) => ({
+      settings,
+      providers: providersByEnvironment.get(environmentId) ?? EMPTY_SERVER_PROVIDERS,
+      sources:
+        connectedEnvironments.find((environment) => environment.environmentId === environmentId)
+          ?.serverConfig?.usageLimitSources ?? [],
+    })),
     now,
-  });
+  );
   const ruled = accounts.filter((account) => account.rule !== null);
   return (
     <SettingsSection
@@ -75,13 +69,7 @@ export function PlacementRulesSettings() {
         <AddAccountMenu
           accounts={accounts}
           disabled={lock.reason !== undefined}
-          onAdd={(account) => {
-            // The change goes to every selected environment, so it keeps a rule one of them has.
-            const rule = targets
-              .map(({ settings }) => settings.placementRules[account.key])
-              .find((candidate) => candidate !== undefined);
-            updateSettings(placementRulePatch({ key: account.key, rule: rule ?? null }, {}));
-          }}
+          onAdd={(account) => updateSettings(placementRulePatch(account, {}))}
         />
       }
       description={

@@ -89,6 +89,7 @@ import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
+import { ProfileScreen } from "./ProfileScreen.tsx";
 import { ToolsServerScreen } from "./ToolsServerScreen.tsx";
 import {
   CloudVoiceScreen,
@@ -425,6 +426,12 @@ export function SettingsTab() {
         component={ServerSettingsScreen}
         getId={({ params }) => params.page}
         options={({ route }) => ({ title: m(SERVER_SETTINGS_TITLES[route.params.page]) })}
+      />
+      <SettingsStack.Screen
+        name="Profile"
+        component={ProfileScreen}
+        getId={({ params }) => params.profileId}
+        options={{ title: m(msg({ context: "settings page of one placement profile" })`Profile`) }}
       />
       <SettingsStack.Screen
         name="Diffs"

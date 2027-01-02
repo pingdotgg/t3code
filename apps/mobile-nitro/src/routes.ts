@@ -334,7 +334,7 @@ export type DetailRoutes = AddProjectRoutes & {
 
 export type ServerSettingsPage =
   | "threads"
-  | "profile-rules"
+  | "profiles"
   | "source-control"
   | "worktrees"
   | "maintenance";
@@ -421,6 +421,8 @@ export type SettingsRoutes = {
   AddProviderVariable: { readonly variableId: number };
   AddProviderSignIn: undefined;
   ServerSettings: { readonly page: ServerSettingsPage };
+  /** One placement profile, on every environment the Settings filter selects. */
+  Profile: { readonly profileId: string };
   Diffs: undefined;
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };

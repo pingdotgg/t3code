@@ -47,6 +47,7 @@ import { ScopedSwitchRow } from "../../components/ui/ScopedSwitchRow";
 import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerList } from "./components/IssueTrackerList";
+import { PlacementProfilesSection } from "./components/PlacementProfilesSection";
 import { PlacementRulesSections } from "./components/PlacementRulesSections";
 import { ProjectAccountSection } from "./components/SourceControlAccounts";
 import { VersionControlSection } from "./components/VersionControlSection";
@@ -87,11 +88,11 @@ import {
   revokeToolApprovalWrites,
 } from "@t3tools/client-runtime/state/shared-settings";
 
-type SettingsPage = "threads" | "profile-rules" | "source-control" | "worktrees" | "maintenance";
+type SettingsPage = "threads" | "profiles" | "source-control" | "worktrees" | "maintenance";
 
 const PAGE_TITLES: Record<SettingsPage, string | Msg> = {
   threads: msg({ context: "settings page title" })`Threads`,
-  "profile-rules": msg("Profile rules"),
+  profiles: msg("Profiles"),
   "source-control": msg("Source control & issues"),
   worktrees: msg("Worktrees"),
   maintenance: msg("Maintenance"),
@@ -119,7 +120,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
     "removeAgentCreditsOnMerge",
     "defaultAutoPull",
   ],
-  "profile-rules": [],
+  profiles: [],
   worktrees: [
     "worktreeCleanup",
     "newWorktreesStartFromOrigin",
@@ -204,8 +205,8 @@ export function SettingsThreadsRouteScreen() {
   return <ServerSettingsDetail page="threads" />;
 }
 
-export function SettingsProfileRulesRouteScreen() {
-  return <ServerSettingsDetail page="profile-rules" />;
+export function SettingsProfilesRouteScreen() {
+  return <ServerSettingsDetail page="profiles" />;
 }
 
 export function SettingsEnvironmentSourceControlRouteScreen() {
@@ -475,7 +476,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         ) : (
           <>
             <ManagedPolicyNotice targets={targets} />
-            {projectSelected && props.page !== "profile-rules" ? (
+            {projectSelected && props.page !== "profiles" ? (
               <SettingsProjectOverridesSection
                 projectLabel={selectedProject?.label ?? gt`Unavailable project`}
                 hasOverrides={targets.some((target) =>
@@ -697,19 +698,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
               </>
             ) : null}
 
-            {props.page === "profile-rules" ? (
+            {props.page === "profiles" ? (
               projectSelected ? (
                 <Text className="px-2 text-base text-foreground-muted">
                   {gt`Environment-wide setting. Select All projects to change it.`}
                 </Text>
               ) : (
-                <PlacementRulesSections
-                  targets={targets}
-                  writable={writableEnvironments}
-                  save={async (environmentId, patch) => {
-                    await writeSettings(targets, () => [{ environmentId, patch }]);
-                  }}
-                />
+                <>
+                  <PlacementProfilesSection />
+                  <PlacementRulesSections />
+                </>
               )
             ) : null}
 

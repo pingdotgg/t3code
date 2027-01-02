@@ -117,6 +117,7 @@ export type SettingsLinkScreen =
         | "AddEnvironment"
         | "ServerSettings"
         | "TextSetting"
+        | "Profile"
         | "ProviderEnvironments"
         | "Provider"
         | "ProviderModels"
@@ -192,7 +193,8 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   providers: { name: "Providers" },
   "provider-accounts": { name: "Providers" },
   threads: { name: "ServerSettings", page: "threads" },
-  "profile-rules": { name: "ServerSettings", page: "profile-rules" },
+  profiles: { name: "ServerSettings", page: "profiles" },
+  "profile-rules": { name: "ServerSettings", page: "profiles" },
   "new-threads": { name: "ServerSettings", page: "threads" },
   "agent-behavior": { name: "ServerSettings", page: "threads" },
   "thread-preferences": { name: "ServerSettings", page: "threads" },

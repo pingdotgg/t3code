@@ -114,6 +114,10 @@ import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsCl
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderEnvironmentsRouteScreen } from "./features/settings/SettingsProviderEnvironmentsRouteScreen";
 import { SettingsProviderAccountsRouteScreen } from "./features/settings/SettingsProviderAccountsRouteScreen";
+import {
+  SettingsProfileModelRouteScreen,
+  SettingsProfileRouteScreen,
+} from "./features/settings/SettingsProfileRouteScreen";
 import { SettingsProviderModelsRouteScreen } from "./features/settings/SettingsProviderModelsRouteScreen";
 import { SettingsProviderRouteScreen } from "./features/settings/SettingsProviderRouteScreen";
 import { SettingsProviderSessionsRouteScreen } from "./features/settings/SettingsProviderSessionsRouteScreen";
@@ -144,7 +148,7 @@ import { SettingsLinkEnvironmentRouteScreen } from "./features/settings/Settings
 import { SettingsLanguageRouteScreen } from "./features/settings/SettingsLanguageRouteScreen";
 import {
   SettingsEnvironmentMaintenanceRouteScreen,
-  SettingsProfileRulesRouteScreen,
+  SettingsProfilesRouteScreen,
   SettingsThreadsRouteScreen,
   SettingsWorktreesRouteScreen,
   SettingsEnvironmentSourceControlRouteScreen,
@@ -241,7 +245,8 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsProviderModels: msg("Models"),
   SettingsProviderSessions: msg("Native sessions"),
   SettingsProvider: msg({ context: "settings page of one coding agent provider" })`Provider`,
-  SettingsProfileRules: msg("Profile rules"),
+  SettingsProfiles: msg("Profiles"),
+  SettingsProfile: msg({ context: "settings page of one placement profile" })`Profile`,
   SettingsEnvironmentMaintenance: msg("Maintenance"),
   SettingsNotifications: msg("Notifications"),
   SettingsThreads: msg("Threads"),
@@ -435,10 +440,18 @@ const SETTINGS_SCREENS = {
     screen: SettingsProviderModelsRouteScreen,
     options: settingsPage(),
   }),
-  SettingsProfileRules: createNativeStackScreen({
-    screen: SettingsProfileRulesRouteScreen,
-    linking: "settings/profile-rules",
+  SettingsProfiles: createNativeStackScreen({
+    screen: SettingsProfilesRouteScreen,
+    linking: { path: "settings/profiles", alias: ["settings/profile-rules"] },
     options: settingsPage(),
+  }),
+  SettingsProfile: createNativeStackScreen({
+    screen: SettingsProfileRouteScreen,
+    options: settingsPage(),
+  }),
+  SettingsProfileModel: createNativeStackScreen({
+    screen: SettingsProfileModelRouteScreen,
+    options: THREAD_SETTINGS_ROUTE,
   }),
   SettingsEnvironmentMaintenance: createNativeStackScreen({
     screen: SettingsEnvironmentMaintenanceRouteScreen,
