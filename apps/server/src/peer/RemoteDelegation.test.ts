@@ -2187,6 +2187,47 @@ it.effect("a follower that keeps hitting defects fails the task and wakes the pa
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a follower starts its back-off over once the box has answered again", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread);
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      // The run there never holds a wait, so an attempt that gets through finds it still running.
+      yield* Deferred.succeed(thread.finished, undefined);
+      const retries: Array<number> = [];
+      let attempts = 0;
+      const beforeFollow = Effect.suspend(() => {
+        attempts += 1;
+        if (attempts === 3) return Effect.void;
+        if (attempts === 5) {
+          return Ref.set(thread.reply, "All green.").pipe(
+            Effect.andThen(Ref.set(thread.status, "completed")),
+          );
+        }
+        return new Orchestrator.OrchestratorProjectionError({ threadId: parentThreadId });
+      });
+      const a = yield* makeLaptop(database, offers, undefined, beforeFollow).pipe(
+        Effect.provideService(
+          RemoteDelegation.FollowRetrySchedule,
+          Schedule.forever.pipe(
+            Schedule.tap(({ attempt }) => Effect.sync(() => void retries.push(attempt))),
+          ),
+        ),
+      );
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const delegated = yield* delegateToBox(a);
+      expect(yield* taskResult(a, delegated.taskId)).toMatchObject({ result: "All green." });
+      expect(retries).toEqual([1, 2, 1]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** Waits until the task here records that the `stopCount`th Stop after its result reached there. */
 const stoppedThere = (
   laptopEnv: Effect.Success<ReturnType<typeof makeLaptop>>,

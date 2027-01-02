@@ -1237,8 +1237,6 @@ const make = Effect.gen(function* () {
       });
       return followOnce(parentThreadId, taskId, questions).pipe(
         Effect.tap(noDefect),
-        // `false` means it is still running there: follow again straight away.
-        Effect.repeat({ while: (done) => !done }),
         Effect.catchTags({
           OrchestratorMcpFailure: Effect.fn("RemoteDelegation.followFailed")(function* (error) {
             const reason = yield* finalReason(parentThreadId, taskId, error);
@@ -1247,6 +1245,7 @@ const make = Effect.gen(function* () {
             const { task } = yield* readTask(parentThreadId, taskId);
             const stopCount = task?.remoteChild?.stopCount;
             yield* complete(parentThreadId, taskId, "failed", reason, "stopped", stopCount);
+            return true;
           }),
         }),
         Effect.tapError(() => noDefect),
@@ -1257,6 +1256,9 @@ const make = Effect.gen(function* () {
         ),
         failOnDefect,
         Effect.retry({ schedule: followRetry, while: () => defects < FOLLOW_MAX_DEFECTS }),
+        // `false` means it is still running there: follow again straight away. Outside the retry,
+        // so one drop after a long outage does not wait as long as the outage did.
+        Effect.repeat({ while: (done) => !done }),
         Effect.catch(
           Effect.fn("RemoteDelegation.followGaveUp")(
             function* () {
