@@ -95,7 +95,9 @@ export function FilterMenuChip(props: {
       {props.icon === true ? null : <Icon name="chevron.down" size={11} color={tint} />}
       <MenuOverlay
         items={props.items}
-        accessibilityTitle={props.accessibilityTitle}
+        accessibilityTitle={
+          props.icon ? props.accessibilityTitle : `${props.accessibilityTitle}: ${props.label}`
+        }
         onSelect={onSelect}
       />
     </View>
@@ -111,7 +113,7 @@ function MenuChip(props: { readonly group: FilterGroup }) {
     <FilterMenuChip
       label={label}
       selectionIcon={selected?.systemImage}
-      accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
+      accessibilityTitle={group.items[0]?.group ?? ""}
       items={group.items}
       onSelect={(id) => {
         group.select(id);
