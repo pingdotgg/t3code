@@ -61,4 +61,23 @@ describe("SecretSourceInput", () => {
     });
     await expect.element(reference(screen)).toHaveAccessibleDescription("Used for completions.");
   });
+
+  it("accepts a reference with the quotes 1Password's Copy Secret Reference adds", async () => {
+    const onSecretChange = vi.fn();
+    await using screen = await render(
+      <SecretSourceInput
+        aria-label="API key"
+        value={{ provider: personal, reference: "op://Private/OpenAI/credential" }}
+        sources={sources}
+        onCommit={() => {}}
+        onSecretChange={onSecretChange}
+      />,
+    );
+
+    await commitReference(screen, '"op://Private/OpenAI/replacement"');
+    expect(onSecretChange).toHaveBeenCalledExactlyOnceWith({
+      provider: personal,
+      reference: "op://Private/OpenAI/replacement",
+    });
+  });
 });

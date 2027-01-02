@@ -14,6 +14,7 @@ import {
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
+  secretRequestReference,
   secretRequestLink,
   secretRequestPrivacyNote,
   secretRequestReasonLinks,
@@ -246,6 +247,15 @@ describe("configuredSecretSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+
+  it("accepts a reference with the quotes 1Password's Copy Secret Reference adds", () => {
+    const [source] = configuredSecretSources(providers);
+    if (source === undefined) throw new Error("expected a source");
+    expect(secretRequestReference(source, '"op://vault/item/field"')).toEqual({
+      provider: onePassword,
+      reference: "op://vault/item/field",
+    });
   });
 });
 
