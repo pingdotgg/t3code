@@ -179,7 +179,6 @@ export function IssueTrackerOverview(props: {
       </GroupedSection>
       {connect ? (
         <IssueTrackerCredentialForm
-          title={connect.connection.credential.label}
           footer={m(
             msg`Connects it on ${{ environments: connect.environments.map(({ label }) => label).join(", ") }}`,
           )}

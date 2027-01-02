@@ -178,7 +178,11 @@ export function IssueTrackerOverview(props: {
       </SettingsSection>
       {connect ? (
         <SettingsSection
-          title={connect.connection.credential.label}
+          title={
+            connect.connection.credential.types
+              ? gt`Connection`
+              : connect.connection.credential.label
+          }
           footer={gt`Connects it on ${{ environments: connect.environments.map(({ label }) => label).join(", ") }}`}
         >
           <IssueTrackerCredentialForm

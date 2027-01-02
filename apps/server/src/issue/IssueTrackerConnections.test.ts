@@ -23,6 +23,7 @@ import * as IssueTrackerConnections from "./IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
 
 const LINEAR = IssueTrackerKind.make("linear");
+const JIRA = IssueTrackerKind.make("jira");
 
 const unexpectedTrackerCall = (method: string) => () =>
   Effect.die(new Error(`Unexpected call to StandaloneIssueTrackerApi.${method}`));
@@ -90,6 +91,43 @@ describe("IssueTrackerConnections", () => {
               { account: `user-${token}`, scopes: [] },
             ),
     };
+    const probed: Array<Readonly<Record<string, string>>> = [];
+    const cloudForm = {
+      label: "API token",
+      helpUrl: null,
+      fields: [
+        { key: "site", label: "Site", placeholder: null },
+        { key: "email", label: "Account email", placeholder: null },
+      ],
+    };
+    const jira: StandaloneIssueTrackerApi = {
+      ...tracker,
+      kind: JIRA,
+      standalone: {
+        tracker: JIRA,
+        displayName: "Jira",
+        host: "atlassian.net",
+        scopeNoun: "project",
+        credential: {
+          ...cloudForm,
+          types: [
+            { key: "cloud", title: "Jira Cloud", ...cloudForm },
+            {
+              key: "datacenter",
+              title: "Jira Data Center",
+              label: "Access token",
+              helpUrl: null,
+              fields: [{ key: "server", label: "Server URL", placeholder: null }],
+            },
+          ],
+        },
+      },
+      probeCredential: ({ fields }) =>
+        Effect.sync(() => {
+          probed.push(fields);
+          return { account: "jira-user", scopes: [] };
+        }),
+    };
     const configLayer = ServerConfig.layerTest(process.cwd(), {
       prefix: "t3-issue-tracker-connections-test-",
     });
@@ -102,7 +140,7 @@ describe("IssueTrackerConnections", () => {
           configLayer,
           Layer.succeed(
             IssueTrackerRegistry.IssueTrackerRegistry,
-            IssueTrackerRegistry.fromTrackers([tracker]),
+            IssueTrackerRegistry.fromTrackers([tracker, jira]),
           ),
         ),
       ),
@@ -110,6 +148,21 @@ describe("IssueTrackerConnections", () => {
     );
     return Effect.gen(function* () {
       const connections = yield* IssueTrackerConnections.IssueTrackerConnections;
+      // Only the chosen type's own fields are saved, whatever else a form still holds.
+      const cloud = { site: "acme", email: "j@a.test" };
+      const server = { server: "https://jira.test" };
+      const connectJira = (fields: Readonly<Record<string, string>>) =>
+        connections.connect({ tracker: JIRA, token: "pat", fields });
+      yield* connectJira({ type: "datacenter", ...server, ...cloud });
+      yield* connectJira({ type: "cloud", ...server, ...cloud });
+      // A client that knows no types sends none, and is connected to the default one.
+      expect((yield* connectJira(cloud)).fields).toEqual(cloud);
+      expect(probed).toEqual([{ type: "datacenter", ...server }, cloud, cloud]);
+      expect(yield* Effect.flip(connectJira({ type: "datacenter", ...cloud }))).toMatchObject({
+        reason: "rejected",
+        detail: "Jira needs its server url too.",
+      });
+      yield* connections.connect({ tracker: JIRA, token: null });
       yield* connections.connect({ tracker: LINEAR, token: "work" });
       const { accountId } = yield* connections.connect({
         tracker: LINEAR,
