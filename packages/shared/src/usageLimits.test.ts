@@ -56,10 +56,20 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };
   const fallback = { instanceId: ProviderInstanceId.make("claude"), model: "claude-fable-5-1" };
+  const weeklyReset = "2026-09-06T12:00:00.000Z";
   const limited = provider({
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
-      windows: [{ ...window, usedPercent: 100 }],
+      windows: [
+        { ...window, id: "primary", usedPercent: 100 },
+        {
+          id: "secondary",
+          kind: "weekly",
+          label: "Weekly",
+          usedPercent: 100,
+          resetsAt: weeklyReset,
+        },
+      ],
     },
   });
   const available = provider({
@@ -75,8 +85,9 @@ describe("new thread model fallback", () => {
   };
   it.each([
     ["exhausted default", {}, fallback],
+    ["exhausted weekly window", { now: Date.parse(window.resetsAt) }, fallback],
     ["explicit selection", { explicitSelection: selection }, selection],
-    ["expired window", { now: Date.parse("2026-09-04T00:00:00Z") }, selection],
+    ["expired windows", { now: Date.parse(weeklyReset) }, selection],
     [
       "environment disabled",
       {
@@ -90,9 +101,10 @@ describe("new thread model fallback", () => {
       selection,
     ],
   ] as const)("resolves %s", (_name, overrides, expected) => {
-    expect(resolveNewThreadModelSelection({ ...defaults, ...overrides }).selection).toEqual(
-      expected,
-    );
+    expect(resolveNewThreadModelSelection({ ...defaults, ...overrides })).toEqual({
+      selection: expected,
+      fallback: expected === fallback ? { provider: limited, resetsAt: weeklyReset } : null,
+    });
   });
   it.each([
     { enabled: false },
