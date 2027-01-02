@@ -93,8 +93,9 @@ export function inspectorRepeatsLabel(item: OrchestrationV2TurnItem, label: stri
   const text = label.trim();
   if (!text) return false;
   switch (item.type) {
+    // The label is the notice's own message, in the app's language.
     case "system_notice":
-      return item.message.trim() === text;
+      return true;
     case "notification":
       return (
         item.detail?.trim() === text ||

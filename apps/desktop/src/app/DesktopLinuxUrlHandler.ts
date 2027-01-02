@@ -92,7 +92,8 @@ export function renderUrlHandlerDesktopEntry(input: {
     ...(input.iconPath === undefined ? [] : [`Icon=${escapeDesktopEntryString(input.iconPath)}`]),
     "Terminal=false",
     "NoDisplay=true",
-    "StartupNotify=false",
+    // Firefox needs startup notification to pass a Wayland activation token.
+    "StartupNotify=true",
     `MimeType=x-scheme-handler/${input.scheme};`,
     "",
   ].join("\n");
@@ -282,13 +283,15 @@ export const make = Effect.gen(function* () {
       scheme,
       ...(environment.isPackaged ? { iconPath } : {}),
     });
-    // Avoid truncating the pre-ready entry while the portal may be reading it.
+    // Keep the live entry intact while the portal may be reading it.
     const existing = yield* fileSystem
       .readFileString(desktopEntryPath)
       .pipe(Effect.orElseSucceed(() => null));
     if (existing === content) return;
     yield* fileSystem.makeDirectory(environment.linuxApplicationsDir, { recursive: true });
-    yield* fileSystem.writeFileString(desktopEntryPath, content);
+    const staging = `${desktopEntryPath}.${process.pid}.tmp`;
+    yield* fileSystem.writeFileString(staging, content);
+    yield* fileSystem.rename(staging, desktopEntryPath);
   }).pipe(
     Effect.mapError(
       (cause) =>

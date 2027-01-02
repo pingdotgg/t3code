@@ -546,11 +546,6 @@ export const answerStamped = (
   };
 };
 
-const sameAddress = (left: WorkflowStore.SignalAddress, right: WorkflowStore.SignalAddress) =>
-  "runId" in left
-    ? "runId" in right && left.runId === right.runId && left.wait === right.wait
-    : "channel" in right && left.workflow === right.workflow && left.channel === right.channel;
-
 const waitClaimed = Effect.fnUntraced(function* <A, I>(
   run: RunContext["Service"],
   kind: "wait" | "ask" | "queue",
@@ -591,12 +586,12 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
         ) ?? sent;
       if (Result.isFailure(yield* fits(value))) {
         // Kept when it went to a channel: another run, or another version, may read it.
-        if (sameAddress(early.address, here)) yield* run.store.mailDelete(early.signalId);
+        if (WorkflowStore.sameAddress(early.address, here)) yield* run.store.mailDelete(early);
         passed.add(early.signalId);
         continue;
       }
       const woke = { expired: false, value };
-      const outcome = yield* run.store.mailDeliver(early.signalId, run.runId, name, woke);
+      const outcome = yield* run.store.mailDeliver(early, run.runId, name, woke);
       // Another wait on the same key took that one; there may be a next.
       if (outcome === "gone") continue;
       // Another signal claimed this wait first: its wake, or the sweep, carries what it claimed.
@@ -611,7 +606,9 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     name: `wait/${name}/open`,
     execute: Effect.gen(function* () {
       const timeout =
-        options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
+        options.timeout === undefined
+          ? undefined
+          : durationOf(`${kind}("${name}")'s timeout`, options.timeout);
       const deadline =
         timeout === undefined || !Duration.isFinite(timeout)
           ? null
@@ -1123,18 +1120,24 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
       );
       yield* Activity.make({
         name: "run/begin",
-        execute: store.runStarted({
-          runId,
-          workflow: definition.name,
-          version: definition.version,
-          engineTag: engineTag(definition),
-          idempotencyKey: payload.idempotencyKey,
-          input: payload.input,
-        }),
+        execute: store
+          .runStarted({
+            runId,
+            workflow: definition.name,
+            version: definition.version,
+            engineTag: engineTag(definition),
+            idempotencyKey: payload.idempotencyKey,
+            input: payload.input,
+          })
+          .pipe(Effect.asVoid),
       });
       const currentRun = yield* store.run(runId);
       if (currentRun === undefined || currentRun.status === "cancelled") {
         return { outcome: "stopped" as const, value: null };
+      }
+      // Its code outside a step would run too, and may be what ended the server.
+      if (currentRun.status === "paused") {
+        return yield* new StepFailed({ step: "run", reason: "The run is paused." });
       }
       const input = (yield* Effect.orDie(decodePayload(payload.input))) as never;
       const body = definition.body(input, { id: runId });

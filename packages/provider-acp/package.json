@@ -14,11 +14,9 @@
     "./server/posixProcessTree": "./src/server/posixProcessTree.ts",
     "./server/runtimeModel": "./src/server/runtimeModel.ts",
     "./server/sessionConfig": "./src/server/sessionConfig.ts",
+    "./server/SharedAcpProcess": "./src/server/SharedAcpProcess.ts",
     "./server/stderr": "./src/server/stderr.ts",
     "./testing": "./src/testing.ts"
-  },
-  "scripts": {
-    "test": "vp test run --config ../../vite.config.ts --dir ."
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",

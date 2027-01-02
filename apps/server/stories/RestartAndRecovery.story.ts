@@ -29,6 +29,69 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
+  it.effect.each([true, false])(
+    "retains restart reminders when the interrupted request was kept=%s",
+    (kept) => {
+      const thread = Thread.ref(`restart-note-native-history-${kept}`);
+      const note = Story.projection(thread, (p) => {
+        const text = p.messages.at(-1)?.text ?? "";
+        assert.equal(text.split("- shell: sleep 600").length - 1, 1);
+        assert.equal(text.split("- shell: old-background").length - 1, kept ? 0 : 1);
+        if (!kept) assert.isTrue(p.providerTurns.some((turn) => turn.promptDropped === true));
+        const notification = p.turnItems.find(
+          (item) => item.type === "notification" && item.runId === p.runs.at(-1)?.id,
+        );
+        assert.equal(notification?.type === "notification" ? notification.detail : undefined, text);
+      });
+      return Story.make({
+        name: `restart-note-native-history-${kept}`,
+        continueThreadsAfterServerUpdate: true,
+        providers: { codex: { scriptNativeTurnKept: true } },
+      })(
+        Story.runningTurn(thread, "start old-background"),
+        Story.emit(
+          Provider.backgroundTasks(thread, [
+            {
+              taskId: "old-background",
+              kind: "command",
+              description: "old-background",
+              awaited: true,
+            },
+          ]),
+        ),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.reconcile("startup"),
+        Story.turnStarts(thread, /old-background/),
+        Story.emit(Provider.backgroundTasks(thread, [])),
+        Story.emit(
+          Provider.commandItem(thread, {
+            id: "old-finished",
+            command: "old-background",
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.commandItem(thread, { id: "new-open", command: "sleep 600" })),
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        Story.call(Provider.nativeTurnKept, { threadId: thread }),
+        Story.succeed(Provider.nativeTurnKept, kept),
+        Story.turnStarts(thread, /- shell: sleep 600/),
+        note,
+        // Another restart before any output must retain the repaired reminder exactly once.
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        Story.call(Provider.nativeTurnKept, { threadId: thread }),
+        Story.succeed(Provider.nativeTurnKept, true),
+        Story.turnStarts(thread, /- shell: sleep 600/),
+        note,
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "next")),
+        Story.turnStarts(thread, "next"),
+        Story.emit(Provider.turnCompleted(thread)),
+      );
+    },
+  );
+
   // regression: #63041 the scheduled retry was refused because the dropped turn had ended
   it.effect(
     "starts a continuation again after its provider turn failed with a dropped prompt",
@@ -62,6 +125,32 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
       // Server restarts with continuation disabled -> cancelled, no new startTurn.
       Story.reconcile("startup"),
       Story.runs(t1, ["cancelled"]),
+    );
+  });
+
+  // regression: #70646 a shutdown dropped events the provider had already sent
+  it.effect("keeps an answer that waited behind other events when the server shut down", () => {
+    const t1 = Thread.ref("restart-queued-answer");
+    return noContinueStory(
+      Story.runningTurn(t1, "refactor parser"),
+      Story.restartWhileLocked(
+        ...Array.from({ length: 200 }, (_, index) =>
+          Provider.commandItem(t1, {
+            id: `command-${index}`,
+            command: `echo ${index}`,
+            status: "completed",
+          }),
+        ),
+        Provider.assistantMessage(t1, "The parser is refactored."),
+        Provider.turnCompleted(t1),
+      ),
+      Story.projection(t1, ({ messages }) =>
+        assert.include(
+          messages.map(({ text }) => text),
+          "The parser is refactored.",
+        ),
+      ),
+      Story.runs(t1, ["completed"]),
     );
   });
 
@@ -128,6 +217,44 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
           assert.isDefined(queued);
           assert.isTrue(queued.queueHeld);
         }),
+      );
+    },
+  );
+
+  it.effect.each([
+    { sentBy: "the user", options: {} },
+    { sentBy: "a client on return", options: { idleCompaction: "onReturn" as const } },
+  ])(
+    "[#30206] finishes a restarted /compact from $sentBy before draining its queue in order",
+    ({ options }) => {
+      const thread = Thread.ref("restart-compact");
+      const compaction = [
+        Story.call(Provider.compactThread, { threadId: thread, text: "/compact" }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(thread)),
+      ];
+      return autoContinueStory(
+        Story.runningTurn(thread, "hello"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.when(Thread.send(thread, "/compact", options)),
+        compaction,
+        Story.when(Thread.queue(thread, "first")),
+        Story.when(Thread.queue(thread, "second")),
+        Story.reconcile("startup"),
+        compaction,
+        Story.advance("1 second"),
+        Story.reconcile("startup"),
+        compaction,
+        Story.projection(thread, (p) => {
+          assert.lengthOf(
+            p.runs.filter((run) => run.status === "queued" && run.queueHeld),
+            2,
+          );
+        }),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "first"),
+        Story.emit(Provider.turnCompleted(thread)),
+        Story.turnStarts(thread, "second"),
       );
     },
   );

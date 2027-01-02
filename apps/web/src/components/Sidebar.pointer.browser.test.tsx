@@ -1,5 +1,6 @@
 import type { SensorProps } from "@dnd-kit/core";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 import { fakeTimers } from "../../test/render";
 import { SidebarPointerSensor } from "./Sidebar.pointer";
 
@@ -109,6 +110,23 @@ describe("sidebar pointer lifecycle", () => {
     document.body.removeEventListener("click", onClick);
 
     expect(press.onCancel).not.toHaveBeenCalled();
+    expect(onClick).toHaveBeenCalledOnce();
+  });
+
+  it("suppresses the cancelled pointer's click but not a keyboard one", async () => {
+    using _environment = setup();
+    const button = document.body.appendChild(document.createElement("button"));
+    using _button = { [Symbol.dispose]: () => button.remove() };
+    const onClick = vi.fn();
+    button.addEventListener("click", onClick);
+    gesture();
+    document.dispatchEvent(pointer("pointercancel", { buttons: 0 }));
+
+    button.focus();
+    await userEvent.keyboard("{Enter}");
+    expect(onClick).toHaveBeenCalledOnce();
+
+    button.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
     expect(onClick).toHaveBeenCalledOnce();
   });
 });

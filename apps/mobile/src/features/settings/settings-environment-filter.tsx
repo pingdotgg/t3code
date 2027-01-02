@@ -124,13 +124,17 @@ export function SettingsEnvironmentFilterProvider(props: {
   );
 }
 
-export function useSettingsEnvironmentFilter() {
+const NO_PROJECTS: ReturnType<typeof useProjects> = [];
+
+/** Has no project groups without `withProjects`. */
+export function useSettingsEnvironmentFilter(withProjects = true) {
   const selection = useContext(SettingsEnvironmentSelectionContext);
   if (selection === null) throw new Error("Settings environment filter provider is missing.");
   const { selectedIds, selectedProjectKey, setSelectedIds, selectProject, getSelectedProjectKey } =
     selection;
   const { environments } = useEnvironments();
-  const projects = useProjects();
+  const allProjects = useProjects();
+  const projects = withProjects ? allProjects : NO_PROJECTS;
   const groupingSettings = useMobileProjectGroupingSettings();
   const groupingMode = groupingSettings.sidebarProjectGroupingMode;
   const messages = useMessages();

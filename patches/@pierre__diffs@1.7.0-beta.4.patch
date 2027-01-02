@@ -702,28 +702,42 @@ index fdf127abf7907e1597005a59ee5b54a9ae29fee6..b316889789dadfaa1a2dba819209cfc2
  		return slotName != null && slotName.startsWith("annotation-") ? slotName : void 0;
  	}
 diff --git a/dist/rows/RowSource.js b/dist/rows/RowSource.js
-index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940411259d8 100644
+index 0e1cb35543f50839777a8347d3270e82e2e80d2d..16a357ba999a4560ea9e0f5b7e484f52882b3a04 100644
 --- a/dist/rows/RowSource.js
 +++ b/dist/rows/RowSource.js
-@@ -13,6 +13,8 @@ var RowSource = class {
+@@ -13,6 +13,9 @@ var RowSource = class {
  	#deletionRows = [];
  	#additionRows = [];
  	#additionLines = [];
 +	#readDeletionRows = /* @__PURE__ */ new Map();
 +	#readAdditionRows = /* @__PURE__ */ new Map();
++	#readAdditionSource;
  	#rowsById;
  	#tokens = /* @__PURE__ */ new Map();
  	#tokenRows = /* @__PURE__ */ new WeakMap();
-@@ -24,6 +26,8 @@ var RowSource = class {
- 	/** Binds the rows of a highlight result, keeping the editor's tokens. */
+@@ -21,13 +24,19 @@ var RowSource = class {
+ 	constructor(rows) {
+ 		this.setHighlightRows(rows);
+ 	}
+-	/** Binds the rows of a highlight result, keeping the editor's tokens. */
++	/**
++	* Binds the rows of a highlight result, keeping the editor's tokens. An edit
++	* session binds the result already on screen again, so its rows are kept.
++	*/
  	setHighlightRows({ deletionRows, additionRows, additionLines, lineIds }) {
++		if (deletionRows !== this.#deletionRows) this.#readDeletionRows = /* @__PURE__ */ new Map();
++		if (additionRows !== this.#readAdditionSource) this.#readAdditionRows = /* @__PURE__ */ new Map();
  		this.#deletionRows = deletionRows;
-+		this.#readDeletionRows = /* @__PURE__ */ new Map();
-+		this.#readAdditionRows = /* @__PURE__ */ new Map();
++		this.#readAdditionSource = additionRows;
  		if (lineIds != null) {
  			const rowsById = /* @__PURE__ */ new Map();
  			for (let line = 0; line < additionLines.length; line++) {
-@@ -80,7 +84,7 @@ var RowSource = class {
+-				const row = additionRows[line];
++				const row = readRow(additionRows, this.#readAdditionRows, line);
+ 				if (row?.type === "element") rowsById.set(lineIds[line], {
+ 					row,
+ 					text: additionLines[line]
+@@ -80,7 +89,7 @@ var RowSource = class {
  	* lines as plain text until it is highlighted again.
  	*/
  	deletionRow(model, lineIndex) {
@@ -732,7 +746,7 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  		if (row?.type === "element") return row;
  		const text = cleanLastNewline(model.diff.deletionLines[lineIndex] ?? "");
  		const plain = this.#plainDeletionRows.get(lineIndex);
-@@ -110,7 +114,7 @@ var RowSource = class {
+@@ -110,7 +119,7 @@ var RowSource = class {
  			const original = rowsById.get(lineId);
  			if (original != null && original.text === text) return original.row;
  		} else {
@@ -741,7 +755,7 @@ index 0e1cb35543f50839777a8347d3270e82e2e80d2d..0a56a04287f6ebd15b8e7c0d15f2a940
  			if (row?.type === "element" && this.#additionLines[lineIndex] === text) return row;
  		}
  		const plain = this.#plainRows.get(lineId);
-@@ -123,6 +127,19 @@ var RowSource = class {
+@@ -123,6 +132,19 @@ var RowSource = class {
  		return row;
  	}
  };
@@ -836,3 +850,38 @@ index d1fa4d5d79ba70b6cd990b0ac9df5206fe55b58d..8762624a075174f5d9f35224cf091596
      }
    },
    "publishConfig": {
+diff --git a/dist/components/VirtualizedFile.js b/dist/components/VirtualizedFile.js
+index 39d2805..e7c759c 100644
+--- a/dist/components/VirtualizedFile.js
++++ b/dist/components/VirtualizedFile.js
+@@ -590,7 +590,6 @@ var VirtualizedFile = class extends File {
+ 		const estimatedTargetLines = Math.ceil(Math.max(bottom - top, 0) / lineHeight);
+ 		const totalLines = Math.ceil(estimatedTargetLines / hunkLineCount) * hunkLineCount + hunkLineCount;
+ 		const totalHunks = totalLines / hunkLineCount;
+-		const viewportCenter = (top + bottom) / 2;
+ 		if (this.hasUniformLineHeights()) {
+ 			const sourceRowsTop = fileTop + codeRegionTop;
+ 			const sourceRowsBottom = sourceRowsTop + codeRowsHeight;
+@@ -600,16 +599,15 @@ var VirtualizedFile = class extends File {
+ 				bufferBefore: 0,
+ 				bufferAfter: fileHeight - headerRegion - paddingBottom
+ 			};
+-			const centerLine = Math.floor(measuredFileAnnotationVisible && viewportCenter < fileTop + codeRegionTop ? 0 : (viewportCenter - (fileTop + codeRegionTop)) / lineHeight);
+-			const idealStartHunk = Math.floor(centerLine / hunkLineCount) - Math.floor(totalHunks / 2);
+-			const totalHunksInFile = Math.ceil(lineCount / hunkLineCount);
+-			const startingLine = Math.max(0, Math.min(idealStartHunk, totalHunksInFile)) * hunkLineCount;
+-			const clampedTotalLines = idealStartHunk < 0 ? totalLines + idealStartHunk * hunkLineCount : totalLines;
++			// Start at the window's first hunk. Centering the hunks could end them above the window's last row.
++			const firstVisibleHunk = Math.floor(Math.max(0, top - sourceRowsTop) / (hunkLineCount * lineHeight));
++			const maxStartHunk = Math.max(0, Math.ceil(lineCount / hunkLineCount) - totalHunks);
++			const startingLine = Math.min(firstVisibleHunk, maxStartHunk) * hunkLineCount;
+ 			const bufferBefore = startingLine === 0 ? 0 : fileAnnotationHeight + startingLine * lineHeight;
+-			const renderedLines = Math.min(clampedTotalLines, lineCount - startingLine);
++			const renderedLines = Math.min(totalLines, lineCount - startingLine);
+ 			return {
+ 				startingLine,
+-				totalLines: clampedTotalLines,
++				totalLines,
+ 				bufferBefore,
+ 				bufferAfter: Math.max(0, (lineCount - startingLine - renderedLines) * lineHeight)
+ 			};
