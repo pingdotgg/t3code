@@ -811,26 +811,57 @@ it.effect("repeat local-only status reads reuse checkout paths until the checkou
 it.effect("status path reuse validates a linked worktree's commondir target", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
-    const cwd = yield* makeTmpDir();
-    yield* initRepoWithCommit(cwd);
-    const worktrees = yield* makeTmpDir();
-    const active = NodePath.join(worktrees, "active");
-    yield* git(cwd, ["worktree", "add", "-b", "linked", active]);
-    const driver = yield* GitVcsDriver.GitVcsDriver;
-    assert.equal(
-      (yield* driver.statusDetailsLocal(active, { includeDivergence: false })).hasOriginRemote,
-      false,
-    );
+    const hostEnv = yield* HostProcess.Environment;
+    const emptyConfig = NodePath.join(yield* makeTmpDir(), "empty.gitconfig");
+    yield* fileSystem.writeFileString(emptyConfig, "");
+    // Without the isolated config, an `include` in the developer's global config would disable
+    // the stamp and let the invalidation below pass without any cache reuse.
+    return yield* Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return yield* Effect.die("expected a standard Git command");
+          }
+          spawnedArgs.push(command.args.map(String));
+          return yield* delegate.spawn(command);
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const worktrees = yield* makeTmpDir();
+      const active = NodePath.join(worktrees, "active");
+      yield* git(cwd, ["worktree", "add", "-b", "linked", active]);
+      const pathReads = () => spawnedArgs.filter((args) => args[0] === "rev-parse").length;
+      assert.equal(
+        (yield* driver.statusDetailsLocal(active, { includeDivergence: false })).hasOriginRemote,
+        false,
+      );
+      // An unchanged repeat must reuse the cached paths before the commondir is redirected.
+      spawnedArgs.length = 0;
+      yield* driver.statusDetailsLocal(active, { includeDivergence: false });
+      if (gitAtLeast(42)) assert.equal(pathReads(), 0);
 
-    const cloned = NodePath.join(yield* makeTmpDir(), "copy");
-    yield* git(worktrees, ["clone", "--quiet", cwd, cloned]);
-    yield* fileSystem.writeFileString(
-      NodePath.join(cwd, ".git", "worktrees", "active", "commondir"),
-      NodePath.join(cloned, ".git"),
-    );
-    assert.equal(
-      (yield* driver.statusDetailsLocal(active, { includeDivergence: false })).hasOriginRemote,
-      true,
+      const cloned = NodePath.join(yield* makeTmpDir(), "copy");
+      yield* git(worktrees, ["clone", "--quiet", cwd, cloned]);
+      yield* fileSystem.writeFileString(
+        NodePath.join(cwd, ".git", "worktrees", "active", "commondir"),
+        NodePath.join(cloned, ".git"),
+      );
+      assert.equal(
+        (yield* driver.statusDetailsLocal(active, { includeDivergence: false })).hasOriginRemote,
+        true,
+      );
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        ...hostEnv,
+        GIT_CONFIG_GLOBAL: emptyConfig,
+        GIT_CONFIG_NOSYSTEM: "1",
+      }),
     );
   }).pipe(Effect.provide(layerTest)),
 );
@@ -894,6 +925,76 @@ it.effect("status path reuse skips publishing when the config changes during dis
       yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
       spawnedArgs.length = 0;
       // The changed config must not let the discovered root be reused from the cache.
+      const afterChange = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      if (gitAtLeast(31)) assert.equal(pathReads(), 1);
+      assert.equal(afterChange.workingTree.rootPath, NodeFS.realpathSync.native(movedRoot));
+    }).pipe(
+      Effect.provideService(HostProcess.Environment, {
+        ...hostEnv,
+        GIT_CONFIG_GLOBAL: emptyConfig,
+        GIT_CONFIG_NOSYSTEM: "1",
+      }),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("status path reuse skips publishing when the config changes after the stamp read", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const hostEnv = yield* HostProcess.Environment;
+    const emptyConfig = NodePath.join(yield* makeTmpDir(), "empty.gitconfig");
+    yield* fileSystem.writeFileString(emptyConfig, "");
+    return yield* Effect.gen(function* () {
+      const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const spawnedArgs: Array<ReadonlyArray<string>> = [];
+      const probeDone = yield* Deferred.make<void>();
+      const cwd = yield* makeTmpDir();
+      yield* initRepoWithCommit(cwd);
+      const nested = NodePath.join(cwd, "nested");
+      yield* fileSystem.makeDirectory(nested);
+      const movedRoot = NodePath.join(yield* makeTmpDir(), "outside");
+      yield* fileSystem.makeDirectory(movedRoot);
+      const configPath = NodePath.join(cwd, ".git", "config");
+      const originalConfig = yield* fileSystem.readFileString(configPath);
+      // Publication reads the stamp first and re-checks the config after it. The rewrite in
+      // the re-check's spawn hook lands after the stamp read, so the stamp saw the old
+      // config and only the re-check sees the new one; the entry must not be published.
+      let stage: "before-discovery" | "after-discovery" = "before-discovery";
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.gen(function* () {
+          if (!ChildProcess.isStandardCommand(command)) {
+            return yield* Effect.die("expected a standard Git command");
+          }
+          const args = command.args.map(String);
+          spawnedArgs.push(args);
+          const isConfigProbe = args[0] === "config" && args.includes("--get-regexp");
+          const isDiscovery = args[0] === "rev-parse" && args.includes("--show-toplevel");
+          if (isDiscovery && stage === "before-discovery") {
+            // Discovery must start after the probe exited so both read the same config.
+            yield* Deferred.await(probeDone);
+          }
+          if (isConfigProbe && stage === "after-discovery") {
+            yield* fileSystem.writeFileString(
+              configPath,
+              `${originalConfig}[core]\n\tworktree = ${movedRoot.replace(/\\/gu, "/")}\n`,
+            );
+          }
+          const handle = yield* delegate.spawn(command);
+          if (isConfigProbe && stage === "before-discovery") {
+            yield* handle.exitCode;
+            stage = "after-discovery";
+            yield* Deferred.succeed(probeDone, void 0);
+          }
+          return handle;
+        }),
+      );
+      const driver = yield* makeGitVcsDriverCore().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      const pathReads = () => spawnedArgs.filter((args) => args[0] === "rev-parse").length;
+
+      yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
+      spawnedArgs.length = 0;
       const afterChange = yield* driver.statusDetailsLocal(nested, { includeDivergence: false });
       if (gitAtLeast(31)) assert.equal(pathReads(), 1);
       assert.equal(afterChange.workingTree.rootPath, NodeFS.realpathSync.native(movedRoot));

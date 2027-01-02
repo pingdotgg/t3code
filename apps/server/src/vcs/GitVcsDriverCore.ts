@@ -5687,14 +5687,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => null));
       // The stamp must describe the configuration discovery ran under: a `core.worktree` added
       // between the pre-discovery read and now would pair the old root with the new config
-      // until the entry expires, so publish only while the config still reads the same.
-      const [configStamp, stampTimeConfig] =
+      // until the entry expires. Read the stamp first and re-check the config after it, so a
+      // write between the two fails the comparison and a write after it leaves a stamp the
+      // next read no longer matches.
+      const configStamp =
         realRoot === gitEntry.directory
-          ? yield* Effect.all(
-              [readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir), readStatusConfigResult],
-              { concurrency: "unbounded" },
-            )
-          : [null, null];
+          ? yield* readStatusConfigStamp(cwd, commonDir, gitEntry.gitDir)
+          : null;
+      const stampTimeConfig = configStamp === null ? null : yield* readStatusConfigResult;
       if (
         configStamp !== null &&
         stampTimeConfig !== null &&
