@@ -37,28 +37,38 @@ const millis = (at: DateTime.DateTime | null | undefined) =>
 const within = (at: number | null, from: number): at is number =>
   at !== null && at >= from && at < UNTIL;
 
+function wrappedShell(shell: OrchestrationV2ThreadShell) {
+  return {
+    id: shell.id,
+    settledAt: shell.settledAt,
+    latestUserAuthoredMessageAt: shell.latestUserAuthoredMessageAt,
+    latestRunStartedAt: shell.latestRunStartedAt,
+    latestRunCompletedAt: shell.latestRunCompletedAt,
+  };
+}
+
 const readShells = Effect.fnUntraced(function* () {
-  const [active, archived] = yield* Effect.all(
-    [
-      subscribe(ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
-        compactShell: true,
-        compactIds: true,
-      }).pipe(
-        Stream.filter((item) => item.kind === "snapshot"),
-        Stream.runHead,
-      ),
-      request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
-        compactShell: true,
-        compactIds: true,
-      }),
-    ],
-    { concurrency: 2 },
+  // Older servers can send every shell in each response. Keep only IDs and dates
+  // from the active snapshot before asking for the archive.
+  const active = yield* subscribe(ORCHESTRATION_V2_WS_METHODS.subscribeShell, {
+    compactShell: true,
+    compactIds: true,
+  }).pipe(
+    Stream.filter((item) => item.kind === "snapshot"),
+    Stream.runHead,
+    Effect.map(Option.map(({ snapshot }) => snapshot.threads.map(wrappedShell))),
   );
-  const shells = new Map<string, OrchestrationV2ThreadShell>();
-  for (const shell of [
-    ...Option.match(active, { onNone: () => [], onSome: ({ snapshot }) => snapshot.threads }),
-    ...archived.threads,
-  ]) {
+  const shells = new Map<string, ReturnType<typeof wrappedShell>>();
+  for (const shell of Option.getOrElse(active, () => [])) {
+    shells.set(shell.id, shell);
+  }
+
+  const archived = yield* request(ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, {
+    compactShell: true,
+    compactIds: true,
+  });
+  for (const thread of archived.threads) {
+    const shell = wrappedShell(thread);
     shells.set(shell.id, shell);
   }
   return shells;
