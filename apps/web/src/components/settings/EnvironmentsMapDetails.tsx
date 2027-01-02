@@ -1,9 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { connectionStatusTitle } from "@t3tools/client-runtime/connection";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
+import { peerLinkStatusText } from "@t3tools/client-runtime/link-form";
 import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import { T, useGT, useMessages, plural, part, n } from "gt-react";
 import { ArrowRightIcon, ClockAlertIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
@@ -23,7 +22,6 @@ import { retryClerkLoad } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { formatAccessTimestamp } from "./ConnectionsSettings.logic";
-import { EnvironmentRow, EnvironmentTransportLabel } from "./EnvironmentRow";
 import {
   type FleetEnvironmentNode,
   type FleetFocus,
@@ -39,8 +37,8 @@ import {
   linkNeedsAttention,
   linkTroubleRank,
 } from "@t3tools/client-runtime/environments-map";
-import { peerLinkStatusText, useForgetPeerLink } from "./LinkedEnvironmentsSettings";
-import { savedBackendStatus } from "./SavedEnvironmentRows";
+import { useForgetPeerLink } from "./LinkedEnvironmentsSettings";
+import { LocalEnvironmentRow, savedBackendStatus } from "./SavedEnvironmentRows";
 
 type GT = ReturnType<typeof useGT>;
 
@@ -698,7 +696,6 @@ function NodeDetails({
   readonly onSelect: (focus: FleetFocus) => void;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const labelOf = (id: string) => graph.nodes.find((entry) => entry.id === id)?.label ?? "";
   if (node.kind === "client") {
     const hosts = graph.nodes.filter((entry) => entry.kind === "environment");
@@ -791,23 +788,7 @@ function NodeDetails({
   const loaded = node.outgoing === "loaded";
   return (
     <>
-      {saved ??
-        (environment ? (
-          <EnvironmentRow
-            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-            label={environment.label}
-            subtitle={
-              <>
-                <EnvironmentTransportLabel environment={environment} />
-                {" · "}
-                {connectionStatusTitle(environment.connection, m)}
-                {environment.serverConfig
-                  ? ` · ${environment.serverConfig.environment.serverVersion}`
-                  : ""}
-              </>
-            }
-          />
-        ) : null)}
+      {saved ?? (environment ? <LocalEnvironmentRow environment={environment} /> : null)}
       <div className={cn(SECTION, "space-y-3 border-t border-border/60")}>
         {environment && saved !== null ? <Reconnect environment={environment} /> : null}
         {note ? <p className="max-w-2xl text-muted-foreground">{note}</p> : null}
@@ -922,7 +903,7 @@ function LinkDetails({
           )}
         >
           <HealthGlyph health={health} />
-          {peerLinkStatusText(health, gt)}
+          {peerLinkStatusText(health, m)}
         </dd>
         <dt className={term}>{gt({ context: "label before the date a link expires" })`Expires`}</dt>
         <dd className="text-foreground">{when(link.expiresAt)}</dd>

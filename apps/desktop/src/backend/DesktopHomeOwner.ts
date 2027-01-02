@@ -17,7 +17,10 @@ import { msg } from "gt-i18n";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import { m } from "../i18n/messages.ts";
-import { BACKEND_QUIT_STOP_TIMEOUT } from "./DesktopBackendManager.ts";
+import {
+  BACKEND_QUIT_STOP_TIMEOUT,
+  DEFAULT_BACKEND_READINESS_TIMEOUT,
+} from "./DesktopBackendManager.ts";
 
 // The fields of the server's `server-runtime.json` that identify the owner of a T3 home.
 const HomeOwnerRuntimeState = Schema.Struct({
@@ -47,26 +50,28 @@ const isProcessAlive = (pid: number): boolean => {
  * Whether a server holds the T3 home's ownership lock (an exclusive transaction on
  * `server-owner.sqlite`). A read-only read is refused with SQLITE_BUSY only while it is held.
  */
-const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked")(function* () {
-  const path = yield* Path.Path;
-  const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
-  const lockPath = path.join(stateDir, "server-owner.sqlite");
-  return yield* Effect.sync(() => {
-    try {
-      const db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true });
+export const isHomeOwnershipLocked = Effect.fn("DesktopHomeOwner.isHomeOwnershipLocked")(
+  function* () {
+    const path = yield* Path.Path;
+    const { stateDir } = yield* DesktopEnvironment.DesktopEnvironment;
+    const lockPath = path.join(stateDir, "server-owner.sqlite");
+    return yield* Effect.sync(() => {
       try {
-        db.exec("PRAGMA busy_timeout = 0");
-        db.prepare("SELECT count(*) FROM sqlite_master").get();
-        return false;
-      } finally {
-        db.close();
+        const db = new NodeSqlite.DatabaseSync(lockPath, { readOnly: true });
+        try {
+          db.exec("PRAGMA busy_timeout = 0");
+          db.prepare("SELECT count(*) FROM sqlite_master").get();
+          return false;
+        } finally {
+          db.close();
+        }
+      } catch (cause) {
+        // Anything but SQLITE_BUSY (a missing file included) leaves the decision to the backend.
+        return cause instanceof Error && "errcode" in cause && cause.errcode === 5;
       }
-    } catch (cause) {
-      // Anything but SQLITE_BUSY (a missing file included) leaves the decision to the backend.
-      return cause instanceof Error && "errcode" in cause && cause.errcode === 5;
-    }
-  });
-});
+    });
+  },
+);
 
 // A quitting app's backend holds the lock until it exits, which can outlast the relaunch of an update.
 const HOME_OWNERSHIP_RELEASE_GRACE = Duration.sum(BACKEND_QUIT_STOP_TIMEOUT, Duration.seconds(3));
@@ -97,6 +102,26 @@ export const readLiveHomeOwner = Effect.fn("DesktopHomeOwner.readLiveHomeOwner")
   return Option.flatMap(raw, decodeHomeOwner).pipe(
     Option.filter((owner) => isProcessAlive(owner.pid)),
   );
+});
+
+/**
+ * The live owner once it has recorded itself. A starting server takes the lock first and writes its
+ * record only when it serves HTTP, so a missing record under a held lock is given a server's startup time.
+ */
+export const awaitLiveHomeOwner = Effect.fn("DesktopHomeOwner.awaitLiveHomeOwner")(function* () {
+  const deadline =
+    (yield* Clock.currentTimeMillis) + Duration.toMillis(DEFAULT_BACKEND_READINESS_TIMEOUT);
+  while (true) {
+    const owner = yield* readLiveHomeOwner();
+    if (
+      Option.isSome(owner) ||
+      (yield* Clock.currentTimeMillis) >= deadline ||
+      !(yield* isHomeOwnershipLocked())
+    ) {
+      return owner;
+    }
+    yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
+  }
 });
 
 const SSH_LAUNCH_LOCK_WAIT = Duration.seconds(10);
@@ -209,13 +234,18 @@ export const reclaimHomeFromSshServer = Effect.fn("DesktopHomeOwner.reclaimHomeF
 /**
  * Whether this app can own its T3 home: the lock frees within the release grace, or its owner is
  * reclaimable from SSH. Reclaim is retried because an SSH server may record itself while we wait.
+ * An owner without a live record is still starting, so it gets a server's startup time instead.
  */
 export const awaitHomeAvailable = Effect.fn("DesktopHomeOwner.awaitHomeAvailable")(function* () {
-  const deadline =
-    (yield* Clock.currentTimeMillis) + Duration.toMillis(HOME_OWNERSHIP_RELEASE_GRACE);
+  const startedAt = yield* Clock.currentTimeMillis;
   while (yield* isHomeOwnershipLocked()) {
+    // Read before reclaiming, so a server that records itself in between is tried again.
+    const owner = yield* readLiveHomeOwner();
     if (yield* reclaimHomeFromSshServer()) return true;
-    if ((yield* Clock.currentTimeMillis) >= deadline) return false;
+    const limit = Option.isSome(owner)
+      ? HOME_OWNERSHIP_RELEASE_GRACE
+      : DEFAULT_BACKEND_READINESS_TIMEOUT;
+    if ((yield* Clock.currentTimeMillis) - startedAt >= Duration.toMillis(limit)) return false;
     yield* Effect.sleep(HOME_OWNERSHIP_RELEASE_POLL_INTERVAL);
   }
   return true;

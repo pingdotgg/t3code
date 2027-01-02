@@ -897,6 +897,59 @@ it.layer(
     }),
   );
 
+  // Unanswered, PowerShell reads the commands typed later as the answer.
+  it.effect("answers PowerShell's cursor query only while no viewer is attached", () =>
+    Effect.gen(function* () {
+      let programRuns = false;
+      const programSeen = yield* Deferred.make<void>();
+      const { logsDir, manager, ptyAdapter } = yield* createManager(5, {
+        shellResolver: () => "/usr/bin/pwsh",
+        processTable: Effect.suspend(() =>
+          programRuns
+            ? Effect.as(Deferred.succeed(programSeen, undefined), [
+                { pid: 2, ppid: 9000, name: "pwsh" },
+              ])
+            : Effect.succeed([]),
+        ),
+      }).pipe(Effect.provide(layerWithHostPlatform("linux")));
+      const fs = yield* FileSystem.FileSystem;
+      yield* fs.writeFileString(yield* historyLogPath(logsDir), "\u001b[32mold\u001b[0m\r\n");
+      yield* manager.open(openInput({ cols: 10, rows: 5 }));
+      const process = ptyAdapter.processes[0]!;
+      const writes = yield* Queue.unbounded<string>();
+      process.write = (data) => void Queue.offerUnsafe(writes, String(data));
+      const emitAndWait = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+
+      yield* emitAndWait("PowerShell 7\r\nPS /a> \u001b[6");
+      yield* emitAndWait("n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[4;8R");
+      // PowerShell redraws typed input with absolute moves; the reading starts after the last one.
+      yield* emitAndWait("\u001b[2;8H\u001b[93mx\u001b[0m\r\n日本\r\nPS /a> \u001b[6n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[4;8R");
+
+      const stop = yield* manager.attachStream(openInput(), () => Effect.void, undefined, "viewer");
+      yield* emitAndWait("\r\nPS /b> \u001b[6n");
+      stop();
+      yield* emitAndWait("\u001b[?1049h\u001b[6n");
+      yield* emitAndWait("\u001b[?1049l\r\nPS /c> \u001b[6n");
+      expect(yield* Queue.take(writes)).toBe("\u001b[6;8R");
+      programRuns = true;
+      yield* emitAndWait("\r\nask \u001b[6n");
+      yield* Deferred.await(programSeen);
+      yield* Effect.yieldNow;
+      expect(yield* Queue.size(writes)).toBe(0);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>
@@ -2311,20 +2364,31 @@ it.layer(
     }),
   );
 
-  it.effect("gives terminal shells a UTF-8 character locale when the server has none", () =>
-    Effect.gen(function* () {
-      // launchd and systemd start the background service with no LANG or LC_*.
-      const { manager, ptyAdapter } = yield* createManager(5, {
-        env: { PATH: "/usr/bin:/bin", TEST_TERMINAL_KEEP: "keep-me" },
-      });
-      yield* manager.open(openInput());
-      const env = ptyAdapter.spawnInputs[0]?.env;
-      expect(env).toBeDefined();
-      if (!env) return;
-
-      const characterLocale = env.LC_ALL || env.LC_CTYPE || env.LANG;
-      expect(characterLocale).toMatch(/UTF-?8/i);
-    }).pipe(Effect.provide(layerWithHostPlatform("darwin"))),
+  it.effect.each([
+    ["darwin", false, "en_US.UTF-8"],
+    ["linux", true, "C.UTF-8"],
+    ["linux", false, undefined],
+  ] as const)(
+    "a %s server with no locale, C.UTF-8 installed: %s, gives terminal shells %s",
+    ([platform, installed, expected]) =>
+      Effect.gen(function* () {
+        // launchd and systemd start the background service with no LANG or LC_*.
+        const fs = yield* FileSystem.FileSystem;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          env: { PATH: "/usr/bin:/bin" },
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            exists: (path) =>
+              path === "/usr/lib/locale/C.utf8/LC_CTYPE"
+                ? Effect.succeed(installed)
+                : fs.exists(path),
+          }),
+        );
+        yield* manager.open(openInput());
+        expect(ptyAdapter.spawnInputs).toHaveLength(1);
+        expect(ptyAdapter.spawnInputs[0]?.env.LC_CTYPE).toBe(expected);
+      }).pipe(Effect.provide(layerWithHostPlatform(platform))),
   );
 
   it.effect("strips AppImage runtime env from terminal sessions", () =>
@@ -3063,6 +3127,51 @@ it.layer(
       yield* emitAndWait("done");
       recovered.push(...(yield* pullUntil(web, output("done"))));
       expect(recovered.some(output(query))).toBe(false);
+    }),
+  );
+
+  it.effect.each([
+    { writer: "no viewer", resent: false },
+    { writer: "a refused caller", resent: true },
+    { writer: "an unattached viewer", resent: true },
+  ])("a write from $writer leaves a missed query to resend: $resent", ({ writer, resent }) =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
+      const input = openInput();
+      yield* manager.open(input);
+      const process = ptyAdapter.processes[0]!;
+      const query = "\u001b]11;?\u001b\\";
+      const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
+        event.type === "output" && event.data.includes(text);
+      const pullUntil = Effect.fnUntraced(function* <E>(
+        pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
+        done: (event: TerminalAttachStreamEvent) => boolean,
+      ) {
+        const events: TerminalAttachStreamEvent[] = [];
+        while (!events.some(done)) events.push(...(yield* pull));
+        return events;
+      });
+
+      const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
+      yield* web;
+      // Overflow the web stream so it misses the query that follows.
+      yield* publishPastOutputBudget(manager, process);
+      const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
+      yield* mobile;
+      process.emitData(query);
+      yield* pullUntil(mobile, isOutput(query));
+
+      const write = { threadId: input.threadId, terminalId: input.terminalId, data: "ls\r" };
+      if (writer === "a refused caller") {
+        expect(yield* manager.writeAuthorized(write, Effect.succeed(false))).toBe(false);
+      } else {
+        yield* manager.write(write, writer === "no viewer" ? undefined : "unattached");
+      }
+
+      const recovered = yield* pullUntil(web, (event) => event.type === "snapshot");
+      process.emitData("done");
+      recovered.push(...(yield* pullUntil(web, isOutput("done"))));
+      expect(recovered.some(isOutput(query))).toBe(resent);
     }),
   );
 

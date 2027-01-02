@@ -51,7 +51,7 @@ export function runStopReasonLabel(reason: string, resolve: M = mSource): string
   return label === undefined ? reason : resolve(label);
 }
 
-/** Other notices are the server's or an agent's own words and show as written. */
+/** Notices that are neither known nor a stop reason show as written. */
 export function systemNoticeLabel(message: string, resolve: M = mSource): string {
   return message === CHECKPOINT_TOO_LARGE_NOTICE
     ? resolve(
@@ -59,7 +59,7 @@ export function systemNoticeLabel(message: string, resolve: M = mSource): string
           "Checkpoint skipped: over 256 MB of new data in a project folder. Its changes in this turn can't be shown as a diff, and a rewind may not restore it. To save checkpoints again, add large build or cache folders to .gitignore.",
         ),
       )
-    : message;
+    : runStopReasonLabel(message, resolve);
 }
 
 const PROJECT_CLONE_STAGE_LABELS: Record<ProjectCloneStage, string | Msg> = {
@@ -208,7 +208,7 @@ export function managedCapabilityDenial(
     : undefined;
 }
 
-export const backgroundCompactionDescription = msg`Prepare context while the agent works with ${{ providers: "Codex, Claude, Pi, OpenCode 1.x" }}. For ${{ openCode: "OpenCode 2.3.1+" }}, changes apply the next time T3 Code starts the server. In Codex tests, pauses fell from 7–8 seconds to about 20 ms. Codex requires remote compaction v2 and applies changes on the next turn.`;
+export const backgroundCompactionDescription = msg`Compact threads in the background to avoid pauses (${{ providers: "Codex, Claude, Pi, OpenCode" }}).`;
 
 const IDLE_COMPACTION_MODE_LABELS: Record<IdleCompactionMode | "default", string | Msg> = {
   default: msg("Use default"),

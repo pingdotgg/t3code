@@ -2,6 +2,8 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   clearSubmittedReview,
   decodeReviewDrafts,
+  EMPTY_REVIEW_DRAFT,
+  mergeRestoredReviewDrafts,
   pullRequestReviewKey,
   reviewDraftReplacement,
   type ReviewDraft,
@@ -21,6 +23,22 @@ const draft: ReviewDraft = {
   comments: [comment],
 };
 describe("mobile review draft recovery", () => {
+  it("preserves replies edited or cleared during restoration without losing other drafts", () => {
+    const saved = {
+      review: draft,
+      edited: { ...EMPTY_REVIEW_DRAFT, comment: "Older reply" },
+      cleared: { ...EMPTY_REVIEW_DRAFT, comment: "Sent reply" },
+    };
+    const typed = {
+      edited: { ...EMPTY_REVIEW_DRAFT, comment: "New reply" },
+      cleared: EMPTY_REVIEW_DRAFT,
+      new: { ...EMPTY_REVIEW_DRAFT, comment: "Another reply" },
+    };
+
+    expect(mergeRestoredReviewDrafts(saved, {})).toBe(saved);
+    expect(mergeRestoredReviewDrafts(saved, typed)).toEqual({ review: draft, ...typed });
+  });
+
   it("clears a submitted snapshot while retaining edits made during the request", () => {
     const current = {
       ...draft,
@@ -56,9 +74,10 @@ it("keys an unsent reply by its discussion, apart from the review and other disc
 });
 
 describe("decodeReviewDrafts", () => {
-  it("starts empty only when the file is missing", () => {
+  it("starts empty only when the file is missing and preserves path whitespace", () => {
     expect(decodeReviewDrafts(undefined)).toEqual({});
-    const drafts = { key: draft };
+    const spacedComment = { ...comment, path: " renamed.ts ", oldPath: " old.ts " };
+    const drafts = { key: { ...draft, comments: [comment, spacedComment] } };
     expect(decodeReviewDrafts(JSON.stringify({ version: 1, drafts }))).toEqual(drafts);
   });
 
