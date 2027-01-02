@@ -80,15 +80,13 @@ interface ExcerptAnnotation {
 }
 
 export interface CommentDraft {
+  readonly fileVersion: number;
   readonly range: SelectedLineRange;
   readonly position: PullRequestReviewPosition;
   readonly startPosition?: PullRequestReviewPosition;
 }
 
-const unsentGuideComments = createUnsentLineComments<{
-  readonly draft: CommentDraft;
-  readonly fileVersion: number;
-}>();
+const unsentGuideComments = createUnsentLineComments<CommentDraft>();
 
 /** The comment being written on one diff of the guide, as it was left when that diff reopens. */
 export function useGuideCommentDraft(
@@ -103,15 +101,10 @@ export function useGuideCommentDraft(
     ),
   );
   const [restored] = useState(() => unsent.read());
-  const [isRestoring, setIsRestoring] = useState(restored !== undefined);
-  const [draft, setDraft] = useState<CommentDraft | null>(null);
-  if (isRestoring && restored && file) {
-    setIsRestoring(false);
-    // Never put it back on lines of a file that changed meanwhile.
-    if (restored.anchor.fileVersion === buildFileDiffContentVersion(file)) {
-      setDraft(restored.anchor.draft);
-    }
-  }
+  const [anchor, setAnchor] = useState(restored?.anchor ?? null);
+  // A rewrite can keep the same excerpt mounted while changing the code on its lines.
+  const draft =
+    anchor && file && anchor.fileVersion === buildFileDiffContentVersion(file) ? anchor : null;
   const [wasSeen, setWasSeen] = useState(false);
   return {
     unsent,
@@ -119,7 +112,7 @@ export function useGuideCommentDraft(
     draft,
     // A restored one can be on a line that folded again. Its box shows once that is unfolded, and
     // until then must not hold up other comments.
-    isOpen: draft !== null && (wasSeen || draft !== restored?.anchor.draft),
+    isOpen: draft !== null && (wasSeen || draft !== restored?.anchor),
     // Pierre keeps the box of a folded line mounted without a size.
     watchBox: (box: HTMLElement | null) => {
       if (!box) return;
@@ -129,9 +122,9 @@ export function useGuideCommentDraft(
     },
     open: (next: CommentDraft) => {
       unsent.discard();
-      setDraft(next);
+      setAnchor(next);
     },
-    close: () => setDraft(null),
+    close: () => setAnchor(null),
   };
 }
 
@@ -406,7 +399,9 @@ export function commentDraftFor(
 ): CommentDraft | null {
   if (range === null || commenting === null) return null;
   const anchor = resolveDiffReviewAnchor(file, range, commenting.rangeComments);
-  return anchor === null ? null : { range, ...anchor };
+  return anchor === null
+    ? null
+    : { range, ...anchor, fileVersion: buildFileDiffContentVersion(file) };
 }
 
 export function GuideCommentDraft({
@@ -446,7 +441,7 @@ export function GuideCommentDraft({
         key={JSON.stringify(draft)}
         unsent={commentDraft.unsent}
         restored={commentDraft.restored}
-        anchor={{ draft, fileVersion: buildFileDiffContentVersion(file) }}
+        anchor={draft}
         rangeLabel={`${path}:${getReviewPositionAnchor(draft.position).line}`}
         completionScope={commenting.canComment ? commenting.completionScope : null}
         placeholder={
