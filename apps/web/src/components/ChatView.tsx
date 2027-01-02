@@ -3205,6 +3205,7 @@ export default function ChatView(props: ChatViewProps) {
     hasPendingMergeBack(serverProjection?.thread.id, serverProjection?.contextTransfers);
   const compactThreadUnavailable =
     !canOperateThread ||
+    isProviderSubagent ||
     !activeThread ||
     !activeThreadHasCompactableConversation ||
     !activeProject ||
@@ -5117,6 +5118,7 @@ export default function ChatView(props: ChatViewProps) {
                     onAddProjectScript={saveProjectScriptStable}
                     onUpdateProjectScript={updateProjectScriptStable}
                     onDeleteProjectScript={deleteProjectScriptStable}
+                    onCompactContext={compactDisabled ? undefined : onComposerCompactContextStable}
                     usage={{
                       providerInstanceId: activeProviderInstanceId,
                       model: activeUsageModel,
