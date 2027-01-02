@@ -25,7 +25,7 @@ import {
   type MenuItem,
   MenuOverlay,
 } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { rem, useTextRoles } from "../../ui/typography.ts";
@@ -41,6 +41,8 @@ const ICON_GAP = 14;
 
 export interface MatrixNote {
   readonly tone?: "danger" | "warning" | "muted";
+  /** Read by screen readers only, for what tells the row apart when `text` leaves it out. */
+  readonly accessibilityDetail?: string | undefined;
   /** A colored dot before the text, which then says a state the row needs no other word for. */
   readonly dot?: ProviderNote["dot"];
   readonly text: string | Msg;
@@ -464,7 +466,13 @@ export function MatrixListRow(props: {
       ) : null}
       {props.trailing}
       {props.chevron === true ? (
-        <Icon name="chevron.right" size={16} color={theme.chevron} />
+        <View>
+          <Icon name="chevron.right" size={16} color={theme.chevron} />
+          {/* Over the whole row it would hide the name and note from touch exploration. */}
+          {note?.accessibilityDetail === undefined ? null : (
+            <AccessibilityTitle title={note.accessibilityDetail} />
+          )}
+        </View>
       ) : null}
     </>
   );
