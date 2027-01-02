@@ -342,18 +342,18 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
     E,
     R,
   >(thread: ScopedThreadRef, action: PendingThreadTriage["action"], send: Effect.Effect<A, E, R>) {
+    const queuedAt = yield* DateTime.now;
     // Read before sending: the change is judged against what the user saw when acting.
     const snapshot = Option.getOrNull((yield* shellState(thread.environmentId)).snapshot);
     const row = snapshot?.threads.find((candidate) => candidate.id === thread.threadId);
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
-    return yield* send.pipe(
+    const sendOrQueue = send.pipe(
       // The server now has a newer decision than the action queued before this send.
       Effect.tap(() => forget(priorCommandId)),
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
         (unavailable) =>
           Effect.gen(function* () {
-            const queuedAt = yield* DateTime.now;
             if (
               snapshot === null ||
               row === undefined ||
@@ -375,12 +375,14 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
           }),
       ),
     );
+    // Stored before its place in the thread's order is free, so an undo behind it finds it.
+    return yield* input.runInLane(thread, sendOrQueue);
   });
 
   /**
-   * Removes matching queued changes from storage first so replay skips them; offline, a change
-   * never attempted on the wire returns `cancelledOnDevice`. Once attempted or while live, the
-   * server is asked too (after any send already in the thread's lane).
+   * Removes matching queued changes from storage first so replay skips them, and again in the
+   * thread's order for one stored while this waited. Offline, a change never attempted on the wire
+   * returns `cancelledOnDevice`. Once attempted or while live, the server is asked too.
    */
   const cancelQueued = Effect.fn("ThreadTriageOutbox.cancelQueued")(function* <
     A extends { readonly sequence: number },
@@ -396,27 +398,34 @@ export const makeThreadTriageOutbox = Effect.fn("ThreadTriageOutbox.make")(funct
       entry.environmentId === thread.environmentId &&
       entry.threadId === thread.threadId &&
       entry.action.type === cancels;
+    const pressedAt = yield* DateTime.now;
     let removed = false;
     let attempted = false;
-    yield* update((stored) => {
-      const matching = stored.filter(isTarget);
-      if (matching.length === 0) return stored;
-      removed = true;
-      attempted = matching.some((entry) => entry.attempted !== false);
-      return stored.filter((entry) => !isTarget(entry));
-    });
-    const cancelledOnDevice = removed && !attempted;
-    if (cancelledOnDevice && !live) return CANCELLED_ON_DEVICE;
+    const remove = (isEarlier: (entry: PendingThreadTriage) => boolean) =>
+      update((stored) => {
+        const matching = stored.filter((entry) => isTarget(entry) && isEarlier(entry));
+        if (matching.length === 0) return stored;
+        removed = true;
+        attempted ||= matching.some((entry) => entry.attempted !== false);
+        return stored.filter((entry) => !matching.includes(entry));
+      });
+    yield* remove(() => true);
+    if (removed && !attempted && !live) return CANCELLED_ON_DEVICE;
     const priorCommandId = (yield* pendingFor(thread))?.commandId;
-    return yield* send.pipe(
+    // A change pressed after this undo, such as in another tab, stays.
+    const cancelOrSend = remove((entry) =>
+      DateTime.isLessThanOrEqualTo(entry.queuedAt, pressedAt),
+    ).pipe(
+      Effect.andThen(send),
       Effect.tap(() => forget(priorCommandId)),
       // Only a never-sent entry can be treated as cancelled when the send cannot reach the server.
       Effect.catchIf(
         (error): error is E & EnvironmentRpcUnavailableError => isUnavailable(error),
         (unavailable) =>
-          cancelledOnDevice ? Effect.succeed(CANCELLED_ON_DEVICE) : Effect.fail(unavailable),
+          removed && !attempted ? Effect.succeed(CANCELLED_ON_DEVICE) : Effect.fail(unavailable),
       ),
     );
+    return yield* input.runInLane(thread, cancelOrSend);
   });
 
   /** The environment's queued changes, then each change; they are sent while its shell is live. */
