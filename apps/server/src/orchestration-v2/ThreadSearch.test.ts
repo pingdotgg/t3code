@@ -686,6 +686,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
             String.raw`Inspect [\_\_nested\_\_.py](https://example.test/Foo_(bar_(baz))) and [quoted-plan](https://example.test/double-hidden "say \"v2\"") now`,
           ),
           message(escaped, "heron-multiline-tail", "user", "Keep [c](https://x.dev/multi-kept\n)"),
+          message(escaped, "heron-html-user", "user", "**Replace** <input> with <button>"),
+          message(escaped, "heron-html-assistant", "assistant", "Press <kbd>Enter</kbd> now"),
           message(
             escaped,
             "heron-prose",
@@ -728,6 +730,8 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
         ["_secondparagraph_", "_secondparagraph_"],
         ["__nested__.py", "Inspect __nested__.py and quoted-plan now"],
         ["multi-kept", "[c](https://x.dev/multi-kept )"],
+        ["input", "Replace <input> with <button>"],
+        ["Enter", "Press Enter now"],
         [
           "__prose__.py",
           String.raw`Edit __prose__.py and foo_bar_baz from C:\Users\me\.t3\shot.png per \d+.\d+`,
@@ -1391,6 +1395,10 @@ it.effect("starts snippets a few words before the match so one line shows it", (
     assert.equal(
       ThreadSearch.buildSearchSnippet("Use **bold** and `code` here", 0),
       "Use bold and code here",
+    );
+    assert.equal(
+      ThreadSearch.buildSearchSnippet('<input title="**urgent**"> **urgent**', 16, "user"),
+      '<input title="**urgent**"> urgent',
     );
     assert.equal(ThreadSearch.buildSearchSnippet("Call __init__ first", 0), "Call __init__ first");
     // Stars that are not a bold pair stay: in code, around spaces, or alone in a glob.

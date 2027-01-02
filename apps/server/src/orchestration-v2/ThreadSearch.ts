@@ -312,7 +312,12 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
-function sliceWithoutMarks(text: string, start: number, end: number): string {
+function sliceWithoutMarks(
+  text: string,
+  start: number,
+  end: number,
+  source: OrchestrationThreadSearchSource,
+): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
   if (!/[*`<>]/.test(excerpt)) return excerpt;
@@ -369,6 +374,9 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
         // A fence may run to the end of a block; an unmatched inline mark is literal text.
         hidden.set(index, "");
       }
+    } else if (source === "user" && mark.startsWith("<")) {
+      // A thread shows the HTML in a user message as typed.
+      continue;
     } else if (tag !== undefined) {
       if (!SNIPPET_TAGS.has(tag)) continue;
       const space = SNIPPET_INLINE_TAG.test(tag) ? "" : " ";
@@ -415,7 +423,11 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
  * whitespace collapsed, with ellipses where the text was cut. The client finds
  * the highlights again in the result.
  */
-export function buildSearchSnippet(text: string, matchStart: number): string {
+export function buildSearchSnippet(
+  text: string,
+  matchStart: number,
+  source: OrchestrationThreadSearchSource = "assistant",
+): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
@@ -453,7 +465,7 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
         start + graphemeBounds(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1).end;
     }
   }
-  const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
+  const shown = sliceWithoutMarks(text, start, rawEnd, source).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
@@ -1192,7 +1204,7 @@ export const make = Effect.gen(function* () {
         messageId: row.messageId,
         projectId: row.projectId,
         source: row.source,
-        snippet: buildSearchSnippet(text, offset),
+        snippet: buildSearchSnippet(text, offset, row.source),
         messageCreatedAt: row.messageCreatedAt,
         quality,
       })),
