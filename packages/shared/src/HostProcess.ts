@@ -96,6 +96,14 @@ export const WorkingDirectory = Context.Reference<string>(
   },
 );
 
+/**
+ * For lookups that only search from the shell's folder. One that was deleted or is closed to this
+ * user holds nothing to find, so the root stands in for it.
+ */
+export const workingDirectoryOrRoot = Effect.catchDefect(WorkingDirectory, () =>
+  Effect.succeed("/"),
+);
+
 export const ExecutablePath = Context.Reference<string>(
   "@t3tools/shared/HostProcess/ExecutablePath",
   {

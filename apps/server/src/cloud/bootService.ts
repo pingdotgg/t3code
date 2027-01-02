@@ -1041,7 +1041,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const workingDirectory = yield* HostProcess.workingDirectoryOrRoot;
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
     return (
@@ -1050,7 +1050,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     );
   };
   const canonicalPath = (dir: string) =>
-    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(workingDirectory, dir)));
   const isHomeOrAbove = (directory: string) => homeDir !== "" && isInside(directory, homeDir);
   // The nearest enclosing repository below home, else the directory itself.
   const projectRoot = Effect.fn("cloud.boot_service.projectRoot")(function* (directory: string) {

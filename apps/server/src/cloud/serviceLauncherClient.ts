@@ -241,7 +241,7 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
     const candidates = new Set<string>();
     if (installBinDir !== undefined) candidates.add(path.join(installBinDir, "t3"));
     const searchPath = environment["PATH"] ?? "";
-    const cwd = yield* HostProcess.WorkingDirectory;
+    const cwd = yield* HostProcess.workingDirectoryOrRoot;
     for (const directory of searchPath.split(":")) {
       // Like the shell, an empty entry of a nonempty PATH is the working directory.
       if (directory.length === 0 && searchPath.length === 0) continue;

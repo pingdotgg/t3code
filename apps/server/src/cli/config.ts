@@ -227,6 +227,7 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
     readonly forceAutoBootstrapProjectFromCwd?: boolean;
     readonly rejectRunningServer?: boolean;
     readonly prepareDirectories?: boolean;
+    readonly useBaseDirAsCwd?: boolean;
     readonly selectAutomaticPort?: (
       preferred: number,
       host: string | undefined,
@@ -286,7 +287,9 @@ export const resolveServerConfig = Effect.fn("config.resolveServerConfig")(funct
   );
   const rawCwd = Option.isSome(normalizedFlags.cwd)
     ? yield* normalizeServerCwdArgument(normalizedFlags.cwd.value)
-    : process.cwd();
+    : options?.useBaseDirAsCwd
+      ? baseDir
+      : process.cwd();
   const cwd = path.resolve(yield* expandHomePath(rawCwd));
   const derivedPaths = yield* ServerConfig.deriveServerPaths(baseDir, devUrl, {
     baseDirIsExplicit: Option.isSome(explicitBaseDir),
@@ -555,7 +558,8 @@ export const resolveCliAuthConfig = (
       lan: Option.none(),
     },
     cliLogLevel,
-    options,
+    // These commands act on the T3 home. The shell's folder may be deleted or closed to this user.
+    { ...options, useBaseDirAsCwd: true },
   );
   // Keeps --json and --token-only quiet when resolving logs, for example when it sweeps
   // abandoned attachment uploads.

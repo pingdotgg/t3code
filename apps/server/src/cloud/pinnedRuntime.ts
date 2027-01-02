@@ -870,7 +870,7 @@ export const resolveLauncherPath = Effect.gen(function* () {
   const path = yield* Path.Path;
   const fs = yield* FileSystem.FileSystem;
   const invokedAs = yield* HostProcess.InvokedAs;
-  const cwd = yield* HostProcess.WorkingDirectory;
+  const cwd = yield* HostProcess.workingDirectoryOrRoot;
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   if (invokedAs.includes("/") || invokedAs.includes("\\")) {
@@ -1005,7 +1005,7 @@ export const findPosixLaunchers = Effect.fn("cloud.pinned_runtime.find_posix_lau
     const recorded = yield* fs
       .readFileString(path.join(path.dirname(input.versionsDir), "launchers"))
       .pipe(Effect.orElseSucceed(() => ""));
-    const cwd = yield* HostProcess.WorkingDirectory;
+    const cwd = yield* HostProcess.workingDirectoryOrRoot;
     const searchPath = environment["PATH"] ?? "";
     const candidates = [
       // PATH first, resolved like the shell does: it decides which t3 the user runs. An empty

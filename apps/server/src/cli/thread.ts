@@ -447,7 +447,7 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   const realPath = (value: string) =>
     fileSystem.realPath(value).pipe(Effect.orElseSucceed(() => value));
   const requestedPath = path.resolve(
-    yield* HostProcess.WorkingDirectory,
+    yield* HostProcess.workingDirectoryOrRoot,
     yield* expandHomePath(identifier),
   );
   const resolveExisting = (value: string) =>
