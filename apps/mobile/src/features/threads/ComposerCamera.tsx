@@ -92,7 +92,7 @@ async function capturePhoto(camera: CameraView, previewRatio: number) {
   // Expo crops on iOS. Android's CameraX fills the preview but returns the whole sensor frame.
   const screen = Dimensions.get("screen");
   const landscapeScreen = screen.width > screen.height;
-  const photo = await camera.takePictureAsync({ pictureRef: true });
+  const photo = await camera.takePictureAsync({ pictureRef: true, shutterSound: false });
   let edit: ImageManipulatorContext | undefined;
   let framed: ImageRef | undefined;
   try {
