@@ -1513,6 +1513,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
     const latestReachability = yield* reachability.latest({
       configured: Option.isSome(endpointRuntimeConfig),
       connectorPid: connector?.pid ?? null,
+      rootCa: connector?.rootCa,
     });
     return {
       linked: Option.isSome(cloudUserId),
