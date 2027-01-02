@@ -1786,6 +1786,41 @@ describe("SSH launch during desktop update", () => {
       }),
   );
 
+  it.effect("lists a stuck lock owner without its arguments, which can hold credentials", () =>
+    Effect.gen(function* () {
+      const owner = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          NodeChildProcess.spawn(
+            "/bin/sh",
+            ["-c", "read _; :", "https://mirror-user:mirror-secret@mirror.example/t3"],
+            { stdio: ["pipe", "ignore", "ignore"] },
+          ),
+        ),
+        (child) => Effect.sync(() => child.kill()),
+      );
+      const result = runLauncher(yield* captureLauncher, {
+        launchLocks: { lock: `${owner.pid}\n` },
+        allowFailure: true,
+      });
+      assert.equal(result.status, 1);
+      assert.include(result.stderr, `  PID ${owner.pid}, running `);
+      assert.notInclude(result.stderr, "mirror-secret");
+    }),
+  );
+
+  it.effect("reports a crashed helper instead of a missing port", () =>
+    Effect.gen(function* () {
+      const result = runLauncher(yield* captureLauncherFor({ archiveVersion: "1.2.3" }), {
+        archive: true,
+        crashHelper: "pick-port",
+        allowFailure: true,
+      });
+      assert.equal(result.status, 1);
+      assert.include(result.stderr, "The T3 pick-port step on the remote host crashed (SIGSEGV).");
+      assert.notInclude(result.stderr, "Failed to find an available port");
+    }),
+  );
+
   it.effect("waits for a live recovery lock instead of failing fast", () =>
     Effect.gen(function* () {
       const result = runLauncher(yield* captureLauncher, {

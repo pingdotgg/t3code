@@ -99,6 +99,8 @@ export function runLauncher(
       readonly breakLock?: string;
       readonly releaseAt?: number;
     };
+    // Archive mode: this ssh helper dies from SIGSEGV.
+    readonly crashHelper?: string;
   },
 ) {
   const root = NodeURL.fileURLToPath(new URL("../../../", import.meta.url));
@@ -246,6 +248,7 @@ set -eu
 if [ "$1" = --version ]; then printf 1.2.3; exit; fi
 [ "$1" = __ssh-helper ]
 case "$2" in
+  "$TEST_CRASH_HELPER") kill -SEGV "$$" ;;
   update-remaining) printf 'marker %s\\n' "$(cat "$HOME/clock")" >> "$HOME/events"; exec "$TEST_REAL_NODE" --require "$HOME/clock.cjs" "$HOME/helper.ts" "$2" "$3" ;;
   home-owned | owner-elsewhere) exec "$TEST_REAL_NODE" "$HOME/helper.ts" "$2" "$3" ;;
   runtime-port | pick-port | wait-ready) exec "$HOME/bin/test-node" - "$3" ;;
@@ -269,7 +272,7 @@ esac
       : undefined;
     const result = NodeChildProcess.spawnSync("/bin/sh", ["-s", "--", "test-target"], {
       input: `kill() {
-  if [ "$1" = -0 ]; then command kill "$@"; else
+  if [ "$1" = -0 ] || [ "$1" = -l ]; then command kill "$@"; else
     printf 'kill %s\\n' "$*" >> "$HOME/events"
     return 1
   fi
@@ -301,6 +304,7 @@ ${script}`,
           options.recordedServer?.ruid === undefined ? "" : String(options.recordedServer.ruid),
         TEST_PUBLISH_AFTER_FIRST_READ: options.publishAfterFirstRuntimeRead ? "1" : "0",
         TEST_LOCK_WRITES_FAIL_UNTIL: String(options.lockWritesFailUntil ?? 0),
+        TEST_CRASH_HELPER: options.crashHelper ?? "",
         TEST_RELEASE_LOCKS_AT:
           options.launchLocks?.releaseAt === undefined ? "" : String(options.launchLocks.releaseAt),
       },
