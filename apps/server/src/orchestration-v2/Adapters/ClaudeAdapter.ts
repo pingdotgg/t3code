@@ -1010,12 +1010,34 @@ class ClaudeMcpRegistrationTimeoutError extends Schema.TaggedError<ClaudeMcpRegi
   }
 }
 
+const CLAUDE_REPLACEMENT_REASONS = {
+  model: "this model change",
+  reasoning: "this thinking or effort change",
+  plan: "switching Plan mode on or off",
+  permissions: "a change of permission mode",
+  account: "a change of GitHub account",
+  connection: "reconnecting Claude to T3 Code's tools",
+  tools: "a change to MCP servers or skills",
+  restart: "restarting Claude for this message",
+};
+
 export class ClaudeBackgroundWorkBlocksQueryReplacementError extends Schema.TaggedError<ClaudeBackgroundWorkBlocksQueryReplacementError>()(
   "ClaudeBackgroundWorkBlocksQueryReplacementError",
-  {},
+  {
+    reason: Schema.Literals([
+      "model",
+      "reasoning",
+      "plan",
+      "permissions",
+      "account",
+      "connection",
+      "tools",
+      "restart",
+    ]).pipe(Schema.withConstructorDefault(Effect.succeed("restart" as const))),
+  },
 ) {
   override get message(): string {
-    return "Claude has background or scheduled work that this model or setting change would cancel. Wait for it to finish, or press Stop, then send the message again.";
+    return `Claude has background or scheduled work that ${CLAUDE_REPLACEMENT_REASONS[this.reason]} would cancel. Wait for it to finish, or press Stop, then send the message again.`;
   }
 }
 
@@ -4930,6 +4952,62 @@ export function claudeEffectiveQueryPolicyKey(
   });
 }
 
+/** What makes this turn need a new Claude process. Launch settings come first: they force one whatever the model. */
+function claudeReplacementReason(
+  live: ClaudeLiveQueryContext,
+  next: {
+    readonly turn: ProviderAdapter.ProviderAdapterTurnInput;
+    readonly nativeThreadId: string;
+    readonly queryPolicy: ClaudeRuntimeQueryPolicy;
+    readonly queryPolicyKey: string;
+    readonly mcpOverrides: ReturnType<typeof claudeMcpQueryOverrides>;
+    readonly selection: CompiledClaudeModelSelection;
+    readonly selectionAppliesLive: boolean;
+  },
+): ClaudeBackgroundWorkBlocksQueryReplacementError["reason"] {
+  if (live.nativeThreadId !== next.nativeThreadId) return "restart";
+  if (live.queryPolicyKey !== next.queryPolicyKey) {
+    if (
+      claudeRuntimeQueryPolicyKey(live.queryPolicy) !==
+      claudeRuntimeQueryPolicyKey(next.queryPolicy)
+    ) {
+      return live.runtimePolicy.interactionMode === next.turn.runtimePolicy.interactionMode
+        ? "permissions"
+        : "plan";
+    }
+    if (
+      ProviderAdapter.runtimePolicyEnvironmentAccountKey(live.runtimePolicy) !==
+      ProviderAdapter.runtimePolicyEnvironmentAccountKey(next.turn.runtimePolicy)
+    ) {
+      return "account";
+    }
+    if (
+      JSON.stringify(live.mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER]) !==
+      JSON.stringify(next.mcpOverrides.mcpServers?.[CLAUDE_T3_MCP_SERVER])
+    ) {
+      return "connection";
+    }
+    if (
+      claudeEffectiveQueryPolicyKey(next.queryPolicy, live.mcpOverrides) !==
+      claudeEffectiveQueryPolicyKey(next.queryPolicy, next.mcpOverrides)
+    ) {
+      return "tools";
+    }
+  }
+  const lostRoute = live.query.lostStdioRoute?.() === true;
+  // A lost route skips a selection that could apply live. An empty identity means the apply failed.
+  if (
+    live.selection.queryIdentity === next.selection.queryIdentity ||
+    (lostRoute && next.selectionAppliesLive && live.selection.queryIdentity !== "")
+  ) {
+    return lostRoute ? "tools" : "restart";
+  }
+  return live.selection.apiModelId !== next.selection.apiModelId ||
+    live.selection.pinnedAlias !== next.selection.pinnedAlias
+    ? "model"
+    : "reasoning";
+}
+
 type ClaudeToolItemType = Extract<
   OrchestrationV2TurnItem["type"],
   "command_execution" | "file_change" | "dynamic_tool" | "web_search"
@@ -6823,6 +6901,7 @@ interface ClaudeLiveQueryContext {
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
+  readonly mcpOverrides: ReturnType<typeof claudeMcpQueryOverrides>;
   nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
@@ -17895,7 +17974,17 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             !hasClaudeQueryEnded(existing) &&
             (yield* liveProcessRunsBackgroundWork(existing))
           ) {
-            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
+            return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError({
+              reason: claudeReplacementReason(existing, {
+                turn: turnInput,
+                nativeThreadId,
+                queryPolicy,
+                queryPolicyKey,
+                mcpOverrides,
+                selection: compiledSelection,
+                selectionAppliesLive: canReuse,
+              }),
+            });
           }
 
           if (reuseLaunchSettings) {
@@ -18160,6 +18249,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             options: queryOptions,
             runtimePolicy: turnInput.runtimePolicy,
             queryPolicy,
+            mcpOverrides,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,

@@ -5813,6 +5813,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           switched.cause,
           ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
+        assert.equal(switched.cause.reason, "account");
       }
       assert.lengthOf(h.claude.offers(), 2);
     }).pipe(Effect.provide(layerAdapterTest)),
@@ -14528,7 +14529,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
         assert.equal(
           failure.message,
-          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError({ reason: "model" })
+            .message,
         );
         // Mobile opens its hidden background line, which holds Stop, for this code.
         assert.equal(failure.code, "background_work_running");
