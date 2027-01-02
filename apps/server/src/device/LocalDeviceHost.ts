@@ -110,25 +110,56 @@ interface RunningHost {
   readonly helpers: DeviceHost.DeviceHostReady["helpers"];
 }
 
-const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* (
+interface AndroidSdk {
+  readonly root: string | null;
+  readonly adb: boolean;
+  readonly adbPresent: boolean;
+  readonly emulator: boolean;
+}
+
+type AdbCheck<R> = (adbPath: string) => Effect.Effect<boolean, never, R>;
+
+const probeAdb = Effect.fn("LocalDeviceHost.probeAdb")(function* (adbPath: string) {
+  const runner = yield* ProcessRunner.ProcessRunner;
+  return yield* runner
+    .run({
+      command: adbPath,
+      args: ["version"],
+      env: yield* HostProcess.Environment,
+      timeout: Duration.seconds(5),
+      timeoutBehavior: "timedOutResult",
+    })
+    .pipe(
+      // A slow first launch is not an incompatible binary.
+      Effect.map((result) => result.timedOut || result.code === 0),
+      Effect.orElseSucceed(() => false),
+    );
+});
+
+const platformReason = Effect.fn("LocalDeviceHost.platformReason")(function* <R>(
   platform: DevicePlatform,
-): Effect.fn.Return<string | null, never, FileSystem.FileSystem | Path.Path> {
+  canRunAdb: AdbCheck<R>,
+): Effect.fn.Return<string | null, never, FileSystem.FileSystem | Path.Path | R> {
   const hostPlatform = yield* HostProcess.Platform;
   if (platform === "ios") {
     if (hostPlatform !== "darwin") return "iOS Simulators need macOS with Xcode.";
     if (!(yield* isCommandAvailable("xcrun"))) return "Xcode command line tools were not found.";
     return null;
   }
-  const sdk = yield* androidSdk;
+  const sdk = yield* resolveAndroidSdk(canRunAdb);
   if (!sdk.root)
     return "Android SDK was not found. Install it with Android Studio or set ANDROID_HOME to your SDK directory.";
   // Connected phones need only adb; emulator tooling gates AVD listing alone.
   if (!sdk.adb)
-    return `Android SDK Platform-Tools are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`;
+    return sdk.adbPresent
+      ? `adb in ${sdk.root} failed to run. Reinstall Android SDK Platform-Tools.`
+      : `Android SDK Platform-Tools are missing from ${sdk.root}. Install them in Android Studio's SDK Manager.`;
   return null;
 });
 
-const androidSdk = Effect.gen(function* () {
+const resolveAndroidSdk = Effect.fn("LocalDeviceHost.resolveAndroidSdk")(function* <R>(
+  canRunAdb: AdbCheck<R>,
+): Effect.fn.Return<AndroidSdk, never, FileSystem.FileSystem | Path.Path | R> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const environment = yield* HostProcess.Environment;
@@ -140,12 +171,16 @@ const androidSdk = Effect.gen(function* () {
   );
   const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
   const adbBinary = windows ? "adb.exe" : "adb";
-  const inspect = Effect.fnUntraced(function* (root: string) {
-    const adb = yield* exists(path.join(root, "platform-tools", adbBinary));
+  const inspect = Effect.fnUntraced(function* (
+    root: string,
+  ): Effect.fn.Return<AndroidSdk, never, R> {
+    const adbPath = path.join(root, "platform-tools", adbBinary);
+    const adbPresent = yield* exists(adbPath);
+    const adb = adbPresent ? yield* canRunAdb(adbPath) : false;
     const emulator = yield* exists(
       path.join(root, "emulator", windows ? "emulator.exe" : "emulator"),
     );
-    return { root, adb, emulator };
+    return { root, adb, adbPresent, emulator };
   });
   const candidates = [
     ...explicit,
@@ -153,14 +188,17 @@ const androidSdk = Effect.gen(function* () {
     path.join(home, "Android", "Sdk"),
     path.join(environment.LOCALAPPDATA ?? path.join(home, "AppData", "Local"), "Android", "Sdk"),
   ];
-  // A stale ANDROID_HOME can name a partial SDK while a usable one sits elsewhere: prefer a
-  // complete SDK, then one with adb (enough for connected phones), then emulator alone.
-  let adbOnly: { root: string; adb: boolean; emulator: boolean } | undefined;
-  let emulatorOnly: typeof adbOnly;
+  // A stale ANDROID_HOME can name a partial SDK, or one built for another architecture, while a
+  // usable one sits elsewhere: prefer a complete SDK, then one with a runnable adb (enough for
+  // connected phones), then whichever explains best what is wrong.
+  let adbOnly: AndroidSdk | undefined;
+  let unusableAdb: AndroidSdk | undefined;
+  let emulatorOnly: AndroidSdk | undefined;
   for (const root of candidates) {
     const sdk = yield* inspect(root);
     if (sdk.adb && sdk.emulator) return sdk;
     if (sdk.adb) adbOnly ??= sdk;
+    else if (sdk.adbPresent) unusableAdb ??= sdk;
     else if (sdk.emulator) emulatorOnly ??= sdk;
   }
   if (adbOnly) return adbOnly;
@@ -172,12 +210,15 @@ const androidSdk = Effect.gen(function* () {
     if (!(yield* exists(adb))) continue;
     const resolved = yield* fs.realPath(adb).pipe(Effect.orElseSucceed(() => adb));
     const sdk = yield* inspect(path.dirname(path.dirname(resolved)));
-    if (sdk.adb || sdk.emulator) return sdk;
+    if (sdk.adb) return sdk;
+    if (sdk.adbPresent) unusableAdb ??= sdk;
+    else if (sdk.emulator) emulatorOnly ??= sdk;
   }
+  if (unusableAdb) return unusableAdb;
   if (emulatorOnly) return emulatorOnly;
   // No real SDK anywhere: report what the configured root is missing.
   if (explicit[0]) return yield* inspect(explicit[0]);
-  return { root: null, adb: false, emulator: false };
+  return { root: null, adb: false, adbPresent: false, emulator: false };
 });
 
 const deviceHostEnvironment = (
@@ -280,8 +321,31 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const environment = yield* HostProcess.Environment;
   const workingDirectory = yield* HostProcess.WorkingDirectory;
   const hostPlatform = yield* HostProcess.Platform;
+  const fileStamp = (file: string) =>
+    fs.stat(file).pipe(
+      Effect.map((info) => `${Option.getOrUndefined(info.mtime)?.getTime()}:${info.size}`),
+      Effect.orElseSucceed(() => undefined),
+    );
+  const adbProbes = new Map<
+    string,
+    { readonly stamp: string | undefined; readonly runnable: boolean }
+  >();
+  // Only a success is reused: chmod or a newly installed library repairs adb without changing its stamp.
+  const canRunAdb = Effect.fnUntraced(function* (adbPath: string) {
+    const stamp = yield* fileStamp(adbPath);
+    const previous = adbProbes.get(adbPath);
+    if (previous?.runnable && previous.stamp === stamp) return true;
+    const runnable = yield* probeAdb(adbPath).pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, runner),
+    );
+    adbProbes.set(adbPath, { stamp, runnable });
+    return runnable;
+  });
+  // Server startup waits for the summary, so an adb that nothing has used yet counts as runnable.
+  const canRunUsedAdb = (adbPath: string) =>
+    adbProbes.has(adbPath) ? canRunAdb(adbPath) : Effect.succeed(true);
   // Resolved per use: the desktop shell snapshot can select another SDK after the host exists.
-  const currentSdk = androidSdk.pipe(
+  const currentSdk = resolveAndroidSdk(canRunAdb).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
     Effect.provideService(HostProcess.Environment, environment),
@@ -295,19 +359,23 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   const restartDelayRef = yield* Ref.make(0);
   const hostId = LOCAL_DEVICE_HOST_ID;
 
-  const platformAvailability = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
+  const checkPlatform = Effect.fn("LocalDeviceHost.platformAvailability")(function* (
     platform: DevicePlatform,
+    checkAdb: AdbCheck<never>,
   ): Effect.fn.Return<DevicePlatformAvailability> {
-    const reason = yield* platformReason(platform).pipe(
+    const reason = yield* platformReason(platform, checkAdb).pipe(
       Effect.provideService(FileSystem.FileSystem, fs),
       Effect.provideService(Path.Path, path),
     );
     return reason === null ? { platform, available: true } : { platform, available: false, reason };
   });
+  const platformAvailability = (platform: DevicePlatform) => checkPlatform(platform, canRunAdb);
 
-  const summary: Effect.Effect<DeviceHostSummary> = Effect.gen(function* () {
+  const summarize = Effect.fn("LocalDeviceHost.summarize")(function* (
+    checkAdb: AdbCheck<never>,
+  ): Effect.fn.Return<DeviceHostSummary> {
     const [platforms, hubInstalled, agentDeviceInstalled] = yield* Effect.all([
-      Effect.all([platformAvailability("ios"), platformAvailability("android")]),
+      Effect.all([checkPlatform("ios", checkAdb), checkPlatform("android", checkAdb)]),
       isDeviceHubInstalled(config.baseDir).pipe(
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
@@ -345,6 +413,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       agentDeviceInstalled,
     };
   });
+  const summary = summarize(canRunUsedAdb);
 
   const stopHub = (hub: HubProcess | undefined) =>
     hub ? Scope.close(hub.scope, Exit.void).pipe(Effect.ignore) : Effect.void;
@@ -427,9 +496,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       "emulator",
       hostPlatform === "win32" ? "emulator.exe" : "emulator",
     );
-    const info = yield* fs.stat(binary).pipe(Effect.option);
-    if (Option.isNone(info)) return undefined;
-    return `${Option.getOrUndefined(info.value.mtime)?.getTime()}:${info.value.size}`;
+    return yield* fileStamp(binary);
   });
 
   const prepareDirectory = (directory: string) =>
@@ -1033,6 +1100,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     id: hostId,
     label: LOCAL_DEVICE_HOST_LABEL,
     summary,
+    inspect: summarize(canRunAdb),
     platformAvailability,
     ensureReady,
     ensureAgentReady,
@@ -1047,7 +1115,7 @@ export const layer = Layer.effect(DeviceHost.DeviceHost, make());
 
 export const __testing = {
   AgentDeviceDaemonFile,
-  androidSdk,
+  probeAdb,
   platformReason,
   deviceHostEnvironment,
   hubEnvironment,

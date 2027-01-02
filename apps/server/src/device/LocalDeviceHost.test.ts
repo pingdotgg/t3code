@@ -310,16 +310,21 @@ const diagnose = (
   files: ReadonlyArray<string>,
   environment: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = "darwin",
+  brokenAdb?: string,
 ) =>
-  LocalDeviceHost.__testing.platformReason("android").pipe(
+  LocalDeviceHost.__testing.platformReason("android", LocalDeviceHost.__testing.probeAdb).pipe(
     Effect.provideService(HostProcess.Environment, environment),
     Effect.provideService(HostProcess.Platform, platform),
     Effect.provideService(
       FileSystem.FileSystem,
       FileSystem.makeNoop({
         exists: (file) => Effect.succeed(files.includes(file)),
+        realPath: (file) => Effect.succeed(file),
       }),
     ),
+    Effect.provideService(ProcessRunner.ProcessRunner, {
+      run: (input) => Effect.succeed(processOutput(input.command === brokenAdb ? 1 : 0)),
+    }),
     Effect.provide(platform === "win32" ? NodePath.layerWin32 : NodePath.layerPosix),
   );
 
@@ -375,6 +380,24 @@ describe("Android SDK availability", () => {
           { HOME: "/test/home", ANDROID_HOME: "/old-sdk" },
         ),
       ).toBeNull();
+    }),
+  );
+
+  it.effect("skips an adb that cannot run on this machine", () =>
+    Effect.gen(function* () {
+      const brokenAdb = "/test/home/Android/Sdk/platform-tools/adb";
+      const environment = { HOME: "/test/home", PATH: "/usr/lib/android-sdk/platform-tools" };
+      expect(
+        yield* diagnose(
+          [brokenAdb, "/usr/lib/android-sdk/platform-tools/adb"],
+          environment,
+          "linux",
+          brokenAdb,
+        ),
+      ).toBeNull();
+      expect(yield* diagnose([brokenAdb], environment, "linux", brokenAdb)).toContain(
+        "adb in /test/home/Android/Sdk failed to run",
+      );
     }),
   );
 });
@@ -458,6 +481,7 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         }),
         Effect.provideService(HostProcess.Platform, "darwin"),
       );
+    const adbExitCodes = [1, 0];
     const host = yield* LocalDeviceHost.make().pipe(
       Effect.provide(Layer.mergeAll(ServerConfig.layerTest(baseDir, baseDir), NetService.layer)),
       onTestHost,
@@ -466,13 +490,27 @@ it.effect("keeps local Android and iOS available without ffmpeg", () =>
         HttpClient.make(() => Effect.die(new Error("Readiness must not make network requests"))),
       ),
       Effect.provideService(ProcessRunner.ProcessRunner, {
-        run: () => Effect.die("Platform availability must not probe emulator video"),
+        run: (input) => {
+          const code = input.command.endsWith("/adb") ? adbExitCodes.shift() : undefined;
+          return code === undefined
+            ? Effect.die("Platform availability must not probe emulator video or a working adb")
+            : Effect.succeed(processOutput(code));
+        },
       }),
     );
     expect((yield* onTestHost(host.summary)).platforms).toEqual([
       { platform: "ios", available: true },
       { platform: "android", available: true },
     ]);
+    // Server startup waits for the summary, so it must not have launched adb.
+    expect(adbExitCodes).toHaveLength(2);
+    expect(yield* onTestHost(host.platformAvailability("android"))).toMatchObject({
+      available: false,
+    });
+    expect((yield* onTestHost(host.summary)).platforms).toContainEqual({
+      platform: "android",
+      available: true,
+    });
     expect(yield* onTestHost(host.platformAvailability("android"))).toEqual({
       platform: "android",
       available: true,
