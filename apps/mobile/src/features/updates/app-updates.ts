@@ -254,7 +254,7 @@ async function performAppUpdateCheck(
 
   if (
     options.applyMode === "immediate" ||
-    (fetched.value.isRollBackToEmbedded && !(await environment.hasUnsavedDictation()))
+    (fetched.value.isRollBackToEmbedded && !(await mayLoseDictation(environment)))
   ) {
     const outcome = await installAppUpdate(
       client,
@@ -272,6 +272,12 @@ async function performAppUpdateCheck(
 
   setState("ready");
   armDeferredAppUpdateInstall(client, environment, deferral);
+}
+
+/** A failed check counts as unsaved dictation, so the restart waits. */
+async function mayLoseDictation(environment: AppUpdateEnvironment): Promise<boolean> {
+  const unsaved = await settlePromise(() => environment.hasUnsavedDictation());
+  return unsaved._tag !== "Success" || unsaved.value;
 }
 
 type AppUpdateInstallOutcome = "installed" | "flush-failed" | "restart-failed";
@@ -370,8 +376,7 @@ async function applyDeferredAppUpdateInstall(
   if (!deferral.pendingInstall || deferral.installInProgress) return;
   deferral.installInProgress = true;
   // Check before flushing: a transcript that lands during the flush would miss it.
-  const unsavedDictation = await settlePromise(() => environment.hasUnsavedDictation());
-  if (unsavedDictation._tag !== "Success" || unsavedDictation.value) {
+  if (await mayLoseDictation(environment)) {
     deferral.installInProgress = false;
     scheduleDeferredAppUpdateInstall(client, environment, deferral, false);
     return;

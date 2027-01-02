@@ -201,7 +201,15 @@ describe("runAppUpdateCheck", () => {
     expect(client.reloadAsync).toHaveBeenCalledOnce();
   });
 
-  it("holds a rollback until dictation is saved", async () => {
+  it.each([
+    { name: "dictation is saved", check: async () => true },
+    {
+      name: "the dictation check works again",
+      check: async () => {
+        throw new Error("unavailable");
+      },
+    },
+  ])("holds a rollback until $name", async ({ check }) => {
     const rollback = { isAvailable: false, isNew: false, isRollBackToEmbedded: true };
     const reloaded = Promise.withResolvers<void>();
     const client = makeUpdateClient({
@@ -210,7 +218,7 @@ describe("runAppUpdateCheck", () => {
       reloadAsync: vi.fn(async () => reloaded.resolve()),
     });
     const { backgroundCallbacks, environment } = makeUpdateEnvironment({
-      hasUnsavedDictation: vi.fn(async () => false).mockResolvedValueOnce(true),
+      hasUnsavedDictation: vi.fn(async () => false).mockImplementationOnce(check),
     });
 
     await runAppUpdateCheck({ client, deferral: createAppUpdateDeferral(), environment });
