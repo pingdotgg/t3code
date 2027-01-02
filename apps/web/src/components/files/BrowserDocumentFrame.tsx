@@ -57,6 +57,7 @@ import {
 import { isElectron } from "~/env";
 import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
+import { htmlRenderLoadHold } from "./htmlRenderLoadHold";
 import { createPositionMemory, PreviewPositionKey } from "./previewPosition";
 import type { PdfViewState } from "./PdfViewer";
 
@@ -427,7 +428,8 @@ export function HtmlRenderDocument(props: {
       `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}${HTML_RENDER_INERT_LINKS_FRAGMENT}${props.containScroll ? HTML_RENDER_CONTAIN_SCROLL_FRAGMENT : ""}`,
   );
   const [loaded, setLoaded] = useState(false);
-  const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || loaded);
+  const [ready, setReady] = useState(false);
+  const reveal = useHtmlRenderReveal(frameRef, props.awaitingHeight !== true || ready);
   const progress = useRef({ hasHeight: false, hasLoaded: false });
   const report = (step: "hasHeight" | "hasLoaded") => {
     if (progress.current[step]) return;
@@ -436,6 +438,7 @@ export function HtmlRenderDocument(props: {
   };
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   const [followHeight] = useState(htmlRenderHeightFollower);
+  const [loadHold] = useState(() => htmlRenderLoadHold(() => setReady(true)));
   const postTheme = () => {
     frameRef.current?.contentWindow?.postMessage(htmlRenderThemeMessage(theme), "*");
   };
@@ -535,10 +538,12 @@ export function HtmlRenderDocument(props: {
     const size = readHtmlRenderContentSize(event.data);
     if (size !== undefined) {
       report("hasHeight");
-      followHeight(size.height, frame.clientWidth, (height) => {
-        // A paused height can land after the frame is gone, and must not be saved for its next mount.
-        if (frame.isConnected) props.onContentHeight?.(height, size);
-      });
+      loadHold.report(frame, size.height, () =>
+        followHeight(size.height, frame.clientWidth, (height) => {
+          // A paused height can land after the frame is gone, and must not be saved for its next mount.
+          if (frame.isConnected) props.onContentHeight?.(height, size);
+        }),
+      );
       return;
     }
     const active = frame.ownerDocument.activeElement;
@@ -600,8 +605,11 @@ export function HtmlRenderDocument(props: {
     // A frame in a thread pop-out posts to the pop-out's window.
     const view = frame.ownerDocument.defaultView ?? window;
     view.addEventListener("message", onMessage);
-    return () => view.removeEventListener("message", onMessage);
-  }, [frameRef]);
+    return () => {
+      loadHold.cancel();
+      view.removeEventListener("message", onMessage);
+    };
+  }, [frameRef, loadHold]);
   return (
     <>
       <iframe
@@ -615,6 +623,7 @@ export function HtmlRenderDocument(props: {
         loading={props.onUnhandledEscape === undefined ? "lazy" : "eager"}
         onLoad={(event) => {
           setLoaded(true);
+          loadHold.onLoad();
           setSelection(null);
           report("hasLoaded");
           const frame = event.currentTarget;
