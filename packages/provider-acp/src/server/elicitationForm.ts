@@ -111,7 +111,11 @@ function parseField(
     case "string": {
       // ACP treats a null `enum` or `oneOf` like an omitted one.
       if ((property.enum ?? property.oneOf ?? undefined) === undefined) {
-        const allowsEmpty = !(typeof property.minLength === "number" && property.minLength > 0);
+        // An empty string rarely meets a `format` or `pattern`, and agents reject the whole form for it.
+        const allowsEmpty =
+          !(typeof property.minLength === "number" && property.minLength > 0) &&
+          typeof property.format !== "string" &&
+          typeof property.pattern !== "string";
         return { field: { kind: "text", allowsEmpty }, options: [] };
       }
       const names = Array.isArray(property.enumNames) ? property.enumNames : undefined;
@@ -163,6 +167,15 @@ function parseField(
     default:
       return undefined;
   }
+}
+
+// The card shows no selection limits of its own.
+function selectionHint(min: number | undefined, max: number | undefined): string {
+  if (min !== undefined && max !== undefined) {
+    return min === max ? ` (choose ${min})` : ` (choose ${min} to ${max})`;
+  }
+  if (max !== undefined) return ` (choose up to ${max})`;
+  return min === undefined ? "" : ` (choose at least ${min})`;
 }
 
 function optionValue(option: Option): string {
@@ -282,10 +295,14 @@ export function withOptionalChoices(
 
 // Decline unaskable forms; validate types and selection counts, leaving other constraints to the agent.
 // `allowOther` lets single choices take typed text, sent as the field's value unless a companion field takes it.
+// `keepMessage` puts the first field's description after the message (MCP), not in its place (ACP repeats it).
 export function parseElicitationForm(
   requestedSchema: unknown,
   message: string,
-  { allowOther = false }: { readonly allowOther?: boolean } = {},
+  {
+    allowOther = false,
+    keepMessage = false,
+  }: { readonly allowOther?: boolean; readonly keepMessage?: boolean } = {},
 ): ElicitationForm | undefined {
   const schema = unknownRecord(requestedSchema);
   const required = requiredIds(schema);
@@ -303,6 +320,8 @@ export function parseElicitationForm(
     fields.set(id, parsed.field);
     parsedFields.push({ id, property, options: parsed.options });
   }
+  // A required key without a property can never be answered.
+  for (const key of required) if (!fields.has(key)) return undefined;
   // An optional `<id>__other` or `<id>_other` text field is the free-text answer to optional
   // single choice `<id>`: ask them as one question and send custom text to the companion.
   // Multi-select keeps both fields, since it can answer with options and text.
@@ -331,13 +350,29 @@ export function parseElicitationForm(
     // truncate or scroll long question text.
     const titleAsks = severalQuestions && title !== undefined && description === undefined;
     const intro = messageShown || text(message) === title ? undefined : text(message);
-    if (description === undefined) messageShown = true;
+    if (description === undefined || keepMessage) messageShown = true;
+    const header = titleAsks || title === undefined ? `Question ${questions.length + 1}` : title;
+    const asks =
+      keepMessage && questions.length === 0
+        ? [text(message), description]
+        : [description ?? text(message)];
+    const prompt = titleAsks
+      ? [title, intro].filter((part) => part !== undefined).join("\n\n")
+      : [...new Set(asks)].filter((part) => part !== undefined).join(" ") || header;
+    const minSelections =
+      field?.kind === "multiChoice" && field.minItems > 1 ? field.minItems : undefined;
+    const maxSelections =
+      field?.kind === "multiChoice" && field.maxItems < field.values.size
+        ? field.maxItems
+        : undefined;
+    const hint =
+      field?.kind === "number" && field.integer
+        ? " (whole number)"
+        : selectionHint(minSelections, maxSelections);
     questions.push({
       id,
-      header: titleAsks || title === undefined ? `Question ${questions.length + 1}` : title,
-      question: titleAsks
-        ? [title, intro].filter((part) => part !== undefined).join("\n\n")
-        : (description ?? message),
+      header,
+      question: prompt + hint,
       options,
       ...(kind === "text" ||
       kind === "number" ||
@@ -346,12 +381,8 @@ export function parseElicitationForm(
         ? {}
         : { allowCustomAnswer: false }),
       ...(kind === "multiChoice" ? { multiSelect: true } : {}),
-      ...(field?.kind === "multiChoice" && field.minItems > 1
-        ? { minSelections: field.minItems }
-        : {}),
-      ...(field?.kind === "multiChoice" && field.maxItems < field.values.size
-        ? { maxSelections: field.maxItems }
-        : {}),
+      ...(minSelections === undefined ? {} : { minSelections }),
+      ...(maxSelections === undefined ? {} : { maxSelections }),
       // An empty selection answers "none" unless the schema demands a choice.
       ...(field?.kind === "multiChoice" && field.minItems > 0 && required.has(id)
         ? { required: true }

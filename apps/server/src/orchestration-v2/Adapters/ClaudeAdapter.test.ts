@@ -6642,6 +6642,48 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("names the thread of a value form an MCP App's tool call asks between turns", () =>
+    Effect.gen(function* () {
+      const calling = yield* Deferred.make<void>();
+      const { h } = yield* runMcpAppTurn({
+        callMcpTool: () => Deferred.succeed(calling, undefined).pipe(Effect.andThen(Effect.never)),
+      });
+      yield* h.runtime
+        .mcpApps!.callTool({
+          providerThread: h.providerThread,
+          server: "probe.server",
+          tool: "refresh_weather",
+          arguments: {},
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(calling);
+      const asked = yield* h.claude
+        .requestElicitation({
+          serverName: "probe.server",
+          message: "Refresh now?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: { code: { type: "integer" } },
+            required: ["code"],
+          },
+        })
+        .pipe(Effect.forkScoped);
+      const event = yield* h.harness.awaitEventOf(
+        "runtime_request.updated",
+        (e) => e.runtimeRequest.kind === "user_input",
+      );
+      assert.isNull(event.runtimeRequest.providerTurnId);
+      // Without a turn, the request is stored only when the event names its thread.
+      assert.equal(event.threadId, h.providerThread.appThreadId);
+      yield* h.runtime.respondToRuntimeRequest({
+        requestId: event.runtimeRequest.id,
+        answers: { code: "713321" },
+      });
+      assert.deepEqual(yield* Fiber.join(asked), { action: "accept", content: { code: 713321 } });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps a plain MCP tool row on ui:// read failure, forged app output, or timeout", () =>
     Effect.gen(function* () {
       const failed = yield* Effect.scoped(
@@ -7307,7 +7349,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
+          // URL and unaskable forms cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
             { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
@@ -7315,8 +7357,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               ...approvalOnly,
               requestedSchema: {
                 type: "object",
-                properties: { reason: { type: "string" } },
-                required: ["reason"],
+                properties: { target: { type: "object" } },
+                required: ["target"],
               },
             },
           ] satisfies ReadonlyArray<ElicitationRequest>) {
@@ -7344,6 +7386,68 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* Effect.flip(
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
+        }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect(
+      "asks value forms as questions, keeps allow choices on the approval card, and cancels missing answers",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeClaudeHarness();
+          yield* h.startTurn("Load PROJ-123.");
+          const valueForm = (
+            properties: Record<string, unknown>,
+            required: ReadonlyArray<string>,
+          ): ElicitationRequest => ({
+            ...approvalOnly,
+            message: "Type 390878 to allow loading PROJ-123",
+            requestedSchema: { type: "object", properties, required },
+          });
+          const codeForm = valueForm({ code: { type: "string", title: "Code" } }, ["code"]);
+
+          const answered = yield* h.claude.requestElicitation(codeForm).pipe(Effect.forkScoped);
+          const req1 = yield* h.harness.awaitRequest(() => true);
+          assert.equal(req1.kind, "user_input");
+          const card = yield* h.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "user_input_request",
+          );
+          assert.equal(
+            card.turnItem.type === "user_input_request"
+              ? card.turnItem.questions[0]?.header
+              : undefined,
+            "Deploy: Code",
+          );
+          const node = h.harness
+            .eventsOf("node.updated")
+            .findLast((e) => e.node.kind === "user_input_request");
+          assert.equal(node?.node.parentNodeId, node?.node.rootNodeId);
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: req1.id,
+            answers: { code: "390878" },
+          });
+          assert.deepEqual(yield* Fiber.join(answered), {
+            action: "accept",
+            content: { code: "390878" },
+          });
+
+          const allow = yield* h.claude
+            .requestElicitation(
+              valueForm({ decision: { type: "string", enum: ["allow", "deny"] } }, ["decision"]),
+            )
+            .pipe(Effect.forkScoped);
+          const req2 = yield* h.harness.awaitRequest((r) => r.id !== req1.id);
+          assert.equal(req2.kind, "mcp-elicitation");
+          yield* h.runtime.respondToRuntimeRequest({ requestId: req2.id, decision: "accept" });
+          assert.deepEqual(yield* Fiber.join(allow), {
+            action: "accept",
+            content: { decision: "allow" },
+          });
+
+          const missing = yield* h.claude.requestElicitation(codeForm).pipe(Effect.forkScoped);
+          const req3 = yield* h.harness.awaitRequest((r) => r.id !== req1.id && r.id !== req2.id);
+          yield* h.runtime.respondToRuntimeRequest({ requestId: req3.id, answers: {} });
+          assert.deepEqual(yield* Fiber.join(missing), { action: "cancel" });
         }).pipe(Effect.provide(layerAdapterTest)),
     );
 

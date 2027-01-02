@@ -137,6 +137,69 @@ describe("parseElicitationForm", () => {
     );
   });
 
+  it("falls back to the header when the message is blank", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          code: { type: "string", title: "Code" },
+          count: { type: "number", minimum: 1 },
+        },
+      },
+      "  ",
+    );
+    assert(form !== undefined);
+    assert.deepStrictEqual(
+      form.questions.map((question) => question.question),
+      ["Code", "Question 2"],
+    );
+  });
+
+  it("keeps the message on only the first of several described fields", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "Type 713321." },
+          reason: { type: "string", description: "Say why." },
+          ticket: { type: "string", title: "Ticket" },
+        },
+      },
+      "Delete the staging database?",
+      { keepMessage: true },
+    );
+    assert.deepStrictEqual(
+      form?.questions.map((question) => question.question),
+      ["Delete the staging database? Type 713321.", "Say why.", "Ticket"],
+    );
+  });
+
+  it("omits skipped optional text fields that have a format or pattern", () => {
+    const form = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          code: { type: "string" },
+          email: { type: "string", format: "email" },
+          ticket: { type: "string", pattern: "^[A-Z]+-[0-9]+$" },
+        },
+        required: ["code"],
+      },
+      "Confirm",
+    );
+    assert.deepStrictEqual(form?.content({ code: "1", email: "", ticket: "" }), { code: "1" });
+  });
+
+  it("rejects a form whose required key has no property", () => {
+    assert.strictEqual(
+      parseElicitationForm(
+        { type: "object", properties: { note: { type: "string" } }, required: ["code"] },
+        "Confirm",
+      ),
+      undefined,
+    );
+  });
+
   it("requires a multi-select only for a required minimum and accepts none otherwise", () => {
     const items = { type: "string", enum: ["web", "mobile"] };
     const form = parseElicitationForm(
