@@ -1,6 +1,12 @@
 import { RegistryContext } from "@effect/atom-react";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { PullRequestListInput, PullRequestListResult } from "@t3tools/contracts/pullRequest";
+import { filterPullRequestList } from "@t3tools/client-runtime/pull-request-list";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  PullRequestListEntry,
+  PullRequestListInput,
+  PullRequestListResult,
+} from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { act, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
@@ -73,17 +79,22 @@ vi.mock("../../state/pull-requests", async () => {
   };
 });
 
-import { composerPullRequests } from "../../state/pull-requests";
+import {
+  composerPullRequests,
+  pullRequestListPagesFamily,
+  pullRequestListPagesKey,
+} from "../../state/pull-requests";
+import { DEFAULT_PR_LIST_CONTROLS, pullRequestListHead } from "./pullRequestList";
 import { usePullRequestList } from "./usePullRequestList";
 
-function setup(ids: readonly string[], onList: ListOverride | null = null) {
+function setup(ids: readonly string[], onList: ListOverride | null = null, query?: string) {
   mocks.failPage = false;
   mocks.onList = onList;
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   const targets = ids.map((id) => ({
     environmentId: EnvironmentId.make(id),
-    input: { state: "open" as const },
+    input: { state: "open" as const, ...(query === undefined ? {} : { query }) },
   }));
   let latest: ReturnType<typeof usePullRequestList>;
   function Probe() {
@@ -102,6 +113,7 @@ function setup(ids: readonly string[], onList: ListOverride | null = null) {
     );
   });
   return {
+    registry,
     refreshHead: () => registry.refresh(composerPullRequests.list(targets[0]!)),
     get latest() {
       return latest;
@@ -142,4 +154,61 @@ it("keeps load-more failures retryable", async () => {
   expect(probe.latest.loadMoreError).toBeNull();
   expect(probe.latest.hasMore).toBe(false);
   expect(probe.latest.continued).toBe(true);
+});
+
+it("keeps a loaded pull request that a partial word matches when the host answers without it", async () => {
+  const entry = (number: number, title: string): PullRequestListEntry => ({
+    provider: SourceControlProviderKind.make("github"),
+    host: "github.com",
+    projectId: ProjectId.make("project"),
+    projectTitle: "code",
+    repository: "t3/code",
+    number,
+    title,
+    url: `https://github.com/t3/code/pull/${number}`,
+    author: null,
+    headBranch: `branch-${number}`,
+    baseBranch: "main",
+    state: "open",
+    isDraft: false,
+    mergeability: "mergeable",
+    additions: 1,
+    deletions: 0,
+    createdAt: "2026-12-01T00:00:00Z",
+    updatedAt: "2026-12-01T00:00:00Z",
+    viewerReviewRequested: false,
+    labels: [],
+  });
+  using probe = setup(["healthy"], () => ({ entries: [] }), "compos");
+  const loaded = {
+    viewers: {},
+    providers: [],
+    errors: [],
+    truncated: false,
+    nextCursors: {},
+    entries: [entry(1, "Composer keeps its draft"), entry(2, "Sidebar scrolls")],
+  };
+  await act(async () =>
+    probe.registry.set(
+      pullRequestListPagesFamily(
+        pullRequestListPagesKey({
+          environmentId: EnvironmentId.make("healthy"),
+          input: { state: "open" },
+        }),
+      ),
+      pullRequestListHead(null, loaded),
+    ),
+  );
+  const listed = () =>
+    filterPullRequestList(
+      probe.latest.entries,
+      DEFAULT_PR_LIST_CONTROLS,
+      probe.latest.data.viewers,
+      "compos",
+      probe.latest.data.localSearchHosts,
+    ).map((row) => row.number);
+  expect(listed()).toEqual([1]);
+
+  await act(async () => probe.latest.updateEntry(probe.latest.entries[0]!, { state: "closed" }));
+  expect(listed()).toEqual([]);
 });

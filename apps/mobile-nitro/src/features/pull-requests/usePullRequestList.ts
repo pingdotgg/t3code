@@ -1,6 +1,9 @@
 import { useAtomMount, useAtomSubscribe, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { nextPullRequestStatsRows } from "@t3tools/client-runtime/pull-request-list";
+import {
+  nextPullRequestStatsRows,
+  withLoadedPullRequestMatches,
+} from "@t3tools/client-runtime/pull-request-list";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -62,11 +65,24 @@ function currentPages(read: Read, target: PullRequestListTarget): PullRequestLis
   );
 }
 
+/**
+ * The pages recorded for the same list without its search text, or null without a search. Reading
+ * them asks the host for nothing.
+ */
+function pagesBeforeSearch({ environmentId, input }: PullRequestListTarget) {
+  const { query, ...listInput } = input;
+  return query === undefined
+    ? null
+    : pullRequestListPagesFamily(pullRequestListPagesKey({ environmentId, input: listInput }));
+}
+
 const sourcesFamily = Atom.family((key: string) => {
   const targets: ReadonlyArray<PullRequestListTarget> = JSON.parse(key);
   return Atom.make((get) =>
     targets.map((target) => {
       const pages = currentPages(get, target);
+      const beforeSearch = pagesBeforeSearch(target);
+      const loaded = beforeSearch && get(beforeSearch);
       const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
       return {
         target,
@@ -76,8 +92,15 @@ const sourcesFamily = Atom.family((key: string) => {
             ? null
             : {
                 ...pages,
-                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                entries: editHeldPullRequestListEntries(
+                  target.input,
+                  withLoadedPullRequestMatches(
+                    pages.entries,
+                    loaded?.entries ?? [],
+                    target.input.query ?? "",
+                  ),
+                  (entry) =>
+                    editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),

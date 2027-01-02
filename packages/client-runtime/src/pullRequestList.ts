@@ -7,7 +7,10 @@ import {
   type PullRequestListEntry,
   type PullRequestListResult,
 } from "@t3tools/contracts/pullRequest";
-import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
+import {
+  foldPullRequestCompletionSearch,
+  matchesPullRequestQuery,
+} from "@t3tools/shared/pullRequestComposerTrigger";
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
@@ -112,6 +115,22 @@ export function pullRequestListKey(
   item: Pick<PullRequestListEntry, "host" | "repository" | "number">,
 ) {
   return `${item.host.toLowerCase()}:${item.repository.toLowerCase()}:${item.number}`;
+}
+
+/**
+ * A text search's rows plus the rows loaded before it that match here. A host matches whole words,
+ * so it can leave out a loaded row that holds only part of one.
+ */
+export function withLoadedPullRequestMatches(
+  answered: readonly PullRequestListEntry[],
+  loaded: readonly PullRequestListEntry[],
+  text: string,
+): readonly PullRequestListEntry[] {
+  const listed = new Set(answered.map(pullRequestListKey));
+  const missed = loaded.filter(
+    (entry) => !listed.has(pullRequestListKey(entry)) && matchesPullRequestQuery(entry, text),
+  );
+  return missed.length === 0 ? answered : [...answered, ...missed];
 }
 
 const FILTER_CHOICE_LIMIT = 100;

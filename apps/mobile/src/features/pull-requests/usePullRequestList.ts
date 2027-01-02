@@ -1,4 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { withLoadedPullRequestMatches } from "@t3tools/client-runtime/pull-request-list";
 import {
   editHeldPullRequestListEntries,
   pullRequestHostAnswer,
@@ -60,11 +61,24 @@ function currentPages(read: Read, target: ListTarget): PullRequestListPages | nu
   );
 }
 
+/**
+ * The pages recorded for the same list without its search text, or null without a search. Reading
+ * them asks the host for nothing.
+ */
+function pagesBeforeSearch({ environmentId, input }: ListTarget) {
+  const { query, ...listInput } = input;
+  return query === undefined
+    ? null
+    : pullRequestListPagesFamily(pullRequestListPagesKey({ environmentId, input: listInput }));
+}
+
 const sourcesFamily = Atom.family((key: string) => {
   const targets: readonly ListTarget[] = JSON.parse(key);
   return Atom.make((get) =>
     targets.map((target) => {
       const pages = currentPages(get, target);
+      const beforeSearch = pagesBeforeSearch(target);
+      const loaded = beforeSearch && get(beforeSearch);
       // Per-row edit atoms cost a key and a subscription each, so rows skip them while the
       // environment has no write in flight; this read still re-derives the list when one starts.
       const editing = get(pullRequestPendingEditsAtom(target.environmentId)).length > 0;
@@ -76,8 +90,15 @@ const sourcesFamily = Atom.family((key: string) => {
             ? null
             : {
                 ...pages,
-                entries: editHeldPullRequestListEntries(target.input, pages.entries, (entry) =>
-                  editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
+                entries: editHeldPullRequestListEntries(
+                  target.input,
+                  withLoadedPullRequestMatches(
+                    pages.entries,
+                    loaded?.entries ?? [],
+                    target.input.query ?? "",
+                  ),
+                  (entry) =>
+                    editing ? get(pullRequestPendingEditsFor(target.environmentId, entry)) : [],
                 ),
               },
         stats: get(pullRequestListStatsFamily(target.environmentId)),
@@ -342,6 +363,11 @@ export function usePullRequestList(targets: readonly ListTarget[]) {
       Date.now(),
     );
     if (patched) registry.set(pagesAtom, patched);
+    const beforeSearch = pagesBeforeSearch(target);
+    if (beforeSearch)
+      registry.update(beforeSearch, (pages) =>
+        patchPullRequestListEntry(pages, null, entry, patch, Date.now()),
+      );
     registry.refresh(composerPullRequests.list(target));
   };
   const errors = useMemo(
