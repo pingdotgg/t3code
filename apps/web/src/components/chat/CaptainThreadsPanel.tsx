@@ -8,6 +8,7 @@ import {
   captainThreadModel,
   captainRowRemoval,
   groupCaptainThreads,
+  listedCaptainRows,
   pickCaptainRequest,
   sharedCaptainModel,
   type CaptainRequest,
@@ -271,7 +272,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const requestThreads = useAtomValue(captainRequestThreadsAtom(threadRef));
   const requestByThread = captainRequestsByThread(requests);
 
-  const { rows } = deriveThreadSubagentsOverview({
+  const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells,
@@ -280,29 +281,21 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
-  const allGroups = groupCaptainThreads(rows, requestThreads, environmentId);
-  const threads = [...allGroups.values()].flat();
+  const rows = listedCaptainRows(overview.rows, requestThreads, environmentId);
+  const threadCount = rows.filter((row) => row.depth === 0).length;
   const models = new Map(
-    threads
-      .flat()
-      .map(({ row }) => [
-        row.key,
-        captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
-      ]),
+    rows.map((row) => [
+      row.key,
+      captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
+    ]),
   );
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
-  const groups =
-    folded === ""
-      ? allGroups
-      : new Map(
-          [...allGroups].map(([group, members]) => [
-            group,
-            members.filter((entries) =>
-              entries.some(({ row }) => foldSearchQuery(rowTitle(row)).includes(folded)),
-            ),
-          ]),
-        );
+  const groups = groupCaptainThreads(
+    folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
+    requestThreads,
+    environmentId,
+  );
   const busy =
     rows.some((row) => row.active) ||
     projection?.runs.some((run) =>
@@ -353,16 +346,16 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
         <div className="flex min-w-0 flex-1 items-center gap-2">
           <h3 className="shrink-0 text-sm font-semibold text-foreground tabular-nums">
             {gt`${plural(
-              { count: threads.length },
+              { count: threadCount },
               {
-                one: part`${{ count: threads.length }} thread`,
-                other: part`${{ count: threads.length }} threads`,
+                one: part`${{ count: threadCount }} thread`,
+                other: part`${{ count: threadCount }} threads`,
               },
             )}`}
           </h3>
           {sharedModel === null ? null : <ModelName model={sharedModel} />}
         </div>
-        {threads.length >= SEARCH_FROM ? (
+        {rows.length >= SEARCH_FROM ? (
           <SharedTooltipTrigger
             render={
               <Button
@@ -422,7 +415,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
           />
         </div>
       )}
-      {threads.length === 0 ? (
+      {rows.length === 0 ? (
         <p className="px-4.5 pt-0.5 pb-3 text-xs text-muted-foreground">
           {familyRead === "failed" ? (
             <Button
@@ -482,26 +475,26 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
             </button>
             {isOpen ? (
               <ul>
-                {shown.flat().map(({ row, group: rowGroup }) => {
+                {shown.map((row) => {
                   const title = rowTitle(row);
-                  const { icon: Icon, className } = GROUP_ICON[rowGroup];
+                  const { icon: Icon, className } = GROUP_ICON[group];
                   const model = sharedModel === null ? (models.get(row.key) ?? null) : null;
-                  const state = rowState(rowGroup, row, environmentId);
+                  const state = rowState(group, row, environmentId);
                   const link = resolveThreadCurrentPullRequestLink(
                     row.childShell?.pullRequests ?? [],
                   );
                   const request =
-                    rowGroup === "needsYou"
+                    group === "needsYou"
                       ? requestByThread.get(captainRowThreadKey(row, environmentId) ?? "")
                       : undefined;
                   const detail =
                     request !== undefined
                       ? captainRequestText(request, m)
-                      : rowGroup === "failed"
+                      : group === "failed"
                         ? row.childShell?.lastError
                         : undefined;
                   return (
-                    <li key={row.key} className={cn("relative", row.depth > 0 && "ps-5")}>
+                    <li key={row.key} className="relative">
                       <CaptainThreadButton
                         row={row}
                         title={title}
@@ -516,9 +509,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                             dir={textDirection(title)}
                             className={cn(
                               "truncate",
-                              rowGroup === "done" || rowGroup === "stopped"
-                                ? "text-muted-foreground"
-                                : "font-medium text-foreground/90",
+                              isOver ? "text-muted-foreground" : "font-medium text-foreground/90",
                             )}
                           >
                             {title}

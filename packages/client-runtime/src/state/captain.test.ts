@@ -3,7 +3,7 @@ import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestratio
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
-import { groupCaptainThreads } from "./captain.ts";
+import { listedCaptainRows } from "./captain.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 import { deriveThreadSubagentsOverview } from "./threadSubagents.ts";
 
@@ -25,7 +25,7 @@ const shell = (id: string, parent: string, status: "completed" | "failed" | "run
     updatedAt: at,
   }) as unknown as OrchestrationV2ThreadShell;
 
-it("keeps a thread's own subagents under it, and only those that work or need the user", () => {
+it("lists a captain's threads, and only those of their subagents that work or need the user", () => {
   const { rows } = deriveThreadSubagentsOverview({
     currentThreadId: ThreadId.make("captain"),
     projection: null,
@@ -40,28 +40,12 @@ it("keeps a thread's own subagents under it, and only those that work or need th
     ],
   });
   const asking = { environmentId, id: ThreadId.make("asked-asking") } as EnvironmentThreadShell;
-  const groups = groupCaptainThreads(rows, [asking], environmentId);
-  const shown = [...groups].flatMap(([group, threads]) =>
-    threads.map((entries) => [
-      group,
-      entries.map((entry) => [entry.row.childThreadId, entry.group]),
-    ]),
-  );
-  expect(shown).toEqual([
-    [
-      "needsYou",
-      [
-        ["asked", "done"],
-        ["asked-asking", "needsYou"],
-      ],
-    ],
-    [
-      "working",
-      [
-        ["busy", "done"],
-        ["busy-live", "working"],
-      ],
-    ],
-    ["done", [["idle", "done"]]],
+  const listed = listedCaptainRows(rows, [asking], environmentId);
+  expect(listed.map((row) => row.childThreadId).sort()).toEqual([
+    "asked",
+    "asked-asking",
+    "busy",
+    "busy-live",
+    "idle",
   ]);
 });
