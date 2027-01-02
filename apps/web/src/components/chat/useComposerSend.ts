@@ -1714,6 +1714,23 @@ export function useComposerSend(input: ComposerSendInput) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
+      // Restored recordings have no File. Send-time verification can replace an expired upload.
+      if (
+        shouldQueueBehindActiveRun &&
+        optimisticAttachments.some((file) => file.type === "file" && file.voiceFile === null)
+      ) {
+        const attachments = optimisticAttachments.map((file, index) => {
+          const uploaded = turnAttachmentsResult.value[index];
+          return file.type === "file" && file.voiceFile === null && uploaded?.type === "file"
+            ? { ...file, voiceUpload: { environmentId, attachmentId: uploaded.id } }
+            : file;
+        });
+        setOptimisticUserMessages((messages) =>
+          messages.map((message) =>
+            message.id === messageIdForSend ? { ...message, attachments } : message,
+          ),
+        );
+      }
       const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       // Read live: a `/captain` in this same send set it after the last render.
       const startsAsCaptain =

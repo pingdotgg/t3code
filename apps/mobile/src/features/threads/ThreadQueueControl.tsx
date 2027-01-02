@@ -16,6 +16,7 @@ import { queuedSkillRestart } from "@t3tools/client-runtime/state/thread-executi
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
+  queuedVoiceRecordings,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
@@ -47,6 +48,7 @@ import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import type { ThreadSwipeAccessibility } from "../home/thread-swipe-actions";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -360,6 +362,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </Text>
       ) : null}
       {queuedRuns.map(({ run, text, attachments, context, message }, index) => {
+        const recordings = queuedVoiceRecordings(attachments);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
           canPromoteToSteer:
@@ -372,7 +375,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isEditing: editing?.runId === run.id,
           isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
-          text: withoutVoiceReferences(text, context, attachments),
+          text: withoutVoiceReferences(
+            text,
+            context,
+            recordings.map(({ file }) => file),
+          ),
         });
         const title =
           composerModelMentionsToPlainText(
@@ -395,6 +402,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
+              {recordings.map(({ file, duration }) => (
+                <View key={file.id} className="mx-5 pt-2">
+                  <ThreadInlineFilePreview
+                    draft
+                    source={{
+                      kind: "document",
+                      environmentId: target.environmentId,
+                      resource: queueAttachmentResource(file),
+                    }}
+                    voiceDuration={duration}
+                  />
+                </View>
+              ))}
               <View className="mx-5 flex-row items-center border-b border-border">
                 <Menu
                   {...removeAccessibility}
@@ -451,7 +471,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   >
                     <QueueAttachmentThumbnails
                       environmentId={target.environmentId}
-                      attachments={attachments}
+                      attachments={attachments.filter(
+                        (attachment) => !recordings.some(({ file }) => file === attachment),
+                      )}
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">

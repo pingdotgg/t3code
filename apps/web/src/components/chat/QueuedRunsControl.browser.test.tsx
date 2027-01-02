@@ -5,6 +5,7 @@ import {
   SKILL_REQUIRES_NEW_TURN_CODE,
   OrchestrationV2DispatchCommandError,
 } from "@t3tools/contracts/orchestrationV2";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -18,6 +19,7 @@ const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
   workflow: null as unknown,
   command: vi.fn<() => Promise<unknown>>(),
+  voiceUrl: "",
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -99,6 +101,10 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
+  useAssetUrlState: (_env, resource) =>
+    resource?._tag === "attachment" && resource.attachmentId === "attachment:voice"
+      ? { _tag: "Success" as const, url: state.voiceUrl, expiresAt: Infinity }
+      : { _tag: "Loading" as const },
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
     resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
@@ -114,6 +120,7 @@ import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsCon
 function setup() {
   state.workflow = null;
   state.command.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.voiceUrl = "";
 }
 
 const baseProps = {
@@ -340,4 +347,56 @@ it("shows model mentions in a queued message as chips", async () => {
   await expect
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
+});
+
+it("plays and pauses a queued recording without sending or moving the message", async ({
+  onTestFinished,
+}) => {
+  setup();
+  const wav = encodeSpeechWav(new Float32Array(64_000));
+  state.voiceUrl = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  const recording = {
+    type: "file",
+    id: "attachment:voice",
+    name: "recording-1700000000000.wav",
+    mimeType: "audio/wav",
+    sizeBytes: wav.byteLength,
+  };
+  onTestFinished(() => URL.revokeObjectURL(state.voiceUrl));
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:first"), userMessageId: "message:first" },
+        text: "First in line",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+      {
+        run: { id: RunId.make("run:voice"), userMessageId: "message:voice" },
+        text: "[Voice](t3-context://v1/file/voice) Check the mix",
+        context: {
+          records: [{ ...recording, kind: "file", contextId: "voice", attachmentId: recording.id }],
+        },
+        attachments: [recording],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  const row = page.getByRole("listitem", { name: "Queued message 2 of 2, not sent" });
+  await expect.element(row.getByText("Check the mix", { exact: true })).toBeVisible();
+  const play = row.getByRole("button", { name: "Play recording" });
+  await play.click();
+  await vi.waitFor(() => {
+    expect(row.element().querySelector("audio")?.currentTime ?? 0).toBeGreaterThan(0);
+  });
+  await row.getByRole("button", { name: "Pause recording" }).click();
+  await vi.waitFor(() => {
+    expect(row.element().querySelector("audio")?.paused).toBe(true);
+  });
+  await expect.element(play).toBeVisible();
+  expect(state.command).not.toHaveBeenCalled();
 });
