@@ -2032,6 +2032,44 @@ const delegate = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   return (yield* orchestrator.getThreadProjection(parentThreadId)).subagents[0]!.childThreadId!;
 });
 
+/** A subagent the child's own provider runs, which holds the child's result while it is running. */
+const helperEvent = (
+  run: OrchestrationV2Run,
+  status: "running" | "completed",
+  now: DateTime.Utc,
+): OrchestrationV2DomainEvent => {
+  const id = NodeId.make("native-helper");
+  return {
+    id: EventId.make(`helper:${status}`),
+    type: "subagent.updated",
+    threadId: run.threadId,
+    runId: run.id,
+    nodeId: id,
+    occurredAt: now,
+    payload: {
+      id,
+      threadId: run.threadId,
+      runId: run.id,
+      parentNodeId: run.rootNodeId!,
+      origin: "provider_native",
+      createdBy: "agent",
+      driver,
+      providerInstanceId,
+      providerThreadId: null,
+      childThreadId: null,
+      nativeTaskRef: null,
+      prompt: "Look something up",
+      title: null,
+      model: null,
+      status,
+      result: null,
+      startedAt: now,
+      completedAt: status === "completed" ? now : null,
+      updatedAt: now,
+    },
+  };
+};
+
 // What the lost process leaves: a finished parent, and a finished child whose helper still runs.
 const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2067,41 +2105,12 @@ const seedLostProcess = Effect.fnUntraced(function* (parentThreadId: ThreadId) {
     ] satisfies OrchestrationV2DomainEvent[];
   });
   const child = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
-  const helper = NodeId.make("native-helper");
   yield* (yield* EventSink.EventSinkV2).write({
     events: [
       ...(yield* finished(parentThreadId)),
       ...(yield* finished(childThreadId)),
       // The child owes its result until this helper ends, and recovering the child ends it.
-      {
-        id: EventId.make("helper"),
-        type: "subagent.updated",
-        threadId: childThreadId,
-        runId: child.id,
-        nodeId: helper,
-        occurredAt: now,
-        payload: {
-          id: helper,
-          threadId: childThreadId,
-          runId: child.id,
-          parentNodeId: child.rootNodeId!,
-          origin: "provider_native",
-          createdBy: "agent",
-          driver,
-          providerInstanceId,
-          providerThreadId: null,
-          childThreadId: null,
-          nativeTaskRef: null,
-          prompt: "Look something up",
-          title: null,
-          model: null,
-          status: "running",
-          result: null,
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
-        },
-      },
+      helperEvent(child, "running", now),
     ],
   });
 });
@@ -2158,7 +2167,7 @@ it.effect("a delegated result found during startup recovery leaves the parent a 
 );
 
 // regression: #71819 a message queued behind a delegated task's first run shared that task's one result
-it.effect.each(["completed", "stopped and retried"] as const)(
+it.effect.each(["completed", "stopped and retried", "waiting for its helper"] as const)(
   "a parent hears every answer when it queues a message behind a first job that is %s",
   (firstJob) =>
     Effect.gen(function* () {
@@ -2182,7 +2191,8 @@ it.effect.each(["completed", "stopped and retried"] as const)(
         });
       const firstMessageId = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!
         .userMessageId;
-      yield* send("second-job", "also list open ports", "queue_after_active");
+      const sendSecondJob = send("second-job", "also list open ports", "queue_after_active");
+      if (firstJob !== "waiting for its helper") yield* sendSecondJob;
       // A queued run that another run overtakes gets a new ordinal, so runs are found by message.
       const runOf = (messageId: string) =>
         orchestrator
@@ -2229,6 +2239,13 @@ it.effect.each(["completed", "stopped and retried"] as const)(
       });
       if (firstJob === "completed") {
         yield* finish(firstMessageId, "completed", "The crash is a null pointer.");
+      } else if (firstJob === "waiting for its helper") {
+        // The first turn is over but its task is open, so the second job starts at once.
+        const first = yield* runOf(firstMessageId);
+        yield* eventSink.write({ events: [helperEvent(first, "running", yield* DateTime.now)] });
+        yield* finish(firstMessageId, "completed", "The crash is a null pointer.");
+        yield* sendSecondJob;
+        assert.equal((yield* runOf("second-job")).status, "starting");
       } else {
         // The user's Stop holds the queue, so the retry runs ahead of the second job.
         const queued = yield* runOf("second-job");
@@ -2249,6 +2266,11 @@ it.effect.each(["completed", "stopped and retried"] as const)(
         yield* finish("retry", "completed", "The crash is a null pointer.");
       }
       yield* finish("second-job", "completed", "Ports 22 and 443 are open.");
+      if (firstJob === "waiting for its helper") {
+        const first = yield* runOf(firstMessageId);
+        yield* eventSink.write({ events: [helperEvent(first, "completed", yield* DateTime.now)] });
+        yield* orchestrator.recoverDelegatedTasks;
+      }
 
       const heard = (yield* orchestrator.getThreadProjection(parentThreadId)).subagents
         .map((task) => task.result ?? "")

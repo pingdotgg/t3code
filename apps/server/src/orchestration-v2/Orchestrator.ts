@@ -13775,15 +13775,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Work a thread did before it was taken over was never a task of its captain.
     if (!takenOver && original === undefined) return;
     const originalOpen = !takenOver && original?.result === null;
-    // Work an agent queues behind the open original task has an answer of its own. A steer parked
-    // until the running turn can take it, or sent again after it, still belongs to that turn.
+    // Work an agent queues behind the open original task has an answer of its own, also when it starts
+    // at once because that task only waits for its helpers. A steer parked until the running turn can
+    // take it, or sent again after it, still belongs to that turn.
     const queuedBehindOriginal =
       originalOpen &&
       command.notification === undefined &&
       command.createdBy === "agent" &&
       command.usageLimitContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
-      run.status === "queued" &&
+      (run.status === "queued" || command.dispatchMode.type === "queue_after_active") &&
       run.steerWhenReadyRunId === undefined;
     if (
       originalOpen &&
