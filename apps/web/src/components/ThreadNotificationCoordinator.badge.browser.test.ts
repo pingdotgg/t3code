@@ -8,6 +8,7 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { getMessages } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -374,6 +375,9 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
   // The first one is named again once its thread's newer one is answered.
   turn("turn-5", ["question-1"]);
+  // An alert goes out once the messages are there.
+  await getMessages();
+  expect(TestNotification.sent).toHaveLength(2);
   // A command that waits for the user is no request.
   turn("turn-6", ["question-1", "command"]);
   turn("turn-7", ["command"]);

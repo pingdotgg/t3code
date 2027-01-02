@@ -648,6 +648,20 @@ describe("v2 thread shell lists", () => {
 
       show({ ...captain, ...running }, { ...question, pendingRuntimeRequest: null });
       expect(ids()).toEqual([]);
+
+      // A command that waits for the user has no request, only the time it began to wait.
+      const waits = ["2026-10-19T00:01:00.000Z", "2026-10-19T00:02:00.000Z"].map((at) => ({
+        taskId: at,
+        kind: "command" as const,
+        needsUserAction: true,
+        needsUserActionAt: at,
+      }));
+      for (const count of [1, 2]) {
+        show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits.slice(0, count) });
+        expect(registry.get(asking).map((thread) => thread.pendingUserInputAt)).toEqual([
+          waits[count - 1]!.needsUserActionAt,
+        ]);
+      }
       dispose();
     } finally {
       vi.useRealTimers();

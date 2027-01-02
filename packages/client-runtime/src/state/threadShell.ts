@@ -1206,8 +1206,8 @@ export function createEnvironmentThreadShellAtoms(input: {
             }
           }
         }
-        // Indicators read only ids, titles and the request, so other shell
-        // updates keep the old array.
+        // Indicators read only ids, titles, the request and when it asked, so other
+        // shell updates keep the old array.
         if (
           previous.length === next.length &&
           previous.every(
@@ -1217,6 +1217,7 @@ export function createEnvironmentThreadShellAtoms(input: {
               thread.title === next[index]?.title &&
               thread.source.pendingRuntimeRequest?.id ===
                 next[index]?.source.pendingRuntimeRequest?.id &&
+              thread.pendingUserInputAt === next[index]?.pendingUserInputAt &&
               thread.source.activityRunStatus === next[index]?.source.activityRunStatus &&
               thread.hasPendingApprovals === next[index]?.hasPendingApprovals,
           )
