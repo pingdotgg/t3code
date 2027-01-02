@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
+  VcsListRefsInput,
   VcsListRefsResult,
   VcsRef as ContractVcsRef,
   VcsStatusResult,
@@ -13,6 +14,36 @@ export interface VcsRefTarget {
 }
 
 export type VcsRef = ContractVcsRef;
+
+// The picker can predate a checkout outside T3. Confirm the exact local branch in the
+// claimed worktree, where a detached HEAD can still hold it during rebase or bisect.
+export async function resolveConfirmedSelectedRef(
+  listed: VcsRef,
+  readPage: (
+    input: VcsListRefsInput,
+  ) => Promise<Pick<VcsListRefsResult, "refs" | "nextCursor"> | null>,
+  isCurrentPick: () => boolean,
+): Promise<VcsRef> {
+  if (!listed.worktreePath) return listed;
+  let cursor = 0;
+  do {
+    const page = await readPage({
+      cwd: listed.worktreePath,
+      query: listed.name,
+      refKind: "local",
+      cursor,
+    });
+    if (!page) break;
+    const local = page.refs.find((ref) => !ref.isRemote && ref.name === listed.name);
+    if (local) {
+      if (local.current || local.worktreePath === listed.worktreePath) return listed;
+      break;
+    }
+    if (page.nextCursor === null || page.nextCursor <= cursor) break;
+    cursor = page.nextCursor;
+  } while (isCurrentPick());
+  return { ...listed, worktreePath: null };
+}
 
 export function changesBaseRefLabel(baseRef: string, status: VcsStatusResult | null | undefined) {
   if (!status?.hasOnlyOriginRemote || !status.refName || !baseRef.startsWith("origin/")) {

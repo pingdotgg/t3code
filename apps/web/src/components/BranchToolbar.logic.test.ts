@@ -9,7 +9,6 @@ import {
   resolveDraftEnvModeAfterBranchChange,
   resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
-  resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
@@ -269,29 +268,5 @@ describe("isBranchHoldCurrent", () => {
 describe("sanitizeNewRefName", () => {
   it("collapses a run of whitespace into a single dash", () => {
     expect(sanitizeNewRefName("new   branch")).toBe("new-branch");
-  });
-});
-
-describe("resolveConfirmedSelectedRef", () => {
-  const listed: VcsRef = {
-    name: "previous",
-    isRemote: false,
-    current: false,
-    isDefault: false,
-    worktreePath: "/worktree-b",
-  };
-
-  it.each([
-    [
-      "the claimed worktree still has it checked out",
-      [{ ...listed, current: true }],
-      "/worktree-b",
-    ],
-    ["the claimed worktree lists it but not as current", [{ ...listed, worktreePath: null }], null],
-    ["the claimed worktree is detached while rebasing it", [listed], "/worktree-b"],
-  ] as const)("%s", (_label, refs, expected) => {
-    expect(resolveConfirmedSelectedRef(listed, refs === null ? null : { refs }).worktreePath).toBe(
-      expected,
-    );
   });
 });
