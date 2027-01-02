@@ -124,3 +124,23 @@ it("detects conflicts in included Niri configs without changing either file", as
   await expect(setup.preview(target(), install)).rejects.toThrow("already used");
   expect((await NodeFSP.readdir(directory)).sort()).toEqual(["config.kdl", "keys.kdl"]);
 });
+it.each(["niri", "hyprland"] as const)(
+  "previews Shift+F1 and rejects Shift+F10 for %s",
+  async (desktop) => {
+    const configPath = desktop === "niri" ? path : NodePath.join(directory, "hyprland.conf");
+    if (desktop === "hyprland") {
+      await NodeFSP.writeFile(configPath, "# empty\n");
+    }
+    const configTarget = { desktop, path: configPath, appId };
+    const preview = await setup.preview(configTarget, {
+      ...install,
+      shortcut: "shift+f1",
+    });
+    expect(preview.shortcut).toBe("Shift+F1");
+    expect(preview.after).toContain(desktop === "niri" ? "Shift+F1 repeat=false" : "SHIFT, F1");
+
+    await expect(
+      setup.preview(configTarget, { ...install, shortcut: "shift+f10" }),
+    ).rejects.toThrow("context menus");
+  },
+);

@@ -88,7 +88,34 @@ describe("Hyprland capture config edits", () => {
   it.each(["return {}"])("does not guess how to edit complex Lua", (source) => {
     expect(() => editCaptureConfig(source, "hyprland-lua", app, "install")).toThrow("manual edit");
   });
-  it.each(['Ctrl+"\nexec'])("rejects unsafe or ambiguous keys: %s", (keys) => {
-    expect(() => editCaptureConfig("", "hyprland", app, "install", keys)).toThrow();
+  it.each(['Ctrl+"\nexec', "shift+a", "shift+1", "f1"])(
+    "rejects unsafe, bare, or shift-only typing keys: %s",
+    (keys) => {
+      expect(() => editCaptureConfig("", "hyprland", app, "install", keys)).toThrow();
+    },
+  );
+  it.each([
+    ["niri", "Shift+F1 repeat=false"],
+    ["hyprland", `bind = SHIFT, F1, global, ${app}:capture-window`],
+    ["hyprland-lua", `hl.bind("SHIFT + F1", hl.dsp.global("${app}:capture-window"))`],
+  ] as const)("allows Shift+F1 for %s", (format, expected) => {
+    const result = editCaptureConfig("", format, app, "install", "shift+f1");
+    expect(result.shortcut).toBe("Shift+F1");
+    expect(result.after).toContain(expected);
+  });
+  it.each(["niri", "hyprland", "hyprland-lua"] as const)(
+    "rejects Shift+F10 for %s because it opens context menus",
+    (format) => {
+      expect(() => editCaptureConfig("", format, app, "install", "shift+f10")).toThrow(
+        "Shift+F10 opens context menus.",
+      );
+    },
+  );
+  it("detects an occupied Shift+F1 binding in Niri", () => {
+    const before = "binds { Shift+F1 { quit; } }";
+    expect(niriConfigConflict(before, app, "shift+f1")).toBe(true);
+    expect(() => editCaptureConfig(before, "niri", app, "install", "shift+f1")).toThrow(
+      "already used",
+    );
   });
 });

@@ -1,8 +1,18 @@
+import { RegistryContext } from "@effect/atom-react";
 import type { DesktopCaptureConfigPreview, DesktopSnapShotState } from "@t3tools/contracts/ipc";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  mergeWithDefaultKeybindings,
+  parseKeybindingShortcut,
+} from "@t3tools/shared/keybindings";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { userEvent } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { act, render } from "../../../test/render";
 
 const bridge = vi.hoisted(() => ({
@@ -45,7 +55,10 @@ function setup() {
   return { [Symbol.dispose]: () => platform.mockRestore() };
 }
 
-async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
+async function renderConfig(
+  desktop: "niri" | "hyprland" = "niri",
+  keybindings?: ResolvedKeybindingsConfig,
+) {
   const state: DesktopSnapShotState = {
     mode: "portal",
     linuxBackend: desktop,
@@ -57,7 +70,20 @@ async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
     shortcutConfigPath: preview.path,
     shortcutBinding: "manual binding",
   };
-  const screen = await render(<CaptureShortcutConfig state={state} onComplete={complete} />);
+  const registry = AtomRegistry.make({
+    initialValues: keybindings
+      ? [Atom.initialValue(primaryServerKeybindingsAtom, keybindings)]
+      : [],
+  });
+  const ui = keybindings ? (
+    <RegistryContext value={registry}>
+      <CaptureShortcutConfig state={state} onComplete={complete} />
+    </RegistryContext>
+  ) : (
+    <CaptureShortcutConfig state={state} onComplete={complete} />
+  );
+  const screen = await render(ui);
+  const disposeScreen = screen[Symbol.asyncDispose].bind(screen);
   const { container } = screen;
   const button = (label: string) =>
     [...container.querySelectorAll("button")].find((element) => element.textContent === label);
@@ -76,6 +102,13 @@ async function renderConfig(desktop: "niri" | "hyprland" = "niri") {
     async recordKeys(keys: string) {
       await userEvent.click(recorder());
       await userEvent.keyboard(keys);
+    },
+    async [Symbol.asyncDispose]() {
+      try {
+        await disposeScreen();
+      } finally {
+        registry.dispose();
+      }
     },
   });
 }
@@ -127,4 +160,184 @@ it("keeps recording through repeated keys and chords the desktop cannot save", a
   expect(bridge.previewSnapShotConfig).toHaveBeenCalledWith(
     expect.objectContaining({ shortcut: "ctrl+alt+y" }),
   );
+});
+
+it("allows recording and installing Ctrl+Shift+2 with default T3 keybindings", async () => {
+  using _env = setup();
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Control>}{Shift>}2{/Shift}{/Control}");
+  expect(screen.alert()).toBeNull();
+  expect(screen.button("Review changes")?.disabled).toBe(false);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(false);
+  await screen.click("Review changes");
+  expect(bridge.previewSnapShotConfig).toHaveBeenCalledExactlyOnceWith({
+    operation: "install",
+    chooseFile: false,
+    shortcut: "ctrl+shift+2",
+  });
+  expect(screen.button("Save shortcut")?.disabled).toBe(false);
+  await screen.click("Save shortcut");
+  expect(bridge.applySnapShotConfig).toHaveBeenCalledExactlyOnceWith(preview.id);
+});
+
+it("blocks recording and previewing Shift+F1 when a custom usagePageOpen binding uses it", async () => {
+  using _env = setup();
+  const customBindings = mergeWithDefaultKeybindings([
+    {
+      command: "usage.period.week",
+      shortcut: parseKeybindingShortcut("Shift+F1")!,
+      whenAst: { type: "identifier", name: "usagePageOpen" },
+    },
+  ]);
+
+  {
+    await using recorded = await renderConfig("niri", customBindings);
+    await recorded.recordKeys("{Shift>}{F1}{/Shift}");
+    expect(recorded.alert()?.textContent).toBe(
+      'T3 Code already uses this for "Usage: Period: 7 days".',
+    );
+    expect(recorded.button("Review changes")?.disabled).toBe(true);
+    expect(recorded.button("Choose a different file…")?.disabled).toBe(true);
+    expect(recorded.button("Remove shortcut…")?.disabled).toBe(false);
+    expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
+    expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+  }
+
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Shift+F1 { spawn "gdbus"; }\n    Shift+F9 { spawn "gdbus"; }\n}\n',
+    after: 'binds {\n    Shift+F1 { spawn "gdbus"; }\n}\n',
+    shortcut: "Shift+F1",
+  });
+  {
+    await using previewed = await renderConfig("hyprland", customBindings);
+    await previewed.click("Review changes");
+    expect(previewed.alert()?.textContent).toBe(
+      'T3 Code already uses this for "Usage: Period: 7 days".',
+    );
+    expect(previewed.button("Save shortcut")?.disabled).toBe(true);
+    expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+  }
+});
+
+it("blocks Ctrl+Shift+2 when usage.period.week is rebound globally without usagePageOpen", async () => {
+  using _env = setup();
+  const globalUsageWeek = mergeWithDefaultKeybindings([
+    {
+      command: "usage.period.week",
+      shortcut: parseKeybindingShortcut("Ctrl+Shift+2")!,
+    },
+  ]);
+  await using screen = await renderConfig("niri", globalUsageWeek);
+  await screen.recordKeys("{Control>}{Shift>}2{/Shift}{/Control}");
+  expect(screen.alert()?.textContent).toBe(
+    'T3 Code already uses this for "Usage: Period: 7 days".',
+  );
+  expect(screen.button("Review changes")?.disabled).toBe(true);
+  expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
+  expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+});
+
+it("blocks installing Shift+F6 while T3 uses it", async () => {
+  using _env = setup();
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Shift>}{F6}{/Shift}");
+  expect(screen.alert()?.textContent).toBe(
+    'T3 Code already uses this for "Focus Previous Workspace Area".',
+  );
+  expect(screen.button("Review changes")?.disabled).toBe(true);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(true);
+  expect(screen.button("Remove shortcut…")?.disabled).toBe(false);
+  expect(bridge.previewSnapShotConfig).not.toHaveBeenCalled();
+  expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+});
+
+it("blocks applying an existing conflicting Shift+F6 preview without recording", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Shift+F6 { spawn "gdbus"; }\n    Shift+F9 { spawn "gdbus"; }\n}\n',
+    after: 'binds {\n    Shift+F6 { spawn "gdbus"; }\n}\n',
+    shortcut: "Shift+F6",
+  });
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.click("Review changes");
+  expect(screen.alert()?.textContent).toBe(
+    'T3 Code already uses this for "Focus Previous Workspace Area".',
+  );
+  expect(screen.button("Save shortcut")?.disabled).toBe(true);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(false);
+  expect(bridge.applySnapShotConfig).not.toHaveBeenCalled();
+  await screen.click("Cancel");
+  expect(screen.alert()).toBeNull();
+});
+
+it("clears a rejected draft after removing an existing shortcut", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Ctrl+Shift+2 { spawn "gdbus"; }\n}\n',
+    after: "binds {\n}\n",
+    operation: "remove",
+  });
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Shift>}{F6}{/Shift}");
+  expect(screen.button("Review changes")?.disabled).toBe(true);
+  await screen.click("Remove shortcut…");
+  expect(screen.alert()).toBeNull();
+  await screen.click("Remove shortcut");
+  expect(screen.alert()).toBeNull();
+  expect(screen.container.textContent).toContain("Shortcut removed.");
+  expect(screen.button("Review changes")?.disabled).toBe(false);
+  expect(screen.button("Choose a different file…")?.disabled).toBe(false);
+});
+
+it("keeps the removal error visible when a stale remove preview fails with a conflicting draft", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    before: 'binds {\n    Ctrl+Shift+2 { spawn "gdbus"; }\n}\n',
+    after: "binds {\n}\n",
+    operation: "remove",
+  });
+  bridge.applySnapShotConfig.mockRejectedValue(
+    new Error("Your config changed since this preview. Nothing was saved."),
+  );
+  await using screen = await renderConfig("niri", DEFAULT_RESOLVED_KEYBINDINGS);
+  await screen.recordKeys("{Shift>}{F6}{/Shift}");
+  await screen.click("Remove shortcut…");
+  await screen.click("Remove shortcut");
+  expect(screen.alert()?.textContent).toBe(
+    "Couldn't save your shortcut. Review the changes and try again.",
+  );
+  expect(screen.advanced().textContent).toContain("Your config changed since this preview.");
+});
+
+it("allows previewing and saving Shift+F6 once remapped in T3", async () => {
+  using _env = setup();
+  bridge.previewSnapShotConfig.mockResolvedValue({
+    ...preview,
+    after: 'binds {\n    Shift+F6 { spawn "gdbus"; }\n}\n',
+    shortcut: "Shift+F6",
+  });
+  const remappedBindings = mergeWithDefaultKeybindings([
+    {
+      command: "workspace.focusPrevious",
+      shortcut: parseKeybindingShortcut("Ctrl+Alt+F6")!,
+    },
+  ]);
+
+  await using screen = await renderConfig("niri", remappedBindings);
+  await screen.recordKeys("{Shift>}{F6}{/Shift}");
+  expect(screen.alert()).toBeNull();
+  expect(screen.button("Review changes")?.disabled).toBe(false);
+  await screen.click("Review changes");
+  expect(bridge.previewSnapShotConfig).toHaveBeenCalledExactlyOnceWith({
+    operation: "install",
+    chooseFile: false,
+    shortcut: "shift+f6",
+  });
+  expect(screen.button("Save shortcut")?.disabled).toBe(false);
+  await screen.click("Save shortcut");
+  expect(bridge.applySnapShotConfig).toHaveBeenCalledExactlyOnceWith(preview.id);
 });

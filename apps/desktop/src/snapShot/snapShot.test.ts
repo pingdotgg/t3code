@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   accessibleWindowElementTree,
   findAccessibleWindow,
+  snapShotShortcutSystemConflict,
   toElectronAccelerator,
 } from "./snapShot.ts";
 
@@ -279,4 +280,48 @@ describe("toElectronAccelerator", () => {
   ])("maps a recorded %s to an Electron accelerator", (recorded, accelerator) => {
     expect(toElectronAccelerator(parseKeybindingShortcut(recorded)!)).toBe(accelerator);
   });
+});
+
+describe("snapShotShortcutSystemConflict", () => {
+  it.each(["f1", "f9", "f12", "f19", "f20", "f24", "F1"])("allows Shift+%s", (key) => {
+    expect(
+      snapShotShortcutSystemConflict({
+        key,
+        shiftKey: true,
+        ctrlKey: false,
+        altKey: false,
+        metaKey: false,
+        modKey: false,
+      }),
+    ).toBeNull();
+  });
+
+  it.each(["f10", "F10"])("rejects Shift+%s because it opens context menus", (key) => {
+    expect(
+      snapShotShortcutSystemConflict({
+        key,
+        shiftKey: true,
+        ctrlKey: false,
+        altKey: false,
+        metaKey: false,
+        modKey: false,
+      }),
+    ).toBe("Shift+F10 opens context menus.");
+  });
+
+  it.each(["a", "1", "arrowleft", "home", " ", "f0", "f01", "f25"])(
+    "still rejects Shift+%s",
+    (key) => {
+      expect(
+        snapShotShortcutSystemConflict({
+          key,
+          shiftKey: true,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+          modKey: false,
+        }),
+      ).toBe("Shift combinations are used for typing and text selection. Add another modifier.");
+    },
+  );
 });

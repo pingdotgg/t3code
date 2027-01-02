@@ -1609,3 +1609,41 @@ it.effect("cleans up after testing macOS capture without publishing it", () => {
     ),
   );
 });
+
+it.effect.each(["darwin", "win32", "linux-wayland"] as const)(
+  "allows checking Shift+F1 through DesktopSnapShot.checkShortcut on %s",
+  (target) => {
+    const platform = target === "linux-wayland" ? "linux" : target;
+    if (target === "linux-wayland") {
+      vi.stubEnv("XDG_SESSION_TYPE", "wayland");
+    }
+    registerShortcutMock.mockReset().mockReturnValue(true);
+    unregisterShortcutMock.mockReset();
+
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const service = yield* DesktopSnapShot.make;
+        yield* service.initialize;
+        const result = yield* service.checkShortcut({
+          key: "f1",
+          shiftKey: true,
+          ctrlKey: false,
+          altKey: false,
+          metaKey: false,
+          modKey: false,
+        });
+        assert.isTrue(result.available);
+        if (target === "linux-wayland") {
+          assert.equal(result.message, "Your desktop will confirm this shortcut when you save it.");
+        } else {
+          assert.isNull(result.message);
+          assert.equal(registerShortcutMock.mock.calls.at(-1)?.[0], "Shift+F1");
+          assert.equal(unregisterShortcutMock.mock.calls.at(-1)?.[0], "Shift+F1");
+        }
+      }),
+    ).pipe(
+      Effect.provide(layerTest(platform)),
+      Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+    );
+  },
+);
