@@ -1,8 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { EnvironmentQueryStore, persistQuery } from "./queryPersistence.ts";
 
 const env = EnvironmentId.make("one");
@@ -35,5 +37,36 @@ describe("query persistence", () => {
         ),
       ),
     ),
+  );
+  it.effect("matches cached PR diff stats regardless of host and repository casing", () =>
+    Effect.gen(function* () {
+      const persistence = persistPullRequestStats();
+      const projectId = ProjectId.make("project-1");
+      const stat = {
+        projectId,
+        host: "github.com",
+        repository: "Org/Repo",
+        number: 7,
+        additions: 12,
+        deletions: 3,
+      };
+      const saveKey = JSON.stringify([
+        WS_METHODS.pullRequestsListStats,
+        { refs: [{ projectId, host: "GitHub.com", repository: "Org/Repo", number: 7 }] },
+      ]);
+      const loadKey = JSON.stringify([
+        WS_METHODS.pullRequestsListStats,
+        { refs: [{ projectId, host: "github.com", repository: "org/repo", number: 7 }] },
+      ]);
+      const hostlessLoadKey = JSON.stringify([
+        WS_METHODS.pullRequestsListStats,
+        { refs: [{ projectId, repository: "org/repo", number: 7 }] },
+      ]);
+
+      yield* persistence.save(env, saveKey, { stats: [stat] });
+
+      expect(yield* persistence.load(env, loadKey)).toEqual(Option.some({ stats: [stat] }));
+      expect(yield* persistence.load(env, hostlessLoadKey)).toEqual(Option.none());
+    }).pipe(Effect.provideService(EnvironmentQueryStore, store())),
   );
 });

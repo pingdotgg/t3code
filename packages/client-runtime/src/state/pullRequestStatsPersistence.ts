@@ -11,7 +11,13 @@ import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 
 const requestKey = Schema.fromJsonString(Schema.Tuple([Schema.String, PullRequestListStatsInput]));
 const statKey = (ref: PullRequestRef) =>
-  JSON.stringify(["pull-request-stat", ref.projectId, ref.host ?? "", ref.repository, ref.number]);
+  JSON.stringify([
+    "pull-request-stat",
+    ref.projectId,
+    ref.host?.toLowerCase() ?? "",
+    ref.repository.toLowerCase(),
+    ref.number,
+  ]);
 
 export function persistPullRequestStats(): QueryPersistence<PullRequestListStatsResult> {
   const row = persistQuery(PullRequestDiffStat);
