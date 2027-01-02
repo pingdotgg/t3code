@@ -303,6 +303,7 @@ export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  sourceGroupId?: string,
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -370,7 +371,8 @@ export function resolveSidebarDropTarget(
   }
   const before = moved[at - 1];
   const after = moved[at + block.length];
-  const own = active.kind === "group" ? active.group : (active.group ?? null);
+  // A collapsed shelf shows the open thread as a standalone card, without its group heading.
+  const own = active.group ?? sourceGroupId ?? null;
   const group =
     active.kind === "group" || section === "settled" || overIndex === activeIndex
       ? own

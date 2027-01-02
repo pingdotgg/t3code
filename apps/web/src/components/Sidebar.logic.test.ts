@@ -731,6 +731,23 @@ describe("Working shelf (beta)", () => {
         expect(listed.map(({ key }) => key)).toEqual(target.activeOrder);
       });
 
+      it("keeps the open captain's group on a self-drop when its shelf hides the heading", () => {
+        const list: SidebarListItem[] = [
+          marker("pinned-divider"),
+          marker("captains-header"),
+          { kind: "thread", key: "open", section: "active", captain: true },
+          marker("idle-header"),
+          marker("active-placeholder"),
+          heading("H"),
+          member("h1", "H"),
+          marker("settled-header"),
+        ];
+        const drop = (over: string) => resolveSidebarDropTarget(list, "open", over, "G");
+        expect(drop("open")).toMatchObject({ group: "G", stays: true });
+        expect(drop("heading:H")).toMatchObject({ group: "H" });
+        expect(drop(sidebarMarkerId("settled-header"))).toMatchObject({ group: "G" });
+      });
+
       it("drops at the visible edges of a collapsed group that shows only the open thread", () => {
         const collapsed = (open: string): readonly SidebarListItem[] => [
           marker("pinned-divider"),

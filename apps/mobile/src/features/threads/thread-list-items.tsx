@@ -207,6 +207,7 @@ import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import {
+  captainAvatarRowLayout,
   resolveSidebarRowLines,
   type SidebarRowLayout,
   type SidebarRowToken,
@@ -299,17 +300,6 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListStatus, StatusLabel>> = {
 // Nitro's Pierre icons fill the whole box, so Android draws a size up to match them.
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make<ReadonlyArray<CaptainWorker>>([]);
-// The captain's status fills the second line, including when a custom layout would add more.
-const CAPTAIN_AVATAR_LAYOUT: SidebarRowLayout = {
-  top: [
-    { id: "title", form: "truncate", key: "title" },
-    { id: "time", form: null, key: "time" },
-  ],
-  middle: [],
-  bottom: [],
-  hidden: [],
-  keepLines: [],
-};
 const STATUS_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 20 : 13;
 const WOKE_ICON_SIZE = Platform.OS === "android" ? (13 * 24) / 18 : 13;
 /** A row whose environment is checking in, so its content can be out of date. */
@@ -1805,7 +1795,15 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel = [baseAccessibilityLabel, captainLine?.text, hostPressure?.title]
+  const runError =
+    (rawStatus === "failed" || rawStatus === "limited") && !(avatarCard && props.searchMatch)
+      ? thread.runtime?.lastError
+      : null;
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    avatarCard && runError ? runError : captainLine?.text,
+    hostPressure?.title,
+  ]
     .filter(Boolean)
     .join(", ");
 
@@ -2618,8 +2616,6 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       providerSurfaceColor: rowAppearance.providerIconSurfaceColor,
     },
   };
-  const showsError =
-    (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
   const hasTopTrailing = Boolean(props.hasQueuedMessages || pinnedRow || hostPressure);
   const avatarStatus = avatarCard && !pendingSync && !showsWoke ? statusEntry : undefined;
   const timerStartedAt =
@@ -2704,21 +2700,19 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
+  const cardLayout = props.outline
+    ? threadGroupRowLayout(props.outline.differences, rowLayout)
+    : rowLayout;
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
-      layout={
-        avatarCard
-          ? CAPTAIN_AVATAR_LAYOUT
-          : props.outline
-            ? threadGroupRowLayout(props.outline.differences, rowLayout)
-            : rowLayout
-      }
+      layout={avatarCard ? captainAvatarRowLayout(cardLayout) : cardLayout}
+      inlineBelowTitle={Boolean(avatarCard)}
       projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
-        showsError && !avatarCard
+        runError
           ? {
-              text: thread.runtime?.lastError ?? "",
+              text: runError,
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : status === "limited"
@@ -3507,6 +3501,8 @@ export function ThreadRowLines(props: {
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
+  /** Place the caption in the layout's spacer instead of adding another line. */
+  readonly inlineBelowTitle?: boolean;
 }) {
   const m = useMessages();
   const { content, layout } = props;
@@ -3563,7 +3559,8 @@ export function ThreadRowLines(props: {
     : 0;
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {
-      const node = itemNode(token);
+      const node =
+        props.inlineBelowTitle && token.id === "spacer" ? props.belowTitle : itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
@@ -3632,7 +3629,7 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? (
+            {isTitleLine && !props.inlineBelowTitle && props.belowTitle ? (
               <View className="mt-1" style={{ paddingLeft: titleTextInset }}>
                 {props.belowTitle}
               </View>

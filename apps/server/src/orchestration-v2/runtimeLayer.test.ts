@@ -838,17 +838,44 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
         ),
         Orchestrator.OrchestratorDispatchError,
       );
-      const corrupt = Buffer.from(image.split(",")[1]!, "base64");
+      const bytes = Buffer.from(image.split(",")[1]!, "base64");
+      // Keep the valid IHDR and IEND chunks, including their checksums, but strip the pixel data.
+      const empty = Buffer.concat([bytes.subarray(0, 33), bytes.subarray(-12)]);
+      const corrupt = Buffer.from(bytes);
       corrupt[43] = corrupt[43]! ^ 1;
+      for (const [key, invalid] of [
+        ["empty", empty],
+        ["corrupt", corrupt],
+      ] as const) {
+        assert.instanceOf(
+          yield* set(key, "data:image/png;base64," + invalid.toString("base64")).pipe(Effect.flip),
+          Orchestrator.OrchestratorDispatchError,
+        );
+      }
+      const frame = Buffer.from("ffd8ffc0000b080001000101011100ffd9", "hex");
       assert.instanceOf(
-        yield* set("corrupt", "data:image/png;base64," + corrupt.toString("base64")).pipe(
+        yield* set("no-scan", "data:image/jpeg;base64," + frame.toString("base64")).pipe(
           Effect.flip,
         ),
         Orchestrator.OrchestratorDispatchError,
       );
       assert.isTrue((yield* set("first", image)).replayed);
       assert.deepEqual(yield* read(), { ...captain, avatarAttachmentId: original });
-      yield* set("replace", image);
+      const writeError = new EventSink.EventSinkWriteError({ eventCount: 1 });
+      const commit = sink.commitCommand;
+      const spy = vi.spyOn(sink, "commitCommand");
+      try {
+        spy.mockReturnValueOnce(Effect.fail(writeError));
+        const before = yield* fs.readDirectory(attachmentsDir);
+        yield* set("before-commit", image).pipe(Effect.flip);
+        assert.sameMembers(yield* fs.readDirectory(attachmentsDir), before);
+        spy.mockImplementationOnce((input) =>
+          commit(input).pipe(Effect.andThen(Effect.fail(writeError))),
+        );
+        yield* set("replace", image).pipe(Effect.flip);
+      } finally {
+        spy.mockRestore();
+      }
       yield* worker.drain();
       const replacement = (yield* read())!.avatarAttachmentId!;
       assert.isFalse(yield* exists(original));

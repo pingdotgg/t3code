@@ -1,7 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
-import { groupCaptainThreads } from "./captain.ts";
+import { groupCaptainThreads, prepareCaptainAvatar } from "./captain.ts";
 import type { ThreadSubagentOverviewRow } from "./threadSubagents.ts";
 
 const environmentId = EnvironmentId.make("here");
@@ -58,4 +58,18 @@ describe("a captain's threads by group", () => {
       stopped: ["own-idle"],
     });
   });
+});
+
+it("discards a slow avatar replacement after a newer edit on the same captain", async () => {
+  const ref = { environmentId, threadId: ThreadId.make("captain") };
+  const slow = Promise.withResolvers<string>();
+  const first = prepareCaptainAvatar(ref, () => slow.promise);
+  const other = prepareCaptainAvatar(
+    { ...ref, environmentId: EnvironmentId.make("there") },
+    () => slow.promise,
+  );
+  expect(await prepareCaptainAvatar(ref, null)).toBeNull();
+  slow.resolve("image");
+  expect(await first).toBeUndefined();
+  expect(await other).toBe("image");
 });

@@ -164,11 +164,17 @@ export const ChatHeader = memo(function ChatHeader({
       const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
       const width = Array.from(list.children).reduce(
         (total, item) => {
+          const first = item.firstElementChild?.getBoundingClientRect();
+          if (!first) return total;
+          const last =
+            item.childElementCount > 1 ? item.lastElementChild!.getBoundingClientRect() : first;
+          // The current item can include an avatar and a link badge on either side of the title.
+          const visibleWidth = Math.max(first.right, last.right) - Math.min(first.left, last.left);
           const label = item.querySelector('[data-slot="workspace-breadcrumb-text"]');
           const ellipsis = item.querySelector("[data-parent-breadcrumb-ellipsis]");
           return (
             total +
-            (item.firstElementChild?.getBoundingClientRect().width ?? 0) +
+            visibleWidth +
             (label && getComputedStyle(label).maxWidth === "none"
               ? label.scrollWidth - label.clientWidth
               : 0) -
@@ -192,6 +198,8 @@ export const ChatHeader = memo(function ChatHeader({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures
     activeProjectName,
     activeThreadTitle,
+    activeThreadLinkOrigin,
+    captainAvatarId,
     originTitle,
     interfaceFont,
     isRenamingTitle,

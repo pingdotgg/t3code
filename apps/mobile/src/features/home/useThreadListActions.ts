@@ -43,6 +43,7 @@ import {
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
+  threadReorderLifecycle,
 } from "../threads/threadOrder";
 import { threadCanArchive } from "./threadArchive";
 import { resolveThreadTitleRename } from "../threads/thread-title-rename";
@@ -904,6 +905,7 @@ export function useThreadListActions(): {
       return false;
     }
     const preferences = appAtomRegistry.get(mobilePreferencesAtom);
+    const nowIso = new Date().toISOString();
     const { ordered, captainCount } = getThreadListMoveOrder({
       threads: shells,
       section,
@@ -911,7 +913,7 @@ export function useThreadListActions(): {
         AsyncResult.isSuccess(preferences) &&
         preferences.value.captainsShelfEnabled === true &&
         !preferences.value.boringSidebarEnabled,
-      now: new Date().toISOString(),
+      now: nowIso,
       queuedThreadKeys: appAtomRegistry.get(queuedThreadKeysAtom),
     });
     const assignments = createThreadMovePlanner({
@@ -924,10 +926,7 @@ export function useThreadListActions(): {
       ),
     })(scopedThreadKey(thread.environmentId, thread.id), direction);
     if (assignments === null) return false;
-    const lifecycle = threadDropLifecycle(thread, section, new Date().toISOString());
-    const crossSection = !ordered.some(
-      (row) => row.id === thread.id && row.environmentId === thread.environmentId,
-    );
+    const { lifecycle, crossSection } = threadReorderLifecycle(thread, section, nowIso, ordered);
     const shellByKey = new Map(
       shells.map((shell) => [scopedThreadKey(shell.environmentId, shell.id), shell]),
     );

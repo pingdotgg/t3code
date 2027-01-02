@@ -137,6 +137,23 @@ export function resolveSidebarRowLayout(
 
 export const DEFAULT_SIDEBAR_ROW_LAYOUT = resolveSidebarRowLayout({});
 
+/** A captain's status or search excerpt fills the spacer. Errors replace it and keep the links. */
+export function captainAvatarRowLayout(layout: SidebarRowLayout): SidebarRowLayout {
+  const links = [...layout.top, ...layout.middle, ...layout.bottom].filter(
+    (token) => token.id === "pullRequest" || token.id === "issues",
+  );
+  return {
+    top: [
+      { id: "title", form: "truncate", key: "title" },
+      { id: "time", form: null, key: "time" },
+    ],
+    middle: [],
+    bottom: [{ id: "spacer", form: null, key: "caption" }, ...links],
+    hidden: [],
+    keepLines: ["bottom"],
+  };
+}
+
 function storedLines(layout: SidebarRowLayout): Record<SidebarRowLine | "keep", string[]> {
   return {
     ...(Object.fromEntries(

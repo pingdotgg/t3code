@@ -56,6 +56,7 @@ import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import {
+  captainAvatarRowLayout,
   isDefaultSidebarRowLayout,
   MOBILE_DEFAULT_STORED_LAYOUT,
   type SidebarRowLayout,
@@ -307,18 +308,8 @@ const SUB_ROW_FLUSH_LAYOUT = {
 const SEARCH_INSET_LAYOUT = { marginTop: 4, paddingLeft: TITLE_INSET } as const;
 const SEARCH_FLUSH_LAYOUT = { marginTop: 4, paddingLeft: 0 } as const;
 const CAPTAIN_INSET_LAYOUT = { ...SEARCH_INSET_LAYOUT, flexDirection: "row", gap: 8 } as const;
-const CAPTAIN_FLUSH_LAYOUT = { ...SEARCH_FLUSH_LAYOUT, flexDirection: "row", gap: 8 } as const;
-// The captain's status fills the second line, including when a custom layout would add more.
-const CAPTAIN_AVATAR_LAYOUT: SidebarRowLayout = {
-  top: [
-    { id: "title", form: "truncate", key: "title" },
-    { id: "time", form: null, key: "time" },
-  ],
-  middle: [],
-  bottom: [],
-  hidden: [],
-  keepLines: [],
-};
+const CAPTAIN_INLINE_LAYOUT = { flexDirection: "row", gap: 8 } as const;
+const CAPTAIN_FLUSH_LAYOUT = { ...SEARCH_FLUSH_LAYOUT, ...CAPTAIN_INLINE_LAYOUT } as const;
 const PROVIDER_NAME_LAYOUT = { marginLeft: 6, maxWidth: 140 } as const;
 const DIVIDER_LAYOUT = { height: 1, marginLeft: 20 } as const;
 const SELECTION_WRAP_LAYOUT = {
@@ -864,7 +855,7 @@ const SLIM_ISSUES_TOKEN = { id: "issues", form: null, key: "issues" } as const;
 
 function renderCaptainLine(
   { thread, context }: Pick<ThreadCardProps, "thread" | "context">,
-  layout: typeof CAPTAIN_FLUSH_LAYOUT | typeof CAPTAIN_INSET_LAYOUT,
+  layout: typeof CAPTAIN_INLINE_LAYOUT,
   tone: ThreadRowTone,
   m: MessageResolver,
   fallback?: string,
@@ -961,15 +952,13 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
     tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
   const avatarId = props.projectIconReplacement ? undefined : thread.captain?.avatarAttachmentId;
   const avatarStatus = avatarId && !card.showsWoke ? card.entry : undefined;
+  const cardLayout = outline
+    ? threadGroupRowLayout(outline.differences, context.rowLayout)
+    : context.rowLayout;
   const lines = (
     <ThreadRowLines
-      layout={
-        avatarId
-          ? CAPTAIN_AVATAR_LAYOUT
-          : outline
-            ? threadGroupRowLayout(outline.differences, context.rowLayout)
-            : context.rowLayout
-      }
+      layout={avatarId ? captainAvatarRowLayout(cardLayout) : cardLayout}
+      inlineBelowTitle={Boolean(avatarId)}
       projectIconReplacement={props.projectIconReplacement}
       content={{
         tone,
@@ -1083,12 +1072,14 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
           </>
         ) : undefined
       }
-      error={avatarId ? null : threadCardError(thread, card.status, theme, tone)}
+      error={
+        avatarId && context.searchMatch ? null : threadCardError(thread, card.status, theme, tone)
+      }
       belowTitle={
         context.searchMatch === undefined ? (
           renderCaptainLine(
             props,
-            CAPTAIN_FLUSH_LAYOUT,
+            avatarId ? CAPTAIN_INLINE_LAYOUT : CAPTAIN_FLUSH_LAYOUT,
             tone,
             m,
             avatarId
@@ -1096,7 +1087,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               : undefined,
           )
         ) : (
-          <View layout={SEARCH_FLUSH_LAYOUT}>
+          <View layout={avatarId ? undefined : SEARCH_FLUSH_LAYOUT}>
             <SearchMatchExcerpt
               match={context.searchMatch}
               query={context.searchQuery}

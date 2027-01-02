@@ -1,3 +1,4 @@
+import { prepareCaptainAvatar } from "@t3tools/client-runtime/state/captain";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -17,7 +18,11 @@ export function useSetCaptainAvatar() {
   const owner = useOwnerWindow();
   const setAvatar = useAtomCommand(threadEnvironment.setCaptainAvatar, { reportFailure: false });
   const save = async (ref: ScopedThreadRef, file: File | null) => {
-    const avatar = file ? await readCaptainAvatar(file).catch(() => null) : null;
+    const avatar = await prepareCaptainAvatar(
+      ref,
+      file ? () => readCaptainAvatar(file).catch(() => null) : null,
+    );
+    if (avatar === undefined) return;
     if (file && !avatar) {
       toastManager.add(
         stackedThreadToast({

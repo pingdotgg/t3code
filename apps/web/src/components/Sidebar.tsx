@@ -2930,7 +2930,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const dragActivationY = dragState?.activationY;
   // What dropping the dragged row on `overId` does. Null when the drop changes nothing.
   const planDrop = (activeKey: string, overId: string) => {
-    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId);
+    const thread = threadByKey.get(activeKey);
+    const target = resolveSidebarDropTarget(sidebarListItems, activeKey, overId, thread?.group?.id);
     if (target === null) return null;
     const outline = groupOutlines.get(activeKey);
     const listed = outline?.section ?? sectionByThreadKey.get(activeKey);
@@ -2969,7 +2970,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             } as const),
       };
     }
-    const thread = threadByKey.get(activeKey);
     if (thread === undefined || listed === undefined) return null;
     // An unpinned member of a pinned group lists under Pinned. A drop there pins it.
     const source = listed === "pinned" && thread.pinnedAt == null ? "active" : listed;

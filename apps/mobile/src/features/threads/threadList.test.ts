@@ -16,7 +16,10 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { planPinnedReorder } from "@t3tools/client-runtime/state/thread-sort";
-import { threadArrangementRows } from "@t3tools/client-runtime/state/thread-order";
+import {
+  threadArrangementPreviewTops,
+  threadArrangementRows,
+} from "@t3tools/client-runtime/state/thread-order";
 import {
   computeThreadMoveAvailability,
   createPendingThreadOrder,
@@ -1194,6 +1197,70 @@ describe("thread drag destinations", () => {
 });
 
 describe("cross-section thread drops", () => {
+  it.each(["snoozed", "settled"])("returns a %s captain to its mixed group in Active", (from) => {
+    const group = { id: "team", name: "Team" };
+    const captain = { promotedAt: NOW };
+    const rows = [
+      makeThread({ id: ThreadId.make("solo"), title: "Solo", captain }),
+      makeThread({ id: ThreadId.make("member"), title: "Member", group }),
+      makeThread({
+        id: ThreadId.make("returning"),
+        title: "Returning",
+        group,
+        captain,
+        ...(from === "snoozed"
+          ? { snoozedUntil: "2099-01-01T09:00:00.000Z" }
+          : { settledOverride: "settled" as const }),
+      }),
+    ];
+    const plan = createThreadMovePlanner({
+      ...getThreadListMoveOrder({
+        threads: rows,
+        section: "active",
+        now: NOW,
+        captainsShelfEnabled: true,
+      }),
+      allThreads: rows,
+      section: "active",
+      reorderableEnvironmentIds: new Set([environmentId]),
+    });
+    const dropOn = (target: string) =>
+      plan(`${environmentId}:returning`, {
+        section: "active",
+        targetId: `${environmentId}:${target}`,
+        placement: "after",
+      });
+    expect(dropOn("member")).not.toBeNull();
+    expect(dropOn("solo")).toBeNull();
+  });
+
+  it("hides the redundant header in a preview that pins the last captain", () => {
+    const source = makeThread({
+      id: ThreadId.make("lead"),
+      title: "Lead",
+      captain: { promotedAt: NOW },
+    });
+    const other = makeThread({ id: ThreadId.make("other"), title: "Other" });
+    const threads = [source, other];
+    const tops = threadArrangementPreviewTops({
+      sections: { arrangeablePinned: [], followers: [], active: threads },
+      threads,
+      source,
+      section: "pinned",
+      keys: new Map(),
+      now: NOW,
+      boringSidebarEnabled: false,
+      captainsShelfEnabled: true,
+      workingShelfEnabled: false,
+      returnedAt: () => undefined,
+      headerHeight: 44,
+      rowHeight: 60,
+    });
+    expect(tops?.get("captains")).toBeNull();
+    expect(tops?.get("active")).toBe(104);
+    expect(tops?.get(`${environmentId}:other`)).toBe(148);
+  });
+
   it.each(["pinned"] as const)("inserts into an empty %s section", (section) => {
     const thread = makeThread({ id: ThreadId.make("source"), title: "source" });
     const id = `${thread.environmentId}:${thread.id}`;

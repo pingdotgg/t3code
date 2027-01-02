@@ -341,7 +341,7 @@ import {
   holdsClaim,
   isCaptainHere,
   isRunBy,
-  makeStoreCaptainAvatar,
+  makePrepareCaptainAvatar,
   originalTaskId,
   readLastRunEnd,
   readRunsForCaptain,
@@ -2312,7 +2312,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
   const fileSystem = yield* FileSystem.FileSystem;
-  const storeCaptainAvatar = yield* makeStoreCaptainAvatar;
+  const prepareCaptainAvatar = yield* makePrepareCaptainAvatar;
+  type AvatarUpload = Effect.Success<ReturnType<typeof prepareCaptainAvatar>>;
   const path = yield* Path.Path;
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -6285,7 +6286,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.unpin"
           | "thread.pin.reorder"
           | "thread.tag.set"
-          | "thread.captain-avatar.set"
           | "thread.group.set"
           | "thread.captain.set"
           | "thread.tool-overrides.set"
@@ -7152,26 +7152,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestResultAt, { milliseconds: 1 });
     }
-    let captain = thread.captain;
-    if (command.type === "thread.captain-avatar.set") {
-      if (!captain || thread.archivedAt !== null) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "Only an unarchived captain can have an avatar.",
-        });
-      }
-      const { avatarAttachmentId: _, ...rest } = captain;
-      captain =
-        command.avatar === null
-          ? rest
-          : {
-              ...rest,
-              avatarAttachmentId: yield* storeCaptainAvatar(thread.id, command.avatar).pipe(
-                mapDispatchError(command),
-              ),
-            };
-    }
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -7319,8 +7299,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         case "thread.tool-overrides.set":
           return { ...thread, toolOverrides: command.toolOverrides };
-        case "thread.captain-avatar.set":
-          return { ...thread, captain };
         case "thread.captain.set":
           return {
             ...thread,
@@ -7899,7 +7877,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return "thread.pin-reordered" as const;
         case "thread.active.reorder":
           return "thread.active-reordered" as const;
-        case "thread.captain-avatar.set":
         case "thread.tag.set":
           return "thread.tags-updated" as const;
         // Like a tag, a group is organization and not activity. Older clients decode this event.
@@ -22087,6 +22064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly runFieldUpdates?: RunFieldUpdates;
       readonly startsQueuedRun?: boolean;
+      readonly avatarUpload?: AvatarUpload;
     },
     OrchestratorV2Error
   > {
@@ -22108,6 +22086,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     let runFieldUpdates: RunFieldUpdates | undefined;
     const startsQueuedRun = yield* Ref.make(false);
+    let avatarUpload: AvatarUpload | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events, launcher);
@@ -22373,6 +22352,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         break;
       }
+      case "thread.captain-avatar.set": {
+        const thread = yield* findThread(command.threadId);
+        if (!thread?.captain || thread.deletedAt !== null || thread.archivedAt !== null) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Only an unarchived captain can have an avatar.",
+          });
+        }
+        const { avatarAttachmentId, ...captain } = thread.captain;
+        if (command.avatar !== null) {
+          avatarUpload = yield* prepareCaptainAvatar(thread.id, command.avatar).pipe(
+            mapDispatchError(command),
+          );
+        }
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.tags-updated",
+          threadId: thread.id,
+          providerInstanceId: thread.providerInstanceId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            ...thread,
+            captain: avatarUpload ? { ...captain, avatarAttachmentId: avatarUpload.id } : captain,
+          },
+        });
+        if (avatarAttachmentId) yield* releaseAttachments(command, [avatarAttachmentId], effects);
+        break;
+      }
       case "thread.captain.set": {
         if (!command.captain) {
           runFieldUpdates = yield* giveBackAll(command, cascadeIds, events);
@@ -22415,7 +22425,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.unpin":
       case "thread.pin.reorder":
       case "thread.active.reorder":
-      case "thread.captain-avatar.set":
       case "thread.tag.set":
       case "thread.group.set":
       case "thread.tool-overrides.set":
@@ -22838,6 +22847,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
       startsQueuedRun: yield* Ref.get(startsQueuedRun),
+      ...(avatarUpload ? { avatarUpload } : {}),
     };
   });
 
@@ -23174,7 +23184,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies OrchestratorV2DispatchResult;
     }
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
-    const committed = yield* eventSink
+    const commit = eventSink
       .commitCommand({
         commandId: command.commandId,
         threadId: commandThreadId(command),
@@ -23215,6 +23225,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+
+    const upload = plan.avatarUpload;
+    const committed = yield* upload
+      ? Effect.acquireUseRelease(
+          fileSystem
+            .writeFile(upload.path, upload.bytes, { flag: "wx" })
+            .pipe(mapDispatchError(command)),
+          () => commit,
+          (_, exit) => {
+            const discard = fileSystem.remove(upload.path, { force: true }).pipe(Effect.ignore);
+            if (Exit.isSuccess(exit)) return exit.value.committed ? Effect.void : discard;
+            // Publishing can fail after the transaction commits. Keep the image on an uncertain read.
+            return commandReceipts.getByCommandId(command.commandId).pipe(
+              Effect.flatMap((receipt) =>
+                Option.isSome(receipt) &&
+                receipt.value.status === "accepted" &&
+                receipt.value.threadId === commandThreadId(command)
+                  ? Effect.void
+                  : discard,
+              ),
+              Effect.ignore,
+            );
+          },
+        )
+      : commit;
 
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({

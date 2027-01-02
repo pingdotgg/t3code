@@ -476,6 +476,8 @@ export function ThreadRowLines(props: {
   readonly status?: ReactNode;
   readonly topTrailing?: ReactNode;
   readonly belowTitle?: ReactNode;
+  /** Place the caption in the layout's spacer instead of adding another line. */
+  readonly inlineBelowTitle?: boolean;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -530,7 +532,8 @@ export function ThreadRowLines(props: {
 
   const renderItems = (tokens: ReadonlyArray<SidebarRowToken>, onTitleLine: boolean) =>
     tokens.map((token) => {
-      const node = itemNode(token);
+      const node =
+        props.inlineBelowTitle && token.id === "spacer" ? props.belowTitle : itemNode(token);
       if (node === null) return null;
       const grows =
         token.id === "spacer" ||
@@ -606,7 +609,7 @@ export function ThreadRowLines(props: {
                 </View>
               ) : null}
             </View>
-            {isTitleLine && props.belowTitle ? (
+            {isTitleLine && !props.inlineBelowTitle && props.belowTitle ? (
               <View layout={hasLeadingProjectIcon ? BELOW_TITLE_INSET_LAYOUT : undefined}>
                 {props.belowTitle}
               </View>

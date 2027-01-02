@@ -577,7 +577,7 @@ export function ThreadArrangementSheet() {
               const previewTop =
                 item.key === sourceRow?.key ? undefined : previewTops?.get(item.key);
               const gapOffset =
-                previewTop !== undefined
+                previewTop != null
                   ? previewTop - item.offset
                   : sourceRow && insertionOffset !== undefined
                     ? threadDragGapOffset(
@@ -602,7 +602,7 @@ export function ThreadArrangementSheet() {
                   key={item.key}
                   height={item.height}
                   dragging={visiblePreview !== null}
-                  lifted={item.key === sourceRow?.key}
+                  lifted={item.key === sourceRow?.key || previewTop === null}
                   offset={gapOffset}
                 >
                   {thread ? (

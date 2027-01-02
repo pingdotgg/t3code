@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   type CaptainGroupOffer,
   makeCaptain,
+  prepareCaptainAvatar,
   moveThreadsWithOneUndo,
 } from "@t3tools/client-runtime/state/captain";
 import {
@@ -53,7 +54,10 @@ export async function changeCaptainAvatar(thread: ThreadRef, clear: boolean, m: 
   const title = m(msg("Could not update captain avatar"));
   let avatar: string | null | undefined;
   try {
-    avatar = clear ? null : await pickCaptainAvatar();
+    avatar = await prepareCaptainAvatar(
+      { environmentId, threadId },
+      clear ? null : pickCaptainAvatar,
+    );
   } catch {
     Dialog.alert(title, m(msg("Choose another image and try again.")));
     return;

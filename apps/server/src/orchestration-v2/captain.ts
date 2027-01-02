@@ -58,16 +58,15 @@ function completeAvatar(mimeType: string, bytes: Buffer) {
   }
 }
 
-export const makeStoreCaptainAvatar = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
+export const makePrepareCaptainAvatar = Effect.gen(function* () {
   const { attachmentsDir } = yield* ServerConfig.ServerConfig;
-  return Effect.fn("Captain.storeAvatar")(function* (threadId: ThreadId, dataUrl: string) {
+  return Effect.fn("Captain.prepareAvatar")(function* (threadId: ThreadId, dataUrl: string) {
     const image = parseBase64DataUrl(dataUrl);
     if (!image) {
       return yield* Effect.fail("Expected a PNG, JPEG or WebP image.");
     }
     const bytes = Buffer.from(image.base64, "base64");
-    const size = readImageDimensions(bytes);
+    const size = readImageDimensions(bytes, { requireJpegScan: true });
     if (!size || !completeAvatar(image.mimeType, bytes)) {
       return yield* Effect.fail("Invalid captain avatar.");
     }
@@ -83,8 +82,7 @@ export const makeStoreCaptainAvatar = Effect.gen(function* () {
         relativePath: id + inferImageExtension(image),
       });
     if (!id || !path) return yield* Effect.fail("Invalid captain thread id.");
-    yield* fileSystem.writeFile(path, bytes, { flag: "wx" });
-    return id;
+    return { id, path, bytes };
   });
 });
 

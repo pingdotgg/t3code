@@ -54,6 +54,23 @@ export const captainMenuState = (
       ? false
       : undefined;
 
+/** A later edit from either menu supersedes an unfinished decode. Undefined skips the write. */
+export async function prepareCaptainAvatar(
+  ref: ScopedThreadRef,
+  read: (() => Promise<string | null | undefined>) | null,
+) {
+  const edit = ThreadUndo.begin("captain-avatar", threadKey(ref));
+  try {
+    const avatar = read ? await read() : null;
+    return edit.isCurrent() ? avatar : undefined;
+  } catch (cause) {
+    if (edit.isCurrent()) throw cause;
+    return undefined;
+  } finally {
+    edit.finish();
+  }
+}
+
 export function captainAvatarMenu(captain: ThreadCaptain | null | undefined, resolve: M) {
   if (!captain) return [];
   const change = {

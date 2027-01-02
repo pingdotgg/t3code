@@ -7,6 +7,7 @@ import {
   createPendingThreadOrder,
   createThreadMovePlanner,
   threadDropLifecycle,
+  threadReorderLifecycle,
   type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
 import { canSnooze, resolveCustomSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -826,10 +827,7 @@ export async function moveThread(input: Thread, direction: ThreadMoveDestination
     ),
   })(threadKey(thread), direction);
   if (assignments === null) return false;
-  const lifecycle = threadDropLifecycle(thread, section, nowIso);
-  const crossSection = !ordered.some(
-    (row) => row.id === thread.id && row.environmentId === thread.environmentId,
-  );
+  const { lifecycle, crossSection } = threadReorderLifecycle(thread, section, nowIso, ordered);
   const shellByKey = new Map(shells.map((shell) => [threadKey(shell), shell]));
   for (const assignment of assignments) {
     const target = shellByKey.get(assignment.id);

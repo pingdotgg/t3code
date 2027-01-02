@@ -176,12 +176,11 @@ export function createThreadMovePlanner(input: ThreadMoveInput) {
   if (input.section !== "active" || !input.captainCount) return createShelfMovePlanner(input);
   const captains = input.ordered.slice(0, input.captainCount);
   const active = input.ordered.slice(input.captainCount);
-  const captainIds = new Set(captains.map(rowId));
-  // Also route a returning captain (unpin, wake or reopen) to its own shelf.
-  for (const row of input.allThreads ?? []) {
-    if (row.captain) captainIds.add(rowId(row));
-  }
-  for (const row of active) if (row.captain) captainIds.delete(rowId(row));
+  // A returning captain joins its group in Active if an ordinary member is already there.
+  const candidates = input.allThreads?.filter((row) => row.captain) ?? captains;
+  const members = active.filter((row) => row.group && !row.captain);
+  const { captainThreads } = captainsFirst([...candidates, ...members], true, true);
+  const captainIds = new Set(captainThreads.map(rowId));
   const planCaptains = createShelfMovePlanner({ ...input, ordered: captains });
   const planActive = createShelfMovePlanner({ ...input, ordered: active });
   return (movedId: string, direction: ThreadMoveDestination) => {
@@ -483,7 +482,9 @@ export function threadArrangementPreviewTops(input: {
   placePinnedGroups(placed, active);
   const followers = sortPinnedThreadsByOrderKey(placed).filter((thread) => thread.pinnedAt == null);
   const pinned = adjacentGroupMembers([...ordered, ...followers]);
-  const tops = new Map(pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]));
+  const tops = new Map<string, number | null>(
+    pinned.map((thread, i) => [rowId(thread), headerHeight + i * rowHeight]),
+  );
   if (reorderingPins) return tops;
 
   const activeTop = headerHeight + pinned.length * rowHeight;
@@ -515,7 +516,8 @@ export function threadArrangementPreviewTops(input: {
     input.captainsShelfEnabled === true && !input.boringSidebarEnabled,
   );
   const extraHeader = captainCount > 0 ? headerHeight : 0;
-  if (captainCount > 0) tops.set("captains", activeTop);
+  // A missing entry uses the drag gap. Hide a disappearing header instead of shifting it onto Active.
+  tops.set("captains", captainCount > 0 ? activeTop : null);
   tops.set("active", activeTop + extraHeader + captainCount * rowHeight);
   displayed.forEach((thread, i) =>
     tops.set(
@@ -598,6 +600,22 @@ export function threadDropLifecycle(
     unsettle: thread.settledOverride === "settled",
     unsnooze: effectiveSnoozed(thread, { now }),
   };
+}
+
+/** A queued reply can put a still-settled thread in Active. Reopening changes its order anchor. */
+export function threadReorderLifecycle(
+  thread: EnvironmentThreadShell,
+  section: "pinned" | "active",
+  now: string,
+  ordered: readonly EnvironmentThreadShell[],
+) {
+  const lifecycle = threadDropLifecycle(thread, section, now);
+  const crossSection =
+    lifecycle.unpin ||
+    lifecycle.unsettle ||
+    lifecycle.unsnooze ||
+    !ordered.some((row) => row.id === thread.id && row.environmentId === thread.environmentId);
+  return { lifecycle, crossSection };
 }
 
 export type ThreadDragSection = "pinned" | "active" | "snoozed" | "settled";
