@@ -2455,6 +2455,7 @@ export const layer: Layer.Layer<
                       runId: input.run.id,
                       activeAttemptId: input.attempt.id,
                       expectedLastRunOrdinal: input.run.ordinal,
+                      ownerLostBefore: yield* Ref.get(providerThreadOwnerLost),
                     },
                   }
                 : {

@@ -87,6 +87,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
+import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 
 const {
   layerDatabase,
@@ -2155,13 +2156,14 @@ describe("EventSinkV2 background roster before a newer turn", () => {
       });
       const writeFromOldRun = (
         suffix: string,
-        pendingBackgroundTasks: ReadonlyArray<typeof task>,
+        pendingBackgroundTasks: OrchestrationV2ProviderThread["pendingBackgroundTasks"],
       ) =>
         eventSink.writeIfProviderThreadOwner({
           providerThreadId,
           runId: oldRun.id,
           activeAttemptId: oldAttemptId,
           expectedLastRunOrdinal: 1,
+          ownerLostBefore: true,
           events: [
             providerThreadUpdatedEvent(`event:roster-before-turn:${suffix}`, {
               ...claimed,
@@ -2180,6 +2182,12 @@ describe("EventSinkV2 background roster before a newer turn", () => {
       assert.deepEqual(cleared?.pendingBackgroundTasks, []);
       assert.equal(cleared?.lastRunOrdinal, 2);
       assert.equal(cleared?.status, "active");
+
+      const { queries, trace } = traceSqlRouting();
+      assert.isTrue((yield* writeFromOldRun("listed", [task])).committed);
+      const { runId: _, ...unstamped } = task;
+      assert.isFalse((yield* writeFromOldRun("same", [unstamped]).pipe(trace)).committed);
+      assert.isTrue((yield* writeFromOldRun("clear-again", [])).committed);
 
       yield* eventSink.write({
         events: [
@@ -2203,9 +2211,18 @@ describe("EventSinkV2 background roster before a newer turn", () => {
           },
         ],
       });
-      assert.isFalse((yield* writeFromOldRun("late", [task])).committed);
+      assert.isFalse((yield* writeFromOldRun("late", [task]).pipe(trace)).committed);
+      assert.deepEqual([...new Set(queries.map((row) => row.connection))], ["reader"]);
       assert.deepEqual((yield* stored)?.pendingBackgroundTasks, []);
-    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+    }).pipe(
+      Effect.provide(
+        EventSink.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(EventStore.layer, ProjectionStore.layer)),
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerReaderDatabase),
+        ),
+      ),
+    ),
   );
 });
 
