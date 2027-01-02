@@ -79,7 +79,7 @@ function shell(
   };
 }
 
-it("ranks thread mentions like the palette and leaves out subagent, remote-delegate, and departed threads", () => {
+it("ranks thread mentions like the palette and includes pinned delegates and tasks left by a move", () => {
   const delegatedFrom = {
     environmentId: EnvironmentId.make("env-parent"),
     threadId: ThreadId.make("parent"),
@@ -100,6 +100,10 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
         },
       }),
       shell("remote-delegate", "Model task", { delegatedFrom }),
+      shell("pinned-delegate", "Model judge", {
+        delegatedFrom,
+        pinnedAt: "2026-10-02T00:00:00.000Z",
+      }),
       shell("left-by-parent", "Remodel the kitchen", { delegatedFrom, parentMoved: true }),
       shell("settled-left-by-parent", "Model kitchen", {
         delegatedFrom,
@@ -124,6 +128,7 @@ it("ranks thread mentions like the palette and leaves out subagent, remote-deleg
     now: Date.parse("2026-10-23T00:00:00.000Z"),
   });
   expect(items.map((item) => item.thread.threadId)).toEqual([
+    "pinned-delegate",
     "word",
     "newer-mid-word",
     "left-by-parent",

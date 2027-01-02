@@ -75,7 +75,7 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
 
 /**
  * Whether a thread shows under its parent rather than in thread lists: a
- * subagent, a side chat, or a task a linked environment delegated here whose parent the
+ * subagent, a side chat, or an unpinned task a linked environment delegated here whose parent the
  * client lists (`delegatedUnderParent`, by thread key). A task whose parent
  * the client cannot list stays in the lists, so its work is never out of reach.
  */
@@ -155,14 +155,14 @@ function leftByMove(
   return false;
 }
 
-// Subagents, side chats and tasks delegated from a listed parent have no list row,
+// Subagents, side chats and unpinned tasks delegated from a listed parent have no list row,
 // so an open one is represented by its nearest listed ancestor. A broken chain
 // (missing, archived or moved parent, cycle) resolves to the thread itself, which then matches no row.
 export function resolveListedAncestorThreadRef(
   ref: ScopedThreadRef,
   threads: readonly Pick<
     EnvironmentThreadShell,
-    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "parentMoved"
+    "id" | "environmentId" | "lineage" | "delegatedFrom" | "archivedAt" | "parentMoved" | "pinnedAt"
   >[],
 ): ScopedThreadRef {
   const findThread = (target: ScopedThreadRef) =>
@@ -177,7 +177,7 @@ export function resolveListedAncestorThreadRef(
     if (!isListedThreadLineage(thread.lineage)) {
       if (thread.lineage.parentThreadId === null) return ref;
       parent = { environmentId: thread.environmentId, threadId: thread.lineage.parentThreadId };
-    } else if (thread.delegatedFrom != null) {
+    } else if (thread.delegatedFrom != null && thread.pinnedAt == null) {
       parent = {
         environmentId: thread.delegatedFrom.environmentId,
         threadId: thread.delegatedFrom.threadId,
@@ -717,8 +717,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-threads:${environmentId}`)),
   );
 
-  // The thread a delegated task shows under and rolls up to. A move leaves the task's record on
-  // the departed copy, never on the continuation, so from then on the task stands on its own.
+  // A move leaves the task's record on the departed copy, never on the continuation.
   const delegatingParent = (get: Atom.AtomContext, thread: OrchestrationV2ThreadShell) => {
     const parent = thread.delegatedFrom;
     if (parent == null) return undefined;
@@ -732,6 +731,10 @@ export function createEnvironmentThreadShellAtoms(input: {
       : parent;
   };
 
+  // Pinning gives the task its own row and badges. Its parent chat can still answer requests.
+  const parentForTaskRow = (get: Atom.AtomContext, thread: OrchestrationV2ThreadShell) =>
+    thread.pinnedAt == null ? delegatingParent(get, thread) : undefined;
+
   // Parents with a task at work on another connected environment.
   const EMPTY_REMOTE_WORK: ReadonlySet<string> = new Set();
   let previousRemoteWork: ReadonlySet<string> = EMPTY_REMOTE_WORK;
@@ -740,7 +743,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       if (get(input.connectionPhaseAtom(environmentId)) !== "connected") continue;
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        const parent = delegatingParent(get, thread);
+        const parent = parentForTaskRow(get, thread);
         if (
           parent &&
           parent.environmentId !== environmentId &&
@@ -876,7 +879,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     >();
     for (const runsIn of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       for (const thread of get(environmentThreadsAtom(runsIn))) {
-        const from = delegatingParent(get, thread);
+        const from = parentForTaskRow(get, thread);
         if (from === undefined || from.environmentId === runsIn) continue;
         const task = { runsIn, thread, parentThreadId: from.threadId };
         const tasks = tasksByDelegator.get(from.environmentId);
@@ -1573,7 +1576,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     const next = new Set<string>();
     for (const environmentId of environmentIds) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
-        const parent = delegatingParent(get, thread);
+        const parent = parentForTaskRow(get, thread);
         if (
           parent !== undefined &&
           environmentIds.has(parent.environmentId) &&

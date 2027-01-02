@@ -180,12 +180,13 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
 }
 
 export function isFoundUnderParent(thread: {
-  readonly [Key in "delegatedFrom" | "parentMoved" | "settledOverride"]?:
+  readonly [Key in "delegatedFrom" | "parentMoved" | "settledOverride" | "pinnedAt"]?:
     | EnvironmentThreadShell[Key]
     | undefined;
 }): boolean {
   return (
     thread.delegatedFrom != null &&
+    thread.pinnedAt == null &&
     (thread.parentMoved !== true || thread.settledOverride === "settled")
   );
 }
@@ -217,14 +218,15 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
 
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies. An unsettled delegate whose parent moved away
- * has no other place, so search finds it.
+ * threads, subagents, side chats, workflow steps, and departed handoff copies.
+ * Search lists a delegated task if it is pinned or if its parent moved away
+ * while the task remains unsettled.
  */
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+      readonly pinnedAt?: EnvironmentThreadShell["pinnedAt"] | undefined;
       readonly parentMoved?: EnvironmentThreadShell["parentMoved"];
       readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
     },

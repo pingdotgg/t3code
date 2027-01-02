@@ -230,12 +230,18 @@ describe("searchThreadList", () => {
   });
 });
 
-it("filters out subagents, remote delegates, side chats, workflow steps, archived, and departed threads", () => {
+it("filters out subagents, unpinned delegates, side chats, workflow steps, archived, and departed threads", () => {
   const listedLineage = {
     rootThreadId: ThreadId.make("root"),
     parentThreadId: null,
     relationshipToParent: null,
   } as const;
+  const delegate = {
+    id: "remote-delegate",
+    archivedAt: null,
+    lineage: listedLineage,
+    delegatedFrom: { environmentId: envB, threadId: ThreadId.make("parent"), title: "Parent" },
+  };
   const rows = [
     { id: "ok", archivedAt: null, lineage: listedLineage },
     { id: "archived", archivedAt: "2026-10-01T00:00:00.000Z", lineage: listedLineage },
@@ -263,16 +269,8 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
       archivedAt: null,
       lineage: { ...listedLineage, workflowStep: true },
     },
-    {
-      id: "remote-delegate",
-      archivedAt: null,
-      lineage: listedLineage,
-      delegatedFrom: {
-        environmentId: envB,
-        threadId: ThreadId.make("parent"),
-        title: "Parent",
-      },
-    },
+    { ...delegate, pinnedAt: null },
+    { ...delegate, id: "pinned-delegate", pinnedAt: "2026-10-01T00:00:00.000Z" },
     { id: "stale-copy", archivedAt: null, lineage: listedLineage },
     {
       id: "moved-here",
@@ -298,7 +296,11 @@ it("filters out subagents, remote delegates, side chats, workflow steps, archive
     id: ThreadId.make(row.id),
     environmentId: row.id === "moved-here" ? envB : envA,
   }));
-  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual(["ok", "moved-here"]);
+  expect(filterSearchableThreads(threads).map((thread) => thread.id)).toEqual([
+    "ok",
+    "pinned-delegate",
+    "moved-here",
+  ]);
 });
 
 it("skips environments outside projectIdsByEnvironment", () => {
