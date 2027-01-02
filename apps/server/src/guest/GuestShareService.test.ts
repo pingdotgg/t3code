@@ -1405,24 +1405,45 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     yield* sentItem("item:later-image");
     assert.equal((yield* Effect.flip(guestShares.media(session, later))).reason, "unavailable");
 
-    // A share keeps a bounded number of image replies: the newest, not the ones sent longest ago.
+    // Past the limit a share keeps only the host images of its oldest image replies, so the
+    // page still loads them, and an edit still withdraws them.
     const last = GuestShareService.SENT_IMAGE_REPLIES_LIMIT - 1;
     yield* eventSink.write({
-      events: Array.from({ length: GuestShareService.SENT_IMAGE_REPLIES_LIMIT }, (_, index) =>
+      events: [
         item(
-          `item:flood-${index}`,
-          index + 700,
-          { type: "assistant_message", text: `![Later](${later})` },
+          "item:early",
+          699,
+          { type: "assistant_message", text: `![Early](${unnamed})` },
           inFork,
         ),
-      ),
+        ...Array.from({ length: GuestShareService.SENT_IMAGE_REPLIES_LIMIT }, (_, index) =>
+          item(
+            `item:flood-${index}`,
+            index + 700,
+            { type: "assistant_message", text: `![Later](${later})` },
+            inFork,
+          ),
+        ),
+      ],
     });
     yield* sentItem(`item:flood-${last}`);
-    assert.deepStrictEqual(yield* guestShares.media(session, later), {
-      path: later,
-      mimeType: "image/png",
+    for (const path of [shot, fileUrl, unnamed, later]) {
+      assert.deepStrictEqual(yield* guestShares.media(session, path), {
+        path,
+        mimeType: "image/png",
+      });
+    }
+    assert.equal((yield* Effect.flip(guestShares.media(session, page))).reason, "unavailable");
+    yield* eventSink.write({
+      events: [
+        {
+          ...item("item:early", 699, { type: "assistant_message", text: "Gone." }, inFork),
+          id: EventId.make("event:early-edited"),
+        },
+      ],
     });
-    assert.equal((yield* Effect.flip(guestShares.media(session, shot))).reason, "unavailable");
+    yield* sentItem("item:early");
+    assert.equal((yield* Effect.flip(guestShares.media(session, unnamed))).reason, "unavailable");
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

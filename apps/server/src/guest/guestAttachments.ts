@@ -86,6 +86,16 @@ export function repliesShowImage<Reply extends { readonly text: string }>(
   );
 }
 
+/** The host images among a reply's image sources: all of the reply a media request needs. */
+export const hostImagePaths = (sources: ReadonlyArray<string>): ReadonlyArray<string> => [
+  ...new Set(
+    sources.flatMap((source) => {
+      const path = markdownDestinationHostPath(source);
+      return path !== null && guestHostImageType(path) !== null ? [path] : [];
+    }),
+  ),
+];
+
 /**
  * Control characters and separators would break the name in headers and on disk, and direction
  * overrides would let `invoice\u202Efdp.exe` show as a PDF.
