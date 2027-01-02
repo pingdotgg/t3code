@@ -211,6 +211,10 @@ export type PaletteAction =
   | { readonly _tag: "OpenExternalUrl"; readonly url: string }
   /** A new project's "Create private repository" option, switched on or off. */
   | { readonly _tag: "ToggleNewProjectPublish" }
+  /** A new project's machine row: the project goes there instead. */
+  | { readonly _tag: "SwitchNewProjectEnvironment"; readonly environmentId: EnvironmentId }
+  /** apps/web's "Add existing project": the machine's add-project sources. */
+  | { readonly _tag: "AddExistingProject"; readonly environmentId: EnvironmentId }
   | { readonly _tag: "Submenu"; readonly submenu: string }
   /** A folder row or `..` while a path is typed: the field becomes `query`, and stays open. */
   | { readonly _tag: "BrowseTo"; readonly query: string }
@@ -358,6 +362,16 @@ export interface PaletteItem {
   readonly checked?: boolean | undefined;
   /** An option switched on or off, drawn as a checkbox at the row's end, as apps/web's. */
   readonly toggled?: boolean | undefined;
+  /** apps/web's host picker beside "Create private repository", when two or more hosts offer one. */
+  readonly hostPicker?:
+    | {
+        readonly value: SourceControlProviderKind;
+        readonly hosts: ReadonlyArray<{
+          readonly kind: SourceControlProviderKind;
+          readonly label: string;
+        }>;
+      }
+    | undefined;
   /** Muted text after the title, such as "Current" on the theme in use. */
   readonly trailing?: string | undefined;
   readonly shortcut?: string | undefined;
@@ -1264,6 +1278,12 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       caps.projectOrganization.includes(member.environmentId),
     );
   const newProjectEnvironments = newProjectEnvironmentsOf(input);
+  const newProjectDefault = newProjectEnvironments.toSorted(
+    (left, right) =>
+      Number(right.primary) - Number(left.primary) ||
+      left.label.localeCompare(right.label) ||
+      left.id.localeCompare(right.id),
+  )[0];
   const wslEnvironment = sortedEnvironments(input).find((environment) => environment.wsl === true);
   const rows: ReadonlyArray<PaletteItem | false> = [
     hasProjects &&
@@ -1344,16 +1364,12 @@ function actionItems(input: PaletteContext): ReadonlyArray<PaletteItem> {
       id: "action:new-project",
       label: m(msg("New project")),
       keywords: ["new project", "create project", "empty", "repository", "repo", "git init"],
-      action:
-        newProjectEnvironments.length > 1
-          ? { _tag: "Submenu", submenu: "new-project" }
-          : {
-              _tag: "EnterInput",
-              mode: "new-project",
-              ...(newProjectEnvironments[0]?.primary === false
-                ? { environmentId: newProjectEnvironments[0].id }
-                : {}),
-            },
+      // apps/web opens on the primary, else the first by name; its rows switch the machine.
+      action: {
+        _tag: "EnterInput",
+        mode: "new-project",
+        ...(newProjectDefault?.primary === false ? { environmentId: newProjectDefault.id } : {}),
+      },
     },
     {
       id: "action:add-project",
@@ -1722,7 +1738,9 @@ const isSearchSubmenu = (submenu: string) => submenu === "files" || submenu === 
 
 /** The connected environments, this device first, as apps/web orders its environment picker. */
 // apps/web's add-project environment order: pinned first, then the primary, then by name.
-function sortedEnvironments(input: PaletteContext): ReadonlyArray<PaletteEnvironment> {
+function sortedEnvironments(
+  input: Pick<PaletteContext, "environments" | "heldEnvironmentOrder">,
+): ReadonlyArray<PaletteEnvironment> {
   const held = input.heldEnvironmentOrder ?? [];
   const heldIndex = (environment: PaletteEnvironment) => {
     const index = held.indexOf(environment.id);
@@ -1738,7 +1756,9 @@ function sortedEnvironments(input: PaletteContext): ReadonlyArray<PaletteEnviron
   );
 }
 
-const newProjectEnvironmentsOf = (input: PaletteContext) =>
+export const newProjectEnvironmentsOf = (
+  input: Pick<PaletteContext, "environments" | "heldEnvironmentOrder" | "caps">,
+) =>
   sortedEnvironments(input).filter((environment) =>
     input.caps.newProjects.includes(environment.id),
   );
@@ -1949,20 +1969,6 @@ function submenuGroups(input: PaletteContext, submenu: string): ReadonlyArray<Pa
     }
     case "add-project":
       return addProjectGroups(input);
-    case "new-project":
-      return [
-        {
-          id: "environments",
-          label: m(msg("Environments")),
-          items: newProjectEnvironmentsOf(input).map((environment) =>
-            environmentItem(input, environment, `new-project:${environment.id}`, {
-              _tag: "EnterInput",
-              mode: "new-project",
-              environmentId: environment.id,
-            }),
-          ),
-        },
-      ];
     case "theme":
       return [{ id: "themes", label: m(msg("Change theme")), items: themeItems(input) }];
     case "appearance":
@@ -2032,8 +2038,6 @@ export function submenuTitle(submenu: string | null, resolve: M = mSource): stri
       return resolve(msg("Move to project…"));
     case "add-project":
       return resolve(msg("Add project"));
-    case "new-project":
-      return resolve(msg("New project"));
     case "theme":
       return resolve(msg("Change theme"));
     case "appearance":
@@ -2424,23 +2428,48 @@ export function cloneUrlStep(
 }
 
 /**
- * apps/web's new-project Options group: create a private repository on the first signed-in host
- * that can hold one, named for the project's folder. None without such a host or a projects root.
+ * apps/web's new-project rows: the machines it can go on, the "Create private repository" option
+ * on the picked host, and "Add existing project".
  */
-export function newProjectOptionGroups(input: {
+export function newProjectGroups(input: {
   readonly targets: ReadonlyArray<NewProjectPublishTarget>;
   readonly publishes: boolean;
+  readonly publishKind: SourceControlProviderKind | null;
   readonly name: string;
   readonly newProjectsRoot: string | undefined;
+  /** The machines with a folder for new projects, in the environment picker's order. */
+  readonly environments: ReadonlyArray<PaletteEnvironment>;
+  readonly environmentId: EnvironmentId | null;
   readonly resolve?: M | undefined;
 }): ReadonlyArray<PaletteGroup> {
   const m = input.resolve ?? mSource;
-  const target = getNewProjectPublishTarget(input.targets, null);
-  if (target === null || input.newProjectsRoot === undefined) return [];
-  const host = sourceControlProviderName(target.definition.kind);
-  const name = input.name.trim();
-  return [
-    {
+  const groups: Array<PaletteGroup> = [];
+  const selected = input.environments.find((environment) => environment.id === input.environmentId);
+  if (input.environments.length > 1 || (selected === undefined && input.environments.length > 0)) {
+    groups.push({
+      id: "new-project-machines",
+      label: m(msg("Environments")),
+      items: input.environments.map((environment) => ({
+        id: `new-project:environment:${environment.id}`,
+        label: environment.label,
+        description: environment.primary ? m(msg("This device")) : environment.id,
+        keywords: [environment.id, environment.primary ? "this device" : ""],
+        checked: environment.id === input.environmentId,
+        action: { _tag: "SwitchNewProjectEnvironment", environmentId: environment.id },
+        pin: {
+          _tag: "Environment",
+          environmentId: environment.id,
+          name: environment.label,
+          pinned: environment.pinned === true,
+        },
+      })),
+    });
+  }
+  const target = getNewProjectPublishTarget(input.targets, input.publishKind);
+  if (target !== null && input.newProjectsRoot !== undefined) {
+    const host = sourceControlProviderName(target.definition.kind);
+    const name = input.name.trim();
+    groups.push({
       id: "new-project-options",
       label: m(msg("Options")),
       items: [
@@ -2460,11 +2489,38 @@ export function newProjectOptionGroups(input: {
           descriptionBelow: true,
           keywords: [],
           toggled: input.publishes,
+          ...(input.targets.length > 1
+            ? {
+                hostPicker: {
+                  value: target.definition.kind,
+                  hosts: input.targets.map((candidate) => ({
+                    kind: candidate.definition.kind,
+                    label: sourceControlProviderName(candidate.definition.kind),
+                  })),
+                },
+              }
+            : {}),
           action: { _tag: "ToggleNewProjectPublish" },
         },
       ],
-    },
-  ];
+    });
+  }
+  if (input.environmentId !== null) {
+    groups.push({
+      id: "new-project-existing",
+      label: "",
+      items: [
+        {
+          id: "new-project:existing",
+          label: m(msg("Add existing project")),
+          description: m(msg("Open a folder or clone a repository")),
+          keywords: [],
+          action: { _tag: "AddExistingProject", environmentId: input.environmentId },
+        },
+      ],
+    });
+  }
+  return groups;
 }
 
 export function addProjectOperation(

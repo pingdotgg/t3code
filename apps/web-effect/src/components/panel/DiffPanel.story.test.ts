@@ -411,6 +411,35 @@ it("a Changes row opens its checkout, keeping a base only there; the thread fold
   keepSaves();
 });
 
+it("the same file folds apart in two checkouts, as apps/web keys folds by repository", () => {
+  const s = start(worktreeProps);
+  s.loaded("vcsStatus", status(true))
+    .loaded("context", worktreeContext())
+    .loaded("reachable", {
+      ...apiTaskFolder,
+      taskFolder: { ...apiTaskFolder.taskFolder, projectIsWorktree: true },
+    })
+    .loaded("gitDiff", preview());
+  const keep = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  s.send(DiffPanelMessage.ToggledCollapseAll());
+  keep();
+  const threadFolds = { ...s.model.collapsed };
+  assert.lengthOf(Object.keys(threadFolds), 1);
+
+  s.send(
+    DiffPanelMessage.RequestedOpenChanges({ repositoryPath: "/project/api", scope: "branch" }),
+  );
+  s.loaded("gitDiff", preview());
+  keep();
+  s.send(DiffPanelMessage.ToggledCollapseAll());
+  keep();
+  // The api checkout's src/a.ts got a fold of its own; the thread folder's kept its state.
+  assert.lengthOf(Object.keys(s.model.collapsed), 2);
+  assert.deepInclude(s.model.collapsed, threadFolds);
+});
+
 it("a base picked in the checkout a plain folder shows by default is saved with that checkout, as apps/web", () => {
   const s = start(worktreeProps);
   s.loaded("vcsStatus", status(false))

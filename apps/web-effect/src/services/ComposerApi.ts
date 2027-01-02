@@ -688,6 +688,8 @@ export const DraftRefPage = Schema.Struct({
   refs: Schema.Array(DraftRef),
   /** Where the next page starts; null once every ref is listed. */
   nextCursor: Schema.NullOr(Schema.Number),
+  /** How many refs the search finds in all, for "Showing N of M refs". */
+  totalCount: Schema.Number,
 });
 export type DraftRefPage = typeof DraftRefPage.Type;
 
@@ -1823,6 +1825,7 @@ const make = Effect.gen(function* () {
       Effect.map((result): DraftRefPage => ({
         refs: result.refs.map(draftRefOf),
         nextCursor: result.nextCursor,
+        totalCount: result.totalCount,
       })),
       Effect.orElseSucceed(() => null),
       Effect.withSpan("ComposerApi.listDraftRefPage"),

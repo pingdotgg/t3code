@@ -498,10 +498,13 @@ export class ThreadApi extends Context.Service<
     readonly refreshVcsStatus: (cwd: string) => Effect.Effect<void>;
     /** Re-reads the folder's local status: the branch checked out now, or null if unknown. */
     readonly checkedOutBranch: (cwd: string) => Effect.Effect<string | null>;
-    /** `withFiles` asks for the working tree's file list, which statuses leave out otherwise. */
+    /**
+     * `withFiles` asks for the working tree's file list, which statuses leave out otherwise.
+     * `includeRemote: false` reads the remote and pull request only from the server's cache.
+     */
     readonly vcsStatus: (
       cwd: string,
-      options?: { readonly withFiles?: boolean },
+      options?: { readonly withFiles?: boolean; readonly includeRemote?: boolean },
     ) => Stream.Stream<VcsStatusResult, Environments.RpcUnavailableError>;
     /** `threadId` null for a new-thread draft's folder, which no thread owns yet. */
     readonly runGitAction: (input: {
@@ -1751,6 +1754,7 @@ const make = Effect.gen(function* () {
               environmentId: environment,
               cwd,
               ...(options?.withFiles === true ? { omitWorkingTreeFiles: false } : {}),
+              ...(options?.includeRemote === false ? { includeRemote: false } : {}),
             })
             // The service resubscribes on a new session; the last status stays shown meanwhile.
             .pipe(Stream.catchCause(() => Stream.never)),

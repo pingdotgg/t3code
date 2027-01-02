@@ -1,6 +1,7 @@
 import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderUploadFeedbackError } from "@t3tools/contracts/provider";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import * as Component from "effect/ui/Component";
@@ -335,6 +336,130 @@ it.effect(
             sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
             capabilities: { ...DEFAULT_CAPABILITIES, createWorktreeAhead: true },
             serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, fastWorktreeCheckout: true } },
+          },
+        }),
+      ),
+    ),
+);
+
+/** A ref list whose first `failures` reads fail, then lists `main` and `feature` of 5 refs. */
+const flakyRefs = (failures: number) => {
+  let left = failures;
+  return {
+    [WS_METHODS.vcsListRefs]: (input: { readonly cwd: string }) => {
+      if (left > 0) {
+        left -= 1;
+        return Effect.fail(
+          new GitCommandError({
+            operation: "listRefs",
+            command: "git for-each-ref",
+            cwd: input.cwd,
+            detail: "Git is busy.",
+          }),
+        );
+      }
+      return Effect.succeed({
+        isRepo: true,
+        hasPrimaryRemote: true,
+        refs: [
+          { name: "main", current: true, isDefault: true, worktreePath: null },
+          { name: "feature", current: false, isDefault: false, worktreePath: null },
+        ],
+        nextCursor: 2,
+        totalCount: 5,
+      });
+    },
+  };
+};
+
+it.effect(
+  "the new-thread branch picker says when its refs could not load, then how many of them show once a retry reads them, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedNewThreadView, workspaceProps);
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-slot", "composer-context-strip"),
+          HtmlLocator.role("button", { name: /^Branch:/ }),
+        ),
+      );
+      yield* play.expect(Locator.text("Could not load refs.")).toExist();
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(Locator.text("Showing 2 of 5 refs")).toExist();
+      yield* play.expect(Locator.text("Could not load refs.")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/new",
+          primary: { sourceControl: { vcs: CLEAN_MAIN_CHECKOUT }, answers: flakyRefs(1) },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a first New worktree send waits out a failed ref lookup and starts from the default branch it then finds, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(HostedNewThreadView, workspaceProps);
+      yield* play.expect(workspaceShows("New worktree")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+      assert.lengthOf(server.commands.launches, 0);
+      yield* play
+        .expect(Locator.text("Select a base branch before sending in New worktree mode."))
+        .toBeAbsent();
+
+      yield* TestClock.adjust("1 second");
+      yield* play
+        .expect(Locator.text("Select a base branch before sending in New worktree mode."))
+        .toBeAbsent();
+      assert.deepStrictEqual(
+        server.commands.launches.map((input) => input.workspaceStrategy),
+        [{ type: "worktree", baseRef: "main", startFromOrigin: true }],
+      );
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/new",
+          primary: {
+            sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+            serverConfig: {
+              settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+            },
+            answers: flakyRefs(1),
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a first New worktree send stops waiting for refs that never load after 5 seconds, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedNewThreadView, workspaceProps);
+      const missingBase = Locator.text("Select a base branch before sending in New worktree mode.");
+      yield* play.expect(workspaceShows("New worktree")).toExist();
+      yield* play.mounted(MountPromptEditor, edited("Ship it"));
+      yield* play.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
+      yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
+      yield* TestClock.adjust("4 seconds");
+      yield* play.expect(missingBase).toBeAbsent();
+      yield* TestClock.adjust("1 second");
+      yield* play.expect(missingBase).toExist();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/new",
+          primary: {
+            sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
+            serverConfig: {
+              settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
+            },
+            answers: flakyRefs(Number.POSITIVE_INFINITY),
           },
         }),
       ),

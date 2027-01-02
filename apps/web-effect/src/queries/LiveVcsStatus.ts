@@ -20,6 +20,8 @@ export class LiveVcsStatus extends Query.StreamService<LiveVcsStatus>()("vcs/Liv
     environmentId: EnvironmentId,
     cwd: Schema.String,
     withFiles: Schema.optional(Schema.Boolean),
+    /** False reads the remote and pull request only from the server's cache, as apps/web's Diff. */
+    includeRemote: Schema.optional(Schema.Boolean),
     /** A new attempt reads again after a failure. */
     attempt: Schema.optional(Schema.Number),
   },
@@ -29,12 +31,15 @@ export class LiveVcsStatus extends Query.StreamService<LiveVcsStatus>()("vcs/Liv
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const route = yield* environmentRouter<ThreadApi>();
-      return ({ environmentId, cwd, withFiles }) =>
+      return ({ environmentId, cwd, withFiles, includeRemote }) =>
         route.stream(
           environmentId,
           Stream.unwrap(
             Effect.map(ThreadApi, (api) =>
-              api.vcsStatus(cwd, withFiles === true ? { withFiles } : {}),
+              api.vcsStatus(cwd, {
+                ...(withFiles === true ? { withFiles } : {}),
+                ...(includeRemote === false ? { includeRemote } : {}),
+              }),
             ),
           ),
         );

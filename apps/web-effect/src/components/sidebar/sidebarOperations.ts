@@ -15,6 +15,7 @@ import { encodeComposerContextFragment } from "@t3tools/shared/composerContextCl
 
 import { threadPath } from "../../model.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
 import { SidebarOperation } from "./sidebarSchema.ts";
 import { draftIdOfComposerKey, removeDraftSession } from "./draftSessions.ts";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -100,53 +101,64 @@ export type NewProjectPublishOutcome =
   | { readonly _tag: "Published"; readonly nameWithOwner: string }
   | { readonly _tag: "PublishFailed"; readonly message: string };
 
-/**
- * apps/web's useNewProject: makes the project on its machine, then, when asked, a private
- * repository for it on the host. A failed publish leaves the project; it says why.
- */
+/** apps/web's useNewProject: makes the project on its machine, and says where it landed. */
 export const makeNewProjectCreator = Effect.gen(function* () {
-  const root = yield* servicesNow;
+  const inEnvironment = yield* makeInEnvironment;
   const environments = yield* EnvironmentServices.EnvironmentServices;
+  return (input: { readonly environmentId: EnvironmentId | null; readonly name: string }) =>
+    Effect.flatMap(
+      input.environmentId === null ? environments.primaryId : Effect.succeed(input.environmentId),
+      (environmentId) =>
+        inEnvironment(
+          environmentId,
+          Effect.gen(function* () {
+            const server = yield* T3Server.T3Server;
+            const created = yield* server.createNewProject(input.name);
+            return { ...created, environmentId };
+          }),
+        ),
+    );
+});
+
+/**
+ * apps/web's publishNewRepository: a private repository for a new project on the host. A failed
+ * publish leaves the project; it says why.
+ */
+export const makeNewProjectPublisher = Effect.gen(function* () {
+  const inEnvironment = yield* makeInEnvironment;
   return (input: {
-    readonly environmentId: EnvironmentId | null;
-    readonly name: string;
-    readonly publish: NewProjectPublish | null;
-  }): Effect.Effect<NewProjectPublishOutcome | null, OperationError> =>
-    Effect.flatMap(environments.primaryId, (primaryId) => {
-      const environmentId = input.environmentId ?? primaryId;
-      const create = ({ server }: Services) =>
-        Effect.flatMap(server.createNewProject(input.name), ({ workspaceRoot }) => {
-          const publish = input.publish;
-          if (publish === null) return Effect.succeed(null);
-          return server
-            .publishRepository({
-              cwd: workspaceRoot,
-              provider: publish.provider,
-              repository: getNewProjectRepository(publish, workspaceRoot),
-              visibility: "private",
-            })
-            .pipe(
-              Effect.map((result): NewProjectPublishOutcome => ({
-                _tag: "Published",
-                nameWithOwner: result.repository.nameWithOwner,
-              })),
-              Effect.catch((error) =>
-                Effect.succeed<NewProjectPublishOutcome>({
-                  _tag: "PublishFailed",
-                  message:
-                    error._tag === "T3ServerRequestError" &&
-                    error.cause instanceof Error &&
-                    error.cause.message.trim().length > 0
-                      ? error.cause.message
-                      : error.message,
-                }),
-              ),
-            );
+    readonly environmentId: EnvironmentId;
+    readonly workspaceRoot: string;
+    readonly publish: NewProjectPublish;
+  }): Effect.Effect<NewProjectPublishOutcome, OperationError> =>
+    inEnvironment(
+      input.environmentId,
+      Effect.gen(function* () {
+        const server = yield* T3Server.T3Server;
+        return yield* server.publishRepository({
+          cwd: input.workspaceRoot,
+          provider: input.publish.provider,
+          repository: getNewProjectRepository(input.publish, input.workspaceRoot),
+          visibility: "private",
         });
-      return environmentId === primaryId
-        ? create(root)
-        : Effect.provide(Effect.flatMap(servicesNow, create), environments.get(environmentId));
-    });
+      }).pipe(
+        Effect.map((result): NewProjectPublishOutcome => ({
+          _tag: "Published",
+          nameWithOwner: result.repository.nameWithOwner,
+        })),
+        Effect.catch((error) =>
+          Effect.succeed<NewProjectPublishOutcome>({
+            _tag: "PublishFailed",
+            message:
+              error._tag === "T3ServerRequestError" &&
+              error.cause instanceof Error &&
+              error.cause.message.trim().length > 0
+                ? error.cause.message
+                : error.message,
+          }),
+        ),
+      ),
+    );
 });
 
 export const makeOperationRunner = Effect.gen(function* () {

@@ -187,6 +187,7 @@ type RowStep = Component.Update<
 > & {
   readonly queries: {
     readonly status: AsyncResult.AsyncResult<VcsStatusResult, unknown>;
+    readonly remoteStatus: AsyncResult.AsyncResult<VcsStatusResult, unknown>;
     readonly access: AsyncResult.AsyncResult<GitAccess, unknown>;
     readonly config: AsyncResult.AsyncResult<ServerConfig, never>;
   };
@@ -195,10 +196,17 @@ type RowStep = Component.Update<
 const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   Option.getOrNull(AsyncResult.value(result));
 
+/** The expanded row's full status once it arrives, else the local one every row reads. */
+const statusResultOf = <A, E>(queries: {
+  readonly status: AsyncResult.AsyncResult<A, E>;
+  readonly remoteStatus: AsyncResult.AsyncResult<A, E>;
+}): AsyncResult.AsyncResult<A, E> =>
+  AsyncResult.isSuccess(queries.remoteStatus) ? queries.remoteStatus : queries.status;
+
 /** apps/web runGitActionWithToast, as the details card runs its own folder's. */
 function requestGit($: RowStep, patch: Partial<RowModel>, run: GitRun, skipPrompt: boolean) {
   const plan = planGitRun({
-    status: valueOf($.queries.status),
+    status: valueOf(statusResultOf($.queries)),
     access: accessOf($.queries.access),
     running: $.model.gitProgress !== null,
     run,
@@ -230,9 +238,25 @@ export const RepositoryRow = Html.component({
     },
   },
   queries: {
+    // apps/web: local status only, since a remote read for every listed repository would fetch
+    // on a timer; an expanded row's actions read the remote too, and that status is shown then.
     status: {
       query: LiveVcsStatus,
-      args: ({ props }) => ({ environmentId: props.environmentId, cwd: props.cwd }),
+      args: ({ props }) => ({
+        environmentId: props.environmentId,
+        cwd: props.cwd,
+        includeRemote: false,
+      }),
+      restore: false,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) ? RepositoryRowMessage.ReceivedStatus() : undefined,
+    },
+    remoteStatus: {
+      query: LiveVcsStatus,
+      args: ({ props }) =>
+        props.expanded && props.showActions
+          ? { environmentId: props.environmentId, cwd: props.cwd }
+          : undefined,
       restore: false,
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? RepositoryRowMessage.ReceivedStatus() : undefined,
@@ -280,7 +304,7 @@ export const RepositoryRow = Html.component({
     update: {
       // Only a shown Changes row reads the branch diff, once per status revision.
       ReceivedStatus: ($) => {
-        const status = valueOf($.queries.status);
+        const status = valueOf(statusResultOf($.queries));
         if (status === null || !status.isRepo || !$.props.showChanges || !$.props.expanded) {
           return $;
         }
@@ -297,7 +321,7 @@ export const RepositoryRow = Html.component({
       LoadedBranchChanges: ($, { changes }) =>
         changes === null ? $ : $.evolve({ branchChanges: changes }),
       PressedChanges: ($) => {
-        const status = valueOf($.queries.status);
+        const status = valueOf(statusResultOf($.queries));
         const changes = status === null ? null : resolveChanges(status, $.model.branchChanges);
         return $.emit(
           RepositoryRowEvents.RequestedOpenChanges({
@@ -349,7 +373,7 @@ export const RepositoryRow = Html.component({
       },
       RequestedOpenChangedFile: ($, { path }) => {
         const target = changedFileTarget({
-          root: valueOf($.queries.status)?.workingTree.rootPath ?? null,
+          root: valueOf(statusResultOf($.queries))?.workingTree.rootPath ?? null,
           path,
           editors: valueOf($.queries.config)?.availableEditors ?? [],
           picked: $.props.editor,
@@ -371,7 +395,7 @@ export const RepositoryRow = Html.component({
           featureBranch &&
           featureBranchRefused(
             pending,
-            valueOf($.queries.status),
+            valueOf(statusResultOf($.queries)),
             accessOf($.queries.access),
             $.props.threadId,
             messagesFor($.reads.i18n.locale),
@@ -429,7 +453,7 @@ export const RepositoryRow = Html.component({
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const props = h.props;
-      const result = h.queries.status;
+      const result = statusResultOf(h.queries);
       const status = valueOf(result);
       const commitStatus = commitDialogStatus(h.queries.commitFiles, status);
       const access = accessOf(h.queries.access);

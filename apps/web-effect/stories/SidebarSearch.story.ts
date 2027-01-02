@@ -1,4 +1,7 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import * as Option from "effect/Option";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
@@ -289,6 +292,116 @@ it.effect(
         makePlayApp({
           url: "/",
           primary: { serverConfig: { newProjectsRoot: "/home/me/projects" } },
+        }),
+      ),
+    ),
+);
+
+const gitlabSignedIn = {
+  kind: SourceControlProviderKind.make("gitlab"),
+  label: "GitLab",
+  executable: "glab",
+  status: "available" as const,
+  version: Option.some("1.50.0"),
+  installHint: "Install the GitLab CLI",
+  detail: Option.none(),
+  auth: {
+    status: "authenticated" as const,
+    account: Option.some("tanuki"),
+    host: Option.some("gitlab.com"),
+    detail: Option.none(),
+  },
+};
+
+it.effect(
+  "a new project's private repository goes on the host picked beside it, after a Created toast, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const server = (yield* PlayServers).primary;
+      const palette = HtmlLocator.label("Command palette search");
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      yield* play.type(palette, "New project");
+      yield* play.keydown(palette, "Enter");
+      const publish = HtmlLocator.role("option", { name: "Create private repository" });
+      yield* play.expect(Locator.inside(publish, Locator.text("octocat"))).toExist();
+      yield* play.click(HtmlLocator.label("Host for the new repository"));
+      yield* play.click(HtmlLocator.role("option", { name: "GitLab" }));
+      yield* play.expect(Locator.inside(publish, Locator.text("tanuki"))).toExist();
+      yield* play.click(publish);
+      yield* play.type(palette, "My App");
+      yield* play.expect(Locator.inside(publish, Locator.text("tanuki/my-app"))).toExist();
+      yield* play.keydown(palette, "Enter");
+
+      yield* play.expect(Locator.text("Created My App")).toExist();
+      yield* play.expect(Locator.text("/home/me/projects/my-app")).toExist();
+      yield* play.expect(Locator.text("Published to GitLab", { exact: false })).toExist();
+      assert.deepStrictEqual(
+        server.sourceControl.publishes.map(({ provider, repository }) => ({
+          provider,
+          repository,
+        })),
+        [{ provider: "gitlab", repository: "tanuki/my-app" }],
+      );
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: "/",
+          primary: {
+            serverConfig: {
+              newProjectsRoot: "/home/me/projects",
+              settings: {
+                ...DEFAULT_SERVER_SETTINGS,
+                offeredSourceControlProviders: { github: true, gitlab: true },
+              },
+            },
+            sourceControl: { providers: [gitlabSignedIn] },
+          },
+        }),
+      ),
+    ),
+);
+
+it.effect(
+  "a new project lists the machines it can go on and offers to add an existing one, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      const palette = HtmlLocator.label("Command palette search");
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      yield* play.type(palette, "New project");
+      yield* play.keydown(palette, "Enter");
+      const box = HtmlLocator.role("option", { name: "Build box" });
+      yield* play.expect(Locator.text("This device")).toExist();
+      yield* play.expect(Locator.inside(box, Locator.text(buildBox))).toExist();
+      yield* play.click(box);
+      yield* play.type(palette, "Tools");
+      yield* play.keydown(palette, "Enter");
+      yield* play.expect(Locator.text("Created Tools")).toExist();
+      assert.deepStrictEqual(
+        servers.get(buildBox).projects.newProjects.map(({ name }) => name),
+        ["Tools"],
+      );
+      assert.lengthOf(servers.primary.projects.newProjects, 0);
+
+      yield* play.press("k", isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+      yield* play.type(palette, "New project");
+      yield* play.keydown(palette, "Enter");
+      yield* play.click(HtmlLocator.role("option", { name: "Add existing project" }));
+      yield* play.expect(HtmlLocator.role("option", { name: "Local folder" })).toExist();
+    }).pipe(
+      Effect.provide(
+        makePlayApp({
+          url: "/",
+          primary: { serverConfig: { newProjectsRoot: "/home/me/projects" } },
+          saved: [
+            {
+              environmentId: buildBox,
+              label: "Build box",
+              serverConfig: { newProjectsRoot: "/srv/projects" },
+            },
+          ],
         }),
       ),
     ),
