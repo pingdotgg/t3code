@@ -220,6 +220,19 @@ describe("codexUsageLimitResetAt", () => {
       codexUsageLimitResetAt({ primary: { usedPercent: 50, resetsAt: 2000000000 } }),
     ).toBeNull();
   });
+
+  it("reads the message's reset when the exhausted snapshot expired in an earlier minute", () => {
+    expect(
+      codexUsageLimitResetAt(
+        { primary: { usedPercent: 100, resetsAt: Date.parse("2026-12-22T04:17:46Z") / 1000 } },
+        {
+          message: "You’ve hit your usage limit. Try again at 5:00 PM.",
+          failedAt: DateTime.makeUnsafe("2026-12-22T06:17:57Z"),
+          zone: DateTime.zoneMakeNamedUnsafe("America/Chicago"),
+        },
+      ),
+    ).toBe("2026-12-22T23:01:00.000Z");
+  });
 });
 
 describe("codexMessageResetAt", () => {

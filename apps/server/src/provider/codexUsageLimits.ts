@@ -208,8 +208,30 @@ export function activeCodexUsageLimit(
 
 export function codexUsageLimitResetAt(
   snapshot: CodexRateLimitSnapshot | undefined,
+  /** The failure text and when Codex reported it; omit to use the snapshot only. */
+  text?: {
+    readonly message: string;
+    readonly failedAt: DateTime.Utc;
+    readonly zone: DateTime.TimeZone;
+  },
 ): string | null {
-  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+  const active = activeCodexUsageLimit(snapshot, text?.failedAt)?.resetAt;
+  if (active != null) return active;
+  if (text === undefined) return null;
+  const messageResetAt = codexMessageResetAt(text.message, text.failedAt, text.zone);
+  if (messageResetAt === null || !snapshot) return messageResetAt;
+  // The message is rounded up to the next minute, which can turn a reset that already passed into
+  // a future one. The snapshot has that reset to the second, so leave it to the snapshot.
+  const roundedUpMs = Date.parse(messageResetAt);
+  const failedMs = DateTime.toEpochMillis(text.failedAt);
+  const alreadyReset = planUsageWindows("codex", codexRateLimitsToWindows(snapshot)).some(
+    (window) => {
+      if (window.usedPercent < 100 || !window.resetsAt) return false;
+      const resetMs = Date.parse(window.resetsAt);
+      return resetMs <= failedMs && resetMs >= roundedUpMs - 60_000;
+    },
+  );
+  return alreadyReset ? null : messageResetAt;
 }
 
 const CODEX_RESET_TEXT =
