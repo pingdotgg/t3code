@@ -1014,6 +1014,48 @@ describe("readAntigravityUsage", () => {
           }),
         ]);
 
+        // 4c. Equal-signature calls where only the earlier one is in .db must match by time/model, not reverse order.
+        const earlierUsage = [...protoNumber(2, 77), ...protoNumber(3, 19)];
+        yield* seedDatabase(path.join(conversationsDir, "time-model-match.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, earlierUsage),
+                  ...protoText(19, "Gemini 4 Neon"),
+                  ...protoBytes(9, protoBytes(4, survivingStamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        yield* writeBrainLog("time-model-match", "transcript.jsonl", [
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:05:02Z",
+            model: "gemini-4-neon",
+            input_tokens: 77,
+            cache_read_tokens: 0,
+            output_tokens: 19,
+          }),
+          JSON.stringify({
+            step_index: 2,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-05T10:05:00Z",
+            model: "claude-sonnet-4-6",
+            input_tokens: 77,
+            cache_read_tokens: 0,
+            output_tokens: 19,
+          }),
+        ]);
+
         // 5. Backup copy of the same data root must deduplicate both .db and transcript-only calls.
         const backupRoot = yield* fs.realPath(yield* tempDir);
         const backupConversationsDir = path.join(backupRoot, "conversations");
@@ -1047,12 +1089,20 @@ describe("readAntigravityUsage", () => {
         const result = yield* readAntigravityUsage([conversationsDir, backupConversationsDir], 0);
         assert.deepStrictEqual(result.errors, []);
         const read = records(result);
-        // Expected: 1 surviving DB + 2 unmatched rewound/unflushed + 1 keyless DB + 2 subagent-only + 1 fallback-nonfile = 7.
-        assert.strictEqual(read.length, 7);
+        // Expected: 1 surviving DB + 2 unmatched rewound/unflushed + 1 keyless DB + 2 time-model-match + 2 subagent-only + 1 fallback-nonfile = 9.
+        assert.strictEqual(read.length, 9);
         assert.strictEqual(
           read.filter((record) => record.sessionId === "keyless-db-dup").length,
           1,
         );
+        const timeModel = read
+          .filter((record) => record.sessionId === "time-model-match")
+          .toSorted((a, b) => a.timestampMs - b.timestampMs);
+        assert.strictEqual(timeModel.length, 2);
+        assert.strictEqual(timeModel[0]?.model, "gemini-4-neon");
+        assert.strictEqual(timeModel[0]?.timestampMs, Date.parse("2026-11-04T10:05:00Z"));
+        assert.strictEqual(timeModel[1]?.model, "claude-sonnet-4-6");
+        assert.strictEqual(timeModel[1]?.timestampMs, Date.parse("2026-11-05T10:05:00Z"));
 
         const surviving = read.find(
           (record) => record.dedupeKey === "antigravity:11:resp-surviving",
@@ -1177,7 +1227,8 @@ describe("readAntigravityUsage", () => {
         assert.deepStrictEqual(afterDelete.errors, []);
         assert.deepStrictEqual(records(afterDelete), records(afterSwap));
 
-        // A data root without a conversations/ directory still counts brain transcripts once in cold & warm reads.
+        // A data root without a conversations/ directory still counts brain transcripts once,
+        // and preserves stored fallback timestamps when a timestamp-less transcript grows.
         const brainOnlyRoot = yield* fs.realPath(yield* tempDir);
         const brainOnlyLogs = path.join(
           brainOnlyRoot,
@@ -1186,25 +1237,27 @@ describe("readAntigravityUsage", () => {
           ".system_generated",
           "logs",
         );
+        const brainOnlyTranscript = path.join(brainOnlyLogs, "transcript.jsonl");
+        const day1Ms = Date.parse("2026-11-04T13:00:00Z");
+        const day2Ms = Date.parse("2026-11-05T13:00:00Z");
         yield* fs.makeDirectory(brainOnlyLogs, { recursive: true });
-        yield* fs.writeFileString(
-          path.join(brainOnlyLogs, "transcript.jsonl"),
-          `${JSON.stringify({
-            step_index: 1,
-            source: "MODEL",
-            type: "PLANNER_RESPONSE",
-            status: "DONE",
-            created_at: "2026-11-05T13:00:00Z",
-            model: "gemini-4-neon",
-            input_tokens: 333,
-            cache_read_tokens: 0,
-            output_tokens: 44,
-          })}\n`,
-        );
+        const day1Call = JSON.stringify({
+          step_index: 1,
+          source: "MODEL",
+          type: "PLANNER_RESPONSE",
+          status: "DONE",
+          model: "gemini-4-neon",
+          input_tokens: 333,
+          cache_read_tokens: 0,
+          output_tokens: 44,
+        });
+        yield* fs.writeFileString(brainOnlyTranscript, `${day1Call}\n`);
+        yield* fs.utimes(brainOnlyTranscript, day1Ms / 1000, day1Ms / 1000);
         const brainOnlyCache = makeAntigravityUsageCache();
         const brainOnlyCold = yield* readAntigravityUsage(brainOnlyRoot, 0, brainOnlyCache);
         assert.strictEqual(records(brainOnlyCold).length, 1);
         assert.strictEqual(records(brainOnlyCold)[0]?.totals.uncachedInputTokens, 333);
+        assert.strictEqual(records(brainOnlyCold)[0]?.timestampMs, day1Ms);
 
         const brainOnlyReloaded = makeAntigravityUsageCache();
         loadAntigravityUsageCache(
@@ -1217,7 +1270,17 @@ describe("readAntigravityUsage", () => {
           brainOnlyReloaded,
         );
         assert.strictEqual(records(brainOnlyWarm).length, 1);
-        assert.strictEqual(records(brainOnlyWarm)[0]?.totals.uncachedInputTokens, 333);
+        assert.strictEqual(records(brainOnlyWarm)[0]?.timestampMs, day1Ms);
+
+        // Appending USER_INPUT on a later day must not move the earlier timestamp-less call's day.
+        yield* fs.writeFileString(
+          brainOnlyTranscript,
+          `${day1Call}\n${JSON.stringify({ step_index: 2, source: "USER", type: "USER_INPUT", status: "DONE", content: "follow-up" })}\n`,
+        );
+        yield* fs.utimes(brainOnlyTranscript, day2Ms / 1000, day2Ms / 1000);
+        const brainOnlyGrown = yield* readAntigravityUsage(brainOnlyRoot, 0, brainOnlyReloaded);
+        assert.strictEqual(records(brainOnlyGrown).length, 1);
+        assert.strictEqual(records(brainOnlyGrown)[0]?.timestampMs, day1Ms);
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 });

@@ -708,6 +708,7 @@ const readBrainTranscript = Effect.fn("readBrainTranscript")(function* (
   filePath: string,
   sessionId: string,
   fallbackTimestamp: number,
+  previousFallbackTimestamps?: ReadonlyMap<string, number>,
 ) {
   return yield* Effect.acquireUseRelease(
     Effect.tryPromise({
@@ -736,7 +737,6 @@ const readBrainTranscript = Effect.fn("readBrainTranscript")(function* (
           const parsedTime =
             typeof obj["created_at"] === "string" ? Date.parse(obj["created_at"]) : Number.NaN;
           const hasTimestamp = Number.isFinite(parsedTime) && parsedTime > 0;
-          const timestampMs = hasTimestamp ? parsedTime : fallbackTimestamp;
           const rawModel = typeof obj["model"] === "string" ? modelName(obj["model"].trim()) : "";
           const model = rawModel && !/^model[_-]/.test(rawModel) ? rawModel : "";
           const modelQuality = isConcreteModel(model) ? 4 : model ? 1 : 0;
@@ -751,13 +751,16 @@ const readBrainTranscript = Effect.fn("readBrainTranscript")(function* (
             const stepPart = isNonNegativeSafeInt(obj["step_index"])
               ? String(obj["step_index"])
               : "x";
-            const baseKey = `antigravity:transcript:${sessionId}:${stepPart}:${hasTimestamp ? timestampMs : "fallback"}:${uncachedInputTokens}:${cachedInputTokens}:${outputTokens}`;
+            const baseKey = `antigravity:transcript:${sessionId}:${stepPart}:${hasTimestamp ? parsedTime : "fallback"}:${uncachedInputTokens}:${cachedInputTokens}:${outputTokens}`;
             const occurrence = seenBaseKeys.get(baseKey) ?? 0;
             seenBaseKeys.set(baseKey, occurrence + 1);
             const syntheticKey = occurrence === 0 ? baseKey : `${baseKey}:${occurrence}`;
             keys = [syntheticKey];
             dedupeKey = syntheticKey;
           }
+          const timestampMs = hasTimestamp
+            ? parsedTime
+            : (previousFallbackTimestamps?.get(dedupeKey) ?? fallbackTimestamp);
           latestTimestampMs = Math.max(latestTimestampMs ?? -Infinity, timestampMs);
           candidates.push({
             record: {
@@ -1325,9 +1328,17 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
   }
 
   // Keep `.db` records authoritative (preserving reasoningTokens, retries, and model IDs).
-  // For each brain transcript, match exact DB request keys first, then consume the session's
-  // remaining DB token signatures from the end backward so earlier rewound turns are preserved.
+  // For each brain transcript, match exact DB request keys first, then pair equal token signatures
+  // by closest valid timestamp and compatible model before falling back to reverse file order.
   const isProviderKey = (key: string) => !key.startsWith("antigravity:transcript:");
+  const matchBaseModel = (model: string): string | undefined => {
+    if (!model || model === "antigravity-unknown" || model.startsWith("antigravity-model-")) {
+      return undefined;
+    }
+    return antigravityRateModel(model).replace(/-(?:xhigh|minimal)$/, "");
+  };
+  const modelsCompatible = (a: string | undefined, b: string | undefined): boolean =>
+    a === undefined || b === undefined || a === b;
   for (const [fileIndex, { data }] of pending.entries()) {
     if (!data.isTranscript || data.candidates.length === 0) continue;
     const sessionId = data.candidates[0]!.record.sessionId;
@@ -1355,45 +1366,123 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
 
     const matchedProviderKeys = new Set<string>();
     if (availableRoots !== undefined && availableRoots.size > 0) {
-      const keyedSigs = new Map<string, number>();
-      const keylessSigs = new Map<string, number>();
+      interface UnmatchedDbGroup {
+        readonly keyed: boolean;
+        readonly timestampMs: number;
+        readonly hasTimestamp: boolean;
+        readonly model: string | undefined;
+        used: boolean;
+      }
+      const dbBySig = new Map<string, UnmatchedDbGroup[]>();
       for (const rootIndex of availableRoots) {
         const group = groups[rootIndex]!;
         const sig = tokenSignature(group.record.totals);
-        const bucket = group.keys.length > 0 ? keyedSigs : keylessSigs;
-        bucket.set(sig, (bucket.get(sig) ?? 0) + 1);
+        let bucket = dbBySig.get(sig);
+        if (bucket === undefined) {
+          bucket = [];
+          dbBySig.set(sig, bucket);
+        }
+        bucket.push({
+          keyed: group.keys.length > 0,
+          timestampMs: group.record.timestampMs,
+          hasTimestamp: group.timestampQuality > 0,
+          model: matchBaseModel(group.record.model),
+          used: false,
+        });
       }
 
-      for (let index = data.candidates.length - 1; index >= 0; index -= 1) {
+      const txSigs: Array<string | undefined> = Array.from({ length: data.candidates.length });
+      const txProviderKeys: Array<readonly string[] | undefined> = Array.from({
+        length: data.candidates.length,
+      });
+      const txModels: Array<string | undefined> = Array.from({ length: data.candidates.length });
+      const timedPairs: Array<{
+        readonly candidateIndex: number;
+        readonly dbEntry: UnmatchedDbGroup;
+        readonly timeDelta: number;
+        readonly modelCompatible: boolean;
+      }> = [];
+
+      for (let index = 0; index < data.candidates.length; index += 1) {
         if (matched[index] === 1) continue;
         const candidate = data.candidates[index]!;
         const sig = tokenSignature(candidate.record.totals);
-        // A keyed transcript call that missed exact matching must not be dropped against a
-        // differently-keyed DB row (such as an omitted retry); it can only match a keyless DB row.
+        const bucket = dbBySig.get(sig);
+        if (bucket === undefined) continue;
         const providerKeys = candidate.keys.filter(isProviderKey);
-        if (providerKeys.length > 0) {
-          if (providerKeys.some((key) => matchedProviderKeys.has(key))) {
-            matched[index] = 1;
+        const candidateModel = matchBaseModel(candidate.record.model);
+        txSigs[index] = sig;
+        txProviderKeys[index] = providerKeys;
+        txModels[index] = candidateModel;
+        if (candidate.timestampQuality === 0) continue;
+        for (const dbEntry of bucket) {
+          if (!dbEntry.hasTimestamp) continue;
+          if (providerKeys.length > 0 && dbEntry.keyed) continue;
+          timedPairs.push({
+            candidateIndex: index,
+            dbEntry,
+            timeDelta: Math.abs(candidate.record.timestampMs - dbEntry.timestampMs),
+            modelCompatible: modelsCompatible(candidateModel, dbEntry.model),
+          });
+        }
+      }
+
+      // Prefer closest valid timestamp pairs (breaking ties by model compatibility, keyed DB row,
+      // then later entry). Model compatibility stays a soft preference because Antigravity logs
+      // some worker/effort models under different aliases in transcripts vs. SQLite.
+      timedPairs.sort(
+        (a, b) =>
+          a.timeDelta - b.timeDelta ||
+          Number(b.modelCompatible) - Number(a.modelCompatible) ||
+          Number(b.dbEntry.keyed) - Number(a.dbEntry.keyed) ||
+          b.candidateIndex - a.candidateIndex,
+      );
+      for (const pair of timedPairs) {
+        if (matched[pair.candidateIndex] === 1 || pair.dbEntry.used) continue;
+        const providerKeys = txProviderKeys[pair.candidateIndex]!;
+        if (providerKeys.some((key) => matchedProviderKeys.has(key))) {
+          matched[pair.candidateIndex] = 1;
+          continue;
+        }
+        pair.dbEntry.used = true;
+        matched[pair.candidateIndex] = 1;
+        for (const key of providerKeys) matchedProviderKeys.add(key);
+      }
+
+      for (const requireCompatibleModel of [true, false]) {
+        for (let index = data.candidates.length - 1; index >= 0; index -= 1) {
+          if (matched[index] === 1) continue;
+          const sig = txSigs[index];
+          if (sig === undefined) continue;
+          const bucket = dbBySig.get(sig)!;
+          const providerKeys = txProviderKeys[index]!;
+          const candidateModel = txModels[index];
+          const acceptsModel = (entry: UnmatchedDbGroup) =>
+            !requireCompatibleModel || modelsCompatible(candidateModel, entry.model);
+          // A keyed transcript call that missed exact matching must not be dropped against a
+          // differently-keyed DB row (such as an omitted retry); it can only match a keyless DB row.
+          if (providerKeys.length > 0) {
+            if (providerKeys.some((key) => matchedProviderKeys.has(key))) {
+              matched[index] = 1;
+              continue;
+            }
+            const dbEntry = bucket.find(
+              (entry) => !entry.used && !entry.keyed && acceptsModel(entry),
+            );
+            if (dbEntry !== undefined) {
+              dbEntry.used = true;
+              matched[index] = 1;
+              for (const key of providerKeys) matchedProviderKeys.add(key);
+            }
             continue;
           }
-          const remaining = keylessSigs.get(sig) ?? 0;
-          if (remaining > 0) {
-            keylessSigs.set(sig, remaining - 1);
+          const dbEntry =
+            bucket.find((entry) => !entry.used && entry.keyed && acceptsModel(entry)) ??
+            bucket.find((entry) => !entry.used && !entry.keyed && acceptsModel(entry));
+          if (dbEntry !== undefined) {
+            dbEntry.used = true;
             matched[index] = 1;
-            for (const key of providerKeys) matchedProviderKeys.add(key);
           }
-          continue;
-        }
-        const keyedRemaining = keyedSigs.get(sig) ?? 0;
-        if (keyedRemaining > 0) {
-          keyedSigs.set(sig, keyedRemaining - 1);
-          matched[index] = 1;
-          continue;
-        }
-        const keylessRemaining = keylessSigs.get(sig) ?? 0;
-        if (keylessRemaining > 0) {
-          keylessSigs.set(sig, keylessRemaining - 1);
-          matched[index] = 1;
         }
       }
     }
@@ -1994,7 +2083,23 @@ export const readAntigravityUsage = Effect.fn("readAntigravityUsage")(function* 
       data = cached.data;
     } else {
       allCacheHit = false;
-      const read = yield* readBrainTranscript(item.path, item.sessionId, item.mtimeMs).pipe(
+      let previousFallbackTimestamps: Map<string, number> | undefined;
+      if (cached?.data?.isTranscript === true) {
+        for (const candidate of cached.data.candidates) {
+          const key = candidate.record.dedupeKey;
+          if (candidate.timestampQuality !== 0 || key === null) continue;
+          previousFallbackTimestamps ??= new Map();
+          if (!previousFallbackTimestamps.has(key)) {
+            previousFallbackTimestamps.set(key, candidate.record.timestampMs);
+          }
+        }
+      }
+      const read = yield* readBrainTranscript(
+        item.path,
+        item.sessionId,
+        item.mtimeMs,
+        previousFallbackTimestamps,
+      ).pipe(
         Effect.map((value) => ({ ok: true as const, value })),
         Effect.catch(() => {
           errors.push(item.path);
