@@ -32,6 +32,60 @@ describe("continueComposerTrigger", () => {
     );
   });
 
+  it("keeps an @ directory path open across spaces and starts fresh on a new mention", () => {
+    const queries = [
+      "app/@modal/Release",
+      "app/@modal/Release ",
+      "app/@modal/Release N",
+      "app/@modal/Release ",
+      "app/@modal/Release",
+    ];
+    expect(typeSequence(...queries.map((query) => `See @${query}`))).toMatchObject(
+      queries.map((query) => ({
+        kind: "path",
+        query,
+        rangeStart: 4,
+        rangeEnd: 5 + query.length,
+      })),
+    );
+
+    const active = continueComposerTrigger({
+      previous: null,
+      text: "See @app/@modal/Release",
+      cursor: 23,
+    })!;
+    expect(
+      continueComposerTrigger({
+        previous: { text: null, cursor: active.rangeEnd, trigger: active },
+        text: "See @app/@modal/Release N",
+        cursor: 25,
+      }),
+    ).toMatchObject({
+      kind: "path",
+      query: "app/@modal/Release N",
+      searchQuery: "app/@modal/Release",
+      rangeStart: 4,
+      rangeEnd: 25,
+    });
+
+    expect(
+      continueComposerTrigger({
+        previous: {
+          text: "See @app/@modal/Release ",
+          cursor: 24,
+          trigger: { kind: "path", query: "app/@modal/Release ", rangeStart: 4, rangeEnd: 24 },
+        },
+        text: "See @app/@modal/Release @other",
+        cursor: 30,
+      }),
+    ).toMatchObject({
+      kind: "path",
+      query: "other",
+      rangeStart: 24,
+      rangeEnd: 30,
+    });
+  });
+
   it("keeps an @ search open when a name with a price in brackets is pasted", () => {
     for (const [before, after] of [
       ["@docs/预算", "@docs/预算（$100）.md"],
@@ -63,6 +117,12 @@ describe("continueComposerTrigger", () => {
   it.each([
     ["a newline", "@Foreign", "@Foreign\n"],
     ["an email address", "@alice and bob", "@alice and bob@example.com"],
+    ["an email after a scoped path", "@app/@modal/Release ", "@app/@modal/Release bob@example.com"],
+    [
+      "a chip placeholder after a scoped path",
+      "@app/@modal/Release ",
+      "@app/@modal/Release \uFFFC",
+    ],
     ["a line reference", "@My File", "@My File.ts:12"],
     ["a pasted pull request", "/tmp/log，@src", "/tmp/log，@src，#123。"],
     ["a pasted skill after a space", "@My File", "@My File，$review。"],
