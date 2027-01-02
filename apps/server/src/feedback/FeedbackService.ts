@@ -1,6 +1,7 @@
 import * as NodeOS from "node:os";
 
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { sendingTelemetryTier } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -14,9 +15,11 @@ import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Projects from "../project/ProjectService.ts";
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
+import * as Analytics from "../telemetry/AnalyticsService.ts";
 import { providerDimensions } from "../telemetry/ProviderDimensions.ts";
 import {
   FEEDBACK_AWAITING_APPROVAL_NOTE,
+  FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
   type FeedbackAwaitingApproval,
   type FeedbackInput,
   type FeedbackLimitError,
@@ -33,7 +36,7 @@ import {
   FEEDBACK_TRACE_ITEM_TYPES,
   feedbackTraceWindow,
 } from "./FeedbackTrace.ts";
-import { scrubFeedback } from "./scrubFeedback.ts";
+import { scrubFeedback } from "@t3tools/shared/telemetryScrub";
 
 /** A requested report needs a thread with an active turn to show the user its card. */
 export class FeedbackApprovalError extends Schema.TaggedError<FeedbackApprovalError>()(
@@ -81,6 +84,7 @@ const make = Effect.fn("FeedbackService.make")(function* (
   const projects = yield* Projects.ProjectService;
   const providers = yield* Providers.ProviderRegistry;
   const settings = yield* Settings.ServerSettingsService;
+  const analytics = yield* Analytics.AnalyticsService;
   const random = yield* SecureRandom.SecureRandom;
   const store = yield* Store.FeedbackStore;
   const failures = yield* ToolFailures.ToolFailures;
@@ -206,7 +210,13 @@ const make = Effect.fn("FeedbackService.make")(function* (
       preview: { ...fields, trace: traces.outline },
       conversationTrace: traces.conversation.textTurns > 0 ? traces.conversation : null,
     });
-    return { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE } as const;
+    const telemetryOff = sendingTelemetryTier(yield* analytics.status) === "off";
+    return {
+      status: "awaiting_approval",
+      note: telemetryOff
+        ? FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE
+        : FEEDBACK_AWAITING_APPROVAL_NOTE,
+    } as const;
   });
 
   return FeedbackService.of({ submit });

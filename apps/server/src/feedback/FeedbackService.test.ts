@@ -4,21 +4,22 @@ import * as NodeOS from "node:os";
 
 import { expect, it } from "@effect/vitest";
 import {
-  type AgentFeedbackMode,
   CommandId,
   EventId,
   MessageId,
   NodeId,
-  type OrchestrationV2Run,
-  type OrchestrationV2TurnItem,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RunId,
-  type ServerProvider,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -45,9 +46,14 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as Providers from "../provider/ProviderRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Analytics from "../telemetry/AnalyticsService.ts";
+import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { listFeedbackReports } from "./FeedbackList.ts";
-import { FEEDBACK_AWAITING_APPROVAL_NOTE, FeedbackInput } from "./FeedbackReport.ts";
+import {
+  FEEDBACK_AWAITING_APPROVAL_NOTE,
+  FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
+  FeedbackInput,
+} from "./FeedbackReport.ts";
 import * as Feedback from "./FeedbackService.ts";
 import * as Store from "./FeedbackStore.ts";
 
@@ -334,19 +340,21 @@ const withHarness = <A, E>(
         }),
       ),
     ).pipe(Layer.provide(Providers.layerEmpty));
+    const analytics = makeTestAnalytics((event, properties) =>
+      Ref.get(telemetry).pipe(
+        Effect.tap((on) =>
+          on ? Ref.update(events, (rows) => [...rows, [event, properties] as const]) : Effect.void,
+        ),
+      ),
+    );
     const layerAnalytics = Layer.succeed(
       Analytics.AnalyticsService,
       Analytics.AnalyticsService.of({
-        record: (event, properties) =>
-          Ref.get(telemetry).pipe(
-            Effect.tap((on) =>
-              on
-                ? Ref.update(events, (rows) => [...rows, [event, properties] as const])
-                : Effect.void,
-            ),
-          ),
-        flush: Effect.void,
-        recordOwners: () => Effect.void,
+        ...analytics,
+        status: Ref.get(telemetry).pipe(
+          Effect.map((on) => (on ? ("minimal" as const) : ("off" as const))),
+          Effect.map((tier) => ({ effectiveTier: tier, configuredTier: tier })),
+        ),
       }),
     );
     const layerBase = Layer.mergeAll(
@@ -530,13 +538,18 @@ const withHarness = <A, E>(
     }).pipe(Effect.provide(layerFeedback));
   });
 
-const awaiting = { status: "awaiting_approval", note: FEEDBACK_AWAITING_APPROVAL_NOTE };
-
 /** Shows a requested report's card, which the call returns from at once. */
-const show = (cards: Queue.Queue<CardRecord>, report: FeedbackInput) =>
+const show = (
+  cards: Queue.Queue<CardRecord>,
+  report: FeedbackInput,
+  note = FEEDBACK_AWAITING_APPROVAL_NOTE,
+) =>
   Effect.gen(function* () {
     const feedback = yield* Feedback.FeedbackService;
-    expect(yield* feedback.submit(report, fromThread)).toEqual(awaiting);
+    expect(yield* feedback.submit(report, fromThread)).toEqual({
+      status: "awaiting_approval",
+      note,
+    });
     const card = yield* Queue.take(cards);
     expect(card.feedbackStatus).toBe("pending");
     return card;
@@ -558,9 +571,10 @@ const approved = (
   cards: Queue.Queue<CardRecord>,
   report: FeedbackInput,
   includeConversation = false,
+  note = FEEDBACK_AWAITING_APPROVAL_NOTE,
 ) =>
   Effect.gen(function* () {
-    const card = yield* show(cards, report);
+    const card = yield* show(cards, report, note);
     yield* answer(card, "send", includeConversation);
     const closed = yield* Queue.take(cards);
     const [stored] = yield* listFeedbackReports;
@@ -616,6 +630,7 @@ it.effect("scrubs the caller's private values and sends only the event contract"
           turns: 1,
         },
         true,
+        FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE,
       );
       expect(local).toMatchObject({
         kind: "other",

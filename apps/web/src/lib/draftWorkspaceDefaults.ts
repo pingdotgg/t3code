@@ -1,4 +1,4 @@
-import type { ScopedProjectRef } from "@t3tools/contracts";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import { flushSync } from "react-dom";
 
 import { type DraftId, type DraftSessionState, useComposerDraftStore } from "../composerDraftStore";
@@ -10,6 +10,7 @@ interface PendingWorkspaceDefault {
   readonly workspace: DraftWorkspaceDefault;
   readonly openedManual: boolean;
   readonly settled: Promise<void>;
+  readonly awaitsConnection: (() => boolean) | undefined;
 }
 
 const pendingDefaults = new Map<DraftId, PendingWorkspaceDefault>();
@@ -59,10 +60,14 @@ export function trackPendingDraftCheckout(
     if (isCurrent()) pendingCheckouts.delete(draftId);
     resolve(outcome);
   };
-  const unsubscribe = useComposerDraftStore.subscribe((state) => {
-    if (!isInProject(state.getDraftSession(draftId), projectRef)) release("moved");
-  });
+  const releaseIfMoved = () => {
+    const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+    if (!isInProject(draft, projectRef)) release("moved");
+  };
+  const unsubscribe = useComposerDraftStore.subscribe(releaseIfMoved);
   pendingCheckouts.set(draftId, settled);
+  // The draft can move while its page opens, before this subscribes.
+  releaseIfMoved();
   checkoutReady.then(release, () => release(false));
   return isCurrent;
 }
@@ -74,7 +79,8 @@ export function readPendingWorkspaceDefault(
   const checkout = pendingCheckouts.get(draftId);
   if (checkout) return checkout;
   const pending = pendingDefaults.get(draftId);
-  if (!pending) return null;
+  // A send before the connection gets the usual "not connected" answer at once.
+  if (!pending || pending.awaitsConnection?.()) return null;
   const draft = useComposerDraftStore.getState().getDraftSession(draftId);
   return acceptsWorkspaceDefault(draft, pending) ? pending.settled : null;
 }
@@ -85,13 +91,16 @@ export function trackPendingWorkspaceDefault(
   projectRef: ScopedProjectRef,
   workspace: DraftWorkspaceDefault,
   resolution: Promise<DraftWorkspaceDefault>,
+  awaitsConnection?: () => boolean,
 ) {
   const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
   const settled = resolution
     .then((resolved) => {
+      const latest = pendingDefaults.get(draftId);
+      // A send already waiting here must wait for the default that replaced this one.
+      if (latest !== pending) return latest?.settled;
       const draft = getDraftSession(draftId);
-      if (pendingDefaults.get(draftId) !== pending || !acceptsWorkspaceDefault(draft, pending))
-        return;
+      if (!acceptsWorkspaceDefault(draft, pending)) return;
       if (
         resolved.envMode === workspace.envMode &&
         resolved.startFromOrigin === workspace.startFromOrigin
@@ -110,11 +119,12 @@ export function trackPendingWorkspaceDefault(
     .finally(() => {
       if (pendingDefaults.get(draftId) === pending) pendingDefaults.delete(draftId);
     });
-  const pending = {
+  const pending: PendingWorkspaceDefault = {
     projectRef,
     workspace,
     openedManual: getDraftSession(draftId)?.environmentSelection === "manual",
     settled,
+    awaitsConnection,
   };
   pendingDefaults.set(draftId, pending);
 }

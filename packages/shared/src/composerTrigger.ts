@@ -7,6 +7,8 @@ export type ComposerSlashCommand = "model" | "plan" | "default";
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
   query: string;
+  /** What to search for while no result shows that `query`, typed on across a space, is still a name. */
+  searchQuery?: string;
   rangeStart: number;
   rangeEnd: number;
 }
@@ -86,35 +88,67 @@ function isPathWord(
 }
 
 // News style writes millions, billions and trillions as `$40mn`, `£1.2bn` and `$3tn`.
-const AMOUNT = String.raw`[0-9][0-9,._]*(?:[kK]|[mMbBtT]n?|[eE][0-9]+)?`;
+// The lookahead stops a long run of separators from being retried at every length.
+const NUMBER = String.raw`\p{Nd}[\p{Nd},._٫٬]*(?![\p{Nd},._٫٬])`;
+const AMOUNT = String.raw`${NUMBER}(?:[kK]|[mMbBtT]n?|[eE]\p{Nd}+)?`;
 const CURRENCY_AMOUNT_QUERY = new RegExp(
-  String.raw`^\.?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[A-Za-z]*|%)?(?:\/(?:[0-9]+(?:\.[0-9]+)?)?[A-Za-z]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*$`,
+  String.raw`^[.٫]?${AMOUNT}(?:[-–]\p{Sc}?(?:${AMOUNT})?)?(?:\+[\p{L}\p{M}]*|%)?(?:\/\p{Sc}?(?:${NUMBER})?[\p{L}\p{M}]*)*[.,;:!?\p{Pe}*~"'«“‘‹’”»›…]*$`,
   "u",
 );
 
 /**
  * `$5`, `€9.99` and `$10k` are money, not skills, as are prices as prose writes them
- * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$8/user/month`) and the punctuation after
- * one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't flash.
+ * (`$5-10`, `$1,000+`, `$5+tax`, `$20/month`, `$3/1M`, `$3/$15`, `$8/user/month`) and the
+ * punctuation after one (`$10k.`, `($5)`). Partial forms (`$5-`, `$20/`) match so the menu doesn't
+ * flash.
  */
 function isCurrencyAmountQuery(query: string): boolean {
   return CURRENCY_AMOUNT_QUERY.test(query);
 }
 
 /** `@table.tsx:266-271` and `@terminal-1:12` already name lines, so there is no file left to search for. */
-function isLineReferenceQuery(query: string): boolean {
-  return /[^:]:\d+(?:-\d+)?[^\w/\\]*$/u.test(query);
+export function isLineReferenceQuery(query: string): boolean {
+  return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
+
+const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
 
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
 const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#${PULL_REQUEST_QUERY}`,
+  "u",
+);
+
+// In a word that starts with a mention or path, a bracket may belong to the name still being
+// spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
+// the other full-width marks start a pull request there.
+const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
+const SEPARATED_PULL_REQUEST = `#(?<=${MENTION_SEPARATOR}#)`;
+const SEPARATED_PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
+  `${SEPARATED_PULL_REQUEST}${PULL_REQUEST_QUERY}`,
+  "u",
+);
+
+// An `@` or `#` mention that starts right after full-width punctuation inside a word. Each branch
+// reads its own character first, so long words are scanned quickly.
+const SEPARATED_REFERENCE = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${SEPARATED_PULL_REQUEST}`;
+const SEPARATED_REFERENCE_PATTERN = new RegExp(SEPARATED_REFERENCE, "u");
+
+/**
+ * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
+ * before it, which does not come back once the new one is finished (`@src，#123。`). A currency
+ * sign counts only before a letter, so a price stays in a file name (`@报价，￥100`).
+ */
+export const SEPARATED_MENTION_PATTERN = new RegExp(
+  String.raw`${SEPARATED_REFERENCE}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
   "u",
 );
 
 function detectComposerPullRequestTrigger(token: string, cursor: number) {
-  if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
+  const pattern = /^[/@\p{Sc}]/u.test(token)
+    ? SEPARATED_PULL_REQUEST_TRIGGER_PATTERN
+    : PULL_REQUEST_TRIGGER_PATTERN;
+  const match = pattern.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -152,10 +186,10 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start right after full-width punctuation, as in `请看，@src`, so a later
-// `，@` begins the next mention while full-width marks inside a file name stay in the query.
+// File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
+// so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
 const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SCRIPT_PUNCTUATION.source}@)\S)*)$`,
+  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERN.source})\S)*)$`,
   "u",
 );
 
@@ -164,12 +198,24 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
+  // The `)` that closes `(@src/a.ts)` ends the mention; `(@app/(home)/a.ts` keeps its own pair.
+  if (token[match.index - 1] === "(" && query.split(")").length > query.split("(").length) {
+    return null;
+  }
   return {
     kind: "path" as const,
     query,
     rangeStart: tokenStart + match.index,
     rangeEnd: cursor,
   };
+}
+
+function detectComposerMentionTrigger(token: string, tokenStart: number, cursor: number) {
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+  if (pullRequestTrigger) return pullRequestTrigger;
+  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
+  if (skillTrigger !== undefined) return skillTrigger;
+  return detectComposerPathTrigger(token, tokenStart, cursor);
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
@@ -198,6 +244,11 @@ export function detectComposerTrigger(
 
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
+    // `/tmp/log，@src` mentions a file right after the path.
+    const mention = SEPARATED_REFERENCE_PATTERN.test(token)
+      ? detectComposerMentionTrigger(token, tokenStart, cursor)
+      : null;
+    if (mention) return mention;
     if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
     return {
       kind: "slash-command",
@@ -206,11 +257,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
-  if (pullRequestTrigger) return pullRequestTrigger;
-  const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
-  if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return detectComposerMentionTrigger(token, tokenStart, cursor);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */
@@ -244,6 +291,15 @@ export function isSlashCommand(message: {
 /** `/clear` as the whole message arms a fresh session instead of sending. */
 export function isClearComposerCommand(text: string): boolean {
   return /^\/clear\s*$/i.test(text.trim());
+}
+
+/**
+ * `/captain [prompt]` as the whole message: the thread becomes a captain, or starts as one, and
+ * the prompt is sent to it.
+ */
+export function parseCaptainCommand(text: string): { prompt: string } | null {
+  const match = /^\/captain(?=\s|$)([\s\S]*)$/i.exec(text.trim());
+  return match ? { prompt: trimMessageText(match[1] ?? "") } : null;
 }
 
 export function isForkComposerCommand(text: string): boolean {

@@ -1,15 +1,19 @@
+import type { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import type {
+  GuestMessageAttribution,
+  OrchestrationMessageContext,
+} from "@t3tools/contracts/composerContext";
 import {
   GUEST_PENDING_ATTACHMENT_BYTES_LIMIT,
   GUEST_PENDING_MESSAGE_LIMIT,
   GUEST_RESOLVED_MESSAGE_LIMIT,
-  type GuestMessageAttribution,
-  type GuestMessageId,
-  type OrchestrationMessageContext,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ServerCommand,
   type ThreadGuestMessage,
   type ThreadGuestShare,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ServerCommand,
+} from "@t3tools/contracts/orchestrationV2";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 
@@ -64,8 +68,10 @@ export function releasedGuestAttachmentIds(
 }
 
 /** Keeps every pending message and only the newest resolved ones. */
-function trimResolved(messages: ReadonlyArray<ThreadGuestMessage>): Array<ThreadGuestMessage> {
-  let resolvedBudget = GUEST_RESOLVED_MESSAGE_LIMIT;
+function trimResolved(
+  messages: ReadonlyArray<ThreadGuestMessage>,
+  resolvedBudget = GUEST_RESOLVED_MESSAGE_LIMIT,
+): Array<ThreadGuestMessage> {
   const kept: Array<ThreadGuestMessage> = [];
   for (const message of messages.toReversed()) {
     if (message.status !== "pending") {
@@ -86,12 +92,13 @@ const resolveMessage = (
   if (message === undefined || message.status !== "pending") {
     return Result.fail(`Guest message ${guestMessageId} is not pending.`);
   }
+  // Make room while the request is still pending. Trimming after the decision can drop an
+  // older request from its own update, which the milestone service reads as a closed link.
+  const messages = trimResolved(share.messages, GUEST_RESOLVED_MESSAGE_LIMIT - 1);
   return Result.succeed({
     ...share,
-    messages: trimResolved(
-      share.messages.map((candidate) =>
-        candidate.id === guestMessageId ? { ...candidate, status } : candidate,
-      ),
+    messages: messages.map((candidate) =>
+      candidate.id === guestMessageId ? { ...candidate, status } : candidate,
     ),
   });
 };
@@ -126,7 +133,9 @@ export function decideGuestShareCommand(input: {
       });
     }
     case "thread.guest-share.close":
-      return share === null ? Result.succeed(thread) : withShare(null);
+      return share === null || (command.shareId !== undefined && command.shareId !== share.id)
+        ? Result.succeed(thread)
+        : withShare(null);
     case "thread.guest-share.redeem": {
       if (
         thread.archivedAt !== null ||

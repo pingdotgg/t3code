@@ -1,10 +1,10 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import type {
-  ModelSelection,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2ThreadShell,
-  OrchestrationProjectShell,
-  ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
@@ -15,6 +15,7 @@ import type { M } from "gt-i18n";
 
 export function subagentGroupSummary(
   members: ReadonlyArray<{ readonly status: OrchestrationV2TurnItemStatus }>,
+  count: number,
   resolve: M = mSource,
 ) {
   const active = members.some(
@@ -24,19 +25,19 @@ export function subagentGroupSummary(
     label: active
       ? resolve(
           msg`${plural(
-            { count: members.length },
+            { count },
             {
-              one: part`Kicked off ${{ count: members.length }} subagent`,
-              other: part`Kicked off ${{ count: members.length }} subagents`,
+              one: part`Kicked off ${{ count }} subagent`,
+              other: part`Kicked off ${{ count }} subagents`,
             },
           )}`,
         )
       : resolve(
           msg`${plural(
-            { count: members.length },
+            { count },
             {
-              one: part`Ran ${{ count: members.length }} subagent`,
-              other: part`Ran ${{ count: members.length }} subagents`,
+              one: part`Ran ${{ count }} subagent`,
+              other: part`Ran ${{ count }} subagents`,
             },
           )}`,
         ),
@@ -209,7 +210,11 @@ function markdownText(markdown: string): string {
   if (!/[[#*`_-]/.test(markdown)) return markdown;
   return (
     markdown
-      .replace(/!?\[([^\]]+)\]\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\)/g, "$1")
+      // Brackets that are no link are matched and kept whole: retrying from each `[` is quadratic.
+      .replace(
+        /!?\[([^\]]+)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+        (match, label: string, destination?: string) => (destination === undefined ? match : label),
+      )
       .replace(/^[ \t]*[-*][ \t]+/gm, "")
       .replace(/^[ \t]{0,3}#{1,6}[ \t]+(?=\S)/gm, "")
       // Odd parts are code spans, where `*` and `_` are literal.

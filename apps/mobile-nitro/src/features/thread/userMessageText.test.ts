@@ -32,6 +32,12 @@ describe("withoutAssistantCitations", () => {
     );
   });
 
+  it("leaves no empty first line where a chip had a line to itself", () => {
+    expect(withoutAssistantCitations(`${citation("a")} \nwhy?`)).toBe("why?");
+    expect(withoutAssistantCitations(`${citation("a")}\n\n  indented`)).toBe("  indented");
+    expect(withoutAssistantCitations(`first\n${citation("a")}\nlast`)).toBe("first\n\nlast");
+  });
+
   it("is what a markdown bubble renders too", () => {
     const source = `${citation("fixture")} see https://example.com`;
     expect(userMessageMarkdown(source, "see https://example.com")).toBe("see https://example.com");

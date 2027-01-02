@@ -1,4 +1,6 @@
-import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -9,7 +11,8 @@ import * as FiberSet from "effect/FiberSet";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import { visitThread, type VisitThreadInput } from "../operations/commands.ts";
@@ -37,6 +40,7 @@ interface VisitedShell {
   readonly lastVisitedAt?: string | null | undefined;
   readonly opens?: { readonly openedAt: number } | null | undefined;
   readonly latestRun: { readonly completedAt: string | null } | null;
+  readonly source?: Parameters<typeof latestResultCompletedAt>[0] | undefined;
   /**
    * When a wake the user is looking at took effect. Any wake newer than
    * `lastVisitedAt` bypasses the streaming throttle (and advances the watermark
@@ -86,16 +90,14 @@ interface ThreadVisitTrackerHooks {
 }
 
 /**
- * The tracker both forms share. Starting it records the open; `update` runs whenever the shell,
+ * The tracker both forms share. The first view records the open; `update` runs whenever the shell,
  * the session generation or the viewing flag changes, and `stop` ends it.
  */
 function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   const { ref } = hooks;
-  // Showing the thread is the open, whether or not its shell has arrived;
-  // the shell only decides when the server hears about it.
-  // Recorded even when the server cannot take opens, so recents follow
-  // it. A palette pick already sent the open with its query.
-  let openPending = hooks.threadOpens.claim(ref.environmentId, ref.threadId, hooks.now());
+  let openPending = false;
+  // Windows share the ledger, so one that never showed the thread must not claim or release it.
+  let openClaimed = false;
   // Dedupe per watermark: the shell updates again before the command's echo
   // lands. It also keeps a mark-unread on the open thread sticky, since the
   // rewind leaves updatedAt untouched.
@@ -131,14 +133,14 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
   };
 
   // A lost-ack open followed by a mark-unread looks like another device's open of an
-  // older shell; only the server's rewind to 1ms before the latest completion tells them apart.
+  // older shell; only the server's rewind to 1ms before the latest result tells them apart.
   const markedUnread = (currentShell: VisitedShell | null) => {
-    const completedAt = currentShell?.latestRun?.completedAt;
+    const resultAt = currentShell?.source ? latestResultCompletedAt(currentShell.source) : null;
     const lastVisitedAt = currentShell?.lastVisitedAt;
     return (
-      completedAt != null &&
+      resultAt !== null &&
       lastVisitedAt != null &&
-      Date.parse(lastVisitedAt) === Date.parse(completedAt) - 1
+      Date.parse(lastVisitedAt) === resultAt.epochMilliseconds - 1
     );
   };
 
@@ -221,8 +223,14 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
 
   const onShell = (shell: VisitedShell | null) => {
     clearTimer();
-    if (shell === null) return;
     if (!hooks.viewing()) return;
+    // The first view is the open, even before the shell arrives or when the server cannot take
+    // opens, so recents follow it. A palette pick already sent the open with its query.
+    if (!openClaimed) {
+      openClaimed = true;
+      openPending = hooks.threadOpens.claim(ref.environmentId, ref.threadId, hooks.now());
+    }
+    if (shell === null) return;
 
     const shellUpdatedAtMs = Date.parse(shell.updatedAt);
     if (Number.isNaN(shellUpdatedAtMs)) return;
@@ -333,14 +341,14 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
     stop: () => {
       active = false;
       clearTimer();
-      hooks.threadOpens.release(ref.environmentId, ref.threadId);
+      if (openClaimed) hooks.threadOpens.release(ref.environmentId, ref.threadId);
     },
   };
 }
 
 /**
- * While mounted and `viewingAtom` holds, a tracker counts as the user viewing the thread: mounting it
- * records one open (which also feeds search ranking), and every shell update
+ * While mounted and `viewingAtom` holds, a tracker counts as the user viewing the thread: the first
+ * view records one open (which also feeds search ranking), and every shell update
  * after that advances the visit watermark, throttled while a run streams.
  */
 export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {

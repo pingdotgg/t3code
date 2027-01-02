@@ -1,16 +1,14 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import {
-  EventId,
-  ProjectId,
-  ProviderInstanceId,
-  SourceControlProviderKind,
-  ThreadId,
-  type OrchestrationProjectShell,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ServerCommand as OrchestrationCommand,
-  type PullRequestSummary,
-  type ThreadPullRequestLink,
-} from "@t3tools/contracts";
+import { EventId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2ServerCommand as OrchestrationCommand,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
 import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSourceControlDriver";
 import { describe, expect, it } from "@effect/vitest";
@@ -24,6 +22,7 @@ import * as Ref from "effect/Ref";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import { evaluatePullRequestWatch } from "../orchestration-v2/pullRequestWatch.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import { makePullRequestServiceHarness } from "../../testkit/PullRequestServiceHarness.ts";
@@ -211,8 +210,8 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   return {
     commands,
     getThread: () => engine.getThreadShell(THREAD_ID),
-    setWatching: (watching: boolean, target: PullRequestTarget) =>
-      service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setWatching: (watching: boolean, target: PullRequestTarget, until?: "merged") =>
+      service.setWatching({ threadId: THREAD_ID, target, watching, until }),
   };
 });
 
@@ -276,6 +275,37 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
+  it.effect("wakes once for CI that passes before the first read when none was reported yet", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ readChecksState: null });
+        const result = yield* harness.setWatching(true, { number: 9 }, "merged");
+        expect(result).toMatchObject({ watching: true, wasWatching: false });
+        expect(result).not.toHaveProperty("checksState");
+        const watch = (yield* harness.getThread())!.pullRequests![0]!.watch!;
+        const green: Parameters<typeof evaluatePullRequestWatch>[1] = {
+          capabilities: {
+            diff: true,
+            comment: true,
+            actions: [],
+            mergeMethods: [],
+            search: false,
+            review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+            reviewers: { request: false, listCandidates: false },
+          },
+          headSha: "abc1234",
+          checks: [{ name: "test", status: "success", description: null, url: null }],
+          mergeability: "mergeable",
+          viewer: "julius",
+          author: { login: "julius", name: null, avatarUrl: null },
+        };
+        const first = evaluatePullRequestWatch(watch, green, [], 0);
+        expect(first.changes).toEqual([{ kind: "checks-passed", count: 1, required: false }]);
+        expect(evaluatePullRequestWatch(first.next, green, [], 0).changes).toEqual([]);
+      }),
+    ),
+  );
+
   it.effect("watches and unwatches a PR named by number alone in the project's repository", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -290,6 +320,38 @@ describe("PullRequestWatchService", () => {
           repository: "t3tools/t3code",
           number: 9,
           wasWatching: true,
+        });
+      }),
+    ),
+  );
+
+  it.effect("watches and unwatches the branch's PR when the call names none", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: makeThread([makeLink(7)], {
+            branch: "feature",
+            branchPullRequest: {
+              projectId: PROJECT_ID,
+              repository: "t3tools/t3code",
+              number: 9,
+              url: "https://github.com/t3tools/t3code/pull/9",
+            },
+          }),
+        });
+        expect(yield* harness.setWatching(true, {})).toMatchObject({ number: 9, watching: true });
+        expect(yield* harness.setWatching(false, {})).toMatchObject({
+          number: 9,
+          wasWatching: true,
+        });
+        // A repository alone names no pull request, and may not be the branch's.
+        expect(
+          yield* harness.setWatching(false, { repository: "acme/web" }).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "PullRequestTargetIncompleteError" });
+
+        const none = yield* makeHarness({ thread: makeThread([makeLink(7)]) });
+        expect(yield* none.setWatching(false, {}).pipe(Effect.flip)).toMatchObject({
+          _tag: "PullRequestBranchHasNoneError",
         });
       }),
     ),

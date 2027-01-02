@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { normalizePreviewUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -116,7 +116,7 @@ export function LocalPreviewScreen(props?: { readonly inspector?: LocalPreviewIn
           }
         : null;
 
-  const { ink, scheme } = browserInk(pageColor || theme.sheet);
+  const { ink, scheme } = browserInk(pageColor || theme.sheetSolid);
 
   return (
     <BrowserChrome

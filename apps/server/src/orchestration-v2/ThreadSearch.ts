@@ -1,22 +1,23 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemeBounds } from "@t3tools/shared/graphemes";
 
+import { IsoDateTime, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ThreadIssueLink } from "@t3tools/contracts/issue";
 import {
-  IsoDateTime,
-  MessageId,
-  OrchestrationThreadSearchSource,
   OrchestrationV2AppThreadJson,
   OrchestrationV2ThreadOpens,
-  ThreadLinkedPullRequest,
-  ThreadIssueLink,
-  ThreadPullRequestLink,
-  type OrchestrationSearchThreadsInput,
-  type OrchestrationSearchThreadsResult,
   type OrchestrationV2SearchThreadsInput,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ThreadShellSnapshot,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  ThreadLinkedPullRequest,
+  ThreadPullRequestLink,
+} from "@t3tools/contracts/threadPullRequest";
+import {
+  OrchestrationThreadSearchSource,
+  type OrchestrationSearchThreadsInput,
+  type OrchestrationSearchThreadsResult,
+} from "@t3tools/contracts/threadSearch";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,6 +26,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
+import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t3tools/shared/markdownHast";
+import { visitMarkdownLines } from "@t3tools/shared/markdownLinks";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
@@ -37,6 +40,12 @@ import {
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
+import {
+  MESSAGE_USER_TOOL_NAME,
+  SEND_TO_USER_TOOL_NAME,
+  sentMessageFromToolItem,
+} from "@t3tools/shared/toolOutput";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
@@ -115,6 +124,18 @@ const SearchRow = Schema.Struct({
   text: Schema.String,
   hasSearchText: Schema.Number,
   messageCreatedAt: Schema.NullOr(IsoDateTime),
+});
+
+const CaptainMessagesRequest = Schema.Struct({
+  projectIds: Schema.NullOr(TokenList),
+  excludedThreadIds: TokenList,
+});
+const CaptainMessageRow = Schema.Struct({
+  itemId: Schema.String,
+  threadId: ThreadId,
+  projectId: ProjectId,
+  call: Schema.fromJsonString(Schema.Tuple([Schema.NullOr(Schema.String), Schema.Unknown])),
+  sentAt: IsoDateTime,
 });
 
 const ThreadOpensRow = Schema.Struct({
@@ -262,7 +283,15 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+// Script numbers, comments and tags never hold a backtick, so code spans pair as if they were
+// text. Tags are lowercase and on one line, and only HTML's boolean attributes go without a
+// value, which leaves Array<Table> and a <b and c> alone.
+const SNIPPET_MARKS =
+  /`+|\*\*|\n[^\S\n]*\n|(?<!\\)(?:<(su[bp])>([\d+− -]+)<\/\1>|<!--(?:(?!-->|<!--)[^`\n])*-->|<\/?([a-z][a-z0-9]*)(?:[^\S\n]+(?:autofocus|checked|compact|disabled|hidden|inert|ismap|itemscope|multiple|noshade|nowrap|open|readonly|required|reversed|[a-z][\w:-]*=(?:"[^"`\n]*"|'[^'`\n]*'|[^\s"'=<>`]+)))*[^\S\n]*\/?>)/g;
+const SNIPPET_TAGS = new Set(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames);
+// Any other tag separates words, as <br> and <td> do.
+const SNIPPET_INLINE_TAG =
+  /^(?:a|b|code|del|em|i|ins|kbd|q|s|samp|span|strike|strong|su[bp]|tt|var)$/;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -277,15 +306,15 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 }
 
 /**
- * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
- * not a bold pair stay: inside a code span, with a space on the wrong side, or unpaired.
+ * `text` from `start` to `end` without the bold marks, code marks and inline HTML a thread hides.
+ * Stars that are not a bold pair stay: in code, with a space on the wrong side, or unpaired.
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
 function sliceWithoutMarks(text: string, start: number, end: number): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
-  if (!excerpt.includes("*") && !excerpt.includes("`")) return excerpt;
+  if (!/[*`<>]/.test(excerpt)) return excerpt;
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
@@ -294,7 +323,16 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
     at: found.index,
     mark: found[0],
+    script: found[1] && scriptNumber(found[1], found[2]!),
+    tag: found[3],
   }));
+  const codeLines: Array<{ start: number; end: number }> = [];
+  if (/ {4}|\t|```|~~~/.test(text)) {
+    visitMarkdownLines(text.slice(0, to), (line, lineStart, code) => {
+      if (code && lineStart + line.length > from)
+        codeLines.push({ start: lineStart - from, end: lineStart - from + line.length });
+    });
+  }
   const codeClosers = new Map<number, number>();
   const laterRuns = new Map<string, number>();
   for (let index = marks.length - 1; index >= 0; index--) {
@@ -307,26 +345,52 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
       laterRuns.set(mark, index);
     }
   }
-  const hidden = new Set<number>();
+  const hidden = new Map<number, string>();
+  const openTags = new Map<string, number[]>();
   let opener: number | undefined;
+  let codeLine = 0;
   for (let index = 0; index < marks.length; index++) {
-    const { at, mark } = marks[index]!;
+    const { at, mark, script, tag } = marks[index]!;
+    while (codeLine < codeLines.length && codeLines[codeLine]!.end <= at) codeLine++;
     if (mark.startsWith("\n")) {
       opener = undefined;
+    } else if (!mark.startsWith("```") && (codeLines[codeLine]?.start ?? Infinity) <= at) {
+      continue;
     } else if (mark.startsWith("`")) {
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
-        hidden.add(index).add(closer);
+        hidden.set(index, "").set(closer, "");
         index = closer;
       } else if (
         mark.length >= 3 &&
         /(?:^|\n) {0,3}$/.test(context.slice(Math.max(0, at - 4), at))
       ) {
         // A fence may run to the end of a block; an unmatched inline mark is literal text.
-        hidden.add(index);
+        hidden.set(index, "");
       }
+    } else if (tag !== undefined) {
+      if (!SNIPPET_TAGS.has(tag)) continue;
+      const space = SNIPPET_INLINE_TAG.test(tag) ? "" : " ";
+      if (tag.length === 1) {
+        // A lone <a> or Vec<b> is text, so a bare one-letter tag goes only with its closer.
+        const open = openTags.get(tag) ?? [];
+        openTags.set(tag, open);
+        if (mark.startsWith("</")) {
+          const paired = open.pop();
+          if (paired !== undefined) hidden.set(paired, space);
+        } else {
+          open.push(index);
+          if (mark.length === 3) continue;
+        }
+      }
+      hidden.set(index, space);
+    } else if (mark.startsWith("<")) {
+      if (script !== null) hidden.set(index, script ?? "");
+    } else if (context[at - 1] === "/" && context[at + 2] === "/") {
+      // A globstar in a path like src/**/a.ts is literal.
+      continue;
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
-      hidden.add(opener).add(index);
+      hidden.set(opener, "").set(index, "");
       opener = undefined;
     } else if (/\S/.test(context[at + 2] ?? " ")) {
       opener = index;
@@ -335,11 +399,11 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const last = end - from;
   let cursor = start - from;
   let shown = "";
-  for (const index of Array.from(hidden).sort((a, b) => a - b)) {
+  for (const [index, replacement] of Array.from(hidden).sort(([a], [b]) => a - b)) {
     const { at, mark } = marks[index]!;
     if (at >= last) break;
     if (at + mark.length <= cursor) continue;
-    shown += context.slice(cursor, Math.max(cursor, at));
+    shown += context.slice(cursor, Math.max(cursor, at)) + replacement;
     cursor = at + mark.length;
   }
   return shown + context.slice(cursor, last);
@@ -367,16 +431,14 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       segmentStart--;
     }
     const segmentEnd = Math.min(text.length, start + SNIPPET_LENGTH * 2);
-    const grapheme = graphemeSegmenter()
-      .segment(text.slice(segmentStart, segmentEnd))
-      .containing(start - segmentStart);
-    if (grapheme && grapheme.index < start - segmentStart) {
-      const graphemeStart = segmentStart + grapheme.index;
-      const afterGrapheme = graphemeStart + grapheme.segment.length;
+    const grapheme = graphemeBounds(text.slice(segmentStart, segmentEnd), start - segmentStart);
+    const beforeGrapheme = segmentStart + grapheme.start;
+    if (beforeGrapheme < start) {
+      const afterGrapheme = segmentStart + grapheme.end;
       if (afterGrapheme <= matchStart) {
         start = afterGrapheme;
-      } else if (matchStart - graphemeStart <= SNIPPET_LEAD) {
-        start = graphemeStart;
+      } else if (matchStart - beforeGrapheme <= SNIPPET_LEAD) {
+        start = beforeGrapheme;
       }
     }
   }
@@ -386,17 +448,15 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
     if (text[rawEnd - 1] === "\r" && text[rawEnd] === "\n") {
       rawEnd++;
     } else if (!hasSimpleGraphemesAround(text, rawEnd)) {
-      const lastRaw = graphemeSegmenter()
-        .segment(text.slice(start, rawEnd + SNIPPET_LENGTH))
-        .containing(rawEnd - start - 1);
-      if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
+      rawEnd =
+        start + graphemeBounds(text.slice(start, rawEnd + SNIPPET_LENGTH), rawEnd - start - 1).end;
     }
   }
   const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
-    end = graphemeSegmenter().segment(shown).containing(end)?.index ?? end;
+    end = graphemeBounds(shown, end).start;
   }
   const cut = end < shown.length || rawEnd < text.length;
   return `${start > 0 ? "…" : ""}${shown.slice(0, end)}${cut ? "…" : ""}`;
@@ -465,10 +525,12 @@ export const messageHitsQuery = (
         ELSE ${substringMissWithGlob}
       END`
     : substringMissWithGlob;
+  // Keep threads first so a project scope cannot turn the few-hit thread ID lookups
+  // into a walk of the project's threads, even when the ID list is empty.
   const visibleThreads = sql`
     SELECT threads.thread_id, threads.project_id
     FROM orchestration_v2_projection_threads AS threads
-    INNER JOIN projection_projects AS projects
+    CROSS JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id
     WHERE ${searchableThreadCondition(sql, "threads")}
       AND projects.deleted_at IS NULL
@@ -496,11 +558,11 @@ export const messageHitsQuery = (
       indexMatch === null
         ? visibleThreads
         : sql`
-          -- With few hits, only their threads are checked: scanning every thread costs a rare
-          -- word its speed. With many, each thread is checked once, as checking each hit would
-          -- cost a common word or a busy thread.
-          ${visibleThreads}
-            AND (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT}
+          -- Check the hit count before opening the thread scan. In WHERE, SQLite can
+          -- walk the entire active index just to reject each row on the same count.
+          SELECT visible.*
+          FROM (SELECT 1 WHERE (SELECT count(*) FROM few_hits) > ${HIT_THREAD_PROBE_LIMIT})
+          CROSS JOIN (${visibleThreads}) AS visible
           UNION ALL
           ${visibleThreads}
             AND threads.thread_id IN (
@@ -562,6 +624,16 @@ export const messageHitsQuery = (
       -- Answers to an agent's question show inside its question card, where
       -- neither find nor a jump can reach them.
       AND messages.message_id NOT LIKE 'async-answer:%'
+      -- What a captain writes is hidden from the user, so a hit there would show text they never
+      -- saw. captainMessagesQuery reads what it sent them.
+      AND NOT (
+        messages.role = 'assistant'
+        AND EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_threads AS captain
+          WHERE captain.thread_id = messages.thread_id
+            AND messages.created_at >= json_extract(captain.payload_json, '$.captain.promotedAt')
+        )
+      )
       -- Nor can they reach a rolled-back turn, or a message of a stopped turn
       -- that no shown item carries, such as a queued prompt that never ran.
       AND NOT EXISTS (
@@ -621,6 +693,52 @@ export const messageHitsQuery = (
     LIMIT ${hitLimit}
   `;
 };
+
+// How many of the newest messages captains sent a search reads. They sit in tool items, outside
+// the message indexes, and only captains have them.
+const CAPTAIN_MESSAGE_LIMIT = 1000;
+
+/** What captains told the user. The item index passes over every other item without its payload. */
+const captainMessagesQuery = (
+  sql: SqlClient.SqlClient,
+  { projectIds, excludedThreadIds }: typeof CaptainMessagesRequest.Encoded,
+) => sql`
+  SELECT
+    item.turn_item_id AS "itemId",
+    item.thread_id AS "threadId",
+    threads.project_id AS "projectId",
+    json_extract(item.payload_json, '$.toolName', '$.output') AS call,
+    item.updated_at AS "sentAt"
+  FROM orchestration_v2_projection_threads AS threads
+  CROSS JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  CROSS JOIN orchestration_v2_projection_turn_items AS item
+    ON item.thread_id = threads.thread_id
+  LEFT JOIN orchestration_v2_projection_runs AS runs
+    ON runs.run_id = item.run_id
+  WHERE ${searchableThreadCondition(sql, "threads")}
+    AND (
+      json_type(threads.payload_json, '$.captain') = 'object'
+      OR json_type(threads.payload_json, '$.captainEndedAt') = 'text'
+    )
+    AND projects.deleted_at IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+    AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+    -- Spelled as the partial index's predicate, so it serves this read.
+    AND item.inline_work_output >= 0
+    AND item.inline_work_output = 1
+    AND item.type = 'dynamic_tool'
+    AND item.status = 'completed'
+    AND runs.status IS NOT 'rolled_back'
+    -- Other tools' output must not use up the limit. OpenCode sends through "execute".
+    AND (
+      json_extract(item.payload_json, '$.toolName') LIKE ${`%${MESSAGE_USER_TOOL_NAME}%`}
+      OR json_extract(item.payload_json, '$.toolName') LIKE ${`%${SEND_TO_USER_TOOL_NAME}%`}
+      OR json_extract(item.payload_json, '$.toolName') = 'execute'
+    )
+  ORDER BY item.updated_at DESC
+  LIMIT ${CAPTAIN_MESSAGE_LIMIT}
+`;
 
 const LatestUserMessageRow = Schema.Struct({
   threadId: ThreadId,
@@ -833,6 +951,12 @@ export const make = Effect.gen(function* () {
     execute: (request) => messageHitsQuery(sql, request),
   });
 
+  const captainMessages = SqlSchema.findAll({
+    Request: CaptainMessagesRequest,
+    Result: CaptainMessageRow,
+    execute: (request) => captainMessagesQuery(sql, request),
+  });
+
   const threadOpens = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: TokenList }),
     Result: ThreadOpensRow,
@@ -963,11 +1087,31 @@ export const make = Effect.gen(function* () {
           has("orchestration_v2_message_cjk_search"),
         );
         if (messageSearch === null) return [];
-        return yield* searchRows({
-          ...messageSearch,
+        const scope = {
           projectIds: input.projectIds,
           excludedThreadIds: [...(input.excludedThreadIds ?? [])],
-        });
+        };
+        const sent = yield* captainMessages(scope);
+        return [
+          ...(yield* searchRows({ ...messageSearch, ...scope })),
+          ...sent.flatMap((row): ReadonlyArray<typeof SearchRow.Type> => {
+            const [toolName, output] = row.call;
+            const text = sentMessageFromToolItem({ toolName, output });
+            return text === undefined
+              ? []
+              : [
+                  {
+                    messageId: MessageId.make(row.itemId),
+                    threadId: row.threadId,
+                    projectId: row.projectId,
+                    source: "assistant",
+                    text,
+                    hasSearchText: 0,
+                    messageCreatedAt: row.sentAt,
+                  },
+                ];
+          }),
+        ];
       }),
     );
     const best = new Map<ThreadId, Hit>();

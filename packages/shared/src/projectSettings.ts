@@ -1,24 +1,28 @@
+import type {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerProjectOverrides,
+  McpServers,
+} from "@t3tools/contracts/agentTools";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ThreadEnvMode } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
-  type DisabledSkills,
-  type DisabledSkillsProjectOverride,
-  type McpServerConfig,
-  type McpServerProjectOverrides,
-  type McpServers,
-  type ModelSelection,
-  PROJECT_FILE_BACKED_SETTINGS,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
-  type ProjectFileBackedSettingKey,
-  type ProjectId,
-  type ProjectScopedServerSettingKey,
-  type ProjectSettingsOverrides,
   resolveProjectProviderInstanceEnabled,
   resolveTextGenerationSelectionEnabled,
-  type ResolvedServerSettings,
+  type ProjectScopedServerSettingKey,
+  type ProjectSettingsOverrides,
   type ServerSettings,
-  type T3ProjectFile,
-  type ThreadEnvMode,
   type WorktreeCleanupRules,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
+import {
+  PROJECT_FILE_BACKED_SETTINGS,
+  type ProjectFileBackedSettingKey,
+  type ResolvedServerSettings,
+  type T3ProjectFile,
+} from "@t3tools/contracts/t3ProjectFile";
 import { readCustomModelEntries } from "./model.ts";
 import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "./path.ts";
 import { fallbackTextGenerationModelSelection } from "./serverSettings.ts";
@@ -243,10 +247,16 @@ export function mergeProjectDisabledSkills(
   return [...disabled.values()].sort();
 }
 
+// A projects folder the user chose also holds repos they added, so only the ID marks a named project.
+const NAMED_PROJECT_PREFIX = "named-project-";
+export const namedProjectId = (uuid: string) => ProjectId.make(`${NAMED_PROJECT_PREFIX}${uuid}`);
+
 /** New name-only projects use their checkout until the first thread, even when the default is worktree. */
 export function resolveNewThreadEnvMode(input: {
+  readonly projectId: ProjectId | null;
   readonly projectSettings: ResolvedProjectSettings<ResolvedServerSettings>;
   readonly workspaceRoot: string | null;
+  /** T3's own projects folder, which identifies named projects created before `namedProjectId`. */
   readonly newProjectsRoot: string | null | undefined;
   readonly projectHasThreads: boolean;
 }): ThreadEnvMode {
@@ -255,11 +265,12 @@ export function resolveNewThreadEnvMode(input: {
     configured === "local" ||
     input.projectHasThreads ||
     input.projectSettings.sources.defaultThreadEnvMode !== "environment" ||
-    input.workspaceRoot === null ||
-    input.newProjectsRoot == null
+    input.workspaceRoot === null
   ) {
     return configured;
   }
+  if (input.projectId?.startsWith(NAMED_PROJECT_PREFIX)) return "local";
+  if (input.newProjectsRoot == null) return configured;
   const root = normalizeProjectPathForComparison(input.newProjectsRoot);
   const folder = normalizeProjectPathForComparison(input.workspaceRoot);
   const separator = isWindowsAbsolutePath(root) ? "\\" : "/";

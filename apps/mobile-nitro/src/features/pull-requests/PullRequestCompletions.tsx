@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId, PullRequestFilterOptions } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestFilterOptions } from "@t3tools/contracts/pullRequest";
 import {
   debouncedPullRequestCompletionSearch,
   detectPullRequestComposerTrigger,
@@ -9,7 +10,8 @@ import {
   type PullRequestCompletion,
   type PullRequestCompletionSupport,
 } from "@t3tools/shared/pullRequestComposerTrigger";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
@@ -120,6 +122,11 @@ export function usePullRequestCompletions(input: {
       // setText keeps the old caret; put it after the insertion.
       setFocusedTextSelection(next.cursor);
     },
+    reset: () => {
+      ref.current?.setText("");
+      setCaret(null);
+      setClosed(null);
+    },
   };
 }
 
@@ -145,6 +152,8 @@ const STATE_LABEL = {
 /** The `@`, `#` and `!` suggestions for a pull request text input, shown just above it. */
 export function PullRequestCompletionSuggestions(props: {
   readonly completions: ReturnType<typeof usePullRequestCompletions>;
+  /** Set while the text is being saved: picking one would change it past the edit guard. */
+  readonly disabled?: boolean;
 }) {
   const m = useMessages();
   const theme = useTheme();
@@ -168,7 +177,9 @@ export function PullRequestCompletionSuggestions(props: {
         completions.candidates.map((completion, index) => (
           <Pressable
             key={completion.token}
-            onPress={() => completions.select(completion)}
+            onPress={() => {
+              if (props.disabled !== true) completions.select(completion);
+            }}
             layout={{
               flexDirection: "row",
               alignItems: "center",

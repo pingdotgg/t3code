@@ -57,7 +57,11 @@ function sameFilter(a: NavigationFilter, b: NavigationFilter): boolean {
     a.title === b.title &&
     a.group === b.group &&
     a.on === b.on &&
-    a.subtitle === b.subtitle
+    a.subtitle === b.subtitle &&
+    a.systemImage === b.systemImage &&
+    a.destructive === b.destructive &&
+    a.disabled === b.disabled &&
+    a.keepsMenuOpen === b.keepsMenuOpen
   );
 }
 
@@ -149,6 +153,7 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
   },
 });
 
+const CONFIRM_ACTION = "__confirm__";
 const BAR_LAYOUT = { position: "absolute", width: 0, height: 0 } as const;
 
 export type { NavigationAction, NavigationFilter };
@@ -183,6 +188,8 @@ export function NavigationBar(props: {
     readonly onChange: (text: string) => void;
     /** Waits this long after the last keystroke, for searches that ask the server. */
     readonly debounceMs?: number;
+    /** Reports a blank field without the wait, so typing again at once cannot keep the old search. */
+    readonly clearsAtOnce?: boolean;
     /** Called with true when the field opens and false when it closes. */
     readonly onActiveChange?: (active: boolean) => void;
     /** Called with the field's text when the keyboard's Search key is pressed. */
@@ -223,6 +230,19 @@ export function NavigationBar(props: {
     readonly items: ReadonlyArray<NavigationAction>;
     readonly onSelect: (id: string) => void;
   };
+  /**
+   * The page's Save, last in the bar on a pushed page or a sheet's root. The native bar can't dim a
+   * button, so a disabled one is left out, and `busyLabel` replaces it with a spinner and that
+   * label in the title's place.
+   */
+  readonly confirm?: {
+    readonly label: string;
+    /** Goes on to another page, so it isn't drawn as a checkmark, which says it is done. */
+    readonly forward?: boolean;
+    readonly onPress: () => void;
+    readonly disabled?: boolean;
+    readonly busyLabel?: string | undefined;
+  };
   /** An ellipsis button after `actions` with a native menu, like apps/mobile's AppBar menus. */
   readonly menu?: { readonly title: string; readonly items: ReadonlyArray<MenuItem> };
   /**
@@ -248,7 +268,7 @@ export function NavigationBar(props: {
   /** Omit the automatic Close button when rendered inside the native Inspector column. */
   readonly hideInspectorClose?: boolean;
 }) {
-  const { search, filters, actions, title, menu, menus } = props;
+  const { search, filters, actions, title, menu, menus, confirm } = props;
   const inspectorPane = useInspectorPane();
   const m = useMessages();
   const theme = useTheme();
@@ -278,6 +298,15 @@ export function NavigationBar(props: {
     ...(props.menusFirst === true ? inlineMenuActions : []),
     ...(actions === undefined ? [] : actions.items),
     ...(props.menusFirst === true ? [] : inlineMenuActions),
+    ...(confirm === undefined || confirm.disabled === true || confirm.busyLabel !== undefined
+      ? []
+      : [
+          {
+            id: CONFIRM_ACTION,
+            title: confirm.label,
+            systemImage: confirm.forward === true ? "arrow.right" : "checkmark",
+          },
+        ]),
     ...(hasInspectorClose
       ? [{ id: "inspector-close", title: m(msg("Close")), systemImage: "xmark" }]
       : []),
@@ -310,6 +339,10 @@ export function NavigationBar(props: {
       inspectorPane.close();
       return;
     }
+    if (id === CONFIRM_ACTION) {
+      confirm?.onPress();
+      return;
+    }
     const item = allMenuLookup.find((entry) => entry.id === id);
     if (item !== undefined) item.onPress();
     else actions?.onSelect(id);
@@ -319,7 +352,9 @@ export function NavigationBar(props: {
       ? undefined
       : (text: string) => {
           if (timer.current !== null) clearTimeout(timer.current);
-          if (search.debounceMs === undefined) return search.onChange(text);
+          if (search.debounceMs === undefined || (search.clearsAtOnce && !text.trim())) {
+            return search.onChange(text);
+          }
           timer.current = setTimeout(() => search.onChange(text), search.debounceMs);
         };
   const baseMinimization = props.minimization ?? "never";
@@ -418,9 +453,10 @@ export function NavigationBar(props: {
       materialBackground={props.materialBackground ?? false}
       minimization={nativeMinimization}
       statusTitle={
-        title?.status === undefined || title.status.label === "" ? undefined : title.status.label
+        confirm?.busyLabel ??
+        (title?.status === undefined || title.status.label === "" ? undefined : title.status.label)
       }
-      statusProgress={title?.status?.progress ?? false}
+      statusProgress={confirm?.busyLabel !== undefined || (title?.status?.progress ?? false)}
       statusSymbol={title?.status?.syncing ? "arrow.triangle.2.circlepath" : ""}
       statusColor={title?.status?.syncing ? theme.primaryText : theme.muted}
       statusIconColor={title?.status?.syncing ? theme.primaryText : theme.iconMuted}
@@ -432,7 +468,10 @@ export function NavigationBar(props: {
 export interface SearchField {
   readonly attach: (view: NavigationBarItems) => void;
   readonly detach: (view: NavigationBarItems) => void;
-  /** Fills the open search field, which then reports the text like typing would. */
+  /**
+   * Fills the search field, which then reports the text like typing would. A closed Android field
+   * takes and reports it on opening.
+   */
   readonly setText: (text: string) => void;
 }
 
@@ -463,6 +502,7 @@ export function filterGroup<Value extends string>(
   options: ReadonlyArray<{
     readonly value: Value;
     readonly label: string;
+    readonly subtitle?: string | undefined;
     readonly systemImage?: string;
   }>,
   selected: Value,
@@ -473,6 +513,7 @@ export function filterGroup<Value extends string>(
     items: options.map((option) => ({
       id: id(option.value),
       title: option.label,
+      subtitle: option.subtitle,
       systemImage: option.systemImage,
       group: title,
       on: option.value === selected,

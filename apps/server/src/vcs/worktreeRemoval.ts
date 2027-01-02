@@ -1,22 +1,45 @@
-import { GitCommandError } from "@t3tools/contracts";
+import * as NodeUtil from "node:util";
+
+import { GitCommandError } from "@t3tools/contracts/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schema from "effect/Schema";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Stream from "effect/Stream";
 
+import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import { HEAD_FILES } from "./worktreeContentsWorker.ts";
 
 const INDEX_LIST_MAX_BYTES = 64 * 1024 * 1024;
 const STATUS_CHECK_MAX_BYTES = 64 * 1024;
-const STDERR_TAIL_CHARS = 2000;
+const STDERR_CHARS = 2000;
+const encodeFolders = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const CREATION_LOCK_REASON =
   /^t3-create-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+// Kept in the worktree's Git admin folder while its files move out, naming where they go. It
+// outlasts a killed server and leaves with the worktree.
+export const REMOVAL_MARK = "t3-removing";
 // Git's own removal and the checks that mirror it share one bound.
 export const WORKTREE_REMOVE_TIMEOUT_MS = 5 * 60_000;
+
+// Git can report a clean worktree while a paused operation holds local edits in its autostash.
+export const PAUSED_OPERATION_STATES = [
+  "rebase-merge",
+  "rebase-apply",
+  "MERGE_HEAD",
+  "MERGE_AUTOSTASH",
+  "CHERRY_PICK_HEAD",
+  "REVERT_HEAD",
+  // Holds the rest of a multi-commit pick or revert after `git commit` ends a conflict.
+  "sequencer",
+  "BISECT_LOG",
+] as const;
 
 /**
  * git-annex replaces a linked worktree's `.git` file with a symlink to its admin
@@ -54,12 +77,106 @@ export const isLinkedWorktree = Effect.fn("WorktreeRemoval.isLinkedWorktree")(fu
   );
 });
 
+/** A linked worktree's folder under its repository's `.git/worktrees`, read without Git. */
+export const linkedAdminDir = Effect.fn("WorktreeRemoval.linkedAdminDir")(function* (
+  worktreePath: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* fileSystem.readFileString(path.join(worktreePath, ".git")).pipe(
+    Effect.map((contents) =>
+      Option.map(Option.fromUndefinedOr(parseGitfileTarget(contents)), (target) =>
+        path.resolve(worktreePath, target),
+      ),
+    ),
+    Effect.catch(() => annexedAdminDir(worktreePath)),
+  );
+});
+
+/** Whether everything in `from` is now in `to`. What `to` already has is newer, so it stays. */
+const putBack = Effect.fnUntraced(function* (
+  from: string,
+  to: string,
+): Effect.fn.Return<boolean, PlatformError.PlatformError, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let emptied = true;
+  for (const { name, type } of yield* fileSystem.readDirectoryEntries(from)) {
+    const source = path.join(from, name);
+    const target = path.join(to, name);
+    const existing = yield* fileSystem
+      .lstat(target)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+    if (existing === null) yield* fileSystem.rename(source, target);
+    else if (
+      type !== "Directory" ||
+      existing.type !== "Directory" ||
+      // Files cannot be renamed into or out of a Btrfs subvolume, which has its own device number.
+      (yield* fileSystem.lstat(source)).dev !== existing.dev ||
+      !(yield* putBack(source, target))
+    )
+      emptied = false;
+  }
+  if (emptied) yield* fileSystem.remove(from, { recursive: true });
+  return emptied;
+});
+
+/**
+ * Puts back the files of a removal that was killed while it moved them (see
+ * `worktreeContentsWorker.ts`). Hold the worktree's workspace lease: a running removal has the
+ * same mark. The worker finishes one folder before the next, so only the folders on one path are
+ * split and every other one returns in a single rename.
+ */
+export const undoStoppedRemoval = Effect.fn("WorktreeRemoval.undoStoppedRemoval")(function* (
+  worktreePath: string,
+  adminDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const mark = path.join(adminDir, REMOVAL_MARK);
+  const aside = yield* fileSystem
+    .readFileString(mark)
+    .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(null)));
+  if (aside === null) return;
+  const root = yield* fileSystem.realPath(worktreePath);
+  // A mark cut short while it was written names no such folder, and nothing had moved yet.
+  if (
+    path.isAbsolute(aside) &&
+    path.basename(aside).startsWith(`${path.basename(root)}.removing-`) &&
+    (yield* fileSystem.exists(aside))
+  ) {
+    yield* Effect.logWarning("undoing a stopped worktree removal", { worktreePath, aside });
+    if (!(yield* putBack(aside, root)))
+      yield* Effect.logWarning("kept files a stopped worktree removal moved and that exist again", {
+        worktreePath,
+        aside,
+      });
+  }
+  // The worker's lock on HEAD is a link to what it locks, which a lock of Git's never is.
+  for (const name of HEAD_FILES) {
+    const file = path.join(adminDir, name);
+    const lock = `${file}.lock`;
+    const ours = yield* Effect.all([fileSystem.stat(file), fileSystem.stat(lock)]).pipe(
+      Effect.map(
+        ([a, b]) =>
+          a.dev === b.dev && Option.isSome(a.ino) && a.ino.value === Option.getOrUndefined(b.ino),
+      ),
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
+    );
+    if (ours) yield* fileSystem.remove(lock, { force: true });
+  }
+  yield* fileSystem.remove(mark, { force: true });
+});
+
 /**
  * Removing a worktree with `node_modules` in the server process would stall its other file I/O
- * for minutes. A child process removes the folder instead, or leaves it as it was and returns
- * why (see `removeWorktreeContents`).
+ * for minutes. A child process removes the folders instead, or leaves them as they were and
+ * returns why (see `worktreeContentsWorker.ts`).
  */
-const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktreePath: string) {
+const runRemovalWorker = Effect.fn("WorktreeRemoval.runRemovalWorker")(function* (
+  args: ReadonlyArray<string>,
+  stdin?: string,
+) {
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   // In a bundle import.meta.url is bin.mjs; development and tests use this source module.
@@ -71,14 +188,13 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
   const child = yield* spawner.spawn(
     ChildProcess.make(
       yield* HostProcess.ExecutablePath,
-      [
-        ...((yield* HostProcess.IsExecutable) ? [] : [entry]),
-        "__remove-worktree-contents",
-        worktreePath,
-      ],
+      [...((yield* HostProcess.IsExecutable) ? [] : [entry]), ...args],
       {
         env: { ...(yield* HostProcess.Environment), ELECTRON_RUN_AS_NODE: "1" },
-        stdin: "ignore",
+        stdin:
+          stdin === undefined
+            ? "ignore"
+            : { stream: Stream.encodeText(Stream.make(stdin)), endOnDone: true },
         stdout: "ignore",
         stderr: "pipe",
       },
@@ -88,10 +204,65 @@ const removeFolder = Effect.fn("WorktreeRemoval.removeFolder")(function* (worktr
     [child.stderr.pipe(Stream.decodeText(), Stream.mkString), child.exitCode],
     { concurrency: 2 },
   );
-  return exitCode === 0
-    ? undefined
-    : stderr.trim().slice(-STDERR_TAIL_CHARS) || `exited with code ${exitCode}`;
+  if (exitCode === 0) return undefined;
+  // Node prints the message above its stack, so a tail alone can cut it off.
+  const message = /^\w*Error: .+/m.exec(stderr);
+  return (
+    (message
+      ? stderr.slice(message.index, message.index + STDERR_CHARS)
+      : stderr.slice(-STDERR_CHARS)
+    ).trim() || `exited with code ${exitCode}`
+  );
 }, Effect.scoped);
+
+/**
+ * Why `removeWorktreeContents` failed, built only from what is recognized in its output: its own
+ * refusals, or a system error's code, operation and path. Anything else stays in the cause.
+ */
+const removalFailureReason = (output: string) => {
+  const refused =
+    /^Error: '(.+)' is (a mount point|on another filesystem|on another commit or branch now|in use by a Git command|still there after deleting it)$/m.exec(
+      output,
+    );
+  if (refused) return `'${refused[1]}' is ${refused[2]}`;
+  const stranded = /^Error: could not put back the files moved to '(.+)'$/m.exec(output);
+  if (stranded) return `could not put back the files moved to '${stranded[1]}'`;
+  const kept = /^Error: kept what was written to .+; the older copies are in '(.+)'$/m.exec(output);
+  if (kept) return `files were written during the removal; the older copies are in '${kept[1]}'`;
+  // `EACCES: permission denied, rename 'from' -> 'to'`, or `EACCES, Permission denied: 'path'`
+  // from rmSync. `to` is left out: it is gone once the files are back.
+  const failed =
+    /^Error: (E[A-Z0-9]+)(?:: [^']+, ([a-z]+) '(.+?)'(?: -> '.*')?|, [^']+: '(.+)')$/m.exec(output);
+  if (!failed) return undefined;
+  const [, code, operation = "rm", source, removed] = failed;
+  const known = [...NodeUtil.getSystemErrorMap().values()].find(([name]) => name === code);
+  return known && `${code}: ${known[1]}, ${operation} '${source ?? removed}'`;
+};
+
+export class RebuildableFoldersRemovalError extends Schema.TaggedError<RebuildableFoldersRemovalError>()(
+  "RebuildableFoldersRemovalError",
+  { worktreePath: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not delete installed packages and build output";
+  }
+}
+
+/** Deletes folders inside a worktree that stays (see `removeRebuildableFolders`). */
+export const removeWorktreeRebuildableFolders = Effect.fn(
+  "WorktreeRemoval.removeRebuildableFolders",
+)(function* (worktreePath: string, folders: ReadonlyArray<string>) {
+  const failed = (cause: unknown) => new RebuildableFoldersRemovalError({ worktreePath, cause });
+  const failure = yield* runRemovalWorker(
+    ["__remove-rebuildable-folders"],
+    yield* encodeFolders(folders).pipe(Effect.orDie),
+  ).pipe(
+    Effect.mapError(failed),
+    // Synchronous spawn throws arrive as defects.
+    Effect.catchDefect((cause) => Effect.fail(failed(cause))),
+  );
+  if (failure !== undefined) return yield* failed(failure);
+});
 
 /**
  * Git drops a worktree's metadata even when it fails to delete the folder partway, leaving a
@@ -109,6 +280,8 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   readonly worktreePath: string;
   readonly force: boolean;
   readonly allowUntracked?: boolean;
+  /** From `readHeadState`. The worktree stays if its HEAD has moved since or is being moved. */
+  readonly headState?: string | undefined;
   readonly execute: GitVcsDriver.GitVcsDriver["Service"]["execute"];
   readonly run: (args: ReadonlyArray<string>, cwd: string) => Effect.Effect<A, E, R>;
 }) {
@@ -265,6 +438,12 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
         : `cannot remove a locked working tree, lock reason: ${reason}\nuse 'remove -f -f' to override or unlock first`,
     );
   }
+  // Moving the rest aside as well would leave the first removal's files behind for good.
+  yield* undoStoppedRemoval(worktreePath, adminDir).pipe(
+    Effect.mapError((cause) =>
+      refuse(`failed to undo an earlier removal of '${worktreePath}'`, cause),
+    ),
+  );
   if (!input.force) {
     // Bound like Git's own check, so `core.worktree` can't point it elsewhere.
     const boundEnv = { GIT_DIR: gitFile, GIT_WORK_TREE: worktreePath };
@@ -301,12 +480,24 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
   }
 
   const failedToDelete = (cause: unknown) => refuse(`failed to delete '${worktreePath}'`, cause);
-  const folderFailure = yield* removeFolder(worktreePath).pipe(
+  const folderFailure = yield* runRemovalWorker([
+    "__remove-worktree-contents",
+    worktreePath,
+    path.join(adminDir, REMOVAL_MARK),
+    String(process.pid),
+    ...(input.headState === undefined ? [] : [input.headState]),
+  ]).pipe(
     Effect.mapError(failedToDelete),
     // Synchronous spawn throws (such as E2BIG) arrive as defects.
     Effect.catchDefect((cause) => Effect.fail(failedToDelete(cause))),
   );
-  if (folderFailure !== undefined) return yield* failedToDelete(folderFailure);
+  if (folderFailure !== undefined) {
+    const reason = removalFailureReason(folderFailure);
+    return yield* refuse(
+      `failed to delete '${worktreePath}'${reason === undefined ? "" : `: ${reason}`}`,
+      folderFailure,
+    );
+  }
   // The folder is gone, so Git only drops the worktree's metadata. The caller's `cwd` may
   // have been inside it; the common Git directory survives, and is named explicitly
   // because `safe.bareRepository=explicit` refuses to discover it.

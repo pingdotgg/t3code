@@ -4,7 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { makeAsyncRotatingFileSink, rotationSidecarBase } from "@t3tools/shared/logging";
 import { errorTag } from "@t3tools/shared/observability";
@@ -44,7 +44,21 @@ const MAX_RECORD_FIELDS = 1_024;
 const MAX_RECORD_DEPTH = 16;
 const GLOBAL_THREAD_SEGMENT = "_global";
 const LOG_SCOPE = "provider-observability";
-const encodeUnknownJsonString = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeUnknownJsonString = Schema.encodeUnknownEffect(
+  Schema.fromJsonString(Schema.Unknown, {
+    replacer: (_key, value: unknown) => {
+      if (
+        typeof value !== "string" ||
+        value.length <= 1024 / 3 ||
+        (value.length <= 1024 && Buffer.byteLength(value) <= 1024)
+      )
+        return value;
+      // Buffer.write ends at a whole UTF-8 character.
+      const prefix = Buffer.allocUnsafe(1024 - 3);
+      return prefix.toString("utf8", 0, prefix.write(value)) + "…";
+    },
+  }),
+);
 
 const transientCanonicalEventTypes = new Set([
   "content.delta",

@@ -10,7 +10,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   CircleAlertIcon,
   CircleCheckIcon,
@@ -47,6 +48,7 @@ export type ThreadToastData = {
   onClose?: (() => void) | undefined;
   dismissAfterVisibleMs?: number;
   hideCopyButton?: boolean;
+  copyText?: string;
   additionalActions?: ReadonlyArray<{
     id: string;
     props: ComponentPropsWithoutRef<"button">;
@@ -112,6 +114,7 @@ const toastManager = createBufferedToastManager();
 const anchoredToastManager = createBufferedToastManager();
 type ToastId = ReturnType<typeof toastManager.add>;
 const threadToastVisibleTimeoutRemainingMs = new Map<ToastId, number>();
+const TOAST_LIMIT = 3;
 
 const TOAST_ICONS = {
   error: CircleAlertIcon,
@@ -376,8 +379,8 @@ function deriveToastBodyDescriptor(toast: {
   const secondaryActionVariant: NonNullable<ThreadToastData["secondaryActionVariant"]> =
     toast.data?.secondaryActionVariant ?? "outline";
   const copyErrorText =
-    toast.type === "error" && typeof toast.description === "string" && !toast.data?.hideCopyButton
-      ? toast.description
+    toast.type === "error" && !toast.data?.hideCopyButton
+      ? (toast.data?.copyText ?? (typeof toast.description === "string" ? toast.description : null))
       : null;
   const hasAdditionalActions = (toast.data?.additionalActions?.length ?? 0) > 0;
   const hasSecondaryAction = toast.data?.secondaryActionProps !== undefined;
@@ -628,7 +631,7 @@ const consumeToastEscape: NonNullable<Toast.Root.Props["onKeyDown"]> = (event) =
 
 function ToastProvider({ children, position = "top-right", ...props }: ToastProviderProps) {
   return (
-    <Toast.Provider toastManager={toastManager} {...props}>
+    <Toast.Provider toastManager={toastManager} limit={TOAST_LIMIT} {...props}>
       {children}
       <Toasts position={position} />
     </Toast.Provider>
@@ -668,6 +671,21 @@ function Toasts({ position }: { position: ToastPosition }) {
       }
     }
   }, [toasts]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- moves DOM focus off a closing toast when Base UI picked a toast of another thread, which is not on screen
+  useEffect(() => {
+    const closing = visibleToasts.findIndex(
+      (toast) =>
+        toast.transitionStatus === "ending" &&
+        toast.ref?.current?.matches(":focus-visible, :has(:focus-visible)"),
+    );
+    if (closing === -1) return;
+    const isOpen = (toast: (typeof visibleToasts)[number]) => toast.transitionStatus !== "ending";
+    const next =
+      visibleToasts.slice(closing + 1).find(isOpen) ??
+      visibleToasts.slice(0, closing).findLast(isOpen);
+    next?.ref?.current?.focus();
+  }, [visibleToasts]);
 
   return (
     <ToastWindowPortal data-slot="toast-portal" container={workingPopout?.popups}>
@@ -754,7 +772,10 @@ function Toasts({ position }: { position: ToastPosition }) {
                     ? ["left", isTop ? "up" : "down"]
                     : ["right", isTop ? "up" : "down"]
               }
-              toast={toast}
+              // Base UI counts its limit over every thread, not only the toasts shown here.
+              toast={
+                toast.limited && visibleIndex < TOAST_LIMIT ? { ...toast, limited: false } : toast
+              }
             >
               <ThreadToastVisibleAutoDismiss
                 dismissAfterVisibleMs={toast.data?.dismissAfterVisibleMs}

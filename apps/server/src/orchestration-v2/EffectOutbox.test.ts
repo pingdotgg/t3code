@@ -11,7 +11,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -32,7 +32,6 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
-  makePersistenceLayers,
   makeProviderSession,
   makeProviderThread,
   makeRun,
@@ -43,6 +42,7 @@ import {
   TEST_PROVIDER_INSTANCE_ID,
   threadCreatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
+import { makePersistenceLayers } from "../../testkit/PersistenceLayers.ts";
 
 const { layerDatabase, layerEffectOutbox, layerAll: layerTest } = makePersistenceLayers();
 const layerIsolatedOutbox = Layer.fresh(EffectOutbox.layer.pipe(Layer.provideMerge(layerDatabase)));
@@ -353,6 +353,52 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
     }).pipe(Effect.provide(layerIsolatedOutbox)),
   );
 
+  it.effect("rewinds past a stopped provider switch while checkpoints are still capturing", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:switch");
+      const scopeId = CheckpointScopeId.make("scope:switch");
+      const effect = (id: string, request: EffectOutbox.OrchestrationEffectRequestV2) => ({
+        id,
+        threadId,
+        commandId: CommandId.make(id),
+        request,
+      });
+      const capture = (id: string) =>
+        effect(id, { type: "checkpoint.capture", runId: RunId.make(id), scopeId });
+      const claim = (workerId: string) =>
+        outbox.claimNext({ workerId }).pipe(Effect.map(Option.getOrUndefined));
+
+      yield* outbox.enqueue([capture("first")]);
+      assert.equal((yield* claim("git"))?.id, "first");
+
+      // Stop cancels the new turn's start, leaving its capture and child stop in the queue.
+      yield* outbox.enqueue([
+        effect("detach", {
+          type: "provider-session.detach",
+          providerSessionId: ProviderSessionId.make("session:old"),
+        }),
+        capture("second"),
+        effect("stop", { type: "delegated-tasks.stop" }),
+        effect("rewind", {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("provider-thread:switch"),
+          checkpointId: CheckpointId.make("checkpoint:before-switch"),
+          scopeId,
+          restoreFiles: false,
+        }),
+      ]);
+
+      for (const effectId of ["detach", "stop", "rewind"]) {
+        assert.equal((yield* claim("worker"))?.id, effectId);
+        assert.isUndefined(yield* claim("other"));
+        yield* outbox.succeed({ effectId, workerId: "worker" });
+      }
+      yield* outbox.succeed({ effectId: "first", workerId: "git" });
+      assert.equal((yield* claim("git"))?.id, "second");
+    }).pipe(Effect.provide(layerIsolatedOutbox)),
+  );
+
   it.effect("wakes claimers when cancellation unblocks same-thread work", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -399,6 +445,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
   it.effect("claims other threads' work ahead of a deleted thread's cleanup", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
       const workerId = "deleted-cleanup-worker";
       const deletedThreadId = ThreadId.make("thread:outbox-deleted-cleanup:deleted");
       const deleteCommandId = CommandId.make("command:outbox-deleted-cleanup:delete");
@@ -431,8 +478,14 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       ]);
 
       const claimed: Array<string> = [];
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
       while (true) {
-        const next = yield* outbox.claimNext({ workerId });
+        const next = yield* outbox.claimNext({ workerId }).pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        );
         if (Option.isNone(next)) break;
         claimed.push(next.value.id);
         yield* outbox.succeed({ effectId: next.value.id, workerId });
@@ -444,6 +497,15 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
         "effect:outbox-deleted-cleanup:a-1-terminal.cleanup",
         "effect:outbox-deleted-cleanup:a-2-thread-content.purge",
       ]);
+      // Without this index every claim reads the whole backlog of a large deletion.
+      const [claimQuery, claimParams] = statements[0]!;
+      const plan = yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${claimQuery}`,
+        claimParams,
+      );
+      assert.isTrue(
+        plan.some((row) => row.detail.includes("orchestration_v2_effect_outbox_claim_live_idx")),
+      );
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 
@@ -509,6 +571,58 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:a-start", workerId });
       yield* outbox.succeed({ effectId: "effect:outbox-retry-order:b-title", workerId });
       assert.isTrue(Option.isNone(yield* outbox.nextClaimableAt()));
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  const clockSetBackStart = (name: string) => ({
+    id: `effect:outbox-clock-set-back:${name}`,
+    commandId: CommandId.make(`command:outbox-clock-set-back:${name}`),
+    threadId: ThreadId.make(`thread:outbox-clock-set-back:${name}`),
+    request: {
+      type: "provider-turn.start" as const,
+      runId: RunId.make(`run:outbox-clock-set-back:${name}`),
+    },
+  });
+
+  it.effect("keeps only each effect's own delay when the clock is set back", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "clock-set-back-worker";
+      const claimedId = outbox
+        .claimNext({ workerId })
+        .pipe(Effect.map((claimed) => Option.getOrUndefined(claimed)?.id));
+      const retried = [clockSetBackStart("retry-a"), clockSetBackStart("retry-b")];
+      const due = clockSetBackStart("due");
+
+      yield* TestClock.adjust("2 hours");
+      yield* outbox.enqueue(retried);
+      for (const { id } of retried) {
+        assert.equal(yield* claimedId, id);
+        yield* outbox.retry({ effectId: id, workerId, error: "failed once", delayMs: 10_250 });
+      }
+      yield* outbox.enqueue([due]);
+
+      yield* TestClock.setTime(0);
+      assert.equal(yield* claimedId, due.id);
+      yield* TestClock.adjust("10249 millis");
+      assert.isUndefined(yield* claimedId);
+      yield* TestClock.adjust("1 millis");
+      assert.deepEqual([yield* claimedId, yield* claimedId], [retried[0]?.id, retried[1]?.id]);
+    }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
+  );
+
+  it.effect("finds waiting effects when the clock was set back before the first claim", () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const workerId = "clock-set-back-restart-worker";
+      const due = clockSetBackStart("restart");
+      yield* TestClock.adjust("2 hours");
+      yield* outbox.enqueue([due]);
+
+      yield* TestClock.setTime(0);
+      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+      assert.equal(DateTime.toEpochMillis(Option.getOrThrow(yield* outbox.nextClaimableAt())), 0);
+      assert.equal(Option.getOrUndefined(yield* outbox.claimNext({ workerId }))?.id, due.id);
     }).pipe(Effect.provide(Layer.fresh(layerEffectOutbox))),
   );
 

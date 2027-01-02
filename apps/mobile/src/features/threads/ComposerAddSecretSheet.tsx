@@ -14,13 +14,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
-import {
-  AuthProvidersManageScope,
-  type EnvironmentId,
-  type SecretProviderId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { SecretProviderId } from "@t3tools/contracts/secretReference";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { ScrollView, View } from "react-native";
@@ -33,6 +30,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { isNewTaskDraftKey, setComposerContextImporting } from "../../state/use-composer-drafts";
 
 const EXAMPLE_KEY_NAME = "API_KEY";
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -42,6 +40,7 @@ const EMPTY_SECRET_PROVIDERS: ServerSettings["secretProviders"] = {};
 export function ComposerAddSecretSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly draftKey: string;
   readonly takenNames: readonly string[];
   readonly onAdded: (reference: string) => void;
   readonly onClose: () => void;
@@ -80,12 +79,14 @@ export function ComposerAddSecretSheet(props: {
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
-  const problem = name === "" ? null : pastedSecretNameProblem(name, props.takenNames);
+  const trimmedName = name.trim();
+  const problem =
+    trimmedName === "" ? null : pastedSecretNameProblem(trimmedName, props.takenNames);
 
   const filled = source === null ? value.trim() !== "" : reference.trim() !== "";
   const save = async (typed: string) => {
     const trimmed = typed.trim();
-    if (inFlight.current || name === "" || problem !== null) return;
+    if (inFlight.current || trimmedName === "" || problem !== null) return;
     const parsed = source === null ? undefined : secretRequestReference(source, reference);
     if (source === null ? trimmed === "" : reference.trim() === "") return;
     if (source !== null && parsed === undefined) {
@@ -97,6 +98,10 @@ export function ComposerAddSecretSheet(props: {
     setError(null);
     // iOS offers to save a masked field that leaves the screen with text in it as a password.
     setValue("");
+    // Keeps a new task on this machine until the reference is in. A thread never moves, and a
+    // paste still importing there owns the same flag.
+    const holdsDraft = isNewTaskDraftKey(props.draftKey);
+    if (holdsDraft) setComposerContextImporting(props.draftKey, true);
     const result = await storeKey({
       environmentId: props.environmentId,
       input:
@@ -104,12 +109,18 @@ export function ComposerAddSecretSheet(props: {
           ? // A pasted `NAME=value` line saves only the key.
             { threadId: props.threadId, value: detectPastedSecret(trimmed)?.value ?? trimmed }
           : { threadId: props.threadId, reference: parsed },
-    }).finally(() => {
-      inFlight.current = false;
-      setSaving(false);
-    });
+    })
+      .then((stored) => {
+        if (stored._tag === "Success")
+          props.onAdded(pastedSecretReference(trimmedName, stored.value.file));
+        return stored;
+      })
+      .finally(() => {
+        if (holdsDraft) setComposerContextImporting(props.draftKey, false);
+        inFlight.current = false;
+        setSaving(false);
+      });
     if (result._tag === "Success") {
-      props.onAdded(pastedSecretReference(name, result.value.file));
       props.onClose();
       return;
     }
@@ -245,7 +256,7 @@ export function ComposerAddSecretSheet(props: {
           label={gt`Add to message`}
           tone="primary"
           fullWidth
-          disabled={saving || !filled || name === "" || problem !== null}
+          disabled={saving || !filled || trimmedName === "" || problem !== null}
           onPress={() => void save(value)}
         />
       </ScrollView>

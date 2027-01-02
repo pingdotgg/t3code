@@ -4,8 +4,8 @@ import {
   SERVER_EXIT_CODE_STATE_DIR_OWNED,
   DesktopBackendBootstrap,
   type DesktopBackendBootstrap as DesktopBackendBootstrapValue,
-  DesktopTelemetryControlMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/desktopBootstrap";
+import { DesktopTelemetryControlMessage } from "@t3tools/contracts/resourceTelemetry";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -18,6 +18,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -30,8 +31,11 @@ import * as Sink from "effect/Sink";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
 import { resolveTailscaleAdvertisedEndpoints } from "./tailscaleEndpointProvider.ts";
@@ -92,6 +96,8 @@ const pollingConfig: DesktopBackendManager.DesktopBackendStartConfig = {
 };
 
 function makeProcess(options?: {
+  readonly stdin?: ChildProcessSpawner.ChildProcessHandle["stdin"];
+  readonly isRunning?: ChildProcessSpawner.ChildProcessHandle["isRunning"];
   readonly stdout?: Stream.Stream<Uint8Array, PlatformError.PlatformError>;
   readonly stderr?: Stream.Stream<Uint8Array, PlatformError.PlatformError>;
   readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode, PlatformError.PlatformError>;
@@ -106,9 +112,9 @@ function makeProcess(options?: {
     all: Stream.merge(options?.stdout ?? Stream.empty, options?.stderr ?? Stream.empty),
     exitCode,
     exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
-    isRunning: Effect.succeed(false),
+    isRunning: options?.isRunning ?? Effect.succeed(false),
     kill: options?.kill ?? (() => Effect.void),
-    stdin: Sink.drain,
+    stdin: options?.stdin ?? Sink.drain,
     getInputFd: () => Sink.drain,
     getOutputFd: options?.getOutputFd ?? readyControlChannel,
     unref: Effect.succeed(Effect.void),
@@ -596,6 +602,44 @@ describe("DesktopBackendManager", () => {
       yield* Deferred.succeed(announce, undefined);
       assert.isTrue(yield* instance.waitForReady(Duration.seconds(15)));
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("lets the Windows backend flush before releasing the child process", () =>
+    Effect.gen(function* () {
+      const ready = yield* Deferred.make<void>();
+      const exited = yield* Deferred.make<void>();
+      const log: string[] = [];
+      const instance = yield* makeTestInstance({
+        onReady: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+        spawnerLayer: Layer.succeed(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            Effect.gen(function* () {
+              assert.isTrue(command._tag === "StandardCommand" && command.options.stdin === "pipe");
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  log.push("release");
+                }),
+              );
+              return makeProcess({
+                isRunning: Effect.succeed(true),
+                stdin: Sink.forEach((chunk: Uint8Array) =>
+                  Effect.sync(() => {
+                    log.push(new TextDecoder().decode(chunk));
+                    Deferred.doneUnsafe(exited, Exit.void);
+                  }),
+                ),
+                exitCode: Deferred.await(exited).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              });
+            }),
+          ),
+        ),
+      });
+      yield* instance.start;
+      yield* Deferred.await(ready);
+      yield* instance.stop();
+      assert.deepEqual(log, ["shutdown\n", "release"]);
+    }).pipe(Effect.provideService(HostProcess.Platform, "win32")),
   );
 
   it.effect("stops the scoped process with output still pending", () =>

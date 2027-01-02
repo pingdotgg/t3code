@@ -1,12 +1,12 @@
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
-import type {
-  AuthMcpClientAccess,
-  EnvironmentId,
-  OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+import type { AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { THREAD_HANDOFF_NOT_ANSWERING } from "@t3tools/contracts/rpc";
 
 import type { LinkableMachine } from "./linkRequest.ts";
+import type { EnvironmentProject } from "./state/models.ts";
 
 export type HandoffRequestItem = Extract<
   OrchestrationV2TurnItem,
@@ -78,3 +78,14 @@ export const handoffRequestTarget = <
       option.environmentId === wanted &&
       (option.reason === null || option.projectSelectionRequired),
   );
+
+/** Whether a machine only missed its probe, so asking again may make it available. */
+export const handoffOptionUnanswered = (option: { readonly reason: string | null }): boolean =>
+  option.reason === THREAD_HANDOFF_NOT_ANSWERING;
+
+/** Projects there that can receive a Git checkout. The No project folder is not a repository. */
+export const handoffTargetProjects = (
+  projects: ReadonlyArray<EnvironmentProject>,
+  targetId: EnvironmentId | undefined,
+): ReadonlyArray<EnvironmentProject> =>
+  projects.filter((project) => project.environmentId === targetId && !project.isScratch);

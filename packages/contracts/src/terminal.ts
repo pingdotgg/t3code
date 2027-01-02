@@ -4,6 +4,8 @@ import { ProviderInstanceId } from "./providerInstance.ts";
 
 export const DEFAULT_TERMINAL_ID = "term-1";
 export const DEFAULT_MAX_TERMINAL_BUFFER_BYTES = 512 * 1024;
+export const MAX_TERMINAL_COLS = 1000;
+export const MAX_TERMINAL_ROWS = 500;
 
 const historyEncoder = new TextEncoder();
 // A BOM at a retained chunk boundary is terminal data, not an encoding marker.
@@ -159,7 +161,11 @@ export function skipTerminalSnapshotContinuation(state: number, data: string) {
  * The final `maxBytes` of UTF-8 a client retains, starting at a code point boundary and
  * outside any control sequence the cut went through.
  */
-export function retainedTerminalHistory(history: string, maxBytes: number): string {
+export function retainedTerminalHistory(
+  history: string,
+  maxBytes: number,
+  initialState = TERMINAL_SEQUENCE_GROUND,
+): string {
   if (maxBytes <= 0) {
     return "";
   }
@@ -167,7 +173,11 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
   // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
   const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
   const encoded = historyEncoder.encode(suffix);
-  if (suffix.length === history.length && encoded.byteLength <= maxBytes) {
+  if (
+    initialState === TERMINAL_SEQUENCE_GROUND &&
+    suffix.length === history.length &&
+    encoded.byteLength <= maxBytes
+  ) {
     return history;
   }
 
@@ -182,7 +192,7 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
 
   const retained = historyDecoder.decode(encoded.subarray(start));
   const state = terminalSequenceStateAfter(
-    TERMINAL_SEQUENCE_GROUND,
+    initialState,
     history,
     0,
     history.length - retained.length,
@@ -206,23 +216,26 @@ export function retainedTerminalHistory(history: string, maxBytes: number): stri
 }
 
 /** Keep a whole unfinished prefix when possible, or skip its continuation during replay. */
-export function retainTerminalSnapshotHistory(history: string, maxBytes: number) {
-  const retained = retainedTerminalHistory(history, maxBytes);
+export function retainTerminalSnapshotHistory(
+  history: string,
+  maxBytes: number,
+  initialState = TERMINAL_SEQUENCE_GROUND,
+) {
+  const retained = retainedTerminalHistory(history, maxBytes, initialState);
   // The last ESC starts a sequence independently of the discarded prefix. Without one in
   // the retained text, a history ending outside ground was cut inside its final sequence.
-  const start = history.lastIndexOf("\u001b");
-  if (start < 0 || retained.includes("\u001b")) return { history: retained };
-  const state = terminalSequenceStateAfter(TERMINAL_SEQUENCE_GROUND, history, start);
+  if (retained.includes("\u001b")) return { history: retained };
+  const state = terminalSequenceStateAfter(initialState, history);
   if (state === TERMINAL_SEQUENCE_GROUND) return { history: retained };
   return { history: retained, historySequenceState: state };
 }
 
 const TrimmedNonEmptyStringSchema = TrimmedNonEmptyString;
 const TerminalColsSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).check(
-  Schema.isLessThanOrEqualTo(1000),
+  Schema.isLessThanOrEqualTo(MAX_TERMINAL_COLS),
 );
 const TerminalRowsSchema = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).check(
-  Schema.isLessThanOrEqualTo(500),
+  Schema.isLessThanOrEqualTo(MAX_TERMINAL_ROWS),
 );
 const TerminalIdSchema = TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(128));
 const TerminalEnvKeySchema = Schema.String.check(

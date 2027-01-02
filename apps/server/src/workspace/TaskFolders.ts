@@ -1,26 +1,32 @@
+import { type ProjectId, type ThreadId, trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import {
   GitCommandError,
-  isRuntimeModeAbove,
-  linkOriginIsFenced,
-  managedPolicyDeniedMessage,
-  managedRuntimeModeDenial,
-  type OrchestrationV2LinkOrigin,
-  type ProjectId,
-  type ProjectTrackedFolder,
-  type ProviderInteractionMode,
-  type RuntimeMode,
-  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
-  type TaskFolder,
-  TaskFolderError,
-  type TaskFolderRepository,
-  type ThreadId,
   type VcsCreateWorktreeInput,
   type VcsCreateWorktreeResult,
+} from "@t3tools/contracts/git";
+import {
+  managedPolicyDeniedMessage,
+  managedRuntimeModeDenial,
+} from "@t3tools/contracts/managedPolicy";
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2LinkOrigin,
+} from "@t3tools/contracts/orchestrationV2";
+import type { ProjectTrackedFolder } from "@t3tools/contracts/project";
+import {
+  isRuntimeModeAbove,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t3tools/contracts/providerPolicy";
+import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts/t3ProjectFile";
+import {
+  TASK_FOLDER_DEFAULT_REPOSITORIES_MAX,
+  TaskFolderError,
+  type TaskFolder,
+  type TaskFolderRepository,
   type WorkspaceLayoutCommandsResult,
   type WorktreeLayoutCommandKind,
-  T3_PROJECT_FILE_NAME,
-  trimAsciiWhitespace,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/workspaceFolders";
 import { isNetworkPath, isSameOrInsideProjectPath, isWslSharePath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -38,11 +44,13 @@ import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Hex from "effect/encoding/Hex";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import type * as PlatformError from "effect/PlatformError";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
@@ -225,12 +233,14 @@ export class TaskFolders extends Context.Service<
     /**
      * Removes nested checkouts before their parents. Teardown inspection must leave files in
      * place for the layout command. `forget` shrinks the record to what was kept. Otherwise
-     * the full record stays so the folder can be restored when its thread resumes.
+     * the full record stays so the folder can be restored when its thread resumes. Checkouts
+     * that are not on `resumeBranch`, that thread's branch, then come back on what they held.
      */
     readonly remove: (input: {
       readonly root: string;
       readonly force: boolean;
       readonly forget: boolean;
+      readonly resumeBranch?: string | null | undefined;
       /** Anything but permitted leaves the project's teardown command out. */
       readonly projectCommands: ProjectCommandsNow;
       readonly deleteBranch?: string | undefined;
@@ -238,6 +248,8 @@ export class TaskFolders extends Context.Service<
       readonly inspect?: (
         checkout: TaskFolderCheckout,
         phase: "teardown" | "remove",
+        /** Whether removal saves what this checkout has checked out, for a resume to bring back. */
+        savesHead: boolean,
       ) => Effect.Effect<{
         readonly keep: string | null;
         readonly force: boolean;
@@ -459,6 +471,7 @@ const make = Effect.gen(function* () {
   const hostEnvironment = yield* HostProcess.Environment;
   const hostPlatform = yield* HostProcess.Platform;
   const onWindows = yield* HostProcess.isWindows;
+  const removalScope = yield* Effect.scope;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const approvals = yield* LayoutCommandApprovals.LayoutCommandApprovals;
   const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
@@ -722,6 +735,9 @@ const make = Effect.gen(function* () {
     return row.value;
   });
 
+  // Windows ignores letter case, and `path.relative` follows the platform's rule.
+  const sameFolder = (left: string, right: string) => path.relative(left, right) === "";
+
   const plan: TaskFolders["Service"]["plan"] = Effect.fn("TaskFolders.plan")(function* (input) {
     const project = yield* readProject("plan", input.projectId);
     const projectRoot = path.resolve(project.workspaceRoot);
@@ -788,7 +804,7 @@ const make = Effect.gen(function* () {
       const selected = new Map<string, ProjectTrackedFolder>();
       for (const requested of input.repositories) {
         const requestedPath = path.resolve(requested.path);
-        const folder = classified.find((candidate) => candidate.path === requestedPath);
+        const folder = classified.find((candidate) => sameFolder(candidate.path, requestedPath));
         // A submodule comes with its repository's worktree; clients cannot tell one apart.
         if (folder?.submodule === true) continue;
         if (folder === undefined || !folder.git || folder.path === projectRoot) {
@@ -984,6 +1000,27 @@ const make = Effect.gen(function* () {
       return true;
     });
 
+  /** Whether a removed task folder at `root` has a checkout that comes back on a saved HEAD. */
+  const comesBackTo = Effect.fnUntraced(function* (root: string) {
+    const recorded = yield* store.findContaining(root);
+    if (recorded === null || (yield* comparable(recorded.root)) !== (yield* comparable(root)))
+      return false;
+    const checkouts = [
+      { repositoryPath: recorded.projectRoot, worktreePath: recorded.projectPath },
+      ...recorded.repositories,
+    ];
+    for (const { repositoryPath: cwd, worktreePath } of checkouts) {
+      const saved = yield* (
+        gitDriver
+          .findSavedWorktreeHead({ cwd, path: worktreePath })
+          // A plain project folder, or a repository that is gone, has nothing to bring back.
+          .pipe(Effect.orElseSucceed(() => null))
+      );
+      if (saved !== null) return true;
+    }
+    return false;
+  });
+
   const allocateRoot = Effect.fn("TaskFolders.allocateRoot")(function* (
     taskPlan: TaskFolderPlan,
     branch: string,
@@ -1032,7 +1069,9 @@ const make = Effect.gen(function* () {
         ),
         Effect.mapError(allocateFailed),
       );
-      if (claimed) return root;
+      if (!claimed) continue;
+      if (!(yield* comesBackTo(root))) return root;
+      yield* removeEmptyDirectory(root).pipe(Effect.mapError(allocateFailed));
     }
   });
 
@@ -1041,12 +1080,14 @@ const make = Effect.gen(function* () {
     force: boolean,
     deleteBranch: string | undefined,
     allowUntracked = false,
+    headState?: string,
   ) {
     yield* git.removeWorktree({
       cwd: checkout.repositoryPath,
       path: checkout.worktreePath,
       force,
       allowUntracked,
+      headState,
     });
     if (deleteBranch !== undefined) {
       yield* git
@@ -1074,9 +1115,32 @@ const make = Effect.gen(function* () {
     const removed: string[] = [];
     const kept: Array<{ path: string; reason: string }> = [];
     let remaining = taskFolder.repositories;
-    const inspect = (checkout: TaskFolderCheckout, phase: "teardown" | "remove") =>
-      input.inspect?.(checkout, phase) ??
-      Effect.succeed({ keep: null, force: input.force, allowUntracked: false });
+    // A project's own layout command rebuilds every checkout on the thread's branch. Git refuses
+    // that while another checkout holds the branch, so a folder removed then could not come back.
+    const usesLayout =
+      input.resumeBranch !== undefined &&
+      (yield* worktreeLayout(taskFolder.projectRoot))?.create !== undefined;
+    const resumeBranch = usesLayout ? undefined : input.resumeBranch;
+    const inspect = Effect.fnUntraced(function* (
+      checkout: TaskFolderCheckout,
+      phase: "teardown" | "remove",
+    ) {
+      const inspection = yield* (
+        input.inspect?.(checkout, phase, resumeBranch !== undefined) ??
+        Effect.succeed({ keep: null, force: input.force, allowUntracked: false })
+      );
+      if (inspection.keep !== null || !usesLayout || !input.resumeBranch) return inspection;
+      const holder = yield* gitDriver
+        .readBranchWorktree(checkout.repositoryPath, input.resumeBranch)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (holder === null) return { ...inspection, keep: "could not check the thread's branch" };
+      if (
+        holder !== "" &&
+        (yield* comparable(holder)) !== (yield* comparable(checkout.worktreePath))
+      )
+        return { ...inspection, keep: "thread's branch is checked out in another worktree" };
+      return inspection;
+    });
     // The project's own teardown goes first; what it leaves is removed below as usual. Only when
     // every checkout may go: the command cannot be told which ones to keep.
     const layout = laidOut
@@ -1124,7 +1188,7 @@ const make = Effect.gen(function* () {
         // concurrent `git worktree add`'s folder before Git locks it.
         if (laidOut) {
           yield* git
-            .pruneWorktrees({ cwd: checkout.repositoryPath })
+            .pruneWorktrees({ cwd: checkout.repositoryPath, path: checkout.worktreePath })
             .pipe(Effect.ignoreCause({ log: true }));
         }
         return true;
@@ -1134,14 +1198,21 @@ const make = Effect.gen(function* () {
         kept.push({ path: checkout.worktreePath, reason: keep });
         return false;
       }
-      return yield* removeCheckout(
-        checkout,
-        force,
-        keepBranchIn.has(checkout.repositoryPath) ||
-          input.deleteBranchIn?.has(checkout.repositoryPath) === false
-          ? undefined
-          : input.deleteBranch,
-        allowUntracked,
+      const removal = (headState?: string) =>
+        removeCheckout(
+          checkout,
+          force,
+          keepBranchIn.has(checkout.repositoryPath) ||
+            input.deleteBranchIn?.has(checkout.repositoryPath) === false
+            ? undefined
+            : input.deleteBranch,
+          allowUntracked,
+          headState,
+        );
+      return yield* (
+        resumeBranch === undefined
+          ? removal()
+          : git.removeKeepingHead({ path: checkout.worktreePath, branch: resumeBranch }, removal)
       ).pipe(
         Effect.as(true),
         Effect.tap(() => Effect.sync(() => removed.push(checkout.worktreePath))),
@@ -1325,9 +1396,44 @@ const make = Effect.gen(function* () {
     function* (input) {
       const taskPlan = input.plan;
       const listFailed = fail("create", "Could not list branches");
-      const names = yield* branchNames(
-        taskPlan.repositories.map((repository) => repository.path),
-      ).pipe(Effect.mapError(listFailed));
+      const optional = new Set(taskPlan.optionalRepositories ?? []);
+      const leftOut: Array<{ name: string; path: string; detail: string }> = [];
+      let firstUnlisted: TaskFolderError | undefined;
+      const listings = yield* Effect.forEach(
+        taskPlan.repositories,
+        (repository) => {
+          const listing = git
+            .listLocalBranchNames(repository.path)
+            .pipe(Effect.mapError(fail("create", `Could not list branches in ${repository.name}`)));
+          // A folder holding only a bare repository and its worktrees passes for one until Git runs.
+          // A layout command checks out every repository itself, so it can leave none out.
+          return optional.has(repository.path) && !taskPlan.laysOutFolder
+            ? Effect.result(listing)
+            : Effect.map(listing, Result.succeed);
+        },
+        { concurrency: REPOSITORY_CONCURRENCY },
+      );
+      const repositories: ProjectTrackedFolder[] = [];
+      const names: ReadonlyArray<string>[] = [];
+      for (const [index, listing] of listings.entries()) {
+        const repository = taskPlan.repositories[index]!;
+        if (Result.isSuccess(listing)) {
+          repositories.push(repository);
+          names.push(listing.success);
+          continue;
+        }
+        const detail = failureDetail(listing.failure);
+        leftOut.push({ name: repository.name, path: repository.path, detail });
+        firstUnlisted ??= listing.failure;
+      }
+      if (!taskPlan.projectIsRepository && repositories.length === 0 && firstUnlisted !== undefined)
+        return yield* firstUnlisted;
+      for (const { path: repository, detail } of leftOut) {
+        yield* Effect.logWarning("Left a found repository out of a task folder", {
+          repository,
+          detail,
+        });
+      }
       const projectNames = taskPlan.projectIsRepository
         ? yield* git.listLocalBranchNames(taskPlan.projectRoot).pipe(Effect.mapError(listFailed))
         : [];
@@ -1367,7 +1473,7 @@ const make = Effect.gen(function* () {
       let layoutStarted = false;
       // Where this attempt may make the branch: none of them had it when listed.
       const branchMissingIn = new Set([
-        ...taskPlan.repositories
+        ...repositories
           .filter((_, index) => !names[index]!.includes(branch))
           .map((repository) => repository.path),
         ...(taskPlan.projectIsRepository && !projectNames.includes(branch)
@@ -1410,7 +1516,7 @@ const make = Effect.gen(function* () {
               layout.command,
               empty,
               branch,
-              input.baseBranch,
+              baseBranch,
               taskPlan.repositories.map((repository) => repository.path),
               // Listed only now: a branch that appeared during the wait is not this attempt's to
               // delete. Noted only once the command is cleared: one refused after its wait made
@@ -1494,14 +1600,12 @@ const make = Effect.gen(function* () {
         let finished = 0;
         // Whatever the project put at a skipped path also stands for the repositories inside it.
         const skipped: string[] = [];
-        const optional = new Set(taskPlan.optionalRepositories ?? []);
-        const leftOut: Array<{ name: string; path: string; detail: string }> = [];
         let firstLeftOutCause: Cause.Cause<TaskFolderError> | undefined;
         // A repository inside another waits for the one that holds it.
         const levels = Map.groupBy(
-          taskPlan.repositories,
+          repositories,
           (repository) =>
-            taskPlan.repositories.filter(
+            repositories.filter(
               (other) =>
                 other.path !== repository.path && isWithinRoot(path, repository.path, other.path),
             ).length,
@@ -1548,7 +1652,7 @@ const make = Effect.gen(function* () {
                       input.onRepository?.({
                         name: repository.name,
                         done: finished,
-                        total: taskPlan.repositories.length,
+                        total: repositories.length,
                       }) ?? Effect.void
                     );
                   }),
@@ -1634,7 +1738,10 @@ const make = Effect.gen(function* () {
               layoutStarted
                 ? Effect.forEach(
                     checkedOutFrom,
-                    (cwd) => git.pruneWorktrees({ cwd }).pipe(Effect.ignoreCause({ log: true })),
+                    (cwd) =>
+                      git
+                        .pruneWorktrees({ cwd, path: mapped(empty, cwd) })
+                        .pipe(Effect.ignoreCause({ log: true })),
                     { concurrency: REPOSITORY_CONCURRENCY, discard: true },
                   )
                 : Effect.void,
@@ -1738,17 +1845,20 @@ const make = Effect.gen(function* () {
             : yield* git.currentBranch(checkedOut).pipe(Effect.orElseSucceed(() => null))) ??
           currentThread.branch;
         const project = yield* readProject("add-repository", taskFolder.projectId);
-        const repositoryPath = path.resolve(input.repositoryPath);
-        const folder = (yield* trackedFolders(project)).find(
-          (candidate) => path.resolve(candidate.path) === repositoryPath,
+        const requestedPath = path.resolve(input.repositoryPath);
+        const folder = (yield* trackedFolders(project)).find((candidate) =>
+          sameFolder(path.resolve(candidate.path), requestedPath),
         );
         if (folder === undefined)
           return yield* refuse(`"${input.repositoryPath}" is not a tracked folder of the project.`);
+        const repositoryPath = path.resolve(folder.path);
         if (!(yield* isRepository(repositoryPath)))
           return yield* refuse(`"${input.repositoryPath}" is not a Git repository.`);
         if (yield* isSubmodule(repositoryPath))
           return yield* refuse(`${folder.name} is a submodule, so it comes with its repository.`);
-        if (taskFolder.repositories.some((entry) => entry.repositoryPath === repositoryPath))
+        if (
+          taskFolder.repositories.some((entry) => sameFolder(entry.repositoryPath, repositoryPath))
+        )
           return yield* refuse(`${folder.name} already has a worktree in this thread.`);
         if (!isWithinRoot(path, repositoryPath, taskFolder.anchor))
           return yield* refuse(
@@ -1947,9 +2057,14 @@ const make = Effect.gen(function* () {
   )(function* (input) {
     const target = path.resolve(input.cwd, input.path);
     const found = yield* store.findContaining(target);
-    if (found === null)
-      return yield* withWorkspaceLease(target, removeWorktreeLocked(input, target, null));
-    return yield* locked(found, removeWorktreeLocked(input, target, found));
+    // A client that disconnects interrupts its request. The removal goes on with its lease, and
+    // only a stopping server cuts it short.
+    const removal = yield* (
+      found === null
+        ? withWorkspaceLease(target, removeWorktreeLocked(input, target, null))
+        : locked(found, removeWorktreeLocked(input, target, found))
+    ).pipe(Effect.forkIn(removalScope));
+    return yield* Fiber.join(removal);
   });
 
   // One rename at a time per repository: parallel launches can pick the same branch name.
@@ -2042,33 +2157,43 @@ const make = Effect.gen(function* () {
     recreate,
   }) {
     const restoreFailed = fail("create", "Could not restore the worktrees");
-    // A project that lays its own folder out rebuilds it; whatever is still missing after that
-    // comes back as a plain checkout below.
-    const config = yield* projectFile(taskFolder.projectRoot);
-    // A package manager may replace an excluded dependency's worktree with its own clone. The
-    // thread resumes without it instead of refusing the clone, unless the project tracks it by hand.
-    const ignored = (config?.ignoreRepositories ?? []).map((entry) =>
-      path.resolve(taskFolder.projectRoot, entry),
+    const unlinked = yield* Effect.filter(taskFolder.repositories, (repository) =>
+      linkedGitDir(repository).pipe(Effect.map((gitDir) => gitDir === null)),
     );
-    const cloned = yield* Effect.filter(taskFolder.repositories, (repository) =>
-      ignored.some((root) => isWithinRoot(path, repository.repositoryPath, root)) &&
-      isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) &&
-      isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
-        ? fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
-            Effect.map((stat) => stat.type === "Directory"),
-            Effect.orElseSucceed(() => false),
-          )
-        : Effect.succeed(false),
+    // A found repository can be deleted from the project, or a package manager can replace its
+    // worktree with a clone. The thread resumes without it, unless the project tracks it by hand.
+    const dead = yield* Effect.filter(
+      unlinked,
+      Effect.fnUntraced(function* (repository) {
+        if (
+          !isWithinRoot(path, repository.repositoryPath, taskFolder.projectRoot) ||
+          !isWithinRoot(path, repository.worktreePath, taskFolder.projectPath)
+        )
+          return false;
+        const sourceExists = yield* fileSystem
+          .exists(path.join(repository.repositoryPath, ".git"))
+          .pipe(Effect.orElseSucceed(() => true));
+        // With the whole project gone, as on an unplugged drive, nothing says this one was deleted.
+        if (!sourceExists)
+          return yield* taskFolder.projectIsWorktree
+            ? isRepository(taskFolder.projectRoot)
+            : exists(taskFolder.projectRoot);
+        const cloned = yield* fileSystem.lstat(path.join(repository.worktreePath, ".git")).pipe(
+          Effect.map((stat) => stat.type === "Directory"),
+          Effect.orElseSucceed(() => false),
+        );
+        return cloned && (yield* isRepository(repository.worktreePath));
+      }),
     );
     let repositories = taskFolder.repositories;
-    if (cloned.length > 0) {
+    if (dead.length > 0) {
       const project = yield* readProject("create", taskFolder.projectId);
       const explicit = new Set(
         project.trackedFolders
           .filter((folder) => !folder.discovered)
           .map((folder) => path.resolve(folder.path)),
       );
-      const stale = cloned.filter(
+      const stale = dead.filter(
         (repository) => !explicit.has(path.resolve(repository.repositoryPath)),
       );
       if (stale.length > 0) {
@@ -2076,6 +2201,8 @@ const make = Effect.gen(function* () {
         yield* store.put({ ...taskFolder, repositories });
       }
     }
+    // A project that lays its own folder out rebuilds it; whatever is still missing after that
+    // comes back as a plain checkout below.
     const present = yield* Effect.forEach(
       [taskFolder.projectPath, ...repositories.map((entry) => entry.worktreePath)],
       exists,
@@ -2135,7 +2262,12 @@ const make = Effect.gen(function* () {
         ...repositories.map((repository) => repository.repositoryPath),
       ]).pipe(Effect.mapError(restoreFailed));
     }
-    for (const repository of repositories.toSorted(
+    // Only a layout command can have changed the worktrees found linked above.
+    const unchecked =
+      layout === null
+        ? repositories.filter((repository) => unlinked.includes(repository))
+        : repositories;
+    for (const repository of unchecked.toSorted(
       (left, right) => depth(left.worktreePath) - depth(right.worktreePath),
     )) {
       yield* recreateMissing(repository);

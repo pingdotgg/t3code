@@ -1,20 +1,23 @@
 import { assert, it } from "@effect/vitest";
 import {
-  type ModelSelection,
+  EnvironmentId,
   NodeId,
   RunId,
   RunAttemptId,
   MessageId,
   EventId,
-  IssueTrackerKind,
   TurnItemId,
-  type OrchestrationV2Run,
-  type OrchestrationV2AppThread,
   ProjectId,
-  ProviderInstanceId,
   ProviderThreadId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { IssueTrackerKind } from "@t3tools/contracts/issue";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2AppThread,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import {
@@ -98,7 +101,7 @@ function taskFixture() {
   return { projection: { ...projection, runs: [run] }, run };
 }
 
-it("starts a subagent child with none of the parent's issue links", () => {
+it("starts a subagent child with none of the parent's issues or linked threads", () => {
   const parent: OrchestrationV2AppThread = {
     ...makeParentThread(),
     issues: [
@@ -115,6 +118,16 @@ it("starts a subagent child with none of the parent's issue links", () => {
         title: "Parent's issue",
       },
     ],
+    linkedThreads: [
+      {
+        claimId: "claim:parent",
+        environmentId: EnvironmentId.make("environment:attic"),
+        threadId: ThreadId.make("thread:attic"),
+        label: "Attic",
+        title: "Taken thread",
+        modelSelection: parentModelSelection,
+      },
+    ],
   };
   const child = makeSubagentChildThread({
     parentThread: parent,
@@ -129,6 +142,7 @@ it("starts a subagent child with none of the parent's issue links", () => {
     creationSource: "mcp",
   });
   assert.deepStrictEqual(child.issues ?? [], []);
+  assert.strictEqual(child.linkedThreads, undefined);
 });
 
 it("truncates long subagent titles at a grapheme boundary", () => {

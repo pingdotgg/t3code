@@ -1,14 +1,12 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2GetShellSnapshotError,
-  ProjectId,
-  ThreadId,
   type OrchestrationV2OlderSettledThreadsPage,
   type OrchestrationV2SearchThreadsResult,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -19,7 +17,9 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
@@ -32,6 +32,7 @@ import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
+import type { EnvironmentCatalogState } from "./connections.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import { applyShellStreamEvent, type ShellStreamEvent } from "./shellReducer.ts";
 import {
@@ -265,6 +266,11 @@ const makeAtoms = Effect.fn(function* () {
     _environmentId,
     stream,
   ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+  const hiddenTags = Atom.make<ReadonlyArray<string> | null>(null);
+  const catalog = Atom.make<EnvironmentCatalogState>({
+    isReady: true,
+    entries: new Map([[environmentId, { target: TARGET, profile: Option.none(), enabled: true }]]),
+  });
   const runtime = Atom.runtime(
     Layer.mergeAll(
       Layer.succeed(
@@ -288,7 +294,11 @@ const makeAtoms = Effect.fn(function* () {
     replies,
     requests,
     requestLog,
-    atoms: createOlderSettledThreadAtoms(runtime, () => shellState),
+    atoms: createOlderSettledThreadAtoms(runtime, () => shellState, {
+      catalogValueAtom: catalog,
+      hiddenThreadTagsAtom: () => hiddenTags,
+    }),
+    hiddenTags,
     registry,
     setShell: (state: Partial<EnvironmentShellState>) =>
       registry.set(shellState, AsyncResult.success({ ...EMPTY_SHELL_STATE, ...state })),
@@ -345,6 +355,64 @@ const patched = (
   }) as unknown as ShellStreamEvent;
 
 describe("createOlderSettledThreadAtoms", () => {
+  it.effect("counts and pages only the delegated tasks that thread lists show", () =>
+    Effect.gen(function* () {
+      const { replies, requests, atoms, registry, setShell, until, hiddenTags } =
+        yield* makeAtoms();
+      const elsewhere = EnvironmentId.make("env-elsewhere");
+      const orphan = {
+        ...row("orphan", { settledDay: 20 }),
+        delegatedFrom: { environmentId: elsewhere, threadId: ThreadId.make("parent"), title: "P" },
+      };
+      const snapshot = {
+        ...liveSnapshot([]),
+        olderSettled: {
+          before,
+          asOfSequence: 3,
+          counts: [{ projectId: project, count: 1 }],
+          delegatedCounts: [
+            { environmentId, projectId: project, count: 5 },
+            { environmentId: elsewhere, projectId: project, count: 2 },
+          ],
+        },
+      };
+      setShell({ generation: 1, snapshot: Option.some(snapshot) });
+      const scope = { environmentId, projectIds: null };
+      const unloaded = (value: OlderSettled | null) =>
+        unloadedOlderSettledCount({
+          olderSettled: () => value,
+          scopes: [scope],
+          threads: [{ environmentId, source: orphan }],
+        });
+      const listed = atoms.olderSettledAtom(environmentId);
+      registry.mount(listed);
+      expect(unloaded(registry.get(listed))).toBe(2);
+      // Removing the project deletes the hidden tasks too.
+      expect(unloaded(registry.get(atoms.withAllDelegatedAtom(environmentId)))).toBe(7);
+
+      const pages = atoms.pagesAtom(scope, 1);
+      yield* Queue.offer(
+        replies,
+        Effect.succeed({ snapshotSequence: 3, threads: [orphan], counts: [] }),
+      );
+      registry.mount(pages);
+      yield* until(pages, (value) => value.reads.length === 1);
+
+      // While tags are hidden, lists hide every task whose parent they lack.
+      yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads: [], counts: [] }));
+      registry.set(hiddenTags, ["private"]);
+      expect(unloaded(registry.get(listed))).toBe(1);
+      yield* until(pages, (value) => value.reads[0]?.threads.length === 0);
+      const page = {
+        before: { settledAt: before },
+        limit: 25,
+        compactShell: true,
+        compactIds: true,
+      };
+      expect(requests).toEqual([{ ...page, delegatedFromEnvironmentIds: [elsewhere] }, page]);
+    }),
+  );
+
   it.effect("reads pages in order until a short one, and retries a failed page", () =>
     Effect.gen(function* () {
       const { replies, requests, atoms, registry, setShell, until } = yield* makeAtoms();

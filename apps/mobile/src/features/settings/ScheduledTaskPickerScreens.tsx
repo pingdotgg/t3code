@@ -7,7 +7,7 @@ import {
   scheduledTaskBaseBranches,
   scheduledTaskWorktreeBaseRef,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
-import { trimAsciiWhitespace } from "@t3tools/contracts";
+import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Haptics from "expo-haptics";
 import { useMemo, useState } from "react";
@@ -122,11 +122,12 @@ export function ScheduledTaskBranchPickerRouteScreen() {
         entry.environmentId === editor?.environmentId && entry.id === editor.draft.projectId,
     ) ?? null;
   const [query, setQuery] = useState("");
-  const debouncedQuery = useDebouncedValue(query, 150);
+  const sanitizedQuery = sanitizeNewRefName(query);
+  const debouncedQuery = useDebouncedValue(sanitizedQuery, 150);
   const branches = usePaginatedBranches({
     environmentId: editor?.environmentId ?? null,
     cwd: project?.workspaceRoot ?? null,
-    query: sanitizeNewRefName(debouncedQuery),
+    query: debouncedQuery,
   });
   const visibleBranches = scheduledTaskBaseBranches(branches.refs, query);
 
@@ -138,15 +139,13 @@ export function ScheduledTaskBranchPickerRouteScreen() {
       project={project}
       branches={visibleBranches}
       selectedBranchName={
-        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery.trim() || branches.data === null
+        trimAsciiWhitespace(editor.draft.baseRef) || debouncedQuery || branches.data === null
           ? editor.draft.baseRef
           : scheduledTaskWorktreeBaseRef("", branches.refs)
       }
       query={query}
       onQueryChange={setQuery}
-      loading={
-        query.trim() !== debouncedQuery.trim() || (branches.isPending && branches.data === null)
-      }
+      loading={sanitizedQuery !== debouncedQuery || (branches.isPending && branches.data === null)}
       error={project ? branches.error : gt`This project is no longer available.`}
       refreshing={branches.isFetchingNextPage}
       hasMore={branches.data?.nextCursor != null}

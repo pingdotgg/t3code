@@ -1,9 +1,29 @@
 import { markdownFlowLineLookup } from "@t3tools/shared/markdownChunks";
-import { markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
+import { blankMarkdownCode, markdownLinkDestinationScanner } from "@t3tools/shared/markdownLinks";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
-import { GITHUB_EMOJI_ALIASES } from "./githubEmojiAliases.ts";
+import * as Atom from "effect/reactivity/Atom";
+import githubShortcodes from "emojibase-data/en/shortcodes/github.json" with { type: "json" };
+import { SOURCE_CONTROL_MEDIA_ASSET, type AssetResource } from "@t3tools/contracts/assets";
 import { sourceControlClients } from "./sourceControlClients.ts";
+
+/** The asset to request for media a host keeps behind a credential; null for any other URL. */
+export function pullRequestMediaResource(
+  url: string,
+  cwd: string,
+  repository?: string,
+  host?: string,
+) {
+  const media = sourceControlClients.mediaUrl(url.startsWith("//") ? `https:${url}` : url, host);
+  return media
+    ? ({
+        _tag: SOURCE_CONTROL_MEDIA_ASSET,
+        cwd,
+        url: media.fetchUrl,
+        ...(repository ? { repository } : {}),
+        ...(host ? { host } : {}),
+      } satisfies AssetResource)
+    : null;
+}
 
 /** `id` is positional on purpose: the same attachment can be embedded twice in one body. */
 export type PullRequestBodySegment =
@@ -256,6 +276,7 @@ function standaloneMarkdownLink(trimmed: string): { label: string; url: string }
 
 function attachmentFromLine(
   line: string,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): Omit<Extract<PullRequestBodySegment, { kind: "attachment" }>, "id" | "kind"> | null {
   const trimmed = line.trim();
@@ -271,7 +292,7 @@ function attachmentFromLine(
     ? "video"
     : IMAGE_EXTENSION_PATTERN.test(path)
       ? "image"
-      : sourceControlClients.mediaUrl(url)?.kind;
+      : sourceControlClients.mediaUrl(url, mediaHost)?.kind;
   if (media === undefined || (isImage && media !== "video")) return null;
   const label = link?.label.trim();
   return label ? { url, media, label } : { url, media };
@@ -312,6 +333,7 @@ type TableRows = ReadonlyArray<ReadonlyArray<PullRequestBodyTableCell>>;
 function tableRows(
   html: string,
   htmlOffset: number,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): TableRows | null {
   const rows: PullRequestBodyTableCell[][] = [];
@@ -331,7 +353,7 @@ function tableRows(
         return null;
       row!.push({
         header: tag === "th",
-        segments: splitBodyAt(content, htmlOffset + cell.contentStart, resolveUrl),
+        segments: splitBodyAt(content, htmlOffset + cell.contentStart, mediaHost, resolveUrl),
       });
       cell = null;
     } else {
@@ -366,6 +388,7 @@ function mediaTableAt(
   lines: ReadonlyArray<string>,
   start: number,
   startOffset: number,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): { end: number; rows: TableRows | null } {
   const lastCandidate = Math.min(start + TABLE_MAX_LINES, lines.length) - 1;
@@ -380,7 +403,12 @@ function mediaTableAt(
   }
   if (depth !== 0 || !TABLE_END_PATTERN.test(lines[end]!)) return { end, rows: null };
   // Lifting attachment links out of a table's cells would tear the table apart.
-  const rows = tableRows(lines.slice(start, end + 1).join("\n"), startOffset, resolveUrl);
+  const rows = tableRows(
+    lines.slice(start, end + 1).join("\n"),
+    startOffset,
+    mediaHost,
+    resolveUrl,
+  );
   const hasMedia = rows?.some((cells) =>
     cells.some((cell) => cell.segments.some((segment) => segment.kind === "attachment")),
   );
@@ -445,8 +473,9 @@ export function splitPullRequestBody(
   body: string,
   findDefinitions: FindReferenceDefinitions,
   resolveUrl?: (url: string) => string,
+  mediaHost?: string,
 ): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBodyAt(body, 0, resolveUrl);
+  const segments = splitBodyAt(body, 0, mediaHost, resolveUrl);
   // One markdown segment is the whole body, which resolves its own references.
   const whole = segments.length === 1 && segments[0]!.kind === "markdown";
   if (whole || !body.includes("]:")) return segments;
@@ -472,6 +501,7 @@ export function splitPullRequestBody(
 function splitBodyAt(
   body: string,
   baseOffset: number,
+  mediaHost: string | undefined,
   resolveUrl: ((url: string) => string) | undefined,
 ): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
@@ -622,7 +652,7 @@ function splitBodyAt(
     }
 
     if (index > tableScannedThrough && TABLE_START_PATTERN.test(line)) {
-      const table = mediaTableAt(lines, index, lineStart, resolveUrl);
+      const table = mediaTableAt(lines, index, lineStart, mediaHost, resolveUrl);
       tableScannedThrough = table.end;
       if (table.rows !== null) {
         flushMarkdown();
@@ -632,7 +662,7 @@ function splitBodyAt(
       }
     }
 
-    const bareAttachment = attachmentFromLine(line, resolveUrl);
+    const bareAttachment = attachmentFromLine(line, mediaHost, resolveUrl);
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
     // settles it; past its budget the line is lifted as before.
@@ -694,18 +724,21 @@ function splitBodyAt(
 }
 let githubEmojiByAlias: ReadonlyMap<string, string> | undefined;
 const githubEmojiAlias = /:([a-z\d_+-]+)(?=:)/gu;
+// emojibase leaves U+FE0F off a single symbol that shows as text without it.
+const textSymbol = /^\P{Emoji_Presentation}$/u;
 
 /** GitHub's `:alias:` emoji in `text`; a colon closes one alias only, so `:tada:tada:` has one. */
 export function githubEmojiAliases(
   text: string,
 ): ReadonlyArray<{ readonly index: number; readonly text: string; readonly emoji: string }> {
   githubEmojiByAlias ??= new Map(
-    GITHUB_EMOJI_ALIASES.trim()
-      .split("\n")
-      .map((line) => {
-        const space = line.indexOf(" ");
-        return [line.slice(0, space), line.slice(space + 1)] as const;
-      }),
+    Object.entries(githubShortcodes).flatMap(([hexcode, aliases]) => {
+      const symbol = String.fromCodePoint(
+        ...hexcode.split("-").map((hex) => Number.parseInt(hex, 16)),
+      );
+      const emoji = textSymbol.test(symbol) ? `${symbol}\uFE0F` : symbol;
+      return [aliases].flat().map((alias) => [alias, emoji] as const);
+    }),
   );
   const found: { index: number; text: string; emoji: string }[] = [];
   let end = 0;
@@ -718,12 +751,34 @@ export function githubEmojiAliases(
   return found;
 }
 
-export function expandGithubEmojiAliases(text: string): string {
+export function expandGithubEmojiAliases(
+  text: string,
+  aliases: ReturnType<typeof githubEmojiAliases> = githubEmojiAliases(text),
+): string {
   let expanded = "";
   let start = 0;
-  for (const alias of githubEmojiAliases(text)) {
+  for (const alias of aliases) {
     expanded += text.slice(start, alias.index) + alias.emoji;
     start = alias.index + alias.text.length;
   }
   return start === 0 ? text : expanded + text.slice(start);
+}
+
+// Every code span, fence and indented block starts with one of these.
+const CODE_OPENER_PATTERN = /`|~~~|\t| {4}/u;
+
+/** Expands aliases in Markdown source, leaving its code as written. */
+export function expandGithubEmojiAliasesInMarkdown(markdown: string): string {
+  const aliases = githubEmojiAliases(markdown);
+  const last = aliases.at(-1);
+  if (last === undefined) return markdown;
+  // Only an alias after something that can open code pays for the code scan.
+  if (!CODE_OPENER_PATTERN.test(markdown.slice(0, last.index))) {
+    return expandGithubEmojiAliases(markdown, aliases);
+  }
+  const prose = blankMarkdownCode(markdown);
+  return expandGithubEmojiAliases(
+    markdown,
+    aliases.filter((alias) => prose[alias.index] === ":"),
+  );
 }

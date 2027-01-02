@@ -6,24 +6,30 @@ import {
   GuestMessageId,
   GuestShareId,
   MessageId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  GUEST_RESOLVED_MESSAGE_LIMIT,
   type ThreadGuestMessage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/guestShare";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2DomainEvent,
+  OrchestrationV2Run,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import { decideGuestMessageSend } from "../orchestration-v2/GuestShareDecider.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -152,13 +158,23 @@ it.effect("tells each thread transition once, with its lineage", () =>
       threadId,
       occurredAt: now,
     });
-    const ended = (id: string, run: OrchestrationV2Run, status: OrchestrationV2Run["status"]) =>
+    const ended = (
+      id: string,
+      run: OrchestrationV2Run,
+      status: OrchestrationV2Run["status"],
+      times: Pick<OrchestrationV2Run, "startedAt" | "completedAt"> = {
+        startedAt: now,
+        completedAt: now,
+      },
+    ) =>
       ({
         ...base(id, run.threadId),
         type: "run.updated",
         runId: run.id,
-        payload: { ...run, status, startedAt: now, completedAt: now },
+        payload: { ...run, status, ...times },
       }) satisfies OrchestrationV2DomainEvent;
+    const later = DateTime.add(now, { seconds: 1 });
+    const unstarted = (completedAt: DateTime.Utc) => ({ startedAt: null, completedAt });
     const request = (id: string, status: "pending" | "resolved") =>
       ({
         ...base(id, parentThreadId),
@@ -189,7 +205,7 @@ it.effect("tells each thread transition once, with its lineage", () =>
         | "thread.guest-share-updated"
         | "thread.archived"
         | "thread.deleted" = "thread.guest-share-updated",
-    ): OrchestrationV2DomainEvent => {
+    ) => {
       const payload: OrchestrationV2AppThread = {
         ...parent,
         guestShare:
@@ -204,8 +220,20 @@ it.effect("tells each thread transition once, with its lineage", () =>
                 messages,
               },
       };
-      return { ...base(id, parentThreadId), type, payload };
+      return { ...base(id, parentThreadId), type, payload } satisfies OrchestrationV2DomainEvent;
     };
+    // The owner dismissed a full history of newer requests before sending the oldest one.
+    const oldest = guestMessage("guest:one", "pending");
+    const guestAsked = shared("event:guest-asked", [
+      oldest,
+      ...Array.from({ length: GUEST_RESOLVED_MESSAGE_LIMIT }, (_, i) =>
+        guestMessage(`guest:later-${i}`, "dismissed"),
+      ),
+    ]);
+    const afterSend = Result.getOrThrow(
+      decideGuestMessageSend({ thread: guestAsked.payload, guestMessageId: oldest.id, now }),
+    ).thread.guestShare!.messages;
+    assert.lengthOf(afterSend, GUEST_RESOLVED_MESSAGE_LIMIT);
     const wake = {
       ...base("event:wake", parentThreadId),
       type: "message.updated",
@@ -247,12 +275,9 @@ it.effect("tells each thread transition once, with its lineage", () =>
       ended("event:child-failed", childRun, "failed"),
       request("event:asked", "pending"),
       request("event:answered", "resolved"),
-      shared("event:guest-asked", [guestMessage("guest:one", "pending")]),
-      shared("event:guest-sent", [guestMessage("guest:one", "sent")]),
-      shared("event:guest-asked-again", [
-        guestMessage("guest:one", "sent"),
-        guestMessage("guest:two", "pending"),
-      ]),
+      guestAsked,
+      shared("event:guest-sent", afterSend),
+      shared("event:guest-asked-again", [...afterSend, guestMessage("guest:two", "pending")]),
       shared("event:guest-closed", null),
       // Archiving clears the share; deleting keeps it on the final snapshot. Both end the link.
       shared("event:guest-asked-before-archive", [guestMessage("guest:three", "pending")]),
@@ -261,6 +286,10 @@ it.effect("tells each thread transition once, with its lineage", () =>
       shared("event:guest-deleted", [guestMessage("guest:four", "pending")], "thread.deleted"),
       wake,
       wake,
+      ended("event:step-cancelled", stepRun, "cancelled", unstarted(now)),
+      // Stopped while its worktree is set up, retried, failed there, then retried again.
+      ended("event:step-stopped", stepRun, "interrupted", unstarted(now)),
+      ended("event:step-setup-failed", stepRun, "failed", unstarted(later)),
       ended("event:step-done", stepRun, "completed"),
     ]) {
       yield* feeder.handle(event);
@@ -288,14 +317,25 @@ it.effect("tells each thread transition once, with its lineage", () =>
         ["thread.guest_request:guest:four", parentThreadId, null, false],
         ["thread.guest_request_resolved:guest:four", parentThreadId, null, false],
         ["pr.watch_wake:message:pr-wake", parentThreadId, null, false],
+        [`thread.run_settled:${stepRun.id}:${DateTime.formatIso(now)}`, stepThreadId, null, false],
+        [
+          `thread.run_settled:${stepRun.id}:${DateTime.formatIso(later)}`,
+          stepThreadId,
+          null,
+          false,
+        ],
         [`thread.run_settled:${stepRun.id}`, stepThreadId, null, false],
       ],
     );
     assert.deepStrictEqual(
       (yield* hub.recent({ filter: { workflowRunIds: ["workflow-run:milestones"] } })).events.map(
-        (event) => event.threadId,
+        (event) => [event.threadId, event.type === "thread.run_settled" ? event.outcome : null],
       ),
-      [stepThreadId],
+      [
+        [stepThreadId, "interrupted"],
+        [stepThreadId, "failed"],
+        [stepThreadId, "completed"],
+      ],
     );
     const [, child, asked, answered, , sent, , closed, , archived, , deleted, woke] = events;
     assert.deepInclude(child, { outcome: "failed", projectId: parent.projectId });

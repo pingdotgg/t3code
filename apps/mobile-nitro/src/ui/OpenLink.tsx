@@ -19,10 +19,10 @@ export function OpenLink(props: { readonly url: string; readonly label?: string 
   return (
     <Pressable onPress={() => openUrl(props.url)}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-        <Text fontSize={14} fontWeight="medium" color={theme.primary}>
+        <Text fontSize={14} fontWeight="medium" color={theme.primaryText}>
           {props.label ?? m(msg`Open on ${{ host: host(props.url) }}`)}
         </Text>
-        <Icon name="arrow.up.right" size={12} color={theme.primary} />
+        <Icon name="arrow.up.right" size={12} color={theme.primaryText} />
       </View>
     </Pressable>
   );

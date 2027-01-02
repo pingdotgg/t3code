@@ -4,11 +4,8 @@ import {
   RelayConnectionTarget,
   type PreparedConnection,
 } from "@t3tools/client-runtime/connection";
-import {
-  EnvironmentId,
-  type EnvironmentSpeechModel,
-  type EnvironmentSpeechStatus,
-} from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentSpeechModel, EnvironmentSpeechStatus } from "@t3tools/contracts/speech";
 import { useState } from "react";
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { expect, it, vi } from "vite-plus/test";
@@ -328,7 +325,8 @@ it("tests the selected model after download and preserves its transcript across 
           blocksSubmission: false,
           freezesEditor: false,
           start: async () => {
-            input.commitDraft(transcript, { start: transcript.length, end: transcript.length });
+            const text = input.readDraft().text + transcript;
+            input.commitDraft(text, { start: text.length, end: text.length });
           },
           submitAfterDictation: () => {},
           stop: async () => {},
@@ -398,6 +396,10 @@ it("tests the selected model after download and preserves its transcript across 
               screen.container.querySelector('[aria-label="Test transcript"]')?.textContent,
             ).toBe(transcript),
           );
+          await userEvent.click(screen.getByRole("button", { name: "Close model test" }));
+          await expect.element(result).not.toBeInTheDocument();
+          await userEvent.click(testModel);
+          await vi.waitFor(() => expect(result.element().textContent).toBe(transcript));
         },
       );
     },
@@ -519,125 +521,240 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
   );
 });
 
-it.each([{ tier: "cpu", legacy: false }] as const)(
-  "loads relay models using the server tier $tier (legacy: $legacy)",
-  async ({ tier, legacy }) => {
-    const target = new RelayConnectionTarget({
-      environmentId: EnvironmentId.make("voice-relay"),
-      label: "MacBook Pro",
-    });
-    const prepared = {
-      environmentId: target.environmentId,
-      label: target.label,
-      httpBaseUrl: window.location.origin,
-      socketUrl: "ws://localhost",
-      httpAuthorization: {
-        _tag: "Dpop" as const,
-        accessToken: "stale-access-token",
-        expiresAtEpochMs: 4_102_444_800_000,
-      },
-      target,
-    };
-    const model = {
-      id: "gpu",
-      name: "GPU pick",
-      description: "",
-      size: 100,
-      languages: ["en"],
-      benchmark: {
-        accuracy: { en: { grade: "A", errorPercent: 4 } },
-        secondsPer30s: { cpu: 20, accelerated: 1 },
-      },
-      accuracy: 1,
-      speed: 1,
-      recommended: false,
-      supportsStreaming: false,
-      supportsTranslation: false,
-      supportsLanguageDetection: false,
-      active: false,
-      state: "downloadable",
-    } satisfies EnvironmentSpeechModel;
-    const status = {
-      supported: true,
-      state: "missing-model",
-      modelId: model.id,
-      model: model.name,
-      size: model.size,
-      supportsStreaming: false,
-      supportsTranslation: false,
-      acceleration: "auto",
-      benchmarkTier: tier,
-      modelUnloadTimeout: "never",
-      gpuDevices: [{ id: "remote-gpu", name: "Remote GPU" }],
-    } satisfies EnvironmentSpeechStatus;
-    const cpuModel = {
-      ...model,
-      id: "cpu",
-      name: "CPU pick",
-      benchmark: {
-        accuracy: { en: { grade: "B+", errorPercent: 6 } },
-        secondsPer30s: { cpu: 1, accelerated: 8 },
-      },
-    };
-    const { benchmarkTier: _tier, ...legacyStatus } = status;
-    const models = [model, cpuModel];
-    const authorizations: Array<string | null> = [];
-    const fetch = globalThis.fetch;
-    using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
-      const url = new URL(input instanceof Request ? input.url : input, window.location.href);
-      if (url.pathname === "/api/voice/status") {
-        authorizations.push(new Headers(init?.headers).get("authorization"));
-        return Promise.resolve(
-          Response.json(legacy ? { ...legacyStatus, acceleration: "cpu", gpuDevices: [] } : status),
-        );
-      }
-      if (url.pathname === "/api/voice/models")
-        return Promise.resolve(
-          Response.json({
-            models: legacy
-              ? models.map(({ benchmark, ...entry }) => ({
-                  ...entry,
-                  benchmark: {
-                    accuracy: benchmark.accuracy,
-                    secondsPer30s: benchmark.secondsPer30s.accelerated,
-                  },
-                }))
-              : models,
-          }),
-        );
-      return fetch(input, init);
-    });
-    using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
-    // Restored even when an assertion fails, unlike `withImplementation`.
-    using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
-      environmentId: target.environmentId,
-      label: target.label,
-      grantId: "test",
-      prepared,
-    }));
-    await using screen = await render(
-      <SettingsScopeProvider search={{}} onChange={() => {}}>
-        <VoiceSettingsPanel />
-      </SettingsScopeProvider>,
-    );
-    await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
-    expect(notify).not.toHaveBeenCalled();
-    expect(authorizations).toEqual(["DPoP relay-access-token"]);
-    await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
-    const region = screen.getByRole("region", { name: "Transcription models" });
-    await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
-    if (legacy) {
-      expect(region.element().textContent).toContain("update server for this benchmark");
-      expect(region.element().textContent).not.toContain("Recommended");
-    } else {
-      const winner = tier === "cpu" ? "CPU pick" : "GPU pick";
-      await vi.waitFor(() =>
-        expect(region.element().firstElementChild?.textContent).toContain(winner + "Recommended"),
-      );
-      expect(region.element().textContent).toContain("Speed: 1 s / 30 s");
+it("keeps a model test recording when the environment disconnects and reconnects", async () => {
+  const target = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("voice-reconnect"),
+    label: "Test environment",
+    httpBaseUrl: window.location.origin,
+    wsBaseUrl: "ws://localhost",
+  });
+  const connect = (): PreparedConnection => ({
+    ...target,
+    target,
+    socketUrl: target.wsBaseUrl,
+    httpAuthorization: null,
+  });
+  let prepared: PreparedConnection | null = connect();
+  const model: EnvironmentSpeechModel = {
+    id: "tiny",
+    name: "Tiny",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    accuracy: 1,
+    speed: 1,
+    recommended: false,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: true,
+    state: "installed",
+  };
+  const status = {
+    supported: true,
+    state: "ready",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "cpu",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [],
+  } satisfies EnvironmentSpeechStatus;
+  let statusReads = 0;
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") {
+      statusReads += 1;
+      return Promise.resolve(Response.json(status));
     }
-  },
-);
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model] }));
+    return fetch(input, init);
+  });
+  using _permission = vi.mocked(useEnvironmentScope).mockReturnValue(true);
+  // The scope targets connected environments only, so it moves to another one meanwhile.
+  using _scope = vi.mocked(useOptionalSettingsScope).mockImplementation(() => {
+    const context = useSettingsScope();
+    const environmentId = prepared?.environmentId ?? EnvironmentId.make("voice-other");
+    return { ...context, target: { environmentId } as NonNullable<typeof context.target> };
+  });
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared,
+  }));
+  const owners = new Set<string>();
+  using _speech = vi.mocked(useEnvironmentSpeechInput).mockImplementation((input) => {
+    owners.add(input.ownerKey);
+    const [state, setState] = useState<VoiceInputState>({
+      phase: "idle",
+      error: null,
+      errorAction: null,
+    });
+    return {
+      available: true,
+      rawAudio: false,
+      status,
+      transcriptionEnvironmentId: target.environmentId,
+      transcriptionEnvironmentLabel: target.label,
+      setup: {
+        open: false,
+        step: 0,
+        model: null,
+        language: null,
+        downloading: false,
+        catalogFailed: false,
+        retryCatalog: null,
+        error: null,
+        setOpen: () => {},
+        download: async () => {},
+        cancelDownload: async () => {},
+        startRecording: async () => {},
+      },
+      state,
+      preview: null,
+      level: 0,
+      recordingStartedAt: null,
+      draftHadText: false,
+      preparing: false,
+      busyElsewhere: false,
+      blocksSubmission: false,
+      freezesEditor: false,
+      start: async () => setState({ phase: "recording", error: null, errorAction: null }),
+      submitAfterDictation: () => {},
+      stop: async () => {
+        input.commitDraft("Kept.", { start: 5, end: 5 });
+        setState({ phase: "idle", error: null, errorAction: null });
+      },
+      prewarm: () => {},
+      bindRecording: () => ({ stop: async () => {}, cancel: () => {} }),
+      cancel: () => {},
+      skipPostProcessing: () => {},
+    };
+  });
+  const panel = () => (
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>
+  );
+  await using screen = await render(panel());
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Test model", exact: true }));
+  const stop = screen.getByRole("button", { name: "Stop voice input" });
+  await expect.element(stop).toBeVisible();
+  prepared = null;
+  await screen.rerender(panel());
+  await expect.element(stop).toBeVisible();
+  const readsBefore = statusReads;
+  prepared = connect();
+  await screen.rerender(panel());
+  await vi.waitFor(() => expect(statusReads).toBeGreaterThan(readsBefore));
+  await userEvent.click(stop);
+  await expect
+    .element(screen.getByRole("status", { name: "Test transcript" }))
+    .toHaveTextContent("Kept.");
+  expect(owners.size).toBe(1);
+});
+
+it("loads relay models using the server tier", async () => {
+  const target = new RelayConnectionTarget({
+    environmentId: EnvironmentId.make("voice-relay"),
+    label: "MacBook Pro",
+  });
+  const prepared = {
+    environmentId: target.environmentId,
+    label: target.label,
+    httpBaseUrl: window.location.origin,
+    socketUrl: "ws://localhost",
+    httpAuthorization: {
+      _tag: "Dpop" as const,
+      accessToken: "stale-access-token",
+      expiresAtEpochMs: 4_102_444_800_000,
+    },
+    target,
+  };
+  const model = {
+    id: "gpu",
+    name: "GPU pick",
+    description: "",
+    size: 100,
+    languages: ["en"],
+    benchmark: {
+      accuracy: { en: { grade: "A", errorPercent: 4 } },
+      secondsPer30s: { cpu: 20, accelerated: 1 },
+    },
+    accuracy: 1,
+    speed: 1,
+    recommended: false,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    supportsLanguageDetection: false,
+    active: false,
+    state: "downloadable",
+  } satisfies EnvironmentSpeechModel;
+  const status = {
+    supported: true,
+    state: "missing-model",
+    modelId: model.id,
+    model: model.name,
+    size: model.size,
+    supportsStreaming: false,
+    supportsTranslation: false,
+    acceleration: "auto",
+    benchmarkTier: "cpu",
+    modelUnloadTimeout: "never",
+    gpuDevices: [{ id: "remote-gpu", name: "Remote GPU" }],
+  } satisfies EnvironmentSpeechStatus;
+  const cpuModel = {
+    ...model,
+    id: "cpu",
+    name: "CPU pick",
+    benchmark: {
+      accuracy: { en: { grade: "B+", errorPercent: 6 } },
+      secondsPer30s: { cpu: 1, accelerated: 8 },
+    },
+  };
+  const authorizations: Array<string | null> = [];
+  const fetch = globalThis.fetch;
+  using _network = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input, window.location.href);
+    if (url.pathname === "/api/voice/status") {
+      authorizations.push(new Headers(init?.headers).get("authorization"));
+      return Promise.resolve(Response.json(status));
+    }
+    if (url.pathname === "/api/voice/models")
+      return Promise.resolve(Response.json({ models: [model, cpuModel] }));
+    return fetch(input, init);
+  });
+  using notify = vi.spyOn(toastManager, "add").mockReturnValue("test");
+  // Restored even when an assertion fails, unlike `withImplementation`.
+  using _destination = vi.mocked(useVoiceTranscriptionDestination).mockImplementation(() => ({
+    environmentId: target.environmentId,
+    label: target.label,
+    grantId: "test",
+    prepared,
+  }));
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  await vi.waitFor(() => expect(authorizations.length + notify.mock.calls.length).not.toBe(0));
+  expect(notify).not.toHaveBeenCalled();
+  expect(authorizations).toEqual(["DPoP relay-access-token"]);
+  await userEvent.click(screen.getByRole("button", { name: "Advanced", exact: true }));
+  const region = screen.getByRole("region", { name: "Transcription models" });
+  await vi.waitFor(() => expect(region.element().textContent).toContain("CPU pick"));
+  await vi.waitFor(() =>
+    expect(region.element().firstElementChild?.textContent).toContain("CPU pickRecommended"),
+  );
+  expect(region.element().textContent).toContain("Speed: 1 s / 30 s");
+});
 
 it("keeps punctuation in a saved dictionary term and its alias", async () => {
   const previous = getClientSettings();

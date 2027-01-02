@@ -40,6 +40,8 @@ if (typeof globalThis.setImmediate !== "function") {
     callback: (...args: Array<unknown>) => void,
     ...args: Array<unknown>
   ) => setTimeout(() => callback(...args), 0);
+  // Effect's scheduler cancels what it scheduled with `setImmediate` through this.
+  (globalThis as { clearImmediate: unknown }).clearImmediate = clearTimeout;
 }
 
 // Hermes here declares `crypto` as a non-configurable global holding undefined, so assign it.

@@ -1,5 +1,6 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- only Node can create the NTFS junction this test needs.
 import * as NodeFSP from "node:fs/promises";
+import * as NodeZlib from "node:zlib";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -10,7 +11,9 @@ import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -26,6 +29,7 @@ import {
   type PinnedRuntimeProgress,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
+import type { ReleasePatchManifest } from "./releasePatch.ts";
 import { SERVICE_LAUNCHER_CONTEXT_ENV, SERVICE_LAUNCHER_PROTOCOL } from "./serviceProtocol.ts";
 
 const version = "1.2.3";
@@ -116,6 +120,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
     },
     { name: "body stalls on a host that ignores Range", first: "body stalls", honorsRange: false },
     { name: "response headers stall", first: "headers stall", honorsRange: true },
+    { name: "host cannot be reached", first: "transport fails", honorsRange: true },
     {
       name: "whole body arrives and then stalls",
       first: "body stalls",
@@ -198,6 +203,17 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
           }
           Deferred.doneUnsafe(archiveRequested, Effect.void);
           if (first === "headers stall") return Effect.never;
+          if (first === "transport fails") {
+            return Effect.sleep("1 second").pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({ request }),
+                  }),
+                ),
+              ),
+            );
+          }
           const response = HttpClientResponse.fromWeb(
             request,
             new Response(archiveBytes, { headers: { "content-length": `${total}` } }),
@@ -227,7 +243,9 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       yield* TestClock.adjust(Duration.seconds(3));
       yield* Deferred.await(archiveRequested);
       // The one-minute stall bound, then the first two-second retry backoff.
-      yield* TestClock.adjust(Duration.seconds(first === "body fails" ? 3 : 63));
+      yield* TestClock.adjust(
+        Duration.seconds(first === "body fails" || first === "transport fails" ? 3 : 63),
+      );
       if (shortResume) {
         yield* Deferred.await(shortResumeRequested);
         // Its one-second delay, then the second, four-second backoff.
@@ -237,7 +255,9 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.deepEqual(checksumRanges, [undefined, undefined]);
       assert.deepEqual(ranges, [
         undefined,
-        first === "headers stall" ? undefined : `bytes=${heldBytes.length}-`,
+        first === "headers stall" || first === "transport fails"
+          ? undefined
+          : `bytes=${heldBytes.length}-`,
         ...(shortResume ? [`bytes=${total - 1}-`] : []),
       ]);
       assert.equal(yield* fs.readFileString(paths.sentinelPath), `${version}\n`);
@@ -412,6 +432,106 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.deepEqual(commands, []);
       assert.deepEqual(yield* fs.readDirectory(path.join(baseDir, "runtime", "versions")), []);
     }),
+  );
+
+  it.effect(
+    "installs from a patch, or from the full archive when patching or unpacking fails",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-patch-" });
+        const previous = pinnedRuntimePaths(path, baseDir, "1.2.2", "linux");
+        yield* fs.makeDirectory(previous.versionDir, { recursive: true });
+        yield* fs.writeFileString(previous.sentinelPath, "1.2.2\n");
+
+        const dictionary = Buffer.from("installed runtime");
+        const halves = ["installed runtime, ", "now updated"];
+        const tar = Buffer.from(halves.join(""));
+        // Without zstd's own checksum, only the SHA-256 of the rebuilt tar catches a mismatch.
+        const frames = halves.map((half) => ({
+          size: half.length,
+          bytes: NodeZlib.zstdCompressSync(half, {
+            dictionary,
+            params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 0 },
+          }),
+        }));
+        const manifest = NodeZlib.zstdCompressSync(
+          JSON.stringify({
+            sha256: yield* archiveHex(tar),
+            files: [["t3", dictionary.length]],
+            frames: frames.map(({ bytes, size }) => [0, dictionary.length, bytes.length, size]),
+          } satisfies ReleasePatchManifest),
+        );
+        const length = Buffer.alloc(4);
+        length.writeUInt32LE(manifest.length);
+        const patch = Buffer.concat([length, manifest, ...frames.map(({ bytes }) => bytes)]);
+        const patchName = `t3-${version}-linux-x64.from-1.2.2.patch`;
+        const assets = new Map<string, string | Uint8Array<ArrayBuffer>>([
+          ["SHA256SUMS", `${yield* validChecksums}${yield* archiveHex(patch)}  ${patchName}\n`],
+          [patchName, new Uint8Array(patch)],
+          [archiveName, archiveBytes],
+        ]);
+
+        const full = new TextDecoder().decode(archiveBytes);
+        const install = Effect.fn(function* (installed: string, unpackable = true) {
+          yield* fs.writeFileString(previous.entryPath, installed);
+          const requests: string[] = [];
+          const extracted: string[] = [];
+          const runner = extractingRunner(fs, path);
+          const paths = yield* ensurePinnedRuntimeInstalled({
+            baseDir,
+            version,
+            fs,
+            path,
+            platform: "linux",
+            arch: "x64",
+            httpClient: HttpClient.make((request) => {
+              const name = path.basename(new URL(request.url).pathname);
+              requests.push(name);
+              return Effect.succeed(
+                HttpClientResponse.fromWeb(request, new Response(assets.get(name) ?? null)),
+              );
+            }),
+            runner: ProcessRunner.ProcessRunner.of({
+              run: (input) =>
+                fs.readFileString(input.args[1] ?? "").pipe(
+                  Effect.orDie,
+                  Effect.flatMap((contents) => {
+                    extracted.push(contents);
+                    const result = runner.run(input);
+                    return unpackable || contents === full
+                      ? result
+                      : Effect.map(result, (done) => ({
+                          ...done,
+                          code: ChildProcessSpawner.ExitCode(2),
+                        }));
+                  }),
+                ),
+            }),
+            validate: () => Effect.void,
+          });
+          assert.deepEqual((yield* fs.readDirectory(path.dirname(paths.versionDir))).toSorted(), [
+            "1.2.2",
+            version,
+          ]);
+          yield* fs.remove(paths.versionDir, { recursive: true });
+          return { requests, extracted };
+        });
+
+        assert.deepEqual(yield* install("installed runtime"), {
+          requests: ["SHA256SUMS", patchName],
+          extracted: [tar.toString()],
+        });
+        assert.deepEqual(yield* install("damaged!! runtime"), {
+          requests: ["SHA256SUMS", patchName, archiveName],
+          extracted: [full],
+        });
+        assert.deepEqual(yield* install("installed runtime", false), {
+          requests: ["SHA256SUMS", patchName, "SHA256SUMS", archiveName],
+          extracted: [tar.toString(), full],
+        });
+      }),
   );
 
   it.effect("validates a staging tree before atomically publishing it", () =>

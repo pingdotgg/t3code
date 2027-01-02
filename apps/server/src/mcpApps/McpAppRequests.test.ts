@@ -1,26 +1,34 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   EventId,
+  NodeId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
   ThreadId,
   TurnItemId,
-  type McpAppRequestError,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { McpAppRequestError } from "@t3tools/contracts/mcpApps";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import {
+  makeProviderSession,
+  makeProviderThread,
+  makeThread,
+  makeTurnItem,
+  providerThreadUpdatedEvent,
+  threadCreatedEvent,
+  turnItemUpdatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -46,50 +54,13 @@ const forkId = ThreadId.make("thread-fork");
 const unrelatedId = ThreadId.make("thread-unrelated");
 const deepForkId = (depth: number) => ThreadId.make(`thread-deep-${depth}`);
 
-const makeAppThread = (
-  id: ThreadId,
-  lineage: OrchestrationV2AppThread["lineage"],
-): OrchestrationV2AppThread => ({
-  id,
-  projectId,
-  title: id,
-  providerInstanceId: instanceId,
-  modelSelection,
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  createdBy: "user",
-  creationSource: "web",
-  activeProviderThreadId: id === threadId ? providerThreadId : null,
-  lineage,
-  forkedFrom: null,
-  createdAt: now,
-  updatedAt: now,
-  archivedAt: null,
-  settledOverride: null,
-  settledAt: null,
-  lastVisitedAt: null,
-  deletedAt: null,
-});
+const makeAppThread = (id: ThreadId, overrides: Partial<OrchestrationV2AppThread> = {}) =>
+  makeThread(id, now, { projectId, title: id, ...overrides });
 
-const appProviderThread: OrchestrationV2ProviderThread = {
-  id: providerThreadId,
-  driver,
-  providerInstanceId: instanceId,
+const appProviderThread = makeProviderThread(threadId, providerThreadId, now, {
   providerSessionId,
-  appThreadId: threadId,
-  ownerNodeId: null,
   nativeThreadRef: { driver, nativeId: "native-thread-app", strength: "strong" },
-  nativeConversationHeadRef: null,
-  status: "idle",
-  firstRunOrdinal: 1,
-  lastRunOrdinal: 1,
-  handoffIds: [],
-  forkedFrom: null,
-  createdAt: now,
-  updatedAt: now,
-};
+});
 
 const app = {
   attachmentId: "thread-app-00000000-0000-0000-0000-000000000000-html",
@@ -98,26 +69,16 @@ const app = {
   resourceUri: "ui://weather/dashboard",
 };
 
-const appItem: OrchestrationV2TurnItem = {
-  id: itemId,
-  threadId,
-  runId: null,
-  nodeId: null,
+const appItem = makeTurnItem(threadId, itemId, now, {
+  type: "dynamic_tool",
   providerThreadId,
-  providerTurnId: null,
-  nativeItemRef: null,
-  parentItemId: null,
   ordinal: 0,
-  status: "completed",
-  title: null,
   startedAt: null,
   completedAt: null,
-  updatedAt: now,
-  type: "dynamic_tool",
   toolName: "weather.get_weather",
   input: {},
   output: { t3McpApp: app },
-};
+});
 
 const makeAdapter = (
   mcpApps?: ProviderAdapter.ProviderAdapterMcpApps,
@@ -132,18 +93,10 @@ const makeAdapter = (
       instanceId,
       driver,
       providerSessionId: input.providerSessionId,
-      providerSession: {
-        id: input.providerSessionId,
-        driver,
-        providerInstanceId: instanceId,
-        status: "ready",
+      providerSession: makeProviderSession(input.providerSessionId, now, {
         cwd: input.runtimePolicy.cwd ?? process.cwd(),
         model: input.modelSelection.model,
-        capabilities: CodexProviderCapabilities,
-        createdAt: now,
-        updatedAt: now,
-        lastError: null,
-      },
+      }),
       events: Stream.never,
       ensureThread: unsupported,
       resumeThread: unsupported,
@@ -184,7 +137,14 @@ const makeLayer = (options?: { readonly mcpApps?: ProviderAdapter.ProviderAdapte
   const layerRequests = McpAppRequests.layer.pipe(
     Layer.provide(Layer.mergeAll(layerCore, layerThreads, layerModelContext)),
   );
-  return Layer.mergeAll(layerCore, layerProjection, layerThreads, layerModelContext, layerRequests);
+  return Layer.mergeAll(
+    layerDb,
+    layerCore,
+    layerProjection,
+    layerThreads,
+    layerModelContext,
+    layerRequests,
+  );
 };
 
 const seedAppThread = Effect.fn("seedAppThread")(function* (
@@ -196,34 +156,10 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
   const putThread = (thread: OrchestrationV2AppThread) =>
-    projections.apply({
-      id: EventId.make(`event:thread:${thread.id}`),
-      type: "thread.created",
-      threadId: thread.id,
-      occurredAt: now,
-      payload: thread,
-    });
-  yield* putThread(
-    makeAppThread(threadId, {
-      parentThreadId: null,
-      relationshipToParent: null,
-      rootThreadId: threadId,
-    }),
-  );
-  yield* projections.apply({
-    id: EventId.make("event:provider-thread"),
-    type: "provider-thread.updated",
-    threadId,
-    occurredAt: now,
-    payload: appProviderThread,
-  });
-  yield* projections.apply({
-    id: EventId.make("event:turn-item"),
-    type: "turn-item.updated",
-    threadId,
-    occurredAt: now,
-    payload: appItem,
-  });
+    projections.apply(threadCreatedEvent(`event:thread:${thread.id}`, thread));
+  yield* putThread(makeAppThread(threadId, { activeProviderThreadId: providerThreadId }));
+  yield* projections.apply(providerThreadUpdatedEvent("event:provider-thread", appProviderThread));
+  yield* projections.apply(turnItemUpdatedEvent("event:turn-item", appItem));
   if (options.live !== false) {
     yield* providerSessions.open({
       threadId,
@@ -239,28 +175,71 @@ const seedAppThread = Effect.fn("seedAppThread")(function* (
   if (options.seedLineage) {
     yield* putThread(
       makeAppThread(forkId, {
-        parentThreadId: threadId,
-        relationshipToParent: "fork",
-        rootThreadId: threadId,
+        lineage: {
+          parentThreadId: threadId,
+          relationshipToParent: "fork",
+          rootThreadId: threadId,
+        },
       }),
     );
-    yield* putThread(
-      makeAppThread(unrelatedId, {
-        parentThreadId: null,
-        relationshipToParent: null,
-        rootThreadId: unrelatedId,
-      }),
-    );
+    yield* putThread(makeAppThread(unrelatedId));
     for (let depth = 1; depth <= 70; depth += 1) {
       yield* putThread(
         makeAppThread(deepForkId(depth), {
-          parentThreadId: depth === 1 ? threadId : deepForkId(depth - 1),
-          relationshipToParent: "fork",
-          rootThreadId: threadId,
+          lineage: {
+            parentThreadId: depth === 1 ? threadId : deepForkId(depth - 1),
+            relationshipToParent: "fork",
+            rootThreadId: threadId,
+          },
         }),
       );
     }
   }
+});
+
+/** A finished subagent of `threadId` whose provider thread can't be decoded. */
+const seedUnreadableSubagent = Effect.fn("seedUnreadableSubagent")(function* () {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const childThreadId = ThreadId.make("thread-subagent");
+  const childProviderThreadId = ProviderThreadId.make("provider-thread-subagent");
+  yield* projections.apply(
+    providerThreadUpdatedEvent(
+      "seed:provider-thread:subagent",
+      makeProviderThread(childThreadId, childProviderThreadId, now),
+    ),
+  );
+  yield* projections.apply({
+    id: EventId.make("seed:subagent"),
+    type: "subagent.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: NodeId.make("node:subagent"),
+      threadId,
+      runId: null,
+      parentNodeId: NodeId.make("node:parent"),
+      origin: "provider_native",
+      createdBy: "agent",
+      driver,
+      providerInstanceId: instanceId,
+      providerThreadId: childProviderThreadId,
+      childThreadId,
+      nativeTaskRef: null,
+      prompt: "Child work",
+      title: null,
+      model: null,
+      status: "completed",
+      result: "Done",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* sql`UPDATE orchestration_v2_projection_provider_threads
+    SET payload_json = '{"pendingBackgroundTasks":[{}]}' WHERE provider_thread_id = ${childProviderThreadId}`;
+  // The thread does see it: reading all of its provider threads fails.
+  yield* Effect.flip(projections.getThreadRecords(threadId, ["providerThreads"]));
 });
 
 const storedTextFor = (targetThreadId: ThreadId, targetItemId: TurnItemId) =>
@@ -321,6 +300,25 @@ describe("McpAppRequests", () => {
           annotations: { readOnlyHint: true },
         },
       });
+    }).pipe(Effect.provide(makeLayer({ mcpApps })));
+  });
+
+  it.effect("reads only the app's provider thread, not those of the thread's subagents", () => {
+    const { mcpApps } = makeMcpApps();
+    return Effect.gen(function* () {
+      yield* seedAppThread();
+      yield* seedUnreadableSubagent();
+      const requests = yield* McpAppRequests.McpAppRequests;
+      const info = yield* requests.toolInfo({ threadId, itemId, name: "refresh" });
+      assert.isTrue(info.callable);
+      assert.deepEqual(
+        yield* requests.callTool({ threadId, itemId, name: "refresh", arguments: {} }),
+        { content: [{ type: "text", text: "ok" }] },
+      );
+      assert.deepEqual(
+        yield* requests.readResource({ threadId, itemId, uri: "ui://weather/dashboard" }),
+        { contents: [] },
+      );
     }).pipe(Effect.provide(makeLayer({ mcpApps })));
   });
 

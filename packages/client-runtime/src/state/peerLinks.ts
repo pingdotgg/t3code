@@ -1,19 +1,20 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
-  type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
   type OrchestrationV2ThreadShell,
-  type PeerLinkSummary,
-  type PeerLinkThreadInput,
-  type ScopedThreadRef,
-  type ServerConfig,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import type { PeerLinkSummary, PeerLinkThreadInput } from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
@@ -324,8 +325,8 @@ export const threadCanMoveNow = (
   !thread.pendingBackgroundTasks.some((task) => task.kind === "subagent");
 
 /**
- * The machine a move starts on before the user picks: `preferred` while it can take the thread,
- * else the only one that can. Several with no preference leave the choice blank.
+ * The machine a move goes to: the user's pick while it can take the thread, never another in its
+ * place. Before they pick, the only one that can; several leave the choice blank.
  */
 export const defaultHandoffTarget = <
   Option extends {
@@ -335,15 +336,13 @@ export const defaultHandoffTarget = <
   },
 >(
   options: ReadonlyArray<Option>,
-  preferred: EnvironmentId | null | undefined,
+  picked: EnvironmentId | null,
 ): Option | undefined => {
   const movable = options.filter(
     (option) => option.reason === null || option.projectSelectionRequired,
   );
-  return (
-    movable.find((option) => option.environmentId === preferred) ??
-    (movable.length === 1 ? movable[0] : undefined)
-  );
+  if (picked !== null) return movable.find((option) => option.environmentId === picked);
+  return movable.length === 1 ? movable[0] : undefined;
 };
 
 /** The copy left behind takes no messages once the move is under way. */
