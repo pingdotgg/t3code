@@ -132,6 +132,7 @@ import type * as Statement from "effect/sql/Statement";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import {
+  CAPTAIN_ROLE_ITEM_PREFIX,
   MESSAGE_USER_TOOL_NAME,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
@@ -13474,7 +13475,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       if (scopes.length === 0) return { ids, runs };
       const queries = scopes.map(
         (scope) => sql`
-        SELECT turn_item_id AS id, run_id AS runId,
+        SELECT turn_item_id AS id, run_id AS runId, thread_id AS threadId,
           json_extract(payload_json, '$.toolName', '$.output') AS call,
           COALESCE(json_extract(payload_json, '$.startedAt'), updated_at) AS sentAt
         FROM orchestration_v2_projection_turn_items ${scope}
@@ -13484,25 +13485,62 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const candidates = yield* sql<{
         id: TurnItemId;
         runId: RunId | null;
+        threadId: ThreadId;
         call: string;
         sentAt: string;
       }>`${sql.join(" UNION ALL ", false)(queries)}`;
+      const wrapped: Array<{ threadId: ThreadId; runId: RunId; sentAt: string }> = [];
       for (const tool of candidates) {
         if (visible && !visible.has(tool.id)) continue;
         // Decode the SQLite envelope before the tool decoder counts the provider's bytes.
         const [toolName, output] = yield* decodeCaptainCall(tool.call);
         if (sentMessageFromToolItem({ toolName, output }) === undefined) continue;
         ids.add(tool.id);
-        // OpenCode's execute wraps both a regular progress update and a captain's reply.
+        if (tool.runId === null) continue;
         if (
-          tool.runId !== null &&
-          (resolveT3McpToolId(toolName) === MESSAGE_USER_TOOL_NAME ||
-            (toolName === "execute" &&
-              thread.captain != null &&
-              tool.sentAt >= thread.captain.promotedAt))
+          resolveT3McpToolId(toolName) === MESSAGE_USER_TOOL_NAME ||
+          (toolName === "execute" &&
+            tool.threadId === thread.id &&
+            thread.captain != null &&
+            tool.sentAt >= thread.captain.promotedAt)
         ) {
           runs.add(tool.runId);
+        } else if (toolName === "execute") {
+          wrapped.push({ threadId: tool.threadId, runId: tool.runId, sentAt: tool.sentAt });
         }
+      }
+      if (wrapped.length === 0) return { ids, runs };
+      // OpenCode wraps both progress and replies in execute. Forks inherit sends, so use
+      // the source thread's role changes, including those outside the page.
+      const changes = yield* sql<{
+        threadId: ThreadId;
+        promotedAt: string | null;
+        at: string | null;
+      }>`
+        SELECT source.thread_id AS threadId,
+          json_extract(source.payload_json, '$.captain.promotedAt') AS promotedAt,
+          json_extract(notice.payload_json, '$.startedAt') AS at
+        FROM orchestration_v2_projection_threads AS source
+        LEFT JOIN orchestration_v2_projection_turn_items AS notice
+          INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          ON notice.thread_id = source.thread_id AND notice.type = 'system_notice'
+          AND notice.status = 'completed' AND notice.turn_item_id GLOB ${`${CAPTAIN_ROLE_ITEM_PREFIX}*`}
+          AND json_extract(notice.payload_json, '$.captainThread') IS NULL
+        WHERE source.thread_id IN ${sql.in([...new Set(wrapped.map((tool) => tool.threadId))])}`;
+      const bySource = Map.groupBy(changes, (change) => change.threadId);
+      for (const tool of wrapped) {
+        const history = bySource.get(tool.threadId);
+        if (!history) continue;
+        const promotedAt = history[0]!.promotedAt;
+        let captain = promotedAt !== null && tool.sentAt >= promotedAt;
+        // Before the current promotion the thread was ordinary. Each earlier role change
+        // flips that state, including the first demotion of a thread created as a captain.
+        for (const { at } of history) {
+          if (at !== null && tool.sentAt < at && (promotedAt === null || at < promotedAt)) {
+            captain = !captain;
+          }
+        }
+        if (captain) runs.add(tool.runId);
       }
       return { ids, runs };
     });

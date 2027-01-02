@@ -79,6 +79,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
+import { captainRoleNotice } from "../orchestration-v2/captain.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -5388,40 +5389,105 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
         ["dynamic_tool", "assistant_message"],
       );
       assert.equal(activity.items.at(-1)?.text, closing.text);
+    }).pipe(Effect.provide(layerOrchestratorMcp())),
+  );
 
-      // OpenCode can return a progress update before promotion, and a JSON string as the
-      // captain's reply. The latter fits the decoder's byte budget only when decoded once.
-      yield* store.apply(
-        turnItemUpdatedEvent(
-          "captain:progress",
-          makeDynamicToolItem(threadId, TurnItemId.make("progress"), before, {
-            runId: plain,
-            ordinal: 0,
-            toolName: "execute",
-            output: { sentMessage: "Working" },
-          }),
-        ),
-      );
-      const reply = "界".repeat(3_000);
-      yield* store.apply(
-        turnItemUpdatedEvent("captain:long", {
-          ...sent,
+  it.effect("distinguishes OpenCode replies from progress across captain changes and forks", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const threadId = ThreadId.make("thread:opencode");
+      const thread = makeThread(threadId, EPOCH);
+      yield* store.apply(threadCreatedEvent("opencode:created", thread));
+      const setCaptain = Effect.fnUntraced(function* (captain: boolean, seconds: number) {
+        const now = DateTime.add(EPOCH, { seconds });
+        const at = DateTime.formatIso(now);
+        const commandId = CommandId.make(`role:${seconds}`);
+        yield* store.apply({
+          id: EventId.make(commandId),
+          type: "thread.tool-overrides-updated",
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            captain: captain ? { promotedAt: at } : null,
+            captainEndedAt: captain ? null : at,
+            updatedAt: now,
+          },
+        });
+        const notice = captainRoleNotice(
+          { type: "thread.captain.set", threadId, commandId, captain },
+          now,
+        );
+        yield* store.apply(turnItemUpdatedEvent(notice.id, { ...notice, ordinal: seconds * 2 }));
+      });
+      const send = Effect.fnUntraced(function* (
+        seconds: number,
+        sentMessage: string,
+        text: string,
+      ) {
+        const now = DateTime.add(EPOCH, { seconds });
+        const runId = RunId.make(`run:${seconds}`);
+        const run = makeRun({
+          id: runId,
+          threadId,
+          ordinal: seconds,
+          status: "completed",
+          startedAt: now,
+          completedAt: now,
+        });
+        yield* store.apply(runEvent(`create:${runId}`, "run.created", run));
+        const sent = makeDynamicToolItem(threadId, TurnItemId.make(`sent:${seconds}`), now, {
+          runId,
+          ordinal: seconds * 2,
           toolName: "execute",
-          output: JSON.stringify({ sentMessage: reply }),
-        }),
-      );
-      const read = mcp.readThread(client, { threadId, maxCharsPerItem: 12 });
+          output: JSON.stringify({ sentMessage }),
+        });
+        const closing = makeTurnItem(threadId, TurnItemId.make(`closing:${seconds}`), now, {
+          runId,
+          ordinal: seconds * 2 + 1,
+          type: "assistant_message",
+          messageId: MessageId.make(`message:${seconds}`),
+          text,
+          streaming: false,
+        });
+        yield* store.apply(turnItemUpdatedEvent(sent.id, sent));
+        yield* store.apply(turnItemUpdatedEvent(closing.id, closing));
+        return runId;
+      });
+      const read = (id: ThreadId, limit?: number) =>
+        mcp
+          .readThread(client, { threadId: id, limit, maxCharsPerItem: 12 })
+          .pipe(Effect.map(({ items }) => items.map((item) => item.text)));
+
+      yield* send(1, "Working", "Direct reply");
+      yield* setCaptain(true, 2);
+      // OpenCode's JSON string fits the decoder's byte budget only when decoded once.
+      const reply = "界".repeat(3_000);
+      const runId = yield* send(3, reply, "I replied to the user.");
       const expected = ["Working", "Direct reply", reply.slice(0, 12)];
-      assert.deepEqual(
-        (yield* read).items.map((item) => item.text),
-        expected,
-      );
+      assert.deepEqual(yield* read(threadId), expected);
       // An attachment lookup makes the next read use the cached timeline, as forks do.
       yield* store.getTimelinePage(threadId, { attachmentId: "absent", limit: 1 });
-      assert.deepEqual(
-        (yield* read).items.map((item) => item.text),
-        expected,
-      );
+      assert.deepEqual(yield* read(threadId), expected);
+
+      const forkId = ThreadId.make("thread:captain-fork");
+      const forkedAt = DateTime.add(EPOCH, { seconds: 4 });
+      const fork = makeThread(forkId, forkedAt, {
+        forkedFrom: { type: "run", threadId, runId },
+        captainEndedAt: DateTime.formatIso(forkedAt),
+      });
+      yield* store.apply(threadCreatedEvent("captain:fork", fork));
+      assert.deepEqual(yield* read(forkId, 1), expected.slice(-1));
+      yield* setCaptain(false, 5);
+      assert.deepEqual(yield* read(threadId, 1), expected.slice(-1));
+      assert.deepEqual(yield* read(forkId), expected);
+
+      yield* send(6, "Checking", "All done");
+      const ordinary = [...expected, "Checking", "All done"];
+      assert.deepEqual(yield* read(threadId), ordinary);
+      yield* setCaptain(true, 7);
+      assert.deepEqual(yield* read(threadId), ordinary);
     }).pipe(Effect.provide(layerOrchestratorMcp())),
   );
 
