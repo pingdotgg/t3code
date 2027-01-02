@@ -10393,6 +10393,22 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           yield* wireAcpRuntimeHandlers(runtime, yield* Ref.get(runtimeCallbackGeneration));
         });
 
+        /** Ends a stopped turn's agent. Callers hold the transition permit and require a restart. */
+        const releaseStoppedRuntime = Effect.gen(function* () {
+          yield* runtimeCallbackPermit.withPermit(
+            Effect.gen(function* () {
+              yield* awaitAdmittedNativeResponses;
+              yield* quarantineNativeTransportAtGeneration(
+                yield* Ref.get(runtimeCallbackGeneration),
+              );
+              yield* advanceRuntimeCallbackGeneration;
+            }),
+          );
+          if (runtimeScope !== undefined) {
+            yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
+          }
+        });
+
         const startReplacementAcpRuntime = Effect.fnUntraced(function* (threadId: ThreadId | null) {
           const previousScope = runtimeScope;
           const previousGeneration = yield* Ref.get(runtimeCallbackGeneration);
@@ -14793,19 +14809,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                             "ACP session close on Stop was not confirmed; ending the agent process",
                             { driver, providerTurnId: turnInput.providerTurnId },
                           );
-                          yield* runtimeCallbackPermit.withPermit(
-                            Effect.gen(function* () {
-                              yield* awaitAdmittedNativeResponses;
-                              yield* quarantineNativeTransportAtGeneration(
-                                yield* Ref.get(runtimeCallbackGeneration),
-                              );
-                              yield* advanceRuntimeCallbackGeneration;
-                            }),
-                          );
-                          if (runtimeScope !== undefined) {
-                            yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
-                          }
+                          yield* releaseStoppedRuntime;
                         }
+                      } else if (restartRuntime && flavor.restartRuntimeAfterInterrupt === true) {
+                        // No turn uses this agent again, and it keeps its stdio MCP servers running.
+                        yield* releaseStoppedRuntime;
                       }
                     });
                     return yield* restore(runTransition);
