@@ -1105,6 +1105,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [gallery, m, mediaContext, navigation, onLinkPress, threadRef.environmentId],
   );
 
+  const sourceItemId = props.reply?.sourceItemId;
   const renderImage = useCallback(
     (image: MarkdownImage) => (
       <MessageImage
@@ -1113,13 +1114,13 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         image={image}
         storedSize={mediaSizes?.[markdownImageSizeKey(image.url)]}
         gallery={gallery}
+        sourceItemId={sourceItemId}
         onLinkPress={onLinkPress}
       />
     ),
-    [threadRef, mediaContext, mediaSizes, gallery, onLinkPress],
+    [threadRef, mediaContext, mediaSizes, gallery, sourceItemId, onLinkPress],
   );
 
-  const sourceItemId = props.reply?.sourceItemId;
   const sourceThreadId = props.reply?.sourceThreadId;
   const mathScrollKey = useMemo(
     () =>
@@ -1218,6 +1219,7 @@ function MessageImage(props: {
   readonly image: MarkdownImage;
   readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly gallery: MessageImageGallery;
+  readonly sourceItemId: string | undefined;
   readonly onLinkPress: (url: string) => void;
 }) {
   const theme = useTheme();
@@ -1231,9 +1233,11 @@ function MessageImage(props: {
 
   if (resolved.kind === "file-link") {
     if (resolved.audio) {
+      const clipKey = `${props.sourceItemId ?? ""}:${resolved.href}`;
       return (
         <MessageAudio
-          key={resolved.href}
+          key={clipKey}
+          clipKey={clipKey}
           environmentId={threadRef.environmentId}
           source={resolved.audio.source}
           name={resolved.audio.name}

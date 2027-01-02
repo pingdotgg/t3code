@@ -1,11 +1,12 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import { useAppForeground } from "../../lib/screenState.ts";
+import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import { refreshAssetUrl } from "../../state/assets.ts";
 import { type AudioPlayerStatus, createAudioPlayer } from "../../ui/AudioPlayer.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
@@ -57,9 +58,67 @@ function timestamp(seconds: number): string {
 
 type Player = ReturnType<typeof createAudioPlayer>;
 
-function release(ref: { current: Player | null }) {
-  const player = ref.current;
-  ref.current = null;
+interface OffscreenClip {
+  readonly player: Player;
+  status: AudioPlayerStatus | null;
+  playWhenLoaded: boolean;
+}
+interface OffscreenClips {
+  readonly byKey: Map<string, OffscreenClip>;
+  /** False once the list is gone. React cleans it up before its rows, which must not add to it. */
+  open: boolean;
+}
+
+/**
+ * Clips that play on after their row scrolled away. The list hands the row's cell to another row,
+ * so the player waits here until the row returns or the clip ends.
+ */
+export const OffscreenClipsContext = createContext<OffscreenClips | null>(null);
+
+/** The clips of one thread's list. They stop with it, and when the app leaves the foreground. */
+export function useOffscreenClips(): OffscreenClips {
+  const [clips] = useState<OffscreenClips>(() => ({ byKey: new Map(), open: true }));
+  useEffect(() => {
+    setOpen(clips, true);
+    const stop = onAppStateChange((state) => {
+      if (state === "background") releaseOffscreen(clips);
+    });
+    return () => {
+      stop();
+      setOpen(clips, false);
+    };
+  }, [clips]);
+  return clips;
+}
+
+function setOpen(clips: OffscreenClips, open: boolean) {
+  clips.open = open;
+  if (!open) releaseOffscreen(clips);
+}
+
+function releaseOffscreen(clips: OffscreenClips | null) {
+  for (const { player } of clips?.byKey.values() ?? []) release(player);
+  clips?.byKey.clear();
+}
+
+function playOffscreen({ byKey }: OffscreenClips, clipKey: string, clip: OffscreenClip) {
+  // A message can show one file twice.
+  release(byKey.get(clipKey)?.player ?? null);
+  byKey.set(clipKey, clip);
+  clip.player.setOnStatus((next) => {
+    if (byKey.get(clipKey) !== clip) return;
+    clip.status = next;
+    if (next.isLoaded && clip.playWhenLoaded) {
+      clip.playWhenLoaded = false;
+      clip.player.play();
+    }
+    if (!next.didJustFinish && !next.error) return;
+    byKey.delete(clipKey);
+    release(clip.player);
+  });
+}
+
+function release(player: Player | null) {
   if (player === null) return;
   player.setOnStatus(undefined);
   player.pause();
@@ -72,6 +131,8 @@ function release(ref: { current: Player | null }) {
  */
 export function MessageAudio(props: {
   readonly environmentId: EnvironmentId;
+  /** Names the clip and its message within the thread. */
+  readonly clipKey: string;
   readonly source: MessageAudioSource;
   readonly name: string;
   /** Opens the clip in the file viewer. */
@@ -80,21 +141,16 @@ export function MessageAudio(props: {
   const theme = useTheme();
   const m = useMessages();
   const foreground = useAppForeground();
+  const { clipKey } = props;
+  const offscreen = useContext(OffscreenClipsContext);
   const playerRef = useRef<Player | null>(null);
   // Android's player ignores play() until the clip has loaded, so the request waits for it.
   const playRequested = useRef(false);
   const generation = useRef(0);
   const [status, setStatus] = useState<AudioPlayerStatus | null>(null);
+  const latestStatus = useRef<AudioPlayerStatus | null>(null);
   const [loading, setLoading] = useState(false);
   const [unavailable, setUnavailable] = useState(false);
-
-  useEffect(
-    () => () => {
-      generation.current += 1;
-      release(playerRef);
-    },
-    [],
-  );
 
   useEffect(() => {
     if (foreground) return;
@@ -114,7 +170,9 @@ export function MessageAudio(props: {
     setLoading(true);
     setUnavailable(false);
     // A player still loading from an earlier tap would otherwise answer this request.
-    release(playerRef);
+    release(playerRef.current);
+    playerRef.current = null;
+    latestStatus.current = null;
     setStatus(null);
     const { source } = props;
     const url =
@@ -132,19 +190,46 @@ export function MessageAudio(props: {
       return;
     }
     const player = createAudioPlayer();
+    attach(player);
+    player.load(url);
+  };
+
+  const attach = useCallback((player: Player) => {
     playerRef.current = player;
     player.setOnStatus((next) => {
       if (playerRef.current !== player) return;
+      latestStatus.current = next;
       if (next.error) playRequested.current = false;
       if (next.isLoaded && playRequested.current) {
         playRequested.current = false;
         player.play();
       }
-      if (next.isLoaded || next.error) setLoading(false);
+      setLoading(playRequested.current);
       setStatus(next);
     });
-    player.load(url);
-  };
+  }, []);
+
+  useEffect(() => {
+    const clip = offscreen?.byKey.get(clipKey);
+    if (clip) {
+      offscreen?.byKey.delete(clipKey);
+      playRequested.current = clip.playWhenLoaded;
+      latestStatus.current = clip.status;
+      attach(clip.player);
+    }
+    return () => {
+      generation.current += 1;
+      const player = playerRef.current;
+      playerRef.current = null;
+      const playWhenLoaded = playRequested.current;
+      const status = latestStatus.current;
+      if (player && offscreen?.open && (playWhenLoaded || status?.playing)) {
+        playOffscreen(offscreen, clipKey, { player, status, playWhenLoaded });
+      } else {
+        release(player);
+      }
+    };
+  }, [offscreen, clipKey, attach]);
 
   const toggle = () => {
     const player = playerRef.current;
