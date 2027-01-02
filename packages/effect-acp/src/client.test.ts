@@ -60,9 +60,6 @@ const DieResponse = Schema.Struct({
 const decodePermissionBatch = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Array(PermissionResponse)),
 );
-const decodeInternalErrorBatch = Schema.decodeEffect(
-  Schema.fromJsonString(Schema.Array(DieResponse)),
-);
 const decodePromptRequestLine = Schema.decodeEffect(Schema.fromJsonString(PromptRequest));
 const XAiPromptCompleteNotification = jsonRpcNotification(
   "_x.ai/session/prompt_complete",
@@ -1034,11 +1031,11 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
     }),
   );
 
-  it.effect.each(["single", "interrupted", "answered"] as const)(
+  it.effect.each(["single", "batch"] as const)(
     "[#71139] quitting leaves only the open approval unanswered (%s)",
     (mode) =>
       Effect.gen(function* () {
-        const batch = mode !== "single";
+        const batch = mode === "batch";
         const acknowledged = yield* Queue.unbounded<string>();
         const { stdio, input, output } = yield* makeInMemoryStdio();
         const scope = yield* Scope.make();
@@ -1050,7 +1047,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         yield* acp.handleRequestPermission((_, context) =>
           Queue.offer(asked, context.requestId).pipe(
             Effect.andThen(
-              mode === "answered" && context.requestId === "other"
+              context.requestId === "other"
                 ? Effect.succeed({ outcome: { outcome: "selected", optionId: "allow" } } as const)
                 : Effect.never,
             ),
@@ -1088,10 +1085,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
         assert.equal(frames.length, batch ? 1 : 0);
         assert.deepEqual(yield* Queue.clear(acknowledged), batch ? ["other"] : []);
         if (batch) {
-          const responses =
-            mode === "answered"
-              ? yield* decodePermissionBatch(frames[0]!)
-              : yield* decodeInternalErrorBatch(frames[0]!);
+          const responses = yield* decodePermissionBatch(frames[0]!);
           assert.deepEqual(
             responses.map((reply) => reply.id),
             ["other"],

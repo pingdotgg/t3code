@@ -3272,8 +3272,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           flavor.isProvisionalSubagentTool !== undefined && !followsAgentWorkState
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
-        let turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
-        const firstAttachment = turnAttached;
+        let turnAttached = yield* Deferred.make<boolean>();
         const providerSubagentsMaySurviveRestart = flavor.backgroundTasksEndWithProcess !== true;
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Tracks a session reopened via `session/resume` until its first non-continuation prompt.
@@ -4227,7 +4226,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         };
         // Match each replay once. Two identical commands can have separate approval cards.
         let notReissued: string[] = [];
-        type Permission = { readonly sessionId: unknown; readonly toolCallId: string };
+        type Permission = {
+          readonly sessionId: unknown;
+          readonly toolCallId: string;
+          /** An error reply decides nothing, so the agent can still repeat the request. */
+          decided?: true;
+        };
         type AgentRequests = Map<string, Permission | null>;
         let quittingSessionId: string | null = null;
         const rememberPermission = (permission: Permission | null) => {
@@ -4495,7 +4499,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       return;
                     }
                     const request = unknownRecord(payload);
-                    const permission = {
+                    const permission: Permission = {
                       sessionId: request?.sessionId,
                       toolCallId: permissionIdentity(request),
                     };
@@ -4525,7 +4529,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               const permission = agentRequests.get(requestId);
               if (
                 agentRequests === openAgentRequests &&
-                permission != null &&
+                permission?.decided === true &&
                 permission.sessionId === (quittingSessionId ?? input.initialNativeThreadId) &&
                 consumeOne(unanswered, permission.toolCallId) &&
                 !serverShuttingDown
@@ -8433,12 +8437,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         });
 
-        const awaitRequestTurn = Effect.fnUntraced(function* (generation: number) {
-          if (
-            !followsAgentWorkState &&
-            !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
-          )
-            return true;
+        const awaitRequestTurn = Effect.fnUntraced(function* (
+          generation: number,
+          reissued = false,
+        ) {
+          const startsOwnTurn =
+            followsAgentWorkState ||
+            (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest === true);
+          if (!reissued && !startsOwnTurn) return true;
           while (true) {
             const waiting = yield* runRuntimeCallbackAtGeneration(
               generation,
@@ -8446,14 +8452,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (yield* Ref.get(stoppedRunQuarantine)) return false;
                 if ((yield* Ref.get(activeTurn)) !== null) return null;
                 const sessionId = yield* Ref.get(activeSessionId);
-                if (sessionId !== null) yield* offerContinuationRun(sessionId);
+                if (startsOwnTurn && sessionId !== null) yield* offerContinuationRun(sessionId);
                 return turnAttached;
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
             if (waiting.value === false) return false;
             if (waiting.value === null) return true;
-            if ((yield* Deferred.await(waiting.value)) === null) return false;
+            if (!(yield* Deferred.await(waiting.value))) return false;
           }
         });
 
@@ -9387,8 +9393,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
           const waiting = turnAttached;
-          turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
-          yield* Deferred.succeed(waiting, null);
+          turnAttached = yield* Deferred.make<boolean>();
+          yield* Deferred.succeed(waiting, false);
           // session/cancel does not end the agent's MCP calls; T3 runs them, so it stops them.
           if (options.stopMcpCalls && runtimeMcpBridge !== undefined) {
             yield* runtimeMcpBridge.stopCalls;
@@ -10127,28 +10133,14 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 trackedTurn !== null && params.sessionId === (yield* Ref.get(activeSessionId))
                   ? trackedTurn.tools.get(params.toolCall.toolCallId)
                   : undefined;
-              // A daemon can repeat a permission as soon as session/load returns, before
-              // the resumed turn has somewhere to show it. Bind it only to that first turn.
-              let resumedTurn: ActiveAcpTurn["providerTurnId"] | undefined;
               if (
-                trackedTurn === null &&
-                firstAttachment === turnAttached &&
-                reissued &&
-                !followsAgentWorkState &&
-                !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest) &&
-                params.sessionId ===
-                  ((yield* Ref.get(loadingSessionId)) ?? (yield* Ref.get(activeSessionId)))
-              ) {
-                const attached = yield* Deferred.await(firstAttachment);
-                if (attached === null) return { outcome: { outcome: "cancelled" } } as const;
-                resumedTurn = attached;
-              }
-              if (
+                // A daemon can repeat a permission while no turn is there to show it.
+                reissued ||
                 (followsAgentWorkState &&
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
-                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                if (!(yield* awaitRequestTurn(handlerGeneration, reissued)))
                   return { outcome: { outcome: "cancelled" } } as const;
               }
               const admitted = yield* runRuntimeCallbackAtGeneration(
@@ -10157,16 +10149,6 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const context = followsAgentWorkState
                     ? yield* Ref.get(activeTurn)
                     : yield* activeContext;
-                  if (
-                    resumedTurn !== undefined &&
-                    (context?.providerTurnId !== resumedTurn ||
-                      context.nativeThreadId !== params.sessionId)
-                  ) {
-                    return {
-                      _tag: "Immediate" as const,
-                      response: { outcome: { outcome: "cancelled" as const } },
-                    };
-                  }
                   const disposition = dispositionFor(
                     context?.input.runtimePolicy ?? latestRuntimePolicy,
                     policyRequest(
@@ -10261,6 +10243,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* acknowledgeNativeResponse(handlerGeneration);
               return checked.value;
             }).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  const permission = openAgentRequests.get(requestContext.requestId);
+                  if (permission != null) permission.decided = true;
+                }),
+              ),
               Effect.mapError(
                 (cause) =>
                   new EffectAcpErrors.AcpTransportError({
@@ -13657,8 +13645,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
             }
             const attached = turnAttached;
-            turnAttached = yield* Deferred.make<ActiveAcpTurn["providerTurnId"] | null>();
-            yield* Deferred.succeed(attached, context.providerTurnId);
+            turnAttached = yield* Deferred.make<boolean>();
+            yield* Deferred.succeed(attached, true);
             // Every attach ends the deferred-terminal contract, but only the
             // queued provider continuation owns wake traffic. A user turn may
             // start before that continuation and must leave its buffer intact.

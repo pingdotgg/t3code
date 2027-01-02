@@ -29,72 +29,28 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
-  const externalWorkStory = Story.make({
-    name: "external-work",
-    continueThreadsAfterServerUpdate: true,
-    providers: { codex: { providerSubagentsMaySurviveRestart: true } },
-  });
-
   it.effect(
-    "recovers an interrupted foreground turn without restarting its external workers",
+    "[#71139] does not tell the agent that a subagent was cancelled when it may still run",
     () => {
-      const thread = Thread.ref("foreground");
-      return externalWorkStory(
+      const thread = Thread.ref("mixed-work");
+      return Story.make({
+        name: "external-work",
+        continueThreadsAfterServerUpdate: true,
+        providers: { codex: { providerSubagentsMaySurviveRestart: true } },
+      })(
         Story.runningTurn(thread, "audit"),
         Story.emit(
           Provider.backgroundTasks(thread, [
             { taskId: "external-review", kind: "subagent", awaited: true },
-          ]),
-        ),
-        Story.reconcile("startup"),
-        Story.turnStarts(thread),
-        Story.projection(thread, (p) => {
-          assert.notInclude(p.messages.at(-1)?.text ?? "", "external-review");
-          assert.isUndefined(p.runs[0]?.restartCancelledBackgroundWork);
-        }),
-        Story.emit(Provider.turnCompleted(thread)),
-        Story.runs(thread, ["cancelled", "completed"]),
-      );
-    },
-  );
-
-  it.effect("recovers a local command alongside an external subagent", () => {
-    const thread = Thread.ref("mixed-work");
-    return externalWorkStory(
-      Story.runningTurn(thread, "audit"),
-      Story.emit(
-        Provider.backgroundTasks(thread, [
-          { taskId: "external-review", kind: "subagent", awaited: true },
-          { taskId: "local-build", kind: "command", description: "local-build", awaited: true },
-        ]),
-      ),
-      Story.emit(Provider.turnCompleted(thread)),
-      Story.reconcile("startup"),
-      Story.turnStarts(thread, /local-build/),
-      Story.projection(thread, (p) => {
-        assert.notInclude(p.messages.at(-1)?.text ?? "", "external-review");
-      }),
-      Story.emit(Provider.turnCompleted(thread)),
-    );
-  });
-
-  it.effect.each(["startup", "shutdown"] as const)(
-    "does not redispatch external background work after %s",
-    (trigger) => {
-      const thread = Thread.ref("external-work");
-      return externalWorkStory(
-        Story.runningTurn(thread, "audit"),
-        Story.emit(
-          Provider.backgroundTasks(thread, [
-            { taskId: "external-review", kind: "subagent", awaited: true },
+            { taskId: "local-build", kind: "command", description: "local-build", awaited: true },
           ]),
         ),
         Story.emit(Provider.turnCompleted(thread)),
-        Story.reconcile(trigger),
         Story.reconcile("startup"),
-        Story.runs(thread, ["completed"]),
-        Story.when(Thread.send(thread, "next")),
-        Story.turnStarts(thread, "next"),
+        Story.turnStarts(
+          thread,
+          /was cancelled before it finished[^]*- shell: local-build[^]*may still be running[^]*- subagent: external-review/,
+        ),
         Story.emit(Provider.turnCompleted(thread)),
       );
     },

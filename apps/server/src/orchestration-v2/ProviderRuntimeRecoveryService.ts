@@ -484,15 +484,14 @@ export const make = Effect.gen(function* () {
         work: OrchestrationV2RestartCancelledBackgroundWork,
       ) => {
         if (providerThreadId == null) return;
-        if (
+        const mayStillRun =
           work.kind === "subagent" &&
-          projection.providerThreads.find((thread) => thread.id === providerThreadId)
-            ?.providerSubagentsMaySurviveRestart
-        )
-          return;
+          projection.providerThreads?.find((thread) => thread.id === providerThreadId)
+            ?.providerSubagentsMaySurviveRestart === true;
+        const lost = mayStillRun ? { ...work, mayStillRun } : work;
         const existing = cancelledBackgroundWork.get(providerThreadId);
-        if (existing === undefined) cancelledBackgroundWork.set(providerThreadId, [work]);
-        else existing.push(work);
+        if (existing === undefined) cancelledBackgroundWork.set(providerThreadId, [lost]);
+        else existing.push(lost);
       };
       const recordCancelledBackgroundItem = (
         item: OrchestrationV2ThreadProjection["turnItems"][number],

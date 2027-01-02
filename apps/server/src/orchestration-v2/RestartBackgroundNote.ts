@@ -181,12 +181,29 @@ export function restartCancelledBackgroundWorkNote(
   work: ReadonlyArray<Work>,
   cause: BackgroundWorkLossCause = "server_restart",
 ): string {
-  const omitted = work.length - MAX_NOTE_ENTRIES;
+  const event =
+    cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted";
+  const section = (intro: string, entries: ReadonlyArray<Work>) => {
+    if (entries.length === 0) return [];
+    const omitted = entries.length - MAX_NOTE_ENTRIES;
+    return [
+      [
+        intro,
+        ...entries.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
+        ...(omitted > 0 ? [`- and ${omitted} more`] : []),
+      ].join("\n"),
+    ];
+  };
   return [
-    `Note: ${cause === "provider_exit" ? "the agent runtime process exited" : "the T3 server restarted"}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
-    ...work.slice(0, MAX_NOTE_ENTRIES).map((entry) => `- ${entry.kind}: ${entry.label}`),
-    ...(omitted > 0 ? [`- and ${omitted} more`] : []),
-  ].join("\n");
+    ...section(
+      `Note: ${event}, and this background work was cancelled before it finished. It will not report back on its own, so resume or restart what you still need and wait for its result:`,
+      work.filter((entry) => entry.mayStillRun !== true),
+    ),
+    ...section(
+      `Note: ${event} while this background work was running. It may still be running or may have stopped. Check its status before you start any of it again. If it is still running, wait for its result. If it stopped, resume or restart what you still need:`,
+      work.filter((entry) => entry.mayStillRun === true),
+    ),
+  ].join("\n\n");
 }
 
 /** The run's delegated tasks may include ones a Stop interrupted. */

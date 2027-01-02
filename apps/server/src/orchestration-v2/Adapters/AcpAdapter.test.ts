@@ -3799,25 +3799,24 @@ describe("AcpAdapter", () => {
       yield* receive("approval");
       yield* acp.harness.session.leaveApprovalsOpen!;
       yield* receive("during-quit");
-      for (const id of ["first", "second"]) {
-        yield* transport.onIncomingRequest!(id, "session/request_permission", {
-          sessionId: SESSION_ID,
-          subject: { type: "command", cwd: "/tmp", command: "build" },
-        });
-      }
-      yield* transport.onOutgoingResponse!("first");
+      yield* transport.onIncomingRequest!("without-tool-id", "session/request_permission", {
+        sessionId: SESSION_ID,
+        subject: { type: "command", cwd: "/tmp", command: "build" },
+      });
+      // No handler decided this one, so the reply was an error and the agent can ask again.
+      yield* transport.onOutgoingResponse!("approval");
       yield* Scope.close(scope, Exit.void);
       assert.isFalse(closed);
       const saved = acp.harness.session.providerSession.unansweredAcpApprovals;
       assert.equal(saved?.sessionId, SESSION_ID);
       assert.deepEqual(saved?.toolCallIds.slice(0, 2), ["approval", "during-quit"]);
       assert.lengthOf(saved!.toolCallIds, 3);
-      assert.isTrue(transport.withholdInterruptedReply!("approval"));
+      assert.isTrue(transport.withholdInterruptedReply!("during-quit"));
       assert.isFalse(transport.withholdInterruptedReply!("another-request"));
     }).pipe(Effect.provide(layerTest)),
   );
 
-  it.effect.each(["before", "after", "before-v2"] as const)(
+  it.effect.each(["before", "between-turns", "before-v2"] as const)(
     "holds an approval reissued in full access (%s)",
     (timing) =>
       Effect.gen(function* () {
@@ -3825,6 +3824,7 @@ describe("AcpAdapter", () => {
           initializeResult: acpInit({ protocolVersion: timing === "before-v2" ? 2 : 1 }),
           onPrompt: () => Effect.never,
         };
+        let resumedPrompts = 0;
         const ask = (agent: FakeAcpRuntimeController, toolCallId: string, sessionId = SESSION_ID) =>
           agent.requestPermission({
             sessionId,
@@ -3851,7 +3851,13 @@ describe("AcpAdapter", () => {
           flavor: { followAgentWorkState: true },
           runtimeMode: "full-access",
           resumeFromSession: original.harness.session.providerSession,
-          runtime,
+          runtime: {
+            ...runtime,
+            onPrompt: () =>
+              timing === "between-turns" && ++resumedPrompts === 1
+                ? Effect.succeed(END_TURN)
+                : Effect.never,
+          },
         });
         assert.isTrue(acp.thread.currentProviderThread().providerSubagentsMaySurviveRestart);
         if (timing !== "before-v2") {
@@ -3861,18 +3867,17 @@ describe("AcpAdapter", () => {
           // As on a new session, an unrelated call without a turn has no approval context.
           assert.isTrue(yield* Effect.isFailure(ask(acp.controller(), "new-before-prompt")));
         }
-        const repeat = ask(acp.controller(), "reissued").pipe(
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        const early = timing !== "after" ? yield* repeat : undefined;
-        const turn = yield* acp.thread.startTurn("continue");
-        if (timing === "after") {
+        if (timing === "between-turns") {
+          yield* (yield* acp.thread.startTurn("status")).awaitTerminal();
           assert.deepEqual(acp.harness.session.providerSession.unansweredAcpApprovals, {
             sessionId: SESSION_ID,
             toolCallIds: ["reissued"],
           });
         }
-        const reply = early ?? (yield* repeat);
+        const reply = yield* ask(acp.controller(), "reissued").pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        const turn = yield* acp.thread.startTurn("continue");
         const request = yield* turn
           .awaitRequest()
           .pipe(

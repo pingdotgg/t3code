@@ -114,9 +114,6 @@ function hasOpenAwaitedWork(
   projection: Pick<ProjectionRuntimeRecoveryState, "runs" | "turnItems">,
   providerThread: ProjectionRuntimeRecoveryState["providerThreads"][number],
 ): boolean {
-  const needsRecovery = (work: Parameters<typeof isAwaitedWork>[0]) =>
-    !(providerThread.providerSubagentsMaySurviveRestart && work.kind === "subagent") &&
-    isAwaitedWork(work);
   const openItem = projection.turnItems.some((item) => {
     if (item.status !== "pending" && item.status !== "running" && item.status !== "waiting")
       return false;
@@ -129,7 +126,7 @@ function hasOpenAwaitedWork(
     const work = cancelledTurnItemWork(item);
     return (
       work !== undefined &&
-      needsRecovery(work) &&
+      isAwaitedWork(work) &&
       awaitingProviderThreadId(item, projection.runs) === providerThread.id
     );
   });
@@ -137,7 +134,7 @@ function hasOpenAwaitedWork(
     openItem ||
     (providerThread.ownerNodeId === null &&
       (providerThread.pendingBackgroundTasks ?? []).some((task) =>
-        needsRecovery(cancelledRosterTaskWork(task)),
+        isAwaitedWork(cancelledRosterTaskWork(task)),
       ))
   );
 }
