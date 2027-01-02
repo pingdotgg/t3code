@@ -111,6 +111,7 @@ import {
 import {
   buildIndex,
   encodeIndex,
+  hashIndexedKeys,
   openIndex,
   readIndex,
   snapshotReader,
@@ -1071,7 +1072,8 @@ export const make = Effect.gen(function* () {
   const indexPath = path.join(config.stateDir, SCAN_INDEX_FILE_NAME);
   let pendingLayout: ScanLayout | ScanIndex | undefined;
   const snapshotLock = yield* TxReentrantLock.make();
-  let readIndexed: ReturnType<typeof snapshotReader> | undefined;
+  let indexedReader: ReturnType<typeof snapshotReader> | undefined;
+  const closeSnapshot = Effect.sync(() => indexedReader?.close());
   let firstRead: { input: UsageSummaryInput; settings: ServerSettingsValue } | undefined;
   const rateModelResolver = (provider: UsageProviderKind, model: string) =>
     providerRateModels.get(provider)?.(model);
@@ -1178,7 +1180,7 @@ export const make = Effect.gen(function* () {
       fd,
       index,
       scanCachePath,
-      (path) => readIndexed!(path),
+      (path) => indexedReader!.read(path),
       transcriptFormats,
       (entry, summary) => {
         fileMetaCache.set(entry, {
@@ -1212,7 +1214,7 @@ export const make = Effect.gen(function* () {
         }
         if (!index) return;
         const opened = yield* Effect.promise(() => prepareIndex(file.fd, index));
-        readIndexed = opened.read;
+        indexedReader = opened.reader;
         if (layout && opened.snapshot.complete) pendingLayout = index;
         return opened;
       }),
@@ -1257,7 +1259,8 @@ export const make = Effect.gen(function* () {
           dedupeKeyCounts.clear();
           for (const entry of fileCache.values()) trackRecords(entry);
           visitIndexed = opened.visit;
-          readIndexed = opened.read;
+          indexedReader?.close();
+          indexedReader = opened.reader;
           return built;
         }),
       ).pipe(Effect.catchCause(() => Effect.void)),
@@ -1391,7 +1394,7 @@ export const make = Effect.gen(function* () {
             coveredSince.set(key, since);
         }
       }
-    }),
+    }).pipe(Effect.ensuring(closeSnapshot)),
   );
 
   interface PersistedSummaryEntry {
@@ -1595,7 +1598,7 @@ export const make = Effect.gen(function* () {
           changes === undefined ? scanCacheBase(NodeCrypto.randomUUID(), fileCache) : base!;
         const layout: ScanLayout | undefined =
           changes === undefined ? { ranges: new Map() } : undefined;
-        const contents = makeScanCacheWriter(layout)(changes?.files ?? fileCache, {
+        const contents = makeScanCacheWriter(layout, hashIndexedKeys)(changes?.files ?? fileCache, {
           order: changes?.order,
           baseId: snapshot.id,
           sources: Object.fromEntries(sourceCache),
@@ -1604,14 +1607,15 @@ export const make = Effect.gen(function* () {
         if (layout && visitIndexed) {
           // Reads can continue while encoding. Only the rename and offset swap need exclusivity.
           const lock = TxReentrantLock.writeLock(snapshotLock).pipe(
-            Effect.asVoid,
+            // Windows refuses to replace the snapshot while it has an open handle.
+            Effect.andThen(closeSnapshot),
             Scope.provide(yield* Effect.scope),
           );
           yield* writeCacheFile(scanCachePath, contents, lock);
           if ([...fileCache.values()].some((entry) => entry.indexed)) {
-            readIndexed = snapshotReader(scanCachePath, layout, transcriptFormats);
+            indexedReader = snapshotReader(scanCachePath, layout, transcriptFormats);
           } else {
-            readIndexed = visitIndexed = undefined;
+            indexedReader = visitIndexed = undefined;
           }
         } else yield* writeCacheFile(changes === undefined ? scanCachePath : changesPath, contents);
         base = snapshot;
@@ -1697,7 +1701,11 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-  }).pipe(persistLock.withPermit, Effect.withSpan("UsageService.persistCaches"));
+  }).pipe(
+    Effect.ensuring(closeSnapshot),
+    persistLock.withPermit,
+    Effect.withSpan("UsageService.persistCaches"),
+  );
 
   let persistDebounceFiber: Fiber.Fiber<void> | undefined;
   const pendingPersists = new Set<Fiber.Fiber<void>>();
@@ -3105,7 +3113,7 @@ export const make = Effect.gen(function* () {
         // Register writes before releasing waiters, but start writing after delivering their summary.
         yield* TxReentrantLock.withReadLock(
           snapshotLock,
-          readWindow(input, settings, provisional),
+          readWindow(input, settings, provisional).pipe(Effect.ensuring(closeSnapshot)),
         ).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(

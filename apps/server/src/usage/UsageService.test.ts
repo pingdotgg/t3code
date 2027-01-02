@@ -2,6 +2,7 @@ import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
 import * as NodeBuffer from "node:buffer";
+import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -364,6 +365,40 @@ const watchTranscripts = (beforeRead?: (name: string) => Promise<void>) =>
             watch.openNow -= 1;
           },
         });
+      };
+      NodeModule.syncBuiltinESMExports();
+      return watch;
+    }),
+    ({ restore }) => Effect.sync(restore),
+  );
+
+const watchSnapshot = (cachePath: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const fs: Pick<typeof NodeFS, "openSync" | "closeSync"> = NodeModule.createRequire(
+        import.meta.url,
+      )("node:fs");
+      const { openSync, closeSync } = fs;
+      const active = new Set<number>();
+      const watch = {
+        active,
+        opens: 0,
+        restore: () => {
+          Object.assign(fs, { openSync, closeSync });
+          NodeModule.syncBuiltinESMExports();
+        },
+      };
+      fs.openSync = (path, ...args) => {
+        const fd = openSync(path, ...args);
+        if (path === cachePath) {
+          active.add(fd);
+          watch.opens++;
+        }
+        return fd;
+      };
+      fs.closeSync = (fd) => {
+        closeSync(fd);
+        active.delete(fd);
       };
       NodeModule.syncBuiltinESMExports();
       return watch;
@@ -3491,7 +3526,10 @@ describe("UsageService", () => {
         assert.strictEqual(totalOutputTokens(summary), 20);
         // Only the two files in .changes need pricing again.
         assert.strictEqual(scans.at(-1)?.attributes.get("usage.rollups_built"), 2);
+        const snapshot = yield* watchSnapshot(cachePath);
         assert.strictEqual(totalOutputTokens(yield* restored.readSummary(HOURLY)), 20);
+        assert.strictEqual(snapshot.opens, 1);
+        assert.strictEqual(snapshot.active.size, 0);
 
         // An indexed request was copied with a larger total. It now needs cross-file dedupe.
         yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(15, 5)));
@@ -3510,8 +3548,11 @@ describe("UsageService", () => {
         const fallback = yield* UsageService.make.pipe(
           Effect.provideService(FileSystem.FileSystem, {
             ...fs,
-            rename: (from, to) =>
-              fail && to === cachePath ? Effect.die("snapshot locked") : fs.rename(from, to),
+            rename: (from, to) => {
+              if (to === cachePath && (fail || snapshot.active.size))
+                return Effect.die("snapshot locked");
+              return fs.rename(from, to);
+            },
           }),
         );
         assert.deepStrictEqual((yield* fallback.readSummary(WINDOW)).buckets, copied.buckets);
@@ -3525,10 +3566,14 @@ describe("UsageService", () => {
         );
         assert.strictEqual(totalOutputTokens(yield* fallback.readSummary(WINDOW)), 44);
         yield* fallback.awaitPersisted;
+        assert.strictEqual(snapshot.active.size, 0);
         yield* Effect.promise(() => checkScanDelta(cachePath, base));
         assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(index))).size, 64);
         fail = false;
+        const opens = snapshot.opens;
         yield* fallback.awaitPersisted;
+        assert.strictEqual(snapshot.opens - opens, 1);
+        assert.strictEqual(snapshot.active.size, 0);
         assert.strictEqual(totalOutputTokens(yield* fallback.readSummary(HOURLY)), 44);
         yield* Effect.promise(() => NodeFSP.rm(transcript));
         const replaced = yield* UsageService.make;

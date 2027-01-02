@@ -76,6 +76,7 @@ export type ScanCache = Map<string, CachedFile>;
 export interface ScanLayout {
   readonly ranges: Map<string, readonly [offset: number, length: number]>;
   header?: object;
+  indexedKeys?: Map<string, Float64Array>;
 }
 
 function singleSession(records: readonly UsageRecord[], tail: readonly UsageRecord[]) {
@@ -278,6 +279,7 @@ function serializeFile(
 /** Yields the document in pieces so large caches never become one string; growing intern tables preserve indexes, retaining unused strings until restart. */
 export function makeScanCacheWriter(
   layout?: ScanLayout,
+  hashKeys?: (file: CachedFile, files: number) => Float64Array,
 ): (cache: ScanCache, extra: Readonly<Record<string, unknown>>) => Iterable<string> {
   const tables = makeInternTables();
   function* encode(entries: readonly (readonly [string, CachedFile])[], extra: object) {
@@ -289,14 +291,14 @@ export function makeScanCacheWriter(
     let offset = prefix.length;
     for (const [index, [path, entry]] of entries.entries()) {
       const key = `${index === 0 ? "" : ","}${JSON.stringify(path)}:`;
+      const raw = entry.indexed?.read() ?? entry;
+      // Collect the keys during a full rewrite so indexing never decodes these files twice.
+      if (entry.indexed && layout && hashKeys) {
+        (layout.indexedKeys ??= new Map()).set(path, hashKeys(raw, entries.length));
+      }
       // On-disk records have no object identity in common with other entries.
       const value = JSON.stringify(
-        serializeFile(
-          entry.indexed?.read() ?? entry,
-          tables,
-          path,
-          entry.indexed ? undefined : locations,
-        ),
+        serializeFile(raw, tables, path, entry.indexed ? undefined : locations),
       );
       if (layout) {
         offset += Buffer.byteLength(key);

@@ -96,6 +96,11 @@ function keyHash(key: string, files: number) {
   return NodeZlib.crc32(key) * extra + (NodeZlib.crc32(key.slice(0, key.length >>> 1)) % extra);
 }
 
+export function hashIndexedKeys(file: CachedFile, files: number) {
+  // Only files with a key on every record can be indexed.
+  return Float64Array.from(file.records, (record) => keyHash(record.dedupeKey!, files));
+}
+
 export async function buildIndex(
   fd: number,
   layout: ScanLayout,
@@ -129,17 +134,24 @@ export async function buildIndex(
       for (const row of raw.r)
         if (row.length === 3 && typeof row[0] === "string") referenced.add(row[0]);
     }
-    const key = (id: unknown) => {
-      if (typeof id !== "string") return;
-      const value = keyHash(id, ranges.size) * ranges.size + rows.length;
+    const addHash = (hash: number) => {
+      const value = hash * ranges.size + rows.length;
       groups[Math.floor(value / 2 ** 45)]!.push(value);
       count++;
+    };
+    const key = (id: unknown) => {
+      if (typeof id === "string") addHash(keyHash(id, ranges.size));
     };
     if (raw) {
       for (const row of raw.r) key(row[8]);
       for (const row of raw.t) key(row[8]);
     } else if (entry && summary) {
-      for (const record of entry.records) key(record.dedupeKey);
+      const hashes = layout.indexedKeys?.get(path);
+      if (hashes) {
+        for (const hash of hashes) addHash(hash);
+      } else {
+        for (const record of entry.records) key(record.dedupeKey);
+      }
     }
     rows.push([path, offset, length, summary ?? null]);
     if (count - batch >= 16_384) {
@@ -199,34 +211,46 @@ class IndexedFile implements CachedFile {
   }
 }
 
-// Never keep a handle to a snapshot between reads. Windows must be able to replace it.
+// Synchronous reads share a lazy handle until the scan or save finishes.
 // A full save publishes new offsets and intern tables together under the scan lock.
 export function snapshotReader(
   file: string,
-  layout: ScanLayout,
+  { header, ranges }: ScanLayout,
   formats: Formats,
   identity = snapshotIdentity(file),
 ) {
-  const decode = makeScanFileDecoder(layout.header, formats);
-  return (path: string) => {
-    const range = layout.ranges.get(path);
-    if (!range || !decode) throw new Error("Missing indexed usage entry");
-    const fd = NodeFS.openSync(file, "r");
+  const decode = makeScanFileDecoder(header, formats);
+  let fd: number | undefined;
+  const open = () => {
+    const opened = NodeFS.openSync(file, "r");
     try {
-      const current = snapshotIdentity(fd);
-      if (current !== identity) {
-        // Timestamps and permissions can change without moving any records.
-        if (!layout.header || !matchesSnapshot(fd, layout.header, identity)) {
-          throw new Error("Usage snapshot changed");
-        }
-        identity = current;
+      const current = snapshotIdentity(opened);
+      // Timestamps and permissions can change without moving any records.
+      if (current !== identity && (!header || !matchesSnapshot(opened, header, identity))) {
+        throw new Error("Usage snapshot changed");
       }
+      identity = current;
+      return opened;
+    } catch (error) {
+      NodeFS.closeSync(opened);
+      throw error;
+    }
+  };
+  return {
+    close() {
+      if (fd === undefined) return;
+      const opened = fd;
+      fd = undefined;
+      NodeFS.closeSync(opened);
+    },
+    read(path: string) {
+      const range = ranges.get(path);
+      if (!range || !decode) throw new Error("Missing indexed usage entry");
+      fd ??= open();
       const entry = decode(JSON.parse(read(fd, ...range)));
       if (!entry) throw new Error("Invalid usage snapshot");
       return entry;
-    } finally {
-      NodeFS.closeSync(fd);
-    }
+    },
   };
 }
 
@@ -280,7 +304,7 @@ export async function openIndex(
     }
   };
   return {
-    read: snapshotReader(file, layout, formats, identity),
+    reader: snapshotReader(file, layout, formats, identity),
     document: header,
     snapshot: {
       files: indexed,
