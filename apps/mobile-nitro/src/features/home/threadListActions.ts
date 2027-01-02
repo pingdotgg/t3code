@@ -605,6 +605,25 @@ export async function unpinThread(input: Thread) {
   return true;
 }
 
+export async function setThreadPromptSuggestions(input: Thread, enabled: boolean) {
+  const thread = liveThread(input);
+  const title = m(msg("Could not update thread"));
+  if (!checkPermission(thread, title)) return;
+  impactHaptic();
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.updateMetadata,
+    {
+      environmentId: thread.environmentId,
+      input: { threadId: thread.id, promptSuggestionsDisabled: !enabled },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Failure" && !Cause.hasInterruptsOnly(result.cause)) {
+    alert(title, failureText(result.cause, m(msg("Try again."))));
+  }
+}
+
 export async function setThreadAutoSettle(input: Thread, enabled: boolean) {
   const thread = liveThread(input);
   const title = m(msg("Could not update auto-settle"));

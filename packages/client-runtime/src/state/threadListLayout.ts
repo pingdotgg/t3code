@@ -82,6 +82,23 @@ export interface ThreadListMenuAction {
   readonly image?: string;
 }
 
+// A native menu can outlive the row that opened it. Its ID carries the requested change.
+const enableSuggestions = { id: "prompt-suggestions:enable", on: false } as const;
+const disableSuggestions = { id: "prompt-suggestions:disable", on: true } as const;
+
+export function promptSuggestionMenuAction(
+  thread: Pick<EnvironmentThreadShell, "promptSuggestionsDisabled"> | null,
+) {
+  if (!thread) return null;
+  return thread.promptSuggestionsDisabled ? enableSuggestions : disableSuggestions;
+}
+
+export function resolvePromptSuggestionMenuSelection(id: string) {
+  if (id === enableSuggestions.id) return true;
+  if (id === disableSuggestions.id) return false;
+  return undefined;
+}
+
 /** An app's menu action, or a submenu the list layout groups them under. */
 export type ThreadListMenuGroup<A> =
   | A

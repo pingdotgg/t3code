@@ -2583,11 +2583,12 @@ describe("AcpAdapter", () => {
       yield* acp.thread.turn("What's next?");
       yield* Ref.set(enabled, false);
       yield* suggest([{ type: "text", text: "run the tests" }]);
+      yield* suggest([]);
       // The next turn's terminal drains the suggestions queued before it.
       yield* acp.thread.turn("Run the tests.");
       assert.deepEqual(
         acp.eventsOf("prompt_suggestion.updated").map((event) => event.text),
-        ["add tests for subtract", ""],
+        ["add tests for subtract", "", "", ""],
       );
     }).pipe(Effect.provide(layerTest)),
   );
@@ -4748,8 +4749,11 @@ describe("AcpAdapter", () => {
       });
       const promptGate = yield* Deferred.make<void>();
       let sessionEventCount = 0;
+      const suggestions = yield* Ref.make(false);
       const acp = yield* openAcpHarness({
         instanceId,
+        initialTurnAllowsPromptSuggestions: true,
+        promptSuggestions: Ref.get(suggestions),
         flavor: { onSessionEvent: () => Effect.sync(() => void (sessionEventCount += 1)) },
         runtime: (index) => ({
           onPrompt: Effect.fn("rollback.onPrompt")(function* (_p, _o, ctrl) {
@@ -4780,6 +4784,8 @@ describe("AcpAdapter", () => {
       yield* Deferred.succeed(promptGate, undefined);
       yield* t1.awaitTerminal();
 
+      assert.isUndefined(acp.runtimeInputs[0]?.clientCapabilities?.session?.promptSuggestions);
+      yield* Ref.set(suggestions, true);
       const rolledBack = yield* acp.harness.session.rollbackThread({
         providerThread: { ...acp.thread.currentProviderThread(), appThreadId: rollbackThreadId },
         providerThreadTurns: [],
@@ -4813,6 +4819,7 @@ describe("AcpAdapter", () => {
         encodeURIComponent(acp.harness.session.providerSessionId),
       );
       const mcp = acp.runtimeInputs[1]?.mcpServers?.[0];
+      assert.deepEqual(acp.runtimeInputs[1]?.clientCapabilities?.session?.promptSuggestions, {});
       assert.equal(
         (mcp !== undefined && "env" in mcp && Array.isArray(mcp.env) ? mcp.env : undefined)?.find(
           (v) => v.name === "T3_ACP_MCP_AUTHORIZATION",

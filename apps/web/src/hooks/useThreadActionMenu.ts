@@ -18,6 +18,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { canTogglePromptSuggestions } from "@t3tools/client-runtime/state/thread-activity-announcement";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -49,8 +50,7 @@ import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
 import {
-  readEnvironmentServerConfigLoaded,
-  readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentServerConfig,
   readEnvironmentCaptainsEnabled,
   readProjects,
   readThreadShell,
@@ -141,6 +141,9 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const updateMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
+    reportFailure: false,
+  });
   const setThreadCaptain = useSetThreadCaptain();
   const moveToCaptain = useMoveToCaptain();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
@@ -172,10 +175,11 @@ export function useThreadActionMenu(input: {
     const thread = readThreadShell(threadRef);
     if (!thread) return null;
     const now = new Date();
-    const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const config = readEnvironmentServerConfig(threadRef.environmentId);
+    const configLoaded = config !== undefined;
     const supports = {
       settlement: configLoaded,
-      autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
+      autoSettleOptOut: config?.environment.capabilities.threadAutoSettleOptOut === true,
       snooze: configLoaded,
       pinning: configLoaded,
       titleRegeneration: configLoaded,
@@ -218,6 +222,9 @@ export function useThreadActionMenu(input: {
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
+        promptSuggestionsEnabled: canTogglePromptSuggestions(config)
+          ? !thread.promptSuggestionsDisabled
+          : undefined,
         autoSettleEnabled: thread.autoSettleDisabledAt == null,
         isSnoozed: supports.snooze && effectiveSnoozed(thread, { now: now.toISOString() }),
         canSnoozeNow: canSnooze(thread, { now: now.toISOString() }),
@@ -364,6 +371,17 @@ export function useThreadActionMenu(input: {
           );
           return;
         }
+        case "prompt-suggestions":
+          await reportFailure(m(msg("The settings could not be saved.")), () =>
+            updateMetadata({
+              environmentId: threadRef.environmentId,
+              input: {
+                threadId: thread.id,
+                promptSuggestionsDisabled: !thread.promptSuggestionsDisabled,
+              },
+            }),
+          );
+          return;
         case "auto-settle:enabled":
         case "auto-settle:disabled":
           await reportFailure(m(msg("Failed to update auto-settle")), () =>

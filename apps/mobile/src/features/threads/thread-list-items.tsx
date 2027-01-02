@@ -4,6 +4,8 @@ import {
   type ThreadGroupDestination,
   type ThreadGroupRow,
 } from "@t3tools/client-runtime/state/thread-groups";
+import { canTogglePromptSuggestions } from "@t3tools/client-runtime/state/thread-activity-announcement";
+import { environmentServerConfigsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
@@ -23,6 +25,7 @@ import { RowPressable } from "../../components/ui/RowPressable";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
+import { useQuietThreadShellSelector } from "../../state/entities";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import {
   captainRequestThreadsAtom,
@@ -50,7 +53,10 @@ import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canMarkThreadUnread } from "@t3tools/client-runtime/state/thread-selection";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -165,6 +171,8 @@ import {
 import {
   canSettleSnoozedThread,
   layoutThreadListRowMenuActions,
+  promptSuggestionMenuAction,
+  resolvePromptSuggestionMenuSelection,
   resolveThreadListProviderStack,
   resolveThreadListRowStatus,
   resolveThreadListSnoozeGateExpiryMs,
@@ -1746,6 +1754,16 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     .join(", ");
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata, { reportFailure: false });
+  const showPromptSuggestions = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    canTogglePromptSuggestions(configs.get(thread.environmentId)),
+  );
+  const suggestionAction = useQuietThreadShellSelector(
+    showPromptSuggestions && props.canOperateThread && !props.preview
+      ? { environmentId: thread.environmentId, threadId: thread.id }
+      : null,
+    promptSuggestionMenuAction,
+  );
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
   const handleAcknowledgeWoke = useCallback(() => {
     if (selectionMode) {
@@ -2137,7 +2155,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       secondary: groupsUnderMore ? [...secondaryMetaItems, ...groupMenuItems] : secondaryMetaItems,
       handOff: handOffActions,
     };
-    const trailingWithArchive = [...copyActions, ...autoSettleMenuItems, archiveAction];
+    const promptSuggestions: MenuAction[] = suggestionAction
+      ? [
+          {
+            id: suggestionAction.id,
+            title: gt`Suggest next prompt`,
+            state: suggestionAction.on ? "on" : "off",
+          },
+        ]
+      : [];
+    const trailingWithArchive = [
+      ...copyActions,
+      ...promptSuggestions,
+      ...autoSettleMenuItems,
+      archiveAction,
+    ];
     if (snoozedRow) {
       return layoutThreadListRowMenuActions(
         {
@@ -2214,6 +2246,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     );
   }, [
     autoSettleMenuItems,
+    suggestionAction,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -2255,6 +2288,23 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unsnooze") handleUnsnooze();
       if (nativeEvent.event === "pin") handlePin();
       if (nativeEvent.event === "unpin") handleUnpin();
+      const suggestionsEnabled = resolvePromptSuggestionMenuSelection(nativeEvent.event);
+      if (suggestionsEnabled !== undefined) {
+        void updateMetadata({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            promptSuggestionsDisabled: !suggestionsEnabled,
+          },
+        }).then((result) => {
+          if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+          const error = squashAtomCommandFailure(result);
+          Dialog.alert(
+            m(msg("Could not update thread")),
+            (error instanceof Error ? errorDisplayMessage(error, m) : null) ?? m(msg("Try again.")),
+          );
+        });
+      }
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);
@@ -2373,6 +2423,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
+      updateMetadata,
       markThreadUnread,
       setCustomSnoozeOpen,
       snoozePresets,

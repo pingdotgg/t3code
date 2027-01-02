@@ -2913,6 +2913,7 @@ export function threadShellFromProjection(
     ...(projection.thread.group ? { group: projection.thread.group } : {}),
     ...(projection.thread.captain ? { captain: projection.thread.captain } : {}),
     ...(projection.thread.tags?.length ? { tags: projection.thread.tags } : {}),
+    ...(projection.thread.promptSuggestionsDisabled ? { promptSuggestionsDisabled: true } : {}),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -3205,6 +3206,7 @@ function shellFromState(input: {
     ...(input.state.thread.group ? { group: input.state.thread.group } : {}),
     ...(input.state.thread.captain ? { captain: input.state.thread.captain } : {}),
     ...(input.state.thread.tags?.length ? { tags: input.state.thread.tags } : {}),
+    ...(input.state.thread.promptSuggestionsDisabled ? { promptSuggestionsDisabled: true } : {}),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),
