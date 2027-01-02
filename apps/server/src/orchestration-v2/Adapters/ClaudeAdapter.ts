@@ -10675,9 +10675,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
           if (attempt === "first") return undefined;
           if (attempt === "poll") {
-            if (known !== undefined || pollsSearched.has(taskId)) return undefined;
+            if (found !== undefined || pollsSearched.has(taskId)) return undefined;
             if (yield* exists(path.join(expected, `${nativeThreadId}.jsonl`))) {
-              sessionProjectDirs.set(key, expected);
+              // Another subagent may have found the real folder during this check.
+              if (!sessionProjectDirs.has(key)) sessionProjectDirs.set(key, expected);
               return undefined;
             }
             const projectDir = yield* sessionProjectDirSearch.withPermits(1)(
