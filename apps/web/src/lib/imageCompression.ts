@@ -557,7 +557,8 @@ const startedImageResizes = new WeakMap<
 
 /**
  * A tile asks for its thumbnail before its image is resized, and each used to decode the source.
- * Called before the tile mounts, this decodes once for both.
+ * Called before the tile mounts, this decodes an image that needs resizing once for both. Any
+ * other image resolves no thumbnail here, and its tile renders one as usual.
  */
 export function startImageResize(file: File): void {
   if (isHeicImageFile(file) || startedImageResizes.has(file)) return;

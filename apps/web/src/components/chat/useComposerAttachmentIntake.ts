@@ -558,7 +558,9 @@ export function useComposerAttachmentIntake(input: {
         addition,
       };
     });
-    if (readResizeImageAttachments()) acceptedImages.forEach(startImageResize);
+    if (readResizeImageAttachments()) {
+      for (const image of preparingImages) if (!image.hidden) startImageResize(image.file);
+    }
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);

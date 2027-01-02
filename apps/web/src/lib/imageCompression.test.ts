@@ -344,16 +344,6 @@ describe("attachment max edge", () => {
     expect(decode).toHaveBeenCalledOnce();
   });
 
-  it("renders the tile thumbnail of a photo that needs no resize from the same decode", async () => {
-    const { decode } = stubDecoder({ width: 1200, height: 900 });
-    const original = image(jpegHeader(1200, 900), "photo.jpg", "image/jpeg");
-
-    startImageResize(original);
-
-    expect(await createComposerImageThumbnail(original)).toMatch(/^data:image\/png;base64,/);
-    expect(decode).toHaveBeenCalledOnce();
-  });
-
   it("scales a rotated JPEG by its displayed size and keeps it a JPEG", async () => {
     const { canvases, encodes } = stubDecoder({ width: 3024, height: 4032 });
     const original = image(jpegHeader(4032, 3024), "photo.jpg", "image/jpeg");

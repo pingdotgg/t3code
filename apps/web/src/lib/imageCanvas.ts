@@ -244,7 +244,7 @@ export const encodeCanvasOnThisThread: EncodeCanvas = async (
 
 /**
  * `null` when the image already fits, or the browser cannot draw or encode it. With `onThumbnail`
- * the same decode also renders the tile's thumbnail, whether or not the image needs resizing.
+ * the decode of an image that needs fitting also renders its tile's thumbnail.
  */
 export async function fitImageToMaxEdge(
   file: Blob,
@@ -256,24 +256,26 @@ export async function fitImageToMaxEdge(
   const header = readImageDimensions(
     new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
   );
-  const oversized = header !== null && fitImageAttachmentSize(header) !== null;
-  if (!oversized && !onThumbnail) return null;
+  if (!header || !fitImageAttachmentSize(header)) return null;
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
-    const colorSpace = await readImageColorSpace(file);
-    // Finished first: the resize's draw and encode would hold the tile back behind them.
-    if (onThumbnail) {
-      await onThumbnail(
-        await renderThumbnailFromBitmap(bitmap, colorSpace, encode).catch(() => null),
-      );
-    }
-    const imageSize = oversized ? fitImageAttachmentSize(bitmap) : null;
+    const imageSize = fitImageAttachmentSize(bitmap);
     if (!imageSize) return null;
+    const colorSpace = await readImageColorSpace(file);
+    // Encoded before the resize is drawn, which would hold the tile back behind it.
+    const thumbnail = onThumbnail?.(
+      await renderThumbnailFromBitmap(bitmap, colorSpace, encode).catch(() => null),
+    );
     const target = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!target) return null;
     target.context.imageSmoothingQuality = "high";
     target.context.drawImage(bitmap, 0, 0, imageSize.width, imageSize.height);
-    const blob = await encode(target.canvas, colorSpace, quality, mimeType);
+    // Both canvases hold their pixels now, so the full-size bitmap need not outlive the encodes.
+    bitmap.close();
+    const [blob] = await Promise.all([
+      encode(target.canvas, colorSpace, quality, mimeType),
+      thumbnail,
+    ]);
     return blob ? { blob, imageSize } : null;
   } finally {
     bitmap.close();
