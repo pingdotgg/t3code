@@ -66,6 +66,7 @@ The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-
 | 6     | Eight named small features, with the fixes that wait for them                                               | Ported, 19 commits  |
 | 7a    | Mobile settings: add, configure and remove providers, ACP agents, pairing links and clients                 | Ported, 8 commits   |
 | 7b    | Mobile settings: updates, model order, ACP sessions, text generators, speech model unload                   | Ported, 12 commits  |
+| 8a    | Older fixes from the audit: the 4 high-severity ones and the medium ones of the server and its providers    | Ported, 64 commits  |
 
 Some commits came forward because later fixes build on them: `#60345`, `#53260` and `#61030` in batch 1a, and `#59604`, `#63508` and `#63601` in batch 1b. Batch 1b also takes `#64395`, which adds migration `153_WorkflowStepMessage`. A commit that leaves out part of its upstream fix has a `Not ported:` line in its message.
 
@@ -282,7 +283,21 @@ These gaps are the same in `v0.1.18` and stay open:
 
 Older commits that are not taken: `bb93db04cc` (`#56301`) needs the quota code this fork removed, `861a51a6c4` (`#26164`) is a feature this fork removed on purpose, `9c2f55756f` (`#51951`) belongs to Simlock, and `e1b810e48f` (`#48089`) saves little once `#47115` is in.
 
-The older gaps have been audited, not ported: 2,427 upstream commits from 2026-11-29 through `v0.1.17` whose titles are not on `main`, and 199 commits of this window without a verdict. 1,885 of them were read against this tree. 1,071 fix something that is still wrong here: 4 are high severity, 165 medium and 902 low. The rest are already present, superseded, or belong to features this fork does not have. 146 new features were not judged. High severity: `725a98df12` (`#46643`), `1235b0cbba` (`#53073`), `deec193ddb` (`#49301`) and `c77c2ea234` (`#49261`). Two checks are worth repeating in a later audit: whether upstream reverted a commit afterwards (`7235d1b449` looked like a high-severity gap and was reverted the same day by `8190a7f309`), and whether its code is still in the upstream head.
+Things to know about 8a:
+
+- These commits come from the audit of older gaps described below: 4 high, 53 medium and 4 low ones. `#48799`, `#48865` and `#59595` repair what `#46948` and `#48752` break, so the five terminal input fixes belong together. In the same way `#47596` and `#47599` belong to `#47528`, `#49562` to `#47827`, and `#47403` to `#47524`: without it, deleting a worktree of a bare repository still fails. Only the end-to-end scenario showed that, because the unit test of `#47524` replaces Git.
+- Migration 171 is upstream's `125`: two indexes on `workflow_run_references`. 100,000 rows take about 30 ms.
+- `patches/@opencode-ai__sdk@1.15.13.patch` replaces the SDK's event-stream parser, which took quadratic time on a large event (`#46643`). Check it when the SDK is updated. 4,000 random streams gave the same events as parsing the whole body at once.
+- `#55841` holds a settle script until the last open thread in a shared worktree is gone. Upstream keeps the waiting scripts in the database; here they are in memory, so a restart drops them. The run counts for the other threads only when a script really started, as in upstream's final version: a link can be barred from running it.
+- Deleting a thread now deletes the threads of its subagents (`#45963`).
+- A Claude thread whose provider home has no transcript of the session starts a new session with a handoff instead of failing (`#59224`).
+- A recreated worktree that still needs its setup script is recorded under `pending-worktree-setup` in the state directory, so setup survives a restart (`#47685`, `#47681`, `#48259`). Here the record is also written when the turn is stopped after Git made the checkout, and a link's turn, which cannot run setup, leaves it for the next one. A blocking setup script that keeps failing now fails every turn until it succeeds.
+- OpenCode sees the built-in MCP server under a short hashed name, so that tool names fit Meta's 64 characters (`#43800`).
+- `pull_request_create` tells an agent that the branch was pushed when only opening the pull request failed, and returns an open pull request with a note when it could not be made a draft (`#46231`). It also opens from the one repository inside a project folder that is not a repository itself (`#45153`). Model evals were not run for these texts.
+- Not taken, because they are low severity: following a `keybindings.json` link that is pointed at another file (`#46726`, `#46851`), a replaced Codex home folder (`#49047`), and finishing submodules after a failed or stopped checkout (`#47694`, `#48928`, `#49065`).
+- DeepSeek Harness still lists only the first 256 sessions of a page (`packages/provider-dsh/src/server/status.ts`). `#48338` fixes that for the ACP registry only.
+
+The older gaps have been audited: 2,427 upstream commits from 2026-11-29 through `v0.1.17` whose titles are not on `main`, and 199 commits of this window without a verdict. 1,885 of them were read against this tree. 1,071 fix something that is still wrong here: 4 are high severity, 165 medium and 902 low. The rest are already present, superseded, or belong to features this fork does not have. 146 new features were not judged. High severity: `725a98df12` (`#46643`), `1235b0cbba` (`#53073`), `deec193ddb` (`#49301`) and `c77c2ea234` (`#49261`). Batch 8a ported these and the medium ones of the server. Batches 8b (web, desktop and shared code) and 8c (mobile) take the other 106 medium ones. Six large medium ones and the low ones stay out: `50a1a6366b`, `59d84c03d6`, `b46456401b`, `7559944b6c`, `cd5733feec` and `9ad0956dfc`. Two checks are worth repeating in a later audit: whether upstream reverted a commit afterwards (`7235d1b449` looked like a high-severity gap and was reverted the same day by `8190a7f309`), and whether its code is still in the upstream head. A third came out of batch 8a: a fix judged "not needed here" can become necessary once the commit it repairs is ported, so look again at later upstream changes to the same lines.
 
 Still open after batch 3:
 
