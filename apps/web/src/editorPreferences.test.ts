@@ -21,6 +21,7 @@ vi.mock("gt-react", async (importOriginal) => {
 vi.mock("react", () => ({ useCallback: (callback: unknown) => callback }));
 vi.mock("./state/shell", () => ({ shellEnvironment: { openInEditor: "openInEditor" } }));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.run }));
+vi.mock("./state/environments", () => ({ readEnvironment: () => null }));
 vi.mock("./state/session", () => ({
   readEnvironmentScope: (environmentId: string, scope: string) =>
     scope === AuthOrchestrationOperateScope && state.allowed.has(environmentId),

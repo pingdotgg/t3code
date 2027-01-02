@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
+import * as Scheduler from "effect/Scheduler";
 import * as TestClock from "effect/testing/TestClock";
 import { expect } from "vite-plus/test";
 
@@ -262,4 +263,61 @@ it.effect("cleans up an interrupted startup and allows a retry", () =>
       }),
     ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, runtime));
   }),
+);
+
+it.effect("an interrupted borrow never keeps an idle server running", () =>
+  Effect.gen(function* () {
+    const testRuntime = yield* makeRuntime;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const owner = yield* OpenCodeServerOwner.make({
+          binaryPath: "opencode",
+          directory: "/project",
+        });
+        yield* owner.withServer(() => Effect.void);
+
+        // Each budget makes the fiber yield, and so be interrupted, one step later in the borrow.
+        for (let yieldBudget = 1; yieldBudget <= 128; yieldBudget += 1) {
+          const borrow = yield* owner
+            .withServer(() => Effect.never)
+            .pipe(
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, yieldBudget),
+              Effect.forkChild,
+            );
+          yield* Effect.yieldNow;
+          yield* Fiber.interrupt(borrow);
+        }
+
+        yield* owner.closeIdle;
+        expect(yield* Ref.get(testRuntime.closes)).toBe(1);
+      }),
+    ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+  }),
+);
+
+it.effect("an interrupted borrow never cancels the idle TTL", () =>
+  Effect.gen(function* () {
+    const testRuntime = yield* makeRuntime;
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        const owner = yield* OpenCodeServerOwner.make({
+          binaryPath: "opencode",
+          directory: "/project",
+        });
+        for (let yieldBudget = 1; yieldBudget <= 128; yieldBudget += 1) {
+          yield* owner.withServer(() => Effect.void);
+          const borrow = yield* owner
+            .withServer(() => Effect.never)
+            .pipe(
+              Effect.provideService(Scheduler.MaxOpsBeforeYield, yieldBudget),
+              Effect.forkChild,
+            );
+          yield* Effect.yieldNow;
+          yield* Fiber.interrupt(borrow);
+          yield* TestClock.adjust(Duration.seconds(31));
+          expect(yield* owner.isRunning).toBe(false);
+        }
+      }),
+    ).pipe(Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, testRuntime.runtime));
+  }).pipe(Effect.provide(TestClock.layer())),
 );

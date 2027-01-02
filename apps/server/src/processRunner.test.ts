@@ -331,18 +331,28 @@ describe("runProcess", () => {
 
 // The server's spawner stack, as server.ts builds it.
 // Stands in for the server: leads its own process group and runs `commands` through the launcher.
-const spawnLauncherServer = (commands: string) =>
+// `helperPreload` is a module the helper loads first.
+const spawnLauncherServer = (commands: string, helperPreload?: string) =>
   NodeChildProcess.spawn(
     process.execPath,
     [
       "--input-type=module",
       "-e",
-      `import * as NodeServices from "@effect/platform-node/NodeServices";
+      `import * as NodeModule from "node:module";
+      import * as NodeServices from "@effect/platform-node/NodeServices";
       import * as Effect from "effect/Effect";
       import * as Layer from "effect/Layer";
       import * as ChildProcess from "effect/process/ChildProcess";
       import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
       import * as ProcessLauncher from ${JSON.stringify(import.meta.resolve("./process/ProcessLauncher.ts"))};
+      const preload = ${JSON.stringify(helperPreload)};
+      if (preload !== undefined) {
+        const childProcess = NodeModule.createRequire(import.meta.url)("node:child_process");
+        const spawn = childProcess.spawn;
+        childProcess.spawn = (command, args, options) =>
+          spawn(command, ["--import=data:text/javascript," + encodeURIComponent(preload), ...args], options);
+        NodeModule.syncBuiltinESMExports();
+      }
       const program = Effect.gen(function* () {
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         ${commands}
@@ -356,11 +366,48 @@ const spawnLauncherServer = (commands: string) =>
     {
       cwd: `${import.meta.dirname}/..`,
       detached: true,
-      stdio: ["ignore", "ignore", "inherit"],
+      // The server logs to stdout, as when its launcher did not start.
+      stdio: ["ignore", "inherit", "inherit"],
     },
   );
 
+// Keeps the helper inside its spawn call until the server is gone, so it reports to a closed channel.
+const holdSpawnUntilServerDies = `
+  import childProcess from "node:child_process";
+  import { syncBuiltinESMExports } from "node:module";
+  const { spawn } = childProcess;
+  const server = process.ppid;
+  childProcess.spawn = (...args) => {
+    const child = spawn(...args);
+    const wait = new Int32Array(new SharedArrayBuffer(4));
+    while (process.ppid === server) Atomics.wait(wait, 0, 0, 5);
+    Atomics.wait(wait, 0, 0, 100); // Its channel can close just after it is reparented.
+    return child;
+  };
+  syncBuiltinESMExports();`;
+
 const layerLaunched = ProcessRunner.layer.pipe(Layer.provide(ProcessLauncher.layerServer));
+
+// The group-kill tests rarely hang in CI. Name the step and list the processes still alive.
+const step = <A, E, R>(name: string, effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.timeoutOrElse({
+      duration: "30 seconds",
+      orElse: () => {
+        const alive = NodeChildProcess.execFileSync("ps", ["-eo", "pid,ppid,pgid,stat,args"], {
+          encoding: "utf8",
+        })
+          .split("\n")
+          .filter((line) => /PID|sleep 1000|read -r|cat \/|input-type=module/.test(line))
+          .map((line) => line.slice(0, 160));
+        return Effect.die(new Error(`${name} did not happen in 30 s.\n${alive.join("\n")}`));
+      },
+    }),
+  );
+
+// A server whose helper did not start forks its commands, and they survive its group kill.
+const expectLaunchedByHelper = (parent: number, serverPid: number) =>
+  expect(parent, "the command's parent is the helper, not the server").not.toBe(serverPid);
 
 // A command's $PPID, required to be the helper: signalling a fallback's parent would hit the test runner.
 const expectHelperPid = (stdout: string) => {
@@ -444,6 +491,7 @@ describe("ProcessRunner.layer", () => {
 
   // The desktop app force-kills a hung server through its process group, while agents such as
   // OpenCode lead their own group and would keep working with nobody left to stop them.
+  // The server dies before the helper reports the command, so the helper's write to it fails.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "kills a detached command when the server's whole process group is killed",
     () =>
@@ -455,18 +503,21 @@ describe("ProcessRunner.layer", () => {
         const reader = NodeChildProcess.spawn("cat", [fifo], {
           stdio: ["ignore", "pipe", "ignore"],
         });
-        const started = yield* Deferred.make<number>();
+        const started = yield* Deferred.make<Array<number>>();
         const died = yield* Deferred.make<void>();
         reader.stdout.once("data", (chunk) =>
-          Deferred.doneUnsafe(started, Exit.succeed(Number(String(chunk)))),
+          Deferred.doneUnsafe(started, Exit.succeed(String(chunk).trim().split(" ").map(Number))),
         );
         reader.once("exit", () => Deferred.doneUnsafe(died, Exit.void));
-        const server = spawnLauncherServer(`
+        const server = spawnLauncherServer(
+          `
           yield* spawner.spawn(ChildProcess.make(
             "sh",
-            ["-c", 'exec > "$0"; echo $$; exec sleep 1000', ${JSON.stringify(fifo)}],
+            ["-c", 'exec > "$0"; echo $$ $PPID; exec sleep 1000', ${JSON.stringify(fifo)}],
             { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-          ));`);
+          ));`,
+          holdSpawnUntilServerDies,
+        );
         const serverPid = server.pid;
         if (serverPid === undefined) return expect.fail("the server was not started");
         let command: number | undefined;
@@ -480,10 +531,12 @@ describe("ProcessRunner.layer", () => {
             }
           }),
         );
-        command = yield* Deferred.await(started);
+        const [pid = 0, parent = 0] = yield* step("the command started", Deferred.await(started));
+        command = pid;
+        expectLaunchedByHelper(parent, serverPid);
         process.kill(-serverPid, "SIGKILL");
 
-        yield* Deferred.await(died);
+        yield* step("the command died with the server", Deferred.await(died));
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
@@ -502,12 +555,12 @@ describe("ProcessRunner.layer", () => {
           const child = NodeChildProcess.spawn("cat", [fifo], {
             stdio: ["ignore", "pipe", "ignore"],
           });
-          const started = Deferred.makeUnsafe<void>();
+          const started = Deferred.makeUnsafe<string>();
           const ended = Deferred.makeUnsafe<string>();
           let text = "";
           child.stdout.on("data", (chunk) => {
             text += String(chunk);
-            Deferred.doneUnsafe(started, Exit.void);
+            Deferred.doneUnsafe(started, Exit.succeed(text));
           });
           child.once("close", () => Deferred.doneUnsafe(ended, Exit.succeed(text)));
           return { child, started: Deferred.await(started), ended: Deferred.await(ended) };
@@ -525,7 +578,7 @@ describe("ProcessRunner.layer", () => {
           yield* editor.unref;
           yield* spawner.spawn(ChildProcess.make(
             "sh",
-            ["-c", 'exec > "$0"; echo started; exec sleep 1000', ${JSON.stringify(owned)}],
+            ["-c", 'exec > "$0"; echo $PPID; exec sleep 1000', ${JSON.stringify(owned)}],
             options,
           ));`);
         const serverPid = server.pid;
@@ -536,15 +589,15 @@ describe("ProcessRunner.layer", () => {
             for (const child of children) child.kill("SIGKILL");
           }),
         );
-        yield* editor.started;
-        yield* agent.started;
+        yield* step("the editor started", editor.started);
+        expectLaunchedByHelper(Number(yield* step("the agent started", agent.started)), serverPid);
         process.kill(-serverPid, "SIGKILL");
-        yield* agent.ended;
+        yield* step("the agent died with the server", agent.ended);
         children.push(
           NodeChildProcess.spawn("sh", ["-c", 'echo > "$0"', resume], { stdio: "ignore" }),
         );
 
-        expect(yield* editor.ended).toBe("started\nsurvived\n");
+        expect(yield* step("the editor resumed", editor.ended)).toBe("started\nsurvived\n");
       }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 

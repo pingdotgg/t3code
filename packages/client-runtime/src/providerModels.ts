@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
@@ -14,12 +15,16 @@ import {
   resolveModelFavoriteSlug,
   resolveModelPreferences,
 } from "@t3tools/shared/serverSettings";
+import * as Cause from "effect/Cause";
+import type * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { type M, type Msg, msg, part, plural } from "gt-i18n";
 
 import { readInstanceCustomModels, supportsCustomModels } from "./customModelEditor.ts";
 import { sortModelsForProviderInstance } from "./modelOrdering.ts";
 import { isReasoningControl } from "./modelTraits.ts";
 import type { ProviderInstanceDescription } from "./providerInstanceSettings.ts";
+import { type AtomCommandResult, isEnvironmentRpcUnavailable } from "./state/runtime.ts";
 
 const FILTER_THRESHOLD = 8;
 const FOLD_ROWS = 20;
@@ -264,6 +269,108 @@ export const settleModelWrite = (
     write.patch !== patch ? [write] : saved === null ? [] : [{ patch, saved }],
   );
 
+interface ModelFavoriteWrite extends ModelPreferenceWrite {
+  readonly environmentId: EnvironmentId;
+}
+
+/** The request never left: there was no connection to send it on. */
+const wasNeverSent = (result: AtomCommandResult<unknown, unknown>) => {
+  if (result._tag !== "Failure") return false;
+  const error = Cause.squash(result.cause);
+  return isEnvironmentRpcUnavailable(error) && error.outcomeUnknown !== true;
+};
+
+/**
+ * An app's star changes from its model pickers. Each shows at once and until the environment's
+ * settings report it, and one that fails is taken back. A star made with no connection was never
+ * sent, so it waits and is sent on the environment's next session. One lost on its way is not sent
+ * again: its outcome is unknown, and the settings that arrive after the reconnect show it.
+ */
+export function createModelFavoriteWrites() {
+  let writes: ReadonlyArray<ModelFavoriteWrite> = [];
+  const listeners = new Set<() => void>();
+  const set = (next: ReadonlyArray<ModelFavoriteWrite>) => {
+    writes = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    read: () => writes,
+    /** Shows `patch` and saves it. Resolves to the failure that took it back, or null. */
+    save: async <Result extends AtomCommandResult<unknown, unknown>>(input: {
+      readonly environmentId: EnvironmentId;
+      readonly patch: ServerSettingsPatch;
+      readonly registry: AtomRegistry.AtomRegistry;
+      readonly settings: Atom.Atom<SavedModelLists | null>;
+      /** The count of sessions the environment has had, as `sessionGenerationAtom` gives it. */
+      readonly sessions: Atom.Atom<number>;
+      readonly send: (patch: ServerSettingsPatch) => Promise<Result>;
+    }) => {
+      const { environmentId, patch, registry } = input;
+      const current = registry.get(input.settings);
+      const write: ModelFavoriteWrite = { environmentId, patch, saved: null };
+      const kept = writes.filter(
+        (other) =>
+          other.environmentId !== environmentId ||
+          (current !== null && outstandingModelWrites([other], current).length > 0),
+      );
+      set([...kept, write]);
+      const settle = (saved: SavedModelLists | null) =>
+        set(
+          writes.flatMap((other) =>
+            other !== write ? [other] : saved === null ? [] : [{ ...write, saved }],
+          ),
+        );
+      // The send waits for a session only once it has failed for want of one.
+      let waiting = false;
+      const stop = registry.subscribe(input.sessions, () => {
+        if (!waiting) return;
+        waiting = false;
+        void attempt();
+      });
+      const attempt = async (): Promise<Extract<Result, { readonly _tag: "Failure" }> | null> => {
+        const session = registry.get(input.sessions);
+        const failed = await input.send(patch);
+        if (failed._tag === "Success") {
+          stop();
+          settle(registry.get(input.settings));
+          return null;
+        }
+        if (!wasNeverSent(failed)) {
+          stop();
+          settle(null);
+          return failed as Extract<Result, { readonly _tag: "Failure" }>;
+        }
+        // A session that came up while this one failed is there to send on now.
+        if (registry.get(input.sessions) !== session) return attempt();
+        waiting = true;
+        return null;
+      };
+      return attempt();
+    },
+  };
+}
+
+/** The saved favorites with the picker's changes that `settings` don't show yet. */
+export function shownModelFavorites(
+  writes: ReadonlyArray<ModelFavoriteWrite>,
+  environmentId: EnvironmentId | null,
+  settings: ServerSettings,
+  legacy: Partial<ModelPreferences> = {},
+): ModelPreferences["favorites"] {
+  const own = outstandingModelWrites(
+    writes.filter((write) => write.environmentId === environmentId),
+    settings,
+  );
+  return resolveModelPreferences(
+    own.reduce((applied, { patch }) => applyServerSettingsPatch(applied, patch), settings),
+    legacy,
+  ).favorites;
+}
+
 export interface ProviderModelsInput {
   readonly description: ProviderInstanceDescription;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -363,8 +470,14 @@ export const favoriteModelPatch = (
 
 /** A removed custom model also leaves the saved order and the favorites that can be changed. */
 export function forgetModelPatch(
+  settings: Pick<ServerSettings, "favorites">,
+  providers: ReadonlyArray<ServerProvider>,
   provider: ProviderInstanceId,
-  { modelOrder, favoriteModels }: ProviderModelLists,
+  {
+    modelOrder,
+    favoriteModels,
+    favorites,
+  }: ProviderModelLists & Pick<ModelPreferences, "favorites">,
   locks: Pick<ProviderModelLocks, "lists" | "favorites">,
   slug: string,
 ): ServerSettingsPatch | null {
@@ -378,7 +491,7 @@ export function forgetModelPatch(
           modelOrder.filter((model) => model !== slug),
         )
       : {}),
-    ...(starred ? { setModelFavorites: [{ provider, model: slug, favorite: false }] } : {}),
+    ...(starred ? favoriteModelPatch(settings, providers, favorites, provider, slug, false) : {}),
   };
 }
 
