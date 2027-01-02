@@ -263,7 +263,13 @@ import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { markdownFileChips, type MarkdownLinkBase } from "./chat/markdownFileChips";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { markdownUrlTransform } from "./chat/markdownUrlTransform";
-import { hastHasText, hastPlainTextDeep, hastUrls, plainHastText } from "./chat/markdownHast.logic";
+import {
+  hastHasImage,
+  hastHasText,
+  hastPlainTextDeep,
+  hastUrls,
+  plainHastText,
+} from "./chat/markdownHast.logic";
 import {
   extractCodeBlock,
   extractFenceLanguage,
@@ -1877,6 +1883,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             }
             if (
               href &&
+              (!hasText || hastHasImage(node)) &&
               faviconHost !== null &&
               mediaKindFromPath(href) !== null &&
               mediaKindFromPath(href) !== "audio" &&
