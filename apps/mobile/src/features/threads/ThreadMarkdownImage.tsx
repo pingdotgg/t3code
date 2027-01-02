@@ -1,3 +1,4 @@
+import type { OrchestrationV2MessageMediaCopies } from "@t3tools/contracts/orchestrationV2";
 import { useAtomValue } from "@effect/atom-react";
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import type { AssetResource } from "@t3tools/contracts/assets";
@@ -39,6 +40,10 @@ import {
 
 /** Use known feed width immediately; later image measurement would move already-positioned rows. */
 export const MarkdownImageAvailableWidthContext = createContext(0);
+/** The copies the server kept of the images in the message around, by `markdownImageSizeKey`. */
+export const MarkdownImageCopiesContext = createContext<
+  OrchestrationV2MessageMediaCopies | undefined
+>(undefined);
 export const MarkdownImageAlignContext = createContext<"left" | "center" | "right" | undefined>(
   undefined,
 );
@@ -349,7 +354,7 @@ export function ThreadMarkdownImage(props: {
       ? `attachment:${props.resource.attachmentId}`
       : props.resource._tag === "tool-output-image"
         ? `tool-output:${props.resource.itemId}:${props.resource.index}`
-        : `workspace:${props.resource.path}`;
+        : `workspace:${(props.resource._tag === "media-file" && props.resource.copy) || props.resource.path}`;
   // The view keeps the first decoded size per key, so a file edited in place needs a
   // new key; a re-signed URL for the same revision must not get one.
   const sourceKey =

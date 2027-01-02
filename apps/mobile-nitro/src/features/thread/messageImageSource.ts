@@ -6,6 +6,7 @@ import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runti
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2MessageMediaCopies } from "@t3tools/contracts/orchestrationV2";
 import {
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -29,6 +30,8 @@ export interface MessageImageContext {
   readonly threadId: ThreadId | undefined;
   readonly workspaceRoot: string | null;
   readonly directory?: string | null;
+  /** The copies the server kept of this message's images. */
+  readonly mediaCopies?: OrchestrationV2MessageMediaCopies | undefined;
 }
 
 export type ResolvedMessageMedia =
@@ -140,6 +143,7 @@ export function resolveMessageMedia(
     threadId: context.threadId,
     workspaceRoot: baseRoot,
     imageEmbed: true,
+    mediaCopies: context.mediaCopies,
   });
 
   if (classified._tag === "Direct") {

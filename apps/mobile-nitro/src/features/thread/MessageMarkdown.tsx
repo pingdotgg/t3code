@@ -4,6 +4,7 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type {
+  OrchestrationV2MessageMediaCopies,
   OrchestrationV2MessageMediaSizes,
   OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts/orchestrationV2";
@@ -833,6 +834,7 @@ interface MessageMarkdownProps {
   readonly variant?: MarkdownStyleVariant;
   /** Sizes the server read for the message's local images; placeholders take them before loading. */
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
+  readonly mediaCopies?: OrchestrationV2MessageMediaCopies | undefined;
   /** Optional workspace root from TimelineContext to avoid redundant atom subscriptions per cell. */
   readonly workspaceRoot?: string | null;
   /** Draws the templates Codex saved, in text an agent wrote. Keep its identity across renders. */
@@ -899,7 +901,14 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     readonly mentionTarget?: (url: string) => MentionLinkTarget | null;
   },
 ) {
-  const { threadRef, directory = null, mentionTarget, mediaSizes, workspaceRoot } = props;
+  const {
+    threadRef,
+    directory = null,
+    mentionTarget,
+    mediaSizes,
+    mediaCopies,
+    workspaceRoot,
+  } = props;
   const mediaThreadId = props.isDraft ? undefined : threadRef.threadId;
   const navigation = useNavigation<Navigation>();
   const m = useMessages();
@@ -952,8 +961,9 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       threadId: mediaThreadId,
       workspaceRoot,
       directory,
+      mediaCopies,
     }),
-    [threadRef.environmentId, mediaThreadId, workspaceRoot, directory],
+    [threadRef.environmentId, mediaThreadId, workspaceRoot, directory, mediaCopies],
   );
 
   const { gallery, inlineAssets, videoLinks } = useMemo(() => {
@@ -1373,7 +1383,8 @@ function EnvironmentMessageImage(props: {
   const thumbnail = useRef<NativeView | null>(null);
   const m = useMessages();
   const state = useImageAssetUrlState(props.environmentId, props.resource);
-  const cacheKey = `${props.environmentId}:${props.resource._tag}:${props.resource.path}`;
+  const copy = props.resource._tag === "media-file" ? props.resource.copy : undefined;
+  const cacheKey = `${props.environmentId}:${props.resource._tag}:${copy ?? props.resource.path}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }

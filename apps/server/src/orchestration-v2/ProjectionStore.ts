@@ -11226,6 +11226,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         json_each(message.payload_json, '$.attachments') AS attachment
       WHERE message.thread_id = ${threadId}
         AND ${runOrdinalBetween("message.run_id", from, through)}
+      UNION
+      SELECT copy.value AS id
+      FROM orchestration_v2_projection_messages AS message,
+        json_each(message.payload_json, '$.mediaCopies') AS copy
+      WHERE message.thread_id = ${threadId}
+        AND ${runOrdinalBetween("message.run_id", from, through)}
     `,
             sql<{ id: string }>`
       SELECT DISTINCT json_extract(attachment.value, '$.id') AS id

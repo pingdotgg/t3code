@@ -174,6 +174,9 @@ export interface ThreadFeedMessage {
   readonly mediaSizes?:
     | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaSizes
     | undefined;
+  readonly mediaCopies?:
+    | import("@t3tools/contracts/orchestrationV2").OrchestrationV2MessageMediaCopies
+    | undefined;
   readonly runId: RunId | null;
   readonly streaming: boolean;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent;
@@ -3885,6 +3888,9 @@ export function buildThreadFeed(
           attachments: item.attachments ?? [],
           ...(item.type === "assistant_message" && item.mediaSizes
             ? { mediaSizes: item.mediaSizes }
+            : {}),
+          ...(item.type === "assistant_message" && item.mediaCopies
+            ? { mediaCopies: item.mediaCopies }
             : {}),
           runId: item.runId,
           streaming: item.type === "assistant_message" && item.streaming,

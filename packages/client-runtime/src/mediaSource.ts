@@ -1,5 +1,7 @@
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2MessageMediaCopies } from "@t3tools/contracts/orchestrationV2";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import {
   audioMimeTypeFromExtension,
   mediaMimeType,
@@ -49,6 +51,8 @@ export interface ResolveMediaSourceInput {
   readonly resolvedFilePath?: string | undefined;
   /** Image syntax can target an endpoint without a recognizable extension. */
   readonly imageEmbed?: boolean | undefined;
+  /** The copies the server kept of the images in the message around. */
+  readonly mediaCopies?: OrchestrationV2MessageMediaCopies | undefined;
 }
 
 function classify(source: string, input: ResolveMediaSourceInput): MarkdownImageSource {
@@ -100,6 +104,7 @@ export function resolveMediaSource(
     return { ...common, access: "direct", uri: classified.uri };
   }
   if (input.threadId === undefined) return { ...common, access: "unavailable" };
+  const copy = input.mediaCopies?.[markdownImageSizeKey(source)];
   return {
     ...common,
     access: "environment",
@@ -108,6 +113,7 @@ export function resolveMediaSource(
       threadId: input.threadId,
       path,
       ...(classified.relative ? { hostOnly: true as const } : {}),
+      ...(copy === undefined ? {} : { copy }),
     },
   };
 }

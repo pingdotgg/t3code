@@ -1069,6 +1069,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={shownText}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          mediaCopies={message.mediaCopies}
           onCite={onCite}
           reply={message.projectedItem}
           renderTemplate={renderTemplate}

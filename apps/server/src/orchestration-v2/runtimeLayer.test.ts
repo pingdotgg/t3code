@@ -80,6 +80,7 @@ import { formatComposerContextReference } from "@t3tools/shared/composerContextR
 import { createAttachmentId } from "../attachmentStore.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
+import { keepImage, mediaCopyPath } from "../assets/MediaCopies.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -1203,7 +1204,7 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
     }),
   );
 
-  it.effect("deleted sources keep the html_render pages any live fork shows", () =>
+  it.effect("deleted sources keep the html_render pages and reply images any live fork shows", () =>
     Effect.gen(function* () {
       const projects = yield* ProjectService.ProjectService;
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1280,7 +1281,17 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
       });
       yield* deleteThread(forkThreadId);
       yield* deleteThread(sourceThreadId);
+      // A reply finishes, and keeps its image, before the effects that end its run.
+      const late = yield* writeHtmlRenderRun({
+        threadId: sourceThreadId,
+        key: "late",
+        ordinal: 3,
+      });
       assert.deepEqual(yield* pagesOnDisk, [true, true, false]);
+      const copiesOnDisk = yield* Effect.forEach([inherited, forkPage, later, late], (page) =>
+        fileSystem.exists(page.copyPath),
+      );
+      assert.deepEqual(copiesOnDisk, [true, true, false, false]);
 
       // `first` still shows the deleted source's inherited response, but nothing shows its later one.
       yield* fork(sourceThreadId, inherited.runId, ThreadId.make("html-fork-of-inherited"));
@@ -3253,6 +3264,9 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
   const pagePath = (yield* Path.Path).join(attachmentsDir, `${attachmentId}.html`);
   yield* fileSystem.makeDirectory(attachmentsDir, { recursive: true });
   yield* fileSystem.writeFileString(pagePath, "<p>Page</p>");
+  const shot = `${yield* fileSystem.makeTempDirectoryScoped()}/shot.png`;
+  yield* fileSystem.writeFileString(shot, "image");
+  const copy = (yield* keepImage({ threadId: input.threadId, id: messageId }, shot))!;
   yield* eventSink.write({
     events: [
       {
@@ -3293,6 +3307,7 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
           role: "user",
           text: "Publish a page",
           attachments: [],
+          mediaCopies: { [shot]: copy },
           streaming: false,
           createdBy: "user",
           creationSource: "web",
@@ -3334,7 +3349,7 @@ const writeHtmlRenderRun = Effect.fn("test.writeHtmlRenderRun")(function* (input
       },
     ],
   });
-  return { runId, pagePath };
+  return { runId, pagePath, copyPath: mediaCopyPath(attachmentsDir, copy)! };
 });
 
 it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {

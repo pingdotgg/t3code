@@ -3,8 +3,10 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { mediaCopyPath, removeThreadCopies } from "../assets/MediaCopies.ts";
 import { resolveAttachmentRelativePath } from "../attachmentPaths.ts";
 import {
   parseAttachmentFileExtension,
@@ -36,6 +38,11 @@ export class ResourceCleanupService extends Context.Reference<{
   readonly cleanupAttachments: (
     attachmentIds: ReadonlyArray<string>,
   ) => Effect.Effect<void, ResourceCleanupError>;
+  /** Removes the image copies of a deleted thread, except those a live fork still shows. */
+  readonly cleanupMediaCopies: (
+    threadId: ThreadId,
+    retained: ReadonlySet<string>,
+  ) => Effect.Effect<void, ResourceCleanupError>;
 }>("t3/orchestration-v2/ResourceCleanupService", {
   defaultValue: () => ({
     cleanupScheduledTasks: () => Effect.void,
@@ -43,6 +50,7 @@ export class ResourceCleanupService extends Context.Reference<{
     cleanupPreviews: () => Effect.void,
     cleanupDevices: () => Effect.void,
     cleanupAttachments: () => Effect.void,
+    cleanupMediaCopies: () => Effect.void,
   }),
 }) {}
 
@@ -54,6 +62,7 @@ export const layer = Layer.effect(
     const devices = yield* DeviceService.DeviceService;
     const fileSystem = yield* FileSystem.FileSystem;
     const config = yield* ServerConfig.ServerConfig;
+    const path = yield* Path.Path;
     const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
     return {
       cleanupScheduledTasks: Effect.fn("ResourceCleanupService.cleanupScheduledTasks")(function (
@@ -112,7 +121,8 @@ export const layer = Layer.effect(
           attachmentIds,
           (attachmentId) => {
             const extension = parseAttachmentFileExtension(attachmentId);
-            const path =
+            const file =
+              mediaCopyPath(config.attachmentsDir, attachmentId) ??
               resolveAttachmentPathById({
                 attachmentsDir: config.attachmentsDir,
                 attachmentId,
@@ -123,9 +133,9 @@ export const layer = Layer.effect(
                     relativePath: `${attachmentId}.${extension}`,
                   })
                 : null);
-            return path === null
+            return file === null
               ? Effect.void
-              : removeAttachmentFiles(fileSystem, path).pipe(
+              : removeAttachmentFiles(fileSystem, file).pipe(
                   Effect.mapError(
                     (cause) =>
                       new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
@@ -135,6 +145,17 @@ export const layer = Layer.effect(
           { discard: true, concurrency: 4 },
         );
       }),
+      cleanupMediaCopies: Effect.fn("ResourceCleanupService.cleanupMediaCopies")(
+        (threadId: ThreadId, retained: ReadonlySet<string>) =>
+          removeThreadCopies(threadId, retained).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(ServerConfig.ServerConfig, config),
+            Effect.mapError(
+              (cause) => new ResourceCleanupError({ operation: "attachment", threadId, cause }),
+            ),
+          ),
+      ),
     };
   }),
 );

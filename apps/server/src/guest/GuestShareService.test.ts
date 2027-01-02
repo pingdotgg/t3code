@@ -40,6 +40,7 @@ import {
 } from "../attachmentStore.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
+import { mediaCopyPath } from "../assets/MediaCopies.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
@@ -116,6 +117,7 @@ const layerCleanup = Layer.effect(
       cleanupTerminals: () => Effect.void,
       cleanupPreviews: () => Effect.void,
       cleanupDevices: () => Effect.void,
+      cleanupMediaCopies: () => Effect.void,
       cleanupAttachments: (attachmentIds) =>
         Effect.forEach(
           attachmentIds,
@@ -1424,6 +1426,12 @@ it.effect(
       const now = yield* DateTime.now;
       const replyId = MessageId.make("message:deduped-image");
       const replyText = `Here it is: ![Deduped](${shot})`;
+      // The server kept the image, and the agent overwrote its file.
+      const copy = `${"a".repeat(32)}-${"b".repeat(32)}.png`;
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const kept = mediaCopyPath(attachmentsDir, copy)!;
+      yield* fileSystem.makeDirectory(`${attachmentsDir}/media-copies`, { recursive: true });
+      yield* fileSystem.writeFile(kept, PNG);
       const base = {
         threadId,
         runId,
@@ -1513,6 +1521,7 @@ it.effect(
               type: "assistant_message" as const,
               messageId: replyId,
               text: replyText,
+              mediaCopies: { [shot]: copy },
               streaming: false,
             },
           },
@@ -1550,10 +1559,17 @@ it.effect(
       assert.strictEqual(replyRow.item.text, "");
       assert.strictEqual(replyRow.item.textOmitted, true);
 
-      assert.deepStrictEqual(yield* guestShares.media(session, shot), {
-        path: shot,
+      assert.deepStrictEqual(yield* guestShares.media(session, shot, copy), {
+        path: kept,
         mimeType: "image/png",
       });
+      // The file can hold something else by now, and only a copy that a sent reply names loads.
+      assert.equal((yield* Effect.flip(guestShares.media(session, shot))).reason, "unavailable");
+      const other = `${"a".repeat(32)}-${"c".repeat(32)}.png`;
+      assert.equal(
+        (yield* Effect.flip(guestShares.media(session, shot, other))).reason,
+        "unavailable",
+      );
       assert.equal(
         (yield* Effect.flip(guestShares.media(session, olderShot))).reason,
         "unavailable",

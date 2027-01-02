@@ -121,6 +121,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               onRunShellCommand={ctx.onRunShellCommand}
               onImageExpand={ctx.onImageExpand}
               mediaSizes={row.message.mediaSizes}
+              mediaCopies={row.message.mediaCopies}
             />
           </AssistantCitationSource>
         </div>

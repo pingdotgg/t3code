@@ -464,7 +464,9 @@ function GuestThread({
   const openFile = useStableCallback((file: { readonly id: string }) =>
     openInNewTab(guestAttachmentUrl(shareId, file.id)),
   );
-  const hostImageUrl = useStableCallback((path: string) => guestMediaUrl(shareId, path));
+  const hostImageUrl = useStableCallback((path: string, copy: string | undefined) =>
+    guestMediaUrl(shareId, path, copy),
+  );
   const renderHtmlRender = useStableCallback(
     (row: Extract<TimelineRow, { kind: "html-render" }>) => (
       <GuestHtmlRender itemId={row.id} reference={row.htmlRender} shareId={shareId} />

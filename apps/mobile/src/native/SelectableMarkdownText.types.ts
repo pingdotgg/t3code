@@ -50,6 +50,7 @@ export type MarkdownImageRenderer = (image: MarkdownImageRequest) => import("rea
 
 export type MarkdownImageSourceResolver = (
   image: MarkdownImageRequest,
+  copy?: string,
 ) =>
   | { uri: string; headers?: Record<string, string> }
   | null

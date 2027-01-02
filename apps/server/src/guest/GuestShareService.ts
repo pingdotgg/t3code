@@ -21,10 +21,12 @@ import type {
   OrchestrationV2CommandOutputFrame,
   OrchestrationV2DomainEvent,
   OrchestrationV2GetTurnItemResult,
+  OrchestrationV2MessageMediaCopies,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
+import { markdownImageSizeKey } from "@t3tools/shared/markdownLinks";
 import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -51,6 +53,7 @@ import {
   resolveAttachmentPathById,
   threadHtmlRenderAttachmentIds,
 } from "../attachmentStore.ts";
+import { mediaCopyPath } from "../assets/MediaCopies.ts";
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
@@ -224,6 +227,7 @@ export class GuestShareService extends Context.Service<
     readonly media: (
       session: string,
       path: string,
+      copy?: string,
     ) => Effect.Effect<{ readonly path: string; readonly mimeType: string }, GuestShareAccessError>;
   }
 >()("t3/guest/GuestShareService") {}
@@ -231,6 +235,7 @@ export class GuestShareService extends Context.Service<
 /** A reply a guest's stream sent, with its image sources once a media request parsed them. */
 interface SentReply {
   readonly text: string;
+  readonly mediaCopies: OrchestrationV2MessageMediaCopies;
   sources?: ReadonlyArray<string>;
 }
 
@@ -584,7 +589,10 @@ const make = Effect.gen(function* () {
       // Only replies with image syntax can show an image. One edited to drop its images stops
       // allowing them.
       if (item.text.includes("![") || /<img/i.test(item.text)) {
-        sentRecord(shareId).replies.set(key, { text: item.text });
+        sentRecord(shareId).replies.set(key, {
+          text: item.text,
+          mediaCopies: item.mediaCopies ?? {},
+        });
       } else {
         sentImageReplies.get(shareId)?.replies.delete(key);
       }
@@ -899,25 +907,9 @@ const make = Effect.gen(function* () {
     return exists ? { path, attachment: found } : yield* unavailable;
   });
 
-  const media = Effect.fn("GuestShareService.media")(function* (session: string, path: string) {
-    const { share } = yield* authorize(session, "session");
+  const imageFile = Effect.fnUntraced(function* (path: string) {
     const mimeType = guestHostImageType(path);
     if (mimeType === null) return yield* unavailable;
-    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
-    if (sent.length === 0) return yield* unavailable;
-    const { chatMarkdownImageSources } = yield* Effect.promise(
-      () => import("@t3tools/shared/markdownPipeline"),
-    );
-    // Each sent reply is parsed once, on the first request that needs it.
-    if (
-      !repliesShowImage(
-        path,
-        sent,
-        (reply) => (reply.sources ??= chatMarkdownImageSources(reply.text)),
-      )
-    ) {
-      return yield* unavailable;
-    }
     // The bytes must be the image the name says, as for a guest's own upload.
     const header = yield* fileSystem.open(path, { flag: "r" }).pipe(
       Effect.flatMap((file) => file.readAlloc(GUEST_UPLOAD_HEADER_BYTES)),
@@ -928,6 +920,41 @@ const make = Effect.gen(function* () {
       return yield* unavailable;
     }
     return { path, mimeType };
+  });
+
+  const media = Effect.fn("GuestShareService.media")(function* (
+    session: string,
+    path: string,
+    copy?: string,
+  ) {
+    const { share } = yield* authorize(session, "session");
+    if (guestHostImageType(path) === null) return yield* unavailable;
+    const sent = [...(sentImageReplies.get(share.id)?.replies.values() ?? [])];
+    if (sent.length === 0) return yield* unavailable;
+    if (copy !== undefined) {
+      const file = sent.some(({ mediaCopies }) => Object.values(mediaCopies).includes(copy))
+        ? mediaCopyPath(attachmentsDir, copy)
+        : null;
+      return file === null ? yield* unavailable : yield* imageFile(file);
+    }
+    const { chatMarkdownImageSources } = yield* Effect.promise(
+      () => import("@t3tools/shared/markdownPipeline"),
+    );
+    // Each sent reply is parsed once, on the first request that needs it.
+    if (
+      !repliesShowImage(
+        path,
+        sent,
+        // A reply with a copy shows that, and the file can hold something else by now.
+        (reply) =>
+          (reply.sources ??= chatMarkdownImageSources(reply.text).filter(
+            (source) => reply.mediaCopies[markdownImageSizeKey(source)] === undefined,
+          )),
+      )
+    ) {
+      return yield* unavailable;
+    }
+    return yield* imageFile(path);
   });
 
   return GuestShareService.of({

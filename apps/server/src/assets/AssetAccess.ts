@@ -59,6 +59,7 @@ import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { extractIcnsPng } from "./icns.ts";
+import { mediaCopyPath } from "./MediaCopies.ts";
 import {
   HEADER_IMAGE_EXTENSIONS,
   mediaFileRevision,
@@ -643,6 +644,27 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
 
   switch (input.resource._tag) {
     case "media-file": {
+      const { attachmentsDir } = yield* ServerConfig.ServerConfig;
+      const copy =
+        input.resource.copy === undefined
+          ? null
+          : mediaCopyPath(attachmentsDir, input.resource.copy);
+      if (
+        copy !== null &&
+        (yield* fileSystem.exists(copy).pipe(Effect.orElseSucceed(() => false)))
+      ) {
+        const kept = yield* finalizeAbsoluteMediaFileAsset({
+          requestedPath: copy,
+          workspaceRoot: undefined,
+          resource: input.resource,
+          expiresAt,
+        });
+        claims = kept.claims;
+        fileName = kept.fileName;
+        imageDimensions = kept.imageDimensions;
+        fileRevision = kept.fileRevision;
+        break;
+      }
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),
         yield* HostProcess.HomeDirectory,

@@ -216,8 +216,8 @@ export const guestAttachmentUrl = (shareId: string, attachmentId: string) =>
   `${GUEST_ATTACHMENT_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&id=${encodeURIComponent(attachmentId)}`;
 
 /** Where the guest page loads an image file on the host that an agent message embeds. */
-export const guestMediaUrl = (shareId: string, path: string) =>
-  `${GUEST_MEDIA_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&path=${encodeURIComponent(path)}`;
+export const guestMediaUrl = (shareId: string, path: string, copy?: string) =>
+  `${GUEST_MEDIA_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&path=${encodeURIComponent(path)}${copy === undefined ? "" : `&copy=${encodeURIComponent(copy)}`}`;
 
 /**
  * Why these files cannot go with one message, or null. The server checks the same limits; this

@@ -654,6 +654,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         ...(item.type === "assistant_message" && item.mediaSizes
           ? { mediaSizes: item.mediaSizes }
           : {}),
+        ...(item.type === "assistant_message" && item.mediaCopies
+          ? { mediaCopies: item.mediaCopies }
+          : {}),
         runId: item.runId,
         streaming: item.type === "assistant_message" && item.streaming,
         ...(item.type === "user_message"

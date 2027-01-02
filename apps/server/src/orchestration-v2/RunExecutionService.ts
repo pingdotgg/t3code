@@ -59,7 +59,12 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
-import { readMessageMediaSizes, readViewedImageSize } from "../assets/MessageMediaSizes.ts";
+import {
+  type MessageMedia,
+  readMessageMedia,
+  readViewedImageSize,
+} from "../assets/MessageMediaSizes.ts";
+import * as ServerConfig from "../config.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -1033,6 +1038,7 @@ export const layer: Layer.Layer<
   | Path.Path
   | ChildProcessSpawner.ChildProcessSpawner
   | FileSystem.FileSystem
+  | ServerConfig.ServerConfig
 > = Layer.effect(
   RunExecutionServiceV2,
   Effect.gen(function* () {
@@ -1052,18 +1058,23 @@ export const layer: Layer.Layer<
     const path = yield* Path.Path;
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const fileSystem = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
     // A stalled read (an unresponsive mount) must not hold the run's event stream.
     const readWithinDeadline = <A, E>(
       read: Effect.Effect<
         A,
         E,
-        Path.Path | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
+        | Path.Path
+        | ChildProcessSpawner.ChildProcessSpawner
+        | FileSystem.FileSystem
+        | ServerConfig.ServerConfig
       >,
     ) =>
       read.pipe(
         Effect.provideService(Path.Path, path),
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
         Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(ServerConfig.ServerConfig, config),
         // Detached: a stuck file open finishes uninterruptibly, so the deadline waits on the join.
         Effect.forkDetach,
         Effect.flatMap((read) =>
@@ -1076,8 +1087,6 @@ export const layer: Layer.Layer<
         ),
         Effect.map(Option.getOrUndefined),
       );
-    const readMediaSizes = (markdown: string, workspaceRoot: string) =>
-      readWithinDeadline(readMessageMediaSizes(markdown, workspaceRoot));
 
     const writeFinalRunEvents = Effect.fn("RunExecutionService.writeFinalRunEvents")(
       function* (input: {
@@ -2243,9 +2252,31 @@ export const layer: Layer.Layer<
         // as a dev server keep this consumer alive afterwards and must not pin preview focus.
         const endPreviewActivity = yield* previewAgentActivity.begin(input.run.threadId);
         // Per-event routing and lifecycle bookkeeping share the run's tracing boundary.
-        // A finished reply records its images' sizes once, so clients reserve their space on
-        // first render instead of resizing rows as each asset URL arrives.
-        const withMessageMediaSizes = Effect.fnUntraced(function* (
+        // A reply's message and timeline item finish apart and must name the same copies.
+        let lastReply: { readonly id: string; readonly text: string; media: MessageMedia } | null =
+          null;
+        const readReplyMedia = Effect.fnUntraced(function* (reply: {
+          readonly threadId: string;
+          readonly id: string;
+          readonly text: string;
+        }) {
+          if (lastReply?.id === reply.id && lastReply.text === reply.text) return lastReply.media;
+          const media: Parameters<typeof readMessageMedia>[2] = {};
+          yield* readWithinDeadline(readMessageMedia(reply, input.checkpointScope.cwd, media));
+          // A read past the deadline can still add to its own record.
+          lastReply = {
+            id: reply.id,
+            text: reply.text,
+            media: {
+              ...(media.mediaSizes ? { mediaSizes: { ...media.mediaSizes } } : {}),
+              ...(media.mediaCopies ? { mediaCopies: { ...media.mediaCopies } } : {}),
+            },
+          };
+          return lastReply.media;
+        });
+        // A finished reply keeps its images and records their sizes. Clients then show what the
+        // agent showed, and reserve the space on first render instead of resizing rows.
+        const withMessageMedia = Effect.fnUntraced(function* (
           event: ProviderAdapter.ProviderAdapterEvent,
         ) {
           if (
@@ -2254,10 +2285,8 @@ export const layer: Layer.Layer<
             !event.message.streaming &&
             event.message.mediaSizes === undefined
           ) {
-            const mediaSizes = yield* readMediaSizes(event.message.text, input.checkpointScope.cwd);
-            return mediaSizes === undefined
-              ? event
-              : { ...event, message: { ...event.message, mediaSizes } };
+            const media = yield* readReplyMedia(event.message);
+            return { ...event, message: { ...event.message, ...media } };
           }
           if (
             event.type === "turn_item.updated" &&
@@ -2265,13 +2294,9 @@ export const layer: Layer.Layer<
             !event.turnItem.streaming &&
             event.turnItem.mediaSizes === undefined
           ) {
-            const mediaSizes = yield* readMediaSizes(
-              event.turnItem.text,
-              input.checkpointScope.cwd,
-            );
-            return mediaSizes === undefined
-              ? event
-              : { ...event, turnItem: { ...event.turnItem, mediaSizes } };
+            const { threadId, messageId: id, text } = event.turnItem;
+            const media = yield* readReplyMedia({ threadId, id, text });
+            return { ...event, turnItem: { ...event.turnItem, ...media } };
           }
           if (
             event.type === "turn_item.updated" &&
@@ -2790,14 +2815,18 @@ export const layer: Layer.Layer<
                   event.type !== "prompt_suggestion.updated" &&
                   event.type !== "provider_session.updated",
               ),
-              Stream.mapEffect(withMessageMediaSizes),
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
             (event) =>
               event.type === "idle_flush"
                 ? flushIdleSnapshots(event.at)
                 : Effect.gen(function* () {
-                    yield* ingestEvent(yield* routeEvent(event));
+                    const routed = yield* routeEvent(event);
+                    yield* ingestEvent(
+                      routed.accepted
+                        ? { accepted: true, event: yield* withMessageMedia(routed.event) }
+                        : routed,
+                    );
                   }),
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;

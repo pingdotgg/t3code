@@ -212,7 +212,7 @@ import {
   sentImageHandoff,
   type SentImageHandoff,
 } from "../../lib/sentImageHandoff";
-import { messageImageGallery } from "./messageImageGallery";
+import { messageImageGallery, withImageCopy } from "./messageImageGallery";
 import { MARKDOWN_IMAGE_MAX_WIDTH, resolveMarkdownImageDisplaySize } from "./markdownImageSize";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { inlineFilePreviewKind, isPdfFile } from "../../lib/filePreview";
@@ -434,6 +434,7 @@ import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useOpenThreadLink } from "./useOpenThreadLink";
 import {
   MarkdownImageAvailableWidthContext,
+  MarkdownImageCopiesContext,
   ThreadMarkdownImage,
   ThreadMarkdownImageUnavailable,
   ThreadMarkdownImageView,
@@ -1536,11 +1537,21 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   const threadIcons = useThreadChipIcons(props.environmentId, liveMarkdown);
   const withGallery = useFilePreviewGallery();
   const checkpoints = useFileLinkCheckpoints(props.markdown, props.linkHandlers, props.reply);
-  const onImagePress = props.linkHandlers.onImagePress;
+  const { onImagePress, resolveImageSource } = props.linkHandlers;
+  const copies = useContext(MarkdownImageCopiesContext);
+  const copyOf = (href: string) => copies?.[markdownImageSizeKey(href)];
   const linkHandlers: MarkdownLinkHandlers = {
     ...props.linkHandlers,
     fileContextMenu: (href) => props.linkHandlers.fileContextMenu(href, checkpoints, props.reply),
-    ...(onImagePress ? { onImagePress: (href: string) => onImagePress(href, withGallery) } : {}),
+    ...(onImagePress
+      ? {
+          onImagePress: (href: string) =>
+            onImagePress(href, (source) => withGallery(withImageCopy(source, copyOf(href)))),
+        }
+      : {}),
+    ...(resolveImageSource
+      ? { resolveImageSource: (image) => resolveImageSource(image, copyOf(image.href)) }
+      : {}),
     onLinkPress: (href) => props.linkHandlers.onLinkPress(href, props.reply),
     onFileContextMenuAction: (href, actionId) =>
       props.linkHandlers.onFileContextMenuAction(href, actionId, props.reply),
@@ -2216,6 +2227,30 @@ type AssistantMessageRowProps = {
   readonly replyActionSize: { readonly button: number; readonly icon: number };
 };
 
+/** The feed shares one image renderer, so an image finds its own message's copy here. */
+function MessageMarkdownImage(props: {
+  readonly source: FilePreviewSource;
+  readonly sizeKey: string;
+  readonly alt: string | null;
+  readonly storedSize: ComponentPropsWithRef<typeof ThreadMarkdownImage>["storedSize"];
+  readonly onPressPreview: (source: FilePreviewSource) => void;
+}) {
+  const copies = useContext(MarkdownImageCopiesContext);
+  const source = withImageCopy(props.source, copies?.[props.sizeKey]);
+  if (!("resource" in source) || source.resource._tag !== "media-file") return null;
+  return (
+    <ThreadMarkdownImage
+      environmentId={source.environmentId}
+      resource={source.resource}
+      alt={props.alt}
+      storedSize={props.storedSize}
+      srcFragment={source.srcFragment}
+      actionsSource={source.actionsSource}
+      onPressPreview={props.onPressPreview}
+    />
+  );
+}
+
 /**
  * Isolated leaf that subscribes to `assistantMessageTextAtom` while streaming, so
  * assistant text deltas only re-render this row instead of `ThreadFeed` or its parent screen.
@@ -2251,20 +2286,22 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
     >
       {renderedText.trim().length > 0 ? (
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <AssistantMarkdownContent
-            markdown={shownMarkdown}
-            environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: message.id }}
-            onCiteAssistantText={props.onCiteAssistantText}
-            markdownStyles={props.markdownStyles}
-            linkHandlers={props.markdownLinkHandlers}
-            reply={message.projectedItem}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-            readAloudId={readAloudId}
-            readAloudReadable={showAssistantMeta}
-          />
+          <MarkdownImageCopiesContext value={message.mediaCopies}>
+            <AssistantMarkdownContent
+              markdown={shownMarkdown}
+              environmentId={props.environmentId}
+              citationSource={{ threadId: props.threadId, messageId: message.id }}
+              onCiteAssistantText={props.onCiteAssistantText}
+              markdownStyles={props.markdownStyles}
+              linkHandlers={props.markdownLinkHandlers}
+              reply={message.projectedItem}
+              onUseArtifactTemplate={props.onUseArtifactTemplate}
+              renderImage={props.renderMarkdownImage}
+              skills={props.skills}
+              readAloudId={readAloudId}
+              readAloudReadable={showAssistantMeta}
+            />
+          </MarkdownImageCopiesContext>
         </MarkdownImageAvailableWidthContext>
       ) : null}
       <MessageAttachmentList
@@ -4481,13 +4518,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       return <ThreadMarkdownImageUnavailable alt={image.alt} />;
     }
     return (
-      <ThreadMarkdownImage
-        environmentId={media.source.environmentId}
-        resource={media.source.resource}
+      <MessageMarkdownImage
+        source={media.source}
         alt={image.alt}
+        sizeKey={markdownImageSizeKey(image.href)}
         storedSize={storedMediaSizes[markdownImageSizeKey(image.href)]}
-        srcFragment={media.source.srcFragment}
-        actionsSource={media.source.actionsSource}
         onPressPreview={onPressPreview}
       />
     );
