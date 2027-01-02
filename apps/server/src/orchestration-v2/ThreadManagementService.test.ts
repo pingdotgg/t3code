@@ -1427,16 +1427,20 @@ it.effect(
 );
 
 it.effect.each([
-  { label: "follow-up opened", waitsFor: "second" },
-  { label: "first turn opened before somebody else wrote", waitsFor: "first" },
-])("a linked wait holds for the pull request its $label", ({ waitsFor }) =>
+  { label: "its follow-up watches", startedIn: 1, askedAgainIn: undefined, holds: ["second"] },
+  { label: "its first turn watches", startedIn: 0, askedAgainIn: undefined, holds: ["first"] },
+  { label: "both turns watch", startedIn: 0, askedAgainIn: 1, holds: ["first", "second"] },
+])("a linked wait holds for the pull request $label", ({ startedIn, askedAgainIn, holds }) =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
     const at = DateTime.formatIso(now);
+    const minute = (minutes: number) => DateTime.add(now, { minutes });
+    const during = (index: number) => DateTime.formatIso(minute(index * 2 + 0.5));
     const watch = {
-      startedAt: at,
+      startedAt: during(startedIn),
+      ...(askedAgainIn === undefined ? {} : { requestedAt: during(askedAgainIn) }),
       headSha: "abc123",
       failedChecks: [],
       passed: false,
@@ -1468,7 +1472,11 @@ it.effect.each([
       pullRequests: [link],
     };
     const runs = ["first", "second"].map((id, index) =>
-      makeRun(thread.id, RunId.make(id), now, { ordinal: index + 1 }),
+      makeRun(thread.id, RunId.make(id), now, {
+        ordinal: index + 1,
+        startedAt: minute(index * 2),
+        completedAt: minute(index * 2 + 1),
+      }),
     );
     yield* sink.write({
       events: [
@@ -1482,12 +1490,12 @@ it.effect.each([
         ]),
       ],
     });
-    const wait = Effect.gen(function* () {
+    const wait = Effect.fnUntraced(function* (runId: RunId) {
       const waiter = yield* threads
         .waitForThread({
           threadId: thread.id,
           projectId: thread.projectId,
-          runId: RunId.make(waitsFor),
+          runId,
           untilDelegatedWorkSettled: true,
           timeoutMs: 15_000,
         })
@@ -1495,10 +1503,15 @@ it.effect.each([
       yield* TestClock.adjust(15_000);
       return yield* Fiber.join(waiter);
     });
-    const watching = yield* wait;
-    expect([watching.resultRun?.id, watching.timedOut]).toEqual([undefined, true]);
+    for (const { id } of runs) {
+      expect((yield* wait(id)).resultRun?.id).toBe(holds.includes(id) ? undefined : id);
+    }
 
-    const wake = makeRun(thread.id, RunId.make("wake"), now, { ordinal: 3 });
+    const wake = makeRun(thread.id, RunId.make("wake"), now, {
+      ordinal: 3,
+      startedAt: minute(4),
+      completedAt: minute(5),
+    });
     yield* sink.write({
       events: [
         {
@@ -1518,7 +1531,17 @@ it.effect.each([
             role: "user",
             runId: wake.id,
             notification: {
-              source: { kind: "monitor" },
+              source: {
+                kind: "monitor",
+                pullRequest: {
+                  host: link.host,
+                  repository: link.repository,
+                  number: link.number,
+                  watchStartedAt: watch.startedAt,
+                  watchRequestedAt: watch.requestedAt,
+                  headSha: watch.headSha,
+                },
+              },
               outcome: "completed",
               summary: "#7: checks passed",
             },
@@ -1536,7 +1559,9 @@ it.effect.each([
         ),
       ],
     });
-    expect((yield* wait).resultRun?.id).toBe(wake.id);
+    for (const { id } of runs) {
+      expect((yield* wait(id)).resultRun?.id).toBe(holds.includes(id) ? wake.id : id);
+    }
   }).pipe(Effect.provide(makeLayer())),
 );
 
