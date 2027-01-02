@@ -891,6 +891,7 @@ const decodeTurnReasoningEffort = Schema.decodeUnknownEffect(
 type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
 const isProviderMcpSignInError = Schema.is(ProviderMcpSignInError);
+const isProviderAdapterForkThreadError = Schema.is(ProviderAdapter.ProviderAdapterForkThreadError);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
@@ -12278,13 +12279,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
             (effect, threadInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterForkThreadError({
-                      driver: CODEX_PROVIDER,
-                      providerThreadId: threadInput.sourceProviderThread.id,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isProviderAdapterForkThreadError(cause)
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterForkThreadError({
+                        driver: CODEX_PROVIDER,
+                        providerThreadId: threadInput.sourceProviderThread.id,
+                        cause,
+                      }),
                 ),
               ),
           ),

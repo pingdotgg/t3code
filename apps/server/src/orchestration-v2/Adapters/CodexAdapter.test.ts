@@ -4296,6 +4296,30 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #71421 the fork fallback notice reads one cause deep
+  it.effect("keeps Codex's own error as the direct cause of a failed fork", () =>
+    Effect.gen(function* () {
+      const codexMessage = "(code: 11) database disk image is malformed";
+      const { thread } = yield* openCodexHarness({
+        scenario: "codex-fork-preserves-cause",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "thread/fork"
+              ? Effect.fail(codexRpcError(method, -32603, codexMessage))
+              : fallback(),
+        },
+      });
+      yield* thread.turn("Finish.");
+
+      const error = yield* thread
+        .fork({ targetThreadId: ThreadId.make("thread-fork-error-target") })
+        .pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterForkThreadError);
+      assert.instanceOf(error.cause, CodexError.CodexAppServerRequestError);
+      assert.equal(error.cause.message, codexMessage);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect("waits for thread/closed after a closing error on resume", () =>
     Effect.gen(function* () {
