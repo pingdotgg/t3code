@@ -351,7 +351,8 @@ export function useQueuedRunEdit(input: {
       (queuedRunEdits.get(editKey) !== null || !composerDraftHasUserContent(savedDraft))
     )
       return;
-    if (editing !== null && editing.runId !== request.runId) clearEditDraft(editing.runId);
+    // Only Save or Cancel ends an edit; opening another would drop what was typed.
+    if (editing !== null && editing.runId !== request.runId) return;
     const sentText = stripAttachmentOnlyBootstrapPrompt(request.text);
     const message = serverProjection?.messages.find((message) => message.id === request.messageId);
     const context = message?.context;

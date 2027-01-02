@@ -1,4 +1,5 @@
 import type { AppLinkContext } from "@t3tools/client-runtime/app-links";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 export interface NativeMarkdownTextStyle {
   readonly selectionColor?: string;
@@ -75,6 +76,8 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  /** The thread the text shows in, where its quotes look for their reply first. */
+  readonly threadRef?: ScopedThreadRef | null;
   readonly userMessage?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
@@ -122,5 +125,5 @@ export interface SelectableMarkdownTextProps {
   readonly marginTop?: number;
   readonly marginBottom?: number;
   readonly writingDirection?: "ltr" | "rtl";
-  readonly textAlign?: "left" | "right";
+  readonly textAlign?: "left" | "center" | "right";
 }

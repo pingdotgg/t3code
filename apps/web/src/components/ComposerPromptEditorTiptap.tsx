@@ -1,6 +1,6 @@
 import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
+  commands,
   Extension,
   findChildren,
   InputRule,
@@ -210,7 +211,7 @@ export interface ComposerPromptEditorHandle {
   /** Focuses where this draft's caret or selection was last, or its end. */
   focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
-  readSelectionRange: () => { start: number; end: number };
+  readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
@@ -438,8 +439,10 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
-  const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
-    resolvePathLinkTarget(path, actions.cwd ?? ""),
+  const nativeDrag = useNativeFileDrag(
+    actions.environmentId,
+    () => resolveLiteralFilePath(path, actions.cwd ?? ""),
+    { mayEndInPosition: true },
   );
   const chip = (
     <ContextChip
@@ -628,6 +631,7 @@ const ComposerCitationExtension = Node.create({
 
 function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const commentContext = use(ComposerCitationCommentContext);
+  const { threadRef } = use(ComposerContextActionsContext);
   const citation = node.attrs.citation as AssistantCitation;
   const citeKey = node.attrs.citeKey as string;
   const commentTarget =
@@ -763,6 +767,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     >
       <AssistantCitationChip
         citation={citation}
+        threadRef={threadRef}
         commentEditor={{
           open: commentTarget !== null,
           sourceAnchor: commentTarget?.sourceAnchor,
@@ -1285,6 +1290,19 @@ const ComposerUndoGroupingExtension = Extension.create<
   },
 });
 
+const ComposerForwardDelete = Extension.create({
+  name: "composer-forward-delete",
+  addCommands() {
+    return {
+      // Tiptap removes the empty block itself, even when there is nothing after the caret.
+      deleteCurrentNode: () => (props) => {
+        const { doc, selection } = props.tr;
+        return !selection.eq(Selection.atEnd(doc)) && commands.deleteCurrentNode()(props);
+      },
+    };
+  },
+});
+
 // Module scope keeps extension identity stable; Tiptap hooks read config through this.
 function createComposerExtensions(richText: boolean) {
   return [
@@ -1311,6 +1329,7 @@ function createComposerExtensions(richText: boolean) {
     }),
     // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
     Paragraph.extend({ selectable: false }),
+    ComposerForwardDelete,
     ComposerUndoGroupingExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
@@ -2730,8 +2749,22 @@ function ComposerPromptEditorTiptapInner(
         );
         return true;
       },
-      readSelectionRange: () => {
-        readSnapshot();
+      readSelectionRange: (purpose) => {
+        const { value } = readSnapshot();
+        if (purpose === "dictation" && richText && editor) {
+          const { doc, selection } = editor.state;
+          // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
+          const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+          const fullSelection =
+            selection instanceof AllSelection ||
+            (selection instanceof TextSelection &&
+              !selection.empty &&
+              selection.from === range.from &&
+              selection.to === range.to);
+          if (fullSelection) {
+            return { start: 0, end: value.length };
+          }
+        }
         return selectionRangeRef.current;
       },
       captureAttachmentInsertion: () =>
@@ -2815,7 +2848,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, props.draftKey, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot, richText],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {
