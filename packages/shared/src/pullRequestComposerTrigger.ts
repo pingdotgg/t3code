@@ -140,12 +140,16 @@ export function foldPullRequestCompletionSearch(text: string): string {
   return foldSearchText(text).replace(/ς/g, "σ");
 }
 
-/** Whether a listed pull request matches free text, for a host that cannot search. */
-export function matchesPullRequestQuery(entry: PullRequestListEntry, query: string): boolean {
+/** Whether a listed pull request matches free text. `sigil` is its host's own, read besides `#`. */
+export function matchesPullRequestQuery(
+  entry: PullRequestListEntry,
+  query: string,
+  sigil: PullRequestReferenceSigil = "#",
+): boolean {
   const normalizedQuery = foldPullRequestCompletionSearch(query.trim());
   if (normalizedQuery.length === 0) return true;
   const haystack = foldPullRequestCompletionSearch(
-    `#${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
+    `#${entry.number} ${sigil}${entry.number} ${entry.title} ${entry.repository} ${entry.headBranch} ${entry.author?.login ?? ""}`,
   );
   return normalizedQuery.split(/\s+/u).every((term) => haystack.includes(term));
 }

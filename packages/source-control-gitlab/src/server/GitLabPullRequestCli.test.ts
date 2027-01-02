@@ -317,6 +317,20 @@ layer("GitLabPullRequestCli.layer", (it) => {
         });
         expect(graphqlRequestOf(1).variables).toMatchObject({ reviewerUsername: "bilal" });
         expect(graphqlRequestOf(1).variables).not.toHaveProperty("reviewStates");
+
+        yield* cli.listMergeRequests({
+          cwd: "/w",
+          repository: "acme/web",
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 10,
+          query: "!42",
+          graphql: true,
+        });
+        expect(graphqlRequestOf(2).query).toContain("iids: $iids");
+        expect(graphqlRequestOf(2).variables).toMatchObject({ iids: ["42"] });
+        expect(graphqlRequestOf(2).variables).not.toHaveProperty("search");
       }),
   );
 
@@ -441,24 +455,30 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
-  it.effect("URL-encodes a search, so it cannot add a parameter of its own", () =>
+  it.effect("URL-encodes a search over REST, and asks for !42 by number", () =>
     Effect.gen(function* () {
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output("[]")));
+      mockedExecute.mockReturnValue(Effect.succeed(output("[]")));
       const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const search = (query: string) =>
+        cli.listMergeRequests({
+          cwd: "/w",
+          repository: "acme/web",
+          state: "open",
+          involvement: "all",
+          viewer: "bilal",
+          limit: 10,
+          query,
+        });
 
-      yield* cli.listMergeRequests({
-        cwd: "/w",
-        repository: "acme/web",
-        state: "open",
-        involvement: "all",
-        viewer: "bilal",
-        limit: 10,
-        query: '-a&per_page=1 "b"',
-      });
+      yield* search('-a&per_page=1 "b"');
+      yield* search("!42");
 
       const path = argsOfCall(0)[1] ?? "";
       expect(path).toContain("search=-a%26per_page%3D1%20%22b%22");
       assert.strictEqual(path.match(/per_page=/g)?.length, 1);
+      const byNumber = argsOfCall(1)[1] ?? "";
+      expect(byNumber).toContain("iids[]=42");
+      expect(byNumber).not.toContain("search=");
     }),
   );
 

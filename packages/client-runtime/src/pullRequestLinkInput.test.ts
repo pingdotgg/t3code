@@ -1,8 +1,13 @@
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "vite-plus/test";
 
 import { sourceControlClients } from "./sourceControlClients.ts";
 
-import { parsePullRequestReference, resolveLinkPullRequestInput } from "./pullRequestLinkInput.ts";
+import {
+  parsePullRequestReference,
+  pullRequestLinkProject,
+  resolveLinkPullRequestInput,
+} from "./pullRequestLinkInput.ts";
 
 const changeRequestWebUrl = (kind: string, host: string, repository: string, number: number) =>
   sourceControlClients.get(kind).changeRequestUrl({ host, repository, number });
@@ -100,6 +105,28 @@ describe("resolveLinkPullRequestInput", () => {
     ).toEqual({
       link: { host: "git.acme.test:3000", repository: "acme/web", number: 42, url },
     });
+  });
+
+  it("reads !42 only for a GitLab project", () => {
+    const resolve = (provider: string) =>
+      resolveLinkPullRequestInput({
+        reference: "!42",
+        project: pullRequestLinkProject({
+          canonicalKey: `${provider}.com/acme/web`,
+          locator: {
+            source: "git-remote",
+            remoteName: "origin",
+            remoteUrl: `https://${provider}.com/acme/web.git`,
+          },
+          provider: SourceControlProviderKind.make(provider),
+          displayName: "acme/web",
+        }),
+        hasProject: () => true,
+      });
+    expect(resolve("gitlab")).toMatchObject({
+      link: { number: 42, url: "https://gitlab.com/acme/web/-/merge_requests/42" },
+    });
+    expect(resolve("github")).toBeNull();
   });
 
   it("links a URL from another repository on a host with a project", () => {
