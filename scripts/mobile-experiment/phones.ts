@@ -109,7 +109,8 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
       return file;
     },
     install: async ({ file, appId }) => {
-      await run("install", "-r", "-d", file);
+      // An incremental install, adb's default for a signed APK, reads the app through a slower file system.
+      await run("install", "--no-incremental", "-r", "-d", file);
       // A sideloaded app starts out interpreted. Play compiles the baseline profile on install.
       await shell(`cmd package compile -m speed-profile -f ${appId}`);
     },
@@ -118,7 +119,8 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
       const directory = temporary("t3-request-");
       const file = NodePath.join(directory, "file");
       NodeFS.writeFileSync(file, text);
-      await shell(`mkdir -p ${files(appId)}`);
+      // The folder is adb's. Its mode lets the app use it, and gives adb what the app puts there.
+      await shell(`mkdir -p ${files(appId)} && chmod 2777 ${files(appId)}`);
       await run("push", file, `${files(appId)}/${path}`);
       NodeFS.rmSync(directory, { recursive: true });
     },
