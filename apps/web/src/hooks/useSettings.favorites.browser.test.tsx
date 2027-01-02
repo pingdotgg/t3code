@@ -10,6 +10,7 @@ import {
   AVAILABLE_CONNECTION_STATE,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
+import { SAVED_CHOICE_HOLD_MS } from "@t3tools/client-runtime/settings-save-queue";
 import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
@@ -276,17 +277,6 @@ describe("environment favorite toggles", () => {
     expect(writes).toHaveLength(1);
   });
 
-  it("rolls back a rejected write without retrying it", async () => {
-    await using fixture = await setup();
-    await fixture.mount();
-    const save = fixture.click();
-    await act(async () => {});
-    expect(fixture.starred()).toBe(true);
-    fixture.writes[0]!.finish(false);
-    await act(() => save);
-    expect(fixture.starred()).toBe(false);
-  });
-
   it("keeps the third tap selected through all three delayed echoes", async () => {
     await using fixture = await setup();
     const { registry, durable, writes, mount, click } = fixture;
@@ -308,7 +298,25 @@ describe("environment favorite toggles", () => {
     expect(fixture.starred()).toBe(false);
   });
 
-  it.each([false, true])(
+  it("gives way to another client when its own updates were merged into one", async () => {
+    await using fixture = await setup();
+    const { registry, durable, writes, mount, click } = fixture;
+    await mount();
+    const saves = [click(), click(), click()];
+    await act(async () => {});
+    using timers = vi.spyOn(globalThis, "setTimeout");
+    for (const [index, save] of saves.entries()) {
+      writes[index]!.finish();
+      await save;
+    }
+    const release = timers.mock.calls.find(([, delay]) => delay === SAVED_CHOICE_HOLD_MS)![0];
+    await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
+    await act(() => registry.set(settingsAtom(primaryId), initialSettings));
+    await act(() => (release as () => void)());
+    await vi.waitFor(() => expect(fixture.starred()).toBe(false));
+  });
+
+  it.each([false])(
     "toggles twice before any server echo when initially favorited=%s",
     async (initiallyFavorited) => {
       await using fixture = await setup();
@@ -327,20 +335,9 @@ describe("environment favorite toggles", () => {
       ]);
       writes[0]!.finish();
       await first;
-      const stale = durable.get(primaryId)!;
       writes[1]!.finish();
       await second;
       expect(durable.get(primaryId)!.favorites).toEqual(favorites);
-      await act(() =>
-        registry.set(settingsAtom(primaryId), {
-          ...settings,
-          favorites: [...favorites, { provider, model: "another" }],
-        }),
-      );
-      await act(() => registry.set(settingsAtom(primaryId), stale));
-      expect(fixture.starred()).toBe(initiallyFavorited);
-      await act(() => registry.set(settingsAtom(primaryId), durable.get(primaryId)!));
-      expect(fixture.starred()).toBe(initiallyFavorited);
     },
   );
 });

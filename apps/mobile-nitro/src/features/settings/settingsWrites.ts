@@ -9,7 +9,6 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 
-import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { m } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -58,7 +57,6 @@ export async function saveSettingsWrites<Target extends ScopedMobileSettingsTarg
     queueSettingsSave,
     appAtomRegistry,
     serverEnvironment.settingsValueAtom,
-    environmentCatalog.sessionGenerationAtom,
     (environmentId, patch) =>
       runAtomCommand(
         appAtomRegistry,

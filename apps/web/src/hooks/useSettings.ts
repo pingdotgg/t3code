@@ -530,7 +530,8 @@ export function useToggleEnvironmentModelFavorite(environmentId: EnvironmentId |
       connectionAtom: environmentCatalog.stateAtom(environmentId),
       legacyFavorites: getClientSettings().favorites,
       row: { provider, model },
-      save: (patch) => save(patch, true),
+      // `save` adds the whole legacy migration, which the favorites-only one would replace.
+      save: ({ migrateModelPreferences: _, ...patch }) => save(patch, true),
     });
   };
 }

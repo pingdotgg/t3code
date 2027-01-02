@@ -5,6 +5,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Atom from "effect/reactivity/Atom";
 import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import { type M, msg } from "gt-i18n";
 
@@ -19,6 +20,16 @@ import { atomCommandFailureMessage, isAtomCommandInterrupted } from "./state/run
 import type { AtomCommandResult } from "./state/runtime.ts";
 
 const OWN_ECHO_LIMIT = 8;
+
+/**
+ * How long a saved choice may still stand in for the settings. Its own update follows the reply at
+ * once, but one can be skipped or merged with another client's newer change, which must show.
+ */
+export const SAVED_CHOICE_HOLD_MS = 5_000;
+
+/** Runs `release` once the hold is over, unless the returned function or the registry ends it. */
+export const holdSavedChoice = (registry: AtomRegistry.AtomRegistry, release: () => void) =>
+  registry.mount(Atom.make(Effect.delay(Effect.sync(release), SAVED_CHOICE_HOLD_MS)));
 
 /**
  * Some settings are saved whole, built from this client's copy, and that copy hears about a save
@@ -192,7 +203,6 @@ export function withPendingModelWrites<T extends SettingTarget>(
 function previewModelWrite(
   registry: AtomRegistry.AtomRegistry,
   settingsAtom: Atom.Atom<ServerSettings | null>,
-  sessionGeneration: Atom.Atom<number>,
   write: { readonly environmentId: EnvironmentId; readonly patch: ServerSettingsPatch },
   plan: (settings: ServerSettings) => ServerSettingsPatch,
 ) {
@@ -244,11 +254,6 @@ function previewModelWrite(
     registry.update(pendingModelWritesAtom, (writes) =>
       writes.map((item) => (item === entry ? { ...entry, saved } : item)),
     );
-    // A reconnect starts with a snapshot, even when its model values are identical.
-    // A lazily mounted session counter first goes from zero to one on the current session.
-    const stopSession = registry.subscribe(sessionGeneration, (generation) => {
-      if (generation > 1) clear();
-    });
     const stop = registry.subscribe(selections, (current) => {
       const index = earlier.findIndex((previous) => Equal.equals(previous, current));
       if (index >= 0) {
@@ -257,8 +262,9 @@ function previewModelWrite(
       }
       clear();
     });
+    const stopHold = holdSavedChoice(registry, clear);
     function clear() {
-      stopSession();
+      stopHold();
       stop();
       remove();
     }
@@ -303,7 +309,6 @@ export function saveScopedWrites<
   queue: ReturnType<typeof createSettingsSaveQueue>,
   registry: AtomRegistry.AtomRegistry,
   settingsAtom: (id: EnvironmentId) => Atom.Atom<ServerSettings | null>,
-  sessionGenerationAtom: (id: EnvironmentId) => Atom.Atom<number>,
   persist: (
     environmentId: EnvironmentId,
     patch: ServerSettingsPatch,
@@ -319,13 +324,7 @@ export function saveScopedWrites<
   return writeToEnvironments(environments, async ({ environmentId, write }) => {
     const replan = (settings: ServerSettings | null) =>
       replanScopedWrite(targets, plan, write, settings);
-    const settle = previewModelWrite(
-      registry,
-      settingsAtom(environmentId),
-      sessionGenerationAtom(environmentId),
-      write,
-      replan,
-    );
+    const settle = previewModelWrite(registry, settingsAtom(environmentId), write, replan);
     let sent: { patch: ServerSettingsPatch; previous: ServerSettings } | null = null;
     const result = await queue(
       environmentId,

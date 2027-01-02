@@ -1,6 +1,7 @@
 import {
   createSettingsSaveQueue,
   pendingModelWritesAtom,
+  SAVED_CHOICE_HOLD_MS,
   saveScopedWrites,
   withPendingModelWrites,
 } from "@t3tools/client-runtime/settings-save-queue";
@@ -12,7 +13,7 @@ import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
-import { describe, expect, it, onTestFinished } from "vite-plus/test";
+import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import type { SettingsTarget } from "./settings-environment-filter";
 import {
@@ -78,7 +79,6 @@ it("keeps a reopened model picker on the latest choice across delayed project se
   const registry = AtomRegistry.make();
   onTestFinished(() => registry.dispose());
   const settings = Atom.make(DEFAULT_SERVER_SETTINGS).pipe(Atom.keepAlive);
-  const generation = Atom.make(1).pipe(Atom.keepAlive);
   const queue = createSettingsSaveQueue(() => registry.get(settings));
   const members = [firstProject, secondProject].map((id) => ({ environmentId: firstId, id }));
   const targets = () =>
@@ -96,7 +96,6 @@ it("keeps a reopened model picker on the latest choice across delayed project se
       queue,
       registry,
       () => settings,
-      () => generation,
       async (_, patch) => {
         if (reject) return AsyncResult.failure(Cause.interrupt());
         const saved = applyServerSettingsPatch(replies.at(-1) ?? DEFAULT_SERVER_SETTINGS, patch);
@@ -128,13 +127,14 @@ it("keeps a reopened model picker on the latest choice across delayed project se
   expect(displayed()).toEqual([model, null]);
   await rejected;
   expect(displayed()).toEqual([null, null]);
-  // Both replies land but their echoes are lost. The new session starts with the
-  // same saved model, then another client selects the previously superseded model.
+  // Both updates are skipped, and another client's pick looks like the superseded one.
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
   await pick(model);
   await pick(null);
-  registry.set(generation, 2);
-  registry.set(settings, replies.at(-1)!);
   registry.set(settings, earlier);
+  expect(displayed()).toEqual([null, null]);
+  await vi.advanceTimersByTimeAsync(SAVED_CHOICE_HOLD_MS);
   expect(displayed()).toEqual([model, null]);
   expect(registry.get(pendingModelWritesAtom)).toHaveLength(0);
 });

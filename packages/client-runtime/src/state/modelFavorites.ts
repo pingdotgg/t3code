@@ -13,6 +13,7 @@ import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { SupervisorConnectionState } from "../connection/model.ts";
 import { favoriteModelPatch } from "../providerModels.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
+import { holdSavedChoice } from "../settingsSaveQueue.ts";
 import {
   type AtomCommandResult,
   isEnvironmentRpcUnavailable,
@@ -101,6 +102,7 @@ export async function togglePickerFavorite({
     row,
     favorite,
     dispose: () => {
+      stopHold?.();
       stopConnection();
       stopSettings();
       release();
@@ -117,6 +119,7 @@ export async function togglePickerFavorite({
     );
   };
 
+  let stopHold: (() => void) | undefined;
   let attemptedGeneration: number | undefined;
   let confirmed = false;
   let sending = false;
@@ -173,6 +176,7 @@ export async function togglePickerFavorite({
     if (active !== choice) return active?.sync();
     if (!confirmed && (!result || !isFavoriteConnectionFailure(result))) return finish();
     if (confirmed && state.generation !== echoes.generation) return finish();
+    if (confirmed) stopHold = holdSavedChoice(registry, finish);
     // Config or connection changes may have arrived while awaiting the reply.
     return sync();
   };
