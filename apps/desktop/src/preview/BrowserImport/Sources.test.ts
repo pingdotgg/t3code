@@ -163,6 +163,99 @@ describe("Firefox Snap profiles", () => {
         }),
       ),
   );
+
+  it.effect("qualifies colliding Snap profile names without changing directories or order", () =>
+    run(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const home = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3code-firefox-collision-",
+        });
+        const context = yield* sourcePathContext.pipe(
+          Effect.provideService(HostProcess.Environment, { HOME: home }),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+        const regularRoot = context.path.join(home, ".mozilla", "firefox");
+        const snapRoot = context.path.join(
+          home,
+          "snap",
+          "firefox",
+          "common",
+          ".mozilla",
+          "firefox",
+        );
+        const regularDir = context.path.join(regularRoot, "abcd.default");
+        const snapDir = context.path.join(snapRoot, "efgh.default");
+        const snapUniqueDir = context.path.join(snapRoot, "ijkl.default");
+        for (const dir of [regularDir, snapDir, snapUniqueDir]) {
+          yield* fileSystem.makeDirectory(dir, { recursive: true });
+          yield* writeFirefoxCookieDatabase(context.path.join(dir, "cookies.sqlite"), 0, 0);
+        }
+        yield* fileSystem.writeFileString(
+          context.path.join(regularRoot, "profiles.ini"),
+          "[Profile0]\nName=Personal\nIsRelative=1\nPath=abcd.default\n",
+        );
+        yield* fileSystem.writeFileString(
+          context.path.join(snapRoot, "profiles.ini"),
+          [
+            "[Profile0]\nName=Personal\nIsRelative=1\nPath=efgh.default\n",
+            "[Profile1]\nName=Work\nIsRelative=1\nPath=ijkl.default\n",
+          ].join("\n"),
+        );
+
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory: "abcd.default", name: "Personal", cookieCount: 0 },
+          { directory: snapDir, name: "Personal (Snap)", cookieCount: 0 },
+          { directory: snapUniqueDir, name: "Work", cookieCount: 0 },
+        ]);
+        assert.equal(
+          yield* resolveCookieDatabase(firefox, context, "abcd.default"),
+          context.path.join(regularDir, "cookies.sqlite"),
+        );
+        assert.equal(
+          yield* resolveCookieDatabase(firefox, context, snapDir),
+          context.path.join(snapDir, "cookies.sqlite"),
+        );
+
+        // An existing profile already named "Personal (Snap)" must not collide with the suffix.
+        const regularLabelDir = context.path.join(regularRoot, "mnop.default");
+        yield* fileSystem.makeDirectory(regularLabelDir, { recursive: true });
+        yield* writeFirefoxCookieDatabase(
+          context.path.join(regularLabelDir, "cookies.sqlite"),
+          0,
+          0,
+        );
+        yield* fileSystem.writeFileString(
+          context.path.join(regularRoot, "profiles.ini"),
+          [
+            "[Profile0]\nName=Personal\nIsRelative=1\nPath=abcd.default\n",
+            "[Profile1]\nName=Personal (Snap)\nIsRelative=1\nPath=mnop.default\n",
+          ].join("\n"),
+        );
+
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory: "abcd.default", name: "Personal", cookieCount: 0 },
+          { directory: "mnop.default", name: "Personal (Snap)", cookieCount: 0 },
+          { directory: snapDir, name: "Personal (Snap, efgh.default)", cookieCount: 0 },
+          { directory: snapUniqueDir, name: "Work", cookieCount: 0 },
+        ]);
+
+        // An absolute IsRelative=0 entry pointing to the Snap directory deduplicates cleanly.
+        yield* fileSystem.writeFileString(
+          context.path.join(regularRoot, "profiles.ini"),
+          `[Profile0]\nName=Personal\nIsRelative=0\nPath=${snapDir}\n`,
+        );
+        yield* fileSystem.writeFileString(
+          context.path.join(snapRoot, "profiles.ini"),
+          "[Profile0]\nName=Personal\nIsRelative=1\nPath=efgh.default\n",
+        );
+
+        assert.deepEqual(yield* listSourceProfiles(firefox, context), [
+          { directory: snapDir, name: "Personal", cookieCount: 0 },
+        ]);
+      }),
+    ),
+  );
 });
 
 describe("listSourceProfiles Firefox fallback", () => {
