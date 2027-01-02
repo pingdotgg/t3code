@@ -1396,8 +1396,11 @@ export const layerWithOptions = (
           status: releaseStatusFor(input.reason),
           ...(providerSession.extensionStatuses === undefined ? {} : { extensionStatuses: [] }),
           updatedAt: now,
+          // Idle threads share this record, and each turn that failed has its own error.
           lastError:
-            input.reason === "runtime_error" ? (input.detail ?? "Provider runtime failed.") : null,
+            input.reason === "runtime_error" && !input.entry.supportsMultipleProviderThreads
+              ? (input.detail ?? "Provider runtime failed.")
+              : null,
         };
         // The scope close runs outside the open lock, so the id may have reopened meanwhile. The
         // projection keeps one status per session id: only the latest open records its release,

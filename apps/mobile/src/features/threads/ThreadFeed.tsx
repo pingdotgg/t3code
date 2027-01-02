@@ -327,7 +327,7 @@ import {
   type ThreadHistoryAutoLoadViewport,
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import type { ThreadContentPresentation } from "@t3tools/client-runtime/thread-connection-status";
 import {
   resolveThreadFeedReflowAnchor,
   type ThreadFeedReflowAnchor,

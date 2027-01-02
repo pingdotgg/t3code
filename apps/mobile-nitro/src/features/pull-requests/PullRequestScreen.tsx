@@ -1,3 +1,4 @@
+import { pullRequestFallbackEnvironment } from "@t3tools/client-runtime/pull-request-environment-fallback";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -26,7 +27,7 @@ import {
 import { executeAtomQuery, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { pullRequestArtifactDocument } from "@t3tools/shared/pullRequestArtifact";
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestActivity,
   PullRequestComment,
@@ -76,6 +77,8 @@ import {
 } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
+import { workspaceConnections } from "../../state/threadList.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
   commandError,
@@ -86,7 +89,7 @@ import {
 } from "../../state/forge.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { projectAtomOrNone } from "../../state/threads.ts";
+import { environmentProjects, projectAtomOrNone } from "../../state/threads.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { type MenuItem, NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -798,6 +801,26 @@ function useMaintainerEdits(
   };
 }
 
+/** apps/mobile's usePullRequestEnvironmentFallback: moves the open screen to a machine that answers. */
+function useEnvironmentFallback(params: DetailRoutes["PullRequest"]) {
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const focused = useIsFocused();
+  const projects = useAtomValue(environmentProjects.projectsAtom);
+  const ready = useAtomValue(workspaceConnections.isReadyAtom);
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const fallback =
+    ready && focused ? pullRequestFallbackEnvironment(params, projects, environments) : null;
+  const environmentId = fallback?.environmentId;
+  const projectId = fallback?.projectId;
+  useEffect(() => {
+    if (environmentId === undefined || projectId === undefined) return;
+    navigation.setParams({
+      environmentId: EnvironmentId.make(environmentId),
+      projectId: ProjectId.make(projectId),
+    });
+  }, [environmentId, projectId, navigation]);
+}
+
 export function PullRequestScreen() {
   const theme = useTheme();
   const m = useMessages();
@@ -805,6 +828,7 @@ export function PullRequestScreen() {
   const embedWidth = useTimelineEmbedWidth();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequest"];
+  useEnvironmentFallback(params);
   const target = useMemo(() => pullRequestTarget(params), [params]);
   const detailResult = useAtomValue(pullRequests.detail(target));
   const activityResult = useAtomValue(pullRequests.activity(target));
