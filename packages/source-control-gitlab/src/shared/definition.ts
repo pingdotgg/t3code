@@ -12,11 +12,31 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { gitLabMediaUrl, isGitLabProjectRelativePath } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^glab\s+mr\s+checkout\s+(.+)$/i;
+
+function checkoutCommandArgument(input: string) {
+  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (arg === "-f" || arg === "--force") continue;
+    if (/^(?:-b|--branch|-u|--set-upstream-to|--worktree)$/.test(arg)) {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
+    if (/^--(?:branch|set-upstream-to|worktree)=/.test(arg)) continue;
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/(?!groups\/)[^/?#\s]+(?:\/[^/?#\s]+)+\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
 
@@ -120,7 +140,7 @@ export const definition = defineSourceControl({
   reviewSummaryRequired: () => false,
   // Activity can lack the viewer’s approval note, so the header cannot infer whether to offer approval.
   omitsReviewVerdicts: true,
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
   changeRequestHeadRef: (number) => `refs/merge-requests/${number}/head`,

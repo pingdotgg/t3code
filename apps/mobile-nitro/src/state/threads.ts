@@ -527,22 +527,6 @@ export function sendMessage(
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
 }
 
-/** Marks the thread seen so its row stops showing an unseen completion. */
-export function visitThread(input: {
-  readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
-}) {
-  return runAtomCommand(
-    appAtomRegistry,
-    threadEnvironment.visit,
-    {
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId, visitedAt: new Date().toISOString(), opened: true },
-    },
-    { reportFailure: false },
-  );
-}
-
 /**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while
  * the push animates. Returns the release; the screen's own readers keep it alive once mounted.
