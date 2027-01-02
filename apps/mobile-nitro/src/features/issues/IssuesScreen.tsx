@@ -10,6 +10,7 @@ import {
   issueProjectChoiceKey,
   issueProjectChoices,
   type IssueProjectFilter,
+  issueSearchQuery,
 } from "@t3tools/client-runtime/issue-list";
 import { issueKeyIncludesScope } from "@t3tools/client-runtime/issue-presentation";
 import type { MergedIssueList } from "@t3tools/client-runtime/state/issues";
@@ -528,7 +529,7 @@ export function IssuesScreen() {
           setFilters({ labels: view.labels, assignee: view.assignee });
           const viewQuery = view.query.trim();
           searchField.setText(viewQuery);
-          setQuery(viewQuery);
+          setQuery(issueSearchQuery(viewQuery));
           resetPages();
         }}
       />
@@ -671,7 +672,7 @@ export function IssuesScreen() {
             placeholder: m(msg("Search issues")),
             field: searchField,
             onChange: (text) => {
-              setQuery(text.trim());
+              setQuery(issueSearchQuery(text));
               resetPages();
             },
           }}
