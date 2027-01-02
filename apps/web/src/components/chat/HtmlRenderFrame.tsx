@@ -5,12 +5,14 @@ import {
   clampHtmlRenderFitHeight,
   HTML_RENDER_COLUMN_WIDTH,
   HTML_RENDER_FULLSCREEN_PARAM,
+  HTML_RENDER_KEY_PORT_PARAM,
   HTML_RENDER_MAX_FIT_HEIGHT,
   HTML_RENDER_SELECTION_PARAM,
   htmlRenderFileName,
   htmlRenderFitHeight,
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
+import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, Var } from "gt-react";
 import { Maximize2Icon } from "lucide-react";
 import { type ComponentProps, useEffect, useState } from "react";
@@ -26,16 +28,26 @@ import { readRenderHeights, rememberRenderHeight, renderHeightKey } from "./html
 import { HtmlRenderDialog } from "./HtmlRenderDialog";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
 import { observeResize } from "~/lib/observeResize";
+import { isMacPlatform } from "~/lib/utils";
+import { serverEnvironment } from "~/state/server";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 
-function previewSrc(url: string, fullscreen: boolean) {
+function previewSrc(url: string, fullscreen: boolean, keyPort: boolean) {
   const src = new URL(url, window.location.href);
   src.searchParams.set(HTML_RENDER_SELECTION_PARAM, "");
+  if (keyPort) src.searchParams.set(HTML_RENDER_KEY_PORT_PARAM, "");
   if (fullscreen) src.searchParams.set(HTML_RENDER_FULLSCREEN_PARAM, "");
   return src.href;
 }
+
+// On an older server a page could pose as the key port's script. Only macOS needs the port.
+const useKeyPort = (environmentId: EnvironmentId) =>
+  useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
+    (config) => config?.environment.capabilities.htmlRenderKeyPort === true,
+  ) && isMacPlatform(navigator.platform);
 
 /** The full-screen page. One that a dropped connection left unfinished loads again afterwards. */
 function ExpandedHtmlRender(
@@ -45,11 +57,12 @@ function ExpandedHtmlRender(
   },
 ) {
   const { environmentId, resource, ...dialog } = props;
+  const keyPort = useKeyPort(environmentId);
   const { assetUrl, reconnects } = useOpenAssetUrlState(environmentId, resource);
   const [page, setPage] = useState({ src: props.src, reconnects });
   const [completeSrc, setCompleteSrc] = useState<string | null>(null);
   if (page.reconnects !== reconnects && page.src !== completeSrc && assetUrl._tag === "Success") {
-    setPage({ src: previewSrc(assetUrl.url, true), reconnects });
+    setPage({ src: previewSrc(assetUrl.url, true, keyPort), reconnects });
   }
   return (
     <HtmlRenderDialog {...dialog} src={page.src} onComplete={() => setCompleteSrc(page.src)} />
@@ -67,6 +80,7 @@ export function HtmlRenderFrame(props: {
   readonly onFullscreenChange?: (fullscreen: boolean) => void;
 }) {
   const gt = useGT();
+  const keyPort = useKeyPort(props.environmentId);
   const { attachmentId, title } = props.htmlRender;
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const observeBox = (box: HTMLDivElement) => {
@@ -114,7 +128,7 @@ export function HtmlRenderFrame(props: {
       {src !== null ? (
         <>
           <HtmlRenderDocument
-            src={previewSrc(src, false)}
+            src={previewSrc(src, false, keyPort)}
             title={title}
             threadRef={props.threadRef}
             onAskInSideChat={props.onAskInSideChat}
@@ -147,7 +161,7 @@ export function HtmlRenderFrame(props: {
                         ? src
                         : await refresh().catch(() => null);
                     if (url !== null) {
-                      setExpandedSrc(previewSrc(url, true));
+                      setExpandedSrc(previewSrc(url, true, keyPort));
                     } else
                       toastManager.add({
                         type: "error",
