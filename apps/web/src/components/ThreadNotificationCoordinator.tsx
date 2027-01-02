@@ -8,6 +8,7 @@ import {
 import { resolveThreadAlertKinds } from "@t3tools/client-runtime/state/thread-alert-kinds";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import type { AnyRouter } from "@tanstack/react-router";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
@@ -46,6 +47,7 @@ import {
   threadNotificationTag,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import { resolveThreadLastVisitedAt } from "./Sidebar.logic";
 import { resolveBackgroundThreadRequest } from "./backgroundThreadAnnouncement";
 import {
   resolveThreadListStatus,
@@ -175,8 +177,18 @@ export function startThreadNotifications(
     if (active.threadId === thread.id) return true;
     return thread.lineage.sideChat === true && activePanelThreadId() === thread.id;
   };
-  const visitedAtMs = (thread: EnvironmentThreadShell) =>
-    thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
+  const visitedAtMs = (thread: EnvironmentThreadShell) => {
+    const lastVisitedAt = resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      useUiStateStore.getState().threadLastVisitedAtById[
+        scopedThreadKey({ environmentId: thread.environmentId, threadId: thread.id })
+      ],
+    );
+    const parsed = lastVisitedAt ? Date.parse(lastVisitedAt) : Number.NEGATIVE_INFINITY;
+    return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+  };
+  const isCompletionVisited = (state: NotificationState) =>
+    state.completedAt !== null && visitedAtMs(state.thread) >= state.completedAt;
   const forgetNotification = (tag: string, notification: PendingNotification) => {
     if (pending.get(tag)?.notification !== notification) return;
     pending.delete(tag);
@@ -485,6 +497,7 @@ export function startThreadNotifications(
       (document.visibilityState === "visible" && document.hasFocus())
     )
       return;
+    const visitedAt = visitedAtMs(thread);
     const input = {
       tag: threadNotificationTag(environmentId, thread.id),
       environmentId,
@@ -492,7 +505,7 @@ export function startThreadNotifications(
       sideChatParentId: thread.lineage.sideChat ? thread.lineage.parentThreadId : null,
       title,
       body: thread.title,
-      visitedAtMs: thread.lastVisitedAt ? visitedAtMs(thread) : null,
+      visitedAtMs: Number.isFinite(visitedAt) ? visitedAt : null,
       completion: kind === "completion",
     };
     if (!nativeNotifications) return presentBrowserNotification(input);
@@ -632,6 +645,7 @@ export function startThreadNotifications(
         quiet:
           state.raw.latestRunStopRequested === true ||
           state.raw.latestRunQuiet === true ||
+          isCompletionVisited(state) ||
           !inSidebarScope(environmentId, state.thread),
         snoozed: isSnoozedForNotification(state.thread, state.completedAt, now),
       });
@@ -647,12 +661,25 @@ export function startThreadNotifications(
       gate: createThreadNotificationGate<ThreadId>((threadId, gateKind) => {
         const state = entry.previous.get(threadId);
         if (!state) return;
+        const stateVisitedAtMs = visitedAtMs(state.thread);
+        if (
+          gateKind === "completion" &&
+          state.completedAt !== null &&
+          stateVisitedAtMs >= state.completedAt
+        ) {
+          return;
+        }
         // A run that ended on blocked tool calls alerts like a finished one, but asks for the user.
         const kind = hasUnseenPermissionDenial(state.thread) ? "input" : gateKind;
         void getMessages().then((m) => {
           if (watched.get(environmentId) !== entry) return;
           const current = entry.previous.get(threadId);
-          if (current && visitedAtMs(current.thread) <= visitedAtMs(state.thread)) {
+          if (
+            current &&
+            visitedAtMs(current.thread) <= stateVisitedAtMs &&
+            (gateKind !== "completion" ||
+              (!isCompletionVisited(current) && current.completedAt === state.completedAt))
+          ) {
             present(environmentId, state, kind, m);
           }
         });
