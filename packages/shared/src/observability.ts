@@ -629,7 +629,7 @@ export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
  * Stall diagnostics: recent span activity, written by the local file tracer and read by the
  * event-loop monitor when a stall is detected, because the trace file rotates out before anyone
  * can look at it. The in-flight map is the truth for spans still running; the ring keeps ended
- * history, and a slot it recycles never hides a running span.
+ * history, and a span whose slot it recycles is put back when it completes.
  */
 export interface RecentSpanActivity {
   readonly name: string;
@@ -642,6 +642,8 @@ interface RecentSpanRingEntry {
   readonly name: string;
   readonly startedAtMs: number;
   endedAtMs: number | undefined;
+  /** Ring slot while the history ring holds the entry, undefined once recycled. */
+  ringSlot: number | undefined;
 }
 
 const RECENT_SPAN_RING_CAPACITY = 256;
@@ -656,10 +658,14 @@ export const noteSpanStart = (name: string, spanId: string, startedAtMs: number)
     name,
     startedAtMs,
     endedAtMs: undefined,
+    ringSlot: undefined,
   };
   if (recentSpanRing.length < RECENT_SPAN_RING_CAPACITY) {
+    entry.ringSlot = recentSpanRing.length;
     recentSpanRing.push(entry);
   } else {
+    recentSpanRing[recentSpanCursor]!.ringSlot = undefined;
+    entry.ringSlot = recentSpanCursor;
     // The slot may hold a span still in flight; its map entry keeps it visible.
     recentSpanRing[recentSpanCursor] = entry;
   }
@@ -674,32 +680,47 @@ export const noteSpanStart = (name: string, spanId: string, startedAtMs: number)
 
 export const noteSpanEnd = (spanId: string, endedAtMs: number): void => {
   const entry = recentSpanInFlight.get(spanId);
-  if (entry !== undefined) {
-    entry.endedAtMs = endedAtMs;
-    recentSpanInFlight.delete(spanId);
+  if (entry === undefined) return;
+  entry.endedAtMs = endedAtMs;
+  recentSpanInFlight.delete(spanId);
+  if (entry.ringSlot === undefined) {
+    // The history ring recycled the slot while the span ran; a completed span still belongs
+    // in the record, and the monitor can query a stall up to a sampling interval later.
+    const replaced = recentSpanRing[recentSpanCursor]!;
+    replaced.ringSlot = undefined;
+    entry.ringSlot = recentSpanCursor;
+    recentSpanRing[recentSpanCursor] = entry;
+    recentSpanCursor = (recentSpanCursor + 1) % RECENT_SPAN_RING_CAPACITY;
   }
 };
 
 /**
- * Spans for a stall record: spans still running when the gap closed, newest first, capped at
- * half the limit (the cap sheds the oldest first), plus every ended span that overlapped the
- * `[fromMs, toMs]` window, newest first, capped at `limit`.
+ * Spans for a stall record: spans running when the gap closed — still open, or completed
+ * after `toMs` — newest first, capped at half the limit, then ended spans that overlapped
+ * the window, newest first, capped at `limit`.
  */
 export const recentSpanActivity = (
   fromMs: number,
   toMs: number,
   limit: number,
 ): Array<RecentSpanActivity> => {
-  const inFlight = [...recentSpanInFlight.values()]
-    .filter((entry) => entry.startedAtMs <= toMs)
-    .sort((a, b) => b.startedAtMs - a.startedAtMs)
-    .slice(0, Math.ceil(limit / 2));
-  const ended = recentSpanRing.filter(
-    (entry) =>
-      entry.endedAtMs !== undefined && entry.startedAtMs <= toMs && entry.endedAtMs >= fromMs,
-  );
-  ended.sort((a, b) => b.startedAtMs - a.startedAtMs);
-  return [...inFlight, ...ended].slice(0, limit);
+  const runningAtClose: Array<RecentSpanRingEntry> = [];
+  const endedInWindow: Array<RecentSpanRingEntry> = [];
+  // A span lives in the in-flight map, the ring, or both; classify each span once.
+  const seen = new Set<RecentSpanRingEntry>();
+  const consider = (entry: RecentSpanRingEntry) => {
+    if (seen.has(entry)) return;
+    seen.add(entry);
+    if (entry.startedAtMs > toMs) return;
+    if (entry.endedAtMs === undefined || entry.endedAtMs > toMs) runningAtClose.push(entry);
+    else if (entry.endedAtMs >= fromMs) endedInWindow.push(entry);
+  };
+  for (const entry of recentSpanInFlight.values()) consider(entry);
+  for (const entry of recentSpanRing) consider(entry);
+  runningAtClose.sort((a, b) => b.startedAtMs - a.startedAtMs);
+  runningAtClose.length = Math.min(runningAtClose.length, Math.ceil(limit / 2));
+  endedInWindow.sort((a, b) => b.startedAtMs - a.startedAtMs);
+  return [...runningAtClose, ...endedInWindow].slice(0, limit);
 };
 
 class LocalFileSpan implements Tracer.Span {

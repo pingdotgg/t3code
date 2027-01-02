@@ -103,6 +103,9 @@ describe("recentSpanActivity", () => {
     const snapshot = recentSpanActivity(100_000, 100_500, 300);
     assert.ok(snapshot.some((entry) => entry.name === "blocked"));
     noteSpanEnd("id-wrap", 100_600);
+    // It completed after the gap closed, so it was still running then and stays in the
+    // record even though the ring recycled its slot while it ran.
+    assert.ok(recentSpanActivity(100_000, 100_500, 300).some((entry) => entry.name === "blocked"));
   });
 
   it("caps the in-flight share so ended spans still show", () => {
