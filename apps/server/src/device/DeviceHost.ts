@@ -113,6 +113,8 @@ export interface DeviceOperations {
       readonly detail: string | undefined;
       /** Some Android virtual devices could not be listed; the rest are. */
       readonly androidDiscoveryIncomplete?: boolean;
+      /** Apple Watch simulators could not be listed; the last known ones stay listed. */
+      readonly watchSimulatorsUnlisted?: boolean;
       /** Platforms that could not be listed; their last known devices stay listed. */
       readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
     },

@@ -678,12 +678,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
 
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* ready.devices.list;
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      watchSimulatorsUnlisted,
+      incompletePlatforms,
+    } = yield* ready.devices.list;
     return {
       devices: devices.map((device): DeviceSummary => ({ ...device, hostId: ready.hostId })),
       detail,
       androidDiscoveryIncomplete,
+      watchSimulatorsUnlisted,
       incompletePlatforms: incompletePlatforms ?? [],
     };
   });
@@ -698,12 +704,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const before = new Set(startState.sessions.map(sessionKey));
     const startedAt = listingRevisions.get(ready.hostId) ?? 0;
     const listingStart = ++listingStarts;
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* fetchDevices(ready).pipe(
-        Effect.tapError((error) =>
-          host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
-        ),
-      );
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      watchSimulatorsUnlisted,
+      incompletePlatforms,
+    } = yield* fetchDevices(ready).pipe(
+      Effect.tapError((error) =>
+        host ? recordListingFailure(host, error.message, startedAt) : Effect.void,
+      ),
+    );
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
       Effect.gen(function* () {
@@ -732,7 +743,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           devices: [
             ...state.devices.filter(
               (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
+                device.hostId !== ready.hostId ||
+                incompletePlatforms.includes(device.platform) ||
+                (watchSimulatorsUnlisted && device.version.startsWith("watchOS ")),
             ),
             ...devices
               .filter((device) => !incompletePlatforms.includes(device.platform))
