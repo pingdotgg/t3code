@@ -875,9 +875,6 @@ it.layer(
       const stopOther = yield* attach("other", "second");
       yield* Effect.addFinalizer(() => Effect.sync(() => (stopSecond(), stopOther())));
       const [shared, other] = ptyAdapter.processes;
-      for (const process of ptyAdapter.processes) {
-        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
-      }
       const modeReply = "\x1b[?12;2$y";
       const write = (terminalId: string, viewerId: string, data: string, reply?: boolean) =>
         manager.write(
@@ -892,22 +889,63 @@ it.layer(
       expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
       expect(other!.writes).toEqual([modeReply]);
 
-      // A suspended phone stays attached but silent, so the next viewer to answer takes over.
-      const takeover = "\x1b[?12;1$y";
-      yield* TestClock.adjust("10 seconds");
-      yield* write(DEFAULT_TERMINAL_ID, "second", takeover, true);
-      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
-      expect(shared!.writes.splice(2)).toEqual([takeover]);
-      yield* TestClock.adjust("10 seconds");
-      yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
-      expect(shared!.writes.splice(2)).toEqual([modeReply]);
-
       stopFirst();
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       expect(shared!.writes).toEqual([modeReply, "iHELLO", modeReply]);
-    }).pipe(Effect.provide(TestClock.layer())),
+    }),
+  );
+
+  // A phone answers too, but it can be suspended at any time while it stays attached.
+  it.effect("passes on one answer per query when a phone shares the PTY", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const attach = (viewerId: string) =>
+        manager.attachStream(openInput(), () => Effect.void, undefined, viewerId);
+      const phone = (data: string) =>
+        manager.write({ ...target, data, replyUnlessAnswered: true }, "phone");
+      const web = (viewerId: string, data: string) =>
+        manager.write({ ...target, data, reply: true }, viewerId);
+      const stopPhone = yield* attach("phone");
+      const process = ptyAdapter.processes[0]!;
+      const ask = Effect.fnUntraced(function* (data: string) {
+        const seen = yield* Deferred.make<void>();
+        const stop = yield* manager.subscribe((event) =>
+          event.type === "output" && event.data === data
+            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+        process.emitData(data);
+        yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+      });
+      const cursorQuery = "\x1b[6n";
+      const grid = "\x1b[8;25;81t";
+
+      yield* ask(cursorQuery);
+      yield* phone("\x1b[1;1R");
+      const stopDesktop = yield* attach("desktop");
+      const stopBrowser = yield* attach("browser");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => (stopPhone(), stopDesktop(), stopBrowser())),
+      );
+
+      // The phone is suspended, then wakes up and answers late.
+      yield* ask(cursorQuery);
+      yield* web("desktop", "\x1b[2;1R");
+      yield* web("browser", "\x1b[2;2R");
+      yield* phone("\x1b[2;3R");
+      expect(process.writes).toEqual(["\x1b[1;1R", "\x1b[2;1R"]);
+
+      // The phone is first; its batch keeps the size report only it can send.
+      yield* ask("\x1b[?12$p\x1bP$qr\x1b\\");
+      yield* phone("\x1b[?12;2$y\x1bP1$r0m\x1b\\");
+      yield* web("desktop", "\x1b[?12;2$y");
+      yield* web("desktop", "\x1bP1$r0m\x1b\\");
+      yield* phone(`\x1b[2;4R${grid}`);
+      expect(process.writes.slice(2)).toEqual(["\x1b[?12;2$y\x1bP1$r0m\x1b\\", grid]);
+    }),
   );
 
   // Unanswered, PowerShell reads the commands typed later as the answer.
@@ -960,34 +998,6 @@ it.layer(
       yield* Deferred.await(programSeen);
       yield* Effect.yieldNow;
       expect(yield* Queue.size(writes)).toBe(0);
-    }),
-  );
-
-  it.effect("filters each reply sequence independently inside a batched write", () =>
-    Effect.gen(function* () {
-      const { manager, ptyAdapter } = yield* createManager();
-      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
-      const attach = (id: string) =>
-        manager.attachStream(openInput(), () => Effect.void, undefined, id);
-      const reply = (id: string, data: string) =>
-        manager.write({ ...target, data, reply: true }, id);
-      const cursor = "\x1b[1;1R";
-      const decrqss = "\x1bP1$r0m\x1b\\";
-      const resize = "\x1b[48;25;81;400;648t";
-      const grid = "\x1b[8;25;81t";
-      const cell = "\x1b[6;16;8t";
-      const stopWeb = yield* attach("web");
-      const stopPhone = yield* attach("phone");
-      const stopTablet = yield* attach("tablet");
-      yield* Effect.addFinalizer(() => Effect.sync(() => (stopWeb(), stopPhone(), stopTablet())));
-      // First viewer claims resize and size owners independently without claiming cursor replies.
-      yield* reply("phone", resize + grid);
-      yield* reply("tablet", resize + grid);
-      yield* reply("web", resize + cursor);
-      // Existing cursor owner still lets another viewer's batched size reply through.
-      yield* reply("phone", cursor + decrqss + cell);
-      yield* reply("tablet", decrqss + grid + cell);
-      expect(ptyAdapter.processes[0]!.writes).toEqual([resize + grid, cursor, cell]);
     }),
   );
 
@@ -3111,7 +3121,7 @@ it.layer(
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
-  // Older mobile terminals answer queries with ordinary writes.
+  // Older mobile terminals answer queries with ordinary writes, not marked replies.
   it.effect("does not resend a query another viewer answered with an unmarked write", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
@@ -3169,56 +3179,6 @@ it.layer(
       recovered.push(...(yield* pullUntil(web, output("done"))));
       expect(recovered.some(output(query))).toBe(false);
     }),
-  );
-
-  it.effect.each([
-    { queryOwner: "web", resent: true },
-    { queryOwner: "mobile", resent: false },
-  ])(
-    "a marked batch leaves a missed query to resend when $queryOwner answers queries: $resent",
-    ({ queryOwner, resent }) =>
-      Effect.gen(function* () {
-        const { manager, ptyAdapter } = yield* createManager(5, { historyByteLimit: 1024 });
-        const input = openInput();
-        yield* manager.open(input);
-        const process = ptyAdapter.processes[0]!;
-        const query = "\u001b]11;?\u001b\\";
-        const cursor = "\x1b[1;1R";
-        const grid = "\x1b[8;25;81t";
-        const isOutput = (text: string) => (event: TerminalAttachStreamEvent) =>
-          event.type === "output" && event.data.includes(text);
-        const pullUntil = Effect.fnUntraced(function* <E>(
-          pull: Effect.Effect<ReadonlyArray<TerminalAttachStreamEvent>, E>,
-          done: (event: TerminalAttachStreamEvent) => boolean,
-        ) {
-          const events: TerminalAttachStreamEvent[] = [];
-          while (!events.some(done)) events.push(...(yield* pull));
-          return events;
-        });
-        const reply = (viewerId: string, data: string) =>
-          manager.write(
-            { threadId: input.threadId, terminalId: input.terminalId, data, reply: true },
-            viewerId,
-          );
-
-        const web = yield* Stream.toPull(manager.attachOutputStream(input, "web"));
-        yield* pullUntil(web, (event) => event.type === "snapshot");
-        const mobile = yield* Stream.toPull(manager.attachOutputStream(input, "mobile"));
-        yield* pullUntil(mobile, (event) => event.type === "snapshot");
-
-        yield* reply(queryOwner, cursor);
-        process.emitData(query);
-        yield* pullUntil(mobile, isOutput(query));
-
-        yield* reply("mobile", cursor + grid);
-
-        // Overflow web before it pulls the query so recovery depends on omittedQueries.
-        yield* publishPastOutputBudget(manager, process);
-        const recovered = yield* pullUntil(web, (event) => event.type === "snapshot");
-        process.emitData("done");
-        recovered.push(...(yield* pullUntil(web, isOutput("done"))));
-        expect(recovered.some(isOutput(query))).toBe(resent);
-      }),
   );
 
   it.effect.each([

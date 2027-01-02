@@ -29,7 +29,6 @@ import {
   TerminalResizeError,
   TerminalSessionLookupError,
   TerminalWriteError,
-  splitTerminalReplies,
   type TerminalAttachInput,
   type TerminalAttachStreamEvent,
   type TerminalClearInput,
@@ -140,9 +139,6 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 // Bounds how late a steady command's silent exit or new child is seen.
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
-// Outlasts the lag between two viewers' answers to one query. A suspended phone stays attached
-// until its socket dies, so a silent owner must not block the others for longer.
-const REPLY_OWNER_IDLE_MS = 10_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
@@ -250,9 +246,9 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
-     * Each PTY elects separate owners for resize reports, size queries and other replies.
-     * An idle owner yields to the next viewer that answers. Detached viewers cannot reply;
-     * identity-free writes do not claim ownership.
+     * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
+     * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
+     * Mobile replies never claim it. Any reply to a query another viewer answered is dropped.
      */
     readonly write: (
       input: TerminalWriteInput,
@@ -370,6 +366,8 @@ interface TerminalSessionState {
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
   omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
+  /** Recent queries that reached several viewers, to recognise a second answer. */
+  sharedQueries: SharedQuery[];
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -393,6 +391,12 @@ interface TerminalSessionState {
   startupError: string | null;
 }
 
+interface SharedQuery {
+  readonly sequence: number;
+  readonly kind: string;
+  answeredBy?: string;
+}
+
 interface TerminalGrid {
   readonly cols: number;
   readonly rows: number;
@@ -402,10 +406,7 @@ interface TerminalGrid {
 interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
-  /** When its last reply of each kind it owns was accepted. */
-  answersQueries?: number | undefined;
-  answersSizeQueries?: number | undefined;
-  reportsResize?: number | undefined;
+  answersQueries: boolean;
   /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
@@ -680,6 +681,57 @@ function recordOmittedQueries(session: TerminalSessionState, sequence: number, d
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
+}
+
+const QUERY_KINDS: ReadonlyArray<{
+  readonly kind: string;
+  readonly query: RegExp;
+  readonly reply: RegExp;
+}> = [
+  { kind: "cursor", query: /^\x1b\[\??6n$/, reply: /^\x1b\[\??[\d;]+R$/ },
+  { kind: "status", query: /^\x1b\[5n$/, reply: /^\x1b\[[03]n$/ },
+  { kind: "attributes", query: /^\x1b\[[>=]?[\d;]*c$/, reply: /^\x1b(?:\[[?>][\d;]*c$|P!\|)/ },
+  { kind: "mode", query: /^\x1b\[\??\d+\$p$/, reply: /^\x1b\[\??\d+;\d+\$y$/ },
+  { kind: "keyboard", query: /^\x1b\[\?u$/, reply: /^\x1b\[\?\d+u$/ },
+  { kind: "version", query: /^\x1b\[>\d*q$/, reply: /^\x1bP>\|/ },
+  { kind: "setting", query: /^\x1bP\$q/, reply: /^\x1bP[01]\$r/ },
+  { kind: "capability", query: /^\x1bP\+q/, reply: /^\x1bP[01]\+r/ },
+  { kind: "color", query: /^\x1b\](?:4|1[0-2]);.*\?/s, reply: /^\x1b\](?:4;\d+|1[0-2]);rgb:/ },
+];
+
+function recordSharedQueries(
+  session: TerminalSessionState,
+  sequence: number,
+  queries: ReadonlyArray<string>,
+) {
+  for (const { kind, query } of QUERY_KINDS) {
+    if (queries.some((data) => query.test(data))) session.sharedQueries.push({ sequence, kind });
+  }
+  session.sharedQueries.splice(0, session.sharedQueries.length - MAX_SHARED_QUERIES);
+}
+
+/** Removes the replies in `data` whose query another viewer already answered. */
+function dropAnsweredReplies(
+  session: TerminalSessionState,
+  viewerId: string,
+  delivered: number,
+  data: string,
+): string {
+  if (session.sharedQueries.length === 0) return data;
+  // Android batches replies. ESC \ ends one; any other ESC starts the next.
+  return data
+    .split(/(?=\x1b(?!\\))/)
+    .filter((reply) => {
+      const kind = QUERY_KINDS.find((entry) => entry.reply.test(reply))?.kind;
+      const asked = session.sharedQueries.filter(
+        (query) => query.kind === kind && query.sequence <= delivered,
+      );
+      const answeredBy = asked.at(-1)?.answeredBy;
+      if (answeredBy !== undefined && answeredBy !== viewerId) return false;
+      for (const query of asked) query.answeredBy ??= viewerId;
+      return true;
+    })
+    .join("");
 }
 
 /**
@@ -1774,6 +1826,7 @@ const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))
 const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
+const MAX_SHARED_QUERIES = 64;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const CURSOR_QUERY = "\u001b[6n";
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
@@ -2899,7 +2952,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, behindStreams: 0 });
+      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
     }
   };
 
@@ -2915,45 +2968,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return true;
   };
 
-  // Web Ghostty reports resizes in mode 2048 even without the callback for XTWINOPS queries.
-  const replyOwnerKey = (data: string) => {
-    const size = /^\x1b\[([4689]|48);[\d;]+t$/.exec(data);
-    if (!size) return "answersQueries";
-    return size[1] === "48" ? "reportsResize" : "answersSizeQueries";
-  };
-
-  // Android batches replies into one write, so each reply in it is elected by its own kind. The first
-  // attached viewer to send a kind owns it until it detaches, falls behind or goes idle and another
-  // viewer answers.
-  const filterQueryReplies = (sessionKey: string, viewerId: string | undefined, data: string) => {
+  // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
+  const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    let accepted = "";
-    let answeredQueries = false;
-    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) {
-      return { data: accepted, answeredQueries };
+    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
+    if (viewer?.answersQueries) return true;
+    for (const other of viewers?.values() ?? []) {
+      if (other.answersQueries && other.behindStreams === 0) return false;
     }
-    const attached = [...(viewers?.values() ?? [])];
-    const now = clock.currentTimeMillisUnsafe();
-    for (const reply of splitTerminalReplies(data)) {
-      const owner = replyOwnerKey(reply);
-      if (viewer?.[owner] === undefined) {
-        const owned = attached.some((other) => {
-          const answeredAt = other[owner];
-          return (
-            answeredAt !== undefined &&
-            other.behindStreams === 0 &&
-            now - answeredAt < REPLY_OWNER_IDLE_MS
-          );
-        });
-        if (owned) continue;
-        for (const other of attached) other[owner] = undefined;
-      }
-      if (viewer) viewer[owner] = now;
-      accepted += reply;
-      answeredQueries ||= owner === "answersQueries";
-    }
-    return { data: accepted, answeredQueries };
+    for (const other of viewers?.values() ?? []) other.answersQueries = false;
+    if (viewer) viewer.answersQueries = true;
+    return true;
   };
 
   // The smallest attached viewer bounds each axis, so every viewer can draw the whole grid.
@@ -3552,6 +3578,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
             recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+            const viewers = terminalViewers.get(toSessionKey(session.threadId, session.terminalId));
+            // A lone viewer cannot answer twice, and its replies skip the check.
+            if (viewers && viewers.size > 1) {
+              recordSharedQueries(session, eventStamp.sequence, omitted);
+            } else {
+              session.sharedQueries = [];
+            }
           }
           // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
           // that attaches later never gets the query, so without one the server answers it.
@@ -3590,6 +3623,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
         session.omittedQueries = [];
+        session.sharedQueries = [];
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -3687,6 +3721,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
       session.omittedQueries = [];
+      session.sharedQueries = [];
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -4352,6 +4387,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
         omittedQueries: [],
+        sharedQueries: [],
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -5002,18 +5038,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    // Older mobile clients send replies as unmarked writes, so any unmarked write may be an answer.
-    const { data, answeredQueries } = input.reply
-      ? filterQueryReplies(sessionKey, viewerId, input.data)
-      : { data: input.data, answeredQueries: true };
-    if (input.reply && !data) return;
-    // A viewer that missed the queries this one was handed must not answer them again.
+    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    const isReply = input.reply === true || input.replyUnlessAnswered === true;
     const delivered =
       viewerId === undefined
         ? undefined
         : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+    const data =
+      isReply && viewerId !== undefined
+        ? dropAnsweredReplies(session, viewerId, delivered?.sequence ?? Infinity, input.data)
+        : input.data;
+    if (isReply && !data) return;
+    // Every viewer's emulator answers the queries it was handed, and older mobile clients send
+    // replies as unmarked writes, so any write retires them; a viewer that missed them must not
+    // answer again.
     if (
-      answeredQueries &&
       delivered !== undefined &&
       session.omittedQueries.length > 0 &&
       (delivered.generation === null || delivered.generation === session.sessionGeneration)
@@ -5041,7 +5080,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     if (
       phase &&
-      (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
+      (viewerId === undefined || input.binary || isReply || (bracketed && input.plainWrite))
     ) {
       return yield* writeError("Invalid split terminal write");
     }
@@ -5079,7 +5118,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           cancelled?: boolean;
         }
       | undefined;
-    if (!input.reply && canonicalLineBytes !== undefined) {
+    if (!isReply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
       // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.

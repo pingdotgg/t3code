@@ -82,26 +82,6 @@ function deferred<T>() {
 }
 
 describe("terminal paste session", () => {
-  it("keeps each response intact across marked writes", async () => {
-    const session = createTerminalPasteSession();
-    session.reset(true);
-    const writes: Array<[string, TerminalWriteInput["plainWrite"], boolean | undefined]> = [];
-    const response = "\x1bP1$r0m\x1b\\";
-    const batch = response.repeat(Math.floor(TERMINAL_WRITE_MAX_LENGTH / response.length));
-    await session.write(
-      batch + response,
-      async (data, phase, reply) => {
-        writes.push([data, phase, reply]);
-        return true;
-      },
-      true,
-    );
-    expect(writes).toEqual([
-      [batch, undefined, true],
-      [response, undefined, true],
-    ]);
-  });
-
   it("keeps a keystroke behind a queued split write", async () => {
     const session = createTerminalPasteSession();
     session.reset(true);

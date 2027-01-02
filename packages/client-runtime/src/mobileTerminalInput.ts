@@ -1,8 +1,6 @@
 import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
 import {
   chunkTerminalWrite,
-  splitTerminalReplies,
-  TERMINAL_WRITE_MAX_LENGTH,
   terminalWritePhase,
   type TerminalWriteInput,
 } from "@t3tools/contracts/terminal";
@@ -86,23 +84,6 @@ type WriteChunk = (
   reply?: boolean,
 ) => Promise<boolean>;
 
-// Android batches Ghostty replies. Never split inside one, since other viewers can type between writes.
-function chunkTerminalReplies(data: string): ReadonlyArray<string> {
-  if (data.length <= TERMINAL_WRITE_MAX_LENGTH) return data ? [data] : [];
-  const chunks: string[] = [];
-  let chunk = "";
-  for (const reply of splitTerminalReplies(data)) {
-    if (reply.length > TERMINAL_WRITE_MAX_LENGTH) continue;
-    if (chunk.length + reply.length > TERMINAL_WRITE_MAX_LENGTH) {
-      chunks.push(chunk);
-      chunk = "";
-    }
-    chunk += reply;
-  }
-  if (chunk) chunks.push(chunk);
-  return chunks;
-}
-
 interface TerminalPasteInput {
   readonly readText: () => Promise<string>;
   readonly write: WriteChunk;
@@ -125,11 +106,11 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     data: string,
     send: WriteChunk,
     isCurrent: () => boolean,
-    kind: "input" | "paste" | "reply",
+    queueSingle: boolean,
   ) => {
-    const chunks = kind === "reply" ? chunkTerminalReplies(data) : chunkTerminalWrite(data);
+    const chunks = chunkTerminalWrite(data);
     // Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
-    const interrupt = kind === "input" && chunks.length === 1 && /[\x03\x04]/.test(data);
+    const interrupt = !queueSingle && chunks.length === 1 && /[\x03\x04]/.test(data);
     if (interrupt) {
       interrupts += 1;
       // Also drop a paste whose clipboard read is still pending.
@@ -141,16 +122,16 @@ export function createTerminalPasteSession(): TerminalPasteSession {
       try {
         for (const [index, chunk] of chunks.entries()) {
           if (!isCurrent() || generation !== interrupts) return;
-          const phase = kind === "reply" ? undefined : terminalWritePhase(index, chunks.length);
+          const phase = terminalWritePhase(index, chunks.length);
           started ||= phase === "start";
-          if (!(await send(chunk, phase, kind === "reply"))) return;
+          if (!(await send(chunk, phase))) return;
         }
         started = false;
       } finally {
         if (started) await send("", "abort");
       }
     };
-    if ((writeTail === null || interrupt) && kind !== "paste" && chunks.length <= 1) return run();
+    if ((writeTail === null || interrupt) && !queueSingle && chunks.length <= 1) return run();
     const pending = (writeTail ?? Promise.resolve()).then(run, run);
     writeTail = pending;
     const clear = () => {
@@ -168,7 +149,13 @@ export function createTerminalPasteSession(): TerminalPasteSession {
     async write(data, send, reply) {
       // Input can arrive before the first attach snapshot sets liveness; the caller gates on running.
       const target = liveTarget;
-      await writeChunks(data, send, () => liveTarget === target, reply ? "reply" : "input");
+      await writeChunks(
+        data,
+        // A split write is typed as one piece, so the server cannot drop replies inside it.
+        (chunk, phase) => send(chunk, phase, reply && phase === undefined),
+        () => liveTarget === target,
+        false,
+      );
     },
 
     async paste({ readText, write, onReadError }) {
@@ -191,7 +178,7 @@ export function createTerminalPasteSession(): TerminalPasteSession {
         return;
       }
 
-      await writeChunks(encodeTerminalPaste(text), write, isCurrent, "paste");
+      await writeChunks(encodeTerminalPaste(text), write, isCurrent, true);
     },
   };
 }

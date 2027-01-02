@@ -680,7 +680,7 @@ function ThreadTerminal(props: {
         terminalId,
         data,
         ...(plainWrite ? { plainWrite } : {}),
-        ...(reply ? { reply } : {}),
+        ...(reply ? { replyUnlessAnswered: true } : {}),
       },
     });
     return result._tag === "Success";
