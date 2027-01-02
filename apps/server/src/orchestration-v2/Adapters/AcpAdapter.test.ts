@@ -1472,11 +1472,18 @@ describe("AcpAdapter", () => {
           .items()
           .flatMap((item) =>
             item.type === "compaction" && item.nativeItemRef?.nativeId === `acp-compaction:${id}`
-              ? [item.summary]
+              ? [[item.status, item.summary]]
               : [],
           );
-        assert.isAtMost(stored.length, 3, id);
-        assert.equal(stored.at(-1), pieces.join(""), id);
+        const ended = id === "failed" ? "failed" : "completed";
+        assert.deepEqual(
+          stored,
+          [
+            ["running", undefined],
+            [ended, pieces.join("")],
+          ],
+          id,
+        );
       }
     }).pipe(Effect.provide(layerTest)),
   );
