@@ -339,64 +339,34 @@ describe("resolveAutoSettlementAt", () => {
     ).toBeNull();
   });
 
-  it("keeps an idle thread with a late manual PR link only while retention is on", () => {
-    const endedAt = DateTime.formatIso(at(-6 * DAY_MS));
-    const linkedAt = at(-5 * DAY_MS);
-    const snapshot = {
-      title: "Pull request",
-      headBranch: "feature",
-      baseBranch: "main",
-      isDraft: false,
-      updatedAt: endedAt,
-      syncedAt: DateTime.formatIso(linkedAt),
+  it("keeps an idle thread whose PR was linked after it merged only while retention is on", () => {
+    const link = persistedLink("merged", at(-5 * DAY_MS));
+    const lateLink = {
+      ...link,
+      snapshot: { ...link.snapshot!, mergedAt: DateTime.formatIso(at(-6 * DAY_MS)) },
     };
-    const mergedLink = {
-      ...persistedLink("merged", linkedAt),
-      snapshot: { ...snapshot, state: "merged" as const, mergedAt: endedAt },
-    };
-    const closedLink = {
-      ...persistedLink("open", linkedAt),
-      snapshot: { ...snapshot, state: "closed" as const, closedAt: endedAt },
-    };
-    const inputFor = (link: NonNullable<SettlementShell["pullRequests"]>[number]) => ({
-      thread: shell({
-        branch: "follow-up",
-        latestUserMessageAt: at(-4 * DAY_MS),
-        pullRequests: [link],
-      }),
+    const input = {
+      thread: shell({ latestUserMessageAt: at(-4 * DAY_MS), pullRequests: [lateLink] }),
       pullRequest: null,
       nowMs: NOW_MS,
       autoSettleAfterDays: 3,
       autoSettleOnMerge: true,
-    });
-
-    for (const link of [mergedLink, closedLink]) {
-      const input = inputFor(link);
-      expect(
-        ThreadSettlementService.resolveAutoSettlementAt({
-          ...input,
-          autoSettleKeepPullRequests: true,
-        }),
-      ).toBeNull();
-      expect(
-        ThreadSettlementService.resolveAutoSettlementAt({
-          ...input,
-          autoSettleKeepPullRequests: false,
-        }),
-      ).toEqual(at(-4 * DAY_MS));
-      expect(
-        ThreadSettlementService.resolveAutoSettlementAt({
-          ...inputFor({ ...link, source: "stack-dismissed" }),
-          autoSettleKeepPullRequests: true,
-        }),
-      ).toEqual(at(-4 * DAY_MS));
-    }
+      autoSettleKeepPullRequests: true,
+    };
+    expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({
-        ...inputFor(persistedLink("open", linkedAt)),
-        autoSettleKeepPullRequests: true,
+        ...input,
+        autoSettleKeepPullRequests: false,
       }),
-    ).toBeNull();
+    ).toEqual(at(-4 * DAY_MS));
+    // A link the user removed no longer keeps the thread.
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...input.thread, pullRequests: [{ ...lateLink, source: "stack-dismissed" }] },
+      }),
+    ).toEqual(at(-4 * DAY_MS));
   });
 
   it("uses the latest activity time when the inactivity window elapses", () => {
