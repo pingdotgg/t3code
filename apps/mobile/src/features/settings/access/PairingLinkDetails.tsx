@@ -61,7 +61,7 @@ export function PairingLinkDetails(props: {
     useAtomValue(createdPairingLinksAtom).find(
       (created) => created.environmentId === environmentId && created.id === link.id,
     )?.credential ?? null;
-  const { canRead, error } = useEnvironmentAccess(environmentId);
+  const { connected, canRead, error } = useEnvironmentAccess(environmentId);
   const options = usePairingShareOptions(environmentId, credential);
   const [optionId, setOptionId] = useState<string | null>(null);
   const option = credential === null ? null : selectPairingShareOption(options, optionId, null);
@@ -122,7 +122,7 @@ export function PairingLinkDetails(props: {
           credential === null
             ? gt`The code is only shown on the device that made it.`
             : gt`Works once, for one device.`,
-          ...(canRead && error === null
+          ...(connected && canRead && error === null
             ? []
             : [gt`It may have been used already. This connection can't tell.`]),
         ].join(" ")}
@@ -137,15 +137,8 @@ export function PairingLinkDetails(props: {
               tintColorClassName="accent-icon-muted"
             />
           }
-          actions={[]}
-          onSelect={() => {}}
         />
-        <SettingsSelectRow
-          label={gt`Label`}
-          value={link.label ?? gt`None`}
-          actions={[]}
-          onSelect={() => {}}
-        />
+        <SettingsSelectRow label={gt`Label`} value={link.label ?? gt`None`} />
         <MatrixListRow
           title={gt`Permissions`}
           value={m(grantedPermissionsLabel(link.scopes))}
@@ -162,7 +155,7 @@ export function PairingLinkDetails(props: {
           }
           onPress={() => setShowsPermissions(!showsPermissions)}
         />
-        <SettingsSelectRow label={gt`Expires`} value={m(left)} actions={[]} onSelect={() => {}} />
+        <SettingsSelectRow label={gt`Expires`} value={m(left)} />
         {option !== null && options.length > 1 ? (
           <SettingsSelectRow
             label={gt`Address`}

@@ -1,5 +1,12 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, ProviderTurnId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  MessageId,
+  NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -11,6 +18,7 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { makeTurnItem } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 
 const driver = ProviderDriverKind.make("codex");
@@ -55,6 +63,7 @@ const control: ProviderAdapter.ProviderAdapterEvent = {
 const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
   beforeCommit: Effect.Effect<void> = Effect.void,
   isViewed?: (threadId: string) => boolean,
+  gatherMillis?: number,
 ) {
   const output = yield* Queue.unbounded<ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>>();
   let current: ProviderAdapter.ProviderAdapterEvent[] = [];
@@ -69,6 +78,7 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
     true,
     undefined,
     isViewed,
+    gatherMillis,
   );
   const process = (raw: ProviderAdapter.ProviderAdapterEvent) =>
     raw.type === "background_work.updated"
@@ -78,6 +88,115 @@ const recordBatches = Effect.fn("test.recordProviderBatches")(function* (
         });
   return { ...coordinator, process, output };
 });
+
+it.effect("only flushes the due or requested thread and drains the rest on shutdown", () =>
+  Effect.gen(function* () {
+    let open = "viewed";
+    const recorder = yield* recordBatches(Effect.void, (id) => id === open, 5000);
+    const send = Effect.fnUntraced(function* (id: string) {
+      const event = snapshot(id, id, id);
+      yield* recorder
+        .consume(
+          Stream.concat(Stream.make(event), Stream.never),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId: id, delegated: false },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      return event;
+    });
+    const background = yield* send("background");
+    const live = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+    yield* recorder
+      .consume(
+        Stream.fromQueue(live),
+        recorder.process,
+        Effect.succeed(false),
+        Effect.succeed(true),
+        { threadId: "viewed", delegated: false },
+      )
+      .pipe(Effect.forkScoped);
+    const first = snapshot("first", "first", "viewed");
+    yield* Queue.offer(live, first);
+    yield* TestClock.adjust(0);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[first]]);
+    const viewed = snapshot("viewed", "viewed", "viewed");
+    yield* Queue.offer(live, viewed);
+    const stopped = yield* send("stopped");
+    const opened = yield* send("opened");
+    yield* TestClock.adjust(249);
+    assert.equal(yield* Queue.size(recorder.output), 0);
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[viewed]]);
+    yield* recorder.barrier(Effect.void, ["stopped"], "command");
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[stopped]]);
+    open = "opened";
+    recorder.wakeWorker();
+    yield* TestClock.adjust(0);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[opened]]);
+    yield* TestClock.adjust(4749);
+    assert.equal(yield* Queue.size(recorder.output), 0);
+    yield* TestClock.adjust(1);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[background]]);
+    const last = yield* send("last");
+    yield* TestClock.adjust(0);
+    yield* recorder.drain;
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[last]]);
+  }),
+);
+
+it.effect(
+  "a Stop barrier sees the finished tool and latest usage before the background deadline",
+  () =>
+    Effect.gen(function* () {
+      const recorder = yield* recordBatches(Effect.void, () => false, 5000);
+      const threadId = ThreadId.make("thread:stop");
+      const now = yield* DateTime.now;
+      const tool = (status: "running" | "completed"): ProviderAdapter.ProviderAdapterEvent => ({
+        type: "turn_item.updated",
+        driver,
+        turnItem: makeTurnItem(threadId, TurnItemId.make("item:tool"), now, {
+          type: "command_execution",
+          title: "Shell",
+          input: "pwd",
+          status,
+          completedAt: status === "running" ? null : now,
+        }),
+      });
+      const usage = (usedTokens: number): ProviderAdapter.ProviderAdapterEvent => ({
+        type: "provider_turn.updated",
+        driver,
+        providerTurn: {
+          id: ProviderTurnId.make("turn"),
+          providerThreadId: ProviderThreadId.make("provider-thread"),
+          nodeId: NodeId.make("node"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          tokenUsage: { usedTokens, updatedAt: DateTime.formatIso(now) },
+        },
+      });
+      const finished = tool("completed");
+      const latest = usage(2);
+      yield* recorder
+        .consume(
+          Stream.concat(Stream.make(tool("running"), usage(1), finished, latest), Stream.never),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId, delegated: false },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust(0);
+      assert.equal(yield* Queue.size(recorder.output), 0);
+      const atStop = yield* recorder.barrier(Queue.takeAll(recorder.output), [threadId], "command");
+      assert.deepEqual(atStop, [[finished, latest]]);
+    }),
+);
 
 it.effect("publishes preceding snapshots before a control", () =>
   Effect.gen(function* () {
@@ -545,9 +664,9 @@ it.effect("serves a command's snapshots before resuming a cut batch", () =>
 );
 
 it.effect.each([
-  { keys: ["a", "b", "a", "b", "a", "b"], kept: [0, 4, 5] },
-  // A first appearance between two snapshots of an entity keeps the earlier snapshot.
-  { keys: ["a", "b", "a", "b", "c", "a", "b"], kept: [0, 2, 3, 4, 5, 6] },
+  { keys: ["a", "b", "a", "b", "a", "b"], kept: [4, 5] },
+  // C first appeared after A and B, even though both changed again.
+  { keys: ["a", "b", "a", "b", "c", "a", "b"], kept: [5, 6, 4] },
 ])("combines superseded snapshots queued behind a busy commit: $keys", ({ keys, kept }) =>
   Effect.gen(function* () {
     const writer = yield* blockFirstCommit;
@@ -618,61 +737,54 @@ it.effect("makes streams wait to read more once the shared backlog is full", () 
   }),
 );
 
-it.effect.each([false])(
-  "orders a backlog by focus, thread kind and a finishing control with starved=%s",
-  (starved) =>
-    Effect.gen(function* () {
-      const writer = yield* blockFirstCommit;
-      const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
-      const leading = yield* recorder
-        .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
-        .pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.await(writer.started);
-      const streams = [
-        { name: "subagent", delegated: true, finishing: false },
-        { name: "main", delegated: false, finishing: false },
-        { name: "finishing", delegated: false, finishing: true },
-        { name: "focused", delegated: false, finishing: false },
-      ];
-      const pulled = yield* Deferred.make<void>();
-      let arrivals = 0;
-      const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
-        recorder
-          .consume(
-            // Open streams, so only the control marks a stream as finishing; EOF would too.
-            Stream.concat(
-              Stream.make(snapshot(name, name, name), ...(finishing ? [control] : [])),
-              Stream.never,
-            ).pipe(
-              Stream.tap(() =>
-                ++arrivals === streams.length + 1
-                  ? Deferred.succeed(pulled, undefined)
-                  : Effect.void,
-              ),
+it.effect("orders a backlog by focus, thread kind and a finishing control", () =>
+  Effect.gen(function* () {
+    const writer = yield* blockFirstCommit;
+    const recorder = yield* recordBatches(writer.block, (threadId) => threadId === "focused");
+    const leading = yield* recorder
+      .consume(Stream.make(event(-1)), recorder.process, Effect.succeed(false))
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(writer.started);
+    const streams = [
+      { name: "subagent", delegated: true, finishing: false },
+      { name: "main", delegated: false, finishing: false },
+      { name: "finishing", delegated: false, finishing: true },
+      { name: "focused", delegated: false, finishing: false },
+    ];
+    const pulled = yield* Deferred.make<void>();
+    let arrivals = 0;
+    const consumers = yield* Effect.forEach(streams, ({ name, delegated, finishing }) =>
+      recorder
+        .consume(
+          // Open streams, so only the control marks a stream as finishing; EOF would too.
+          Stream.concat(
+            Stream.make(snapshot(name, name, name), ...(finishing ? [control] : [])),
+            Stream.never,
+          ).pipe(
+            Stream.tap(() =>
+              ++arrivals === streams.length + 1 ? Deferred.succeed(pulled, undefined) : Effect.void,
             ),
-            recorder.process,
-            Effect.succeed(false),
-            Effect.succeed(true),
-            { threadId: name, delegated },
-          )
-          .pipe(Effect.forkScoped({ startImmediately: true })),
-      );
-      yield* Deferred.await(pulled);
-      yield* TestClock.adjust(starved ? "30 seconds" : 0);
-      yield* Deferred.succeed(writer.release, undefined);
-      yield* Fiber.join(leading);
-      const outputs = yield* Queue.takeN(recorder.output, 3);
-      yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
-      // Waiting 30 seconds ranks a subagent like a main thread.
-      const order = starved
-        ? ["focused", "finishing", "subagent", "main"]
-        : ["focused", "finishing", "main", "subagent"];
-      assert.deepEqual(Array.from(outputs), [
-        [event(-1)],
-        order.map((name) => snapshot(name, name, name)),
-        [control],
-      ]);
-    }),
+          ),
+          recorder.process,
+          Effect.succeed(false),
+          Effect.succeed(true),
+          { threadId: name, delegated },
+        )
+        .pipe(Effect.forkScoped({ startImmediately: true })),
+    );
+    yield* Deferred.await(pulled);
+    yield* TestClock.adjust(0);
+    yield* Deferred.succeed(writer.release, undefined);
+    yield* Fiber.join(leading);
+    const outputs = yield* Queue.takeN(recorder.output, 3);
+    yield* Effect.forEach(consumers, Fiber.interrupt, { discard: true });
+    const order = ["focused", "finishing", "main", "subagent"];
+    assert.deepEqual(Array.from(outputs), [
+      [event(-1)],
+      order.map((name) => snapshot(name, name, name)),
+      [control],
+    ]);
+  }),
 );
 
 it.effect.each(["failure", "stop"] as const)(

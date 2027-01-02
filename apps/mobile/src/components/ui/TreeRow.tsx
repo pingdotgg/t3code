@@ -4,7 +4,7 @@ import { Pressable, View } from "react-native";
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { RowPressable } from "./RowPressable";
-import { TreeRowBody, TreeRowControls, TreeRowDisclosure } from "./TreeRow.shared";
+import { TreeRowBody, TreeRowControls, TreeRowDisclosure, TreeRowMenu } from "./TreeRow.shared";
 import type { TreeRowProps, TreeRowStop } from "./TreeRow.types";
 
 export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
@@ -14,7 +14,7 @@ export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
  * action. Its 44pt box is a real layout box, so a touch anywhere in it never reaches the row.
  */
 export function TreeRow(props: TreeRowProps) {
-  const { onPress, stop } = props;
+  const { onPress, stop, menuActions = [] } = props;
   const body = (
     <TreeRowBody
       {...props}
@@ -31,28 +31,33 @@ export function TreeRow(props: TreeRowProps) {
   const accessibility = {
     accessible: true,
     accessibilityLabel: props.accessibilityLabel,
+    accessibilityRole: onPress ? (props.accessibilityRole ?? "link") : undefined,
     accessibilityHint: props.accessibilityHint,
     accessibilityState: props.accessibilityState,
     accessibilityActions: [
       ...(onPress ? [{ name: "activate" }] : []),
       ...(stop && !stop.disabled ? [{ name: "stop", label: stop.accessibilityLabel }] : []),
+      ...menuActions.map((action) => ({ name: action.id, label: action.label })),
     ],
     onAccessibilityAction: (event: AccessibilityActionEvent) => {
       if (event.nativeEvent.actionName === "activate") onPress?.();
       if (event.nativeEvent.actionName === "stop" && stop && !stop.disabled) stop.onPress();
+      menuActions.find((action) => action.id === event.nativeEvent.actionName)?.onPress();
     },
   };
-  return onPress ? (
-    <RowPressable
-      {...accessibility}
-      accessibilityRole={props.accessibilityRole ?? "link"}
-      onPress={onPress}
-      className="active:opacity-70"
-    >
+  if (!onPress) return <View {...accessibility}>{body}</View>;
+  const row = (
+    <RowPressable {...accessibility} onPress={onPress} className="active:opacity-70">
       {body}
     </RowPressable>
+  );
+  return menuActions.length > 0 ? (
+    // iOS exposes the menu around the row to VoiceOver, not the row, so both carry the actions.
+    <TreeRowMenu title={props.title} actions={menuActions} accessibility={accessibility}>
+      {row}
+    </TreeRowMenu>
   ) : (
-    <View {...accessibility}>{body}</View>
+    row
   );
 }
 

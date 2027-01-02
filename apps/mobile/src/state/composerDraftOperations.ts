@@ -1,3 +1,12 @@
+import {
+  type AttachmentAddition,
+  beginAttachmentAddition,
+  endAttachmentAddition,
+} from "@t3tools/client-runtime/state/attachments";
+import * as Atom from "effect/reactivity/Atom";
+
+import { appAtomRegistry } from "./atom-registry";
+
 interface ComposerDraftOperation {
   readonly controller: AbortController;
   draftKey: string;
@@ -6,6 +15,18 @@ interface ComposerDraftOperation {
 }
 
 const operationsByDraftKey = new Map<string, Set<ComposerDraftOperation>>();
+
+/** Drafts with files still being imported, which hold nothing yet but follow a moved thread. */
+export const composerAttachmentImportKeysAtom = Atom.make<ReadonlyArray<string>>([]).pipe(
+  Atom.keepAlive,
+);
+
+function publishAttachmentImportKeys(): void {
+  appAtomRegistry.set(
+    composerAttachmentImportKeysAtom,
+    [...operationsByDraftKey.keys()].filter(hasComposerAttachmentImports),
+  );
+}
 
 function addOperation(operation: ComposerDraftOperation): void {
   const operations = operationsByDraftKey.get(operation.draftKey) ?? new Set();
@@ -36,7 +57,10 @@ export function startComposerDraftOperation(draftKey: string): {
   readonly draftKey: () => string;
   /** The user chose files: from here on they follow the draft's content. */
   readonly startAttachmentImport: () => void;
+  /** Keeps what this work attaches ahead of anything that joins a draft while it runs. */
+  readonly addition: AttachmentAddition;
 } {
+  const addition = beginAttachmentAddition();
   const operation: ComposerDraftOperation = {
     controller: new AbortController(),
     draftKey,
@@ -45,10 +69,16 @@ export function startComposerDraftOperation(draftKey: string): {
   addOperation(operation);
   return {
     signal: operation.controller.signal,
-    finish: () => removeOperation(operation),
+    finish: () => {
+      endAttachmentAddition(addition);
+      removeOperation(operation);
+      if (operation.importsAttachments) publishAttachmentImportKeys();
+    },
+    addition,
     draftKey: () => operation.draftKey,
     startAttachmentImport: () => {
       operation.importsAttachments = true;
+      publishAttachmentImportKeys();
     },
   };
 }
@@ -61,18 +91,22 @@ export function hasComposerAttachmentImports(draftKey: string): boolean {
 
 /** Sends attachments still being imported into `from` to `to`; other work stays with `from`. */
 export function moveComposerAttachmentImports(from: string, to: string): void {
+  if (!hasComposerAttachmentImports(from)) return;
   for (const operation of operationsByDraftKey.get(from) ?? []) {
     if (!operation.importsAttachments) continue;
     removeOperation(operation);
     operation.draftKey = to;
     addOperation(operation);
   }
+  publishAttachmentImportKeys();
 }
 
 export function abortComposerDraftOperations(draftKey: string): void {
   const operations = operationsByDraftKey.get(draftKey);
   if (!operations) return;
+  const importing = hasComposerAttachmentImports(draftKey);
   operationsByDraftKey.delete(draftKey);
+  if (importing) publishAttachmentImportKeys();
   for (const { controller } of operations) controller.abort();
 }
 
