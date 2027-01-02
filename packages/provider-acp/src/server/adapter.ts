@@ -7829,10 +7829,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             replace = false,
           ) {
             const blocks = content.flatMap((block) => {
-              const display =
-                role === "user"
-                  ? acpContentBlockDisplayText(block)
-                  : acpContentBlockFullText(block);
+              // Imports persist this snapshot. Clipping individual chunks can lose the
+              // middle of a user message while leaving its final chunk intact.
+              const preserveText =
+                role !== "user" || (input.requireExistingSession === true && block.type === "text");
+              const display = preserveText
+                ? acpContentBlockFullText(block)
+                : acpContentBlockDisplayText(block);
               return display === undefined
                 ? []
                 : [

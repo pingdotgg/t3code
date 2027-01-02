@@ -3497,6 +3497,34 @@ describe("AcpAdapter", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("keeps complete user text across chunks when importing an existing session", () =>
+    Effect.gen(function* () {
+      const first = "x".repeat(65_535) + "🌐";
+      const tail = "End of prompt.";
+      const acp = yield* openAcpHarness({
+        initialNativeThreadId: "persisted-session",
+        requireExistingSession: true,
+        runtime: {
+          sessionId: "persisted-session",
+          onStart: Effect.fn("importReplay.onStart")(function* (ctrl) {
+            const target = ctrl.attachedInput().resumeSessionId ?? "fresh";
+            for (const text of [first, tail]) {
+              yield* ctrl.emitSessionUpdate(u.user(text, "prompt"), target, { isReplay: true });
+            }
+            return acpStartResult(target);
+          }),
+          onResumeSession: (id) => Effect.succeed(acpStartResult(id)),
+        },
+      });
+      const loaded = yield* acp.harness.session.readThreadSnapshot({
+        providerThread: acp.thread.currentProviderThread(),
+      });
+      assert.lengthOf(loaded.messages, 1);
+      assert.lengthOf(loaded.messages[0]!.text, first.length + tail.length);
+      assert.isTrue(loaded.messages[0]!.text === first + tail);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("strips T3 instructions from a replayed long prompt before the display limit", () =>
     Effect.gen(function* () {
       const prompt = `Summarize this log.\n${"x".repeat(70_000)}`;
