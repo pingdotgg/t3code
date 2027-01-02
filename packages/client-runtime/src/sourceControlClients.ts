@@ -46,16 +46,9 @@ export function changeRequestSigil(kind: string | null | undefined): PullRequest
   return sourceControlClients.get(kind).changeRequestSigil ?? "#";
 }
 
-/**
- * The sigil for a listed request on `host`. A public forge host names its own sigil, so a GitHub
- * pull request in a GitLab thread keeps `#`; any other host keeps the project's sigil.
- */
-export function changeRequestSigilForHost(
-  host: string,
-  projectSigil: PullRequestReferenceSigil,
-): PullRequestReferenceSigil {
-  const definition = sourceControlClients.findByPublicHost(host);
-  return definition ? changeRequestSigil(definition.kind) : projectSigil;
+/** `changeRequestSigil` for the host a change request's URL is on, self-hosted servers included. */
+export function changeRequestSigilForUrl(url: string): PullRequestReferenceSigil {
+  return sourceControlClients.findByChangeRequestUrl(url)?.changeRequestSigil ?? "#";
 }
 
 /**

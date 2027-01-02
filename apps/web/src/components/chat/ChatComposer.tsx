@@ -1507,7 +1507,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     initialTrigger: () =>
       isLiteralPendingAnswer
         ? null
-        : detectComposerTrigger(prompt, prompt.length, undefined, pullRequestSigil),
+        : detectComposerTrigger(prompt, prompt.length, pullRequestSigil),
     pullRequestSigil,
   });
   const [composerMenuHighlight] = useState(createComposerMenuHighlight);
@@ -1656,7 +1656,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadId,
     pullRequestProjectId,
     pullRequestRepository,
-    pullRequestSigil,
     threadPullRequests,
     sideChatAvailable: props.sideChatAvailable === true,
     sideChatDisabledReason: props.sideChatDisabledReason ?? null,
@@ -1745,9 +1744,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerDraftPrompt(composerDraftTarget, nextPrompt);
     const nextCursor = collapseExpandedComposerCursor(nextPrompt, nextPrompt.length);
     setComposerCursor(nextCursor);
-    setComposerTrigger(
-      detectComposerTrigger(nextPrompt, nextPrompt.length, undefined, pullRequestSigil),
-    );
+    setComposerTrigger(detectComposerTrigger(nextPrompt, nextPrompt.length, pullRequestSigil));
     scheduleComposerFocus();
   };
   const editPromptFromTraitsStable = useStableCallback(editPromptFromTraits);
@@ -2425,7 +2422,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerTrigger(
       isLiteralPendingAnswer
         ? null
-        : detectComposerTrigger(next.text, nextExpandedCursor, undefined, pullRequestSigil),
+        : detectComposerTrigger(next.text, nextExpandedCursor, pullRequestSigil),
     );
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
@@ -2963,10 +2960,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
       }
       const comment = buildPullRequestReferenceContext(item.pullRequest);
-      const replacement = `${formatInlineContextReference({
-        ...reviewCommentContextReference(comment),
-        label: item.label,
-      })} `;
+      const replacement = `${formatInlineContextReference(
+        reviewCommentContextReference(comment),
+      )} `;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,
@@ -4996,7 +4992,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ? detectComposerTrigger(
                 promptForState,
                 expandCollapsedComposerCursor(promptForState, cursor),
-                undefined,
                 pullRequestSigil,
               )
             : null,
@@ -5039,7 +5034,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         promptRef.current = insertion.prompt;
         setComposerCursor(nextCollapsedCursor);
         setComposerTrigger(
-          detectComposerTrigger(insertion.prompt, insertion.cursor, undefined, pullRequestSigil),
+          detectComposerTrigger(insertion.prompt, insertion.cursor, pullRequestSigil),
         );
         window.requestAnimationFrame(() => {
           composerEditorRef.current?.focusAt(nextCollapsedCursor);
@@ -5577,6 +5572,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     richTextEnabled={settings.composerRichTextEnabled}
                     literalText={isLiteralPendingAnswer}
                     isPathQueryActive={isPathQueryActiveStable}
+                    pullRequestSigil={pullRequestSigil}
                     value={activePendingProgress ? activePendingProgress.customAnswer : prompt}
                     cursor={composerCursor}
                     contextRecords={composerContextRecords}

@@ -24,7 +24,7 @@ import {
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import {
   changeRequestSigil,
-  changeRequestSigilForHost,
+  changeRequestSigilForUrl,
 } from "@t3tools/client-runtime/source-control-clients";
 import type { ForkLatest } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
@@ -127,7 +127,7 @@ export function detectComposerMenuTrigger(
 ) {
   const trigger =
     previous === undefined
-      ? detectComposerTrigger(text, cursor, undefined, pullRequestSigil)
+      ? detectComposerTrigger(text, cursor, pullRequestSigil)
       : continueComposerTrigger({ previous, text, cursor, pullRequestSigil });
   return trigger && !isInsideMarkdownCode(text, cursor) ? trigger : null;
 }
@@ -535,7 +535,7 @@ export function useComposerCommandMenu({
           state: entry.state,
           isDraft: entry.isDraft,
         },
-        label: `${changeRequestSigilForHost(entry.host, pullRequestSigil)}${entry.number}`,
+        label: `${changeRequestSigilForUrl(entry.url)}${entry.number}`,
         description: `${entry.isDraft ? gt({ context: "pull request state" })`Draft` : messages(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
           entry.repository.toLowerCase() === pullRequestRepository?.toLowerCase()
             ? ""
@@ -921,10 +921,7 @@ export function useComposerCommandMenu({
         !items.some((candidate) => candidate.id === item.id)
       )
         return;
-      const record = {
-        ...pullRequestComposerContext(item.pullRequest, uuidv4()),
-        label: item.label,
-      };
+      const record = pullRequestComposerContext(item.pullRequest, uuidv4());
       if (
         (getComposerDraftSnapshot(ownerKey).context?.records.length ?? 0) >=
         COMPOSER_CONTEXT_MAX_RECORDS

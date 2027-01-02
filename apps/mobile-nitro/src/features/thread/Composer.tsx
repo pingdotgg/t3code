@@ -2103,7 +2103,6 @@ export const Composer = memo(function Composer(props: {
         local={local}
         project={project}
         cwd={cwd}
-        pullRequestSigil={pullRequestSigil}
         onEdit={menuEdit}
         onSettle={menuSettle}
         onExpandSkill={menuExpandSkill}

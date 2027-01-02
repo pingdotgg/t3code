@@ -1,5 +1,6 @@
 import {
   capitalizeTerm,
+  changeRequestSigilForUrl,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -118,9 +119,7 @@ export function reviewCommentContextLabel(
   const pullRequestNumber = pullRequestContextNumber(comment);
   if (isPullRequestSummaryContext(comment) && pullRequestNumber !== null) {
     const url = comment.pullRequest?.url;
-    const sigil =
-      (url === undefined ? undefined : sourceControlClients.findByChangeRequestUrl(url))
-        ?.changeRequestSigil ?? "#";
+    const sigil = url === undefined ? "#" : changeRequestSigilForUrl(url);
     return `${sigil}${pullRequestNumber}`;
   }
   const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);

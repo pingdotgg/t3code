@@ -272,9 +272,11 @@ export function pastedPathQueryLength(
   lineBefore: string,
   pasted: string,
   pathQueryActive = true,
+  pullRequestSigil: PullRequestReferenceSigil = "#",
 ): number {
   if (!pathQueryActive) return 0;
-  if (detectComposerTrigger(lineBefore, lineBefore.length)?.kind !== "path") return 0;
+  if (detectComposerTrigger(lineBefore, lineBefore.length, pullRequestSigil)?.kind !== "path")
+    return 0;
   return /^\S*/.exec(pasted)![0].length;
 }
 
@@ -289,9 +291,7 @@ export function composerStateAtPromptEnd(
   const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
   return {
     cursor,
-    trigger: literalText
-      ? null
-      : detectComposerTrigger(text, text.length, undefined, pullRequestSigil),
+    trigger: literalText ? null : detectComposerTrigger(text, text.length, pullRequestSigil),
   };
 }
 

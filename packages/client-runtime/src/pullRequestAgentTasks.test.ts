@@ -69,7 +69,7 @@ describe("PR agent tasks", () => {
     };
     expect(
       pullRequestComposerContext(
-        { ...pullRequest, url: "https://gitlab.com/group/project/-/merge_requests/42" },
+        { ...pullRequest, url: "https://code.example.com/group/project/-/merge_requests/42" },
         "gitlab-chip",
       ).label,
     ).toBe("!42");

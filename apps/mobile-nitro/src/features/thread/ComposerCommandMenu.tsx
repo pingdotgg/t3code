@@ -40,11 +40,8 @@ import type {
 } from "@t3tools/contracts/composerContext";
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
-import type {
-  PullRequestListResult,
-  PullRequestReferenceSigil,
-} from "@t3tools/contracts/pullRequest";
-import { changeRequestSigilForHost } from "@t3tools/client-runtime/source-control-clients";
+import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
+import { changeRequestSigilForUrl } from "@t3tools/client-runtime/source-control-clients";
 import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
@@ -867,7 +864,6 @@ function MenuPopover(props: {
   readonly mentionsEnvironments: boolean;
   readonly projectId: ProjectId | null;
   readonly repository: string | null;
-  readonly pullRequestSigil: PullRequestReferenceSigil;
   readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
   readonly onSettle: ComposerMenuSettle;
@@ -960,7 +956,7 @@ function MenuPopover(props: {
                 state: entry.state,
                 isDraft: entry.isDraft,
               },
-              label: `${changeRequestSigilForHost(entry.host, props.pullRequestSigil)}${entry.number}`,
+              label: `${changeRequestSigilForUrl(entry.url)}${entry.number}`,
               description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""
@@ -1059,10 +1055,7 @@ function MenuPopover(props: {
         });
         return;
       case "pull-request":
-        attach({
-          ...pullRequestComposerContext(item.pullRequest, randomUUID()),
-          label: item.label,
-        });
+        attach(pullRequestComposerContext(item.pullRequest, randomUUID()));
         return;
       case "skill":
         if (props.expandsSkillText) {
@@ -1207,7 +1200,6 @@ export const ComposerCommandMenu = memo(
     readonly local: LocalCommands;
     readonly project: ReturnType<typeof useComposerWorkspace>["project"];
     readonly cwd: string | null;
-    readonly pullRequestSigil: PullRequestReferenceSigil;
     /** Must keep its identity across renders. */
     readonly onEdit: ComposerMenuEdit;
     /** Must keep its identity across renders. */
@@ -1260,7 +1252,6 @@ export const ComposerCommandMenu = memo(
         mentionsEnvironments={offersLinkedEnvironments(picks.config)}
         projectId={picks.config && project ? project.id : null}
         repository={project?.repositoryIdentity?.displayName ?? null}
-        pullRequestSigil={props.pullRequestSigil}
         expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
         onSettle={props.onSettle}
@@ -1292,7 +1283,6 @@ export const ComposerCommandMenu = memo(
       previous.local === next.local &&
       previous.project === next.project &&
       previous.cwd === next.cwd &&
-      previous.pullRequestSigil === next.pullRequestSigil &&
       previous.threadRef.environmentId === next.threadRef.environmentId &&
       previous.threadRef.threadId === next.threadRef.threadId
     );

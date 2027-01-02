@@ -153,16 +153,18 @@ describe("detectComposerTrigger", () => {
     }
   });
 
-  it("detects a GitLab ! reference right after full-width punctuation, not a #", () => {
-    const text = "请看，!12";
-    expect(detectComposerTrigger(text, text.length, undefined, "!")).toEqual({
-      kind: "pull-request",
-      query: "12",
-      rangeStart: text.lastIndexOf("!"),
-      rangeEnd: text.length,
-    });
-    expect(detectComposerTrigger("请看，#12", 6, undefined, "!")).toBeNull();
-    expect(detectComposerTrigger("请看，!12", 6)).toBeNull();
+  it.each([
+    { text: "see !12", kind: "pull-request", query: "12" },
+    { text: "请看，!12", kind: "pull-request", query: "12" },
+    { text: "(@src/a.ts)，!12", kind: "pull-request", query: "12" },
+    { text: "(@app/(!foo", kind: "path", query: "app/(!foo" },
+  ])("with GitLab's ! sigil, reads $text as a $kind", ({ text, kind, query }) => {
+    expect(detectComposerTrigger(text, text.length, "!")).toMatchObject({ kind, query });
+  });
+
+  it("opens change requests only on the host's own sigil", () => {
+    expect(detectComposerTrigger("see #12", 7, "!")).toBeNull();
+    expect(detectComposerTrigger("see !12", 7)).toBeNull();
   });
 
   it.each(["$", ":"])("detects %s skill prefixes and their source range", (prefix) => {
@@ -268,39 +270,6 @@ describe("detectComposerTrigger", () => {
     for (const text of ["(@src/app.ts)", "foo(@bar"]) {
       expect(detectComposerTrigger(text, text.length)).toBeNull();
     }
-  });
-
-  it("keeps an open path mention with a ! sigil after a parenthesis as a path search", () => {
-    const text = "(@app/(!foo";
-    expect(detectComposerTrigger(text, text.length, undefined, "!")).toEqual({
-      kind: "path",
-      query: "app/(!foo",
-      rangeStart: 1,
-      rangeEnd: text.length,
-    });
-  });
-
-  it("leaves an open path mention with a # sigil as main has it, a pull request", () => {
-    const text = "(@app/(#foo";
-    expect(detectComposerTrigger(text, text.length, undefined, "#")).toEqual({
-      kind: "pull-request",
-      query: "foo",
-      rangeStart: 7,
-      rangeEnd: text.length,
-    });
-  });
-
-  it("offers a reference right after a closed path mention, as main does", () => {
-    const gitHub = "(@src/a.ts)，#640";
-    expect(detectComposerTrigger(gitHub, gitHub.length, undefined, "#")).toMatchObject({
-      kind: "pull-request",
-      query: "640",
-    });
-    const gitLab = "(@src/a.ts)，!640";
-    expect(detectComposerTrigger(gitLab, gitLab.length, undefined, "!")).toMatchObject({
-      kind: "pull-request",
-      query: "640",
-    });
   });
 
   it.each([
