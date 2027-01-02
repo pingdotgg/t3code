@@ -200,6 +200,7 @@ const INFORMATIONAL_NOTIFICATIONS = new Set([
   "usage/changed",
 ]);
 const TOOLS_WITH_NATIVE_ROWS = new Set(["write_todos", "request_user_input", "workflow"]);
+const CHILD_STOP_TIMEOUT_MS = 5_000;
 // Reminder children and other runtime items can start while the model is still retrying.
 const MODEL_OUTPUT_KINDS = new Set(["agentMessage", "reasoning", "toolCall"]);
 const responseAnswerSchema = Schema.Union([Schema.String, Schema.Array(Schema.String)]);
@@ -285,6 +286,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const pending = new Map<RuntimeRequestId, PendingRequest>();
       const seenTerminals = new Set<string>();
       const observedChildren = new Map<string, ActiveTurn>();
+      const childStops = new Map<string, Deferred.Deferred<void>>();
       const childrenByItemId = new Map<string, ChildContext>();
       const agentTitles = new Map<string, string>();
       const finishedBackground: Array<BackgroundWorkReport> = [];
@@ -712,7 +714,14 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         )
           return;
         const time = yield* DateTime.now;
-        const status = terminal ?? itemStatus(item);
+        // A stopped subagent can also end with its killed process.
+        const stopped =
+          item.kind === "subagent" && (turn.interruptRequested || childStops.has(item.itemId));
+        const status =
+          (terminal && stopped ? "interrupted" : terminal) ??
+          (item.controlStatus === "resultReady" && item.result?.errorKind === "cancelled"
+            ? "interrupted"
+            : itemStatus(item));
         if (item.kind === "subagent" || item.kind === "workflow") {
           const wasRunning = observedChildren.has(item.itemId);
           if (status === "running") observedChildren.set(item.itemId, turn);
@@ -723,7 +732,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
               outcome:
                 status === "completed"
                   ? "completed"
-                  : status === "cancelled"
+                  : status === "cancelled" || status === "interrupted"
                     ? "cancelled"
                     : "failed",
             });
@@ -744,6 +753,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         };
         if (item.kind === "subagent") {
           yield* publishNativeSubagent(turn, item, base, status, time);
+          const stop = streaming ? undefined : childStops.get(item.itemId);
+          if (stop) {
+            childStops.delete(item.itemId);
+            yield* Deferred.succeed(stop, undefined);
+          }
           return;
         }
         const text = item.text ?? item.summary?.join("\n") ?? item.fallbackText ?? "";
@@ -1092,7 +1106,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           yield* updateThread({ status: "error" });
           yield* updateSession("error", detail);
         }
-        yield* settleObservedChildren("failed");
+        yield* settleObservedChildren(turn?.interruptRequested ? "interrupted" : "failed");
         if (turn) yield* Queue.fail(events, protocolError(detail, cause));
         yield* Effect.tryPromise({
           try: () => failed.close(),
@@ -2396,6 +2410,44 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         interruptTurn: Effect.fn("MuseAdapter.interruptTurn")(
           function* (args) {
             const turn = active;
+            // turn/interrupt does not reach a subagent that outlived its turn.
+            if (
+              !turn &&
+              args.requestRuntimeRestart === true &&
+              validateThread(args.providerThread)
+            ) {
+              const children = [...observedChildren].flatMap(([itemId, owner]) => {
+                const item = owner.items.get(itemId);
+                if (item?.kind !== "subagent" || !item.subagentId) return [];
+                const ended = Deferred.makeUnsafe<void>();
+                childStops.set(itemId, ended);
+                return [{ subagentId: item.subagentId, ended }];
+              });
+              // Muse refuses to stop a subagent that just ended, but its end still arrives.
+              yield* Effect.forEach(
+                children,
+                ({ subagentId, ended }) =>
+                  request("subagent/stop", { subagentId, reason: "Stopped by the user" }).pipe(
+                    Effect.ignore,
+                    Effect.andThen(Deferred.await(ended)),
+                  ),
+                { concurrency: "unbounded", discard: true },
+              ).pipe(
+                Effect.timeoutOrElse({
+                  duration: CHILD_STOP_TIMEOUT_MS,
+                  orElse: () =>
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                        driver: MUSE_PROVIDER,
+                        providerThreadId: args.providerThread.id,
+                        providerTurnId: args.providerTurnId,
+                        timeoutMs: CHILD_STOP_TIMEOUT_MS,
+                      }),
+                    ),
+                }),
+              );
+              if (children.length > 0 && observedChildren.size === 0) return;
+            }
             // Recovering an ended turn is done unless Muse still runs work Stop cannot end.
             if (
               !turn &&
@@ -2449,14 +2501,15 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           (effect, args) =>
             effect.pipe(
               commands.withPermits(1),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterInterruptError({
-                    driver: MUSE_PROVIDER,
-                    providerThreadId: args.providerThread.id,
-                    providerTurnId: args.providerTurnId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                cause._tag === "ProviderAdapterInterruptTimeoutError"
+                  ? cause
+                  : new ProviderAdapter.ProviderAdapterInterruptError({
+                      driver: MUSE_PROVIDER,
+                      providerThreadId: args.providerThread.id,
+                      providerTurnId: args.providerTurnId,
+                      cause,
+                    }),
               ),
             ),
         ),
