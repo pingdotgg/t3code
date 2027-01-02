@@ -409,9 +409,9 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
-  it.effect(
-    "keeps other machines usable when a migrated relay cannot be removed at startup",
-    () => {
+  it.effect.each(["remote", "now local"] as const)(
+    "keeps other machines usable when startup cannot remove a migrated relay (%s)",
+    (ownership) => {
       const local = Story.Host.define("local-machine", {
         label: "Local",
         httpBaseUrl: "https://local-machine.example.test",
@@ -446,9 +446,28 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.do("no wrong-relay attempt", (state) => {
           expect(state.relay.connectCalls).toEqual([]);
         }),
+        ...(ownership === "now local"
+          ? [
+              Story.Client.setPlatformPrimary(other),
+              Story.settle(2),
+              Story.Connection.setPinned(other, true),
+              Story.Connection.setPrRoutingPermission(other, "read"),
+            ]
+          : []),
         Story.Relay.signOut(),
-        Story.do("drop the old account's data when the write recovers", (state) => {
-          expect(state.storage.ownedDataCleared).toContain(other.environmentId);
+        ...(ownership === "now local"
+          ? [
+              Story.Connection.expectEntry(other, {
+                targetTag: "PrimaryConnectionTarget",
+                pinned: true,
+                prRoutingPermission: "read",
+              }),
+            ]
+          : []),
+        Story.do("drop the old account's routes when the write recovers", (state) => {
+          expect(state.storage.ownedDataCleared.includes(other.environmentId)).toBe(
+            ownership === "remote",
+          );
           expect(state.storage.targetsByEnv.has(other.environmentId)).toBe(false);
           expect(state.storage.credentials.has("via-old-relay")).toBe(false);
         }),
@@ -457,65 +476,81 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
-  it.effect.each(["sign-out", "manual registration", "cross-window sign-out"] as const)(
-    "recovers a separate pairing after a failed relay migration (%s)",
-    (action) => {
-      const box = Story.Host.define("also-paired", {
-        label: "Also paired",
-        httpBaseUrl: "https://paired.example.test",
-        dpopEnabled: true,
-      });
-      const { environmentId } = box;
-      return Story.make({ name: "relay-migration-pairing", hosts: [box] })(
-        Story.Client.registerBearer(box),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Story.Connection.setPinned(box, true),
-        Story.do("open a mixed catalog before discovery", ({ storage, relay }) => {
-          relay.listFails = true;
-          storage.targetsByEnv.get(environmentId)!.unshift(
-            new RelayConnectionTarget({
-              environmentId,
-              label: "Office",
-              relayUrl: "https://other.example.test",
+  it.effect.each([
+    "sign-out",
+    "manual registration",
+    "cross-window sign-out",
+    "new address",
+  ] as const)("recovers a separate pairing after a failed relay migration (%s)", (action) => {
+    const box = Story.Host.define("also-paired", {
+      label: "Also paired",
+      httpBaseUrl: "https://paired.example.test",
+      dpopEnabled: true,
+    });
+    const { environmentId } = box;
+    const otherAddress = Story.Host.define("other-address", {
+      label: "Other address",
+      httpBaseUrl: "https://other-address.example.test",
+    });
+    return Story.make({ name: "relay-migration-pairing", hosts: [box, otherAddress] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.Connection.setPinned(box, true),
+      Story.do("open a mixed catalog before discovery", ({ storage, relay }) => {
+        relay.listFails = true;
+        storage.targetsByEnv.get(environmentId)!.unshift(
+          new RelayConnectionTarget({
+            environmentId,
+            label: "Office",
+            relayUrl: "https://other.example.test",
+          }),
+        );
+      }),
+      Story.Connection.injectStorageFault({
+        hook: "registrationRemove",
+        message: "catalog read only",
+      }),
+      Story.Client.restart(),
+      Story.Relay.signIn("account-1"),
+      Auth.expectRegistryState({ absent: [box] }),
+      ...(action === "new address"
+        ? [
+            Auth.setIdentity(otherAddress, environmentId),
+            Story.Onboarding.expectPairBlocked(otherAddress, {
+              pairingCode: "unused-code",
+              reason: "configuration",
+              expectZeroTokenExchanges: true,
             }),
-          );
-        }),
-        Story.Connection.injectStorageFault({
-          hook: "registrationRemove",
-          message: "catalog read only",
-        }),
-        Story.Client.restart(),
-        Story.Relay.signIn("account-1"),
-        Auth.expectRegistryState({ absent: [box] }),
-        ...(action === "cross-window sign-out"
-          ? [
-              Story.do("another window replaces the old relay", ({ storage }) => {
-                storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
-                  environmentId,
-                  label: "Current relay",
-                });
-              }),
-            ]
-          : []),
-        ...(action === "manual registration"
-          ? [
-              Story.Relay.linkHost(box),
-              Story.Client.registerRelay(box),
-              Story.Connection.expectEntry(box, { alternateRouteCount: 1 }),
-            ]
-          : []),
-        Story.Relay.signOut(),
-        Story.Connection.expectEntry(box, {
-          targetTag: "BearerConnectionTarget",
-          pinned: true,
-          alternateRouteCount: 0,
-        }),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-        Story.Client.restart(),
-        Story.Client.awaitConnected(box, { minGeneration: 1 }),
-      );
-    },
-  );
+          ]
+        : []),
+      ...(action === "cross-window sign-out"
+        ? [
+            Story.do("another window replaces the old relay", ({ storage }) => {
+              storage.targetsByEnv.get(environmentId)![0] = new RelayConnectionTarget({
+                environmentId,
+                label: "Current relay",
+              });
+            }),
+          ]
+        : []),
+      ...(action === "manual registration"
+        ? [
+            Story.Relay.linkHost(box),
+            Story.Client.registerRelay(box),
+            Story.Connection.expectEntry(box, { alternateRouteCount: 1 }),
+          ]
+        : []),
+      Story.Relay.signOut(),
+      Story.Connection.expectEntry(box, {
+        targetTag: "BearerConnectionTarget",
+        pinned: true,
+        alternateRouteCount: 0,
+      }),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+    );
+  });
 
   it.effect(
     "drops the T3 Connect routes of a machine the account no longer lists, and no data",

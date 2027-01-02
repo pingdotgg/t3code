@@ -237,8 +237,10 @@ export function removeConnectionFromCatalog(
     if (kept.length > 0) return next;
     const switchedOn = setConnectionEnabledInCatalog(next, environmentId, true);
     return {
-      // Added again it is a new machine, neither switched off nor pinned.
-      ...setConnectionPinnedInCatalog(switchedOn, environmentId, false),
+      // A new listing starts unpinned unless the local machine owns the pin.
+      ...(options.preservePin
+        ? switchedOn
+        : setConnectionPinnedInCatalog(switchedOn, environmentId, false)),
       unlistedEnvironmentIds: [
         ...(next.unlistedEnvironmentIds ?? []).filter((id) => id !== environmentId),
         environmentId,

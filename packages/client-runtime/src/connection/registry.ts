@@ -146,7 +146,7 @@ export class EnvironmentRegistry extends Context.Service<
      */
     readonly assertKnownAddress: (
       route: ConnectionRoute,
-    ) => Effect.Effect<void, ConnectionBlockedError>;
+    ) => Effect.Effect<void, ConnectionBlockedError | Persistence.ConnectionPersistenceError>;
     readonly reconcilePlatform: (
       registrations: ReadonlyArray<PlatformConnectionRegistration>,
     ) => Effect.Effect<void>;
@@ -299,12 +299,21 @@ export const make = Effect.gen(function* () {
     target._tag === "RelayConnectionTarget" &&
     target.relayUrl !== undefined &&
     normalizeSecureRelayUrl(target.relayUrl) !== relayUrl;
-  const dropMigratedRelay = (environmentId: EnvironmentId) =>
-    forgetRoutingTrust(environmentId, "remove-connection").pipe(
-      Effect.andThen(
-        registrations.remove(environmentId, { connectOnly: true, includeConnectPairings: true }),
-      ),
-    );
+  const dropMigratedRelay = Effect.fn("EnvironmentRegistry.dropMigratedRelay")(function* (
+    environmentId: EnvironmentId,
+    platform?: ConnectionCatalogEntry,
+  ) {
+    // The local backend can claim this id while cleanup is deferred. Its pin
+    // and any permission granted to its own address still belong to it.
+    if (!platform || (yield* pullRequestRoutingPermissions.get(platform)) === "off") {
+      yield* forgetRoutingTrust(environmentId, "remove-connection");
+    }
+    yield* registrations.remove(environmentId, {
+      connectOnly: true,
+      includeConnectPairings: true,
+      preservePin: platform !== undefined,
+    });
+  });
   const otherRelay = persistedTargets.filter(fromOtherRelay);
   const deferredDrops = new Set<EnvironmentId>();
   if (otherRelay.length > 0) {
@@ -768,11 +777,14 @@ export const make = Effect.gen(function* () {
   // the new account routes must go too, before any supervisor can use them.
   const restoreStoredLocked = Effect.fn("EnvironmentRegistry.restoreStoredLocked")(function* (
     environmentId: EnvironmentId,
-    reason: "registration" | "sign-out",
+    reason: "registration" | "pairing" | "sign-out",
   ) {
     const deferred = deferredDrops.has(environmentId);
-    if (reason === "sign-out" && !deferred) return;
-    if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    if (reason !== "registration" && !deferred) return;
+    const platform = (yield* Ref.get(platformEnvironmentIds)).has(environmentId)
+      ? (yield* SubscriptionRef.get(entries)).get(environmentId)
+      : undefined;
+    if (platform && reason !== "sign-out") return;
 
     const needsDrop = (entry: ConnectionCatalogEntry) => {
       const routes = connectionRoutes(entry);
@@ -782,7 +794,7 @@ export const make = Effect.gen(function* () {
     };
     let entry = yield* readStoredEntry(environmentId);
     if (entry && needsDrop(entry)) {
-      yield* dropMigratedRelay(environmentId);
+      yield* dropMigratedRelay(environmentId, platform);
       entry = yield* readStoredEntry(environmentId);
       if (entry && needsDrop(entry)) {
         return yield* new Persistence.ConnectionPersistenceError({
@@ -790,6 +802,10 @@ export const make = Effect.gen(function* () {
           message: "The saved connection changed during relay cleanup.",
         });
       }
+    }
+    if (platform) {
+      deferredDrops.delete(environmentId);
+      return;
     }
     if (entry) {
       yield* Ref.update(persistedEnvironmentIds, (current) => new Set(current).add(environmentId));
@@ -806,6 +822,17 @@ export const make = Effect.gen(function* () {
     }
     deferredDrops.delete(environmentId);
     return entry;
+  });
+
+  const checkPairingAddress = Effect.fn("EnvironmentRegistry.checkPairingAddress")(function* (
+    route: ConnectionRoute,
+  ) {
+    // Resolve a hidden pairing before onboarding redeems a one-time code.
+    const { environmentId } = route.target;
+    if (deferredDrops.has(environmentId)) {
+      yield* withLeaseLock(environmentId, restoreStoredLocked(environmentId, "pairing"));
+    }
+    yield* assertKnownAddress(route);
   });
 
   const register = Effect.fn("EnvironmentRegistry.register")(function* (
@@ -1656,7 +1683,7 @@ export const make = Effect.gen(function* () {
     start,
     register,
     relayGeneration: Ref.get(relayGeneration),
-    assertKnownAddress,
+    assertKnownAddress: checkPairingAddress,
     reconcilePlatform,
     remove,
     removeRoute,
