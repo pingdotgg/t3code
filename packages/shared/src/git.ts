@@ -194,9 +194,9 @@ export function decodeGitRemotePathSeparators(remote: string): string {
 
 function normalizeRemoteForParsing(value: string): string {
   const remote = decodeGitRemotePathSeparators(value.trim()).replace(/\/+$/g, "").toLowerCase();
-  // Git sends a literal # in ssh:// and git:// paths. URL would discard the rest of the name.
+  // Git sends # and ? literally in ssh:// and git:// paths. URL treats them as delimiters.
   return remote.startsWith("ssh://") || remote.startsWith("git://")
-    ? remote.replaceAll("#", "%23")
+    ? remote.replaceAll("#", "%23").replaceAll("?", "%3f")
     : remote;
 }
 

@@ -17,7 +17,7 @@ describe("withoutRemoteUrlCredentials", () => {
     ["sshx://token@git.example.com/repo.git", "sshx://git.example.com/repo.git"],
     ["ftp://user:secret@git.example.com/repo.git", "ftp://git.example.com/repo.git"],
     ["ftps://user:secret@git.example.com/repo.git", "ftps://git.example.com/repo.git"],
-    ["git://git.example.com/repo.git", "git://git.example.com/repo.git"],
+    ["git://user:secret@git.example.com/repo?1.git", "git://git.example.com/repo?1.git"],
     ["ftp://git.example.com/repo.git?token=1", "ftp://git.example.com/repo.git"],
     [
       "ssh://git:secret@git.example.com/repo.git?token=1",
