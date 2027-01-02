@@ -1970,6 +1970,7 @@ type ShellThreadRow = {
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
   readonly handoff_blocked: number;
+  readonly silent_run_active: number;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
   readonly runless_work_status: string | null;
@@ -2862,6 +2863,9 @@ export function threadShellFromProjection(
     )
       ? { handoffBlocked: true as const }
       : {}),
+    ...(activityRun === null && projection.runs.some(isActivityRunForShell)
+      ? { silentRunActive: true as const }
+      : {}),
     activityRunStatus: activityRun?.status ?? runlessWorkStatus,
     activityRunStartedAt:
       activityRun !== null
@@ -3070,6 +3074,7 @@ type ShellThreadState = {
   readonly activeRunId: RunId | null;
   readonly blockedOnThreadWait: boolean;
   readonly handoffBlocked: boolean;
+  readonly silentRunActive: boolean;
   readonly activityRunStatus: ShellActivityRunStatus | null;
   readonly activityRunStartedAt: DateTime.Utc | null;
   readonly lastError: string | null;
@@ -3168,6 +3173,7 @@ function shellFromState(input: {
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     ...(input.state.handoffBlocked ? { handoffBlocked: true as const } : {}),
+    ...(input.state.silentRunActive ? { silentRunActive: true as const } : {}),
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
     status: input.state.latestRunStatus,
@@ -14190,6 +14196,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE r.thread_id = t.thread_id
                   AND r.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
               ) AS handoff_blocked,
+              -- The activity join below excludes silent runs. A held queue alone does not count.
+              activity.rowid IS NULL AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs r
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                WHERE r.thread_id = t.thread_id
+                  AND r.status IN ('preparing', 'starting', 'running', 'waiting')
+              ) AS silent_run_active,
               activity.status AS activity_run_status,
               -- Mirrors orchestrationV2RunWorkStartedAt.
               COALESCE(
@@ -15206,6 +15219,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             turnItems: pendingTurnItemsByThreadId.get(thread.id) ?? [],
           }),
           handoffBlocked: row.handoff_blocked === 1,
+          silentRunActive: row.silent_run_active === 1,
           ...shellActivity(row),
           ...threadErrorSummary(
             terminalFailureItem?.type === "error" ? terminalFailureItem.failure : null,

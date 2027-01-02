@@ -65,9 +65,30 @@ it("swaps Snooze into full swipe without promoting the second button when snooze
   const swipes = changeThreadSwipe(DEFAULT_THREAD_SWIPES, "full", "snooze");
   expect(swipes).toEqual({ full: "snooze", secondary: "settle" });
   const defaults = { primary: "settle", secondary: "snooze" } as const;
-  expect(resolveThreadSwipeButtons(defaults, swipes, active!, true, true)).toEqual({
+  const idle = {
+    ...active!,
+    runtime: null,
+    source: { ...active!.source, status: "idle" as const, activityRunStatus: null },
+  };
+  const waiting = { ...idle, source: { ...idle.source, activityRunStatus: "waiting" as const } };
+  const compacting = { ...idle, source: { ...idle.source, silentRunActive: true as const } };
+  for (const thread of [waiting, compacting]) {
+    expect(resolveThreadSwipeButtons(defaults, swipes, thread, true, true)).toEqual({
+      primary: "snooze",
+      secondary: null,
+    });
+  }
+  expect(resolveThreadSwipeButtons(defaults, swipes, idle, true, true)).toEqual({
     primary: "snooze",
     secondary: "settle",
+  });
+  expect(resolveThreadSwipeButtons(defaults, DEFAULT_THREAD_SWIPES, active!, true, true)).toEqual({
+    primary: null,
+    secondary: "snooze",
+  });
+  expect(resolveThreadSwipeButtons(defaults, swipes, active!, true, true)).toEqual({
+    primary: "snooze",
+    secondary: null,
   });
   const copy = changeThreadSwipe(swipes, "secondary", "copy-thread");
   const gated = { primary: "settle", secondary: null } as const;

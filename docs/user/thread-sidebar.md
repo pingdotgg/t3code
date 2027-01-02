@@ -33,7 +33,7 @@ Use the thread menu. On web and desktop, `mod+z` undoes a change while the notic
 - **Settle** keeps the thread searchable. Reopen from **Settled** or send a message. Idle terminals close and [settle actions](./t3-json.md) can run. Check [worktree cleanup](./project-settings.md#storage-cleanup) before leaving uncommitted work.
 - **Archive** removes it from search and blocks messages, including scheduled tasks. Restore in **Settings → Archive**.
 
-On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across several rows. Press `Esc` to cancel.
+On web and desktop, drag from **Settle**, **Un-settle** or **Wake** across several rows. Dragging from **Settle** skips threads with an active run. Press `Esc` to cancel.
 
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
 

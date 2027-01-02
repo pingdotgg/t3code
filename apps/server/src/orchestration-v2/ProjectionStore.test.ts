@@ -9315,6 +9315,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           return [sqlShell, memoryShell].map((shell) => ({
             latestRunId: shell?.latestRunId ?? null,
             activityRunStatus: shell?.activityRunStatus ?? null,
+            silentRunActive: shell?.silentRunActive === true,
             activeRunId: shell?.activeRunId ?? null,
             latestUserMessageAt: shell?.latestUserMessageAt != null,
           }));
@@ -9322,12 +9323,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const visible = {
           latestRunId: runId,
           activityRunStatus: "running" as const,
+          silentRunActive: false,
           activeRunId: runId,
           latestUserMessageAt: true,
         };
         const hidden = {
           latestRunId: null,
           activityRunStatus: null,
+          silentRunActive: true,
           activeRunId: null,
           latestUserMessageAt: false,
         };
