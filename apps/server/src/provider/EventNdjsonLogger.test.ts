@@ -106,7 +106,7 @@ it.layer(NodeServices.layer)("EventNdjsonLogger", (it) => {
       const canonical = store.logger("canonical");
       const thread = ThreadId.make("shared");
       const other = ThreadId.make("other");
-      const body = "x".repeat(32 * 1024);
+      const body = Array.from({ length: 32 }, () => "x".repeat(1024));
       const fork = Effect.forkChild({ startImmediately: true });
 
       // The first 32 records trigger the 1 MiB flush. Small records then fill the waiting batch.
