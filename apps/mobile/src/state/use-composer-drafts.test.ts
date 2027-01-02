@@ -67,6 +67,9 @@ const composerDraftFileMocks = vi.hoisted(() => {
     setDocument(value: unknown) {
       document = JSON.stringify(value);
     },
+    setRawDocument(value: string) {
+      document = value;
+    },
     setReadError(error: Error | null) {
       readError = error;
     },
@@ -1892,6 +1895,39 @@ describe("mobile composer drafts", () => {
     await flushComposerDrafts();
     expect(composerDraftFileMocks.getDocument()).toContain("typed while full");
     expect(showDialog).toHaveBeenCalledOnce();
+  });
+
+  // regression: #71746 a failed load was reported as full storage
+  it("does not blame storage when the saved drafts cannot be read", async () => {
+    vi.useFakeTimers();
+    showDialog.mockClear();
+    const dialogShown = new Promise<void>((resolve) => {
+      showDialog.mockImplementationOnce(() => resolve());
+    });
+    composerDraftFileMocks.setReadError(new Error("storage unavailable"));
+
+    setComposerDraftText("environment-1:thread-1", "typed after a failed read");
+    await vi.advanceTimersByTimeAsync(200);
+    await dialogShown;
+
+    expect(showDialog).toHaveBeenCalledExactlyOnceWith(
+      "Draft not saved",
+      expect.stringContaining("Your saved drafts could not be read."),
+    );
+  });
+
+  // regression: #71746 a damaged drafts file stopped every later draft from being saved
+  it("saves new drafts across restarts when the drafts file is damaged", async () => {
+    const draftKey = "environment-1:thread-1";
+    composerDraftFileMocks.setRawDocument('{"schemaVersion":1,"drafts":{"environment-1:th');
+
+    setComposerDraftText(draftKey, "typed after the damage");
+    await flushComposerDrafts().catch(() => undefined);
+    resetComposerDraftsLoadState();
+    appAtomRegistry.set(composerDraftsAtom, {});
+    await waitForComposerDraftsLoaded().catch(() => undefined);
+
+    expect(getComposerDraftSnapshot(draftKey).text).toBe("typed after the damage");
   });
 
   it("restores the pre-merge snapshot when the draft is untouched since the merge", () => {

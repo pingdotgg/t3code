@@ -287,8 +287,9 @@ export function groupIssues(
       )
         continue;
       // Environments holding the same repository answer the same issue; the first one keeps it.
-      if (listed.has(entry.url)) continue;
-      listed.add(entry.url);
+      const urlKey = entry.url.toLowerCase();
+      if (listed.has(urlKey)) continue;
+      listed.add(urlKey);
       group.rows.push({ ...entry, environmentId });
     }
     for (const error of page.errors) {

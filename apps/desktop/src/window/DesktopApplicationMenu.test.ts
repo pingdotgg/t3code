@@ -427,7 +427,7 @@ describe("DesktopApplicationMenu", () => {
           showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(0)),
           updates: {
             getState: Effect.succeed(state),
-            check: () => Effect.succeed({ checked: true, state }),
+            check: () => Effect.succeed({ checked: true, feedFailed: false, state }),
             subscribe: PubSub.subscribe(changes).pipe(
               Effect.map((sub) => ({ latest: state, changes: Stream.fromSubscription(sub) })),
             ),
@@ -470,7 +470,7 @@ describe("DesktopApplicationMenu", () => {
         showMessageBox: (options) => Queue.offer(shown, options).pipe(Effect.as(0)),
         updates: {
           getState: Effect.sync(() => state),
-          check: () => Effect.sync(() => ({ checked: false, state })),
+          check: () => Effect.sync(() => ({ checked: false, feedFailed: false, state })),
           download: Effect.suspend(() => {
             state = updateState({ status: "downloading", availableVersion: "0.1.7" });
             return Deferred.succeed(downloadStarted, undefined).pipe(Effect.andThen(Effect.never));

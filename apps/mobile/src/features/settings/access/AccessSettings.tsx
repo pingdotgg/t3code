@@ -13,11 +13,7 @@ import {
   tunnelProblems,
 } from "@t3tools/client-runtime/access-settings";
 import type { AccessEnvironment } from "@t3tools/client-runtime/access-matrix";
-import {
-  createCloudLinkCommands,
-  createCloudLinkStateAtom,
-  requireRelayClient,
-} from "@t3tools/client-runtime/cloud-link";
+import { createCloudLinkCommands, requireRelayClient } from "@t3tools/client-runtime/cloud-link";
 import { environmentWriteFailure } from "@t3tools/client-runtime/environment-matrix";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
@@ -33,23 +29,22 @@ import { ListRow } from "../../../components/ui/ListRow";
 import { ScopedSwitchRow } from "../../../components/ui/ScopedSwitchRow";
 import { connectionAtomRuntime } from "../../../connection/runtime";
 import { appAtomRegistry } from "../../../state/atom-registry";
+import { cloudLinkStateAtom } from "../../../state/cloudLink";
 import { environmentPresentations } from "../../../state/presentation";
 import { relayEnvironmentDiscovery } from "../../../state/relay";
-import { serverEnvironment } from "../../../state/server";
 import { environmentSession } from "../../../state/session";
 import { refreshManagedRelayEnvironments } from "../../cloud/managedRelayState";
 import { hasCloudPublicConfig, resolveCloudPublicConfig } from "../../cloud/publicConfig";
 import { openAccount } from "../../layout/account-presentation";
 import { SettingsSection } from "../components/SettingsSection";
 import { accessEnvironmentsAtom } from "./accessClients";
-
-const linkStateAtom = createCloudLinkStateAtom(connectionAtomRuntime);
+import { saveEnvironmentSettings } from "../useSettingsWriter";
 
 const settingsAtom = createAccessSettingsAtom({
   accessEnvironmentsAtom,
   presentationsAtom: environmentPresentations.presentationsAtom,
   preparedConnectionValueAtom: environmentSession.preparedConnectionValueAtom,
-  linkStateAtom,
+  linkStateAtom: cloudLinkStateAtom,
   relayDiscoveryAtom: relayEnvironmentDiscovery.stateValueAtom,
   cloudConfigured: hasCloudPublicConfig,
 });
@@ -61,7 +56,7 @@ const {
 } = createAccessSettingWriter({
   registry: appAtomRegistry,
   settingsAtom,
-  linkStateAtom,
+  linkStateAtom: cloudLinkStateAtom,
   commands: createCloudLinkCommands(
     connectionAtomRuntime,
     "mobile",
@@ -74,7 +69,7 @@ const {
       }),
     ),
   ),
-  updateSettings: serverEnvironment.updateSettings,
+  saveSettings: saveEnvironmentSettings,
   refreshRelayEnvironments: relayEnvironmentDiscovery.refresh,
   onTunnelsChanged: refreshManagedRelayEnvironments,
 });
