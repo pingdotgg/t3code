@@ -4645,6 +4645,44 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         expect(yield* heads("origin")).toEqual(["refs/heads/main"]);
         expect(created(again.providerCalls)).toEqual([]);
 
+        // An open private PR into another base is not the one asked for, before or after create.
+        const intoRelease = {
+          ...open,
+          number: 11,
+          url: "https://source.tanstack.com/@pingdotgg/codething-mvp/pull/11",
+          baseRefName: "release",
+        };
+        const otherBaseActions: Array<PullRequestActionInput> = [];
+        const otherBase = yield* makeManager({
+          providerScenario: {
+            privateRemote,
+            prListSequence: [[open], [open, intoRelease]],
+          },
+          pullRequests: {
+            summary: () => Effect.succeed(makePullRequestSummary({ isDraft: false })),
+            runAction: (action) => Effect.sync(() => void otherBaseActions.push(action)),
+          },
+        });
+        expect(
+          yield* otherBase.manager.createPullRequest({
+            cwd: repoDir,
+            projectId: ProjectId.make("project-1"),
+            title: "Fix (release)",
+            body: "Body",
+            private: true,
+            baseBranch: "release",
+            draft: true,
+          }),
+        ).toMatchObject({ status: "created", number: 11, baseBranch: "release" });
+        expect(
+          otherBase.providerCalls.flatMap((call) =>
+            call.operation === "createChangeRequest" ? [call] : [],
+          ),
+        ).toMatchObject([
+          { baseRefName: "release", headSelector: "sec/fix", private: true, draft: true },
+        ]);
+        expect(otherBaseActions).toEqual([]);
+
         // A lookup answered before the create must not hide the pull request the create returns.
         yield* runGit(repoDir, ["checkout", "-b", "sec/two", "main"]);
         NodeFS.writeFileSync(NodePath.join(repoDir, "two.txt"), "two\n");
