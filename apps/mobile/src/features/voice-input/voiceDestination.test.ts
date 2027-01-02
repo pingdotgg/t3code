@@ -14,9 +14,9 @@ import { readVoiceGrant } from "./voiceGrantStorage";
 const mocks = vi.hoisted(() => ({
   read: vi.fn<() => Promise<string | null>>(async () => null),
   write: vi.fn(),
-  markerRead: vi.fn<() => string>(),
-  markerWrite: vi.fn<(id: string) => void>(),
-  markerDelete: vi.fn<() => void>(),
+  markerRead: vi.fn<(path: string) => string>(),
+  markerWrite: vi.fn<(path: string, id: string) => void>(),
+  markerDelete: vi.fn<(path: string) => void>(),
   probe: vi.fn(),
   fetch: vi.fn<typeof fetch>(),
 }));
@@ -33,12 +33,16 @@ vi.mock("expo/fetch", () => ({ fetch: mocks.fetch }));
 vi.mock("expo-file-system", () => ({
   Paths: { document: "file:///app/" },
   File: class {
-    textSync = mocks.markerRead;
-    writeSync = mocks.markerWrite;
+    readonly path: string;
+    constructor(...parts: string[]) {
+      this.path = parts.join("/");
+    }
+    textSync = () => mocks.markerRead(this.path);
+    writeSync = (id: string) => mocks.markerWrite(this.path, id);
     exists = true;
-    delete = mocks.markerDelete;
+    delete = () => mocks.markerDelete(this.path);
     write(id: string) {
-      return Promise.resolve().then(() => mocks.markerWrite(id));
+      return Promise.resolve().then(() => this.writeSync(id));
     }
   },
 }));
@@ -114,35 +118,38 @@ const readyStatus = () =>
     benchmarkTier: "cpu",
   });
 
-it.each(["secure store", "marker"])(
-  "revokes across restarts when writing the %s fails",
+it.each(["secure store", "marker", "both stores"])(
+  "revokes across restarts when writing to %s fails",
   async (failedStore) => {
     let saved: string | null = null;
-    let marker = "";
+    const markers = new Map<string, string>();
     mocks.read.mockImplementation(async () => saved);
     mocks.write.mockImplementation((_key: string, value: string) => {
       saved = value;
     });
-    mocks.markerRead.mockImplementation(() => marker);
-    mocks.markerWrite.mockImplementation((id) => {
-      marker = id;
+    mocks.markerRead.mockImplementation((path) => markers.get(path) ?? "");
+    mocks.markerWrite.mockImplementation((path, id) => {
+      markers.set(path, id);
+    });
+    mocks.markerDelete.mockImplementation((path) => {
+      markers.delete(path);
     });
     const host = EnvironmentId.make("my-server");
     try {
       chooseVoiceDestination(host);
-      expect(marker).toBe(appAtomRegistry.get(voiceGrantAtom)?.id);
+      expect([...markers.values()]).toEqual([appAtomRegistry.get(voiceGrantAtom)?.id]);
       expect((await readVoiceGrant())?.destination.environmentId).toBe(host);
       mocks.markerRead.mockReturnValueOnce("");
       expect(await readVoiceGrant()).toBeNull();
-      const old = { saved, marker };
+      const previous = saved;
       const failedWrite = failedStore === "secure store" ? mocks.write : mocks.markerWrite;
       failedWrite.mockImplementationOnce(() => {
         throw new Error("storage unavailable");
       });
+      // Android can report success without replacing the saved grant.
+      if (failedStore === "both stores") mocks.write.mockImplementationOnce(() => {});
       chooseVoiceDestination(null);
-      expect(failedStore === "secure store" ? saved : marker).toBe(
-        failedStore === "secure store" ? old.saved : old.marker,
-      );
+      expect(saved).toBe(failedStore === "marker" ? "null" : previous);
       expect(await readVoiceGrant()).toBeNull();
       chooseVoiceDestination(host);
       failedWrite.mockImplementationOnce(() => {
@@ -156,6 +163,7 @@ it.each(["secure store", "marker"])(
       mocks.write.mockReset();
       mocks.markerRead.mockReset();
       mocks.markerWrite.mockReset();
+      mocks.markerDelete.mockReset();
       appAtomRegistry.reset();
     }
   },
