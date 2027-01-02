@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same as apps/mobile: environments behind a private CA installed in the user store must work like
+     they do in Chrome. Android ignores usesCleartextTraffic once a network security config exists,
+     so permit it here. -->
+<network-security-config>
+  <base-config cleartextTrafficPermitted="true">
+    <trust-anchors>
+      <certificates src="system" />
+      <certificates src="user" />
+    </trust-anchors>
+  </base-config>
+</network-security-config>
