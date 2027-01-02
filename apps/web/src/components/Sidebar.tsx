@@ -2295,7 +2295,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     // section only, and captains list above the groups in Active.
     const sorts =
       groupSection === undefined
-        ? projectFolders === null && sectionByThreadKeyRef.current.get(dragKey) !== "working"
+        ? // Reading `projectFolders`, a new array each render, would rebuild the drag sensor options.
+          !boringSidebarEnabled && sectionByThreadKeyRef.current.get(dragKey) !== "working"
         : groupSection === "pinned" ||
           (groupSection === "active" && dragged.some((thread) => thread.captain));
     const restingRow = (key: string) => {
