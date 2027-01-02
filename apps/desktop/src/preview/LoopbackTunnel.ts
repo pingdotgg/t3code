@@ -137,26 +137,6 @@ const isTunnelEndpoint = (tunnelUrl: string, port: number) => {
   return isLoopbackName(endpoint.host) && endpoint.port === port;
 };
 
-interface Destination {
-  readonly pull: Effect.Effect<Arr.NonEmptyReadonlyArray<Uint8Array>, Socket.SocketError>;
-  readonly writer: {
-    readonly write: (chunk: Uint8Array) => Effect.Effect<void, Socket.SocketError>;
-    readonly writeAll: (
-      chunks: Arr.NonEmptyReadonlyArray<Uint8Array>,
-    ) => Effect.Effect<void, Socket.SocketError>;
-  };
-}
-
-const dialTunnelEndpoint = Effect.fn("LoopbackTunnel.dialTunnelEndpoint")(function* (
-  tunnelUrl: string,
-): Effect.fn.Return<Destination, Socket.SocketError, Scope.Scope> {
-  const endpoint = yield* NodeSocket.makeNet({
-    ...tunnelEndpoint(tunnelUrl),
-    openTimeout: CONNECT_TIMEOUT,
-  });
-  return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
-});
-
 /** Opens a connection to the destination; `ws` pauses its socket, so a slow page slows the tunnel. */
 /** Set by the environment's /api/preview/tunnel when it reached the port and nothing listens. */
 const PORT_REFUSED_HEADER = "x-t3-tunnel-port-refused";
@@ -165,7 +145,7 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
   tunnelUrl: string,
   port: number,
   onPortRefused?: () => void,
-): Effect.fn.Return<Destination, Socket.SocketError, Scope.Scope> {
+) {
   const url = new URL(tunnelUrl);
   url.searchParams.set("port", String(port));
   const tunnel = yield* Effect.acquireRelease(
@@ -198,6 +178,19 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     pull: yield* Socket.readerBytes(socket),
     writer: { write: (chunk: Uint8Array) => sendAll([chunk]), writeAll: sendAll },
   };
+});
+
+/** A preview also loads signed assets from the environment's own origin; a forward never means it. */
+const dialFromPreview = Effect.fn("LoopbackTunnel.dialFromPreview")(function* (
+  tunnelUrl: string,
+  port: number,
+) {
+  if (!isTunnelEndpoint(tunnelUrl, port)) return yield* dialDestination(tunnelUrl, port);
+  const endpoint = yield* NodeSocket.makeNet({
+    ...tunnelEndpoint(tunnelUrl),
+    openTimeout: CONNECT_TIMEOUT,
+  });
+  return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
 });
 
 const TCP_TABLES = ["/proc/net/tcp", "/proc/net/tcp6"];
@@ -452,12 +445,7 @@ const make = Effect.gen(function* () {
         if ("refusal" in request) return yield* writer.write(socksReply(request.refusal));
         const tunnelUrl = yield* requestAccess(environmentId);
         if (tunnelUrl === null) return yield* writer.write(socksReply(REPLY_FAILURE));
-        // Only preview webviews load signed assets from the environment's own SSH-forwarded origin.
-        const destination = yield* (
-          isTunnelEndpoint(tunnelUrl, request.port)
-            ? dialTunnelEndpoint(tunnelUrl)
-            : dialDestination(tunnelUrl, request.port)
-        ).pipe(Effect.option);
+        const destination = yield* dialFromPreview(tunnelUrl, request.port).pipe(Effect.option);
         if (Option.isNone(destination)) return yield* writer.write(socksReply(REPLY_FAILURE));
         yield* writer.write(socksReply(REPLY_SUCCEEDED));
         return yield* Effect.raceFirst(

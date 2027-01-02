@@ -514,25 +514,19 @@ it.effect.each(hasIpv6Loopback ? ["127.0.0.1", "0.0.0.0", "::1", "::"] : ["127.0
     }),
 );
 
-it.effect(
-  "forwards a remote port matching the tunnel endpoint port over the WebSocket, not straight to the endpoint",
-  () =>
-    Effect.gen(function* () {
-      const endpoint = yield* listenEndpoint;
-      const endpointPort = addressPort(endpoint.server);
-      const tunnel = yield* makeTunnel(
-        `ws://127.0.0.1:${endpointPort}/api/preview/tunnel?wsTicket=t`,
-      );
-      const forward = yield* tunnel.forward({
-        environmentId: EnvironmentId.make("remote"),
-        remotePort: endpointPort,
-      });
-      expect(forward.localPort).not.toBe(endpointPort);
+it.effect("forwards a remote port over the tunnel when the tunnel endpoint has the same port", () =>
+  Effect.gen(function* () {
+    const endpoint = yield* listenEndpoint;
+    const remotePort = addressPort(endpoint.server);
+    const tunnel = yield* makeTunnel(`ws://127.0.0.1:${remotePort}/api/preview/tunnel`);
+    const { localPort } = yield* tunnel.forward({
+      environmentId: EnvironmentId.make("remote"),
+      remotePort,
+    });
 
-      const request = Buffer.from("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n");
-      expect(yield* exchange(forward.localPort, request)).toEqual([0xee, ...request]);
-      expect(endpoint.requests.at(-1)).toBe(`/api/preview/tunnel?wsTicket=t&port=${endpointPort}`);
-    }),
+    expect(yield* exchange(localPort, Uint8Array.of(4, 5))).toEqual([0xee, 4, 5]);
+    expect(endpoint.requests.at(-1)).toBe(`/api/preview/tunnel?port=${remotePort}`);
+  }),
 );
 
 /** An environment on this machine: each tunnel connection dials the requested local port. */
