@@ -875,15 +875,20 @@ export const readOpenCodeUsage = Effect.fn("readOpenCodeUsage")(function* (
   }
   if (!error) {
     const liveDbPaths = new Set(databases.map((name) => path.join(root, name)));
-    const prefix = `${root}${path.sep}`;
-    for (const dbPath of dbSnapshotCache.keys()) {
-      if (!dbPath.startsWith(prefix)) continue;
+    const prefix = path.join(root, path.sep);
+    const isEvictableRootDb = (dbPath: string): boolean => {
+      if (!dbPath.startsWith(prefix) || liveDbPaths.has(dbPath)) return false;
       const name = dbPath.slice(prefix.length);
-      if (name.includes(path.sep) || !OPENCODE_DB_NAME_PATTERN.test(name)) continue;
-      if (!liveDbPaths.has(dbPath)) {
-        dbSnapshotCache.delete(dbPath);
-        snapshotChanged = true;
-      }
+      return !name.includes(path.sep) && OPENCODE_DB_NAME_PATTERN.test(name);
+    };
+    for (const dbPath of dbSnapshotCache.keys()) {
+      if (!isEvictableRootDb(dbPath)) continue;
+      dbSnapshotCache.delete(dbPath);
+      snapshotChanged = true;
+    }
+    // Rows can exist without a snapshot, e.g. after a SQL error partway through a scan.
+    for (const key of rowCache.keys()) {
+      if (isEvictableRootDb(key.slice(0, key.indexOf("\0")))) rowCache.delete(key);
     }
   }
   // A kept root would answer the next cached read as ok, hiding this failure.
@@ -1007,7 +1012,7 @@ export const openCodeUsageReader: ProviderUsageReader<OpenCodeSettings, OpenCode
                 refreshing: true as const,
               };
             }
-            const prefix = `${dir}${path.sep}`;
+            const prefix = path.join(dir, path.sep);
             const diskFiles: Array<{
               path: string;
               name: string;

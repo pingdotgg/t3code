@@ -553,6 +553,56 @@ describe("readOpenCodeUsage", () => {
       assert.strictEqual(bodiesRead, 1);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("forgets a removed database's cached rows", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      // Ends in a separator, as a filesystem or drive root does.
+      const root = `${path.join(dir, "root")}${path.sep}`;
+      yield* fileSystem.makeDirectory(root);
+      const dbPath = path.join(root, "opencode.db");
+      const away = path.join(dir, "away.db");
+      const created = 1780000000000;
+      yield* Effect.gen(function* () {
+        const db = yield* openDatabase(dbPath);
+        yield* db.unsafe(
+          "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, time_updated INTEGER, data TEXT)",
+        );
+        yield* db.unsafe("INSERT INTO message VALUES (?, ?, ?, ?, ?)", [
+          "assistant-1",
+          "session-1",
+          created,
+          created,
+          JSON.stringify({ modelID: "m", tokens: { input: 30, output: 10 } }),
+        ]);
+      }).pipe(Effect.scoped);
+      assert.strictEqual((yield* readOpenCodeUsage(root, 0)).files[0]?.records.length, 1);
+
+      yield* fileSystem.rename(dbPath, away);
+      assert.isTrue((yield* readOpenCodeUsage(root, 0)).missing);
+      // A rename keeps the file's identity, so rows left behind would still match on its return.
+      yield* fileSystem.rename(away, dbPath);
+
+      let bodyReads = 0;
+      const originalAll = NodeSqlite.StatementSync.prototype.all;
+      yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeSqlite.StatementSync.prototype, "all").mockImplementation(function (
+            this: NodeSqlite.StatementSync,
+            ...params
+          ) {
+            if (this.sourceSQL.includes("data ->")) bodyReads++;
+            return originalAll.apply(this, params);
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      assert.strictEqual((yield* readOpenCodeUsage(root, 0)).files[0]?.records.length, 1);
+      assert.strictEqual(bodyReads, 1);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
 });
 import * as NodeSqlite from "node:sqlite";
 
