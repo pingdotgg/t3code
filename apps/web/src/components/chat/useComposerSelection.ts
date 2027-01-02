@@ -46,6 +46,7 @@ interface ComposerSelectionInput {
   readonly providerStatuses: ReadonlyArray<ServerProvider>;
   readonly lockedProvider: ReturnType<typeof deriveLockedProvider>;
   readonly supportsProviderSwitchingViaHandoff: boolean;
+  readonly providerSwitchAwaitsWorktree?: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
   readonly runtimeMode: RuntimeMode;
   readonly isLocalDraftThread: boolean;
@@ -131,6 +132,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
         }
       : null,
     messages,
+    input.providerSwitchAwaitsWorktree ? providerStatuses : [],
   );
 
   const onProviderModelSelect = (
@@ -222,6 +224,7 @@ export function useComposerSelection(input: ComposerSelectionInput) {
       createModelSelection(instanceId, resolvedModel, pickOptions),
       entry?.driver,
       entry?.models.find((candidate) => candidate.slug === resolvedModel)?.capabilities,
+      shownSelection,
     );
     const modelChangeBlockReason = getStartedThreadModelChangeBlockReason(
       {

@@ -3,6 +3,7 @@ import {
   pastedSecretReference,
   pastedSecretReferenceFiles,
   pastedSecretsInEdit,
+  removePastedSecrets,
   uniquePastedSecretName,
 } from "@t3tools/client-runtime/secret-request";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -15,7 +16,9 @@ import { startComposerDraftOperation } from "../../state/composerDraftOperations
 import {
   getComposerDraftSnapshot,
   insertComposerDraftText,
+  rememberComposerDraftSelection,
   setComposerContextImporting,
+  setComposerDraftText,
 } from "../../state/use-composer-drafts";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { fillPendingSecretRequest } from "./SecretRequestCard";
@@ -44,17 +47,27 @@ export function useSecurePastedKeys(input: {
   });
   const offering = useRef(false);
 
-  const secure = async (paste: Paste, pasted: string) => {
+  const takeOut = (paste: Paste, next: string) => {
     const { draftKey } = input;
-    // The dialog is modal, so a changed draft means the paste is no longer where it landed.
-    if (getComposerDraftSnapshot(draftKey).text !== pasted) return;
-    insertComposerDraftText(draftKey, paste.text, {
-      text: pasted,
-      start: paste.start,
-      end: paste.end,
-    });
-    const caret = paste.start + paste.text.length;
-    const removed = getComposerDraftSnapshot(draftKey).text;
+    // A transcript can land before the key is taken out.
+    const left = removePastedSecrets(getComposerDraftSnapshot(draftKey).text, next, paste);
+    if (left === null) {
+      Dialog.alert(
+        gt`Could not save the secret. Try again.`,
+        gt`Your edit is still in the composer.`,
+      );
+      return null;
+    }
+    setComposerDraftText(draftKey, left.text);
+    rememberComposerDraftSelection(draftKey, left.text, { start: left.caret, end: left.caret });
+    return left;
+  };
+
+  const secure = async (paste: Paste, next: string) => {
+    const { draftKey } = input;
+    const left = takeOut(paste, next);
+    if (left === null) return;
+    const { text: removed, caret } = left;
     const taken = new Set(pastedSecretReferenceFiles(removed).map((ref) => ref.name));
     const references: string[] = [];
     let failed = false;
@@ -62,10 +75,13 @@ export function useSecurePastedKeys(input: {
     // discarding the draft aborts the operation so a late result stays out of it.
     const operation = startComposerDraftOperation(draftKey);
     setComposerContextImporting(draftKey, true);
+    // The draft can move to another machine while the dialog is up.
+    const environmentId =
+      getComposerDraftSnapshot(draftKey).project?.environmentId ?? input.environmentId;
     const storeAll = async () => {
       for (const secret of paste.secrets) {
         const result = await storeKey({
-          environmentId: input.environmentId,
+          environmentId,
           input: { threadId: input.threadId, value: secret.value },
         });
         if (result._tag !== "Success") {
@@ -76,21 +92,20 @@ export function useSecurePastedKeys(input: {
         taken.add(name);
         references.push(pastedSecretReference(name, result.value.file));
       }
-    };
-    await storeAll().finally(() => {
-      setComposerContextImporting(draftKey, false);
-      operation.finish();
-    });
-    if (operation.signal.aborted) return;
-    if (references.length > 0) {
+      // Before the hold ends, so the draft cannot change machine in between.
+      if (references.length === 0 || operation.signal.aborted) return;
       const prefix = leadingBoundary(removed, caret);
       insertComposerDraftText(draftKey, `${prefix}${references.join(" ")} `, {
         text: removed,
         start: caret,
         end: caret,
       });
-    }
-    if (failed) {
+    };
+    await storeAll().finally(() => {
+      setComposerContextImporting(draftKey, false);
+      operation.finish();
+    });
+    if (failed && !operation.signal.aborted) {
       Dialog.alert(
         gt`Could not save the secret. Try again.`,
         gt`The key was taken out of your draft. Paste it again to retry.`,
@@ -98,7 +113,7 @@ export function useSecurePastedKeys(input: {
     }
   };
 
-  /** Call after each editor change with the draft text before and after it. */
+  /** Call a frame after each editor change with the draft text before and after it. */
   return (previous: string, next: string) => {
     if ((!input.canStore && !input.canFill) || offering.current) return;
     const paste = pastedSecretsInEdit(previous, next);
@@ -110,18 +125,13 @@ export function useSecurePastedKeys(input: {
       only !== undefined &&
       paste.secrets.length === 1 &&
       paste.text === "" &&
-      fillPendingSecretRequest(input.environmentId, input.threadId, only.value)
+      fillPendingSecretRequest(
+        input.environmentId,
+        input.threadId,
+        only.value,
+        () => takeOut(paste, next) !== null,
+      )
     ) {
-      const { draftKey } = input;
-      const pasted = next.slice(paste.start, paste.end);
-      // The native editor drops an edit made inside its own change event, so remove it a frame
-      // later, finding it again if another edit moved it first.
-      requestAnimationFrame(() => {
-        const { text } = getComposerDraftSnapshot(draftKey);
-        const start = text === next ? paste.start : text.indexOf(pasted);
-        if (start < 0) return;
-        insertComposerDraftText(draftKey, "", { text, start, end: start + pasted.length });
-      });
       return;
     }
     if (!input.canStore) return;

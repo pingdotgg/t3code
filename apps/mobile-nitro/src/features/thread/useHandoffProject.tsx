@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { handoffTargetProjects } from "@t3tools/client-runtime/handoff-request";
 import {
   getCloneDirectoryName,
   projectSubdirectory,
@@ -93,9 +94,7 @@ export function useHandoffProject(
   const mayClone = useEnvironmentScope(targetId ?? null, AuthSourceControlWriteScope);
   const mayCreate = useEnvironmentScope(targetId ?? null, AuthOrchestrationOperateScope);
   const [picked, setPicked] = useState<{ environmentId: EnvironmentId; projectId: ProjectId }>();
-  const synced = needsProject
-    ? projects.filter((project) => project.environmentId === targetId)
-    : [];
+  const synced = needsProject ? handoffTargetProjects(projects, targetId) : [];
   const candidates =
     needsProject && projectChoices
       ? [

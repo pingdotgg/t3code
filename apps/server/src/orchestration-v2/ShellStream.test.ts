@@ -147,6 +147,23 @@ describe("subagent shell events", () => {
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
   });
+
+  it("follows a thread to and from the captain that runs it", () => {
+    const subagents = new Set<string>();
+    const moved = (relationshipToParent: string | null) =>
+      ({
+        event: {
+          threadId: "thread",
+          type: "thread.metadata-updated",
+          payload: { lineage: { relationshipToParent } },
+        },
+      }) as ApplicationStoredEvent;
+    const transcript = stored("thread", "turn-item.updated");
+    expect(shouldPublishShellApplicationEvent(moved("subagent"), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(transcript, subagents)).toBe(false);
+    expect(shouldPublishShellApplicationEvent(moved(null), subagents)).toBe(true);
+    expect(shouldPublishShellApplicationEvent(transcript, subagents)).toBe(true);
+  });
 });
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>

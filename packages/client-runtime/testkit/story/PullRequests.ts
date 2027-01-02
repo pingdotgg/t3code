@@ -1768,6 +1768,15 @@ export const PullRequests = {
     });
   },
 
+  expectDetailReadVersion(host: HostRef, input: PullRequestRef, version: number): StoryStep {
+    return expectStep(`detail read version ${version}`, (state) => {
+      const { atoms, registry } = requireClient(state);
+      expect(
+        registry.get(atoms.detailReadVersion({ environmentId: host.environmentId, input })),
+      ).toBe(version);
+    });
+  },
+
   expectClientState(
     checks: {
       readonly actionReplies?: ReadonlyArray<{

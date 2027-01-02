@@ -6,7 +6,10 @@ import {
   type SourceControlDefinition,
 } from "@t3tools/source-control-core/shared/definition";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
-import { PullRequestUnavailableError } from "@t3tools/contracts/pullRequest";
+import {
+  type PullRequestReferenceSigil,
+  PullRequestUnavailableError,
+} from "@t3tools/contracts/pullRequest";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import type {
   SourceControlAppAccessInput,
@@ -37,6 +40,11 @@ export {
 } from "@t3tools/source-control-core/shared/definition";
 
 export const sourceControlClients = builtInSourceControlDefinitions;
+
+/** What a host writes before a change request's number, as GitLab's `!12`. */
+export function changeRequestSigil(kind: string | null | undefined): PullRequestReferenceSigil {
+  return sourceControlClients.get(kind).changeRequestSigil ?? "#";
+}
 
 /**
  * What a forge is called where someone chooses or sets it up. Older servers report "Bitbucket" for
@@ -106,6 +114,18 @@ export function pullRequestAuthenticationSettingsProvider(
     return undefined;
   }
   return failure.provider;
+}
+
+/**
+ * The host a change request's media is named by, for `mediaUrl`. Only GitHub reads it: an
+ * Enterprise Server can run on any hostname, while another forge's same-host links load as written.
+ */
+export function changeRequestMediaHost(
+  changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
+): string | undefined {
+  if (changeRequest?.provider !== "github") return undefined;
+  const host = URL.parse(changeRequest.url)?.host;
+  return host && host !== "github.com" ? host : undefined;
 }
 
 /** The saved per-hostname accounts and tokens of a host whose definition has `credentials`. */

@@ -5,7 +5,10 @@ import type {
 } from "@cursor/sdk";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
-import { getProviderOptionCurrentValue } from "@t3tools/shared/model";
+import {
+  compatibleProviderOptionSelections,
+  getProviderOptionCurrentValue,
+} from "@t3tools/shared/model";
 
 const CURSOR_SDK_PARAMETER_TO_PROVIDER_OPTION: Readonly<Record<string, string>> = {
   context: "contextWindow",
@@ -25,11 +28,11 @@ function cursorSdkParameterId(providerOptionId: string): string {
   return PROVIDER_OPTION_TO_CURSOR_SDK_PARAMETER[providerOptionId] ?? providerOptionId;
 }
 
+const CURSOR_SDK_EFFORT_PARAMETERS = new Set(["effort", "reasoning", "reasoning_effort"]);
+
 export function cursorSdkParameterPriority(parameterId: string): number {
+  if (CURSOR_SDK_EFFORT_PARAMETERS.has(parameterId)) return 0;
   switch (parameterId) {
-    case "effort":
-    case "reasoning":
-      return 0;
     case "context":
       return 1;
     case "fast":
@@ -55,14 +58,16 @@ export function cursorContextWindowTokens(
   modelSelection: ModelSelection,
   models: ReadonlyArray<ServerProviderModel>,
 ): number | undefined {
+  const descriptors =
+    findCursorModel(models, modelSelection.model)?.capabilities?.optionDescriptors ?? [];
   // The SDK forwards explicit values even when the catalog does not list them.
-  const explicit = modelSelection.options?.find((option) => option.id === "contextWindow");
+  const explicit = compatibleProviderOptionSelections(
+    descriptors,
+    modelSelection.options ?? [],
+  ).find((option) => option.id === "contextWindow");
   let value = explicit?.value;
   if (explicit === undefined) {
-    const descriptor = findCursorModel(
-      models,
-      modelSelection.model,
-    )?.capabilities?.optionDescriptors?.find((option) => option.id === "contextWindow");
+    const descriptor = descriptors.find((option) => option.id === "contextWindow");
     value = getProviderOptionCurrentValue(descriptor);
   }
   const match = /^(\d+)([km])$/i.exec(typeof value === "string" ? value.trim() : "");
@@ -93,9 +98,10 @@ export function cursorSdkModelSelection(
   models: ReadonlyArray<ServerProviderModel> = [],
   sdkModels: ReadonlyArray<SDKModel> = [],
 ): CursorSdkModelSelection {
-  const explicit = modelSelection.options ?? [];
   const descriptors =
     findCursorModel(models, modelSelection.model)?.capabilities?.optionDescriptors ?? [];
+  // Cursor rejects a combination it does not offer, or runs its default and drops every option.
+  const explicit = compatibleProviderOptionSelections(descriptors, modelSelection.options ?? []);
   // Some Cursor plans reject runs that leave a catalog parameter unset; T3 keeps Fast off until picked.
   const defaults = descriptors.flatMap((descriptor) => {
     if (explicit.some((option) => option.id === descriptor.id)) return [];
@@ -115,8 +121,6 @@ export function cursorSdkModelSelection(
     ...(cursorSdkMaxMode(sdkModel, params) ? { maxMode: true } : {}),
   };
 }
-
-const CURSOR_SDK_EFFORT_PARAMETERS = new Set(["effort", "reasoning", "reasoning_effort"]);
 
 /** The effort level a run sends, under whichever name the model gives it. */
 export function cursorSdkReasoningEffort(selection: CursorSdkModelSelection): string | undefined {
