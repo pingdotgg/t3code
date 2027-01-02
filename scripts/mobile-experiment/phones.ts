@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { androidSdk, type App } from "./build.ts";
-import { CACHE, exec } from "./system.ts";
+import { CACHE, exec, sleep } from "./system.ts";
 
 /** The recorder's folder in the app's own storage. */
 const FOLDER = "mobile-experiment";
@@ -64,6 +64,13 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
   /** What a run must put back. */
   const before = NodePath.join(CACHE, "before", id.replace(/[^\w.-]/gu, "_"));
   const stayOnFile = NodePath.join(before, "stay-on");
+  const screenProblem = async () => {
+    const window = await shell("dumpsys window; dumpsys power | grep mWakefulness=");
+    if (!window.includes("mWakefulness=Awake")) return `${id}: the screen is off.`;
+    return /mDreamingLockscreen=true|isKeyguardShowing=true/u.test(window)
+      ? `${id} is locked.`
+      : null;
+  };
   return {
     id,
     model,
@@ -76,10 +83,8 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
       return `http://127.0.0.1:${port}`;
     },
     check: async () => {
-      const window = await shell("dumpsys window; dumpsys power | grep mWakefulness=");
-      if (!window.includes("mWakefulness=Awake")) throw new Error(`${id}: the screen is off.`);
-      if (/mDreamingLockscreen=true|isKeyguardShowing=true/u.test(window))
-        throw new Error(`${id} is locked.`);
+      const problem = await screenProblem();
+      if (problem !== null) throw new Error(problem);
       const thermal = /Thermal Status: (\d)/u.exec(await shell("dumpsys thermalservice"))?.[1];
       if (Number(thermal ?? 0) > 1) throw new Error(`${id} is throttling (status ${thermal}).`);
     },
@@ -97,7 +102,12 @@ async function androidPhone(adb: string, id: string): Promise<Phone> {
         );
       }
       // On any charger: `usb` misses a phone on a powered hub, which reports AC.
-      await shell("svc power stayon true; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard");
+      await shell("svc power stayon true; input keyevent KEYCODE_WAKEUP");
+      // A screen that was off takes a moment to show its keyguard, which can only then be dismissed.
+      for (let attempt = 0; attempt < 10 && (await screenProblem()) !== null; attempt++) {
+        await shell("wm dismiss-keyguard");
+        await sleep(1_000);
+      }
     },
     restore: async () => {
       for (const port of ports) await run("reverse", "--remove", `tcp:${port}`).catch(() => {});

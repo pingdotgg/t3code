@@ -17,6 +17,9 @@ const RECORDER = NodePath.join(import.meta.dirname, "recorder");
 const DEV_APP_ID = "com.t3tools.t3code.dev";
 export const SEPARATE_APP_ID = "com.t3tools.t3code.experiment";
 
+/** The team whose wildcard profile signs the separate app on a real iPhone. */
+const APPLE_TEAM = NodeProcess.env.T3_EXPERIMENT_APPLE_TEAM;
+
 /** What the app is built for. `ios` is a real iPhone and `ios-simulator` a simulator. */
 export type Target = "android" | "ios" | "ios-simulator";
 
@@ -342,7 +345,7 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
     assets,
     target,
     platform === "android" ? abis.toSorted().join() : "",
-    String(separate),
+    separate ? `separate ${APPLE_TEAM}` : "",
     settingsHash(),
     String(buildShell),
     hashFolder(native),
@@ -425,13 +428,16 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
       ),
     );
     if (separate) {
-      // Links from the web need a profile of their own, and no run opens one.
-      const entitlements = NodePath.join(project, "T3CodeDev/T3CodeDev.entitlements");
-      await exec("plutil", [
-        "-remove",
-        "com\\.apple\\.developer\\.associated-domains",
-        entitlements,
-      ]);
+      // Push and links from the web need a profile made for this app. Without them, a wildcard one will do.
+      NodeFS.writeFileSync(
+        NodePath.join(project, "T3CodeDev/T3CodeDev.entitlements"),
+        `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>keychain-access-groups</key>
+<array><string>$(AppIdentifierPrefix)${SEPARATE_APP_ID}</string></array>
+</dict></plist>
+`,
+      );
     }
     await step("pods", "pod", ["install"], project);
     const settings = NodeFS.readFileSync(
@@ -439,7 +445,8 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
       "utf8",
     );
     // Prebuild names the team on the app only, and its extensions are signed too.
-    const team = /DEVELOPMENT_TEAM = (\w+);/u.exec(settings)?.[1];
+    const team =
+      (separate ? APPLE_TEAM : undefined) ?? /DEVELOPMENT_TEAM = (\w+);/u.exec(settings)?.[1];
     const derived = NodePath.join(root, ".t3/DerivedData");
     await step(
       "xcodebuild",
