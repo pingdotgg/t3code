@@ -11961,8 +11961,6 @@
   "d31a081b889a9bd7": "Répartition de l’utilisation",
   "867635f7b1a0258b": "Heure",
   "1a0bf0162853daed": "Jour",
-  "3ec92236be098c6d": "Répartition de l’utilisation par projet",
-  "29f58b1010eb245a": "Non attribué",
   "0aa37dcd9bafb7d8": "Répartition de l’utilisation dans le temps",
   "59e2cb8caa77614c": ["Compté une seule fois pour les environnements qui partagent un répertoire de transcriptions : ", ["sources"]],
   "5758f87ffa26c1a3": [["count", "plural", { "one": [["count"], " environnement"], "other": [["count"], " environnements"] }]],

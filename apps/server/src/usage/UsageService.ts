@@ -381,28 +381,28 @@ export const make = Effect.gen(function* () {
   const readT3Sessions = sql<{
     readonly sessionId: string;
     readonly driver: string | null;
-    id: string | null;
-    title: string | null;
+    readonly id: string | null;
+    readonly title: string | null;
   }>`
     WITH sessions(sessionId, driver, thread_id) AS (
-    SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId'), driver, thread_id
-    FROM orchestration_v2_projection_provider_threads
-    WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
-      AND COALESCE(thread_id, '') NOT LIKE 'import:%'
-      AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
-    UNION
-    SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver, thread_id
-    FROM orchestration_v2_projection_provider_threads
-    WHERE json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') IS NOT NULL
-      AND COALESCE(thread_id, '') NOT LIKE 'import:%'
-      AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
-    UNION
-    -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
-    SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver, attempt.thread_id
-    FROM orchestration_v2_projection_run_attempts AS attempt
-    LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
-      ON provider_thread.provider_thread_id = attempt.provider_thread_id
-    WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
+      SELECT json_extract(payload_json, '$.nativeThreadRef.nativeId'), driver, thread_id
+      FROM orchestration_v2_projection_provider_threads
+      WHERE json_extract(payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL
+        AND COALESCE(thread_id, '') NOT LIKE 'import:%'
+        AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
+      UNION
+      SELECT json_extract(payload_json, '$.nativeConversationHeadRef.nativeId'), driver, thread_id
+      FROM orchestration_v2_projection_provider_threads
+      WHERE json_extract(payload_json, '$.nativeConversationHeadRef.nativeId') IS NOT NULL
+        AND COALESCE(thread_id, '') NOT LIKE 'import:%'
+        AND COALESCE(thread_id, '') NOT LIKE 'thread:import:%'
+      UNION
+      -- A thread that moved on to a new session only names the last one. Its attempts keep the rest.
+      SELECT json_extract(attempt.payload_json, '$.nativeThreadId'), provider_thread.driver, attempt.thread_id
+      FROM orchestration_v2_projection_run_attempts AS attempt
+      LEFT JOIN orchestration_v2_projection_provider_threads AS provider_thread
+        ON provider_thread.provider_thread_id = attempt.provider_thread_id
+      WHERE json_extract(attempt.payload_json, '$.nativeThreadId') IS NOT NULL
     )
     SELECT sessions.sessionId, sessions.driver, project.project_id AS id, project.title
     FROM sessions

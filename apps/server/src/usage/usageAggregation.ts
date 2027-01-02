@@ -9,7 +9,7 @@ import type {
   UsageTokenTotals,
 } from "@t3tools/contracts/usage";
 
-import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/usage";
+import { EMPTY_TOTALS, totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import { formatUsageDay } from "@t3tools/shared/usageFormat";
 import { lookupRate, priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
 
@@ -671,11 +671,7 @@ export class UsageAggregator {
     const projects = (bucket.projects ??= new Map());
     const row = projects.get(id) ?? { id, title: project?.title ?? "", costUsd: 0, totalTokens: 0 };
     row.costUsd += costUsd;
-    row.totalTokens +=
-      totals.uncachedInputTokens +
-      totals.cachedInputTokens +
-      totals.cacheCreationTokens +
-      totals.outputTokens;
+    row.totalTokens += totalTokens(totals);
     projects.set(id, row);
   }
 

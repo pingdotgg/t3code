@@ -48,55 +48,26 @@ export function splitOutputTokens({ outputTokens, reasoningTokens }: UsageTokenT
   return { thinking, otherOutput: outputTokens - thinking };
 }
 
-interface UsageAmounts {
-  costUsd: number;
-  totalTokens: number;
-}
-
-interface BreakdownTotals extends UsageAmounts {
-  byProvider: ReadonlyMap<UsageProviderKind, UsageAmounts>;
-}
-
-export interface DailyTotals extends Readonly<BreakdownTotals> {
+export interface DailyTotals {
   readonly day: string;
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
 }
 
-export interface HourlyTotals extends DailyTotals {
+type Amounts = { costUsd: number; totalTokens: number };
+export interface ProjectTotals extends Amounts {
+  id: string;
+  title: string;
+  byProvider: Map<UsageProviderKind, Amounts>;
+}
+
+export interface HourlyTotals {
+  readonly day: string;
   readonly hourStart: string;
-}
-
-export interface ProjectTotals extends Readonly<BreakdownTotals> {
-  readonly id: string | null;
-  readonly title: string;
-}
-
-function breakdown<T extends object>() {
-  const rows = new Map<
-    string,
-    T & UsageAmounts & { byProvider: Map<UsageProviderKind, UsageAmounts> }
-  >();
-  function add(
-    key: string,
-    label: T,
-    provider: UsageProviderKind,
-    costUsd: number,
-    totalTokens: number,
-  ) {
-    const row = rows.get(key) ?? {
-      ...label,
-      costUsd: 0,
-      totalTokens: 0,
-      byProvider: new Map<UsageProviderKind, UsageAmounts>(),
-    };
-    const part = row.byProvider.get(provider) ?? { costUsd: 0, totalTokens: 0 };
-    row.costUsd += costUsd;
-    row.totalTokens += totalTokens;
-    part.costUsd += costUsd;
-    part.totalTokens += totalTokens;
-    row.byProvider.set(provider, part);
-    rows.set(key, row);
-  }
-  return { add, values: () => [...rows.values()] };
+  readonly costUsd: number;
+  readonly totalTokens: number;
+  readonly byProvider: ReadonlyMap<UsageProviderKind, { costUsd: number; totalTokens: number }>;
 }
 
 export interface CostQuality {
@@ -651,9 +622,25 @@ export function mergeUsage(
       unpricedTokens: number;
     }
   >();
-  const dailyAccumulator = breakdown<{ day: string }>();
-  const hourlyAccumulator = breakdown<{ day: string; hourStart: string }>();
-  const projects = breakdown<{ id: string | null; title: string }>();
+  const dailyAccumulator = new Map<
+    string,
+    {
+      costUsd: number;
+      totalTokens: number;
+      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+    }
+  >();
+  const projects = new Map<string, ProjectTotals>();
+  const hourlyAccumulator = new Map<
+    string,
+    {
+      day: string;
+      hourStart: string;
+      costUsd: number;
+      totalTokens: number;
+      byProvider: Map<UsageProviderKind, { costUsd: number; totalTokens: number }>;
+    }
+  >();
   const contributingEnvironments: EnvironmentId[] = [];
 
   for (const environment of current) {
@@ -741,18 +728,57 @@ export function mergeUsage(
       }
       modelAccumulator.set(modelKey, model);
 
-      const { day, hourStart, provider: kind } = bucket;
-      dailyAccumulator.add(day, { day }, kind, bucket.costUsd, tokens);
-      if (hourStart !== undefined) {
-        hourlyAccumulator.add(hourStart, { day, hourStart }, kind, bucket.costUsd, tokens);
-      }
-      if (bucket.projects === undefined) {
-        projects.add("", { id: null, title: "" }, kind, bucket.costUsd, tokens);
-      } else {
-        for (const { id, title, costUsd, totalTokens } of bucket.projects) {
-          const key = id === null ? "" : JSON.stringify([environment.environmentId, id]);
-          projects.add(key, { id: key || null, title }, kind, costUsd, totalTokens);
+      for (const part of bucket.projects ?? [
+        { id: null, title: "", costUsd: bucket.costUsd, totalTokens: tokens },
+      ]) {
+        const id = part.id === null ? "" : JSON.stringify([environment.environmentId, part.id]);
+        const row = projects.get(id) ?? {
+          id,
+          title: part.title,
+          costUsd: 0,
+          totalTokens: 0,
+          byProvider: new Map<UsageProviderKind, Amounts>(),
+        };
+        const provider = row.byProvider.get(bucket.provider) ?? { costUsd: 0, totalTokens: 0 };
+        for (const total of [row, provider]) {
+          total.costUsd += part.costUsd;
+          total.totalTokens += part.totalTokens;
         }
+        row.byProvider.set(bucket.provider, provider);
+        projects.set(id, row);
+      }
+
+      const day = dailyAccumulator.get(bucket.day) ?? {
+        costUsd: 0,
+        totalTokens: 0,
+        byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+      };
+      day.costUsd += bucket.costUsd;
+      day.totalTokens += tokens;
+      const dayProvider = day.byProvider.get(bucket.provider) ?? { costUsd: 0, totalTokens: 0 };
+      dayProvider.costUsd += bucket.costUsd;
+      dayProvider.totalTokens += tokens;
+      day.byProvider.set(bucket.provider, dayProvider);
+      dailyAccumulator.set(bucket.day, day);
+
+      if (bucket.hourStart !== undefined) {
+        const hour = hourlyAccumulator.get(bucket.hourStart) ?? {
+          day: bucket.day,
+          hourStart: bucket.hourStart,
+          costUsd: 0,
+          totalTokens: 0,
+          byProvider: new Map<UsageProviderKind, { costUsd: number; totalTokens: number }>(),
+        };
+        hour.costUsd += bucket.costUsd;
+        hour.totalTokens += tokens;
+        const hourProvider = hour.byProvider.get(bucket.provider) ?? {
+          costUsd: 0,
+          totalTokens: 0,
+        };
+        hourProvider.costUsd += bucket.costUsd;
+        hourProvider.totalTokens += tokens;
+        hour.byProvider.set(bucket.provider, hourProvider);
+        hourlyAccumulator.set(bucket.hourStart, hour);
       }
     }
   }
@@ -786,11 +812,18 @@ export function mergeUsage(
     }))
     .sort((a, b) => b.costUsd - a.costUsd || b.totalTokens - a.totalTokens);
 
-  const daily = dailyAccumulator.values().sort((a, b) => a.day.localeCompare(b.day));
+  const daily: DailyTotals[] = [...dailyAccumulator.entries()]
+    .map(([day, totals]) => ({
+      day,
+      costUsd: totals.costUsd,
+      totalTokens: totals.totalTokens,
+      byProvider: totals.byProvider,
+    }))
+    .sort((a, b) => a.day.localeCompare(b.day));
 
-  const hourly: HourlyTotals[] = hourlyAccumulator
-    .values()
-    .sort((a, b) => a.hourStart.localeCompare(b.hourStart));
+  const hourly: HourlyTotals[] = [...hourlyAccumulator.values()].sort((a, b) =>
+    a.hourStart.localeCompare(b.hourStart),
+  );
 
   return {
     costUsd,
@@ -804,7 +837,7 @@ export function mergeUsage(
     sessions,
     providers,
     models,
-    projects: projects.values(),
+    projects: [...projects.values()],
     daily,
     hourly,
     costQuality: {

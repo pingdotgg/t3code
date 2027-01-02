@@ -1044,7 +1044,7 @@ function UsageOverview({
           <div
             className="overflow-x-auto outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
             role="region"
-            aria-label={byProject ? gt`Usage breakdown by project` : gt`Usage breakdown by time`}
+            aria-label={byProject ? gt`Usage breakdown` : gt`Usage breakdown by time`}
             tabIndex={0}
           >
             <table className="w-full text-sm whitespace-nowrap">
@@ -1084,7 +1084,7 @@ function UsageOverview({
                     <tr
                       key={
                         "id" in period
-                          ? (period.id ?? "")
+                          ? period.id
                           : "hourStart" in period
                             ? period.hourStart
                             : period.day
@@ -1093,7 +1093,7 @@ function UsageOverview({
                     >
                       <td className="py-2 pl-2 text-foreground">
                         {"id" in period
-                          ? period.title || gt`Unattributed`
+                          ? period.title || gt`Unknown`
                           : "hourStart" in period
                             ? breakdownHourLabel(
                                 period.hourStart,

@@ -11860,8 +11860,6 @@
   "d31a081b889a9bd7": "Detalhamento do uso",
   "867635f7b1a0258b": "Hora",
   "1a0bf0162853daed": "Dia",
-  "3ec92236be098c6d": "Uso por projeto",
-  "29f58b1010eb245a": "Sem atribuição",
   "0aa37dcd9bafb7d8": "Detalhamento do uso por tempo",
   "59e2cb8caa77614c": ["Contado uma vez entre ambientes que compartilham um diretório de transcrições: ", ["sources"]],
   "5758f87ffa26c1a3": [["count", "plural", { "one": [["count"], " ambiente"], "other": [["count"], " ambientes"] }]],
