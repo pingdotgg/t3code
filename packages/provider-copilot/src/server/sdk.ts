@@ -280,6 +280,8 @@ export interface CopilotSessionHandle {
   readonly mcpConnected: (server: string) => Promise<boolean>;
   /** The page to approve on, or undefined when the server took a sign-in Copilot already had. */
   readonly signInToMcp: (server: string) => Promise<string | undefined>;
+  /** Connects a server again with the configuration the session has for it. */
+  readonly restartMcpServer: (server: string) => Promise<void>;
   readonly events: () => Promise<ReadonlyArray<CopilotEvent>>;
   readonly disconnect: () => Promise<void>;
   readonly setPermissionMode: (
@@ -635,6 +637,7 @@ function sessionHandle(
       (await session.rpc.mcp.list()).servers.some(
         ({ name, status }) => name === server && status === "connected",
       ),
+    restartMcpServer: (server) => session.rpc.mcp.restartServer({ serverName: server }),
     signInToMcp: async (server) =>
       (await session.rpc.mcp.oauth.login({ serverName: server, clientName: "T3 Code" }))
         .authorizationUrl,

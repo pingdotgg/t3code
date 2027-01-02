@@ -405,14 +405,14 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isFalse(yield* oauth.holdsToken(server));
-    assert.isTrue(yield* oauth.signsIn(server));
+    assert.strictEqual(yield* oauth.signInState(server), "ended");
     assert.strictEqual(yield* oauth.status(server), "signedOut");
     // Another client never had that grant.
     const otherClient: ResolvedMcpServer = {
       name: "flaky",
       transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "mine" } },
     };
-    assert.isFalse(yield* oauth.signsIn(otherClient));
+    assert.isUndefined(yield* oauth.signInState(otherClient));
     // Nor does one that now has a key of its own, which the gateway would drop.
     const keyed: ResolvedMcpServer = {
       name: "flaky",
@@ -422,10 +422,10 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
         headers: [{ name: "Authorization", value: "Bearer key", sensitive: true }],
       },
     };
-    assert.isFalse(yield* oauth.signsIn(keyed));
+    assert.isUndefined(yield* oauth.signInState(keyed));
     // Signing out leaves the server to the agent.
     yield* oauth.signOut(server);
-    assert.isFalse(yield* oauth.signsIn(server));
+    assert.isUndefined(yield* oauth.signInState(server));
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 
@@ -440,14 +440,18 @@ it.effect("leaves a server to the agent once it refuses T3 as a client, not in a
       const oauth = yield* signedIn(server);
       mock.refresh = { status: 400, body: { error: "invalid_grant" } };
       assert.isUndefined(yield* oauth.accessToken(server, "first"));
-      assert.isTrue(yield* oauth.signsIn(server), change);
+      assert.strictEqual(yield* oauth.signInState(server), "ended", change);
 
       mock.now = change;
       // Past the time discovery is remembered.
       yield* TestClock.adjust("11 minutes");
       yield* oauth.status(server);
       yield* Effect.flip(oauth.start(server));
-      assert.strictEqual(yield* oauth.signsIn(server), change === "outage", change);
+      assert.strictEqual(
+        yield* oauth.signInState(server),
+        change === "outage" ? "ended" : undefined,
+        change,
+      );
     }
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );

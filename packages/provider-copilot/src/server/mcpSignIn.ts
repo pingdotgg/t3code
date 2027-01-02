@@ -42,6 +42,18 @@ export function makeMcpSignIn(
       if (redirectUri !== null && state !== null) pending.set(server, { redirectUri, state });
       return { authorizationUrl };
     }),
+    // Copilot never retries a server that asked for a sign-in, so its session has to restart it.
+    reconnect: Effect.fn("CopilotMcpSignIn.reconnect")(function* ({ providerThread, server }) {
+      const session = yield* sessionFor(providerThread);
+      yield* copilotCall("mcp.restartServer", () => session.restartMcpServer(server)).pipe(
+        Effect.mapError(() =>
+          fail(
+            server,
+            `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
+          ),
+        ),
+      );
+    }),
     complete: Effect.fn("CopilotMcpSignIn.complete")(function* ({
       providerThread,
       server,

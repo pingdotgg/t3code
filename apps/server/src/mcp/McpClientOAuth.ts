@@ -283,8 +283,10 @@ export class McpClientOAuth extends Context.Service<
       refused?: string,
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
-    /** Whether T3 signs this server in itself: it holds a sign-in, or held one that ended. */
-    readonly signsIn: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
+    /** T3's sign-in to this server: one it holds, one that ended, or none it ever had. */
+    readonly signInState: (
+      server: ResolvedMcpServer,
+    ) => Effect.Effect<"held" | "ended" | undefined>;
     /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
     readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
@@ -893,15 +895,17 @@ const make = Effect.gen(function* () {
     return Option.isSome(grant) && isUsable(grant.value, yield* Clock.currentTimeMillis);
   });
 
-  const signsIn = Effect.fn("McpClientOAuth.signsIn")(function* (server: ResolvedMcpServer) {
+  const signInState = Effect.fn("McpClientOAuth.signInState")(function* (
+    server: ResolvedMcpServer,
+  ) {
     const grant = yield* readGrant(server);
-    if (Option.isNone(grant)) return false;
-    if (isUsable(grant.value, yield* Clock.currentTimeMillis)) return true;
+    if (Option.isNone(grant)) return undefined;
+    if (isUsable(grant.value, yield* Clock.currentTimeMillis)) return "held" as const;
     // A server given its own key since then needs no sign-in, and the gateway would drop the key.
-    return !(
+    const ownKey =
       server.transport.type === "http" &&
-      server.transport.headers.some((header) => header.name.toLowerCase() === "authorization")
-    );
+      server.transport.headers.some((header) => header.name.toLowerCase() === "authorization");
+    return ownKey ? undefined : ("ended" as const);
   });
 
   const signOut = Effect.fn("McpClientOAuth.signOut")(function* (server: ResolvedMcpServer) {
@@ -923,7 +927,15 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return McpClientOAuth.of({ start, complete, status, accessToken, holdsToken, signsIn, signOut });
+  return McpClientOAuth.of({
+    start,
+    complete,
+    status,
+    accessToken,
+    holdsToken,
+    signInState,
+    signOut,
+  });
 });
 
 export const layer = Layer.effect(McpClientOAuth, make);

@@ -271,8 +271,10 @@ const makeHandler = Effect.gen(function* () {
 
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
+    if (token.value !== undefined) route.signedIn();
+    // A session opened after the sign-in ended tries without one: the server may not ask any more.
+    else if (!route.signedOut()) return yield* signInRequired;
     if (!(yield* authorized)) return revokedResponse;
-    // Sent without a token too: the server may have stopped asking for a sign-in.
     const sent = yield* whileRouted(send(token.value));
     if (sent === undefined) return revokedResponse;
     let response = sent.value;

@@ -898,6 +898,10 @@ it.live("a session opened after the sign-in ended takes the next one without a r
     for (const token of ["", "first"]) upstream.refused.add(token);
     upstream.grant.ended = true;
     assert.strictEqual((yield* initialize).status, 401);
+    // Without a token, a session opened signed in is answered here, not by the server.
+    const asked = upstream.hits.length;
+    assert.strictEqual((yield* initialize).status, 401);
+    assert.strictEqual(upstream.hits.length, asked);
 
     // T3 holds no sign-in now, and the agent opens its next session.
     const opened = (yield* route()).servers.find((server) => server.name === "logs")?.transport;

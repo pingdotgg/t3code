@@ -278,6 +278,8 @@ const withHarness = <A, E>(
     readonly unrouted?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
+    /** The provider has no MCP sign-in of its own, like ACP agents. */
+    readonly noMcpSignIn?: boolean;
     /** Another thread still works on the shared provider session. */
     readonly othersWorking?: boolean;
     /** The thread has a finished subagent whose provider thread can't be decoded. */
@@ -337,7 +339,7 @@ const withHarness = <A, E>(
     { name: "mcp-sign-in" },
     ProviderAdapterRegistry.layerFromAdapters([
       makeSessionAdapter({
-        mcpSignIn,
+        ...(options.noMcpSignIn ? {} : { mcpSignIn }),
         onRelease: () => {
           releasedCount += 1;
         },
@@ -375,7 +377,8 @@ const withHarness = <A, E>(
       status: () => Effect.succeed("signedOut"),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
-      signsIn: (server) => Effect.succeed(server.name === "logs" && holdsToken),
+      signInState: (server) =>
+        Effect.succeed(server.name === "logs" && holdsToken ? "held" : undefined),
       signOut: () => Effect.void,
     }),
   );
@@ -556,13 +559,15 @@ it.effect("checks the server against current settings, and spares a session alre
     );
 
     // A provider that can't reconnect in place reopens the session instead.
-    yield* withHarness({ enabled: true, routed: true, noReconnect: true }, ({ service, calls }) =>
-      Effect.gen(function* () {
-        yield* service.start(input);
-        yield* service.complete({ ...input, callbackUrl });
-        assert.strictEqual(calls.released(), 1);
-      }),
-    );
+    for (const options of [{ noReconnect: true }, { noMcpSignIn: true }]) {
+      yield* withHarness({ enabled: true, routed: true, ...options }, ({ service, calls }) =>
+        Effect.gen(function* () {
+          yield* service.start(input);
+          yield* service.complete({ ...input, callbackUrl });
+          assert.strictEqual(calls.released(), 1);
+        }),
+      );
+    }
   }),
 );
 
@@ -716,8 +721,10 @@ const withToolsHarness = <A, E, R = never>(
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
       // T3's sign-in to `lapsed` ended.
-      signsIn: (server) =>
-        Effect.succeed(signedIn.has(grantOf(server)) || server.name === "lapsed"),
+      signInState: (server) =>
+        Effect.succeed(
+          signedIn.has(grantOf(server)) ? "held" : server.name === "lapsed" ? "ended" : undefined,
+        ),
       start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
       complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
       signOut: (server) =>
