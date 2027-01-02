@@ -1320,6 +1320,7 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   threadId: ThreadId,
   message: string,
   fresh: boolean,
+  outputSchema: boolean,
 ) {
   const { requestIds } = yield* tools.call(
     "t3_pending_request",
@@ -1328,9 +1329,19 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   );
   const [requestId, ...others] = requestIds;
   if (requestId === undefined) return null;
+  if (fresh && outputSchema) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session and --output-schema can't apply to the answer. Answer the question first (send without --fresh or --output-schema, or in T3 Code).`,
+    });
+  }
   if (fresh) {
     return yield* new ThreadUsageError({
       detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T3 Code).`,
+    });
+  }
+  if (outputSchema) {
+    return yield* new ThreadUsageError({
+      detail: `Thread ${threadId} is waiting on a question, so --output-schema can't apply to the answer. Answer the question first (send without --output-schema, or in T3 Code).`,
     });
   }
   if (others.length > 0) {
@@ -1389,7 +1400,13 @@ const threadSendCommand = Command.make("send", {
         Effect.fn("cli.thread.send")(function* (tools) {
           // Work already running when this is sent is not this message's to wait for.
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
-          const requestId = yield* answerPendingQuestion(tools, threadId, message, flags.fresh);
+          const requestId = yield* answerPendingQuestion(
+            tools,
+            threadId,
+            message,
+            flags.fresh,
+            output.outputSchema !== undefined,
+          );
           if (requestId !== null) {
             if (flags.wait) {
               const { thread } = yield* tools.call(
