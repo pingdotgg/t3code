@@ -63,6 +63,8 @@ export function IssueCommentComposer({
     textareaRef,
     onTextChange: setBody,
     disabled: locked,
+    // A reconnect that fails to read permissions blocks commenting until the next read.
+    disconnected: blocked !== null,
   });
 
   const submit = async (text: string) => {
