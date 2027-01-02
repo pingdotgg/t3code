@@ -22,6 +22,7 @@ import {
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import {
   createModelFavoriteWrites,
+  mirrorModelFavorites,
   shownModelFavorites,
 } from "@t3tools/client-runtime/provider-models";
 import {
@@ -29,6 +30,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { ensureLocalApi } from "~/localApi";
+import type { MessageResolver } from "~/i18n/messages";
 import { subscribeBrowserClientSettingsWrites } from "~/clientPersistenceStorage";
 import {
   getThemeDefinition,
@@ -46,6 +48,7 @@ import * as Struct from "effect/Struct";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
@@ -461,12 +464,46 @@ export async function prepareModelPreferencesPatch(
   return { ...modelPreferencesMigrationPatch(settings, getClientSettings()), ...patch };
 }
 
+async function mirrorWebModelFavorites(
+  registry: AtomRegistry.AtomRegistry,
+  sourceEnvironmentId: EnvironmentId,
+  changes: ServerSettingsPatch["setModelFavorites"],
+  m: MessageResolver,
+): Promise<void> {
+  if (!changes || changes.length === 0) return;
+  const catalog = registry.get(environmentCatalog.catalogValueAtom);
+  if (catalog.entries.size <= 1) return;
+  // An environment with no list yet also takes the favorites this client kept.
+  const hydrated = await ensureClientSettingsHydrated().then(
+    () => true,
+    () => false,
+  );
+  mirrorModelFavorites({
+    sourceEnvironmentId,
+    changes,
+    environmentIds: [...catalog.entries.keys()],
+    isConnected: (environmentId) =>
+      Option.match(AsyncResult.value(registry.get(environmentCatalog.stateAtom(environmentId))), {
+        onNone: () => false,
+        onSome: (connection) => connection.phase === "connected",
+      }),
+    readConfig: (environmentId) => registry.get(serverEnvironment.configValueAtom(environmentId)),
+    canWriteSettings: (environmentId) =>
+      registry.get(serverEnvironment.updateSettings.permissionAtom(environmentId)),
+    legacyFavorites: hydrated ? getClientSettings().favorites : null,
+    send: (environmentId, patch) => {
+      void saveEnvironmentSettings(environmentId, patch, m);
+    },
+  });
+}
+
 export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentId | null) {
   const m = useMessages();
+  const registry = use(RegistryContext);
   const settings = useAtomValue(
     environmentId ? serverEnvironment.settingsValueAtom(environmentId) : noEnvironmentSettingsAtom,
   );
-  return async (patch: ServerSettingsPatch) => {
+  return async (patch: ServerSettingsPatch, options?: { readonly mirrorFavorites?: boolean }) => {
     if (!environmentId || !settings) return;
     let prepared: ServerSettingsPatch;
     try {
@@ -480,6 +517,13 @@ export function useUpdateEnvironmentModelPreferences(environmentId: EnvironmentI
       return;
     }
     const result = await saveEnvironmentSettings(environmentId, prepared, m);
+    if (
+      AsyncResult.isSuccess(result) &&
+      options?.mirrorFavorites !== false &&
+      patch.setModelFavorites?.length
+    ) {
+      void mirrorWebModelFavorites(registry, environmentId, patch.setModelFavorites, m);
+    }
     if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -542,6 +586,7 @@ export function useEnvironmentModelFavorites(
       currentSettings,
       getClientSettings(),
     ).some((entry) => entry.provider === provider && entry.model === model);
+    const change = [{ provider, model, favorite }];
     const failed = await favoriteWrites.save({
       environmentId,
       registry,
@@ -550,9 +595,10 @@ export function useEnvironmentModelFavorites(
       patch: {
         // Shown too: the first write claims the list with the favorites this client kept.
         ...modelPreferencesMigrationPatch(currentSettings, getClientSettings()),
-        setModelFavorites: [{ provider, model, favorite }],
+        setModelFavorites: change,
       },
       send: (patch) => saveEnvironmentSettings(environmentId, patch, m),
+      onSaved: () => void mirrorWebModelFavorites(registry, environmentId, change, m),
     });
     if (failed && !isAtomCommandInterrupted(failed)) {
       const error = squashAtomCommandFailure(failed);

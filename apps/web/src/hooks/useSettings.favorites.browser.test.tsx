@@ -26,11 +26,14 @@ const state = vi.hoisted(() => ({
     readonly entries: ReadonlyMap<string, unknown>;
   }>,
   settings: new Map<string, unknown>(),
+  configs: new Map<string, unknown>(),
+  permissions: new Map<string, unknown>(),
   connections: new Map<
     EnvironmentId,
     Atom.Writable<AsyncResult.AsyncResult<SupervisorConnectionState>>
   >(),
   persist: vi.fn(),
+  readClientSettings: vi.fn(),
 }));
 
 vi.mock(import("~/connection/catalog"), async (original) => {
@@ -54,7 +57,7 @@ vi.mock(import("~/connection/catalog"), async (original) => {
 vi.mock("~/localApi", () => ({
   ensureLocalApi: () => ({
     persistence: {
-      getClientSettings: async () => ({ favorites: [{ provider, model }] }),
+      getClientSettings: state.readClientSettings,
     },
   }),
 }));
@@ -66,6 +69,12 @@ vi.mock(import("~/state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       settingsValueAtom: ((id: EnvironmentId) => state.settings.get(id)) as never,
+      configValueAtom: ((id: EnvironmentId) => state.configs.get(id) ?? Atom.make(null)) as never,
+      updateSettings: {
+        ...actual.serverEnvironment.updateSettings,
+        permissionAtom: ((id: EnvironmentId) =>
+          state.permissions.get(id) ?? Atom.make(true)) as never,
+      } as never,
     },
   };
 });
@@ -76,6 +85,7 @@ vi.mock("~/state/settingsWriter", () => ({
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
+  __resetClientSettingsPersistenceForTests,
   ensureClientSettingsHydrated,
   startModelPreferencesMigration,
   useEnvironmentModelFavorites,
@@ -121,8 +131,13 @@ function FavoriteEditor({
 async function setup() {
   await using stack = new AsyncDisposableStack();
   const registry = stack.adopt(AtomRegistry.make(), (registry) => registry.dispose());
+  state.readClientSettings.mockReset().mockResolvedValue({ favorites: [{ provider, model }] });
+  __resetClientSettingsPersistenceForTests();
   state.settings.clear();
+  state.configs.clear();
+  state.permissions.clear();
   state.connections.clear();
+  registry.set(state.catalog, { isReady: true, entries: new Map() });
   const durable = new Map<EnvironmentId, ServerSettings>();
   const toggles: Array<() => Promise<void>> = [];
   const writes: Write[] = [];
@@ -188,6 +203,39 @@ async function setup() {
   };
 }
 
+/** Connects both environments, each with `provider` and its own settings. */
+function connectBoth(registry: AtomRegistry.AtomRegistry, remoteSettings: ServerSettings) {
+  const providerEntry = { instanceId: provider, models: [{ slug: model, name: model }] };
+  for (const id of [primaryId, remoteId]) {
+    state.configs.set(
+      id,
+      Atom.make({
+        settings: id === remoteId ? remoteSettings : initialSettings,
+        providers: [providerEntry],
+      }),
+    );
+    state.permissions.set(id, Atom.make(true));
+    state.connections.set(
+      id,
+      Atom.make<AsyncResult.AsyncResult<SupervisorConnectionState>>(
+        AsyncResult.success({
+          ...AVAILABLE_CONNECTION_STATE,
+          desired: true,
+          generation: 1,
+          phase: "connected" as const,
+        }),
+      ),
+    );
+  }
+  registry.set(state.catalog, {
+    isReady: true,
+    entries: new Map([
+      [primaryId, {}],
+      [remoteId, {}],
+    ]),
+  });
+}
+
 describe("environment favorite toggles", () => {
   it.each([false])(
     "toggles twice before any server echo when initially favorited=%s",
@@ -236,6 +284,54 @@ describe("environment favorite toggles", () => {
     writes[1]!.finish(false);
     await act(() => second);
     expect(starred()).toBe(true);
+  });
+
+  it("mirrors a saved favorite toggle onto other connected writable environments", async () => {
+    await using fixture = await setup();
+    const { registry, writes, mount, click } = fixture;
+    connectBoth(registry, initialSettings);
+
+    await mount(primaryId);
+    const pending = click();
+    await act(async () => {});
+    expect(writes).toHaveLength(1);
+    expect(writes[0]!.environmentId).toBe(primaryId);
+
+    writes[0]!.finish(true);
+    await act(() => pending);
+    await act(async () => {});
+
+    expect(writes).toHaveLength(2);
+    expect(writes[1]!.environmentId).toBe(remoteId);
+    expect(writes[1]!.patch.setModelFavorites).toEqual([{ provider, model, favorite: true }]);
+  });
+
+  it("waits for the favorites this client kept before it claims another environment's list", async () => {
+    await using fixture = await setup();
+    const { registry, writes, mount, click } = fixture;
+    const kept = Promise.withResolvers<{ favorites: ServerSettings["favorites"] }>();
+    state.readClientSettings.mockReturnValueOnce(kept.promise);
+    connectBoth(registry, { ...initialSettings, favorites: null });
+    // Its own list, so a star an earlier test left behind is not shown here.
+    registry.set(settingsAtom(primaryId), { ...initialSettings, favorites: [] });
+
+    await mount(primaryId);
+    const pending = click();
+    await act(async () => {});
+    writes[0]!.finish(true);
+    await act(() => pending);
+    expect(writes).toHaveLength(1);
+
+    const favorites = [{ provider, model: "older-star" }];
+    await act(async () => kept.resolve({ favorites }));
+    expect(writes).toHaveLength(2);
+    expect(writes[1]).toMatchObject({
+      environmentId: remoteId,
+      patch: {
+        migrateModelPreferences: { favorites },
+        setModelFavorites: [{ provider, model, favorite: true }],
+      },
+    });
   });
 });
 

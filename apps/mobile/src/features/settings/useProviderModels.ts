@@ -24,6 +24,7 @@ import { mobilePreferencesAtom } from "../../state/preferences";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { type SettingsTarget, useSettingsEnvironmentFilter } from "./settings-environment-filter";
+import { mirrorMobileModelFavorites } from "./mirrorModelFavorites";
 import { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 import { saveEnvironmentSettings } from "./useSettingsWriter";
 
@@ -74,14 +75,24 @@ export function useProviderModels(
     }),
     saveInstance: save,
     /** Hides, stars or orders models. The page shows it at once and takes it back if it fails. */
-    write: async (patch: ServerSettingsPatch) => {
+    write: async (patch: ServerSettingsPatch, options?: { readonly mirrorFavorites?: boolean }) => {
       setWrites((current) => [...current, { patch, saved: null }]);
       const result = await saveEnvironmentSettings(environmentId, patch);
       const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
       setWrites((current) =>
         settleModelWrite(current, patch, result._tag === "Success" ? (latest ?? settings) : null),
       );
-      if (result._tag === "Success") return;
+      if (result._tag === "Success") {
+        if (options?.mirrorFavorites !== false && patch.setModelFavorites?.length) {
+          mirrorMobileModelFavorites(
+            appAtomRegistry,
+            environmentId,
+            patch.setModelFavorites,
+            AsyncResult.isSuccess(preferences) ? preferences.value.modelFavorites : null,
+          );
+        }
+        return;
+      }
       Dialog.alert(
         gt`Model preferences not saved`,
         providerInstanceFailureText(result, m) ?? gt`The connection dropped before this finished.`,

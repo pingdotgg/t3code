@@ -84,6 +84,7 @@ import {
 } from "../../state/use-model-option-memory";
 import { ChatGptSharingStatus } from "./ChatGptSharingStatus";
 import { environmentCatalog } from "../../connection/catalog";
+import { mirrorMobileModelFavorites } from "../settings/mirrorModelFavorites";
 import { useEnvironmentQuery } from "../../state/query";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useThreadReportedModelSelection } from "../../state/entities";
@@ -495,6 +496,13 @@ function ThreadSettingsSessionProvider(
       settings: serverEnvironment.settingsValueAtom(environmentId),
       sessions: environmentCatalog.sessionGenerationAtom(environmentId),
       send: (patch) => saveEnvironmentSettings(environmentId, patch),
+      onSaved: () =>
+        mirrorMobileModelFavorites(
+          registry,
+          environmentId,
+          [{ ...row, favorite }],
+          AsyncResult.isSuccess(preferences) ? legacyFavorites : null,
+        ),
     });
   };
   const [searchQuery, setSearchQuery] = useState("");
