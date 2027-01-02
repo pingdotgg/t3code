@@ -8,9 +8,11 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as UrlParams from "effect/http/UrlParams";
+import * as TestClock from "effect/testing/TestClock";
 import { describe, expect, it } from "vite-plus/test";
 
 import * as ClaudeResetCredits from "./claudeResetCredits.ts";
+import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
 const NOW = Date.parse("2026-09-22T12:00:00.000Z");
 const grant = (overrides: Record<string, unknown>) => ({
@@ -94,12 +96,105 @@ effectIt.layer(NodeServices.layer)("readClaudeResetCredits", (it) => {
           ),
         );
       });
-      const credits = yield* ClaudeResetCredits.readClaudeResetCredits(configDir, "2.1.0").pipe(
+      const readCredits = yield* ClaudeResetCredits.makeClaudeResetCreditsReader("login");
+      const credits = yield* readCredits(configDir, "2.1.0").pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(HttpClient.HttpClient, client),
       );
       expect(credits).toMatchObject({ availableCount: 1, nextCreditId: "grant_a" });
-    }),
+    }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
+  );
+
+  it.effect("keeps the last credits through failed reads and backs off after a 429", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const { configDir } = yield* writeLogin;
+      const fs = yield* FileSystem.FileSystem;
+      const { redeem } = yield* ResetCreditCoordinator.ResetCreditCoordinator;
+      const credits = {
+        cedar_ember: {
+          eligible: true,
+          next_grant_id: "grant_a",
+          grants: [grant({ ends_at: "2026-09-22T12:17:00Z" })],
+        },
+      };
+      let answer = { status: 200, body: credits as unknown };
+      let requests = 0;
+      let checkedAt: string | undefined;
+      const client = HttpClient.make((request) => {
+        requests += 1;
+        return Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(answer.body, { status: answer.status, headers: { "retry-after": "0" } }),
+          ),
+        );
+      });
+      const makeRead = ClaudeResetCredits.makeClaudeResetCreditsReader("login").pipe(
+        Effect.map((readCredits) =>
+          readCredits(configDir, "2.1.0").pipe(
+            Effect.tap((result) => Effect.sync(() => (checkedAt = result?.checkedAt))),
+            Effect.map((result) => result?.nextCreditId),
+            Effect.provideService(HostProcess.Platform, "linux"),
+            Effect.provideService(HttpClient.HttpClient, client),
+          ),
+        ),
+      );
+      const read = yield* makeRead;
+      const readOther = yield* makeRead;
+      expect(yield* read).toBe("grant_a");
+
+      answer = { status: 500, body: {} };
+      expect(yield* read).toBe("grant_a");
+      answer = { status: 429, body: {} };
+      expect(yield* read).toBe("grant_a");
+      expect(requests).toBe(3);
+      yield* TestClock.adjust("4 minutes");
+      expect(yield* read).toBe("grant_a");
+      expect(requests).toBe(3);
+      yield* TestClock.adjust("1 minute");
+      expect(yield* read).toBe("grant_a");
+      expect(checkedAt).toBe("2026-09-22T12:00:00.000Z");
+      expect(requests).toBe(4);
+
+      // Another login neither sees these credits nor waits for this login's limit.
+      yield* fs.writeFileString(
+        `${configDir}/.credentials.json`,
+        '{"claudeAiOauth":{"accessToken":"other-token"}}',
+      );
+      expect(yield* read).toBeUndefined();
+      expect(requests).toBe(5);
+
+      // A credit spent through one instance is gone from every instance on the same login,
+      // even if Claude refuses their next read.
+      answer = { status: 200, body: credits };
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* read).toBe("grant_a");
+      expect(yield* readOther).toBe("grant_a");
+      yield* redeem("login", () => Effect.succeed("reset"));
+      answer = { status: 429, body: {} };
+      expect(yield* read).toBeUndefined();
+      expect(yield* readOther).toBeUndefined();
+
+      // Answers that do speak for the credits replace them.
+      yield* TestClock.adjust("5 minutes");
+      for (const cleared of [
+        { status: 200, body: { cedar_ember: { eligible: false } } },
+        { status: 401, body: {} },
+      ]) {
+        answer = { status: 200, body: credits };
+        expect(yield* read).toBe("grant_a");
+        answer = cleared;
+        expect(yield* read).toBeUndefined();
+      }
+
+      answer = { status: 200, body: credits };
+      expect(yield* read).toBe("grant_a");
+      answer = { status: 429, body: {} };
+      yield* read;
+      yield* TestClock.adjust("3 minutes");
+      expect(yield* read).toBeUndefined();
+    }).pipe(Effect.provide(ResetCreditCoordinator.layerTest)),
   );
 });
 

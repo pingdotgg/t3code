@@ -4,15 +4,19 @@ import type {
   ServerProviderResetCredits,
 } from "@t3tools/contracts/providerUsageLimits";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
+
+import * as ResetCreditCoordinator from "./resetCreditCoordinator.ts";
 
 const API_BASE = "https://api.anthropic.com";
 const PROGRAM = "cedar_ember";
@@ -209,27 +213,104 @@ const withClaudeHeaders = (token: string, version: string) =>
     "user-agent": `claude-cli/${version} (external, cli)`,
   });
 
-export const readClaudeResetCredits = Effect.fn("readClaudeResetCredits")(
-  function* (configDir: string, version: string) {
-    const token = yield* readAccessToken(configDir);
-    if (!token) return undefined;
-    const client = yield* HttpClient.HttpClient;
-    const response = yield* client.execute(
-      HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
-        urlParams: { cedar_ember: "1", skip_spend: "1" },
-      }).pipe(withClaudeHeaders(token, version)),
-    );
-    const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
-      yield* HttpClientResponse.filterStatusOk(response),
-    );
-    return claudeResetCreditsToContract(
-      body.cedar_ember,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
-  },
-  Effect.timeout("10 seconds"),
-  Effect.orElseSucceed(() => undefined),
-);
+// Claude answers 429 with `Retry-After: 0` for minutes at a time, so the header alone never backs off.
+const MIN_RATE_LIMIT_WAIT_MS = 5 * 60 * 1000;
+const MAX_RATE_LIMIT_WAIT_MS = 60 * 60 * 1000;
+
+/** Retry-After is either delay-seconds or an HTTP date (RFC 9110 §10.2.3). */
+const rateLimitWaitMs = (retryAfter: string | undefined, nowMs: number) => {
+  const value = retryAfter?.trim() ?? "";
+  const asked = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - nowMs;
+  return Number.isFinite(asked)
+    ? Math.min(Math.max(asked, MIN_RATE_LIMIT_WAIT_MS), MAX_RATE_LIMIT_WAIT_MS)
+    : MIN_RATE_LIMIT_WAIT_MS;
+};
+
+const requestCreditBlock = Effect.fn("claudeResetCredits.requestCreditBlock")(function* (
+  token: string,
+  version: string,
+) {
+  const client = yield* HttpClient.HttpClient;
+  const response = yield* client.execute(
+    HttpClientRequest.get(`${API_BASE}/api/oauth/usage`, {
+      urlParams: { cedar_ember: "1", skip_spend: "1" },
+    }).pipe(withClaudeHeaders(token, version)),
+  );
+  if (response.status === 429) {
+    return { _tag: "rateLimited", retryAfter: response.headers["retry-after"] } as const;
+  }
+  if (response.status === 401 || response.status === 403) {
+    return { _tag: "read", block: undefined } as const;
+  }
+  const body = yield* HttpClientResponse.schemaBodyJson(UsageResponse)(
+    yield* HttpClientResponse.filterStatusOk(response),
+  );
+  return { _tag: "read", block: body.cedar_ember } as const;
+}, Effect.timeout("9 seconds"));
+
+interface KnownCredits {
+  readonly token: string;
+  readonly redemptions: number;
+  /** Claude's raw answer, so grants still expire while it is reused. */
+  readonly block: unknown;
+  readonly checkedAtMs: number;
+  readonly retryAtMs: number;
+}
+
+/**
+ * Reads one login's reset credits. A read that fails says nothing about the credits, so the last
+ * answer stands until Claude gives a new one, the token changes, or any instance with the same
+ * `loginKey` redeems a credit.
+ */
+export const makeClaudeResetCreditsReader = Effect.fn("makeClaudeResetCreditsReader")(function* (
+  loginKey: string,
+) {
+  const coordinator = yield* ResetCreditCoordinator.ResetCreditCoordinator;
+  const known = yield* Ref.make<KnownCredits | undefined>(undefined);
+
+  return Effect.fn("readClaudeResetCredits")(
+    function* (configDir: string, version: string) {
+      const token = yield* readAccessToken(configDir);
+      if (!token) return undefined;
+      const redemptions = yield* coordinator.redemptions(loginKey);
+      const stillKnown = (previous: KnownCredits | undefined): KnownCredits =>
+        previous?.token === token && previous.redemptions === redemptions
+          ? previous
+          : { token, redemptions, block: undefined, checkedAtMs: 0, retryAtMs: 0 };
+
+      let current = stillKnown(yield* Ref.get(known));
+      // Claude may answer with the balance from before a redemption made during the request.
+      const askedAtMs = yield* Clock.currentTimeMillis;
+      if (askedAtMs >= current.retryAtMs) {
+        const answer = yield* requestCreditBlock(token, version).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        // A credit was redeemed meanwhile, so this answer may still list it.
+        if ((yield* coordinator.redemptions(loginKey)) !== redemptions) return undefined;
+        const nowMs = yield* Clock.currentTimeMillis;
+        current = yield* Ref.modify(known, (latest) => {
+          let next = stillKnown(latest);
+          if (answer?._tag === "read") {
+            next = { ...next, block: answer.block, checkedAtMs: askedAtMs, retryAtMs: 0 };
+          } else if (answer?._tag === "rateLimited") {
+            next = { ...next, retryAtMs: nowMs + rateLimitWaitMs(answer.retryAfter, nowMs) };
+          }
+          return [next, next];
+        });
+      }
+      const credits = claudeResetCreditsToContract(current.block, yield* Clock.currentTimeMillis);
+      return (
+        credits && {
+          ...credits,
+          checkedAt: DateTime.formatIso(DateTime.makeUnsafe(current.checkedAtMs)),
+        }
+      );
+    },
+    // Longer than the request's own timeout, which keeps the last credits.
+    Effect.timeout("10 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+});
 
 export const readClaudeOauthAccount = (accountConfigPath: string) =>
   readJson(Config, accountConfigPath).pipe(
