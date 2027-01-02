@@ -59,6 +59,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
+import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as P from "effect/Predicate";
@@ -910,13 +911,11 @@ const REQUEST_REPLY_TIMEOUT = "10 seconds";
 const RETRY_WATCH_SLICE_MS = 60_000;
 const HOST_SLEEP_TOLERANCE_MS = 10_000;
 
+const attemptDelivery = <A, E>(answer: Effect.Effect<A, E>) =>
+  answer.pipe(Effect.retry({ times: 1 }), Effect.timeout(REQUEST_REPLY_TIMEOUT), Effect.exit);
+
 const deliver = <E>(answer: Effect.Effect<void, E>) =>
-  answer.pipe(
-    Effect.retry({ times: 1 }),
-    Effect.timeout(REQUEST_REPLY_TIMEOUT),
-    Effect.exit,
-    Effect.map(Exit.isSuccess),
-  );
+  Effect.map(attemptDelivery(answer), Exit.isSuccess);
 
 type ModelRef = ReturnType<typeof Model.Ref.make>;
 
@@ -3578,11 +3577,16 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     // OpenCode waits forever on unanswered requests; stop that run and keep its end from settling the next.
-    const abandonRequest = Effect.fnUntraced(function* (state: ThreadState, reason: string) {
+    const abandonRequest = Effect.fnUntraced(function* (
+      state: ThreadState,
+      askingTurn: ActiveTurn | undefined,
+      reason: string,
+    ) {
       yield* Effect.logWarning("Could not answer an OpenCode request; ending its turn.", {
         reason,
       });
-      if (state.active === undefined) return;
+      // Stop and a new prompt can replace the asking turn while a reply is in flight.
+      if (askingTurn === undefined || state.active !== askingTurn) return;
       markUnsettled(state);
       yield* finishTurn(state, {
         status: "failed",
@@ -3591,6 +3595,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           class: "provider_error",
         }),
       });
+      if (state.active !== undefined) return;
       yield* client.session
         .interrupt({ sessionID: Session.ID.make(state.sessionId) })
         .pipe(Effect.timeout("2 seconds"), Effect.ignore({ log: true }));
@@ -3980,12 +3985,14 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       yield* Effect.logWarning("Declined an OpenCode form T3 Code cannot show.", {
         reason: mapped.unsupported,
       });
+      // Cancel stops the asking child's session, not its parent; child sessions have no Stop end to skip.
+      const asker = threads.get(form.sessionID) ?? state;
+      const askingTurn = asker.active;
       const cancelled = yield* deliver(
         client.session.form.cancel({ sessionID: form.sessionID, formID: form.id }),
       );
-      // Cancel stops the asking child's session, not its parent; child sessions have no Stop end to skip.
-      const asker = threads.get(form.sessionID) ?? state;
-      if (!cancelled) return yield* abandonRequest(asker, "form cancel failed");
+      if (asker.active !== askingTurn) return;
+      if (!cancelled) return yield* abandonRequest(asker, askingTurn, "form cancel failed");
       if (asker.subagent === undefined) markUnsettled(asker);
       yield* finishTurn(asker, {
         status: "failed",
@@ -8295,6 +8302,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           entry.answering = true;
           // Native always grants persist in the asking subagent's project, not its parent's.
           const asker = threads.get(entry.sessionId) ?? entry.state;
+          const askingTurn = asker.active;
           if (
             native.type === "permission" &&
             (decision === "acceptForSession" || decision === "acceptAlways")
@@ -8315,8 +8323,49 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (native.type === "permission" && decision === "decline") {
             yield* noteDecline(entry.sessionId, native);
           }
-          const hasFormAnswer =
-            answers !== undefined && decision !== "decline" && decision !== "cancel";
+          if (
+            native.type === "form" &&
+            answers !== undefined &&
+            decision !== "decline" &&
+            decision !== "cancel"
+          ) {
+            const form = { sessionID: entry.sessionId, formID: Form.ID.make(native.id) };
+            const answer = formAnswer(native.form, answers);
+            const result = yield* attemptDelivery(
+              client.session.form.reply({ ...form, answer }).pipe(
+                Effect.as("delivered" as const),
+                Effect.catchTags({
+                  FormNotFoundError: () => Effect.succeed("gone" as const),
+                  SessionNotFoundError: () => Effect.succeed("gone" as const),
+                  FormAlreadySettledError: () => Effect.succeed("settled" as const),
+                }),
+              ),
+            );
+            yield* forgetRequest(entry);
+            const outcome = Exit.isSuccess(result) ? result.value : "failed";
+            if (outcome === "delivered") return;
+            if (outcome !== "gone") {
+              // A lost response can leave a saved answer even if the retry also fails.
+              const state = yield* client.session.form.get(form).pipe(
+                Effect.map((detail) => detail.state),
+                Effect.catchTags({
+                  FormNotFoundError: () => Effect.succeed({ status: "gone" } as const),
+                  SessionNotFoundError: () => Effect.succeed({ status: "gone" } as const),
+                }),
+                Effect.timeout("2 seconds"),
+                Effect.orElseSucceed(() => undefined),
+              );
+              if (state?.status === "answered" && Equal.equals(state.answer, answer)) return;
+              // A settled or missing question cannot block the run. Don't interrupt its next step.
+              if (outcome === "failed" && (state === undefined || state.status === "pending")) {
+                yield* abandonRequest(asker, askingTurn, "answer not delivered");
+              }
+            }
+            return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
+              driver,
+              requestId: requestInput.requestId,
+            });
+          }
           const delivered = yield* native.type === "permission"
             ? deliver(
                 client.permission
@@ -8329,30 +8378,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                   .pipe(Effect.catchTags(permissionGone)),
               )
             : deliver(
-                (!hasFormAnswer
-                  ? client.session.form.cancel({
-                      sessionID: entry.sessionId,
-                      formID: Form.ID.make(native.id),
-                      // Without a message OpenCode aborts the step, and a background subagent never reports.
-                      ...(asker.subagent === undefined ? {} : { message: DISMISSED }),
-                    })
-                  : client.session.form.reply({
-                      sessionID: entry.sessionId,
-                      formID: Form.ID.make(native.id),
-                      answer: formAnswer(native.form, answers),
-                    })
-                ).pipe(Effect.catchTags(formGone)),
+                client.session.form
+                  .cancel({
+                    sessionID: entry.sessionId,
+                    formID: Form.ID.make(native.id),
+                    // Without a message OpenCode aborts the step, and a background subagent never reports.
+                    ...(asker.subagent === undefined ? {} : { message: DISMISSED }),
+                  })
+                  .pipe(Effect.catchTags(formGone)),
               );
           yield* forgetRequest(entry);
-          if (!delivered) {
-            yield* abandonRequest(asker, "answer not delivered");
-            if (native.type === "form" && hasFormAnswer) {
-              return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
-                driver,
-                requestId: requestInput.requestId,
-              });
-            }
-          }
+          if (!delivered) yield* abandonRequest(asker, askingTurn, "answer not delivered");
         },
         (effect, requestInput) =>
           effect.pipe(

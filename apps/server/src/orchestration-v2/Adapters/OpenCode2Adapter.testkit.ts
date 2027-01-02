@@ -149,6 +149,8 @@ const operationOf = (
     const form = /^\/form\/([^/]+)(\/reply)?$/.exec(rest);
     if (form !== null) {
       const formInput = { ...input, formID: form[1] };
+      if (method === "GET" && form[2] === undefined)
+        return { type: "session.form.get", input: formInput };
       if (method === "POST" && form[2] !== undefined) {
         return { type: "session.form.reply", input: formInput };
       }

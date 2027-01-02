@@ -2774,6 +2774,13 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
           s.request,
           ...req(s.method, s.body, fail),
           ...req(s.method, s.body, fail),
+          ...(s.name === "form"
+            ? reqData(
+                "session.form.get",
+                { sessionID: SESSION, formID: colorForm.id },
+                { ...colorForm, state: { status: "pending" } },
+              )
+            : []),
           ...interruptSeq(),
         ],
         { supervised: true },
@@ -2789,6 +2796,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       );
       assert.equal(response._tag, s.outcome);
     }),
+  );
+
+  it.effect.each([
+    { state: undefined, retry: false, outcome: "Failure" },
+    { state: { status: "cancelled" }, retry: true, outcome: "Failure" },
+    { state: { status: "answered", answer: { q0: "Blue" } }, retry: false, outcome: "Failure" },
+    { state: { status: "answered", answer: { q0: "Red" } }, retry: true, outcome: "Success" },
+  ] as const)(
+    "only confirms a closed form if OpenCode saved the submitted answer ($state)",
+    ({ state, retry, outcome }) =>
+      Effect.gen(function* () {
+        const form = { sessionID: SESSION, formID: colorForm.id };
+        const answers = { q0: "Red" };
+        const reply = { ...form, answer: answers };
+        const { thread } = yield* openResumed([
+          ...promptSeq(),
+          ev("form.created", { form: colorForm }),
+          ...(retry
+            ? req("session.form.reply", reply, {
+                status: 500,
+                body: { _tag: "UnknownError", message: "reply failed" },
+              })
+            : []),
+          ...req("session.form.reply", reply, {
+            status: state ? 409 : 404,
+            body: {
+              _tag: state ? "FormAlreadySettledError" : "FormNotFoundError",
+              id: colorForm.id,
+              message: "closed",
+            },
+          }),
+          ...(state ? reqData("session.form.get", form, { ...colorForm, state }) : []),
+          execOk(),
+        ]);
+        const turn = yield* thread.startTurn("hi");
+        const request = yield* turn.awaitRequest();
+        const response = yield* turn
+          .respond({ requestId: request.id, answers })
+          .pipe(Effect.result);
+        assert.equal(response._tag, outcome);
+        if (response._tag === "Failure")
+          assert.equal(response.failure._tag, "ProviderAdapterRuntimeRequestResponseError");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }),
   );
 
   it.effect(
