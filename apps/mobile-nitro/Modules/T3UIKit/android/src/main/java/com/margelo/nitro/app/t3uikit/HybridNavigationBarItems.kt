@@ -399,6 +399,13 @@ private constructor(
     return row
   }
 
+  // The bar's height is fixed, so its title and subtitle stop growing with the system text size
+  // where both lines still fit.
+  private fun headerTextPx(context: Context, sp: Float): Float {
+    val metrics = context.resources.displayMetrics
+    return sp * metrics.density * minOf(context.resources.configuration.fontScale, HEADER_MAX_FONT_SCALE)
+  }
+
   private fun buildTitleDropdownView(
     context: Context,
     palette: AndroidNavigationChrome.Palette,
@@ -414,7 +421,7 @@ private constructor(
         "" -> label
         else -> "$label, $subtitle"
       }
-      setPadding(0, dp(context, 6f), dp(context, 8f), dp(context, 6f))
+      setPadding(0, dp(context, 4f), dp(context, 8f), dp(context, 4f))
       setOnClickListener { anchor ->
         T3Menu.show(anchor, filterMenuSections(titleMenu.toList())) { id ->
           onTitleMenuSelected?.callAndForget(id)
@@ -424,7 +431,7 @@ private constructor(
     val text = TextView(context).apply {
       this.text = label
       setTextColor(palette.headerFg)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+      setTextSize(TypedValue.COMPLEX_UNIT_PX, headerTextPx(context, 20f))
       typeface = Typeface.create("sans-serif-medium", Typeface.BOLD)
       letterSpacing = -0.02f
       maxLines = 1
@@ -442,7 +449,7 @@ private constructor(
           TextView(context).apply {
             this.text = subtitle
             setTextColor(palette.headerMuted)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_PX, headerTextPx(context, 13f))
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
           },
@@ -481,11 +488,11 @@ private constructor(
       val child = toolbar.getChildAt(i)
       if (child is TextView && child.tag != CUSTOM_TITLE_TAG) {
         if (!toolbar.subtitle.isNullOrEmpty() && child.text == toolbar.subtitle) {
-          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+          child.setTextSize(TypedValue.COMPLEX_UNIT_PX, headerTextPx(toolbar.context, 13f))
           child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
           child.setTextColor(palette.headerMuted)
         } else if (child.text == toolbar.title) {
-          child.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+          child.setTextSize(TypedValue.COMPLEX_UNIT_PX, headerTextPx(toolbar.context, 20f))
           child.typeface = Typeface.create("sans-serif", Typeface.NORMAL)
           child.setTextColor(palette.headerFg)
         }
@@ -770,6 +777,8 @@ private constructor(
   companion object : HybridNavigationBarItemsSpec.Companion {
     private val activeOwnerByToolbar = WeakHashMap<Toolbar, HybridNavigationBarItems>()
     private const val CUSTOM_TITLE_TAG = "t3_custom_title"
+    // Android's "large" step. Above it a 20 sp title over a 13 sp subtitle is taller than the bar.
+    private const val HEADER_MAX_FONT_SCALE = 1.15f
     private const val ID_GROUP = 1001
     // One open search per toolbar, which several screens' items can share.
     private val searchByToolbar = WeakHashMap<Toolbar, ToolbarSearch>()
