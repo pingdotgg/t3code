@@ -362,6 +362,7 @@ import {
   type ForkLatest,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { AttachmentAddition } from "@t3tools/client-runtime/state/attachments";
+import { hasNewApproval } from "@t3tools/client-runtime/state/thread-requests";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
   providerSkillHasFile,
@@ -3061,7 +3062,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      options?: { readonly afterDictation?: boolean },
+      options?: {
+        readonly afterDictation?: boolean;
+        readonly approvalsAtSend?: ReadonlyArray<PendingApproval>;
+      },
     ) => void
   >(() => {});
   const turnActive = phase === "running" || phase === "connecting";
@@ -3094,6 +3098,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     submissionIntent?: ComposerSubmissionIntent,
     options?: {
       readonly afterDictation?: boolean;
+      readonly approvalsAtSend?: ReadonlyArray<PendingApproval>;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
       readonly sendsQueuedMessage?: boolean;
@@ -3125,7 +3130,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
-          submitComposerRef.current(dispatchMode, sendIntent, { afterDictation: true });
+          submitComposerRef.current(dispatchMode, sendIntent, {
+            afterDictation: true,
+            approvalsAtSend: pendingApprovals,
+          });
           return;
         }
         if (!capturedDetachedSend || !capturedSendContext) return;
@@ -3187,6 +3195,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (composerSendHeld) {
       event?.preventDefault();
+      return false;
+    }
+    if (
+      options?.approvalsAtSend &&
+      !activePendingProgress &&
+      hasNewApproval(options.approvalsAtSend, pendingApprovals)
+    ) {
       return false;
     }
     // Sending now would leave a still-compressing image out of the answer, so wait for it.
