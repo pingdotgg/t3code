@@ -25,13 +25,19 @@ export const settleCheckout = (input: {
       eval: true,
       workerData: { ...input, source },
     });
-    worker.once("error", (cause) =>
+    let failure: unknown;
+    worker.once("error", (cause) => {
+      failure = cause;
+    });
+    // Only then have all its threads stopped writing.
+    worker.once("exit", (code) =>
       resume(
-        Effect.logDebug("new worktree files could not be settled", { cause }).pipe(
-          Effect.as(false),
-        ),
+        code === 0
+          ? Effect.succeed(true)
+          : Effect.logDebug("new worktree files could not be settled", { cause: failure }).pipe(
+              Effect.as(false),
+            ),
       ),
     );
-    worker.once("exit", (code) => resume(Effect.succeed(code === 0)));
-    return Effect.sync(() => void worker.terminate());
+    return Effect.promise(() => worker.terminate());
   });
