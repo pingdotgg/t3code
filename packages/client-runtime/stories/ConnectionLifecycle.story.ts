@@ -7,6 +7,7 @@ import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
+import { RemoteDpopAccessToken } from "../src/authorization/tokenStore.ts";
 import { setBackgroundUse } from "../src/connection/backgroundUse.ts";
 import { HeaderAddressStore } from "../src/connection/headerAddressStore.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
@@ -955,6 +956,332 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       }),
     );
   });
+
+  const tunnelHost = (name: string) => {
+    const tunnel = `https://${name}.example.test`;
+    const moved = `https://${name}-moved.example.test`;
+    const box = Story.Host.define(`env-${name}`, {
+      label: "Tunnel Box",
+      httpBaseUrl: tunnel,
+      aliasOrigins: [moved],
+      dpopEnabled: true,
+    });
+    const kept = { configs: 0 };
+    const story = Story.make({
+      name,
+      connection: { directWebSocketHeaders: "dpop" },
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+      seedStorage: (storage) => {
+        storage.serverConfigs = {
+          keepServerConfigs: () => () => {
+            kept.configs += 1;
+          },
+        };
+      },
+    });
+    const saved = [
+      Story.Relay.linkHost(box),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box, { minGeneration: 1 }),
+      Auth.rememberCounts(box),
+    ];
+    const reconnect = [
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.Client.retryNow(box),
+    ];
+    const expectSockets = (...kinds: ReadonlyArray<"headers" | "ticket">) =>
+      Story.do(`sockets used ${kinds.join(", ")}`, (state) => {
+        expect(
+          state.host(box).sockets.map(({ headers }) => (headers ? "headers" : "ticket")),
+        ).toEqual(kinds);
+      });
+    return { tunnel, moved, box, kept, story, saved, reconnect, expectSockets };
+  };
+
+  it.effect(
+    "a saved T3 Connect token opens its socket without a ticket, and nothing sees it before the live descriptor",
+    () => {
+      const { tunnel, box, story, saved, reconnect, expectSockets } = tunnelHost("tunnel-headers");
+      const answer = Deferred.makeUnsafe<void>();
+      const config = Deferred.makeUnsafe<void>();
+      return story(
+        ...saved,
+        Story.do("the descriptor comes after the socket opened", (state) => {
+          const host = state.host(box);
+          host.setDeferInitialConfig(config);
+          host.setHttpHandler("/.well-known/t3/environment", () =>
+            Deferred.await(answer).pipe(Effect.as(Response.json(host.descriptor))),
+          );
+        }),
+        ...reconnect,
+        Story.settle(12),
+        expectSockets("ticket", "headers"),
+        Story.do("the open socket is not shown yet", (state) =>
+          Effect.gen(function* () {
+            expect(state.host(box).sockets[1]!.readyState).toBe(FakeWebSocket.OPEN);
+            expect(yield* state.currentPrepared(box.environmentId)).toBeUndefined();
+            yield* Deferred.succeed(answer, undefined);
+          }),
+        ),
+        Story.settle(12),
+        // Before the config, so that the thread list is asked for beside it.
+        Story.do("the checked socket is shown with its descriptor", (state) =>
+          Effect.gen(function* () {
+            const prepared = yield* state.currentPrepared(box.environmentId);
+            expect(prepared?.descriptor?.environmentId).toBe(box.environmentId);
+            yield* Deferred.succeed(config, undefined);
+          }),
+        ),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Auth.expectCounts(box, {
+          wsTicketFetchesDelta: 0,
+          descriptorFetchesDelta: 1,
+          relayConnectsDelta: 0,
+        }),
+        Story.do("the proof names this tunnel and this token", (state) =>
+          Effect.gen(function* () {
+            const prepared = yield* state.currentPrepared(box.environmentId);
+            expect(prepared?.descriptor?.environmentId).toBe(box.environmentId);
+            const token = state.storage.dpopTokens.get(box.environmentId)!.accessToken;
+            const { headers, url } = state.host(box).sockets[1]!;
+            expect(headers?.authorization).toBe(`DPoP ${token}`);
+            expect(url).not.toContain(token);
+            expect(state.dpopSigner.proofs.find(({ proof }) => proof === headers?.dpop)).toEqual({
+              proof: headers?.dpop,
+              method: "GET",
+              url: `${tunnel}/ws`,
+              accessToken: token,
+            });
+          }),
+        ),
+      );
+    },
+  );
+
+  // What a launch on a slow phone does: signing and opening wait their turn, and the first answer
+  // is held until the first frame.
+  it.effect.each([
+    { open: "150 millis", tickets: 0 },
+    { open: "1500 millis", tickets: 1 },
+  ] as const)(
+    "a busy launch keeps the header socket of a T3 Connect tunnel that opens in $open",
+    ({ open, tickets }) => {
+      const { box, story, saved, reconnect, expectSockets } = tunnelHost(`tunnel-busy-${tickets}`);
+      const held = Deferred.makeUnsafe<void>();
+      return story(
+        ...saved,
+        Story.do("signing is slow and the config is held", (state) => {
+          state.dpopSigner.socketProofDelay = "1200 millis";
+          state.host(box).setDeferInitialConfig(held);
+        }),
+        Connection.setEndpoint(box, { socketOpenDelay: open }),
+        Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "1 second" } }),
+        ...reconnect,
+        ...Array.from({ length: 35 }, () => Story.advance("100 millis")),
+        Story.do("signing is quick again", (state) => {
+          state.dpopSigner.socketProofDelay = 0;
+        }),
+        Connection.setEndpoint(box, { socketOpenDelay: null }),
+        ...Array.from({ length: 60 }, () => Story.advance("100 millis")),
+        expectSockets("ticket", "headers"),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: tickets }),
+        Story.do("the app reads the config", () => Deferred.succeed(held, undefined)),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
+        Story.do("the header socket won", (state) =>
+          Effect.map(state.currentPrepared(box.environmentId), (prepared) => {
+            expect(prepared?.socketHeaders).toBeDefined();
+            expect(prepared?.descriptor?.environmentId).toBe(box.environmentId);
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "a T3 Connect tunnel that refuses or ignores a header socket recovers through the ticket path",
+    () => {
+      const { tunnel, moved, box, story, saved, reconnect, expectSockets } =
+        tunnelHost("tunnel-fallback");
+      return story(
+        ...saved,
+        // A refused token is replaced, and the next connect tries headers again.
+        Connection.setEndpoint(box, { headerSockets: "refused" }),
+        Auth.setHostFault(box, { wsTicket: { status: 401, once: true } }),
+        Story.Client.reconnect(box),
+        // The descriptor read beside the refused upgrade serves the ticket path too.
+        Auth.expectCounts(box, {
+          relayConnectsDelta: 1,
+          tokenExchangesDelta: 1,
+          descriptorFetchesDelta: 2,
+        }),
+        expectSockets("ticket", "headers", "ticket"),
+
+        // A tunnel that answers nothing costs one second more than without headers.
+        Auth.rememberCounts(box),
+        Connection.setEndpoint(box, { httpSilent: true, socketOpenSilent: true }),
+        Auth.setRelay(box, {
+          endpoint: { httpBaseUrl: moved, wsBaseUrl: moved.replace("https", "wss") },
+        }),
+        ...reconnect,
+        ...Array.from({ length: 39 }, () => Story.advance("100 millis")),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 1, relayConnectsDelta: 0 }),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 5, connected: true }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: moved } }),
+        Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+        Story.do("the silent socket was closed", (state) => {
+          const silent = state
+            .host(box)
+            .sockets.filter(({ url }) => url.startsWith(tunnel.replace("https", "wss")));
+          expect(silent.at(-1)?.headers).toBeDefined();
+          expect(silent.at(-1)?.readyState).toBe(FakeWebSocket.CLOSED);
+        }),
+
+        // Dropped headers leave the token valid, so later connects ask for a ticket at once.
+        Auth.rememberCounts(box),
+        Connection.setEndpoint(box, { origin: moved, headerSockets: "refused" }),
+        Story.Client.reconnect(box),
+        Story.Client.reconnect(box),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 2, relayConnectsDelta: 0 }),
+        expectSockets(
+          "ticket",
+          "headers",
+          "ticket",
+          "headers",
+          "ticket",
+          "headers",
+          "ticket",
+          "ticket",
+        ),
+
+        // The error is the one the ticket path gives.
+        Story.advance("1 hour"),
+        Auth.setHostFault(box, { wsTicket: { status: 401 } }),
+        Auth.setRelay(box, { connectFault: { kind: "tunnel_not_enabled", traceId: "trace-off" } }),
+        ...reconnect,
+        Connection.stepUntil(box, {
+          step: "100 millis",
+          maxSteps: 20,
+          phase: ["backoff", "blocked"],
+        }),
+        Connection.expectState(box, { failure: { traceId: "trace-off" } }),
+      );
+    },
+  );
+
+  it.effect(
+    "a header socket on a T3 Connect tunnel is dropped when another environment or protocol answers",
+    () => {
+      const { tunnel, moved, box, kept, story, saved, reconnect } = tunnelHost("tunnel-identity");
+      return story(
+        ...saved,
+        Connection.seedServerConfigCache(box),
+        // The socket opens and syncs before the descriptor tells who answered.
+        Connection.setEndpoint(box, { origin: tunnel, httpDelay: "100 millis" }),
+        Auth.setIdentity(box, "env-other", { origin: tunnel }),
+        Auth.setRelay(box, {
+          endpoint: { httpBaseUrl: moved, wsBaseUrl: moved.replace("https", "wss") },
+        }),
+        ...reconnect,
+        Story.settle(20),
+        Story.advance("50 millis"),
+        Story.do("the synced socket is not shown, and its config is not kept", (state) =>
+          Effect.gen(function* () {
+            expect(state.host(box).sockets[1]!.readyState).toBe(FakeWebSocket.OPEN);
+            expect(yield* state.currentPrepared(box.environmentId)).toBeUndefined();
+            expect(kept.configs).toBe(1);
+          }),
+        ),
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
+        Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: moved } }),
+        Auth.expectCounts(box, { relayConnectsDelta: 1 }),
+        Story.do("the socket to the other environment was closed", (state) => {
+          expect(state.host(box).sockets[1]!.readyState).toBe(FakeWebSocket.CLOSED);
+          expect(kept.configs).toBe(2);
+        }),
+
+        Connection.setEndpoint(box, { origin: moved, httpDelay: "100 millis" }),
+        Connection.upgradeProtocol(box, { protocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1 }),
+        ...reconnect,
+        Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, phase: "available" }),
+        Connection.expectEntry(box, { unsupported: true }),
+        Connection.expectTransport(box, { allSocketsClosed: true }),
+      );
+    },
+  );
+
+  it.effect("a descriptor that arrives after its header socket failed shows nothing", () => {
+    const { box, story, saved, reconnect } = tunnelHost("tunnel-late-descriptor");
+    const answer = Deferred.makeUnsafe<void>();
+    return story(
+      ...saved,
+      Story.do("the first descriptor is late", (state) => {
+        const host = state.host(box);
+        host.setHttpHandler("/.well-known/t3/environment", () => {
+          host.setHttpHandler("/.well-known/t3/environment", undefined);
+          return Deferred.await(answer).pipe(Effect.as(Response.json(host.descriptor)));
+        });
+      }),
+      Auth.setHostFault(box, { wsTicket: { status: "slow", delay: "500 millis" } }),
+      ...reconnect,
+      Story.settle(20),
+      // It had its config already, and the ticket is asked for without waiting for the descriptor.
+      Story.Host.dropSockets(box, { code: 1012 }),
+      Story.advance("100 millis"),
+      Auth.expectCounts(box, { wsTicketFetchesDelta: 1 }),
+      Story.do("the descriptor arrives", () => Deferred.succeed(answer, undefined)),
+      Story.settle(20),
+      Story.do("the closed socket stays hidden", (state) =>
+        Effect.map(state.currentPrepared(box.environmentId), (prepared) => {
+          expect(prepared).toBeUndefined();
+        }),
+      ),
+      Connection.stepUntil(box, { step: "100 millis", maxSteps: 10, connected: true }),
+      Connection.expectState(box, { phase: "connected" }),
+    );
+  });
+
+  it.effect(
+    "a saved T3 Connect token goes in no header once the account changed or to another host",
+    () => {
+      const { tunnel, moved, box, story, saved } = tunnelHost("tunnel-account");
+      return story(
+        ...saved,
+        Story.do("the account changes while the proof is signed", (state) =>
+          Effect.gen(function* () {
+            const socket = yield* state
+              .auth()
+              .authorizeDpop({ expectedEnvironmentId: box.environmentId });
+            if (!("withHeaders" in socket)) throw new Error("Expected a socket with headers.");
+            state.platform.signInCloud("account-2");
+            for (const attempt of [socket.withHeaders, socket.withTicket]) {
+              expect(yield* Effect.flip(attempt)).toMatchObject({ reason: "authentication" });
+            }
+          }),
+        ),
+        Auth.expectCounts(box, { wsTicketFetchesDelta: 0 }),
+        Story.Relay.signIn("account-1"),
+        Story.do("a socket address on another host keeps tickets", (state) =>
+          Effect.gen(function* () {
+            const token = state.storage.dpopTokens.get(box.environmentId)!;
+            state.storage.dpopTokens.set(
+              box.environmentId,
+              new RemoteDpopAccessToken({
+                ...token,
+                endpoint: { ...token.endpoint, wsBaseUrl: moved.replace("https", "wss") },
+              }),
+            );
+            const socket = yield* state
+              .auth()
+              .authorizeDpop({ expectedEnvironmentId: box.environmentId });
+            expect(socket).toMatchObject({ httpBaseUrl: tunnel });
+            expect(socket).not.toHaveProperty("socketHeaders");
+          }),
+        ),
+      );
+    },
+  );
 
   it.effect("a LAN address that no check read before is read before its credential", () => {
     const box = Story.Host.define("env-unchecked-lan", {

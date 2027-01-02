@@ -338,14 +338,15 @@ const upgradeRequestUrl = (socketUrl: string) =>
       `${scheme === "wss" ? "https" : "http"}://${hostAndPath}`,
   );
 
-/** Where a direct socket opens, without any credential. */
+/** Where a socket with headers opens, without any credential. */
 export const directWebSocketUrl = Effect.fnUntraced(function* (input: {
   readonly wsBaseUrl: string;
   readonly clientMetadata?: AuthClientPresentationMetadata;
+  readonly connectionMethod?: ClientConnectionMethod;
 }) {
   return rpcSocketUrl(
     input.wsBaseUrl,
-    yield* clientAnalyticsParams(input.clientMetadata, "direct"),
+    yield* clientAnalyticsParams(input.clientMetadata, input.connectionMethod ?? "direct"),
   );
 });
 

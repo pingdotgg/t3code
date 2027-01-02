@@ -312,15 +312,19 @@ export const make = Effect.gen(function* () {
     return { prepared: { ...prepared, target, socketUrl }, descriptor };
   });
 
+  const requireCompatible = (descriptor: ExecutionEnvironmentDescriptor) => {
+    const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
+    return compatibilityError === null
+      ? Effect.succeed(descriptor)
+      : Effect.fail(compatibilityError);
+  };
+
   const completeForOrchestration = Effect.fnUntraced(function* (
     target: ConnectionTarget,
     authorized: Omit<PreparedConnection, "target">,
   ) {
     const { prepared, descriptor } = yield* complete(target, authorized);
-    const compatibilityError = orchestrationProtocolCompatibilityError(descriptor);
-    if (compatibilityError !== null) {
-      return yield* compatibilityError;
-    }
+    yield* requireCompatible(descriptor);
     return {
       ...prepared,
       descriptor,
@@ -336,7 +340,19 @@ export const make = Effect.gen(function* () {
       completeForOrchestration(entry.target, socket);
     return "withTicket" in authorized
       ? {
-          withHeaders: Effect.flatMap(authorized.withHeaders, finish),
+          ...(authorized.tunnel === undefined
+            ? { withHeaders: Effect.flatMap(authorized.withHeaders, finish) }
+            : {
+                withHeaders: Effect.map(authorized.withHeaders, (socket): PreparedConnection => ({
+                  ...socket,
+                  target: entry.target,
+                  socketUrl: appendOrchestrationProtocol(socket.socketUrl),
+                })),
+                tunnel: {
+                  ...authorized.tunnel,
+                  descriptor: Effect.flatMap(authorized.tunnel.descriptor, requireCompatible),
+                },
+              }),
           withTicket: Effect.flatMap(authorized.withTicket, finish),
         }
       : yield* finish(authorized);

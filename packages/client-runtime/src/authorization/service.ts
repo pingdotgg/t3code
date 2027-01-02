@@ -66,11 +66,20 @@ export interface AuthorizedRemoteEnvironment {
 }
 
 /**
- * Both ways to go on from one checked address and DPoP token, where the socket can set headers.
+ * Both ways to go on from one address and DPoP token, where the socket can set headers.
  * Neither has started: whoever opens the socket decides when, and may run both.
  */
 export interface HeadersOrTicket<A> {
   readonly withHeaders: Effect.Effect<A, ConnectionAttemptError>;
+  /**
+   * Set on a T3 Connect tunnel. There `withHeaders` has no descriptor, and this reads it while the
+   * socket opens. Nothing else may see that socket before it has this descriptor. `withTicket`
+   * reuses what this has read.
+   */
+  readonly tunnel?: {
+    readonly httpBaseUrl: string;
+    readonly descriptor: Effect.Effect<ExecutionEnvironmentDescriptor, ConnectionAttemptError>;
+  };
   /** Everything a client without headers does from here on. */
   readonly withTicket: Effect.Effect<A, ConnectionAttemptError>;
 }
@@ -81,7 +90,8 @@ export type AuthorizedSocket =
 
 export interface RemoteEnvironmentAuthorizationOptions {
   /**
-   * Authenticate the WebSocket upgrade with headers instead of a ticket, on direct addresses.
+   * Authenticate the WebSocket upgrade with headers instead of a ticket, on direct addresses and,
+   * with a saved token, on T3 Connect tunnels.
    * Needs a `Socket.WebSocketConstructor` that accepts `{ headers }`. `"dpop"` leaves Bearer
    * tokens on tickets: only a DPoP upgrade has a ticket ready in case it does not open.
    */
@@ -177,6 +187,23 @@ const CHECKED_DESCRIPTOR_TTL_NANOS = 5_000_000_000n;
 // A LAN host answers well inside this, so one the device has left frees its attempt sooner. Loopback
 // gets the ordinary timeout: a silent server there is busy, not out of reach.
 const LAN_DESCRIPTOR_TIMEOUT_MS = 3_000;
+
+/**
+ * Whether a saved token's socket opens over TLS at the very host that its ticket request goes to.
+ * T3 Connect derives that host name from the account and the environment.
+ */
+function isManagedTunnel({
+  httpBaseUrl,
+  wsBaseUrl,
+  providerKind,
+}: TokenStore.RemoteDpopAccessToken["endpoint"]) {
+  const host = /^https:\/\/([\w.-]+(?::\d+)?)\/?$/.exec(httpBaseUrl)?.[1];
+  return (
+    providerKind === "cloudflare_tunnel" &&
+    host !== undefined &&
+    /^wss:\/\/([^/?#@]+)(?:\/(?:ws)?)?$/.exec(wsBaseUrl)?.[1] === host
+  );
+}
 
 /** A token with the descriptor its mint read. A cached token has none. */
 type RelayAnswer = "approved" | ManagedRelay.ManagedRelayClientError;
@@ -1023,6 +1050,49 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     },
   });
 
+  /** The token goes where its ticket request would, and only there. */
+  const tunnelSocket = (
+    token: TokenStore.RemoteDpopAccessToken,
+    identity: ClientCapabilities.CloudSessionIdentity,
+    withTicket: Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>,
+    onRead: (descriptor: ExecutionEnvironmentDescriptor) => void,
+  ): HeadersOrTicket<AuthorizedRemoteEnvironment> => {
+    const { httpBaseUrl, wsBaseUrl } = token.endpoint;
+    return {
+      withHeaders: Effect.gen(function* () {
+        const socket = yield* resolveDirectDpopWebSocketConnection({
+          url: yield* directWebSocketUrl({
+            wsBaseUrl,
+            clientMetadata: presentation.metadata,
+            connectionMethod: "relay",
+          }),
+          accessToken: token.accessToken,
+          createProof: createSocketProof,
+        });
+        yield* assertSession(identity);
+        return { ...httpAuthorization(token), ...socket };
+      }),
+      tunnel: {
+        httpBaseUrl,
+        descriptor: fetchDescriptor(httpBaseUrl, "relay").pipe(
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.tap((descriptor) => Effect.sync(() => onRead(descriptor))),
+          Effect.filterOrElse(
+            (descriptor) => descriptor.environmentId === token.environmentId,
+            (descriptor) =>
+              environmentMismatchError({
+                expected: token.environmentId,
+                actual: descriptor.environmentId,
+              }),
+          ),
+          Effect.tap(() => assertSession(identity)),
+        ),
+      },
+      // This can start later than it would without headers.
+      withTicket: Effect.andThen(assertSession(identity), withTicket),
+    };
+  };
+
   const authorizeDpop = Effect.fn("clientRuntime.connection.remote.authorizeDpop")(function* (
     input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDpop"]>[0],
   ) {
@@ -1052,9 +1122,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       RemoteEnvironmentAuthError | ConnectionAttemptError
     >;
     let staleRelayDescriptor = false;
+    // What the socket with headers read from the saved token's tunnel.
+    let tunnelDescriptor: ExecutionEnvironmentDescriptor | undefined;
     const openSocket = Effect.fnUntraced(function* (
       issued: IssuedDpopToken,
       timeoutMs?: number,
+      read?: ExecutionEnvironmentDescriptor,
     ): Effect.fn.Return<OpenSocketResult, ConnectionAttemptError> {
       staleRelayDescriptor = false;
       const socket = createDpopSocketUrl(issued.token, timeoutMs, endpoint).pipe(Effect.result);
@@ -1062,10 +1135,13 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       if (known !== undefined) {
         return Result.map(yield* socket, (socketUrl) => authorized(issued.token, socketUrl, known));
       }
-      const reading = yield* fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
-        Effect.provideService(HttpClient.HttpClient, httpClient),
-        Effect.forkChild,
-      );
+      const reading = yield* (
+        read !== undefined
+          ? Effect.succeed(read)
+          : fetchDescriptor(issued.token.endpoint.httpBaseUrl, "relay").pipe(
+              Effect.provideService(HttpClient.HttpClient, httpClient),
+            )
+      ).pipe(Effect.forkChild);
       const opened = yield* socket;
       if (Result.isFailure(opened)) {
         yield* Fiber.interrupt(reading);
@@ -1087,7 +1163,11 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     const withTicket = Effect.gen(function* () {
       let selected = minted;
       if (selected.fromCache) {
-        const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+        const cachedSocket = yield* openSocket(
+          selected,
+          CACHED_ENDPOINT_SOCKET_TIMEOUT_MS,
+          tunnelDescriptor,
+        );
         if (Result.isSuccess(cachedSocket)) {
           yield* assertSession(selected.identity);
           return cachedSocket.success;
@@ -1125,9 +1205,15 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       yield* assertSession(selected.identity);
       return socket.success;
     });
-    // Only on a direct address. On a tunnel, the ticket request is what finds a retired
-    // tunnel or a refused token before a socket opens, without waiting on the descriptor.
-    if (endpoint === undefined || directDescriptor === undefined) return yield* withTicket;
+    // On a tunnel, only a saved token skips the ticket. A refused or unanswered upgrade does not
+    // tell a retired tunnel from a refused token, so the ticket path finds out and recovers.
+    if (endpoint === undefined || directDescriptor === undefined) {
+      return minted.fromCache && dpopSocketHeaders && isManagedTunnel(minted.token.endpoint)
+        ? tunnelSocket(minted.token, minted.identity, withTicket, (descriptor) => {
+            tunnelDescriptor = descriptor;
+          })
+        : yield* withTicket;
+    }
     const headerSocket = yield* dpopHeaderSocket(endpoint.wsBaseUrl, minted.token.accessToken);
     if (Option.isNone(headerSocket)) return yield* withTicket;
     const withHeaders = Effect.gen(function* () {

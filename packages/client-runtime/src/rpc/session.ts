@@ -41,6 +41,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -356,6 +357,8 @@ export class RpcSessionFactory extends Context.Service<
   {
     readonly connect: (
       connection: PreparedConnection,
+      /** The socket dials at once and asks for the config, which is applied after this succeeds. */
+      checked?: Effect.Effect<void, ConnectionAttemptError>,
     ) => Effect.Effect<RpcSession, ConnectionAttemptError, Scope.Scope>;
   }
 >()("@t3tools/client-runtime/rpc/session/RpcSessionFactory") {}
@@ -459,6 +462,23 @@ function socketFailureLocation(via: "relay" | "direct") {
   return { hop: via === "relay" ? "tunnel" : "server", via } as const;
 }
 
+// Runs `build` and starts the fibers it forks before it returns. The RPC client forks the fiber
+// that dials, and on a busy phone that fiber would wait behind renders for seconds. Untraced:
+// `environment.websocket.connect` is its span.
+const startingForksNow = Effect.fnUntraced(function* <A, E, R>(build: Effect.Effect<A, E, R>) {
+  const scheduler = yield* Scheduler.Scheduler;
+  const dispatcher = scheduler.makeDispatcher();
+  const built = yield* build.pipe(
+    Effect.provideService(Scheduler.Scheduler, {
+      executionMode: scheduler.executionMode,
+      shouldYield: (fiber) => scheduler.shouldYield(fiber),
+      makeDispatcher: () => dispatcher,
+    }),
+  );
+  dispatcher.flush();
+  return built;
+});
+
 /** @public */
 export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
@@ -529,7 +549,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     return rest;
   };
 
-  const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
+  const connect = Effect.fnUntraced(function* (
+    connection: PreparedConnection,
+    checked?: Effect.Effect<void, ConnectionAttemptError>,
+  ) {
     const serverConfigInput = serverConfigInputFor(connection.target);
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const configs = Option.getOrUndefined(cacheStore);
@@ -738,9 +761,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         ),
       ),
     );
-    const protocolContext = yield* Layer.build(layerProtocol).pipe(
-      Effect.withSpan("environment.websocket.connect"),
-    );
+    const protocolContext = yield* (
+      checked === undefined
+        ? Layer.build(layerProtocol)
+        : startingForksNow(Layer.build(layerProtocol))
+    ).pipe(Effect.withSpan("environment.websocket.connect"));
     const socketOpened = Deferred.await(connected).pipe(
       Effect.raceFirst(Deferred.await(disconnected)),
     );
@@ -939,6 +964,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         );
       }),
     ).pipe(
+      checked === undefined
+        ? (stream) => stream
+        : Stream.tap(() => Effect.raceFirst(checked, Deferred.await(disconnected))),
       Stream.runForEach((event) =>
         Effect.gen(function* () {
           const isInitialConfig =
@@ -1057,7 +1085,8 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         ]).pipe(Effect.asVoid);
       }),
     );
-    yield* serverConfigSource.pipe(Effect.forkScoped);
+    // Like the dial, a checked socket's request does not wait for a later turn.
+    yield* serverConfigSource.pipe(Effect.forkScoped({ startImmediately: checked !== undefined }));
     // Finalizers run in reverse, so this is set before the fork above is interrupted.
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
