@@ -1797,12 +1797,18 @@ export const layer = Layer.effect(
         if (trigger === "scheduled" && active.gateScript !== undefined) {
           const gate = yield* checkGate(active, active.gateScript);
           if (gate !== "passed") {
+            const skippedOneTime = gate === "skipped" && active.schedule.type === "once";
             yield* rescheduleMissedRun(
               active,
               // A clock step back during the gate must not offer the skipped slot again.
               DateTime.max(startedAt, yield* localNow),
               "gate script did not pass",
-              gate === "skipped" ? undefined : gate,
+              gate === "skipped"
+                ? skippedOneTime
+                  ? "The gate script did not pass; the one-time run was skipped."
+                  : undefined
+                : gate,
+              skippedOneTime,
             );
             return { task: active, threadId: null, dispatchFailed: false };
           }
@@ -2112,6 +2118,7 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       reason = "missed",
       runError?: string,
+      supersedePendingOutcome = false,
     ) {
       const next = nextRunAt(task, now, task.nextRunAt);
       yield* Effect.logInfo("Skipping schedule task run", {
@@ -2128,12 +2135,18 @@ export const layer = Layer.effect(
             ${
               runError === undefined
                 ? sql``
-                : sql`, last_run_status = CASE
-                    WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
-                    THEN 'failed' ELSE last_run_status END,
-                  last_run_error = CASE
-                    WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
-                    THEN ${runError} ELSE last_run_error END`
+                : supersedePendingOutcome
+                  ? sql`, last_run_status = 'failed',
+                      last_run_error = ${runError},
+                      last_run_queued = 0,
+                      pending_outcome_thread_id = NULL,
+                      pending_outcome_message_id = NULL`
+                  : sql`, last_run_status = CASE
+                      WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
+                      THEN 'failed' ELSE last_run_status END,
+                    last_run_error = CASE
+                      WHEN last_run_status IS ${task.lastRunStatus} AND last_run_error IS ${task.lastRunError}
+                      THEN ${runError} ELSE last_run_error END`
             }
         WHERE task_id = ${task.id}
           AND next_run_at IS ${task.nextRunAt}
