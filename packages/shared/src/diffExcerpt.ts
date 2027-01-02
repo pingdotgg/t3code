@@ -173,7 +173,9 @@ export function findDiffExcerpt(
       const line = lines[index]!;
       if (line.change !== "add" || line.oldPosition !== position) break;
       const matches = fitsSpan(index) && matchesAt(index);
-      if (line.content === contents[0]) {
+      const isCopy =
+        partialIndex === 0 ? line.content.startsWith(contents[0]!) : line.content === contents[0];
+      if (isCopy) {
         if (matches && copyCount === anchor?.copyIndex) sameCopy = index;
         copyCount += 1;
       }

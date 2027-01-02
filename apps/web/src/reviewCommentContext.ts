@@ -515,15 +515,22 @@ function addedFileLineCopies(fileDiff: FileDiffMetadata, newLine: number) {
   for (const hunk of fileDiff.hunks) {
     if (newLine >= hunk.additionStart + hunk.additionCount) continue;
     const index = hunk.additionLineIndex + newLine - hunk.additionStart;
+    let start = 0;
+    let end = 0;
     for (const segment of hunk.hunkContent) {
-      if (segment.type === "context") continue;
-      const end = segment.additionLineIndex + segment.additions;
-      if (index < segment.additionLineIndex || index >= end) continue;
-      return countAddedLineCopies(segment.additionLineIndex, end, index, (at) =>
-        stripTrailingNewline(fileDiff.additionLines[at] ?? ""),
-      );
+      // Additions split over adjacent segments are one block until a deletion or context line.
+      const continues = segment.type === "change" && segment.deletions === 0 && end > start;
+      if (!continues) {
+        if (index >= start && index < end) break;
+        start = segment.additionLineIndex;
+        end = start;
+      }
+      if (segment.type === "change") end += segment.additions;
     }
-    return undefined;
+    if (index < start || index >= end) return undefined;
+    return countAddedLineCopies(start, end, index, (at) =>
+      stripTrailingNewline(fileDiff.additionLines[at] ?? ""),
+    );
   }
   return undefined;
 }
