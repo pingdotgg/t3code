@@ -94,8 +94,6 @@ vi.mock("./threads.ts", () => ({
     threadShellAtom: ({ threadId }: { threadId: string }) =>
       Atom.make(threadId === "sent" ? {} : null),
   },
-  setComposerModelSelection: (ref: ScopedThreadRef, modelSelection: ModelSelection) =>
-    appAtomRegistry.set(switchedSettings(ref.environmentId), { modelSelection }),
   composerSettingsAtom: ({ environmentId, threadId }: ScopedThreadRef) =>
     threadId === "switched"
       ? switchedSettings(environmentId)
@@ -293,7 +291,6 @@ it("drops the pull request when the project cannot take a worktree", async () =>
 it("starts a new project's first thread in its folder and later ones in a worktree", async () => {
   saved.config = {
     settings: { ...DEFAULT_SERVER_SETTINGS, defaultThreadEnvMode: "worktree" },
-    providers: [provider("codex", "gpt-5")],
     newProjectsRoot: "/projects",
   };
   updateNewChat({ workspaceMode: null });
@@ -358,7 +355,7 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
 });
 
-it("takes a picked model to another environment and drops it for a project without it", async () => {
+it("takes a picked model to a project that offers it and never to one that does not", async () => {
   const claude = ProviderInstanceId.make("claudeAgent");
   const withoutClaude = ProjectId.make("without-claude");
   saved.config = {
@@ -373,14 +370,21 @@ it("takes a picked model to another environment and drops it for a project witho
   saved.preferences = { useLastProjectForNewThreads: false, lastThreadProject: null };
   const pick = { instanceId: claude, model: "fable" };
   const threadId = ThreadId.make("switched");
+  const open = (environmentId: string, projectId: ProjectId) => {
+    selectNewChatProject(EnvironmentId.make(environmentId), projectId);
+    return appAtomRegistry.get(switchedSettings(environmentId));
+  };
   appAtomRegistry.set(newChatDraftAtom, { ...appAtomRegistry.get(newChatDraftAtom)!, threadId });
   appAtomRegistry.set(switchedSettings("env"), { modelSelection: pick });
-  const other = EnvironmentId.make("other");
 
-  selectNewChatProject(other, ProjectId.make("project"));
+  expect(open("other", ProjectId.make("project"))).toEqual({ modelSelection: pick });
   await send({ threadId });
-  // The pick stays on the environment's draft, so the next project there must not inherit it.
-  selectNewChatProject(other, withoutClaude);
+  // The composer of the thread this starts reads the same settings: a pick left there would
+  // come back as an unavailable model after the first message.
+  expect(open("other", withoutClaude)).toEqual({});
+  await send({ threadId });
+  expect(open("env", ProjectId.make("project"))).toEqual({ modelSelection: pick });
+  expect(open("fresh", withoutClaude)).toEqual({});
   await send({ threadId });
 
   expect(
@@ -388,6 +392,7 @@ it("takes a picked model to another environment and drops it for a project witho
   ).toEqual([
     ["other", pick],
     ["other", { instanceId: "codex", model: "gpt-5" }],
+    ["fresh", { instanceId: "codex", model: "gpt-5" }],
   ]);
   saved.config = null;
 });

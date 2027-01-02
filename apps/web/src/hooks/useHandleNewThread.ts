@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
@@ -18,6 +19,7 @@ import {
   type DraftThreadState,
   useComposerDraftStore,
 } from "../composerDraftStore";
+import { projectOffersModel } from "@t3tools/client-runtime/carried-model-selection";
 import { draftFanoutSelectionsAtom } from "../components/chat/draftFanoutSelections";
 import { hasPendingKeys } from "../components/chat/pendingKeys";
 import { countPreparingComposerImages } from "../components/chat/preparingComposerImages";
@@ -236,18 +238,35 @@ export function createNewThreadHandler(router: AnyRouter) {
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
     const replacedSession = options?.replaces ? getDraftSession(options.replaces) : null;
     const replacedComposer = options?.replaces ? getComposerDraft(options.replaces) : null;
-    // Unchecked against the project: the composer already falls back for a model it lacks.
-    const pickedModelSelection =
-      replacedComposer?.activeProvider && hasExplicitComposerModelSelection(replacedComposer)
-        ? replacedComposer.modelSelectionByProvider[replacedComposer.activeProvider]
-        : undefined;
+    const destinationConfig = environmentServerConfigs.get(projectRef.environmentId);
+    const offered = (selection: ModelSelection) =>
+      projectOffersModel(destinationConfig, projectRef.projectId, selection);
     const fanoutSelectionsOn = (environmentId: EnvironmentId, threadId: ThreadId) =>
       draftFanoutSelectionsAtom(scopedThreadKey(scopeThreadRef(environmentId, threadId)));
-    const pickedFanoutSelections = replacedSession
+    const replacedFanoutSelections = replacedSession
       ? appAtomRegistry.get(
           fanoutSelectionsOn(replacedSession.environmentId, replacedSession.threadId),
         )
       : null;
+    // A server without this capability hides the selection in the picker but still blocks the
+    // send, and one unusable model fails the send for all of them.
+    const carriedFanoutSelections =
+      replacedFanoutSelections !== null &&
+      destinationConfig?.environment.capabilities.requiredWorktreeBootstrap === true
+        ? replacedFanoutSelections.filter(offered)
+        : [];
+    const replacedModelSelection =
+      replacedComposer?.activeProvider && hasExplicitComposerModelSelection(replacedComposer)
+        ? replacedComposer.modelSelectionByProvider[replacedComposer.activeProvider]
+        : undefined;
+    const pickedModelSelection =
+      carriedFanoutSelections.length === 1
+        ? carriedFanoutSelections[0]
+        : replacedModelSelection && offered(replacedModelSelection)
+          ? replacedModelSelection
+          : undefined;
+    const pickedFanoutSelections =
+      carriedFanoutSelections.length > 1 ? carriedFanoutSelections : null;
     // Before the draft shows, so its view mounts on the final selection.
     const seedModelSelection = (draftId: DraftId, threadId: ThreadId) => {
       applyStickyState(draftId, pickedModelSelection);
@@ -259,18 +278,9 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       if (!pickedModelSelection && !pickedFanoutSelections) return;
       if (replacedSession?.threadId === threadId) return;
-      // A server without this capability hides the selection in the picker but still blocks the send.
-      const fanoutSelections =
-        environmentServerConfigs.get(projectRef.environmentId)?.environment.capabilities
-          .requiredWorktreeBootstrap === true
-          ? pickedFanoutSelections
-          : null;
       const destination = fanoutSelectionsOn(projectRef.environmentId, threadId);
-      if (
-        (pickedModelSelection || fanoutSelections) &&
-        appAtomRegistry.get(destination) !== fanoutSelections
-      ) {
-        appAtomRegistry.set(destination, fanoutSelections);
+      if (appAtomRegistry.get(destination) !== pickedFanoutSelections) {
+        appAtomRegistry.set(destination, pickedFanoutSelections);
       }
     };
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>

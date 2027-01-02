@@ -165,7 +165,7 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? environmentProjects.projectAtom({ environmentId: ref.environmentId, projectId })
       : NO_PROJECT,
   );
-  const requested: ModelSelection | null =
+  const selection: ModelSelection | null =
     (queuedEdit
       ? (pinnedQueuedEditModel(queuedEdit) ?? shell?.modelSelection ?? queuedEdit.modelSelection)
       : settings.modelSelection) ??
@@ -173,21 +173,10 @@ export function useThreadPicks(ref: ThreadRef | null) {
       ? resolveUnstartedThreadModelSelection(shell, config?.providers ?? [], () =>
           defaultNewThreadModel(config, project, null),
         )
-      : null);
-  const requestedOptions = buildModelOptions(config, requested, projectId);
-  const requestedOption = findModelOption(config, requestedOptions, requested);
-  // A draft's pick that its project does not offer gives way to the default, as startNewChat
-  // sends it (`offeredNewChatPick`).
-  const usesDraftDefault =
-    draftProjectId !== null &&
-    (requested === null || (config !== null && requestedOption === null));
-  const selection = usesDraftDefault
-    ? defaultNewThreadModel(config, project, lastModel)
-    : requested;
-  const options = usesDraftDefault
-    ? buildModelOptions(config, selection, projectId)
-    : requestedOptions;
-  const current = usesDraftDefault ? findModelOption(config, options, selection) : requestedOption;
+      : null) ??
+    (draftProjectId ? defaultNewThreadModel(config, project, lastModel) : null);
+  const options = buildModelOptions(config, selection, projectId);
+  const current = findModelOption(config, options, selection);
   return {
     config,
     projectId,
