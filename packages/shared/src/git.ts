@@ -310,15 +310,14 @@ function* gitConfigLines(configText: string) {
   if (pending.length > 0 && !quoted) yield pending;
 }
 
-// Mirrors Git's parse_value: unquoted whitespace is dropped at the edges and written as one
-// space per character between other characters, which includes `""` and escapes.
+// Git treats vertical tabs and form feeds as literal characters in unquoted values.
 function parseGitConfigValue(raw: string): string {
   let out = "";
   let pendingSpaces = 0;
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
-    if (!quoted && GIT_WHITESPACE.has(char)) {
+    if (!quoted && /[ \t\r]/.test(char)) {
       if (out.length > 0) pendingSpaces += 1;
       continue;
     }
