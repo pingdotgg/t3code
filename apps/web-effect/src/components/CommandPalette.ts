@@ -505,7 +505,11 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
     detail: Schema.String,
   },
   /** A keybinding pressed in the search field, which picks the row it labels. */
-  PressedShortcut: { command: Schema.String },
+  PressedShortcut: {
+    command: Schema.String,
+    /** A held key's auto-repeat, which must not undo the pin it made, as apps/web. */
+    held: Schema.optional(Schema.Boolean),
+  },
   /** Mod+C with no search text selected: copies the highlighted thread. */
   PressedCopyThread: {},
   SelectedInputText: { selected: Schema.Boolean },
@@ -2985,10 +2989,11 @@ export function paletteShortcut(
 
 type CommandPaletteKeybindings = ReturnType<typeof keybindingsOf>;
 
-const pressedShortcut = (command: string) =>
+const pressedShortcut = (command: string, held: boolean) =>
   CommandPaletteDef.update(($) => {
     const items = itemsOf($);
     if (command === "thread.pin") {
+      if (held) return $.model;
       // Pins the highlighted row, as its trailing pin button does in apps/web.
       const pin = items[activeIndexIn($.model, items)]?.pin;
       return pin === undefined ? $.model : $.combine(togglePin(pin));
@@ -3432,7 +3437,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         }),
       );
     },
-    PressedShortcut: ($, { command }) => $.combine(pressedShortcut(command)),
+    PressedShortcut: ($, { command, held }) => $.combine(pressedShortcut(command, held === true)),
     PressedCopyThread: ($) => {
       const items = itemsOf($);
       const item = highlightedThreadCopyItem(
@@ -4132,7 +4137,10 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                           h.props.draftThreadRoute === true,
                         );
                         if (command !== null)
-                          return CommandPaletteMessage.PressedShortcut({ command });
+                          return CommandPaletteMessage.PressedShortcut({
+                            command,
+                            held: press.repeat,
+                          });
                         // apps/web: Mod+C copies the highlighted thread, unless search text is
                         // selected, which copies as usual.
                         if (isCopyPress(press)) {

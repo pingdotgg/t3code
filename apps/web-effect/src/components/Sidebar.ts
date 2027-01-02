@@ -1175,8 +1175,8 @@ export const SidebarNoDeps = SidebarDef.make({
             addProjectPath: null,
           })
         : $.model,
-    PressedProjectRowAction: ($, { project, menuItemId }) =>
-      $.combine(projectMenuAction(project, menuItemId)),
+    PressedProjectRowAction: ($, { project, menuItemId, held }) =>
+      held === true ? $.model : $.combine(projectMenuAction(project, menuItemId)),
     UpdatedProjectQuery: ($, { value }) => $.evolve({ projectQuery: value, projectActive: null }),
     SelectedProjectFilter: ($, { project }) =>
       $.combine(scopedTo(project === null ? [] : [project])).evolve({

@@ -600,6 +600,7 @@ export function ProjectScopePopover(
                     ? SidebarMessage.PressedProjectRowAction({
                         project: activeProject.ref,
                         menuItemId: activeProject.pinned === true ? "unpin" : "pin",
+                        held: press.repeat,
                       })
                     : press.key === "Enter" ||
                         press.key === "Escape" ||

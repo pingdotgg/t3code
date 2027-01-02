@@ -109,7 +109,8 @@ export const PinShortcutPressed = Mount.makeStream(
               };
               if (!isPinShortcut(press, keybindings)) return;
               event.preventDefault();
-              Queue.offerUnsafe(queue, undefined);
+              // apps/web: holding the shortcut pins once; its repeats would undo the pin.
+              if (!event.repeat) Queue.offerUnsafe(queue, undefined);
             };
             node.addEventListener("keydown", onKeyDown);
             return onKeyDown;
