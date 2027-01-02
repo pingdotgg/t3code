@@ -1,9 +1,5 @@
 import * as DateTime from "effect/DateTime";
-
-export function toDateTimeLocalValue(date: Date): string {
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
-}
+import { toDateTimeLocalValue } from "./timeField.ts";
 
 // The device's time zone can change between showing the local input and saving it.
 export function scheduledRunAtDraft(iso?: string) {

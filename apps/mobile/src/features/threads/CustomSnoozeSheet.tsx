@@ -23,11 +23,10 @@ import {
   tag,
 } from "@expo/ui/swift-ui/modifiers";
 import {
-  localSnoozeDate,
-  localSnoozeTime,
   resolveCustomSnooze,
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { formatLocalDate, formatLocalTime } from "@t3tools/client-runtime/time-field";
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { StandaloneStack } from "../layout/nested-stacks";
@@ -69,7 +68,7 @@ export function CustomSnoozeSheet(props: {
   const submit = () => {
     const input: CustomSnoozeInput =
       mode === "date"
-        ? { mode, date: localSnoozeDate(date), time: localSnoozeTime(date) }
+        ? { mode, date: formatLocalDate(date), time: formatLocalTime(date) }
         : { mode, amount: String(amount), unit };
     const snoozedUntil = resolveCustomSnooze(input, new Date());
     if (!snoozedUntil) {

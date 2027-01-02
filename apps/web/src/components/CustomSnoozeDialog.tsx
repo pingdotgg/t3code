@@ -3,11 +3,10 @@ import { T, useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { finishCustomSnooze } from "./customSnoozeDialogStore";
 import {
-  localSnoozeDate,
-  localSnoozeTime,
   resolveCustomSnooze,
   type CustomSnoozeInput,
 } from "@t3tools/client-runtime/state/thread-settled";
+import { formatLocalDate, formatLocalTime } from "@t3tools/client-runtime/time-field";
 import { Button } from "./ui/button";
 import { CalendarIcon, Settings2Icon } from "lucide-react";
 import { Calendar } from "./ui/calendar";
@@ -15,8 +14,8 @@ import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
-import { Input } from "./ui/input";
 import { Label } from "./ui/label";
+import { TimeField } from "./ui/time-field";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 import { Select, SelectTrigger, SelectValue, SelectPopup, SelectItem } from "./ui/select";
 import {
@@ -54,7 +53,7 @@ export function CustomSnoozeDialog() {
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(initial);
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [time, setTime] = useState(localSnoozeTime(initial));
+  const [time, setTime] = useState(formatLocalTime(initial));
   const [amount, setAmount] = useState("2");
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
@@ -62,7 +61,7 @@ export function CustomSnoozeDialog() {
   // Base UI reports no number for text it can't parse, so remember what was typed since the last one.
   const unparsedAmounts = useRef(new Set<string>());
   const input: CustomSnoozeInput =
-    mode === "date" ? { mode, date: localSnoozeDate(date), time } : { mode, amount, unit };
+    mode === "date" ? { mode, date: formatLocalDate(date), time } : { mode, amount, unit };
   return (
     <Dialog
       open
@@ -159,21 +158,23 @@ export function CustomSnoozeDialog() {
                         </PopoverPopup>
                       </Popover>
                     </div>
-                    <Label className="flex min-w-0 flex-col items-stretch" htmlFor={`${id}-time`}>
-                      <T context="time of day">Time</T>
-                      <Input
-                        nativeInput
+                    {/* Clearing the error only when the time commits on blur would move the submit
+                        button between press and release, and lose the click. */}
+                    <div className="flex min-w-0 flex-col gap-2" onInput={() => setError(null)}>
+                      <Label htmlFor={`${id}-time`}>
+                        <T context="time of day">Time</T>
+                      </Label>
+                      <TimeField
                         id={`${id}-time`}
-                        className="h-9 sm:h-8"
-                        type="time"
                         required
+                        allowInvalid
                         value={time}
-                        onChange={(event) => {
-                          setTime(event.target.value);
+                        onValueChange={(nextTime) => {
+                          setTime(nextTime);
                           setError(null);
                         }}
                       />
-                    </Label>
+                    </div>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

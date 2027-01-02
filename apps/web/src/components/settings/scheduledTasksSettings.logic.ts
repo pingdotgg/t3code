@@ -32,8 +32,8 @@ import {
 import {
   scheduledRunAtDraft,
   scheduleTimeZoneLabel,
-  toDateTimeLocalValue,
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
+import { toDateTimeLocalValue } from "@t3tools/client-runtime/time-field";
 import { weekdayShortLabel as sharedWeekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { type M, mSource, getLocale, msg, type Msg } from "gt-react";

@@ -11,6 +11,7 @@ import {
   AlarmClockIcon,
   ArrowRightIcon,
   CalendarClockIcon,
+  CalendarIcon,
   ChevronDownIcon,
   Clock3Icon,
   CopyIcon,
@@ -98,6 +99,8 @@ import {
 } from "gt-react";
 
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
+import { weekStartsOn } from "../../timestampFormat";
 import { getCustomModelOptionsByInstance, selectsPlanAgent } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
 import { usePrimaryCloudLinkState } from "../../cloud/cloudLinkState";
@@ -144,6 +147,11 @@ import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
 import { settingsScopeEnvironmentLabel, settingsScopeEnvironmentLabels } from "./settingsScopeAxis";
 import {
+  parseDateTimeLocalParts,
+  updateDateTimeLocalDate,
+  updateDateTimeLocalTime,
+} from "@t3tools/client-runtime/time-field";
+import {
   WEBHOOK_SIGNATURE_DEFAULTS,
   changeDraftProject,
   scheduleDraftErrors,
@@ -161,6 +169,9 @@ import {
   type WorkspaceMode,
 } from "./scheduledTasksSettings.logic";
 import { Label } from "../ui/label";
+import { Calendar } from "../ui/calendar";
+import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { TimeField } from "../ui/time-field";
 import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 import { ToggleGroup, Toggle } from "../ui/toggle-group";
 import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "../ui/empty";
@@ -1705,9 +1716,11 @@ function ScheduledTaskEditorForm({
 }) {
   const messages = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const gt = useGT();
   const { scope, connectedEnvironments } = useSettingsScope();
   const [environmentId, setEnvironmentId] = useState(initialEnvironmentId);
+  const [runAtCalendarOpen, setRunAtCalendarOpen] = useState(false);
   const environment = useEnvironment(environmentId);
   // Older servers reject one-time schedules, so offer Once only where it can save.
   const offersOnce =
@@ -1776,6 +1789,7 @@ function ScheduledTaskEditorForm({
     tasksQuery.data !== null &&
     !tasksQuery.data.tasks.some((entry) => entry.id === draft.editingId);
   const runAtZone = scheduleTimeZoneLabel(tasksQuery.data?.timeZone);
+  const runAtParts = parseDateTimeLocalParts(draft.runAt);
   const liveTask = tasksQuery.data
     ? (tasksQuery.data.tasks.find((entry) => entry.id === draft.editingId) ?? null)
     : task;
@@ -2530,38 +2544,83 @@ function ScheduledTaskEditorForm({
                 ) : null}
               </div>
             ) : draft.scheduleMode === "once" ? (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 <Label htmlFor="scheduled-task-run-at">
                   <T context="a date and time">Run on</T>
                 </Label>
-                <Input
-                  type="datetime-local"
-                  id="scheduled-task-run-at"
-                  nativeInput
-                  className="w-56"
-                  value={draft.runAt}
-                  onChange={(event) =>
-                    setDraft((current) => ({ ...current, runAt: event.target.value }))
-                  }
-                />
+                <div className="grid min-w-0 grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+                  <Popover open={runAtCalendarOpen} onOpenChange={setRunAtCalendarOpen}>
+                    <PopoverTrigger
+                      render={
+                        <Button
+                          id="scheduled-task-run-at"
+                          variant="outline"
+                          className="w-full justify-between sm:w-44"
+                        />
+                      }
+                    >
+                      {runAtParts.date ? (
+                        runAtParts.date.toLocaleDateString(formattingLocale, {
+                          calendar: "gregory",
+                          month: "short",
+                          day: "numeric",
+                          year: "numeric",
+                        })
+                      ) : (
+                        <span className="text-muted-foreground">
+                          <T>Pick a date</T>
+                        </span>
+                      )}
+                      <CalendarIcon className="size-4 text-muted-foreground" />
+                    </PopoverTrigger>
+                    <PopoverPopup align="start" aria-label={gt`Choose run date`}>
+                      <Calendar
+                        mode="single"
+                        required
+                        selected={runAtParts.date ?? undefined}
+                        {...(runAtParts.date ? { defaultMonth: runAtParts.date } : {})}
+                        {...(weekStartsOn === undefined ? {} : { weekStartsOn })}
+                        onSelect={(selected) => {
+                          setDraft((current) => ({
+                            ...current,
+                            runAt: updateDateTimeLocalDate(current.runAt, selected),
+                          }));
+                          setRunAtCalendarOpen(false);
+                        }}
+                      />
+                    </PopoverPopup>
+                  </Popover>
+                  <TimeField
+                    id="scheduled-task-run-at-time"
+                    aria-label={gt({ context: "time of day" })`Time`}
+                    allowInvalid
+                    className="w-full sm:w-36"
+                    value={runAtParts.timePart}
+                    onValueChange={(nextTime) =>
+                      setDraft((current) => ({
+                        ...current,
+                        runAt: updateDateTimeLocalTime(current.runAt, nextTime, new Date()),
+                      }))
+                    }
+                  />
+                </div>
               </div>
             ) : draft.scheduleMode === "fixed" ? (
               <div className="flex flex-wrap items-center gap-3">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Label htmlFor="scheduled-task-time">
                     <T>Run at</T>
                   </Label>
-                  <Input
-                    type="time"
+                  <TimeField
                     id="scheduled-task-time"
                     aria-describedby={
                       runAtZone === undefined ? undefined : "scheduled-task-time-zone"
                     }
-                    nativeInput
+                    allowInvalid
                     className="w-32"
                     value={draft.timeOfDay}
-                    onChange={(event) =>
-                      setDraft((current) => ({ ...current, timeOfDay: event.target.value }))
+                    onValueChange={(timeOfDay) =>
+                      setDraft((current) => ({ ...current, timeOfDay }))
                     }
                   />
                   {runAtZone === undefined ? null : (
