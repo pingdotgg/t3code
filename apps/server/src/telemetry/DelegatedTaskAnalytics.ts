@@ -24,6 +24,8 @@ const FINAL_STATUSES: ReadonlySet<string> = new Set([
   "cancelled",
   "interrupted",
 ]);
+// A long-lived server finishes many tasks; forget the oldest like the other telemetry caches.
+const MAX_REPORTED_TASKS = 2048;
 
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -60,7 +62,7 @@ const make = Effect.gen(function* () {
               ),
             )
           : undefined;
-      yield* analytics.record("mcp.delegated_task.finished", {
+      const queued = yield* analytics.record("mcp.delegated_task.finished", {
         status: task.status,
         callerProvider: parentDimensions.provider,
         ...(parentDimensions.model === undefined ? {} : { callerModel: parentDimensions.model }),
@@ -73,8 +75,11 @@ const make = Effect.gen(function* () {
         ...(task.completionWake === undefined ? {} : { completionWake: task.completionWake }),
         ...(durationSeconds === undefined ? {} : { durationSeconds }),
       });
-      // Only after recording: a failed lookup leaves the next final update to report it.
+      // Only a queued report counts: a failed lookup or a refused record leaves the next final
+      // update to report it.
+      if (!queued) return;
       reported.add(task.id);
+      if (reported.size > MAX_REPORTED_TASKS) reported.delete(reported.values().next().value!);
     },
     (effect) => effect.pipe(Effect.ignoreCause),
   );
