@@ -159,6 +159,51 @@ it.effect("the @ menu keeps a model found by its provider past a space, as apps/
   }).pipe(Effect.provide(playComposer())),
 );
 
+it.effect(
+  "the @ menu leaves out a model Settings hides, though the thread is on it, as apps/web",
+  () => {
+    const mini = {
+      slug: "gpt-5-mini",
+      name: "GPT-5 mini",
+      isCustom: false,
+      capabilities: CODEX_ENCODED.models[0]!.capabilities,
+    };
+    return Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(HostedComposer, {
+        ...threadComposerProps,
+        modelOptions: [
+          ...modelOptions.map((option) =>
+            option.model === "gpt-5" ? { ...option, isHidden: true } : option,
+          ),
+          {
+            provider: ProviderInstanceId.make("codex"),
+            providerLabel: "Codex",
+            model: "gpt-5-mini",
+            modelLabel: "GPT-5 mini",
+          },
+        ],
+      });
+      yield* play.mounted(MountPromptEditor, edited("@gpt"));
+      yield* play.expect(HtmlLocator.role("option", { name: /^GPT-5 mini/ })).toExist();
+      yield* play.expect(HtmlLocator.role("option", { name: /^GPT-5(?! mini)/ })).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        composerApp({
+          url: "/threads/thread-1",
+          primary: {
+            serverConfig: {
+              providers: [
+                replay,
+                provider({ ...CODEX_ENCODED, models: [...CODEX_ENCODED.models, mini] }),
+              ],
+            },
+          },
+        }),
+      ),
+    );
+  },
+);
+
 /** `@astra` over a thread titled "Trial attract demos", which only a typo matches, and `file`. */
 const typoMenu = (file: string) =>
   Effect.gen(function* () {
