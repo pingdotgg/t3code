@@ -3085,7 +3085,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               yield* fileSystem.remove(file);
               yield* Effect.logWarning("Removed a blank remote-tracking ref", { ref });
             }),
-          () => fileSystem.remove(lock).pipe(Effect.ignore),
+          () => releaseIndexLock(lock),
         ).pipe(Effect.ignore);
       }
     },
