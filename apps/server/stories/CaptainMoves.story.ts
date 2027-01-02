@@ -128,4 +128,88 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...turnsStarted(3),
     ),
   );
+  const steerBringsTheNews = [
+    Story.when(Thread.queue(captain, "take care of the login thread")),
+    Story.call(Provider.steerTurn, {
+      threadId: captain,
+      text: /assigned these threads[\s\S]*login/,
+    }),
+  ];
+  const stop = [
+    Story.when(Thread.stop(captain)),
+    Story.call(Provider.interruptTurn, { threadId: captain }),
+    Story.succeed(Provider.interruptTurn),
+  ];
+  const stopped = [Story.emit(Provider.turnInterrupted(captain)), ...reactorRuns];
+  const nextMessage = (text: RegExp) => [
+    Story.when(Thread.send(captain, "what now?")),
+    Story.turnStarts(captain, text),
+  ];
+  const hearsOfLogin = /^what now\?[\s\S]*assigned these threads[\s\S]*login/;
+
+  it.effect.each([
+    {
+      stopped: "after the provider took it",
+      steps: [Story.succeed(Provider.steerTurn), ...stop, ...stopped],
+    },
+    {
+      stopped: "while the provider was taking it",
+      steps: [
+        ...stop,
+        Story.emit(Provider.steerUpdated(captain, { status: "cancelled" })),
+        ...stopped,
+        Story.succeed(Provider.steerTurn),
+        ...reactorRuns,
+      ],
+    },
+  ])("a move in a message it never read, stopped $stopped, comes with the next", ({ steps }) =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      ...steerBringsTheNews,
+      ...steps,
+      ...nextMessage(hearsOfLogin),
+    ),
+  );
+
+  it.effect("a message it never read brings its move again when it is sent again", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      ...steerBringsTheNews,
+      Story.succeed(Provider.steerTurn),
+      Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+      ...turnEnds,
+      Story.turnStarts(captain, /^take care of the login thread[\s\S]*assigned these threads/),
+    ),
+  );
+
+  it.effect("a thread it gave back is not assigned again by a message it never read", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      ...steerBringsTheNews,
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.removeFromCaptain(login, { byCaptain: true })),
+      ...stop,
+      ...stopped,
+      ...nextMessage(/^what now\?(?![\s\S]*assigned these threads)/),
+    ),
+  );
+
+  it.effect("a move it heard of in a turn the user stopped is not repeated", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      ...turnEnds,
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+      ...stop,
+      ...stopped,
+      ...nextMessage(/^what now\?(?![\s\S]*assigned these threads)/),
+    ),
+  );
 });

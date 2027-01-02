@@ -467,7 +467,9 @@ export const layer: Layer.Layer<
           );
           const { captain } = yield* projections.getThread(input.threadId);
           const untoldMoves =
-            captain == null ? [] : yield* readUntoldMoves(projections, input.threadId);
+            captain == null
+              ? []
+              : yield* readUntoldMoves(projections, input.threadId, storedMessage);
           const captainText =
             captain == null
               ? steerText
@@ -535,7 +537,7 @@ export const layer: Layer.Layer<
             );
           if (untoldMoves.length === 0) return;
           // The message is out. Saying it twice is better than sending the message again.
-          yield* markMovesTold(projections, storedMessage, untoldMoves).pipe(
+          yield* markMovesTold(projections, storedMessage, untoldMoves, true).pipe(
             Effect.flatMap((events) =>
               events.length === 0 ? Effect.void : eventSink.write({ events }),
             ),

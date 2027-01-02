@@ -2508,7 +2508,7 @@ export const layer: Layer.Layer<
       const untoldMoves =
         projection.thread.captain == null || plainText
           ? []
-          : yield* readUntoldMoves(projectionStore, threadId);
+          : yield* readUntoldMoves(projectionStore, threadId, providerMessage);
       const captainInstructions =
         projection.thread.captain == null ? null : yield* readCaptainInstructions();
       const notedText =
@@ -4680,7 +4680,7 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      const recordTold = markMovesTold(projectionStore, providerMessage, untoldMoves).pipe(
+      const recordTold = markMovesTold(projectionStore, providerMessage, untoldMoves, false).pipe(
         Effect.flatMap((events) =>
           events.length === 0 ? Effect.void : eventSink.write({ events }),
         ),

@@ -1010,7 +1010,10 @@ export const Thread = {
       }),
   }),
 
-  removeFromCaptain: (threadId: ThreadId): CommandBuilder => ({
+  removeFromCaptain: (
+    threadId: ThreadId,
+    options: { readonly byCaptain?: true } = {},
+  ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: "thread.captain.assign (none)",
     threadId,
@@ -1020,6 +1023,7 @@ export const Thread = {
         commandId: ctx.nextCommandId("remove-from-captain"),
         threadId: tid,
         captainThreadId: null,
+        ...options,
       }),
   }),
 

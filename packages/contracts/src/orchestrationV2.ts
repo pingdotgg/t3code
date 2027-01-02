@@ -2564,6 +2564,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
           taken: Schema.Boolean,
           /** The captain's agent knows: it did this itself, or a message told it. */
           told: Schema.Boolean,
+          /** The item of the steer that told it. With `told` false, that steer went unread. */
+          toldBy: Schema.optional(TurnItemId),
           /** The marker is no move: it holds what the user wrote straight to the thread. */
           said: Schema.optional(Schema.String),
         }),
