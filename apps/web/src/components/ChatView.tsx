@@ -847,6 +847,7 @@ export default function ChatView(props: ChatViewProps) {
     }
     return {
       hasMoreHistory: serverThreadHistory.hasMoreHistory,
+      cursor: serverThreadHistory.historyCursor,
       loading: serverThreadHistory.loading,
       error: serverThreadHistory.error,
       gaps: historyGaps,
@@ -859,6 +860,12 @@ export default function ChatView(props: ChatViewProps) {
             ...(throughEntryId === undefined ? {} : { throughEntryId, detach: true }),
             ...(runId === undefined ? {} : { runId }),
           },
+        });
+      },
+      onHoldEarlier: () => {
+        void loadEarlierThreadHistory({
+          environmentId: routeThreadDetailRef.environmentId,
+          input: { threadId: routeThreadDetailRef.threadId, hold: true },
         });
       },
       onLoadGap: (gapSeamItemId) =>

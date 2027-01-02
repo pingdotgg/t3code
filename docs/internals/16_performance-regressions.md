@@ -24,6 +24,8 @@ vp run report:wire compare /tmp/before.json /tmp/after.json
 
 - Bound bytes and rows before decoding. Represent skipped history as gaps only for clients
   that render them. Never detach visible fork ancestry. A page can start mid-run without a prompt.
+- Fetch at most one older page ahead, only on input toward earlier history. Keep it outside
+  the timeline and discard it when an event could have changed its rows.
 - Keep raw command, tool and file-change bodies off snapshots. Stream command output through
   [CommandOutputHub](../../apps/server/src/orchestration-v2/CommandOutputHub.ts) before ingestion
   and only to expanded rows. Per-chunk events stall every thread.

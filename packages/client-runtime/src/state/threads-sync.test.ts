@@ -378,6 +378,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       return Context.get(context, EnvironmentThreads.EnvironmentThreads);
     }),
     backgroundSaves,
+    prepared,
     inputs,
     observed,
     latest,
@@ -1051,6 +1052,61 @@ describe("EnvironmentThreads", () => {
         expect(yield* harness.loadEarlier()).toEqual({ _tag: "loaded" });
         expect(requests).toEqual(expected);
       }),
+    );
+
+    it.effect.each(["unchanged", "late row", "merge race", "new route", "fork", "retry"])(
+      "shows a held page at once unless it may be old: %s",
+      (mode) =>
+        Effect.gen(function* () {
+          const requests: string[] = [];
+          const runId = RunId.make("older-run");
+          const source = { type: "run" as const, threadId: parentThreadId, runId };
+          const thread = { ...BASE_PROJECTION.thread, forkedFrom: mode === "fork" ? source : null };
+          const harness = yield* makeHarness({
+            cached: { ...cachedItem(command("tail", "completed", 0, 9)), thread },
+            cachedHistory: { historyCursor: "top", hasMoreHistory: true },
+            historyHttpClient: HttpClient.make((request, url) => {
+              requests.push(url.searchParams.get("cursor")!);
+              if (mode === "retry" && requests.length === 1) {
+                return Effect.succeed(
+                  HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })),
+                );
+              }
+              const row = { ...command(`page-${requests.length}`, "completed", 0, 3), runId };
+              return Effect.succeed(historyPage(request, [localRow(row, 0)], null));
+            }),
+          });
+          yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+          yield* harness.loadEarlier(undefined, { hold: true });
+          yield* TestClock.adjust("1 millis");
+          expect(requests).toHaveLength(mode === "fork" ? 0 : 1);
+          yield* harness.loadEarlier(undefined, { hold: true });
+          yield* TestClock.adjust("1 millis");
+          expect(requests).toHaveLength(mode === "fork" ? 0 : mode === "retry" ? 2 : 1);
+          const race = mode === "merge race";
+          const merging = race || mode === "new route";
+          if (merging) yield* harness.threadState.semaphore.take(1);
+          if (race || mode === "late row") {
+            const payload = race
+              ? { id: "message", runId, createdAt: v2Now, role: "assistant", text: "" }
+              : command("late", "completed", 0, 4);
+            const type = race ? "message.updated" : "turn-item.updated";
+            const event = { type, threadId: THREAD_ID, occurredAt: v2Now, payload };
+            const sequence = CACHED_SNAPSHOT_SEQUENCE + 1;
+            yield* Queue.offer(harness.inputs, { kind: "event", sequence, event } as never);
+          }
+          yield* TestClock.adjust("1 millis");
+          const load = yield* Effect.forkChild(harness.loadEarlier());
+          yield* TestClock.adjust("1 millis");
+          if (mode === "new route")
+            yield* SubscriptionRef.set(harness.prepared, Option.some({ ...PREPARED }));
+          if (merging) yield* harness.threadState.semaphore.release(1);
+          expect(yield* Fiber.join(load)).toEqual({ _tag: "loaded" });
+          const { data } = yield* SubscriptionRef.get(harness.threadState);
+          const last = mode === "unchanged" || mode === "fork" ? 1 : 2;
+          expect(requests).toHaveLength(last);
+          expect(Option.getOrThrow(data).visibleTurnItems[0]!.item.id).toBe(`page-${last}`);
+        }),
     );
 
     it.effect(

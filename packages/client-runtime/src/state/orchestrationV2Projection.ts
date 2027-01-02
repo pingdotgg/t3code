@@ -283,6 +283,38 @@ const UNFINISHED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new S
   "waiting",
 ]);
 
+/** A page fetched ahead cannot be used after a late edit to unloaded history. */
+export function changesEarlierHistory(
+  projection: OrchestrationV2ThreadProjection,
+  event: OrchestrationV2DomainEvent,
+  latestLocalTurnOrdinal: number | null,
+): boolean {
+  switch (event.type) {
+    case "run.updated":
+      return (
+        projection.runs.findLast((run) => run.id === event.payload.id)?.status !==
+        event.payload.status
+      );
+    case "run-attempt.updated":
+      return event.payload.status === "superseded";
+    case "turn-item.updated":
+      if (event.payload.type === "run_interrupt_request") return true;
+      if (latestLocalTurnOrdinal !== null && event.payload.ordinal > latestLocalTurnOrdinal)
+        return false;
+      if (findLastIdIndex(projection.turnItems, event.payload.id) === -1) return true;
+      break;
+    case "message.updated":
+    case "subagent.updated":
+      break;
+    default:
+      return false;
+  }
+  const { runId } = event.payload;
+  if (runId === null) return event.type !== "turn-item.updated";
+  const run = projection.runs.findLast((run) => run.id === runId);
+  return run === undefined || !UNFINISHED_RUN_STATUSES.has(run.status);
+}
+
 function shouldDropMissingPartialTurnItem(
   projection: OrchestrationV2ThreadProjection,
   item: OrchestrationV2TurnItem,
