@@ -366,6 +366,62 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("waits briefly on a peer that did not answer the last listing, until it answers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      const asked = yield* Queue.unbounded<Deferred.Deferred<void>>();
+      const closing = yield* Deferred.make<void>();
+      // Box's address, holding each request until the test lets it answer.
+      const held = yield* serveRaw(() =>
+        Effect.gen(function* () {
+          const answer = yield* Deferred.make<void>();
+          yield* Queue.offer(asked, answer);
+          yield* Effect.raceFirst(Deferred.await(answer), Deferred.await(closing));
+          return HttpServerResponse.jsonUnsafe(box);
+        }),
+      );
+      // A held request would keep the server open past the test.
+      yield* Effect.addFinalizer(() => Deferred.succeed(closing, undefined));
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([held])}`;
+      const statuses = a.links.listBriefly.pipe(
+        Effect.map((links) => links.map((link) => link.status)),
+      );
+
+      const first = yield* Effect.forkScoped(statuses);
+      yield* Queue.take(asked);
+      yield* TestClock.adjust(Duration.millis(2_999));
+      expect(first.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(Duration.millis(1));
+      expect(yield* Fiber.join(first)).toEqual(["unreachable"]);
+
+      const repeated = yield* Effect.forkScoped(statuses);
+      yield* Queue.take(asked);
+      yield* TestClock.adjust(Duration.millis(300));
+      expect(yield* Fiber.join(repeated)).toEqual(["unreachable"]);
+
+      // A move offers its destinations from `list` and keeps the label from `summary`: both wait in full.
+      const offered = yield* Effect.forkScoped(a.links.list);
+      const moving = yield* Effect.forkScoped(a.links.summary(box.environmentId));
+      const woken = [yield* Queue.take(asked), yield* Queue.take(asked)];
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* Effect.forEach(woken, (answer) => Deferred.succeed(answer, undefined));
+      expect((yield* Fiber.join(offered)).map((link) => link.status)).toEqual(["reachable"]);
+      expect(Option.getOrThrow(yield* Fiber.join(moving)).status).toBe("reachable");
+
+      // Once it has answered, a slow answer gets the full wait again.
+      const slow = yield* Effect.forkScoped(statuses);
+      const answer = yield* Queue.take(asked);
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* Deferred.succeed(answer, undefined);
+      expect(yield* Fiber.join(slow)).toEqual(["reachable"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** The served peer's address under a host name that is not this machine's own `localhost`. */
 const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
 
