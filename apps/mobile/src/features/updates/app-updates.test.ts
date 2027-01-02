@@ -82,7 +82,10 @@ vi.mock("expo-keep-awake", () => ({
 vi.mock("react-native-reanimated", () => ({
   makeMutable: (value: unknown) => ({ value, set: () => {} }),
 }));
-vi.mock("../../state/use-composer-drafts", () => ({ flushComposerDrafts: async () => {} }));
+vi.mock("../../state/use-composer-drafts", () => ({
+  flushComposerDrafts: async () => {},
+  saveUserInputDrafts: async () => {},
+}));
 vi.mock("../../state/thread-outbox", () => ({ flushThreadOutbox: async () => {} }));
 
 vi.mock("expo-updates", () => ({

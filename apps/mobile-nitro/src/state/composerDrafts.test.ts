@@ -25,7 +25,9 @@ const {
   savedEditInput,
   setComposerModelSelection,
   selectThreadModel,
+  failedReads,
 } = vi.hoisted(() => ({
+  failedReads: { left: 0 },
   unreadableDraft: {
     text: "Saved by another build",
     context: { version: 999 },
@@ -63,9 +65,11 @@ vi.mock("../connection/environmentOwnedData.ts", () => ({
 vi.mock("../platform/native.ts", () => ({
   randomUUID: () => "00000000-0000-4000-8000-000000000001",
   t3Platform: () => ({
-    readDocumentFile: async () =>
-      JSON.stringify({
+    readDocumentFile: async () => {
+      if (failedReads.left-- > 0) throw new Error("The device is locked");
+      return JSON.stringify({
         version: 1,
+        questionAnswers: { '["env","asked","request"]': { plan: { customAnswer: "Dual write" } } },
         unreadableDrafts: [{ key: "recovered:chat", draft: savedNewChat("Recovered", "old") }],
         drafts: {
           "recovered:chat": savedNewChat("Typed since", "new"),
@@ -81,7 +85,8 @@ vi.mock("../platform/native.ts", () => ({
           "unread:thread": unreadableDraft,
           "env:typing~queued-edit~run-2": { text: "Other unsaved edit" },
         },
-      }),
+      });
+    },
     writeDocumentFile,
     removeCacheFiles,
     keepCacheFiles,
@@ -122,6 +127,8 @@ const {
   restoreComposerDraft,
   setComposerDraftText,
   setNewChatTarget,
+  setUserInputDrafts,
+  userInputDraftsAtom,
   waitForComposerDraftsLoaded,
 } = await import("./composerDrafts.ts");
 
@@ -245,6 +252,26 @@ it("keeps a draft it cannot read beside the one typed since, until its environme
 
   for (const clear of environmentClears) await clear("unread");
   expect((await savedDocument()).unreadableDrafts).toBeUndefined();
+});
+
+it("keeps answers typed to an open question across a relaunch, until its environment goes", async () => {
+  await waitForComposerDraftsLoaded();
+  const restored = appAtomRegistry.get(userInputDraftsAtom);
+  expect(restored).toEqual({
+    '["env","asked","request"]': { plan: { customAnswer: "Dual write" } },
+  });
+
+  setUserInputDrafts({
+    ...restored,
+    '["answered","thread","request"]': { size: { selectedOptionValues: ["Small"] } },
+  });
+  const savedAnswers = async () => {
+    await flushComposerDrafts();
+    return JSON.parse(writeDocumentFile.mock.lastCall![1]).questionAnswers;
+  };
+  expect(Object.keys(await savedAnswers())).toHaveLength(2);
+  for (const clear of environmentClears) await clear("answered");
+  expect(await savedAnswers()).toEqual(restored);
 });
 
 it("keeps sent messages in the file, ahead of the next text, until they have left", async () => {
@@ -428,6 +455,31 @@ it("moves the unsent review note with the draft to the other machine", async () 
   } finally {
     stop();
   }
+});
+
+it("replaces a drafts file it could not read for a new draft, not for an answer alone", async () => {
+  vi.resetModules();
+  failedReads.left = 1;
+  const earlierClears = environmentClears.length;
+  const relaunched = await import("./composerDrafts.ts");
+  await relaunched.waitForComposerDraftsLoaded();
+  writeDocumentFile.mockClear();
+
+  const questionAnswers = { '["next","thread","request"]': { plan: { customAnswer: "Now" } } };
+  relaunched.setUserInputDrafts(questionAnswers);
+  await relaunched.flushComposerDrafts();
+  expect(writeDocumentFile).not.toHaveBeenCalled();
+
+  for (const clear of environmentClears.slice(earlierClears)) await clear("env");
+  relaunched.setComposerDraftText("next:thread", "New draft");
+  await relaunched.flushComposerDrafts();
+  const saved = JSON.parse(writeDocumentFile.mock.lastCall![1]);
+  expect(saved.drafts).toEqual({ "next:thread": { text: "New draft" } });
+  expect(saved.questionAnswers).toEqual(questionAnswers);
+
+  relaunched.setUserInputDrafts({});
+  await relaunched.flushComposerDrafts();
+  expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).questionAnswers).toBeUndefined();
 });
 
 const threadModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };

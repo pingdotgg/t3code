@@ -37,11 +37,13 @@ import {
 } from "~/pendingUserInput";
 import { getUploadedAttachments } from "~/lib/attachmentUploadQueue";
 import {
+  usePendingUserInputAnswers,
+  usePendingUserInputQuestionIndex,
+} from "~/questionAnswerStore";
+import {
   countQuestionAttachments,
   questionAttachmentDraftId,
   setQuestionAttachmentsAside,
-  usePendingUserInputAnswers,
-  usePendingUserInputQuestionIndex,
 } from "~/questionAttachments";
 import { derivePendingUserInputs } from "~/session-logic";
 import { appAtomRegistry } from "~/rpc/atomRegistry";

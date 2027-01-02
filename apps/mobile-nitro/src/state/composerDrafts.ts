@@ -21,6 +21,12 @@ import {
   UnreadableSavedDraft,
 } from "@t3tools/client-runtime/state/saved-drafts";
 import {
+  mergeSavedUserInputDrafts,
+  readSavedUserInputDrafts,
+  removeEnvironmentUserInputDrafts,
+  type UserInputDrafts,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
@@ -117,6 +123,7 @@ const draftsDocument = <Draft extends Schema.Top>(draft: Draft) =>
       version: Schema.Literal(1),
       drafts: Schema.Record(Schema.String, draft),
       unreadableDrafts: Schema.optionalKey(Schema.Array(UnreadableSavedDraft)),
+      questionAnswers: Schema.optionalKey(Schema.Unknown),
     }),
   );
 const decodeDocument = Schema.decodeUnknownOption(draftsDocument(Schema.Unknown));
@@ -136,6 +143,17 @@ const state = Atom.make<{
 export const composerDraftsAtom = Atom.map(state, (value) => value.drafts);
 export const composerDraftsReadyAtom = Atom.map(state, (value) => value.ready);
 
+/** Edited question answers, saved with the drafts because a question stays open across a relaunch. */
+export const userInputDraftsAtom = Atom.make<UserInputDrafts>({}).pipe(Atom.keepAlive);
+
+let userInputDraftsUnsaved = false;
+
+/** Saved with the next draft save or when the app is left: a save writes every draft there is. */
+export function setUserInputDrafts(drafts: UserInputDrafts): void {
+  appAtomRegistry.set(userInputDraftsAtom, drafts);
+  userInputDraftsUnsaved = true;
+}
+
 /** Messages that have not left yet. The file keeps them ahead of what was typed since. */
 const unsentMessages = new Set<{
   readonly key: string;
@@ -146,6 +164,7 @@ const unsentMessages = new Set<{
 // Drafts no composer can show. They are written back as they were read.
 let unreadableDrafts: ReadonlyArray<UnreadableSavedDraft> = [];
 let loading: Promise<void> | undefined;
+let readFailed = false;
 let writes: Promise<void> = Promise.resolve();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let retryNeeded = false;
@@ -181,13 +200,24 @@ function unreadableFiles(draft: UnreadableSavedDraft["draft"]) {
 
 function load() {
   loading ??= readDocumentFileMovedFromCache(t3Platform(), DRAFTS_FILE)
-    .catch(() => undefined)
+    .catch(() => {
+      readFailed = true;
+      return undefined;
+    })
     .then((raw) => {
       const document = raw === undefined ? undefined : decodeDocument(raw);
+      if (document?._tag === "None") readFailed = true;
       const saved: Record<string, ComposerDraft> = {};
       if (document?._tag === "Some") {
         const read = readSavedDrafts(document.value, decodeDraft);
         unreadableDrafts = read.unreadableDrafts;
+        appAtomRegistry.set(
+          userInputDraftsAtom,
+          mergeSavedUserInputDrafts(
+            readSavedUserInputDrafts(document.value.questionAnswers),
+            appAtomRegistry.get(userInputDraftsAtom),
+          ),
+        );
         for (const [key, draft] of read.drafts) {
           const records = draft.context?.records ?? [];
           const existing = saved[key];
@@ -242,11 +272,14 @@ function load() {
   return loading;
 }
 
-function save() {
+function save(onlyAnswers = false) {
   // After the read, so a save never drops drafts the file holds.
   writes = writes
     .then(load)
-    .then(() => {
+    .then(async () => {
+      // A draft edit replaces a file that could not be read, so new work is kept. An answer alone
+      // does not: the drafts in the file may be readable at the next launch.
+      if (onlyAnswers && readFailed) return;
       const current = { ...appAtomRegistry.get(state).drafts };
       // Newest first, because each goes on top of the one before.
       for (const { key, text, records } of [...unsentMessages].reverse()) {
@@ -278,20 +311,21 @@ function save() {
               ],
         ),
       );
-      return t3Platform()
-        .writeDocumentFile(
-          DRAFTS_FILE,
-          encodeDocument({
-            version: 1,
-            drafts,
-            ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
-          }),
-        )
-        .then(() => {
-          retryNeeded = false;
-          reportDraftSave(true);
-          keepDraftFiles(Object.values(drafts));
-        });
+      const questionAnswers = appAtomRegistry.get(userInputDraftsAtom);
+      userInputDraftsUnsaved = false;
+      await t3Platform().writeDocumentFile(
+        DRAFTS_FILE,
+        encodeDocument({
+          version: 1,
+          drafts,
+          ...(unreadableDrafts.length > 0 ? { unreadableDrafts } : {}),
+          ...(Object.keys(questionAnswers).length > 0 ? { questionAnswers } : {}),
+        }),
+      );
+      readFailed = false;
+      retryNeeded = false;
+      reportDraftSave(true);
+      keepDraftFiles(Object.values(drafts));
     })
     // A failed write leaves the draft in memory; the next edit or flush writes again.
     .catch(() => {
@@ -317,6 +351,8 @@ export function flushComposerDrafts(): Promise<boolean> {
     clearTimeout(timer);
     timer = undefined;
     save();
+  } else if (userInputDraftsUnsaved) {
+    save(true);
   }
   return writes.then(() => !retryNeeded);
 }
@@ -460,6 +496,9 @@ clearWhenEnvironmentRemoved(async (environmentId) => {
     return false;
   });
   appAtomRegistry.set(state, { ...current, drafts });
+  setUserInputDrafts(
+    removeEnvironmentUserInputDrafts(appAtomRegistry.get(userInputDraftsAtom), environmentId),
+  );
   scheduleSave();
 });
 

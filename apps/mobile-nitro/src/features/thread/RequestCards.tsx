@@ -23,12 +23,14 @@ import {
   ScrollViewContent,
   Text,
   TextInput,
+  type TextInputRef,
   View,
   type ViewRef,
 } from "nitro-ui-renderer";
 
 import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
+import { userInputDraftsAtom } from "../../state/composerDrafts.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
   dismissUserInput,
@@ -38,7 +40,6 @@ import {
   setUserInputCustomAnswer,
   submitUserInput,
   userInputDrafts,
-  userInputDraftsAtom,
 } from "../../state/threadRequests.ts";
 import { Button } from "../../ui/Button.tsx";
 import { ContextMenu } from "../../ui/ContextMenu.tsx";
@@ -371,6 +372,65 @@ export function StopOverlay(props: { readonly onStop: () => void }) {
 }
 
 /**
+ * The native field owns its text. The only outside writes are a saved answer read before the user
+ * typed here, and an option selection clearing the draft.
+ */
+function CustomAnswerField(props: {
+  readonly value: string;
+  readonly placeholder: string;
+  readonly onChange: (text: string) => void;
+}) {
+  const theme = useTheme();
+  const input = useRef<TextInputRef>(null);
+  const [initialText] = useState(props.value);
+  const nativeText = useRef(props.value);
+  const edited = useRef(false);
+  const clearing = useRef(false);
+  useEffect(() => {
+    if (props.value === nativeText.current) return;
+    if (props.value !== "" && edited.current) return;
+    nativeText.current = props.value;
+    const field = input.current;
+    // setText waits for the keyboard to finish composing, and blurring makes it finish.
+    clearing.current = props.value === "" && field?.markedTextRange !== undefined;
+    field?.setText(props.value);
+    if (clearing.current) field?.blur();
+  }, [props.value]);
+  return (
+    <TextInput
+      ref={input}
+      multiline
+      defaultValue={initialText}
+      placeholder={props.placeholder}
+      onTextChanged={(change) => {
+        if (clearing.current) {
+          clearing.current = change.markedTextRange !== undefined;
+          return;
+        }
+        edited.current = true;
+        nativeText.current = change.text;
+        props.onChange(change.text);
+      }}
+      layout={{
+        minHeight: 48,
+        maxHeight: 140,
+        height: undefined,
+        paddingLeft: 14,
+        paddingRight: 14,
+        paddingTop: 12,
+        paddingBottom: 12,
+        borderWidth: 1,
+      }}
+      style={{
+        background: theme.inputBackground,
+        cornerRadius: 16,
+        borderColor: theme.inputBorder,
+      }}
+    />
+  );
+}
+
+/**
  * apps/mobile's PendingUserInputCard: the agent's questions with their options and a written
  * answer, collapsible to a bar so the thread stays readable while the user thinks.
  */
@@ -556,32 +616,16 @@ export function PendingUserInputCard(props: {
                   })}
                 </GroupedSection>
                 {question.allowCustomAnswer !== false ? (
-                  <TextInput
-                    multiline
-                    defaultValue={draft?.customAnswer ?? ""}
+                  <CustomAnswerField
+                    value={draft?.customAnswer ?? ""}
                     placeholder={
                       question.options.length === 0
                         ? m(msg("Type your answer"))
                         : m(msg("Or type a custom answer"))
                     }
-                    onTextChanged={(change) =>
-                      setUserInputCustomAnswer(props.threadRef, request, question, change.text)
+                    onChange={(text) =>
+                      setUserInputCustomAnswer(props.threadRef, request, question, text)
                     }
-                    layout={{
-                      minHeight: 48,
-                      maxHeight: 140,
-                      height: undefined,
-                      paddingLeft: 14,
-                      paddingRight: 14,
-                      paddingTop: 12,
-                      paddingBottom: 12,
-                      borderWidth: 1,
-                    }}
-                    style={{
-                      background: theme.inputBackground,
-                      cornerRadius: 16,
-                      borderColor: theme.inputBorder,
-                    }}
                   />
                 ) : null}
               </QuestionLayout>
