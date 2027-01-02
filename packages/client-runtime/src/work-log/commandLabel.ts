@@ -1913,12 +1913,15 @@ function isPowerShellScript(command: string): boolean {
   const callOperator = /^&(?!>)\s*\S/u;
   let rest: string | null = command.trim();
   if (callOperator.test(rest)) return true;
+  // After a Bash `case`, `$key=value)` is an arm's pattern, not an assignment.
+  let afterCase = false;
   for (let segment = 0; rest && segment < MAX_COMMAND_SEGMENTS; segment += 1) {
     const { firstCommand, remainingCommand } = splitFirstShellCommand(rest);
     const statement = firstCommand.trim();
     if (
       /^\$(?:env|global|local|script):/iu.test(statement) ||
       /^\$[A-Za-z_]\w*\s+=/u.test(statement) ||
+      (!afterCase && /^\$[A-Za-z_]\w*=/u.test(statement)) ||
       isPowerShellCmdlet(statement.match(/^\S+/u)?.[0] ?? "")
     ) {
       return true;
@@ -1931,6 +1934,7 @@ function isPowerShellScript(command: string): boolean {
     ) {
       return true;
     }
+    afterCase ||= /\bcase\s/u.test(statement);
     rest = remainingCommand;
   }
   return false;

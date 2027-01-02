@@ -16,13 +16,13 @@ import { T3AppIcon } from "~/components/T3AppIcon";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
-import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Button, InlineButton } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { RedactedSensitiveText, type RevealControl } from "./RedactedSensitiveText";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 type SignInState =
   | { readonly status: "idle" }
@@ -116,9 +116,6 @@ export function SourceControlAppSignInSettings({
   const start = useAtomCommand(sourceControlEnvironment.startSignIn, { reportFailure: false });
   const wait = useAtomCommand(sourceControlEnvironment.waitForSignIn, { reportFailure: false });
   const cancel = useAtomCommand(sourceControlEnvironment.cancelSignIn, { reportFailure: false });
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `sign out of ${appSignIn.appName}`,
-  });
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     timeout: 1500,
     target: {
@@ -152,15 +149,18 @@ export function SourceControlAppSignInSettings({
 
   const signOut = async () => {
     setState({ status: "idle" });
-    const result = await updateSettings({
+    const result = await saveEnvironmentSettings(
       environmentId,
-      // Send the whole map; other hosts' redaction markers preserve their sessions.
-      input: {
-        patch: {
-          sourceControlHosts: { [definition.kind]: { signIns: { ...signIns, [host]: "" } } },
+      (latest) => ({
+        // Send the whole map; other hosts' redaction markers preserve their sessions.
+        sourceControlHosts: {
+          [definition.kind]: {
+            signIns: { ...readHostCredentialSettings(latest, definition.kind).signIns, [host]: "" },
+          },
         },
-      },
-    });
+      }),
+      m,
+    );
     if (result._tag === "Success") onChanged();
   };
 

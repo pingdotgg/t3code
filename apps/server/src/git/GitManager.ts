@@ -5150,9 +5150,22 @@ export const make = Effect.gen(function* () {
               args: ["checkout", "-b", resolvedBranch, "--"],
               timeoutMs: null,
             })
-            .pipe(Effect.asVoid)
-        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(Effect.asVoid);
+            .pipe(Effect.andThen(gitCore.readCurrentBranch(cwd)))
+        : Effect.scoped(gitCore.switchRef({ cwd, refName: resolvedBranch })).pipe(
+            Effect.map((result) => result.refName),
+          );
     yield* checkout.pipe(
+      Effect.flatMap((switchedBranch) =>
+        switchedBranch === resolvedBranch
+          ? Effect.void
+          : Effect.fail(
+              new GitManagerError({
+                operation: "runFeatureBranchStep",
+                cwd,
+                detail: `${resolvedBranch} is no longer checked out at ${cwd}. Nothing was committed.`,
+              }),
+            ),
+      ),
       Effect.tap(() => recordCheckout(resolvedBranch)),
       // A failing post-checkout hook can leave HEAD on the new branch.
       Effect.tapError(() =>
@@ -5316,7 +5329,7 @@ export const make = Effect.gen(function* () {
                   input.filePaths,
                   options?.progressReporter,
                   progress.actionId,
-                  stepBranch,
+                  branchStep.name ?? stepBranch,
                 ),
               ),
             )
