@@ -5622,6 +5622,7 @@
   "4de003568e8815a2": "Vérification des ressources des machines",
   "f78afb774a96163b": "Les vérifications des ressources sont en cours. Vous pouvez choisir une machine dans la zone de saisie.",
   "07d96b279f79c972": "Choisissez une machine pour continuer",
+  "1bee7513669f85b3": "Aucune machine admissible ne peut accepter les fichiers joints. Choisissez une machine dans la zone de rédaction ou retirez les fichiers.",
   "bab76e798ed2c746": "Aucune machine ne peut lire tous les fils joints. Choisissez une machine dans la zone de saisie ou retirez les fils.",
   "9c1ce0ddc95aba57": "Aucune machine éligible n’a de ressources disponibles. Choisissez une machine dans la zone de saisie pour passer outre.",
   "82421569f3db4125": "Approbation refusée. Votre message a changé, il n’a donc pas été envoyé.",

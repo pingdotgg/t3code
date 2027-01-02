@@ -1,6 +1,10 @@
+import { composerSendSettingsChanged } from "./preparingComposerImages";
+import { useAtomValue } from "@effect/atom-react";
 import { useMessages, msg, useGT } from "gt-react";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { PreparedConnection } from "@t3tools/client-runtime/connection";
+import * as Option from "effect/Option";
 
 import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironment";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
@@ -33,11 +37,21 @@ import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
 import { type EnvironmentPresentation, useEnvironmentProviders } from "../../state/environments";
 import { currentClientMetadata } from "../../connection/platform";
 import { readProject, readProjects, subscribeProjects, useProjects } from "../../state/entities";
+import { environmentIdsKey } from "../../state/environmentAtomList";
 import { useLinkedEnvironments } from "../../state/peerLinks";
+import { preparedConnectionsAtom } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import type { DraftSessionState } from "../../composerDraftStore";
-import { environmentsReadingEveryThread, loadBalancingSendWarning } from "./composerSend.logic";
+import type {
+  ComposerFileAttachment,
+  ComposerThreadDraftState,
+  DraftSessionState,
+} from "../../composerDraftStore";
+import {
+  composerDraftContentChanged,
+  environmentsReadingEveryThread,
+  loadBalancingSendWarning,
+} from "./composerSend.logic";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { retargetDraftWorkspace } from "../../lib/retargetDraftWorkspace";
 import { trackPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
@@ -46,6 +60,7 @@ import { readInitialBranchRefs } from "../../state/queries";
 import { resolveDefaultWorktreeBaseBranch } from "@t3tools/client-runtime/state/vcs";
 import { seedDraftModelSelection } from "../../lib/seedDraftModelSelection";
 import { draftFanoutSelectionsAtom } from "./chatViewSend";
+import { environmentFileUploadLimit, fileFitsUploadLimit } from "./composerAttachmentFiles";
 
 interface DraftEnvironmentRoutingInput {
   readonly draftId: DraftId | null;
@@ -99,6 +114,44 @@ function changesProject(draft: DraftSessionState, projectRef: ScopedProjectRef) 
   );
 }
 
+const EMPTY_FILES: ReadonlyArray<ComposerFileAttachment> = [];
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+
+// A destination whose route or server cannot take every attached file would reject the send;
+// keep it out of load balancing instead of moving the draft onto it.
+function acceptsDraftFiles(
+  files: ReadonlyArray<ComposerFileAttachment>,
+  environmentId: EnvironmentId,
+  environment: EnvironmentPresentation,
+  connection: PreparedConnection | null,
+): boolean {
+  if (files.length === 0) return true;
+  const { maxFileAttachmentBytes } = environmentFileUploadLimit(
+    environment.serverConfig,
+    connection,
+  );
+  return files.every((file) => fileFitsUploadLimit(file, maxFileAttachmentBytes, environmentId));
+}
+
+// A restored upload has no local bytes to re-upload elsewhere; moving would strip its upload ids.
+const hasRestoredUploadedFile = (
+  draft: Pick<ComposerThreadDraftState, "files"> | null | undefined,
+) =>
+  draft?.files.some((file) => file.file === null && file.uploadedAttachmentId !== undefined) ??
+  false;
+
+// Upload completion only stamps upload ids onto the draft; compare user content and file bytes.
+const sameComposerDraftContent = (
+  before: ComposerThreadDraftState | null,
+  after: ComposerThreadDraftState | null,
+) =>
+  !composerDraftContentChanged(before, after) &&
+  !composerSendSettingsChanged(before, after) &&
+  (before === after ||
+    (before != null &&
+      after != null &&
+      before.files.every((file, index) => file.file === after.files[index]?.file)));
+
 /**
  * Which machine an unsent draft runs on: automatic load balancing across the
  * project's machines, or a manual switch, which may first open a scratch
@@ -138,39 +191,68 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
   const readRefs = useAtomCommand(vcsEnvironment.readRefs, { reportFailure: false });
   const { openScratchProject } = useScratchProject();
   const balancedId = draftThread?.loadBalancedEnvironmentId;
+  const hasRestoredFile = useComposerDraftStore((state) =>
+    draftId ? hasRestoredUploadedFile(state.getComposerDraft(draftId)) : false,
+  );
+  const draftFiles = useComposerDraftStore((state) =>
+    draftId && automaticEnvironment
+      ? (state.getComposerDraft(draftId)?.files ?? EMPTY_FILES)
+      : EMPTY_FILES,
+  );
+  const fileEnvironmentIds =
+    automaticEnvironment && draftFiles.length > 0
+      ? logicalProjectEnvironments.map((candidate) => candidate.environmentId)
+      : EMPTY_ENVIRONMENT_IDS;
+  const preparedConnections = useAtomValue(
+    preparedConnectionsAtom(environmentIdsKey(fileEnvironmentIds)),
+  );
   const needsLoadBalancing =
     automaticEnvironment &&
     (!balancedId ||
-      (!composerHasAttachments &&
+      (!hasRestoredFile &&
         !draftThread?.promotedTo &&
         environmentById.get(balancedId)?.connection.phase !== "connected"));
+  const rejectedByFiles: EnvironmentId[] = [];
   const eligibleEnvironmentIds = automaticEnvironment
     ? logicalProjectEnvironments
-        .filter((candidate) => {
+        .filter((candidate, index) => {
           const environment = environmentById.get(candidate.environmentId);
-          return (
-            environment?.connection.phase === "connected" &&
-            (loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) > 0 &&
-            providersByEnvironment
-              .get(candidate.environmentId)
-              ?.some(
-                (provider) =>
-                  (activeProviderInstanceId === null ||
-                    provider.instanceId === activeProviderInstanceId) &&
-                  provider.driver === selectedProvider &&
-                  (environment.serverConfig?.settings
-                    ? resolveReportedProviderEnabled(
-                        environment.serverConfig.settings,
-                        candidate.projectId,
-                        provider,
-                      )
-                    : provider.enabled) &&
-                  provider.installed &&
-                  provider.status !== "error" &&
-                  provider.auth.status !== "unauthenticated" &&
-                  provider.availability !== "unavailable",
-              )
+          if (environment === undefined || environment.connection.phase !== "connected") {
+            return false;
+          }
+          if ((loadBalancingSettings.loadBalancingWeights[candidate.environmentId] ?? 50) <= 0) {
+            return false;
+          }
+          const providerReady = providersByEnvironment
+            .get(candidate.environmentId)
+            ?.some(
+              (provider) =>
+                (activeProviderInstanceId === null ||
+                  provider.instanceId === activeProviderInstanceId) &&
+                provider.driver === selectedProvider &&
+                (environment.serverConfig?.settings
+                  ? resolveReportedProviderEnabled(
+                      environment.serverConfig.settings,
+                      candidate.projectId,
+                      provider,
+                    )
+                  : provider.enabled) &&
+                provider.installed &&
+                provider.status !== "error" &&
+                provider.auth.status !== "unauthenticated" &&
+                provider.availability !== "unavailable",
+            );
+          if (!providerReady) return false;
+          if (draftFiles.length === 0) return true;
+          const preparedConnection = Option.getOrNull(preparedConnections[index] ?? Option.none());
+          const accepted = acceptsDraftFiles(
+            draftFiles,
+            candidate.environmentId,
+            environment,
+            preparedConnection,
           );
+          if (!accepted) rejectedByFiles.push(candidate.environmentId);
+          return accepted;
         })
         .toSorted((a, b) => {
           if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
@@ -235,10 +317,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
     const originalDraft = getDraftSession(draftId);
     const scope = mountedRoutingScope.current;
     if (!originalDraft || originalDraft.promotedTo || !scope) return null;
+    const composerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
     const shouldBalance =
       automaticEnvironment &&
       originalDraft.loadBalancedEnvironmentId != null &&
-      !composerHasAttachments;
+      !hasRestoredUploadedFile(composerDraft);
     if (
       !shouldBalance &&
       (!isGitRepo ||
@@ -248,10 +331,10 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         originalDraft.branch !== null)
     )
       return null;
-    const composerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
     const readCurrentRouting = () => {
       const current = readRouting();
       const latestDraft = getDraftSession(draftId);
+      const latestComposerDraft = useComposerDraftStore.getState().getComposerDraft(draftId);
       const draftMatches =
         latestDraft === originalDraft ||
         // The picker may fill an empty base while any of the routing reads are pending.
@@ -277,11 +360,11 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
         draftMatches &&
         (!shouldBalance ||
           (current.input.automaticEnvironment &&
-            !current.input.composerHasAttachments &&
             current.input.loadBalancingSettings.loadBalancingWeights ===
               loadBalancingSettings.loadBalancingWeights &&
             current.loadBalancingCandidates.join("\n") === loadBalancingCandidates.join("\n") &&
-            useComposerDraftStore.getState().getComposerDraft(draftId) === composerDraft))
+            !hasRestoredUploadedFile(latestComposerDraft) &&
+            sameComposerDraftContent(latestComposerDraft, composerDraft)))
         ? current
         : null;
     };
@@ -320,6 +403,14 @@ export function useDraftEnvironmentRouting(input: DraftEnvironmentRoutingInput) 
           ...loadBalancingSendWarning(
             {
               pending: false,
+              filesBlocked:
+                loadBalancingCandidates.length === 0 &&
+                environmentsReadingEveryThread({
+                  threadContexts: referencedThreadContexts,
+                  candidateEnvironmentIds: rejectedByFiles,
+                  draftEnvironmentId,
+                  linkedEnvironments,
+                }).length > 0,
               threadContexts: referencedThreadContexts,
               candidateEnvironmentIds: loadBalancingCandidates,
               draftEnvironmentId,

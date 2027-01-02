@@ -68,7 +68,7 @@ export function environmentsReadingEveryThread(input: ThreadReaders): Environmen
 
 /** Why a send waits for the user to pick a machine when no machine was chosen automatically. */
 export function loadBalancingSendWarning(
-  input: ThreadReaders & { readonly pending: boolean },
+  input: ThreadReaders & { readonly pending: boolean; readonly filesBlocked?: boolean },
   resolve: MessageResolver = mSource,
 ) {
   if (input.pending) {
@@ -76,6 +76,16 @@ export function loadBalancingSendWarning(
       title: resolve(msg("Checking machine resources")),
       description: resolve(
         msg("Resource checks are still running. You can choose a machine in the composer."),
+      ),
+    };
+  }
+  if (input.filesBlocked) {
+    return {
+      title: resolve(msg("Choose a machine to continue")),
+      description: resolve(
+        msg(
+          "No eligible machine can accept the attached files. Choose a machine in the composer or remove the files.",
+        ),
       ),
     };
   }
