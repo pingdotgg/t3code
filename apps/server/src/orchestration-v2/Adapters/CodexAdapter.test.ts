@@ -3809,7 +3809,16 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           },
         ]),
       });
-      yield* thread.turn("", { attachments: clips });
+      const image = {
+        type: "image",
+        id: "cover",
+        name: "cover.webp",
+        mimeType: "image/webp",
+        sizeBytes: webp.length,
+      } as const;
+      const imagePath = resolveAttachmentPath({ attachmentsDir, attachment: image })!;
+      yield* fs.writeFile(imagePath, webp);
+      yield* thread.turn("", { attachments: [...clips, image] });
       const turnStart = controller.requests().find((request) => request.method === "turn/start")
         ?.params as {
         readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
@@ -3820,6 +3829,10 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           .map((item) => item.path),
         paths,
       );
+      assert.deepEqual(turnStart.input?.at(-1), { type: "localImage", path: imagePath });
+      yield* fs.remove(imagePath);
+      const error = yield* Effect.flip(thread.startTurn("", { attachments: [image] }));
+      assert.propertyVal(error.cause, "reason", "attachment_unreadable");
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
