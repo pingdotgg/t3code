@@ -692,6 +692,14 @@ it.effect("the agent asks without waiting, and the user links the box after its 
       });
       expect((yield* a.orchestrator.getThreadProjection(threadId)).turnItems).toHaveLength(before);
       expect((yield* outcomeMessages(a)).messages).toHaveLength(1);
+
+      // The same clientRequestId for another machine must not hear that the box is linked.
+      const other = yield* a.call({
+        url: "https://other-machine.example:3773",
+        clientRequestId: "link-box",
+      });
+      expect(errorOf(other)).toMatchObject({ code: "invalid_request" });
+      expect((yield* a.orchestrator.getThreadProjection(threadId)).turnItems).toHaveLength(before);
     }),
   ),
 );
@@ -712,6 +720,48 @@ it.effect("a declined request links nothing and tells the agent", () =>
       notification: { outcome: "cancelled", summary: `Declined to link ${url}` },
     });
     expect(messages[0]!.text).toContain("declined");
+  }),
+);
+
+it.effect("a clientRequestId used for one machine refuses another, and no card changes", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    yield* seedThread(a);
+    const ask = {
+      url: "https://box.example",
+      hint: "box",
+      requestedAccess: "approval-required",
+      clientRequestId: "link-box",
+    };
+    const asked = yield* a.call(ask);
+    const card = yield* pendingCard(a);
+    const turnItems = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems.length;
+    // A retry finds the same card, also when it leaves out the hint and access.
+    expect((yield* a.call(ask)).structuredContent).toEqual(asked.structuredContent);
+    expect(
+      (yield* a.call({ url: ask.url, clientRequestId: "link-box" })).structuredContent,
+    ).toEqual(asked.structuredContent);
+
+    const refused = (other: Record<string, unknown>) =>
+      Effect.gen(function* () {
+        const result = yield* a.call({ ...other, clientRequestId: "link-box" });
+        expect(errorOf(result)).toMatchObject({ code: "invalid_request" });
+        expect(errorOf(result).message).toContain("different machine");
+      });
+    yield* refused({ url: "https://other-machine.example:3773" });
+    yield* refused({ environmentId: "environment-other" });
+    yield* refused({});
+    yield* refused({ url: ask.url, hint: "vps" });
+    yield* refused({ url: ask.url, requestedAccess: "full-access" });
+    expect(yield* cardOf(a)).toEqual(card);
+    expect((yield* a.orchestrator.getThreadProjection(threadId)).turnItems).toHaveLength(turnItems);
+
+    // An answered card refuses another machine too.
+    yield* a.requests.answer({ threadId, turnItemId: card.id, answer: { type: "decline" } });
+    expect(yield* cardOf(a)).toMatchObject({ linkStatus: "declined", url: ask.url });
+    const answered = (yield* a.orchestrator.getThreadProjection(threadId)).turnItems;
+    yield* refused({ url: "https://other-machine.example:3773" });
+    expect((yield* a.orchestrator.getThreadProjection(threadId)).turnItems).toEqual(answered);
   }),
 );
 
