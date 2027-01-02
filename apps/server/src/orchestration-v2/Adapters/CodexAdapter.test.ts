@@ -2111,6 +2111,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                         args: ["-y", "@playwright/mcp@latest"],
                         startup_timeout_sec: 60,
                       },
+                      docs: {
+                        command: "npx",
+                        args: ["-y", "@upstash/context7-mcp@4.0.3", "--api-key", "test"],
+                      },
+                      proxy: { command: "npx", args: ["-p", "@upstash/context7-mcp", "gateway"] },
                       gateway: {
                         command: "node",
                         args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
@@ -2134,9 +2139,11 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       // Codex finds a server's saved tools by its env, so one that changes per load loses them.
       assert.notProperty(config, "mcp_servers.envprobe.env.T3CODE_LISTENER_OWNER");
       // A gateway that only gets a browser server's package as an argument is another server.
-      for (const name of ["envprobe", "gateway", "wrapped"])
+      for (const name of ["envprobe", "gateway", "wrapped", "proxy"])
         assert.equal(config[`mcp_servers.${name}.env.T3CODE_THREAD_ID`], `thread-${scenario}`);
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
+      assert.notProperty(config, "mcp_servers.docs.env.T3CODE_THREAD_ID");
+      assert.notProperty(config, "mcp_servers.docs.startup_timeout_sec");
       // Codex finds a server's saved tools by its env, so a browser server's is the same in every
       // thread. The start limit is what differs, or Codex could share the browser.
       assert.notProperty(config, "mcp_servers.playwright.env.T3CODE_THREAD_ID");

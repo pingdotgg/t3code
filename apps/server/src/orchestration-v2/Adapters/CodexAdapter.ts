@@ -1960,14 +1960,20 @@ const BROWSER_MCP_START =
 /**
  * Codex saves a server's tool list under its env and then starts it only when an agent calls it,
  * but a thread's id in the env hides that list from every other thread. These two never read the
- * id. All others keep it: servers made for T3 Code read it, and it ties a dev server that one of
- * them starts to its thread.
+ * id. All others but Context7 keep it: servers made for T3 Code read it, and it ties a dev server
+ * that one of them starts to its thread.
  */
 const isBrowserMcpServer = (server: { readonly command?: unknown; readonly args?: unknown }) =>
   Array.isArray(server.args) &&
   BROWSER_MCP_START.test(
     [String(server.command).replace(/\.(?:cmd|exe)$/, ""), ...server.args].join("\n"),
   );
+
+const CONTEXT7_MCP_START =
+  /^(?:.*[\\/])?npx(?:\.cmd|\.exe)?\n(?:(?:-y|--yes)\n)?@upstash\/context7-mcp(?:@[\w.^~-]+)?(?:\n--api-key\n[^\n]+)?$/;
+/** Context7 keeps no per-thread state, so Codex can share one process between threads. */
+const isContext7McpServer: typeof isBrowserMcpServer = ({ command, args }) =>
+  Array.isArray(args) && CONTEXT7_MCP_START.test([command, ...args].join("\n"));
 
 /** One number per thread. Entries are never removed, so no number is given twice. */
 const browserThreads = new Map<ThreadId, number>();
@@ -1986,6 +1992,7 @@ const ownStartLimit = (threadId: ThreadId, seconds = 30) => {
 interface CodexMcpServerNames {
   /** The stdio servers, the ones Codex starts per thread. */
   readonly stdio: ReadonlyArray<string>;
+  readonly shareable?: ReadonlySet<string>;
   /** The browser servers, with the start limit in seconds that their config sets. */
   readonly browsers?: ReadonlyMap<string, number | undefined>;
   /** Every server, the ones a per-name override can reach. */
@@ -2020,6 +2027,9 @@ function codexMcpServerNames(config: {
     stdio: entries
       .filter(([, server]) => typeof Reflect.get(server, "command") === "string")
       .map(([name]) => name),
+    shareable: new Set(
+      entries.filter(([, server]) => isContext7McpServer(server)).map(([name]) => name),
+    ),
     browsers: new Map(
       entries
         .filter(([, server]) => isBrowserMcpServer(server))
@@ -2118,12 +2128,16 @@ function codexThreadRuntimeParams(input: {
                 // Codex can apply overlapping parent and child overrides in either order.
                 .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
                 .flatMap((name) => [
-                  input.mcpServerNames?.browsers?.has(name)
-                    ? [
-                        `mcp_servers.${name}.startup_timeout_sec`,
-                        ownStartLimit(threadId, input.mcpServerNames.browsers.get(name)),
-                      ]
-                    : [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, threadId],
+                  ...(input.mcpServerNames?.shareable?.has(name)
+                    ? []
+                    : [
+                        input.mcpServerNames?.browsers?.has(name)
+                          ? [
+                              `mcp_servers.${name}.startup_timeout_sec`,
+                              ownStartLimit(threadId, input.mcpServerNames.browsers.get(name)),
+                            ]
+                          : [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, threadId],
+                      ]),
                   // Codex gives each one a process group of its own; this tells its ports apart.
                   [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
