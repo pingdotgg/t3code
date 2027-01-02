@@ -106,6 +106,11 @@ describe("GitHub remotes", () => {
       name: "GitHub",
       baseUrl: "https://github.com",
     });
+    expect(recognize("ssh://git@ssh.github.com:443/owner/repo.git")).toEqual({
+      kind: "github",
+      name: "GitHub",
+      baseUrl: "https://github.com",
+    });
     expect(recognize("https://acme.ghe.com/owner/repo.git")).toEqual({
       kind: "github",
       name: "GitHub Self-Hosted",
