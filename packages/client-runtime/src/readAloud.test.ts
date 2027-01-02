@@ -54,6 +54,28 @@ it("stops obsolete requests before they can play and owns only the newest messag
   expect(stop).toHaveBeenCalledTimes(2);
 });
 
+it("cancels a reply from its button while its formula is still loading", async () => {
+  const math = deferred<(tex: string) => string>();
+  const prepareMath = vi.fn(() => math.promise);
+  const prepare = vi.fn(async () => {
+    throw new Error("Cancelled speech should never be prepared");
+  });
+  const controller = createReadAloudController(prepare, undefined, prepareMath);
+  const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
+  const toggle = () => controller.toggle("1", "Formula $x$.", settings);
+  const actions: string[] = [];
+  controller.subscribe(() => actions.push(readAloudButtonAction(controller.getSnapshot(), "1")));
+
+  const first = toggle();
+  const second = toggle();
+  math.resolve((tex) => tex);
+  await Promise.all([first, second]);
+
+  expect(actions).toEqual(["cancel", "read"]);
+  expect(prepareMath).toHaveBeenCalledTimes(1);
+  expect(prepare).not.toHaveBeenCalled();
+});
+
 it("keeps the newest reply playing when an older reply's math finishes loading", async () => {
   const math = deferred<(tex: string) => string>();
   const started = deferred<void>();
@@ -82,6 +104,16 @@ it("keeps the newest reply playing when an older reply's math finishes loading",
   try {
     math.resolve((tex) => tex);
     await first;
+    const leaving = controller.start("1", "First formula: $x$.", settings);
+    expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("cancel");
+    expect(readAloudButtonAction(controller.getSnapshot(), "2")).toBe("stop");
+    const cancel = controller.toggle("1", "First formula: $x$.", settings);
+    await Promise.all([leaving, cancel]);
+    expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
+    const closing = controller.start("1", "First formula: $x$.", settings);
+    controller.stopMatching((id) => id === "1");
+    await closing;
+    expect(readAloudButtonAction(controller.getSnapshot(), "1")).toBe("read");
     expect(controller.getSnapshot()).toMatchObject({ id: "2", status: "playing" });
     expect(heard).toEqual(["Second reply."]);
   } finally {

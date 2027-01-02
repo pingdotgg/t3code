@@ -101,6 +101,30 @@ it("rereads the Uncommitted list when filesOmitted uses filesDigest at the same 
   first();
 });
 
+it("rereads a query cached under several layers when its workspace changed while it was closed", async () => {
+  let reads = 0;
+  const cache = Atom.make(() => (reads += 1)).pipe(Atom.keepAlive);
+  // An environment query with a refresh trigger wraps its cache twice.
+  const wrap = (self: Atom.Atom<number>) =>
+    Atom.transform(self, (get) => get(self), { initialValueTarget: self });
+  const query = wrap(wrap(cache));
+  const registry = AtomRegistry.make({
+    scheduleTask: (task) => {
+      queueMicrotask(task);
+      return () => {};
+    },
+  });
+
+  registry.mount(revisionedQuery(query, "mutation-1"))();
+  await Promise.resolve();
+  expect(registry.getNodes().has(query)).toBe(false);
+  expect(reads).toBe(1);
+
+  registry.mount(revisionedQuery(query, "mutation-2"));
+  await Promise.resolve();
+  expect(reads).toBe(2);
+});
+
 it("restarts an overtaken read once, then lets it end and reads once more", async () => {
   const setup = () => {
     const reads: Array<Deferred.Deferred<string>> = [];

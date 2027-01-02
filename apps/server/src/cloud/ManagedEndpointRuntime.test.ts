@@ -76,6 +76,10 @@ const layerRelayClientAvailable = Layer.unwrap(
 ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)), Layer.orDie);
 
 const unusedHttpClient = HttpClient.make(() => Effect.die("unused"));
+const readyHttpClient = HttpClient.make((request) =>
+  Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ readyConnections: 4 }))),
+);
+const metricsLine = "2026-10-30T10:00:00Z INF Starting metrics server on 127.0.0.1:20241/metrics\n";
 
 const decodeLogEntry = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -97,8 +101,10 @@ const runtimeDependencies = <E = never>(
   relayClientLayer = layerRelayClientAvailable,
   httpClient = unusedHttpClient,
   secretStoreLayer: Layer.Layer<ServerSecretStore.ServerSecretStore, E> = emptySecretStoreLayer,
+  routeSource: Effect.Effect<string | null> = Effect.succeed(null),
 ) =>
   Layer.mergeAll(
+    Layer.succeed(ManagedEndpointRuntime.TunnelEdgeRouteSource, routeSource),
     ManagedPolicy.layerTest(),
     Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
     Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -114,11 +120,14 @@ const buildCloudManagedEndpointRuntime = <E = never>(
   httpClient = unusedHttpClient,
   secretStoreLayer: Layer.Layer<ServerSecretStore.ServerSecretStore, E> = emptySecretStoreLayer,
   env: Record<string, string> = {},
+  routeSource?: Effect.Effect<string | null>,
 ) =>
   Effect.gen(function* () {
     const context = yield* Layer.build(
       ManagedEndpointRuntime.layer.pipe(
-        Layer.provide(runtimeDependencies(spawner, relayClientLayer, httpClient, secretStoreLayer)),
+        Layer.provide(
+          runtimeDependencies(spawner, relayClientLayer, httpClient, secretStoreLayer, routeSource),
+        ),
       ),
     );
     return yield* Effect.service(ManagedEndpointRuntime.CloudManagedEndpointRuntime).pipe(
@@ -190,6 +199,17 @@ describe("CloudManagedEndpointRuntime", () => {
     expect(
       ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
         '2026-06-17T02:00:00Z ERR Failed to serve tunnel connection error="Unauthorized: Tunnel not found" connIndex=0',
+      ),
+    ).toBe(false);
+    // cloudflared 2026.12 fetches tunnel metadata first, so a deleted tunnel never reaches registration.
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 401"',
+      ),
+    ).toBe(true);
+    expect(
+      ManagedEndpointRuntime.isRejectedRelayClientTunnelOutput(
+        '2026-12-27T22:37:38Z WRN Bootstrap request failed; retrying error="/v1/bootstrap returned HTTP 503"',
       ),
     ).toBe(false);
   });
@@ -478,6 +498,147 @@ describe("CloudManagedEndpointRuntime", () => {
       ),
     );
   });
+
+  it.effect("restarts a ready connector when its route changes and backs off while it flaps", () =>
+    Effect.gen(function* () {
+      const wifi = "192.168.1.20";
+      const vpn = "10.8.0.2";
+      let route: string | null = wifi;
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        fixture.spawner,
+        layerRelayClientAvailable,
+        readyHttpClient,
+        emptySecretStoreLayer,
+        {},
+        Effect.sync(() => route),
+      );
+      const connect = Effect.fnUntraced(function* (index: number) {
+        if (index > 0) expect(fixture.killed).toContain(799 + index);
+        expect(yield* Queue.take(fixture.started)).toBe(index);
+        yield* fixture.observe(runtime, index, metricsLine);
+      });
+      const checkOn = (next: string | null) =>
+        Effect.suspend(() => {
+          route = next;
+          return TestClock.adjust(Duration.seconds(30));
+        });
+      const restarted = () => [...new Set(fixture.killed)];
+      yield* runtime.applyConfig(tunnelConfig);
+      yield* connect(0);
+
+      // An offline gap that ends on the same route changes nothing.
+      for (const next of [wifi, null, wifi, null]) yield* checkOn(next);
+      expect(restarted()).toEqual([]);
+      // One that ends on another route is still a change.
+      yield* checkOn(vpn);
+      yield* connect(1);
+
+      // The first repeat waits a minute, the next one two.
+      yield* checkOn(wifi);
+      expect(restarted()).toEqual([800]);
+      yield* checkOn(wifi);
+      yield* connect(2);
+      for (let check = 0; check < 3; check++) yield* checkOn(vpn);
+      // Back on the connector's own route before the wait ends: nothing to restart.
+      yield* checkOn(wifi);
+      expect(restarted()).toEqual([800, 801]);
+
+      yield* TestClock.adjust(Duration.minutes(15));
+      yield* checkOn(vpn);
+      yield* connect(3);
+      yield* checkOn(wifi);
+      yield* checkOn(wifi);
+      yield* connect(4);
+    }),
+  );
+
+  const startOlderRelayClient = Effect.fnUntraced(function* (options: { failSpawn?: number }) {
+    const older = {
+      status: "available",
+      executablePath: "/managed/2025.9.0/cloudflared",
+      source: "managed",
+      version: "2025.9.0",
+    } as const;
+    const pinned = {
+      ...older,
+      executablePath: "/managed/pinned/cloudflared",
+      version: RelayClient.CLOUDFLARED_VERSION,
+    };
+    const fixture = yield* makeTransportSpawner(options);
+    const releaseInstall = yield* Deferred.make<void>();
+    let installed = false;
+    let route = "192.168.1.20";
+    const install = Deferred.await(releaseInstall).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          installed = true;
+          return pinned;
+        }),
+      ),
+    );
+    const runtime = yield* buildCloudManagedEndpointRuntime(
+      fixture.spawner,
+      Layer.succeed(
+        RelayClient.RelayClient,
+        RelayClient.RelayClient.of({
+          resolve: Effect.sync(() => (installed ? pinned : older)),
+          install,
+          installWithProgress: () => install,
+          pruneManagedVersions: Effect.void,
+        }),
+      ),
+      readyHttpClient,
+      emptySecretStoreLayer,
+      {},
+      Effect.sync(() => route),
+    );
+    yield* runtime.applyConfig(tunnelConfig);
+    expect(yield* Queue.take(fixture.started)).toBe(0);
+    yield* fixture.observe(runtime, 0, metricsLine);
+    yield* Deferred.succeed(releaseInstall, undefined);
+    return {
+      fixture,
+      runtime,
+      moveRoute: Effect.suspend(() => {
+        route = "10.8.0.2";
+        return TestClock.adjust(Duration.seconds(30));
+      }),
+    };
+  });
+
+  it.effect(
+    "keeps the older relay client after a failed upgrade until a route restart connects",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, runtime, moveRoute } = yield* startOlderRelayClient({ failSpawn: 1 });
+        yield* TestClock.adjust(Duration.zero);
+        expect(fixture.spawned).toHaveLength(2);
+
+        yield* moveRoute;
+        expect(fixture.spawned).toHaveLength(3);
+        expect(fixture.killed).toEqual([]);
+        yield* fixture.observe(runtime, 2, metricsLine);
+        yield* TestClock.adjust(Duration.zero);
+        expect(fixture.killed).toContain(800);
+      }),
+  );
+
+  it.effect("lets an upgrading relay client register before a route change restarts it", () =>
+    Effect.gen(function* () {
+      const { fixture, runtime, moveRoute } = yield* startOlderRelayClient({});
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      yield* fixture.emit(1, metricsLine);
+      yield* TestClock.adjust(Duration.zero);
+
+      yield* moveRoute;
+      expect(fixture.killed).toEqual([]);
+      yield* fixture.observe(runtime, 1);
+      yield* moveRoute;
+      expect(fixture.killed).toContain(801);
+      expect(yield* Queue.take(fixture.started)).toBe(2);
+    }),
+  );
 
   it.effect(
     "retains automatic HTTP/2 fallback across restarts until expiry and respects overrides",
@@ -1197,6 +1358,7 @@ describe("CloudManagedEndpointRuntime", () => {
           version: RelayClient.CLOUDFLARED_VERSION,
         } as const;
         let installed = false;
+        let route = "192.168.1.20";
         const releaseInstall = yield* Deferred.make<void>();
         const pruned = yield* Deferred.make<void>();
         const spawned = yield* Queue.unbounded<string>();
@@ -1241,6 +1403,10 @@ describe("CloudManagedEndpointRuntime", () => {
               pruneManagedVersions: Deferred.succeed(pruned, undefined).pipe(Effect.asVoid),
             }),
           ),
+          readyHttpClient,
+          emptySecretStoreLayer,
+          {},
+          Effect.sync(() => route),
         );
 
         const status = yield* runtime.applyConfig({
@@ -1250,8 +1416,18 @@ describe("CloudManagedEndpointRuntime", () => {
         expect(status).toMatchObject({ status: "running", pid: 1 });
         expect(yield* Queue.take(spawned)).toBe(olderClient.executablePath);
 
+        yield* Queue.offer(
+          olderOutput,
+          new TextEncoder().encode(
+            metricsLine + "2026-10-08T00:00:00Z INF Registered tunnel connection connIndex=0\n",
+          ),
+        );
+        yield* Stream.runHead(runtime.tunnelConnected);
         yield* Deferred.succeed(releaseInstall, undefined);
         expect(yield* Queue.take(spawned)).toBe(pinnedClient.executablePath);
+        // A route change must not stop the fallback before its replacement registers.
+        route = "10.8.0.2";
+        yield* TestClock.adjust(Duration.seconds(30));
         expect(Option.isNone(yield* Deferred.poll(olderStopped))).toBe(true);
 
         // The detached process still reports output while the replacement registers.

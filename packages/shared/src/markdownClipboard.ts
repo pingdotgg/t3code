@@ -1,3 +1,4 @@
+import { inlineCodeDelimiters } from "./composerCodeFence.ts";
 import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -29,6 +30,12 @@ export interface MarkdownClipboardPayload {
   text: string;
   html: string;
 }
+
+// Nodes the browser makes in a thread pop-out, such as `textContent` text, fail `instanceof` here.
+const isElementNode = (node: Node | null | undefined): node is Element =>
+  node?.nodeType === Node.ELEMENT_NODE;
+const isTextNode = (node: Node | null | undefined): node is Text =>
+  node?.nodeType === Node.TEXT_NODE;
 
 function checkboxMarker(element: Element): string {
   return (element as HTMLInputElement).checked ? "[x]" : "[ ]";
@@ -81,15 +88,8 @@ function isBlockCodeElement(element: Element, content: string): boolean {
 }
 
 function wrapInlineCode(code: string): string {
-  const longestRun = [...(code.match(/`+/g) ?? [])].reduce(
-    (max, run) => Math.max(max, run.length),
-    0,
-  );
-  const fence = "`".repeat(Math.max(1, longestRun + (longestRun > 0 ? 1 : 0)));
-  // CommonMark strips one edge space from content that has both and isn't all spaces.
-  const spaceEdges = code.startsWith(" ") && code.endsWith(" ") && /[^ ]/.test(code);
-  const pad = spaceEdges || code.startsWith("`") || code.endsWith("`") ? " " : "";
-  return `${fence}${pad}${code}${pad}${fence}`;
+  const { open, close } = inlineCodeDelimiters(code);
+  return open + code + close;
 }
 
 function codeFenceFor(code: string): string {
@@ -137,12 +137,22 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
     .join("");
 }
 
+// textContent and Range.toString() skip <br>. Only in a <pre> does a newline after one show as a second break.
+function preformattedText(node: Node): string {
+  if (isTextNode(node)) return node.textContent ?? "";
+  if (!isElementNode(node)) return "";
+  if (node.tagName === "BR") return "\n";
+  if (!node.querySelector("br")) return node.textContent ?? "";
+  return Array.from(node.childNodes, preformattedText).join("");
+}
+
 function serializeCodeBlock(pre: Element): string {
+  const text = preformattedText(pre);
   if (pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
-    return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
+    return protectVerbatim(serializeCodeBlockToMarkdown(text, language));
   }
-  return verbatimBlock((pre.textContent ?? "").replace(/\n$/, ""));
+  return verbatimBlock(text.replace(/\n$/, ""));
 }
 
 function serializeTableCell(cell: Element): string {
@@ -760,8 +770,11 @@ function serializeNodes(
   let out = "";
   for (const group of groups) {
     const next = parts.pop()!;
-    if (next && out && !out.endsWith("\n") && group.kind === "node" && startsLine(group.node)) {
-      out += "\n\n";
+    if (next && out && group.kind === "node" && startsLine(group.node)) {
+      if (!out.endsWith("\n")) out += "\n\n";
+      // After one line break a paragraph would join the text above, and a rule would underline it.
+      else if (/^(?:HR|P)$/.test(group.node.nodeName) && /[^\n]\n$/.test(out.slice(-2)))
+        out += "\n";
     }
     // Text ending in an unescaped `!` would turn a following link into an image.
     if ((next.startsWith("[") || next.startsWith(`${CODE_BOUNDARY}[`)) && out.endsWith("!")) {
@@ -884,12 +897,12 @@ function serializeNode(
   }
 }
 
-interface SoleCodeBlockScan {
-  pre: Element | null;
+interface SoleCodeScan {
+  code: Element | null;
   other: boolean;
 }
 
-function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
+function scanForSoleCode(node: Node, scan: SoleCodeScan, topLevel = false): void {
   for (const child of node.childNodes) {
     if (scan.other) return;
     if (child.nodeType === Node.TEXT_NODE) {
@@ -909,9 +922,12 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
       continue;
     }
     if (isSkippedElement(element)) continue;
-    if (element.tagName === "PRE") {
-      if (scan.pre) scan.other = true;
-      else scan.pre = element;
+    if (
+      element.tagName === "PRE" ||
+      (topLevel && element.tagName === "CODE" && element.textContent)
+    ) {
+      if (scan.code) scan.other = true;
+      else scan.code = element;
       continue;
     }
     if (element.tagName === "IMG" || element.tagName === "HR") {
@@ -919,20 +935,13 @@ function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
       continue;
     }
     if (element.tagName === "LI") {
-      const preBeforeItem = scan.pre;
-      scanForSoleCodeBlock(element, scan);
-      if (!scan.other && scan.pre === preBeforeItem) scan.other = true;
+      const codeBeforeItem = scan.code;
+      scanForSoleCode(element, scan);
+      if (!scan.other && scan.code === codeBeforeItem) scan.other = true;
       continue;
     }
-    scanForSoleCodeBlock(element, scan);
+    scanForSoleCode(element, scan, topLevel && element.tagName === "P");
   }
-}
-
-// Selecting a block's final newline pulls in its closing pre even when only code was highlighted.
-function soleCodeBlock(container: Node): Element | null {
-  const scan: SoleCodeBlockScan = { pre: null, other: false };
-  scanForSoleCodeBlock(container, scan);
-  return scan.other ? null : scan.pre;
 }
 
 function tidyMarkdown(markdown: string): string {
@@ -952,8 +961,14 @@ function tidyMarkdown(markdown: string): string {
 }
 
 export function serializeRenderedMarkdownFragment(container: Node): string {
-  const codeBlock = soleCodeBlock(container);
-  if (codeBlock) return (codeBlock.textContent ?? "").replace(/\n$/, "");
+  // Dragging just past code clones its wrapper, and a triple-click clones its paragraph too.
+  // Inline code nested any deeper can belong to a link or table.
+  const scan: SoleCodeScan = { code: null, other: false };
+  scanForSoleCode(container, scan, true);
+  if (!scan.other && scan.code) {
+    if (scan.code.tagName === "PRE") return preformattedText(scan.code).replace(/\n$/, "");
+    return scan.code.textContent ?? "";
+  }
   return tidyMarkdown(serializeChildren(container));
 }
 
@@ -1464,12 +1479,12 @@ function sanitizedHtmlFrom(container: Element): string {
 const TABLE_CONTAINERS = new Set(["TABLE", "THEAD", "TBODY", "TFOOT", "TR"]);
 
 function isList(node: Node): node is HTMLOListElement | HTMLUListElement {
-  return node instanceof Element && (node.tagName === "OL" || node.tagName === "UL");
+  return isElementNode(node) && (node.tagName === "OL" || node.tagName === "UL");
 }
 
 // GitHub alert callouts render as a wrapper div and copy as a quote with their marker.
 const isQuote = (node: Node | null): node is Element =>
-  node instanceof Element && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
+  isElementNode(node) && (node.tagName === "BLOCKQUOTE" || node.hasAttribute(ALERT_ATTRIBUTE));
 
 function enclosingQuotes(from: Element | null): Element[] {
   const quotes: Element[] = [];
@@ -1481,18 +1496,22 @@ function enclosingQuotes(from: Element | null): Element[] {
 }
 
 function enclosingWrappers(node: Node, range: Range): Element[] {
-  const ref = (node instanceof Element ? node : node.parentElement)?.closest("[data-footnote-ref]");
+  const ref = (isElementNode(node) ? node : node.parentElement)?.closest("[data-footnote-ref]");
   if (ref) return [ref];
   if (isList(node) && node.parentElement?.hasAttribute("data-footnotes")) {
     return [node, node.parentElement];
   }
   // Blocks copied within one quote or callout, nested quotes included, keep their `>` markers.
   if (isList(node) || isQuote(node)) return [node, ...enclosingQuotes(node.parentElement)];
-  if (node instanceof HTMLLIElement && [...range.cloneContents().children].some(startsLine)) {
+  if (
+    isElementNode(node) &&
+    node.tagName === "LI" &&
+    [...range.cloneContents().children].some(startsLine)
+  ) {
     const quotes = enclosingQuotes(node.parentElement);
     if (quotes.length > 0) return [node, ...quotes];
   }
-  if (!(node instanceof Element) || !TABLE_CONTAINERS.has(node.tagName)) return [];
+  if (!isElementNode(node) || !TABLE_CONTAINERS.has(node.tagName)) return [];
   const wrappers: Element[] = [];
   for (let current: Element | null = node; current; current = current.parentElement) {
     if (!TABLE_CONTAINERS.has(current.tagName)) return [];
@@ -1516,15 +1535,15 @@ function emptyListBoundary(
   side: "start" | "end",
 ): Element | null {
   const next = (node: Node) => (side === "start" ? node.nextSibling : node.previousSibling);
-  if (node instanceof Text && offset !== (side === "start" ? node.length : 0)) return null;
+  if (isTextNode(node) && offset !== (side === "start" ? node.length : 0)) return null;
 
   let boundary: Element | null = null;
   let remaining = node.childNodes[side === "start" ? offset : offset - 1] ?? null;
   while (node !== ancestor && node.parentNode) {
     for (let sibling = remaining; sibling; sibling = next(sibling)) {
-      if (sibling instanceof Text && !sibling.data.trim()) continue;
+      if (isTextNode(sibling) && !sibling.data.trim()) continue;
       if (
-        sibling instanceof Element &&
+        isElementNode(sibling) &&
         isSkippedElement(sibling, Boolean(sibling.parentElement?.closest("td, th"))) &&
         !sibling.hasAttribute("data-markdown-copy") &&
         !sibling.hasAttribute("data-markdown-details")
@@ -1534,19 +1553,19 @@ function emptyListBoundary(
       return boundary;
     }
     // A block copied from its attribute, like a diagram, holds only skipped chrome yet is selected.
-    if (node instanceof Element && node.hasAttribute("data-markdown-copy")) return boundary;
-    if (node instanceof Element && node.tagName === "LI" && isList(node.parentNode)) {
+    if (isElementNode(node) && node.hasAttribute("data-markdown-copy")) return boundary;
+    if (isElementNode(node) && node.tagName === "LI" && isList(node.parentNode)) {
       boundary = node;
     } else if (boundary && isList(node)) {
       boundary = node;
     } else if (
-      node instanceof Element &&
+      isElementNode(node) &&
       ((node.tagName === "TD" || node.tagName === "TH") && node.parentElement?.tagName === "TR"
         ? hasTableContent(node)
         : TABLE_CONTAINERS.has(node.tagName) && (boundary !== null || hasTableContent(node)))
     ) {
       boundary = node;
-    } else if (node instanceof Element && startsLine(node) && !node.closest("table")) {
+    } else if (isElementNode(node) && startsLine(node) && !node.closest("table")) {
       // A triple-click ends at the start of the next block; cloned, it copies as an empty shell.
       boundary = node;
     }
@@ -1596,12 +1615,17 @@ function cloneWithListMarkers(range: Range, container: Element): void {
   const taskBoxes: Array<[Element, Element]> = [];
   for (const [depth, source] of chain.entries()) {
     clone = clone?.firstChild ?? null;
-    if (!(clone instanceof Element) || !(source instanceof Element)) continue;
+    if (!isElementNode(clone) || !isElementNode(source)) continue;
     const firstCopied = chain[depth + 1] ?? source.childNodes[range.startOffset];
-    if (source.tagName === "TR" && firstCopied instanceof Element) {
+    if (source.tagName === "TR" && isElementNode(firstCopied)) {
       rowPadding.push([clone, firstCopied]);
     }
     if (source.tagName === "LI" && clone.tagName === "LI") {
+      // The wrapper preserves nesting, but its checkbox belongs to the unselected parent task.
+      const firstContent = [...clone.childNodes].find(
+        (child) => isList(child) || serializeNodes([child]).trim(),
+      );
+      if (firstContent && isList(firstContent)) continue;
       const checkbox = source.querySelector(LIST_ITEM_CHECKBOX);
       if (checkbox && !clone.querySelector(LIST_ITEM_CHECKBOX)) {
         taskBoxes.push([clone, checkbox]);
@@ -1641,7 +1665,7 @@ function cloneWithListMarkers(range: Range, container: Element): void {
     if (cells.length === 1) container.replaceChildren(...cells[0]!.childNodes);
   }
   // Copied without its table, a cell's checkbox would be skipped instead of copied as its marker.
-  const ancestorElement = ancestor instanceof Element ? ancestor : ancestor.parentElement;
+  const ancestorElement = isElementNode(ancestor) ? ancestor : ancestor.parentElement;
   if (!ancestorElement?.closest("table") || container.querySelector(":scope > table")) return;
   for (const box of container.querySelectorAll(
     'input[type="checkbox"]:not(li > input, li > p > input)',
@@ -1665,8 +1689,7 @@ export function chatMarkdownClipboardPayload(
       indentation.remove();
     }
     const ancestor = range.commonAncestorContainer;
-    const ancestorElement =
-      ancestor.nodeType === Node.ELEMENT_NODE ? (ancestor as Element) : ancestor.parentElement;
+    const ancestorElement = isElementNode(ancestor) ? ancestor : ancestor.parentElement;
     const diagramSource = ancestorElement
       ?.closest("[data-markdown-mermaid]")
       ?.getAttribute("data-markdown-copy");
@@ -1687,7 +1710,7 @@ export function chatMarkdownClipboardPayload(
     }
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.
     if (ancestorElement?.closest("pre, code")) {
-      const text = range.toString();
+      const text = ancestorElement.closest("pre") ? preformattedText(container) : range.toString();
       if (text) {
         texts.push(text);
         htmls.push(sanitizedHtmlFrom(container));
