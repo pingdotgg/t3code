@@ -2116,6 +2116,9 @@ function RunFoldButton({
       ? JSON.stringify([environmentId, threadId, anchorsKey])
       : null;
   const [failedKey, setFailedKey] = useState<string | null>(null);
+  if (failedKey !== null && failedKey !== loadKey) {
+    setFailedKey(null);
+  }
   const requestIdRef = useRef(0);
   const load = () => {
     if (loadKey === null) return;

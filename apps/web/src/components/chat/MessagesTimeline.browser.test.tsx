@@ -4123,4 +4123,46 @@ it("ignores stale deferred work load failures and resets errors when anchors cha
   });
   await expect.poll(() => screen.text()).toContain("Couldn't load work. Click to retry.");
   expect(skeleton()).toBeNull();
+
+  // Clearing Find collapses the fold; reopening it via Find must show loading, not the old error.
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={findEntries}
+        findExpanded={false}
+        findQuery=""
+        activeFindMatch={null}
+      />,
+    );
+  });
+  expect(foldButton().getAttribute("aria-expanded")).toBe("false");
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).toBeNull();
+
+  await act(async () => {
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        timelineEntries={findEntries}
+        findExpanded
+        findQuery="Checking status"
+        activeFindMatch={{ entryId: progressEntry!.id, runId, occurrence: 0 }}
+      />,
+    );
+  });
+  await expect.poll(() => requests.length).toBe(6);
+  expect(requests[5]?.workAnchorId).toBe("anchor-4");
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
+  expect(skeleton()).not.toBeNull();
+
+  await click(foldButton());
+  expect(foldButton().getAttribute("aria-expanded")).toBe("true");
+  expect(requests.length).toBe(6);
+
+  await act(async () => {
+    requests[5]!.resolve({ _tag: "noop" });
+  });
+  expect(screen.text()).not.toContain("Couldn't load work. Click to retry.");
 });
