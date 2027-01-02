@@ -503,7 +503,16 @@ it.effect("a cancelled replay keeps the accepted attachment and drops only its o
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
-it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
+const interruptedRequests = [
+  "edit",
+  "send",
+  "refused send",
+  "stored edit",
+  "agent send",
+  "stored agent send",
+] as const;
+
+it.effect.each(interruptedRequests)(
   "an interrupted %s leaves only attachment copies a message uses",
   (kind) =>
     Effect.gen(function* () {
@@ -556,7 +565,20 @@ it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
         }
         const threads = yield* ThreadManagementService.ThreadManagementService;
         const claimed = yield* Deferred.make<void>();
-        const request = yield* dispatchCommand(
+        const sendFromAgent = yield* ThreadMessageIntake.makeAttachmentSender;
+        const agentSend = sendFromAgent({
+          retryable: false,
+          projectId: makeThread(threadId, now).projectId,
+          threadId,
+          commandId,
+          messageId: MessageId.make("message-cut-off"),
+          text: "photo",
+          attachments: [upload],
+          mode: "auto",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const clientRequest = dispatchCommand(
           kind === "edit" || kind === "stored edit"
             ? {
                 type: "queued-run.edit",
@@ -577,9 +599,33 @@ it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
                 createdBy: "user",
                 creationSource: "web",
               },
-        ).pipe(
+        );
+        const request = yield* Effect.gen(function* () {
+          if (kind === "agent send" || kind === "stored agent send") yield* agentSend;
+          else yield* clientRequest;
+        }).pipe(
           Effect.provideService(ThreadManagementService.ThreadManagementService, {
             ...threads,
+            sendToThread: (sent) =>
+              (kind === "stored agent send"
+                ? sink.write({
+                    events: [
+                      messageUpdatedEvent(
+                        "cut-off:agent-message",
+                        makeMessage(threadId, sent.messageId, now, {
+                          role: "user",
+                          attachments: sent.attachments,
+                        }),
+                        now,
+                      ),
+                    ],
+                  })
+                : Effect.void
+              ).pipe(
+                Effect.orDie,
+                Effect.andThen(Deferred.succeed(claimed, undefined)),
+                Effect.andThen(Effect.never),
+              ),
             // Waits like a dispatch behind the thread lock, or loses the result of a stored edit.
             dispatch: (command) =>
               (kind === "stored edit" ? threads.dispatch(command) : Effect.void).pipe(
@@ -601,7 +647,7 @@ it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
           ),
         ),
       );
-      expect(copies()).toHaveLength(kind === "stored edit" ? 1 : 0);
+      expect(copies()).toHaveLength(kind.startsWith("stored") ? 1 : 0);
     }).pipe(Effect.provide(layerIntakeTest)),
 );
 
