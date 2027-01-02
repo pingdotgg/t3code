@@ -3,7 +3,12 @@ import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import { expect, it } from "@effect/vitest";
 import { spkiPin } from "@t3tools/shared/e2eeTunnel";
-import { makeForwarder, makeForwarders, verifyTunnel } from "@t3tools/shared/e2eeTunnelNode";
+import {
+  makeForwarder,
+  makeForwarders,
+  socketDuplex,
+  verifyTunnel,
+} from "@t3tools/shared/e2eeTunnelNode";
 import * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
@@ -18,6 +23,7 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as Socket from "effect/socket/Socket";
 
 import { requestUrl } from "../requestUrl.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -241,6 +247,34 @@ it.effect("shares one forwarder per host and key, and opens another after a fail
     const other = yield* forwarderFor({ ...target, pin: otherPin });
     expect(other.port).not.toBe(first.port);
     expect(attempts).toBe(3);
+  }),
+);
+
+// Clients drop the connection on a message past their limit, 16 MiB on iOS.
+it.effect("splits a large write into messages every client accepts", () =>
+  Effect.gen(function* () {
+    const sent: Array<Uint8Array> = [];
+    const duplex = yield* socketDuplex(
+      Socket.make({
+        reader: Effect.succeed({
+          pull: Effect.never,
+          upgrade: Socket.SocketUpgradeError.unsupported,
+        }),
+        writer: Effect.succeed({
+          write: (chunk) =>
+            Effect.sync(() => {
+              if (chunk instanceof Uint8Array) sent.push(chunk);
+            }),
+          writeAll: () => Effect.void,
+        }),
+      }),
+    );
+    const body = Buffer.alloc(1_000_000, "abc");
+    yield* Effect.callback<void>((resume) => {
+      duplex.write(body, () => resume(Effect.void));
+    });
+    expect(Math.max(...sent.map((chunk) => chunk.byteLength))).toBeLessThanOrEqual(256 * 1024);
+    expect(Buffer.concat(sent).equals(body)).toBe(true);
   }),
 );
 

@@ -53,6 +53,9 @@ interface DrainTarget {
   readonly destroy: () => unknown;
 }
 
+// A large write arrives here whole. iOS refuses messages over 16 MiB, and `ws` over 100 MiB.
+const MAX_SENT_MESSAGE_BYTES = 256 * 1024;
+
 /**
  * A Node duplex over an Effect socket for `tls.TLSSocket`. Effect's writes return before the bytes
  * leave and `ws` buffers unfinished messages, so with `transport` (the network socket below) writes
@@ -71,6 +74,14 @@ export const socketDuplex = Effect.fnUntraced(function* (
   const reader = yield* socket.reader;
   const writer = yield* socket.writer;
   const runPromise = Effect.runPromiseWith(yield* Effect.context<never>());
+  const send = async (chunk: Uint8Array) => {
+    for (let start = 0; start < chunk.byteLength; start += MAX_SENT_MESSAGE_BYTES) {
+      await runPromise(writer.write(chunk.subarray(start, start + MAX_SENT_MESSAGE_BYTES)));
+      if (transport?.writableNeedDrain === true) {
+        await new Promise<void>((resolve) => transport.once("drain", resolve));
+      }
+    }
+  };
   let resumeReading: (() => void) | undefined;
   let readRequested = false;
   const duplex = new NodeStream.Duplex({
@@ -79,10 +90,7 @@ export const socketDuplex = Effect.fnUntraced(function* (
       resumeReading?.();
     },
     write(chunk: Uint8Array, _encoding, callback) {
-      runPromise(writer.write(chunk)).then(() => {
-        if (transport?.writableNeedDrain === true) transport.once("drain", () => callback());
-        else callback();
-      }, callback);
+      send(chunk).then(() => callback(), callback);
     },
     final(callback) {
       runPromise(writer.write(new Socket.CloseEvent(1000))).then(() => callback(), callback);
