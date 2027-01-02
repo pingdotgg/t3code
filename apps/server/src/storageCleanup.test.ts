@@ -208,6 +208,14 @@ describe("V2 storage cleanup eligibility", () => {
       resetIn: -1_000,
       idle: false,
     },
+    {
+      name: "on a settled captain with only the snooze setting",
+      armed: false,
+      settled: true,
+      captain: true,
+      resetIn: DAY_MS,
+      idle: true,
+    },
     { name: "not yet armed by the recovery worker", armed: false, resetIn: DAY_MS, idle: false },
     {
       name: "not yet armed, auto-resume after reset",

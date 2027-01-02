@@ -267,7 +267,11 @@ function heldForLimitRecovery(
   // or that is too overdue to arm.
   if (!Number.isFinite(resetMs) || resetMs <= stoppedAtMs || now - resetMs > MAX_OVERDUE_ARM_MS)
     return false;
-  return settings.autoResumeLimitedThreads || (settings.snoozeLimitedThreads && resetMs > now);
+  return (
+    settings.autoResumeLimitedThreads ||
+    // The worker snoozes no settled captain.
+    (settings.snoozeLimitedThreads && resetMs > now && thread.settledOverride !== "settled")
+  );
 }
 
 /** PR metadata refreshes must not reset the inactivity clock. */
