@@ -1,8 +1,11 @@
+import { useRouter } from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { cn, isMacPlatform } from "../lib/utils";
 import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../navigationHistory";
+
+import { createHistorySwipePreview } from "./historySwipePreview";
 
 const SWIPE_TRIGGER_DISTANCE = 120;
 // Movement needed before the gesture picks an axis; first events are often diagonal.
@@ -142,24 +145,39 @@ export function isMomentumTail(deltas: readonly number[]): boolean {
  * macOS only: on Windows and Linux a mouse tilt wheel is indistinguishable from a trackpad swipe.
  */
 export function HistorySwipeNavigation() {
+  const router = useRouter();
   const [swipe, setSwipe] = useState<SwipeIndicatorState | null>(null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
   useEffect(() => {
     if (!isMacPlatform(navigator.platform)) return;
     let gesture: SwipeGesture | null = null;
+    const previews = createHistorySwipePreview(router);
+    let preview: ReturnType<NonNullable<typeof previews>["start"]> | undefined;
+    const finishPreview = (commit: boolean) => {
+      preview?.finish(commit);
+      preview = undefined;
+    };
     const hideIndicator = () =>
       setSwipe((current) => (current === null ? null : { ...current, tracking: false }));
     // The fingers lifted: navigate if the swipe went far enough, then ignore its momentum.
     const release = () => {
-      if (
+      const direction =
         gesture?.kind === "tracking" &&
         !gesture.notchesOnly &&
         gesture.distance >= SWIPE_TRIGGER_DISTANCE
-      ) {
-        navigateHistory(gesture.direction);
-      }
+          ? gesture.direction
+          : null;
       gesture = { kind: "ignored" };
+      finishPreview(direction !== null);
+      if (direction) navigateHistory(direction);
+      hideIndicator();
+    };
+    const onEntryChange = () => {
+      if (!gesture || gesture.kind === "ignored") return;
+      gesture = { kind: "ignored" };
+      previews?.dismiss();
+      preview = undefined;
       hideIndicator();
     };
     // Chromium brackets each trackpad scroll, momentum included, with these.
@@ -172,6 +190,7 @@ export function HistorySwipeNavigation() {
     });
     const onWheel = (event: WheelEvent) => {
       if (event.shiftKey) {
+        finishPreview(false);
         if (gesture?.kind === "tracking") hideIndicator();
         gesture = { kind: "ignored" };
         return;
@@ -190,6 +209,7 @@ export function HistorySwipeNavigation() {
               };
       }
       if (gesture.kind === "ignored") return;
+      if ("momentum" in event && event.momentum === true) return release();
       const moved = event.deltaX !== 0 || event.deltaY !== 0;
       if (gesture.notchesOnly && moved && !isMouseWheelNotch(event)) gesture.notchesOnly = false;
       if (gesture.kind === "pending") {
@@ -204,14 +224,20 @@ export function HistorySwipeNavigation() {
         gesture.travelX += Math.abs(event.deltaX);
         gesture.travelY += Math.abs(event.deltaY);
         if (isVerticalScroll(gesture.travelX, gesture.travelY)) {
+          finishPreview(false);
           gesture = { kind: "ignored" };
           return hideIndicator();
         }
-        gesture.deltas = [...gesture.deltas.slice(1 - MOMENTUM_SAMPLE_SIZE), delta];
-        if (isMomentumTail(gesture.deltas)) return release();
+        if (!("momentum" in event)) {
+          gesture.deltas = [...gesture.deltas.slice(1 - MOMENTUM_SAMPLE_SIZE), delta];
+          if (isMomentumTail(gesture.deltas)) return release();
+        }
         gesture.distance = Math.max(0, gesture.distance + delta);
       }
       if (gesture.notchesOnly) return;
+      if (preview === undefined) preview = previews?.start(gesture.direction) ?? null;
+      if (preview?.track(gesture.distance)) return;
+      preview = null;
       setSwipe({
         direction: gesture.direction,
         progress: Math.min(1, gesture.distance / SWIPE_TRIGGER_DISTANCE),
@@ -220,13 +246,16 @@ export function HistorySwipeNavigation() {
         tracking: true,
       });
     };
+    window.navigation?.addEventListener("currententrychange", onEntryChange);
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     return () => {
+      previews?.dispose();
       unsubscribeScrollBegin?.();
       unsubscribeScrollEnd?.();
+      window.navigation?.removeEventListener("currententrychange", onEntryChange);
       window.removeEventListener("wheel", onWheel, { capture: true });
     };
-  }, []);
+  }, [router]);
 
   return swipe === null ? null : <SwipeIndicator {...swipe} />;
 }

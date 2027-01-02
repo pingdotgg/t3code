@@ -624,6 +624,40 @@ export const flushLocalStorage = DesktopIpc.makeIpcMethod({
   }),
 });
 
+let capturingHistoryPane = false;
+export const captureHistoryPane = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.CAPTURE_HISTORY_PANE_CHANNEL,
+  payload: Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]),
+  result: Schema.NullOr(Schema.String),
+  handler: Effect.fn("desktop.ipc.window.captureHistoryPane")(function* ([left, top, w, h]) {
+    const window = yield* (yield* ElectronWindow.ElectronWindow).main;
+    const platform = yield* HostProcess.Platform;
+    if (platform !== "darwin" || Option.isNone(window) || capturingHistoryPane) return null;
+    const { webContents } = window.value;
+    const zoom = webContents.getZoomFactor();
+    const viewport = window.value.getContentBounds();
+    const x = Math.max(0, Math.round(left * zoom));
+    const y = Math.max(0, Math.round(top * zoom));
+    const width = Math.min(viewport.width, Math.round((left + w) * zoom)) - x;
+    const height = Math.min(viewport.height, Math.round((top + h) * zoom)) - y;
+    if (width <= 0 || height <= 0) return null;
+    capturingHistoryPane = true;
+    return yield* Effect.promise(async () => {
+      try {
+        const image = await webContents.capturePage({ x, y, width, height });
+        if (image.isEmpty()) return null;
+        const size = image.getSize().width;
+        const bytes = (size > 1440 ? image.resize({ width: 1440 }) : image).toJPEG(80);
+        return `data:image/jpeg;base64,${bytes.toString("base64")}`;
+      } catch {
+        return null;
+      } finally {
+        capturingHistoryPane = false;
+      }
+    });
+  }),
+});
+
 export const allowThreadPopout = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.ALLOW_THREAD_POPOUT_CHANNEL,
   payload: Schema.String,

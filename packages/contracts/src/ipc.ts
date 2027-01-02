@@ -1177,6 +1177,9 @@ export interface DesktopBridge {
     onEvent: (listener: (event: DesktopThreadNotificationEvent) => void) => () => void;
   };
   onSystemResume: (listener: () => void) => () => void;
+  captureHistoryPane?: (
+    rect: readonly [x: number, y: number, width: number, height: number],
+  ) => Promise<string | null>;
   onTrackpadScrollBegin: (listener: () => void) => () => void;
   onTrackpadScrollEnd: (listener: () => void) => () => void;
   /** Chromium can hold a `localStorage` write in memory for up to a minute; this commits it to disk. */

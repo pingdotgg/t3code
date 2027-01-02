@@ -22,6 +22,10 @@ interface PendingMoves {
 // Quick presses count from where the last one leads, not from the page still shown.
 let pendingMoves: PendingMoves | null = null;
 
+export function hasPendingHistoryMove(): boolean {
+  return pendingMoves !== null;
+}
+
 // A move to another document never settles here, and Back can restore this one from cache.
 const forgetPendingMoves = () => {
   pendingMoves = null;
