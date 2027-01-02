@@ -225,6 +225,10 @@ describe("detectComposerTrigger", () => {
       ["@docs/【需求】#12-登录.md", "path", "docs/【需求】#12-登录.md"],
       // A price after a full-width mark stays in the name too.
       ["@报价（￥100）.md", "path", "报价（￥100）.md"],
+      ["@报价，￥100。", "path", "报价，￥100。"],
+      ["@合同，￥100万（最终）.md", "path", "合同，￥100万（最终）.md"],
+      ["@docs/a（:review）.md", "path", "docs/a（:review）.md"],
+      ["@src，$10k。", "path", "src，$10k。"],
     ] as const) {
       expect(detectComposerTrigger(text, text.length)).toEqual({
         kind,
@@ -237,6 +241,11 @@ describe("detectComposerTrigger", () => {
     for (const text of [
       "@src，#123。",
       "@src，$review。",
+      "@src，:review。",
+      "@docs/a.ts，:review，再看",
+      "@src，$代码。",
+      "@src，$2fa。",
+      "@src，$100:bar。",
       "/tmp/log，￥100",
       "/tmp/说明，草稿/file(#123",
     ]) {
