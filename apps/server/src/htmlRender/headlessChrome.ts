@@ -65,6 +65,11 @@ export interface ConsoleMessage {
   readonly text: string;
 }
 
+export const SVG_TEXT_STRETCH_WARNING: ConsoleMessage = {
+  level: "warning",
+  text: 'SVG preserveAspectRatio="none" can stretch text in full screen or squeeze it on phones. Omit the attribute for uniform scaling or position labels outside the SVG.',
+};
+
 const MAX_CONSOLE_MESSAGES = 20;
 const MAX_CONSOLE_TEXT_CHARS = 500;
 const VIEWPORT_HEIGHT = 800;
@@ -210,6 +215,35 @@ const consoleMessageFromEvent = (method: string, params: unknown): ConsoleMessag
 // Wait for fonts and two paint frames to capture late layout.
 const SETTLE_EXPRESSION =
   "document.fonts.ready.then(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true)))))";
+// A label hidden at preview width may appear in full screen, so visibility is not checked.
+const PREVIEW_EXPRESSION = String.raw`${SETTLE_EXPRESSION}.then(() => {
+  const stretch = ':is(svg, symbol)[viewBox][preserveAspectRatio~="none"]';
+  const hasContent = (text) => text.textContent.trim() !== "";
+  if (!document.querySelector(stretch) || ![...document.querySelectorAll("text")].some(hasContent))
+    return false;
+  // The same <use> target can be drawn both inside and outside a stretching SVG.
+  const stretched = new Set();
+  for (const nodes of [new Set(document.querySelectorAll("svg:not(svg svg)")), stretched]) {
+    for (const node of nodes) {
+      if (nodes === stretched && node instanceof SVGTextElement && hasContent(node)) return true;
+      if (node.matches("defs, clipPath, pattern, mask, marker")) continue;
+      const children = node.matches(stretch) ? stretched : nodes;
+      // Skips the shapes of a large chart that cannot lead to stretched text.
+      const leads = children === stretched ? "text, use" : stretch + ", use";
+      if (node instanceof SVGSVGElement && !node.querySelector(leads)) continue;
+      if (node instanceof SVGUseElement) {
+        const href = node.href.baseVal;
+        const target = href.startsWith("#") && document.getElementById(href.slice(1));
+        if (target) children.add(target);
+        continue;
+      }
+      for (const child of node.children) {
+        if (!child.matches("symbol")) children.add(child);
+      }
+    }
+  }
+  return false;
+})`;
 // scrollHeight is at least viewport height; use the root box for shorter pages.
 const MEASURE_EXPRESSION =
   "(() => { const root = document.documentElement; return root.scrollHeight > root.clientHeight ? root.scrollHeight : root.getBoundingClientRect().height; })()";
@@ -557,13 +591,13 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       sessionId,
     );
 
-    const load = Effect.fnUntraced(function* (body: Uint8Array, urlFragment: string) {
+    const load = Effect.fnUntraced(function* (body: Uint8Array, fragment: string, preview = false) {
       const loaded = yield* Deferred.make<void, BrowserFailure>();
       events.body = body;
       events.loaded = loaded;
       const navigation = yield* send(
         "Page.navigate",
-        { url: `${PAGE_URL}${urlFragment}` },
+        { url: `${PAGE_URL}${fragment}` },
         Navigation,
         sessionId,
       );
@@ -574,10 +608,10 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         });
       }
       yield* Deferred.await(loaded);
-      yield* send(
+      const { result } = yield* send(
         "Runtime.evaluate",
-        { expression: SETTLE_EXPRESSION, awaitPromise: true },
-        Ignored,
+        { expression: preview ? PREVIEW_EXPRESSION : SETTLE_EXPRESSION, awaitPromise: true },
+        Schema.Struct({ result: RemoteObject }),
         sessionId,
       );
       const measured = yield* send(
@@ -586,7 +620,10 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         Measured,
         sessionId,
       );
-      return Math.max(0, Math.ceil(measured.result.value));
+      return {
+        contentHeight: Math.max(0, Math.ceil(measured.result.value)),
+        hasStretchableSvgText: preview && result.value === true,
+      };
     });
 
     const readText = send(
@@ -688,15 +725,18 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       profileDirectory: path.join(directory, "profile"),
     });
     const page = yield* browser.openPage(input.width, input.appearance);
-    const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
+    const { contentHeight, hasStretchableSvgText } = yield* page.load(
+      pageBody(input.html),
+      input.urlFragment,
+      true,
+    );
     const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
     const png = yield* page.screenshot(capturedHeight);
-    return {
-      png,
-      contentHeight,
-      capturedHeight,
-      consoleMessages: [...page.consoleMessages(), ...browser.fakeIpNote()],
-    };
+    const consoleMessages = [...page.consoleMessages(), ...browser.fakeIpNote()];
+    if (hasStretchableSvgText) {
+      consoleMessages.push(SVG_TEXT_STRETCH_WARNING);
+    }
+    return { png, contentHeight, capturedHeight, consoleMessages };
   },
   Effect.scoped,
   Effect.timeoutOrElse({
@@ -735,8 +775,8 @@ export const measureHtmlRender = Effect.fn("headlessChrome.measureHtmlRender")(f
       browser.openPage(width, "dark").pipe(
         Effect.flatMap((page) =>
           Effect.gen(function* () {
-            const height = yield* page.load(body, input.urlFragment);
-            input.onHeight(width, height);
+            const { contentHeight } = yield* page.load(body, input.urlFragment);
+            input.onHeight(width, contentHeight);
             if (width === HTML_RENDER_COLUMN_WIDTH) text = yield* page.readText;
           }).pipe(Effect.ensuring(page.close)),
         ),
