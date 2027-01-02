@@ -26,6 +26,7 @@ import {
   makeWslServiceRegistryReader,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
+  buildWslUpdateMarkerScript,
   parseResolvedPath,
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
@@ -279,6 +280,37 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
     );
 
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+  });
+
+  it("publishes a one-minute update marker in the distro's T3 home and releases it", () => {
+    const result = runShell(
+      [
+        "set -eu",
+        "work=$(mktemp -d)",
+        'HOME="$work/home"',
+        "export HOME",
+        "date +%s",
+        `(${buildWslUpdateMarkerScript(null, "publish")})`,
+        'cat "$HOME/.t3/runtime/desktop-update-in-progress"',
+        "echo",
+        "date +%s",
+        `(${buildWslUpdateMarkerScript("$work/it's home", "publish")})`,
+        `(${buildWslUpdateMarkerScript("$work/it's home", "release")})`,
+        `test ! -e './$work/it'"'"'s home/runtime/desktop-update-in-progress'`,
+        `test -d './$work/it'"'"'s home/runtime'`,
+        `(${buildWslUpdateMarkerScript(null, "release")})`,
+        'test ! -e "$HOME/.t3/runtime/desktop-update-in-progress"',
+        `rm -rf "$work" './$work'`,
+      ].join("\n"),
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    // The shell's own clock brackets the marker, as the distro's service reads it.
+    const [before, contents, after] = result.stdout.trim().split("\n");
+    const marker = JSON.parse(contents ?? "");
+    expect(marker.expiresAt - marker.startedAt).toBe(60_000);
+    expect(marker.startedAt).toBeGreaterThanOrEqual(Number(before) * 1000);
+    expect(marker.startedAt).toBeLessThanOrEqual(Number(after) * 1000);
   });
 });
 

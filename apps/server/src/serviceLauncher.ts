@@ -74,6 +74,11 @@ const LOCK_ATTEMPTS = 240;
 // Match contracts' SERVER_EXIT_CODE_STATE_DIR_OWNED without depending on Effect.
 const STATE_DIR_OWNED_EXIT_CODE = 78;
 const STATE_DIR_OWNER_POLL_MS = 30_000;
+// Match contracts' DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE without depending on Effect.
+const DESKTOP_UPDATE_MARKER_FILE = "desktop-update-in-progress";
+// The marker's own expiry is how long an SSH launch waits, and a Windows install can outlast it.
+// Match the desktop's INSTALL_APPLY_GRACE_MS, the longest it gives an install to apply.
+const DESKTOP_UPDATE_HOLD_MS = 5 * 60_000;
 
 type TerminalStatus = "committed" | "rolled-back" | "failed";
 type ChildRole = "active" | "trial";
@@ -1557,6 +1562,26 @@ export async function stateDirOwned(baseDir: string): Promise<boolean> {
   return legacyOwnerStartedBeforeRecord(output, recordedAt, platform);
 }
 
+/** Whether a desktop app that closed to install an update may still reopen on this T3 home. */
+async function desktopUpdateInProgress(baseDir: string): Promise<boolean> {
+  let marker: unknown;
+  try {
+    marker = JSON.parse(
+      await NodeFSP.readFile(NodePath.join(baseDir, "runtime", DESKTOP_UPDATE_MARKER_FILE), "utf8"),
+    );
+  } catch {
+    return false;
+  }
+  if (typeof marker !== "object" || marker === null) return false;
+  const startedAt = "startedAt" in marker ? marker.startedAt : undefined;
+  if (typeof startedAt !== "number") return false;
+  // oxlint-disable-next-line effecttsgo/global-date -- Standalone launcher has no Effect runtime; the marker holds wall-clock times.
+  const now = Date.now();
+  // The desktop removes the marker once it is back. One from a skewed clock or an update that
+  // never reopened the app must not hold the home for longer than an install can take.
+  return startedAt <= now && now < startedAt + DESKTOP_UPDATE_HOLD_MS;
+}
+
 const stopMarkerPath = (baseDir: string) =>
   NodePath.join(baseDir, "runtime", SERVICE_STOP_MARKER_FILE);
 const restartPendingPath = (baseDir: string) =>
@@ -1583,6 +1608,7 @@ export class Launcher {
   readonly #output: number | undefined;
   readonly #writeLog: ((line: string) => void) | undefined;
   readonly #onChildSpawn: ((child: NodeChildProcess.ChildProcess) => void) | undefined;
+  readonly #onStateDirProbe: ((owned: boolean) => void) | undefined;
   readonly #removeBackupStaging: ((stagingDir: string) => Promise<void>) | undefined;
   readonly #lockPath: string | undefined;
   #servingLock: { readonly close: () => void } | undefined;
@@ -1601,6 +1627,8 @@ export class Launcher {
       readonly output?: number;
       readonly writeLog?: (line: string) => void;
       readonly onChildSpawn?: (child: NodeChildProcess.ChildProcess) => void;
+      /** Each finished probe of an idle launcher, with whether it found the home taken. */
+      readonly onStateDirProbe?: (owned: boolean) => void;
       readonly removeBackupStaging?: (stagingDir: string) => Promise<void>;
       /** Makes this the only launcher for its home; a replacement waits for the one stopping. */
       readonly lockPath?: string;
@@ -1617,6 +1645,7 @@ export class Launcher {
     this.#output = options.output;
     this.#writeLog = options.writeLog;
     this.#onChildSpawn = options.onChildSpawn;
+    this.#onStateDirProbe = options.onStateDirProbe;
     this.#removeBackupStaging = options.removeBackupStaging;
     this.#lockPath = options.lockPath;
     // oxlint-disable-next-line t3code/no-global-process-runtime -- Standalone launcher has no Effect runtime.
@@ -2287,9 +2316,13 @@ export class Launcher {
       return;
     }
     if (this.#timer === undefined || this.#child !== null) return;
-    const owned = await stateDirOwned(this.#baseDir);
+    // An updating desktop app is closed for longer than two probes and reopens on this home. Its
+    // marker counts as the owner, so the two free probes only start once the marker is gone.
+    const owned =
+      (await stateDirOwned(this.#baseDir)) || (await desktopUpdateInProgress(this.#baseDir));
     // A stop during the probe clears the timer.
     if (this.#timer === undefined) return;
+    this.#onStateDirProbe?.(owned);
     // A relaunching desktop app frees the home for a few seconds; leave it that gap.
     this.#stateDirFreeProbes = owned ? 0 : this.#stateDirFreeProbes + 1;
     if (this.#stateDirFreeProbes < 2) return;

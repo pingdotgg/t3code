@@ -704,8 +704,10 @@ describe("DesktopUpdates", () => {
   it.effect("marks the backend stop for an install as an update restart", () => {
     let markersAtStop: ReadonlyArray<string> = [];
     let inProgressAtStop: string | undefined;
+    let stepsAtStop: ReadonlyArray<string> = [];
     const harness = makeHarness({
       stopBackend: Effect.sync(() => {
+        stepsAtStop = [...harness.handoffSteps];
         markersAtStop = [...harness.updateRestartMarkers];
         inProgressAtStop = harness.updateInProgressMarker();
       }),
@@ -730,6 +732,8 @@ describe("DesktopUpdates", () => {
           expiresAt: 61_000,
         });
         assert.isDefined(harness.updateInProgressMarker());
+        // A WSL backend's home is the distro's; the pool marks the update there before the stop.
+        assert.deepEqual(stepsAtStop, ["begin"]);
       }),
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
@@ -970,6 +974,7 @@ describe("DesktopUpdates", () => {
         );
 
         assert.deepEqual(starts, [wsl.id]);
+        assert.deepEqual(harness.handoffSteps, ["begin", "cancel"]);
         assert.isFalse((yield* primary.snapshot).desiredRunning);
         assert.isTrue((yield* wsl.snapshot).desiredRunning);
       }),

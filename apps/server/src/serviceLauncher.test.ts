@@ -7,11 +7,17 @@ import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
-import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
+import {
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+  SERVER_EXIT_CODE_STATE_DIR_OWNED,
+} from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import {
@@ -736,9 +742,99 @@ process.exit(0);
       assert.isFalse(completed);
       // An idle launcher must not make an SSH launch wait for a server it is not starting.
       assert.isFalse(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      // An update that never reopened the app leaves its marker behind. Past the five minutes an
+      // install may take, it must not hold the home.
+      const abandonedAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - 5 * 60_000 - 1;
+      yield* fs.writeFileString(
+        path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE),
+        JSON.stringify({
+          startedAt: abandonedAt,
+          expiresAt: abandonedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
+        }),
+      );
       otherOwner.close();
       yield* Effect.promise(() => owned.promise);
       assert.isTrue(yield* Effect.promise(() => serviceLauncherIsServing(root)));
+      yield* Effect.promise(() => launcher.stop("SIGTERM"));
+      yield* Effect.promise(() => running);
+      assert.strictEqual(spawnCount, 2);
+    }),
+  );
+
+  it.effect("keeps waiting for a freed T3 home while a desktop update is in progress", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-service-reclaim-desktop-update-",
+      });
+      const statePath = path.join(root, "runtime", "service-state.json");
+      const ownerPath = path.join(root, "userdata", "server-owner.sqlite");
+      yield* fs.makeDirectory(path.dirname(ownerPath), { recursive: true });
+      yield* writeFakeRuntime(
+        fs,
+        path,
+        path.join(root, "runtime", "versions", "1.0.0"),
+        [
+          `const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(ownerPath)});`,
+          `try { db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;"); }`,
+          `catch { process.exit(${SERVER_EXIT_CODE_STATE_DIR_OWNED}); }`,
+          'process.send("owner");',
+          "setInterval(() => {}, 1_000);",
+        ].join("\n"),
+      );
+      yield* Effect.promise(() =>
+        writeServiceState(statePath, {
+          protocol: SERVICE_LAUNCHER_PROTOCOL,
+          activeVersion: "1.0.0",
+        }),
+      );
+      using otherOwner = new NodeSqlite.DatabaseSync(ownerPath);
+      otherOwner.exec("BEGIN EXCLUSIVE;");
+      const refused = Promise.withResolvers<void>();
+      const owned = Promise.withResolvers<"claimed">();
+      const held = Promise.withResolvers<"held">();
+      let spawnCount = 0;
+      let heldProbes: number | undefined;
+      const launcher = new Launcher(
+        root,
+        yield* Effect.promise(() => readServiceState(statePath)),
+        {
+          stateDirOwnerPollMs: 10,
+          writeLog: (line) => {
+            if (line.includes("owns this T3 home")) refused.resolve();
+          },
+          onChildSpawn: (child) => {
+            spawnCount += 1;
+            child.once("message", () => owned.resolve("claimed"));
+          },
+          // The first probe counted may have started while the other owner still held the lock;
+          // the two after it can only have been held by the marker.
+          onStateDirProbe: (probeOwned) => {
+            if (heldProbes === undefined || !probeOwned) return;
+            heldProbes += 1;
+            if (heldProbes === 3) held.resolve("held");
+          },
+        },
+      );
+      const markerPath = path.join(root, "runtime", DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
+      // A slow install: the marker's minute, which only bounds an SSH launch's wait, is long over.
+      const startedAt = (yield* TestClock.withLive(Clock.currentTimeMillis)) - 2 * 60_000;
+      yield* fs.writeFileString(
+        markerPath,
+        JSON.stringify({ startedAt, expiresAt: startedAt + DESKTOP_UPDATE_IN_PROGRESS_TTL_MS }),
+      );
+      const running = launcher.run();
+      yield* Effect.promise(() => refused.promise);
+      otherOwner.close();
+      heldProbes = 0;
+      // Two free probes claim the home, so without the marker the claim wins this race.
+      const outcome = yield* Effect.promise(() => Promise.race([held.promise, owned.promise]));
+      assert.strictEqual(outcome, "held", "the service took the T3 home during a desktop update");
+      assert.strictEqual(spawnCount, 1);
+      // The update is over: the service takes the home again.
+      yield* fs.remove(markerPath);
+      yield* Effect.promise(() => owned.promise);
       yield* Effect.promise(() => launcher.stop("SIGTERM"));
       yield* Effect.promise(() => running);
       assert.strictEqual(spawnCount, 2);
