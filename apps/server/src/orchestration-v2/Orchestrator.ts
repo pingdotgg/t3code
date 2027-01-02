@@ -1267,6 +1267,23 @@ function threadCreateInitialMessage(
   };
 }
 
+/** A message the parent agent sent its child as work of its own: not a wake, a notice or the user's. */
+function isParentJob(
+  message: Pick<
+    OrchestrationV2ConversationMessage,
+    "role" | "createdBy" | "senderThreadId" | "notification" | "delegatedCompletion"
+  >,
+  parentThreadId: ThreadId,
+): boolean {
+  return (
+    message.role === "user" &&
+    message.createdBy !== "user" &&
+    message.senderThreadId === parentThreadId &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined
+  );
+}
+
 // Wakes can start follow-up work.
 // Dispatch takes the parent's lock for follow-ups because intake writes the parent.
 function mayStartSubagentFollowup(
@@ -2464,7 +2481,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const makeEvent =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* <Event extends OrchestrationV2DomainEvent>(
-      command: OrchestrationV2ServerCommand,
+      command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
       event: Omit<Event, "id">,
     ) {
       const eventId = yield* mapDispatchError(command)(
@@ -2480,7 +2497,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
 
   const emit =
-    (events: Ref.Ref<Array<OrchestrationV2DomainEvent>>, command: OrchestrationV2ServerCommand) =>
+    (
+      events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+      command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    ) =>
     <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
       Effect.gen(function* () {
         const withId = yield* makeEvent(command, event);
@@ -13406,7 +13426,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * is owed a wake again, while a peer follow-up leaves the stopped cohort closed.
    */
   const reopenStoppedCohort = Effect.fnUntraced(function* (
-    command: OrchestrationV2ServerCommand,
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     owner: OrchestrationV2Run | null,
     now: DateTime.Utc,
@@ -13571,7 +13591,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
    * parent that has not run yet owns no wake until it does. Untraced: its command has the span.
    */
   const emitChildTask = Effect.fnUntraced(function* (input: {
-    readonly command: OrchestrationV2ServerCommand;
+    readonly command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">;
     readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
     readonly child: OrchestrationV2AppThread;
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
@@ -21103,7 +21123,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         childThreadId,
         ["messages", "turnItems", "providerTurns", "attempts"],
         {
-          messageRoles: ["assistant"],
+          // The prompts too, when earlier runs could each have answered a job of the parent's.
+          messageRoles:
+            options.task.id === firstTaskId && reportRuns.length > 0
+              ? ["assistant", "user"]
+              : ["assistant"],
           messageRunIds: resultRunIds,
           turnItemRunIds: resultRunIds,
           turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES, "run_interrupt_request"],
@@ -21214,6 +21238,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
       const now = yield* DateTime.now;
       const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      // A job the parent queued behind an earlier one starts a new answer; the task reports each.
+      const answered = [childRun, ...reportRuns];
+      const earlierAnswers = answered
+        .flatMap((run, index) => {
+          const earlier = answered[index + 1];
+          if (
+            earlier === undefined ||
+            !childResult.messages.some(
+              (message) => message.id === run.userMessageId && isParentJob(message, parentThreadId),
+            )
+          )
+            return [];
+          const answer = subagentResultForRun({ ...childProjection, runs: [] }, earlier);
+          return (answer.messageId === null && answer.turnItemId === null) ||
+            answer.text === result.text
+            ? []
+            : [answer.text];
+        })
+        .toReversed();
+      const resultText = [...earlierAnswers, result.text].join("\n\n");
       const { parentRun: ownerRun, ...parentProjection } =
         yield* readDelegatedCompletionPlanRecords(parentThreadId, task);
       // A message that joined after the parent's Stop is owed a wake, as a follow-up it starts is.
@@ -21275,7 +21319,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...task,
         providerThreadId: childRun.providerThreadId,
         status: terminalStatus,
-        result: result.text,
+        result: resultText,
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.
@@ -21371,7 +21415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 payload: {
                   ...parentTurnItem,
                   status: terminalStatus,
-                  result: result.text,
+                  result: resultText,
                   completedAt: now,
                   updatedAt: now,
                 },
@@ -21392,8 +21436,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (completionPlan.offer && completionPlan.parentRun !== undefined) {
         yield* offerDelegatedCompletionDelivery(parentThreadId, completionPlan.parentRun.id);
       }
+      return true;
     },
   );
+
+  /**
+   * Jobs the parent queued while the child's original task was open have no task of their own.
+   * Once that task has its result nothing would report them, so each becomes a follow-up here.
+   * Callers hold the parent's lock and this takes the child's, in the order delegation does.
+   */
+  const bindQueuedParentJobs = Effect.fn("Orchestrator.bindQueuedParentJobs")(function* (
+    childThreadId: ThreadId,
+    parentThreadId: ThreadId,
+    originalId: NodeId,
+    runIds: ReadonlyArray<RunId>,
+  ) {
+    const child = yield* projectionStore.getThreadRecords(childThreadId, ["runs", "messages"], {
+      runIds,
+      messageRunIds: runIds,
+      messageRoles: ["user"],
+    });
+    const jobs = child.runs.flatMap((run) => {
+      if (run.status !== "queued" || run.delegatedTaskId !== undefined) return [];
+      const message = child.messages.find((candidate) => candidate.id === run.userMessageId);
+      return message !== undefined && isParentJob(message, parentThreadId)
+        ? [{ run, message }]
+        : [];
+    });
+    if (jobs.length === 0) return;
+    const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["runs", "subagents"], {
+      runStatuses: ["preparing", "starting", "running", "waiting"],
+      includeLatestExecutedRun: true,
+      subagentIds: [originalId],
+    });
+    const original = parent.subagents.find((task) => task.id === originalId);
+    const owner = followUpOwnerRun(parent.runs);
+    // A parent that cancelled or stopped the task hears no more of it, as on its own queue cancel.
+    if (
+      original === undefined ||
+      original.result === null ||
+      original.cancelledRunId !== undefined ||
+      original.completionDelivery?.state === "disposed" ||
+      owner === null ||
+      owner.rootNodeId === null
+    )
+      return;
+    for (const { run, message } of jobs) {
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      yield* emitChildTask({
+        command: {
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:system:queued-parent-job:${run.id}`),
+        },
+        events,
+        child: child.thread,
+        parent,
+        owner,
+        runs: [run],
+        createdBy: message.createdBy,
+        prompt: message.text,
+        now: yield* DateTime.now,
+      });
+      yield* eventSink.writeWithEffects({ events: yield* Ref.get(events), effects: [] });
+    }
+  });
 
   // A waiting run has ended its turn, so its task waits only on the work it left.
   const progressAfterTurn = (child: Parameters<typeof delegatedTaskProgress>[0]) =>
@@ -21484,6 +21590,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     );
     const cancelAwaitsWork = progress.state === "working" && !progress.onlyAwaitsUserRun;
+    let originalSettled = false;
     for (const task of openTasks) {
       // A cancelled task does not wait for the work its cancel is stopping.
       const cancelled = task.cancelledRunId !== undefined;
@@ -21495,12 +21602,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (cancelled ? cancelAwaitsWork : progress.state !== "result_available" && !stoppedWithParent)
       )
         continue;
-      yield* finalizeAppOwnedSubagentTask(childControls, {
+      const settled = yield* finalizeAppOwnedSubagentTask(childControls, {
         ...options,
         limitedRunIds,
         task,
         ...(progress.resultRun === undefined ? {} : { resultRun: progress.resultRun }),
       });
+      if (task.id === firstTaskId && settled === true) originalSettled = true;
+    }
+    const original = parent.subagents.find((task) => task.id === firstTaskId);
+    const unboundQueuedRunIds =
+      original !== undefined &&
+      original.cancelledRunId === undefined &&
+      original.completionDelivery?.state !== "disposed" &&
+      (original.result !== null || originalSettled)
+        ? childControls.runs.flatMap((run) =>
+            run.status === "queued" && run.delegatedTaskId === undefined ? [run.id] : [],
+          )
+        : [];
+    if (original !== undefined && unboundQueuedRunIds.length > 0) {
+      yield* threadDispatch.withLock(
+        childThreadId,
+        bindQueuedParentJobs(childThreadId, parentThreadId, original.id, unboundQueuedRunIds),
+      );
     }
 
     // Only the run a cancelled task settled from ends with it. The row read above has no
