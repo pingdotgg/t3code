@@ -1,5 +1,8 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { ServerSettings } from "@t3tools/contracts/settings";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { VcsProcessExitError } from "@t3tools/contracts/vcs";
+import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -8,8 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 
 import * as GitHubCredentials from "./GitHubCredentials.ts";
@@ -93,6 +98,63 @@ it.effect.each([
     });
   }),
 );
+
+it.effect("does not open the keyring for a host gh has no login for", () => {
+  const keyringReads: Array<ReadonlyArray<string>> = [];
+  const host = TestSourceControlHost.layer({
+    process: {
+      run: (input) => {
+        // `gh auth token` asks the keyring for any host its config has no token for, unless the
+        // session bus is turned off.
+        if (input.args[0] === "auth" && input.env?.DBUS_SESSION_BUS_ADDRESS !== "disabled:") {
+          keyringReads.push(input.args);
+        }
+        const exitCode = ChildProcessSpawner.ExitCode(1);
+        return input.allowNonZeroExit
+          ? Effect.succeed(TestSourceControlHost.processOutput("", { exitCode }))
+          : Effect.fail(
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: input.command,
+                cwd: input.cwd,
+                exitCode,
+                detail: "gh has no login for this host",
+              }),
+            );
+      },
+    },
+  });
+  const environment = Layer.succeed(HostProcess.Environment, {
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+  });
+  return Effect.gen(function* () {
+    const discovery = yield* GitHubSourceControlProvider.makeDiscovery;
+    if (discovery.type !== "managed-cli") return assert.fail("expected a managed CLI");
+    const provider = yield* discovery.refineUnknownRemote({
+      cwd: "/repo",
+      context: unknownContext("https://code.example.test"),
+    });
+    assert.isNull(provider);
+    assert.deepStrictEqual(keyringReads, []);
+  }).pipe(
+    Effect.provide(
+      GitHubRest.layerWithDependencies.pipe(
+        Layer.provideMerge(host),
+        Layer.provideMerge(FileSystem.layerNoop({ exists: () => Effect.succeed(false) })),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) => Effect.die(`Unexpected request to ${request.url}`)),
+          ),
+        ),
+        Layer.provide(SourceControlRateLimit.layer),
+        Layer.provideMerge(FeatureFlags.layerTest()),
+        Layer.provideMerge(environment),
+      ),
+    ),
+  );
+});
 
 const decodeSettings = Schema.decodeSync(ServerSettings);
 const referencedTokenSettings = decodeSettings({
