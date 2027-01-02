@@ -18,7 +18,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
 
@@ -383,4 +383,45 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("Original user request")).toBeInTheDocument();
     expect(cursors).toEqual(["cursor-2", "cursor-1"]);
   });
+
+  // A tunnel answers 502 while the host restarts; only the host itself answers 403.
+  it.each([
+    { refusal: 502, shows: "All checks pass.", streams: 2 },
+    { refusal: 403, shows: "This link has ended", streams: 1 },
+  ])(
+    "shows '$shows' after the stream closes and the session answers $refusal",
+    async ({ refusal, shows, streams }) => {
+      using _page = visit(`/guest?share=${SHARE_ID}`);
+      let status = refusal;
+      using _fetch = vi.spyOn(window, "fetch").mockImplementation(
+        async (url) =>
+          new Response(null, {
+            status: url === `/api/guest/session?share=${SHARE_ID}` ? status : 404,
+          }),
+      );
+      const sources: Array<EventTarget> = [];
+      using _stream = vi
+        .spyOn(window, "EventSource")
+        .mockImplementation(
+          fakeEventSource(opening([run("run-1", 1, "completed")], items), sources) as never,
+        );
+      await using screen = await render(<GuestPage />);
+      await expect.element(screen.getByText("All checks pass.")).toBeVisible();
+
+      using _timers = fakeTimers();
+      const source = sources[0] as EventSource;
+      await act(() => {
+        source.close();
+        source.dispatchEvent(new Event("error"));
+      });
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.container.textContent).toContain(shows);
+      expect(sources).toHaveLength(1);
+
+      status = 204;
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(screen.container.textContent).toContain(shows);
+      expect(sources).toHaveLength(streams);
+    },
+  );
 });

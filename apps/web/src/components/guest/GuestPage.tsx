@@ -198,6 +198,11 @@ const STATUS_LABEL: Record<ThreadGuestMessageStatus, string | Msg> = {
 /** Same column as the owner's timeline, so both views wrap text at the same width. */
 const LANE = "chat-content-lane px-4";
 
+const STREAM_RETRY_MS = 3_000;
+
+const guestSessionUrl = (shareId: string) =>
+  `${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`;
+
 type GuestAccess = "checking" | "session" | "name" | "none";
 
 export function GuestPage() {
@@ -212,7 +217,7 @@ export function GuestPage() {
   useEffect(() => {
     if (shareId === null || credential === null) return;
     let live = true;
-    void fetch(`${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`)
+    void fetch(guestSessionUrl(shareId))
       .then(
         (response): GuestAccess => (response.ok ? "session" : "name"),
         // Offline: an invite still needs the name form.
@@ -270,8 +275,6 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the awaiting row ids to sessionStorage so a reload keeps them
   useEffect(() => writeAwaitingRowIds(stream.awaitingRowIds), [stream.awaitingRowIds]);
-  // EventSource closes for good only on a non-200 response, which the guest routes send for a
-  // missing, invalid, or ended session. Network drops reconnect on their own.
   const [rejected, setRejected] = useState(false);
 
   const [historyLoad, setHistoryLoad] = useState<{
@@ -334,25 +337,46 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
-    const source = new EventSource(
-      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
-    );
-    source.addEventListener("message", (message) => {
-      const event = parseGuestStreamEvent(message.data);
-      if (event === null) return;
-      if (event.type === "thread" && event.item.kind === "snapshot") {
-        snapshotGenRef.current += 1;
-        setHistoryLoad(null);
-      }
-      dispatch(event);
-      if (event.type === "ended") source.close();
-    });
-    source.addEventListener("error", () => {
-      if (source.readyState === EventSource.CLOSED) setRejected(true);
-    });
+    let live = true;
+    let current: EventSource;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      const source = new EventSource(
+        `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
+      );
+      current = source;
+      source.addEventListener("message", (message) => {
+        const event = parseGuestStreamEvent(message.data);
+        if (event === null) return;
+        if (event.type === "thread" && event.item.kind === "snapshot") {
+          snapshotGenRef.current += 1;
+          setHistoryLoad(null);
+        }
+        dispatch(event);
+        if (event.type === "ended") source.close();
+      });
+      // Network drops reconnect on their own; a non-200 response closes the source for good.
+      source.addEventListener("error", () => {
+        if (source.readyState === EventSource.CLOSED) void recover();
+      });
+    };
+    // The tunnel sends non-200 responses too while the host is away. Only the host's own 403
+    // means the session is missing, invalid, or ended.
+    const recover = async () => {
+      const status = await fetch(guestSessionUrl(shareId)).then(
+        (response) => response.status,
+        () => null,
+      );
+      if (!live) return;
+      if (status === 403) setRejected(true);
+      else retry = setTimeout(status === 204 ? open : recover, STREAM_RETRY_MS);
+    };
+    open();
     return () => {
+      live = false;
+      clearTimeout(retry);
       snapshotGenRef.current += 1;
-      source.close();
+      current.close();
     };
   }, [shareId]);
 
