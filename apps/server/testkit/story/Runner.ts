@@ -32,6 +32,10 @@ import * as Orchestrator from "../../src/orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../../src/orchestration-v2/ProviderSessionManager.ts";
 import * as ProviderRuntimeRecoveryService from "../../src/orchestration-v2/ProviderRuntimeRecoveryService.ts";
+import * as UsageLimitRecoveryWorker from "../../src/orchestration-v2/UsageLimitRecoveryWorker.ts";
+import * as ProviderRegistry from "../../src/provider/ProviderRegistry.ts";
+import * as Scheduler from "../../src/scheduling/Scheduler.ts";
+import * as ServerSettings from "../../src/serverSettings.ts";
 import * as ProviderReplayHarness from "../ProviderReplayHarness.ts";
 import * as Calls from "./Calls.ts";
 import { isRecord } from "./Match.ts";
@@ -62,6 +66,9 @@ export interface StoryOptions extends Pick<
   readonly settings?: {
     readonly backgroundCompactionEnabled?: boolean;
     readonly captainsEnabled?: boolean;
+    /** Also starts the worker that resumes limited threads, as server.ts does. */
+    readonly autoResumeLimitedThreads?: boolean;
+    readonly snoozeLimitedThreads?: boolean;
   };
   /** Effect types the story makes fail on purpose; any other failed effect fails the story. */
   readonly expectedFailedEffects?: ReadonlyArray<string>;
@@ -161,6 +168,22 @@ const run = Effect.fn("Story.run")(function* (
       ),
     ).pipe(Effect.orDie);
     yield* Context.get(reactor, CaptainReplyReactor.CaptainReplyReactor).start();
+  }
+
+  if (settings?.autoResumeLimitedThreads !== undefined) {
+    yield* Layer.build(
+      UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ProjectionStore.layer,
+            ProviderRegistry.layerEmpty,
+            Scheduler.layer,
+            ServerSettings.layerTest(settings),
+          ),
+        ),
+        Layer.provide(Layer.merge(Layer.succeedContext(runtime), NodeCrypto.layer)),
+      ),
+    ).pipe(Effect.orDie);
   }
 
   const recorded: Array<OrchestrationV2StoredEvent> = [];

@@ -214,7 +214,7 @@ export function limitRecoveryCommand(
     !thread.latestRunId ||
     !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
-    thread.settledOverride === "settled" ||
+    (thread.settledOverride === "settled" && thread.captain == null) ||
     thread.pendingRuntimeRequest !== null
   )
     return null;
@@ -236,7 +236,9 @@ export function limitRecoveryCommand(
     const resumes =
       (autoResume && !thread.lineage.workflowStep) ||
       (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
-    if (!resumes && (!snooze || resetMs <= nowMs)) return null;
+    // A settled captain is out of sight already, and a snooze would move it to another list.
+    const snoozes = snooze && resetMs > nowMs && thread.settledOverride !== "settled";
+    if (!resumes && !snoozes) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_ID_PREFIX}${identity}`),
@@ -245,7 +247,7 @@ export function limitRecoveryCommand(
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
-        snooze: snooze && resetMs > nowMs,
+        snooze: snoozes,
       },
     };
   }

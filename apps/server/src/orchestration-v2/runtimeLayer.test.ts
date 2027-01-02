@@ -7608,6 +7608,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "parent-reopened",
     "parent-settled-explicit-resume",
     "workflow-step",
+    "captain-settled",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -7806,6 +7807,34 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.explicitResume,
           true,
         );
+        return;
+      }
+      if (scenario === "captain-settled") {
+        const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("recovery:captain"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: now,
+              payload: { ...current, captain: { promotedAt: DateTime.formatIso(now) } },
+            },
+          ],
+        });
+        // The user settles it after the sweep planned a resume and a snooze.
+        yield* orchestrator.dispatch({
+          type: "thread.settle",
+          commandId: CommandId.make("recovery:settle-captain"),
+          threadId,
+        });
+        yield* orchestrator.autoArmLimitRecovery({
+          ...automaticArm,
+          limitRecovery: { ...automaticArm.limitRecovery, snooze: true },
+        });
+        const settled = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.deepInclude(settled.limitRecovery, { autoResume: true, snooze: false });
+        assert.isTrue(settled.snoozedUntil == null);
         return;
       }
       yield* orchestrator.autoArmLimitRecovery(automaticArm);

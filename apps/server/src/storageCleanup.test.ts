@@ -200,6 +200,22 @@ describe("V2 storage cleanup eligibility", () => {
       resetIn: -1_000,
       idle: true,
     },
+    {
+      name: "armed on a settled captain, which works on",
+      autoResume: true,
+      settled: true,
+      captain: true,
+      resetIn: -1_000,
+      idle: false,
+    },
+    {
+      name: "on a settled captain with only the snooze setting",
+      armed: false,
+      settled: true,
+      captain: true,
+      resetIn: DAY_MS,
+      idle: true,
+    },
     { name: "not yet armed by the recovery worker", armed: false, resetIn: DAY_MS, idle: false },
     {
       name: "not yet armed, auto-resume after reset",
@@ -245,6 +261,7 @@ describe("V2 storage cleanup eligibility", () => {
       armed = true,
       autoResumeSetting = false,
       settled,
+      captain,
       settingsOff,
       providerReset,
       resetIn,
@@ -255,6 +272,7 @@ describe("V2 storage cleanup eligibility", () => {
       armed?: boolean;
       autoResumeSetting?: boolean;
       settled?: boolean;
+      captain?: boolean;
       settingsOff?: boolean;
       providerReset?: "missing" | "expired";
       resetIn: number;
@@ -275,6 +293,7 @@ describe("V2 storage cleanup eligibility", () => {
                   ? DateTime.formatIso(at(-11 * DAY_MS))
                   : resetAt,
             settledOverride: settled ? "settled" : null,
+            ...(captain ? { captain: { promotedAt: DateTime.formatIso(at(0)) } } : {}),
             limitRecovery: armed ? { runId, resetAt, autoResume, snooze } : null,
           },
           NOW_MS,

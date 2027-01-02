@@ -7019,7 +7019,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "The reset time has passed. Retry the thread manually.",
         });
       }
-      if (thread.settledOverride === "settled") {
+      if (thread.settledOverride === "settled" && thread.captain == null) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -7185,8 +7185,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             settledAt: alreadySettled ? thread.settledAt : (command.settledAt ?? now),
             lastResultAt: null,
             // Settled threads refuse recovery, so an armed resume would stay hidden until un-settled.
+            // A captain's stays, because it works on while settled.
             limitRecovery: thread.limitRecovery
-              ? { ...thread.limitRecovery, autoResume: false, snooze: false }
+              ? {
+                  ...thread.limitRecovery,
+                  autoResume: thread.captain != null && thread.limitRecovery.autoResume,
+                  snooze: false,
+                }
               : thread.limitRecovery,
             pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
             // A settled group origin keeps anchoring its group by its reopen time, unless a later
@@ -7297,6 +7302,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...thread,
             captain: command.captain ? { promotedAt: DateTime.formatIso(now) } : null,
             captainEndedAt: command.captain ? null : DateTime.formatIso(now),
+            // Only a captain goes on while settled, so the resume it kept ends with the role.
+            ...(thread.settledOverride === "settled" && thread.limitRecovery
+              ? { limitRecovery: { ...thread.limitRecovery, autoResume: false, snooze: false } }
+              : {}),
             updatedAt: now,
           };
         case "thread.group.set":
@@ -10023,7 +10032,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           usageLimitRecoveryResetAt(run, projection.runs, projection.turnItems) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        projection.thread.settledOverride === "settled" ||
+        (projection.thread.settledOverride === "settled" && projection.thread.captain == null) ||
         projection.thread.providerInstanceId !== run.providerInstanceId ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         (!recovery.snooze &&
@@ -10070,7 +10079,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (!parent) break;
           owner = parent;
           abandoned =
-            parent.settledOverride === "settled" ||
+            (parent.settledOverride === "settled" && parent.captain == null) ||
             parent.archivedAt != null ||
             parent.deletedAt != null;
         }
@@ -24708,9 +24717,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           let command = {
             ...armCommand,
             automaticLimitRecovery: true,
-            limitRecovery: keepsSnooze
-              ? { ...input.limitRecovery, snooze: false }
-              : input.limitRecovery,
+            // A captain settled after the sweep read it still resumes, but isn't snoozed.
+            limitRecovery:
+              keepsSnooze || thread.settledOverride === "settled"
+                ? { ...input.limitRecovery, snooze: false }
+                : input.limitRecovery,
           } as const;
           const receipt = yield* commandReceipts
             .getByCommandId(input.commandId)
