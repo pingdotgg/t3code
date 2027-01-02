@@ -3709,6 +3709,109 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     );
   });
 
+  it.effect("a finished blocking delegation wakes its parent when its reply is never written", () =>
+    Effect.gen(function* () {
+      const driver = ProviderDriverKind.make("codex");
+      const onUnsent = yield* Ref.make(Effect.void);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP parent",
+          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("parent:message"),
+          text: "Delegate a review and wait for it.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const reply = yield* service.delegateTask(
+          {
+            ...scope,
+            afterResponseSent: (_work, unsent = Effect.void) =>
+              Ref.update(onUnsent, (previous) => Effect.andThen(previous, unsent)),
+          },
+          {
+            task: "Review the change.",
+            target: { environmentId: EnvironmentId.make("environment:mcp-providers-box") },
+            mode: "wait",
+          },
+        );
+        assert.equal(reply.summary, "Looks good.");
+        yield* Effect.flatten(Ref.get(onUnsent));
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        assert.equal(parent.subagents[0]?.completionDelivery?.state, "claimed");
+        assert.deepEqual(parent.runs[0]?.delegatedCompletion?.delivery?.taskIds, [reply.taskId]);
+      }).pipe(
+        Effect.provide(
+          layerIsolatedMcpEnvironment({
+            name: "mcp-wait-reply-lost",
+            adapters: [makeStubAdapter(codexInstanceId, driver)],
+            settings: {
+              providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
+            },
+            providers: [
+              providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
+            ],
+            wrapRemoteDelegation: (real, orchestrator) =>
+              RemoteDelegation.RemoteDelegation.of({
+                ...real,
+                delegate: (_scope, input) =>
+                  Effect.gen(function* () {
+                    const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+                    yield* orchestrator.dispatch({
+                      type: "delegated_task.remote.request",
+                      commandId: CommandId.make("command:remote-delegate:reply-lost"),
+                      parentThreadId,
+                      parentRunId: run.id,
+                      parentNodeId: run.rootNodeId!,
+                      task: input.task,
+                      driver: ProviderDriverKind.make("remote"),
+                      modelSelection: run.modelSelection,
+                      remoteChild: {
+                        environmentId: EnvironmentId.make("environment:mcp-providers-box"),
+                        threadId: ThreadId.make("thread:mcp-providers-on-the-box"),
+                        label: "Box",
+                        title: "Review",
+                      },
+                      completionWake: "settled_only",
+                    });
+                    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+                    const taskId = parent.subagents[0]!.id;
+                    yield* orchestrator.dispatch({
+                      type: "delegated_task.remote.complete",
+                      commandId: CommandId.make("command:remote-complete:reply-lost"),
+                      parentThreadId,
+                      taskId,
+                      status: "completed",
+                      result: "Looks good.",
+                      stoppedThere: "ran-out",
+                    });
+                    return { taskId };
+                  }).pipe(Effect.orDie),
+              }),
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect.each(["local", "remote"] as const)(
     "a blocking %s delegation cancelled mid-wait wakes its parent like an async task",
     (placement) =>

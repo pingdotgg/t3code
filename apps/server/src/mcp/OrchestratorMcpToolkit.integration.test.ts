@@ -302,12 +302,13 @@ describe("orchestrator MCP toolkit", () => {
           issuedAt: 1,
         };
         const invoke = (name: string, args: Record<string, unknown>, scope = invocation) =>
-          server
-            .callTool({ name, arguments: args })
-            .pipe(
-              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-              Effect.provideService(McpSchema.McpServerClient, client),
-            );
+          server.callTool({ name, arguments: args }).pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              afterResponseSent: (work) => work,
+              ...scope,
+            }),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
@@ -723,23 +724,36 @@ describe("orchestrator MCP toolkit", () => {
         }
         let text = finalItem!.text ?? "";
         let nextTextOffset = finalItem?.nextTextOffset ?? null;
+        let acknowledge = Effect.void;
         while (nextTextOffset !== null) {
-          const beforeContinuation = yield* orchestrator.getThreadProjection(parentThreadId);
+          const continuation = yield* invoke(
+            "t3_thread_read",
+            {
+              threadId: delegated.childThreadId,
+              itemId: finalItem!.itemId,
+              textOffset: nextTextOffset,
+              maxCharsPerItem: 50_000,
+            },
+            {
+              ...invocation,
+              afterResponseSent: (work) =>
+                Effect.sync(() => {
+                  acknowledge = work;
+                }),
+            },
+          ).pipe(Effect.withTracer(tracer));
+          // Even the page that completes the result leaves the wake claimed until its reply is written.
+          const beforeWrite = yield* orchestrator.getThreadProjection(parentThreadId);
           expect(
-            beforeContinuation.subagents.find((task) => task.id === queuedFollowup.taskId)
+            beforeWrite.subagents.find((task) => task.id === queuedFollowup.taskId)
               ?.completionDelivery?.state,
           ).toBe("claimed");
-          const continuation = yield* invoke("t3_thread_read", {
-            threadId: delegated.childThreadId,
-            itemId: finalItem!.itemId,
-            textOffset: nextTextOffset,
-            maxCharsPerItem: 50_000,
-          }).pipe(Effect.withTracer(tracer));
           const nextPage = yield* decodeThreadRead(continuation.structuredContent);
           text += nextPage.items[0]?.text ?? "";
           nextTextOffset = nextPage.items[0]?.nextTextOffset ?? null;
         }
         expect(text).toBe(result);
+        yield* acknowledge.pipe(Effect.withTracer(tracer));
         // The acknowledgement reads the task and its spawning run by id, not the parent's history.
         expect(acknowledgementReads.length).toBeGreaterThan(0);
         expect(

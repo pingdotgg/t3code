@@ -1107,8 +1107,7 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
         capabilities: new Set(["orchestration"]),
       });
       const held = yield* Deferred.make<void>();
-      const written = yield* Deferred.make<void>();
-      const ran: Array<{ hold: boolean; replyWritten: boolean }> = [];
+      const ran = yield* Queue.unbounded<{ hold: boolean; replyWritten: boolean | "never" }>();
       const ProbeToolkit = Toolkit.make(
         Tool.make("probe", {
           description: "Defers work until its reply is written.",
@@ -1118,30 +1117,33 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
         }),
       );
       const layerServer = McpHttpServer.layerMcpTransport(
-        McpHttpServer.toolkitRegistration(
-          ProbeToolkit,
-          McpToolAccess.toLayer(ProbeToolkit, {
-            probe: McpToolAccess.reads(({ hold }) =>
-              Effect.gen(function* () {
-                const scope = yield* McpInvocationContext.McpInvocationContext;
-                const request = Option.getOrThrow(
-                  yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest),
-                );
-                const reply = NodeHttpServerRequest.toServerResponse(request);
-                yield* scope.afterResponseSent!(
-                  Effect.sync(() => ran.push({ hold, replyWritten: reply.writableFinished })).pipe(
-                    Effect.andThen(Deferred.succeed(written, undefined)),
-                    Effect.asVoid,
-                  ),
-                );
-                if (hold) {
-                  yield* Deferred.succeed(held, undefined);
-                  return yield* Effect.never;
-                }
-                return { ok: true };
-              }),
-            ),
-          }),
+        Layer.merge(
+          McpHttpServer.layerToolSearch,
+          McpHttpServer.toolkitRegistration(
+            ProbeToolkit,
+            McpToolAccess.toLayer(ProbeToolkit, {
+              probe: McpToolAccess.reads(({ hold }) =>
+                Effect.gen(function* () {
+                  const scope = yield* McpInvocationContext.McpInvocationContext;
+                  const request = Option.getOrThrow(
+                    yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest),
+                  );
+                  const reply = NodeHttpServerRequest.toServerResponse(request);
+                  yield* scope.afterResponseSent!(
+                    Effect.suspend(() =>
+                      Queue.offer(ran, { hold, replyWritten: reply.writableFinished }),
+                    ).pipe(Effect.asVoid),
+                    Queue.offer(ran, { hold, replyWritten: "never" }).pipe(Effect.asVoid),
+                  );
+                  if (hold) {
+                    yield* Deferred.succeed(held, undefined);
+                    return yield* Effect.never;
+                  }
+                  return { ok: true };
+                }),
+              ),
+            }),
+          ),
         ),
       ).pipe(
         Layer.provide(ServerSettings.layerTest()),
@@ -1188,10 +1190,35 @@ it.effect("runs work after a written tool reply, never after a cancelled call's 
       yield* Deferred.await(held);
       yield* post({ method: "notifications/cancelled", params: { requestId: 2 } }, session);
       expect(yield* Fiber.join(cancelled)).toEqual({ status: 200, text: "" });
+      expect(yield* Queue.take(ran)).toEqual({ hold: true, replyWritten: "never" });
 
       expect((yield* call(3, false)).text).toContain('"ok":true');
-      yield* Deferred.await(written);
-      expect(ran).toEqual([{ hold: false, replyWritten: true }]);
+      expect(yield* Queue.take(ran)).toEqual({ hold: false, replyWritten: true });
+
+      // Stateless requests carry no McpServerClient, so tool_call builds one for the inner call.
+      const proxied = yield* post(
+        {
+          id: 4,
+          method: "tools/call",
+          params: {
+            name: "tool_call",
+            arguments: { name: "probe", arguments: { hold: false } },
+            _meta: {
+              "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+              "io.modelcontextprotocol/clientCapabilities": {},
+              "io.modelcontextprotocol/clientInfo": { name: "mcp-test", version: "1.0.0" },
+            },
+          },
+        },
+        {
+          "mcp-protocol-version": "2026-07-28",
+          "mcp-method": "tools/call",
+          "mcp-name": "tool_call",
+          "t3-tool-exposure": "deferred-proxy",
+        },
+      );
+      expect(yield* proxied.text).toContain('"ok":true');
+      expect(yield* Queue.take(ran)).toEqual({ hold: false, replyWritten: true });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

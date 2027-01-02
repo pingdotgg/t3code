@@ -172,8 +172,11 @@ export const withRuntimeModeCeiling = (
 
 /** Thread callers default to their own thread; client callers need thread for tools that act as the caller. */
 export interface McpInvocationScope {
-  /** HTTP requests can defer work until the server finishes writing the reply. */
-  readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
+  /** HTTP requests can defer work until the server finishes writing the reply, or learns it never will. */
+  readonly afterResponseSent?: (
+    work: Effect.Effect<void>,
+    onUnsent?: Effect.Effect<void>,
+  ) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
   /** See `CAPTAIN_CLAIM_HEADER`. */
   readonly captainClaimId?: string | undefined;
