@@ -3,6 +3,7 @@ import {
   connectionRouteId,
   connectionRouteLabelText,
   connectionRoutes,
+  formatSshTargetDestination,
 } from "@t3tools/client-runtime/connection";
 import {
   AGENTVELA_CONNECT_NAME,
@@ -22,10 +23,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { textDirection } from "~/textDirection";
 
 export function formatDesktopSshTarget(target: DesktopSshEnvironmentTarget): string {
-  const host =
-    target.port && target.hostname.includes(":") ? `[${target.hostname}]` : target.hostname;
-  const authority = target.username ? `${target.username}@${host}` : host;
-  return target.port ? `${authority}:${target.port}` : authority;
+  return formatSshTargetDestination(target);
 }
 
 export function environmentTransportLabel(

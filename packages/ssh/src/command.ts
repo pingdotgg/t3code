@@ -1,9 +1,6 @@
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import * as Digest from "effect/crypto/Digest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -11,8 +8,35 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { buildSshChildEnvironment, type SshAuthOptions } from "./auth.ts";
+import {
+  buildSshChildEnvironment,
+  raceWithPromptAwareTimeout,
+  type SshAuthOptions,
+} from "./auth.ts";
 import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
+import {
+  baseSshArgs,
+  buildSshHostSpecEffect,
+  controlMasterArgs,
+  hostKeyVerificationMessage,
+  parseSshConfigOutput,
+  parseSshResolveOutput,
+  remoteStateKey,
+  shellSingleQuote,
+  sshTargetLogFields,
+  targetConnectionKey,
+} from "./target.ts";
+
+export {
+  baseSshArgs,
+  buildSshHostSpecEffect,
+  controlMasterArgs,
+  parseSshResolveOutput,
+  remoteStateKey,
+  shellSingleQuote,
+  sshTargetLogFields,
+  targetConnectionKey,
+};
 
 const DEFAULT_SSH_COMMAND_TIMEOUT_MS = 60_000;
 const MAX_SSH_ERROR_OUTPUT_LENGTH = 4_000;
@@ -41,97 +65,6 @@ export interface RunSshCommandOptions extends SshAuthOptions {
   readonly timeoutMs?: number;
   /** Keep the end of long failed-command stdout, where the final cause usually is. */
   readonly keepErrorOutputTail?: boolean;
-}
-
-function parseSshConfigOutput(stdout: string): Map<string, string> {
-  const values = new Map<string, string>();
-  for (const line of stdout.split(/\r?\n/u)) {
-    const trimmed = line.trim();
-    if (trimmed.length === 0) {
-      continue;
-    }
-    const [key, ...rest] = trimmed.split(/\s+/u);
-    if (!key || rest.length === 0 || values.has(key)) {
-      continue;
-    }
-    values.set(key, rest.join(" ").trim());
-  }
-  return values;
-}
-
-export function parseSshResolveOutput(alias: string, stdout: string): DesktopSshEnvironmentTarget {
-  const values = parseSshConfigOutput(stdout);
-
-  const hostname = values.get("hostname")?.trim() || alias;
-  const username = values.get("user")?.trim() || null;
-  const rawPort = values.get("port")?.trim() ?? "";
-  const parsedPort = Number.parseInt(rawPort, 10);
-
-  return {
-    alias,
-    hostname,
-    username,
-    port: Number.isInteger(parsedPort) ? parsedPort : null,
-  };
-}
-
-export function targetConnectionKey(target: DesktopSshEnvironmentTarget): string {
-  return `${target.alias}\u0000${target.hostname}\u0000${target.username ?? ""}\u0000${target.port ?? ""}`;
-}
-
-export const remoteStateKey = Effect.fn("ssh/command.remoteStateKey")(function* (
-  target: DesktopSshEnvironmentTarget,
-): Effect.fn.Return<string, never, Digest.Digest> {
-  const digestService = yield* Digest.Digest;
-  const digest = yield* digestService.digest(
-    Digest.sha256,
-    encoder.encode(targetConnectionKey(target)),
-  );
-  return Hex.encode(digest).slice(0, 16);
-});
-
-function buildSshHostSpec(target: DesktopSshEnvironmentTarget): string {
-  const destination = target.alias.trim() || target.hostname.trim();
-  if (destination.length === 0) {
-    throw new Error("SSH target is missing its alias/hostname.");
-  }
-  return target.username ? `${target.username}@${destination}` : destination;
-}
-
-export const buildSshHostSpecEffect = (
-  target: DesktopSshEnvironmentTarget,
-): Effect.Effect<string, SshInvalidTargetError> =>
-  Effect.try({
-    try: () => buildSshHostSpec(target),
-    catch: (cause) =>
-      new SshInvalidTargetError({
-        message: cause instanceof Error ? cause.message : "SSH target is invalid.",
-      }),
-  });
-
-export function baseSshArgs(
-  target: DesktopSshEnvironmentTarget,
-  input?: { readonly batchMode?: "yes" | "no" },
-): string[] {
-  return [
-    "-o",
-    `BatchMode=${input?.batchMode ?? "no"}`,
-    "-o",
-    "ConnectTimeout=10",
-    // T3 always supplies its own remote command or only forwards ports, so a host
-    // alias's RemoteCommand or RequestTTY must not hijack the session.
-    "-o",
-    "RemoteCommand=none",
-    "-o",
-    "RequestTTY=no",
-    ...(target.port !== null ? ["-p", String(target.port)] : []),
-  ];
-}
-
-// `-F none` keeps the user's configured forwards out of T3's requests, and ProxyCommand=false
-// fails closed instead of dialing the host directly once the master is gone.
-export function controlMasterArgs(controlPath: string): string[] {
-  return ["-F", "none", "-o", `ControlPath=${controlPath}`, "-o", "ProxyCommand=false"];
 }
 
 export function getLastNonEmptyOutputLine(stdout: string): string | null {
@@ -175,42 +108,6 @@ function redactSshErrorOutput(output: string, keepTail = false): string {
     : `${redacted.slice(0, MAX_SSH_ERROR_OUTPUT_LENGTH)}\n[truncated]`;
 }
 
-export function shellSingleQuote(value: string): string {
-  return `'${value.replaceAll("'", "'\\''")}'`;
-}
-
-const SAFE_SHELL_ARG = /^[\w@%+=:,./-]+$/u;
-
-// cmd.exe and PowerShell both read double quotes, but not POSIX single quotes.
-function terminalArg(value: string, platform: NodeJS.Platform): string {
-  if (SAFE_SHELL_ARG.test(value)) return value;
-  return platform === "win32" ? `"${value}"` : shellSingleQuote(value);
-}
-
-// ssh prints this for unknown and changed host keys when it cannot ask. The app
-// never answers host key prompts, so the user checks the fingerprint in a terminal.
-function hostKeyVerificationMessage(input: {
-  readonly target: DesktopSshEnvironmentTarget;
-  readonly hostSpec: string;
-  readonly stderr: string;
-  readonly platform: NodeJS.Platform;
-}): string | null {
-  const { target, hostSpec, stderr, platform } = input;
-  if (!stderr.includes("Host key verification failed")) return null;
-  const command = [
-    "ssh",
-    ...(target.port !== null ? ["-p", String(target.port)] : []),
-    ...(hostSpec.startsWith("-") ? ["--"] : []),
-    hostSpec,
-  ]
-    .map((arg) => terminalArg(arg, platform))
-    .join(" ");
-  const guidance = stderr.includes("REMOTE HOST IDENTIFICATION HAS CHANGED")
-    ? `The host key for ${hostSpec} has changed since it was trusted. Only if you expect this change, remove the old key with the \`ssh-keygen -R\` command in the output below, run \`${command}\` in a terminal, check that the new host key fingerprint is the one you expect, then try again.`
-    : `SSH could not verify the host key for ${hostSpec}. Run \`${command}\` in a terminal, check that the host key fingerprint is the one you expect, then try again.`;
-  return `${guidance}\n\n${stderr.trim()}`;
-}
-
 function normalizeSshErrorMessage(input: {
   readonly stdout?: string;
   readonly stderr: string;
@@ -223,15 +120,6 @@ function normalizeSshErrorMessage(input: {
 
   const cleanedStdout = input.stdout?.trim() ?? "";
   return cleanedStdout.length > 0 ? cleanedStdout : input.fallbackMessage;
-}
-
-export function sshTargetLogFields(target: DesktopSshEnvironmentTarget) {
-  return {
-    alias: target.alias,
-    hostname: target.hostname,
-    username: target.username,
-    port: target.port,
-  };
 }
 
 function stdinStream(input: string | undefined) {
@@ -249,9 +137,10 @@ const runSshCommandInScope = Effect.fn("ssh/command.runSshCommand.inScope")(func
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const hostSpec = yield* buildSshHostSpecEffect(target);
+  input.askpass?.attachStderrReader(() => output.stderr);
   const environment = yield* buildSshChildEnvironment({
     ...(input.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
-    ...(input.authSecret === undefined ? {} : { authSecret: input.authSecret }),
+    ...(input.askpass === undefined ? {} : { askpass: input.askpass }),
   }).pipe(
     Effect.mapError(
       (cause) =>
@@ -382,10 +271,12 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const output: SshCommandOutput = { stdout: "", stderr: "" };
-  return yield* Effect.scopedWith((commandScope) =>
-    runSshCommandInScope(target, input, commandScope, output),
+  const timeoutMs = input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS;
+  return yield* raceWithPromptAwareTimeout(
+    Effect.scopedWith((commandScope) => runSshCommandInScope(target, input, commandScope, output)),
+    timeoutMs,
+    input.askpass,
   ).pipe(
-    Effect.timeoutOption(Duration.millis(input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS)),
     Effect.flatMap((result) =>
       Option.match(result, {
         onSome: Effect.succeed,
@@ -395,7 +286,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
           const { stderr } = output;
           yield* Effect.logWarning("ssh.command.timedOut", {
             ...sshTargetLogFields(target),
-            timeoutMs: input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS,
+            timeoutMs,
             remoteCommandArgs: input.remoteCommandArgs ?? [],
             preHostArgs: input.preHostArgs ?? [],
             hasStdin: input.stdin !== undefined,
@@ -407,7 +298,7 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
             exitCode: null,
             stdout: diagnosticStdout,
             stderr,
-            message: `SSH command timed out after ${input.timeoutMs ?? DEFAULT_SSH_COMMAND_TIMEOUT_MS}ms.`,
+            message: `SSH command timed out after ${timeoutMs}ms.`,
           });
         }),
       }),
@@ -415,40 +306,53 @@ export const runSshCommand = Effect.fn("ssh/command.runSshCommand")(function* (
   );
 });
 
+export type ResolveSshTargetInput =
+  | string
+  | Pick<
+      DesktopSshEnvironmentTarget,
+      "alias" | "username" | "port" | "identityFile" | "certificateFile"
+    >;
+
 export const resolveSshTarget = Effect.fn("ssh/command.resolveSshTarget")(function* (
-  alias: string,
+  input: ResolveSshTargetInput,
 ): Effect.fn.Return<
   DesktopSshEnvironmentTarget,
   SshCommandError | SshInvalidTargetError,
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
-  const trimmedAlias = alias.trim();
+  const rawAlias = typeof input === "string" ? input : input.alias;
+  const trimmedAlias = rawAlias.trim();
   if (trimmedAlias.length === 0) {
     return yield* new SshInvalidTargetError({ message: "SSH host alias is required." });
   }
+  const probeTarget: DesktopSshEnvironmentTarget =
+    typeof input === "string"
+      ? { alias: trimmedAlias, hostname: trimmedAlias, username: null, port: null }
+      : {
+          alias: trimmedAlias,
+          hostname: trimmedAlias,
+          username: input.username,
+          port: input.port,
+          ...(input.identityFile ? { identityFile: input.identityFile } : {}),
+          ...(input.certificateFile ? { certificateFile: input.certificateFile } : {}),
+        };
+  const explicitAuthFields = {
+    ...(probeTarget.identityFile ? { identityFile: probeTarget.identityFile } : {}),
+    ...(probeTarget.certificateFile ? { certificateFile: probeTarget.certificateFile } : {}),
+  };
 
-  yield* Effect.logDebug("ssh.target.resolve.start", { alias: trimmedAlias });
-  return yield* runSshCommand(
-    {
-      alias: trimmedAlias,
-      hostname: trimmedAlias,
-      username: null,
-      port: null,
-    },
-    { preHostArgs: ["-G"] },
-  ).pipe(
-    Effect.map((result) => parseSshResolveOutput(trimmedAlias, result.stdout)),
+  yield* Effect.logDebug("ssh.target.resolve.start", sshTargetLogFields(probeTarget));
+  return yield* runSshCommand(probeTarget, { preHostArgs: ["-G"] }).pipe(
+    Effect.map((result) => ({
+      ...parseSshResolveOutput(trimmedAlias, result.stdout),
+      ...explicitAuthFields,
+    })),
     Effect.tap((target) =>
       Effect.logDebug("ssh.target.resolve.succeeded", sshTargetLogFields(target)),
     ),
     Effect.catch((cause) =>
       Effect.logDebug("ssh.target.resolve.fallback", { alias: trimmedAlias, cause }).pipe(
-        Effect.as({
-          alias: trimmedAlias,
-          hostname: trimmedAlias,
-          username: null,
-          port: null,
-        }),
+        Effect.as(probeTarget),
       ),
     ),
   );

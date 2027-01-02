@@ -722,6 +722,32 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
+  it.effect("prefers login-shell SSH_AUTH_SOCK over an inherited default session socket", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = {
+        SHELL: "/bin/zsh",
+        PATH: "/usr/bin",
+        SSH_AUTH_SOCK: "/private/tmp/com.apple.launchd.default/Listeners",
+      };
+
+      yield* runShellEnvironment({
+        env,
+        platform: "darwin",
+        handler: () =>
+          envOutput({
+            PATH: "/opt/homebrew/bin:/usr/bin",
+            SSH_AUTH_SOCK:
+              "/Users/test/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock",
+          }),
+      });
+
+      assert.equal(
+        env.SSH_AUTH_SOCK,
+        "/Users/test/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock",
+      );
+    }),
+  );
+
   it.effect("keeps login-shell PATH entries that contain the capture end marker", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/bin/zsh", PATH: "/usr/bin" };

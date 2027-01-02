@@ -1,15 +1,19 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { connectionRoutes } from "@t3tools/client-runtime/connection";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import * as Option from "effect/Option";
 import { msg } from "gt-react";
 
 import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { formatDateTimeTimestamp } from "../../timestampFormat";
+import type { EnvironmentPresentation } from "~/state/environments";
 import type {
   AdvertisedEndpoint,
   AuthClientMetadata,
   DesktopBridge,
+  DesktopDiscoveredSshHost,
   DesktopServerExposureState,
   DesktopSshEnvironmentTarget,
   DesktopUpdateState,
@@ -122,11 +126,15 @@ function decodeSshUriUsername(value: string): string {
   }
 }
 
+const INVALID_SSH_PATH_CONTROL_CHAR = /[\0\r\n]/u;
+
 export function parseManualDesktopSshTarget(
   input: {
     readonly host: string;
     readonly username: string;
     readonly port: string;
+    readonly identityFile?: string;
+    readonly certificateFile?: string;
   },
   resolve: MessageResolver = m,
 ): DesktopSshEnvironmentTarget {
@@ -177,11 +185,67 @@ export function parseManualDesktopSshTarget(
     throw new Error(resolve(msg("SSH port must be between 1 and 65535.")));
   }
 
+  const identityFile = input.identityFile?.trim() ?? "";
+  const certificateFile = input.certificateFile?.trim() ?? "";
+  if (INVALID_SSH_PATH_CONTROL_CHAR.test(identityFile)) {
+    throw new Error(resolve(msg("SSH private key path is invalid.")));
+  }
+  if (INVALID_SSH_PATH_CONTROL_CHAR.test(certificateFile)) {
+    throw new Error(resolve(msg("SSH certificate path is invalid.")));
+  }
+
   return {
     alias: hostname,
     hostname,
     username,
     port,
+    ...(identityFile.length > 0 ? { identityFile } : {}),
+    ...(certificateFile.length > 0 ? { certificateFile } : {}),
+  };
+}
+
+function sshDiscoveryDestinationKey(host: string, port: number | null): string {
+  return `${host.toLowerCase()}\u0000${port ?? ""}`;
+}
+
+export function filterUnsavedDiscoveredSshHosts(
+  discovered: ReadonlyArray<DesktopDiscoveredSshHost>,
+  savedEnvironments: ReadonlyArray<Pick<EnvironmentPresentation, "entry">>,
+): ReadonlyArray<DesktopDiscoveredSshHost> {
+  const savedAliasPorts = new Set<string>();
+  const savedHostPorts = new Set<string>();
+  for (const environment of savedEnvironments) {
+    for (const route of connectionRoutes(environment.entry)) {
+      const profile = Option.getOrNull(route.profile);
+      if (profile?._tag !== "SshConnectionProfile") continue;
+      const target = profile.target;
+      savedAliasPorts.add(sshDiscoveryDestinationKey(target.alias, target.port));
+      savedHostPorts.add(sshDiscoveryDestinationKey(target.hostname, target.port));
+    }
+  }
+  return discovered.filter((target) => {
+    const aliasKey = sshDiscoveryDestinationKey(target.alias, target.port);
+    if (savedAliasPorts.has(aliasKey)) return false;
+    if (target.source === "ssh-config") return true;
+    return !savedHostPorts.has(sshDiscoveryDestinationKey(target.hostname, target.port));
+  });
+}
+
+export function buildSuggestedSshConnectTarget(
+  suggestion: DesktopDiscoveredSshHost,
+  resolved: DesktopSshEnvironmentTarget,
+  options?: { readonly identityFile?: string; readonly certificateFile?: string },
+): DesktopSshEnvironmentTarget {
+  const identityFile = options?.identityFile?.trim() ?? "";
+  const certificateFile = options?.certificateFile?.trim() ?? "";
+  return {
+    alias: suggestion.alias,
+    hostname: resolved.hostname,
+    // Leave ssh-config aliases unpinned so later Port or User changes in ~/.ssh/config apply.
+    username: suggestion.source === "ssh-config" ? null : suggestion.username,
+    port: suggestion.source === "ssh-config" ? null : suggestion.port,
+    ...(identityFile.length > 0 ? { identityFile } : {}),
+    ...(certificateFile.length > 0 ? { certificateFile } : {}),
   };
 }
 

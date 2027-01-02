@@ -6,8 +6,10 @@ import {
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
 import { parseUrl } from "@t3tools/shared/url";
-import { AGENTVELA_CONNECT_NAME, type DesktopSshEnvironmentTarget } from "@t3tools/contracts";
+import { AGENTVELA_CONNECT_NAME } from "@t3tools/contracts";
 import * as Option from "effect/Option";
+
+import { formatSshTargetAddress, formatSshTargetDestination, sshTargetKey } from "./sshTarget.ts";
 
 import {
   BearerConnectionProfile,
@@ -283,7 +285,7 @@ export function connectionRouteLabelText(
     case "ssh": {
       const profile = Option.getOrNull(route.profile);
       return profile?._tag === "SshConnectionProfile"
-        ? `SSH ${profile.target.username ? `${profile.target.username}@` : ""}${profile.target.hostname}`
+        ? `SSH ${formatSshTargetDestination(profile.target)}`
         : "SSH";
     }
     default:
@@ -294,7 +296,7 @@ export function connectionRouteLabelText(
 export function connectionRouteAddress(route: ConnectionRoute): string | null {
   if (route.target._tag === "SshConnectionTarget") {
     const profile = Option.getOrNull(route.profile);
-    return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;
+    return profile?._tag === "SshConnectionProfile" ? formatSshTargetAddress(profile.target) : null;
   }
   return routeHttpBaseUrl(route);
 }
@@ -567,8 +569,4 @@ export function pendingRouteOrder(
 
 export function removedWithRelay(entry: ConnectionCatalogEntry): boolean {
   return routesAfterRemoving(connectionRoutes(entry), RELAY_ROUTE_ID).length === 0;
-}
-
-export function sshTargetKey(target: DesktopSshEnvironmentTarget): string {
-  return JSON.stringify([target.alias, target.hostname, target.username, target.port]);
 }

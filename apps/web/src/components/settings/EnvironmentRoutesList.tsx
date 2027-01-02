@@ -26,7 +26,8 @@ import {
   isLearned,
   pendingRouteOrder,
 } from "@t3tools/client-runtime/connection";
-import { GripVerticalIcon, PlusIcon, XIcon } from "lucide-react";
+import { GripVerticalIcon, PencilIcon, PlusIcon, XIcon } from "lucide-react";
+import * as Option from "effect/Option";
 import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
@@ -38,6 +39,7 @@ import { usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { EditSshRouteDialog, type EditableSshRoute } from "./EditSshRouteDialog";
 
 export function EnvironmentRoutesList({
   environment,
@@ -49,6 +51,8 @@ export function EnvironmentRoutesList({
   const saved = connectionRoutes(environment.entry);
   const savedIds = saved.map((route) => connectionRouteId(route.target));
   const [pending, setPending] = useState<ReadonlyArray<string> | null>(null);
+  const [editingSshRoute, setEditingSshRoute] = useState<EditableSshRoute | null>(null);
+  const canEditSsh = window.desktopBridge !== undefined;
   const shownPending = pendingRouteOrder(pending, savedIds);
   // Dropped during render so a stale order never outlives the save it was for.
   if (pending !== null && shownPending === null) setPending(null);
@@ -115,17 +119,34 @@ export function EnvironmentRoutesList({
               environment: environment.label,
             })}
           >
-            {routes.map((route, index) => (
-              <SortableRouteRow
-                key={connectionRouteId(route.target)}
-                route={route}
-                position={index + 1}
-                inUse={connectionRouteId(route.target) === activeRouteId}
-                refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
-                removable={canRemoveRoute(routes, route)}
-                onRemove={() => void confirmRemove(route)}
-              />
-            ))}
+            {routes.map((route, index) => {
+              const profile = Option.getOrNull(route.profile);
+              const editableSshRoute =
+                canEditSsh &&
+                route.target._tag === "SshConnectionTarget" &&
+                profile?._tag === "SshConnectionProfile"
+                  ? {
+                      environmentId: environment.environmentId,
+                      environmentLabel: environment.label,
+                      connectionId: route.target.connectionId,
+                      target: profile.target,
+                    }
+                  : null;
+              return (
+                <SortableRouteRow
+                  key={connectionRouteId(route.target)}
+                  route={route}
+                  position={index + 1}
+                  inUse={connectionRouteId(route.target) === activeRouteId}
+                  refused={environment.refusedRouteIds.includes(connectionRouteId(route.target))}
+                  removable={canRemoveRoute(routes, route)}
+                  {...(editableSshRoute
+                    ? { onEdit: () => setEditingSshRoute(editableSshRoute) }
+                    : {})}
+                  onRemove={() => void confirmRemove(route)}
+                />
+              );
+            })}
           </ol>
         </SortableContext>
       </DndContext>
@@ -135,6 +156,7 @@ export function EnvironmentRoutesList({
           <T>Add route</T>
         </Button>
       </div>
+      <EditSshRouteDialog route={editingSshRoute} onClose={() => setEditingSshRoute(null)} />
     </div>
   );
 }
@@ -145,6 +167,7 @@ function SortableRouteRow({
   inUse,
   refused,
   removable,
+  onEdit,
   onRemove,
 }: {
   readonly route: ConnectionRoute;
@@ -152,6 +175,7 @@ function SortableRouteRow({
   readonly inUse: boolean;
   readonly refused: boolean;
   readonly removable: boolean;
+  readonly onEdit?: () => void;
   readonly onRemove: () => void;
 }) {
   const gt = useGT();
@@ -159,6 +183,11 @@ function SortableRouteRow({
   const id = connectionRouteId(route.target);
   const label = connectionRouteLabelText(route, messages);
   const address = connectionRouteAddress(route);
+  const sshProfile = Option.getOrNull(route.profile);
+  const sshTarget = sshProfile?._tag === "SshConnectionProfile" ? sshProfile.target : null;
+  const sshAuthSummary = [sshTarget?.identityFile, sshTarget?.certificateFile]
+    .filter((value): value is string => Boolean(value?.trim()))
+    .join(" · ");
   const {
     attributes,
     listeners,
@@ -195,6 +224,7 @@ function SortableRouteRow({
         {address !== null ? (
           <p className="truncate text-2xs text-muted-foreground">
             {address}
+            {sshAuthSummary ? ` · ${sshAuthSummary}` : ""}
             {isLearned(route) ? ` · ${gt("found automatically")}` : ""}
           </p>
         ) : null}
@@ -204,6 +234,26 @@ function SortableRouteRow({
           </p>
         ) : null}
       </div>
+      {onEdit ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              type="button"
+              variant="ghost-muted"
+              size="icon-xs"
+              aria-label={gt("Edit {route} route", { route: label })}
+              onClick={onEdit}
+            />
+          }
+          label={
+            <>
+              <T>Edit route</T>
+            </>
+          }
+        >
+          <PencilIcon className="size-3" />
+        </SharedTooltipTrigger>
+      ) : null}
       <button
         type="button"
         ref={setActivatorNodeRef}

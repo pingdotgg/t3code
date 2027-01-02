@@ -36,6 +36,20 @@ export const connectSshEnvironment = createRuntimeCommand(connectionAtomRuntime,
     ),
 });
 
+export const updateSshEnvironment = createRuntimeCommand(connectionAtomRuntime, {
+  label: "web:connection:update-ssh",
+  scheduler: onboardingScheduler,
+  concurrency: {
+    mode: "serial",
+    key: (input: ConnectionOnboarding.SshConnectionUpdateInput) =>
+      `${input.environmentId}:${input.connectionId}`,
+  },
+  execute: (input: ConnectionOnboarding.SshConnectionUpdateInput) =>
+    ConnectionOnboarding.ConnectionOnboarding.pipe(
+      Effect.flatMap((onboarding) => onboarding.updateSsh(input)),
+    ),
+});
+
 export const reachesEnvironment = createRuntimeCommand(connectionAtomRuntime, {
   label: "web:connection:reaches-environment",
   execute: (input: { readonly host: string; readonly environmentId: EnvironmentId }) =>

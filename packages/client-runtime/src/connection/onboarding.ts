@@ -44,7 +44,15 @@ import {
 import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
-import { connectionRoutes, routeEntry, sshTargetKey } from "./routes.ts";
+import { connectionRoutes, routeEntry } from "./routes.ts";
+import {
+  differentMachineError,
+  type SshConnectionUpdateInput,
+  updateSshConnection,
+} from "./sshOnboarding.ts";
+import { sshTargetKey } from "./sshTarget.ts";
+
+export type { SshConnectionUpdateInput };
 
 export interface PairingConnectionInput {
   readonly pairingUrl?: string;
@@ -83,6 +91,9 @@ export class ConnectionOnboarding extends Context.Service<
     readonly updateBearer: (
       input: BearerConnectionUpdateInput,
     ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
+    readonly updateSsh: (
+      input: SshConnectionUpdateInput,
+    ) => Effect.Effect<void, ConnectionAttemptError | Persistence.ConnectionPersistenceError>;
     /** Whether `host` answers this device as `environmentId`. Nothing is sent but the question. */
     readonly reaches: (input: {
       readonly host: string;
@@ -108,18 +119,6 @@ const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.reso
 
 function bearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
   return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
-}
-
-function differentMachineError(label: string) {
-  return new ConnectionBlockedError({
-    reason: "configuration",
-    ...translatableDetail(
-      msg(
-        "That address reaches {host}, a different machine. Add it as its own environment instead.",
-        { host: label },
-      ),
-    ),
-  });
 }
 
 export const preparePairingRegistration = Effect.fn(
@@ -417,6 +416,13 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ConnectionCredentialStore.ConnectionCredentialStore, credentials),
+    ),
+    updateSsh: Effect.fnUntraced(
+      function* (input) {
+        return yield* updateSshConnection(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ClientCapabilities.SshEnvironmentGateway, ssh),
     ),
     reaches: Effect.fnUntraced(
       function* (input) {

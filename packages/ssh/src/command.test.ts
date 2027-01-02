@@ -2,7 +2,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
@@ -12,8 +14,16 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { baseSshArgs, parseSshResolveOutput, remoteStateKey, runSshCommand } from "./command.ts";
-import { SshCommandError } from "./errors.ts";
+import {
+  baseSshArgs,
+  parseSshResolveOutput,
+  remoteStateKey,
+  resolveSshTarget,
+  runSshCommand,
+  targetConnectionKey,
+} from "./command.ts";
+import { raceWithPromptAwareTimeout, type SshAskpassBrokerHandle } from "./auth.ts";
+import { SshCommandError, SshInvalidTargetError } from "./errors.ts";
 
 const encoder = new TextEncoder();
 const isSshCommandError = Schema.is(SshCommandError);
@@ -101,28 +111,197 @@ describe("ssh command", () => {
     }),
   );
 
-  // Remote servers store state under this key, so it must not change across releases.
-  it.effect("derives a stable remote state key", () =>
+  it.effect(
+    "passes identityFile, IdentitiesOnly=yes, and quoted CertificateFile in baseSshArgs",
+    () =>
+      Effect.sync(() => {
+        assert.deepEqual(
+          baseSshArgs(
+            {
+              alias: "devbox",
+              hostname: "devbox",
+              username: "alice",
+              port: 2222,
+              identityFile: "/home/alice/my keys/id_ed25519.pem",
+              certificateFile: "/home/alice/my keys/id_ed25519-cert.pub",
+            },
+            { batchMode: "yes" },
+          ),
+          [
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "RemoteCommand=none",
+            "-o",
+            "RequestTTY=no",
+            "-p",
+            "2222",
+            "-i",
+            "/home/alice/my keys/id_ed25519.pem",
+            "-o",
+            "IdentitiesOnly=yes",
+            "-o",
+            'CertificateFile="/home/alice/my keys/id_ed25519-cert.pub"',
+          ],
+        );
+        // CertificateFile alone does not force IdentitiesOnly=yes so ssh-agent keys still match.
+        assert.deepEqual(
+          baseSshArgs(
+            {
+              alias: "devbox",
+              hostname: "devbox",
+              username: null,
+              port: null,
+              certificateFile: "~/.ssh/user-cert.pub",
+            },
+            { batchMode: "yes" },
+          ),
+          [
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "ConnectTimeout=10",
+            "-o",
+            "RemoteCommand=none",
+            "-o",
+            "RequestTTY=no",
+            "-o",
+            "CertificateFile=~/.ssh/user-cert.pub",
+          ],
+        );
+        // Backslashes and quotes are escaped for OpenSSH's argv_split() (Windows UNC/drive paths).
+        assert.include(
+          baseSshArgs(
+            {
+              alias: "devbox",
+              hostname: "devbox",
+              username: null,
+              port: null,
+              certificateFile: "\\\\server\\my share\\cert#1.pub",
+            },
+            { batchMode: "yes" },
+          ),
+          'CertificateFile="\\\\\\\\server\\\\my share\\\\cert#1.pub"',
+        );
+        assert.include(
+          baseSshArgs(
+            {
+              alias: "devbox",
+              hostname: "devbox",
+              username: null,
+              port: null,
+              certificateFile: "C:\\Users\\My User\\cert\\",
+            },
+            { batchMode: "yes" },
+          ),
+          'CertificateFile="C:\\\\Users\\\\My User\\\\cert\\\\"',
+        );
+      }),
+  );
+
+  it.effect("rejects control characters in identityFile and certificateFile", () =>
     Effect.gen(function* () {
-      assert.equal(
-        yield* remoteStateKey({
+      const badIdentity = yield* runSshCommand({
+        alias: "devbox",
+        hostname: "devbox",
+        username: null,
+        port: null,
+        identityFile: "/tmp/key\nProxyCommand=evil",
+      }).pipe(Effect.flip);
+      assert.instanceOf(badIdentity, SshInvalidTargetError);
+
+      const badCert = yield* runSshCommand({
+        alias: "devbox",
+        hostname: "devbox",
+        username: null,
+        port: null,
+        certificateFile: "/tmp/cert\0bad",
+      }).pipe(Effect.flip);
+      assert.instanceOf(badCert, SshInvalidTargetError);
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("passes username and auth files into ssh -G when resolving targets", () => {
+    const spawned: Array<ReadonlyArray<string>> = [];
+    const spawner = ChildProcessSpawner.make((command) => {
+      if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
+      return Effect.succeed(
+        ChildProcessSpawner.makeHandle({
+          pid: ChildProcessSpawner.ProcessId(123),
+          stdout: Stream.make(encoder.encode("hostname 10.1.2.3\nuser deploy\nport 2222\n")),
+          stderr: Stream.empty,
+          all: Stream.empty,
+          exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+          exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+          isRunning: Effect.succeed(false),
+          kill: () => Effect.void,
+          stdin: Sink.drain,
+          getInputFd: () => Sink.drain,
+          getOutputFd: () => Stream.empty,
+          unref: Effect.succeed(Effect.void),
+        }),
+      );
+    });
+    return resolveSshTarget({
+      alias: "mybox",
+      username: "deploy",
+      port: null,
+      identityFile: "~/.ssh/deploy.pem",
+      certificateFile: "~/.ssh/deploy-cert.pub",
+    }).pipe(
+      Effect.map((resolved) => {
+        assert.deepEqual(resolved, {
+          alias: "mybox",
+          hostname: "10.1.2.3",
+          username: "deploy",
+          port: 2222,
+          identityFile: "~/.ssh/deploy.pem",
+          certificateFile: "~/.ssh/deploy-cert.pub",
+        });
+        assert.include(spawned[0] ?? [], "deploy@mybox");
+        assert.include(spawned[0] ?? [], "-G");
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
+      ),
+    );
+  });
+
+  // Remote servers store state under this key, so it must not change across releases.
+  it.effect(
+    "derives a stable remote state key while distinguishing auth files in targetConnectionKey",
+    () =>
+      Effect.gen(function* () {
+        const baseTarget = {
           alias: "devbox",
           hostname: "devbox.example.com",
           username: "julius",
           port: 2222,
-        }),
-        "711bc738002d72fd",
-      );
-      assert.equal(
-        yield* remoteStateKey({
-          alias: "fixture",
-          hostname: "fixture",
-          username: null,
-          port: null,
-        }),
-        "326264c4f08c8a0c",
-      );
-    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+        };
+        const withKey = {
+          ...baseTarget,
+          identityFile: "~/.ssh/id_alt",
+          certificateFile: "~/.ssh/id_alt-cert.pub",
+        };
+        assert.equal(yield* remoteStateKey(baseTarget), "711bc738002d72fd");
+        assert.equal(yield* remoteStateKey(withKey), "711bc738002d72fd");
+        assert.notEqual(targetConnectionKey(baseTarget), targetConnectionKey(withKey));
+        assert.equal(
+          yield* remoteStateKey({
+            alias: "fixture",
+            hostname: "fixture",
+            username: null,
+            port: null,
+          }),
+          "326264c4f08c8a0c",
+        );
+      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.live.each([
@@ -294,6 +473,44 @@ describe("ssh command", () => {
       assert.equal(failure.stderr, "REMOTE: waiting for archive extraction\n");
     }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner)));
   });
+
+  it.effect(
+    "pauses command timeout while an interactive askpass prompt is waiting on the user",
+    () =>
+      Effect.gen(function* () {
+        let prompting = true;
+        let completedPrompts = 0;
+        const promptDone = Deferred.makeUnsafe<void>();
+        const commandDone = Deferred.makeUnsafe<string>();
+        const askpass: SshAskpassBrokerHandle = {
+          url: "http://127.0.0.1:1/askpass",
+          token: "test",
+          attachStderrReader: () => undefined,
+          isPrompting: () => prompting,
+          completedPromptCount: () => completedPrompts,
+          waitWhilePrompting: Deferred.await(promptDone),
+          commitSecrets: () => undefined,
+          getState: () => ({ promptError: null, promptedCount: 1, usedCachedKeys: new Set() }),
+        };
+
+        const fiber = yield* raceWithPromptAwareTimeout(
+          Deferred.await(commandDone),
+          1_000,
+          askpass,
+        ).pipe(Effect.forkChild);
+
+        yield* TestClock.adjust("5 seconds");
+        assert.isUndefined(fiber.pollUnsafe());
+
+        prompting = false;
+        completedPrompts = 1;
+        Deferred.doneUnsafe(promptDone, Exit.void);
+        Deferred.doneUnsafe(commandDone, Exit.succeed("connected"));
+
+        const outcome = yield* Fiber.join(fiber);
+        assert.equal(outcome._tag === "Some" ? outcome.value : null, "connected");
+      }),
+  );
 
   const changedKeyStderr =
     "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n" +

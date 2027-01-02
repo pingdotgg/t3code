@@ -9,6 +9,7 @@ import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import type { ConnectionTarget, SupervisorConnectionState } from "./model.ts";
 import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
+import { formatSshTargetDestination } from "./sshTarget.ts";
 
 export type EnvironmentConnectionPhase =
   | "available"
@@ -212,7 +213,7 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
         : null;
     case "SshConnectionTarget":
       return Option.isSome(entry.profile) && entry.profile.value._tag === "SshConnectionProfile"
-        ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
+        ? formatSshTargetDestination(entry.profile.value.target)
         : null;
   }
 }

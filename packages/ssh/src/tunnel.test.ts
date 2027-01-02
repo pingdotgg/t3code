@@ -16,6 +16,7 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1089,17 +1090,17 @@ describe("ssh tunnel scripts", () => {
         if (resumed) yield* manager.markTunnelsUnverified;
         const reconnect = yield* Effect.forkChild(manager.ensureEnvironment(result.success.target));
         yield* Deferred.await(reconnectProbed);
-        yield* TestClock.adjust(Duration.seconds(60));
+        yield* TestClock.adjust(Duration.seconds(6));
         const outcome = yield* Effect.raceFirst(
-          Fiber.join(reconnect).pipe(Effect.map((environment) => environment.httpBaseUrl)),
           Deferred.await(forwardReplaced).pipe(Effect.as("replaced the forward")),
+          Fiber.join(reconnect).pipe(Effect.map((environment) => environment.httpBaseUrl)),
         );
         const replaced = serverGone || resumed;
         assert.equal(outcome, replaced ? "replaced the forward" : result.success.httpBaseUrl);
         if (serverGone) {
           assert.deepEqual(forwardPorts, [
-            "41773:127.0.0.1:3773",
-            `${portTaken ? 41774 : 41773}:127.0.0.1:3773`,
+            "127.0.0.1:41773:127.0.0.1:3773",
+            `127.0.0.1:${portTaken ? 41774 : 41773}:127.0.0.1:3773`,
           ]);
           yield* TestClock.adjust(Duration.seconds(60));
           const restored = yield* Fiber.join(reconnect);
@@ -1167,19 +1168,20 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect("reconnects a saved alias through the port its ssh config names now", () =>
+  it.effect("reconnects a saved alias through the port and user its ssh config names now", () =>
     Effect.gen(function* () {
       let configPort = 53_791;
-      const tunnelPorts: Array<string | undefined> = [];
+      let configUser = "developer";
+      const tunnelArgs: Array<ReadonlyArray<string>> = [];
       const spawner = ChildProcessSpawner.make((command) => {
         const args = commandArgs(command);
         if (args.includes("-G")) {
           return Effect.succeed(
-            makeSuccessfulProcess(`hostname 127.0.0.1\nuser developer\nport ${configPort}\n`),
+            makeSuccessfulProcess(`hostname 127.0.0.1\nuser ${configUser}\nport ${configPort}\n`),
           );
         }
         if (args.includes("-N")) {
-          tunnelPorts.push(args[args.indexOf("-p") + 1]);
+          tunnelArgs.push(args);
           return Effect.succeed(makeRunningProcess(() => undefined));
         }
         return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
@@ -1201,11 +1203,25 @@ describe("ssh tunnel scripts", () => {
           username: null,
           port: null,
         });
-        // The VM restarts on a new port; the client reconnects with the target it saved.
+        assert.isNull(added.target.port);
+        assert.isNull(added.target.username);
+        // The VM restarts on a new port and user; the client reconnects with the target it saved.
         yield* manager.disconnectEnvironment(added.target);
         configPort = 53_812;
+        configUser = "ubuntu";
         yield* manager.ensureEnvironment(added.target);
-        assert.deepStrictEqual(tunnelPorts, ["53791", "53812"]);
+        assert.deepStrictEqual(
+          tunnelArgs.map((args) => args[args.indexOf("-p") + 1]),
+          ["53791", "53812"],
+        );
+        assert.deepStrictEqual(
+          tunnelArgs.map((args) => args.at(-1)),
+          ["developer@lima-sandbox", "ubuntu@lima-sandbox"],
+        );
+        for (const args of tunnelArgs) {
+          assert.include(args, "ClearAllForwardings=no");
+          assert.match(args[args.indexOf("-L") + 1] ?? "", /^127\.0\.0\.1:\d+:127\.0\.0\.1:3773$/u);
+        }
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
   );
@@ -1265,45 +1281,106 @@ describe("ssh tunnel scripts", () => {
     }),
   );
 
-  it.effect.each([
+  it.live.each([
     {
       name: "does not ask for a password when the agent cannot sign an accepted key",
-      stderr:
-        'sign_and_send_pubkey: signing failed for ED25519 "/home/julius/.ssh/id_ed25519" from agent: communication with agent failed\r\n' +
-        "julius@devbox: Permission denied (publickey,password).\r\n",
+      preAskpassStderr:
+        'sign_and_send_pubkey: signing failed for ED25519 "/home/julius/.ssh/id_ed25519" from agent: communication with agent failed\r\n',
+      askpassPrompt: "julius@devbox's password: ",
+      finalStderr: "julius@devbox: Permission denied (publickey,password).\r\n",
       expectedPromptAttempts: [],
     },
     {
       name: "asks for a password when signing failure has no agent provenance",
-      stderr:
-        'sign_and_send_pubkey: signing failed for ED25519-CERT "key-cert.pub": agent refused operation\n' +
-        "julius@devbox: Permission denied (publickey,password).\n",
+      preAskpassStderr:
+        'sign_and_send_pubkey: signing failed for ED25519-CERT "key-cert.pub": agent refused operation\n',
+      askpassPrompt: "julius@devbox's password: ",
+      finalStderr: "julius@devbox: Permission denied (publickey,password).\n",
       expectedPromptAttempts: [1],
     },
     {
       name: "does not ask for a password when the host key cannot be verified",
-      stderr: "Host key verification failed.\r\n",
+      preAskpassStderr: "",
+      askpassPrompt:
+        "The authenticity of host 'devbox' can't be established.\nAre you sure you want to continue connecting (yes/no/[fingerprint])?",
+      finalStderr: "Host key verification failed.\r\n",
+      expectedPromptAttempts: [],
+    },
+    {
+      name: "does not ask for a password when a key-only server fails with bad key permissions",
+      preAskpassStderr:
+        'WARNING: UNPROTECTED PRIVATE KEY FILE!\nLoad key "/home/julius/.ssh/id_ed25519": bad permissions\n',
+      askpassPrompt: null,
+      finalStderr: "julius@devbox: Permission denied (publickey).\r\n",
       expectedPromptAttempts: [],
     },
     {
       name: "asks for a password when the server rejects every key",
-      stderr: "julius@devbox: Permission denied (publickey,password).\r\n",
+      preAskpassStderr: "",
+      askpassPrompt: "julius@devbox's password: ",
+      finalStderr: "julius@devbox: Permission denied (publickey,password).\r\n",
       expectedPromptAttempts: [1],
     },
-  ])("$name", ({ stderr, expectedPromptAttempts }) =>
+  ])("$name", ({ preAskpassStderr, askpassPrompt, finalStderr, expectedPromptAttempts }) =>
     Effect.gen(function* () {
       const promptAttempts: Array<number> = [];
-      const spawner = ChildProcessSpawner.make((command) =>
-        Effect.succeed(
-          commandArgs(command).includes("-G")
-            ? makeSuccessfulProcess("")
-            : {
-                ...makeSuccessfulProcess(""),
-                exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
-                stderr: Stream.make(new TextEncoder().encode(stderr)),
-              },
-        ),
-      );
+      const seenPrompts: Array<string> = [];
+      const fullStderr = `${preAskpassStderr}${finalStderr}`;
+      const spawner = ChildProcessSpawner.make((command) => {
+        if (commandArgs(command).includes("-G")) {
+          return Effect.succeed(makeSuccessfulProcess(""));
+        }
+        const env = command._tag === "StandardCommand" ? command.options.env : undefined;
+        const askpassUrl = env?.T3_SSH_ASKPASS_URL;
+        const askpassToken = env?.T3_SSH_ASKPASS_TOKEN;
+        const preStderrEmitted = Deferred.makeUnsafe<void>();
+        const askpassDone = Deferred.makeUnsafe<void>();
+        const stderrStream = Stream.concat(
+          Stream.fromEffect(
+            Effect.sync(() => {
+              Deferred.doneUnsafe(preStderrEmitted, Exit.void);
+              return new TextEncoder().encode(preAskpassStderr);
+            }),
+          ),
+          Stream.fromEffect(
+            Deferred.await(askpassDone).pipe(Effect.as(new TextEncoder().encode(finalStderr))),
+          ),
+        );
+        const runAskpass =
+          askpassPrompt !== null && typeof askpassUrl === "string"
+            ? Deferred.await(preStderrEmitted).pipe(
+                Effect.andThen(Effect.yieldNow),
+                Effect.andThen(
+                  Effect.callback<void>((resume) => {
+                    const body = JSON.stringify({ prompt: askpassPrompt });
+                    const req = NodeHttp.request(
+                      askpassUrl,
+                      {
+                        method: "POST",
+                        headers: {
+                          "content-type": "application/json",
+                          "content-length": Buffer.byteLength(body),
+                          authorization: `Bearer ${typeof askpassToken === "string" ? askpassToken : ""}`,
+                        },
+                      },
+                      (res) => {
+                        res.resume();
+                        res.on("end", () => resume(Effect.void));
+                      },
+                    );
+                    req.on("error", () => resume(Effect.void));
+                    req.end(body);
+                  }),
+                ),
+                Effect.ensuring(Effect.sync(() => Deferred.doneUnsafe(askpassDone, Exit.void))),
+              )
+            : Effect.sync(() => Deferred.doneUnsafe(askpassDone, Exit.void));
+        return Effect.succeed({
+          ...makeSuccessfulProcess(""),
+          exitCode: runAskpass.pipe(Effect.as(ChildProcessSpawner.ExitCode(255))),
+          stderr: stderrStream,
+        });
+      });
       const layer = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -1317,6 +1394,7 @@ describe("ssh tunnel scripts", () => {
             request: (request) =>
               Effect.sync(() => {
                 promptAttempts.push(request.attempt);
+                seenPrompts.push(request.prompt);
                 return null;
               }),
           }),
@@ -1339,14 +1417,134 @@ describe("ssh tunnel scripts", () => {
           if (expectedPromptAttempts.length === 0) {
             assert.instanceOf(result.failure, SshCommandError);
             if (isSshCommandError(result.failure)) {
-              assert.equal(result.failure.stderr, stderr);
+              assert.equal(result.failure.stderr, fullStderr);
             }
           } else {
             assert.instanceOf(result.failure, SshPasswordPromptError);
+            assert.equal(seenPrompts[0], askpassPrompt?.trim());
           }
         }
       }).pipe(Effect.provide(layer), Effect.scoped);
     }),
+  );
+
+  it.live(
+    "does not cache a failed password and keeps diagnostic remote log tail non-interactive",
+    () =>
+      Effect.gen(function* () {
+        const target = { alias: "devbox", hostname: "devbox", username: "alice", port: 2222 };
+        const prompted: Array<number> = [];
+        const seenLogTailBatchModes: Array<string> = [];
+        const receivedSecrets: Array<string> = [];
+        const answers = ["wrong-pw", "good-pw"];
+        let launchCalls = 0;
+
+        const askBroker = (url: string, token: string, prompt: string) =>
+          Effect.callback<string>((resume) => {
+            const body = JSON.stringify({ prompt });
+            const req = NodeHttp.request(
+              url,
+              {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "content-length": Buffer.byteLength(body),
+                  authorization: `Bearer ${token}`,
+                },
+              },
+              (res) => {
+                const chunks: Array<Buffer> = [];
+                res.on("data", (chunk: Buffer) => chunks.push(chunk));
+                res.on("end", () => resume(Effect.succeed(Buffer.concat(chunks).toString("utf8"))));
+              },
+            );
+            req.on("error", () => resume(Effect.succeed("")));
+            req.end(body);
+          });
+
+        const spawner = ChildProcessSpawner.make((command) => {
+          const args = commandArgs(command);
+          if (args.includes("-G")) {
+            return Effect.succeed(
+              makeSuccessfulProcess("hostname devbox\nuser alice\nport 2222\n"),
+            );
+          }
+          const env = command._tag === "StandardCommand" ? command.options.env : undefined;
+          const askpassUrl = env?.T3_SSH_ASKPASS_URL;
+          const askpassToken =
+            typeof env?.T3_SSH_ASKPASS_TOKEN === "string" ? env.T3_SSH_ASKPASS_TOKEN : "";
+          if (args.includes("-N")) {
+            // Force tunnel failure to exercise diagnostic readRemoteServerLogTail.
+            return Effect.succeed({
+              ...makeSuccessfulProcess(""),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(255)),
+              stderr: Stream.make(new TextEncoder().encode("forward failed\n")),
+            });
+          }
+          if (args.slice(-2).join(" ") === "sh -s") {
+            seenLogTailBatchModes.push(args.includes("BatchMode=yes") ? "yes" : "no");
+            assert.isUndefined(askpassUrl);
+            return Effect.succeed(makeSuccessfulProcess("server log line\n"));
+          }
+          launchCalls += 1;
+          if (launchCalls === 1 && typeof askpassUrl === "string") {
+            return Effect.succeed({
+              ...makeSuccessfulProcess(""),
+              exitCode: askBroker(askpassUrl, askpassToken, "alice@devbox's password:").pipe(
+                Effect.tap((secret) => Effect.sync(() => receivedSecrets.push(secret))),
+                Effect.as(ChildProcessSpawner.ExitCode(255)),
+              ),
+              stderr: Stream.make(new TextEncoder().encode("Permission denied (password).\n")),
+            });
+          }
+          if (launchCalls === 2 && typeof askpassUrl === "string") {
+            return Effect.succeed({
+              ...makeSuccessfulProcess('{"remotePort":3773}\n'),
+              exitCode: askBroker(askpassUrl, askpassToken, "alice@devbox's password:").pipe(
+                Effect.tap((secret) => Effect.sync(() => receivedSecrets.push(secret))),
+                Effect.as(ChildProcessSpawner.ExitCode(0)),
+              ),
+            });
+          }
+          return Effect.succeed(makeSuccessfulProcess('{"remotePort":3773}\n'));
+        });
+
+        const layer = Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.never),
+          ),
+          Layer.succeed(NetService.NetService, testNetService),
+          Layer.succeed(
+            SshAuth.SshPasswordPrompt,
+            SshAuth.SshPasswordPrompt.of({
+              isAvailable: true,
+              request: (request) =>
+                Effect.sync(() => {
+                  prompted.push(request.attempt);
+                  return answers.shift() ?? null;
+                }),
+            }),
+          ),
+          SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        );
+
+        yield* Effect.gen(function* () {
+          const manager = yield* SshTunnel.SshEnvironmentManager;
+          const first = yield* Effect.result(manager.ensureEnvironment(target));
+          assert.isTrue(Result.isFailure(first));
+
+          // Second attempt must prompt fresh ("good-pw"), NOT replay "wrong-pw" from cache.
+          const second = yield* Effect.result(manager.ensureEnvironment(target));
+          assert.isTrue(Result.isFailure(second));
+          assert.deepEqual(receivedSecrets, ["wrong-pw", "good-pw"]);
+          assert.deepEqual(prompted, [1, 1]);
+          assert.deepEqual(seenLogTailBatchModes, ["yes"]);
+        }).pipe(Effect.provide(layer), Effect.scoped);
+      }),
   );
 
   it.effect.each(["local tunnel", "remote server"] as const)(

@@ -19,10 +19,12 @@ export function filterDiscoveredSshHosts(
   const substringMatches: Array<DesktopDiscoveredSshHost> = [];
   for (const host of hosts) {
     const alias = host.alias.toLowerCase();
-    if (alias.startsWith(normalizedQuery)) {
+    const withPort = host.port !== null ? `${alias}:${host.port}` : alias;
+    if (alias.startsWith(normalizedQuery) || withPort.startsWith(normalizedQuery)) {
       prefixMatches.push(host);
     } else if (
       alias.includes(normalizedQuery) ||
+      withPort.includes(normalizedQuery) ||
       host.hostname.toLowerCase().includes(normalizedQuery)
     ) {
       substringMatches.push(host);

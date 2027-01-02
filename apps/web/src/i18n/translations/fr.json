@@ -13851,5 +13851,34 @@
   "e778ce013082a914": "Saisissez un préfixe CIDR de 0 à 32.",
   "ca1cde4491baecea": "Saisissez un masque de sous-réseau IPv4 contigu.",
   "fbe5aeddb15d3350": "Stockage de données",
-  "c834ff186b9292a2": "Calculateur de sous-réseau"
+  "c834ff186b9292a2": "Calculateur de sous-réseau",
+  "571f1bfc8bdd3f1b": "Only saved SSH routes can be edited.",
+  "5cb758765cb87b15": "This environment already has an SSH route for that host.",
+  "ed8a61ff34129617": "SSH key passphrase required",
+  "ff6e99a45510c904": [
+    "Enter the passphrase for your SSH private key to connect to",
+    " ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "k": "_gt_value_2",
+        "v": "v"
+      }
+    },
+    ". AgentVela passes your response to the local SSH process and keeps it in memory to reuse for this host. AgentVela does not write it to disk."
+  ],
+  "aac96e500dbbc4d6": "Add the key to your SSH agent with ssh-add to avoid entering the passphrase again.",
+  "8e8fd9a8cd025b36": "SSH private key path is invalid.",
+  "cc7ff9f3a2cbd427": "SSH certificate path is invalid.",
+  "3da1092c91dd06e6": "SSH route updated",
+  "3b63391745c7f05b": "{environment} now connects via SSH {host}.",
+  "8140af7761325dee": "Update the SSH connection details for {environment}.",
+  "d8e80f5458275368": "Edit SSH route",
+  "20b9d0e0088044a0": "Edit {route} route",
+  "842c89d5b0d19821": "Edit route",
+  "94603665ffcc457c": "Private key (IdentityFile)",
+  "442c3fe99ebfa61c": "Certificate (CertificateFile)",
+  "1d03fdeacf519d1c": "Optional. Leave blank to use your SSH config or agent."
 }
