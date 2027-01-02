@@ -1,3 +1,4 @@
+import { clockOptions } from "@t3tools/client-runtime/clock-format";
 import {
   webhookSignatureIncomplete,
   webhookSignatureSummary,
@@ -195,6 +196,7 @@ function formatTime(value: string): string {
     hour: "numeric",
     minute: "2-digit",
     timeZone: "UTC",
+    ...clockOptions(),
   });
 }
 
@@ -203,7 +205,11 @@ function formatRunAtDate(value: Date): string {
 }
 
 function formatRunAtTime(value: Date): string {
-  return value.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return value.toLocaleTimeString([], {
+    hour: "numeric",
+    minute: "2-digit",
+    ...clockOptions(),
+  });
 }
 
 function timePickerValue(value: string): Date {

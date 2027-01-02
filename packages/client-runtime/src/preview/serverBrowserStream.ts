@@ -215,6 +215,19 @@ export const previewStreamModifiers = (event: {
   (event.shiftKey ? 8 : 0);
 
 /**
+ * The key to send for an event. A layout without Latin letters types its own on Ctrl or Cmd
+ * shortcuts (Russian Ctrl+V is "м"), so select all, copy, paste, cut and undo use the letter of
+ * the key's position. Any other key is what the layout typed.
+ */
+export const previewStreamKey = (event: ShortcutEventLike): string =>
+  (event.ctrlKey !== event.metaKey &&
+  !event.altKey &&
+  /^[\p{L}\p{M}]+$/u.test(event.key) &&
+  !/\p{Script=Latin}/u.test(event.key)
+    ? event.code?.match(/^Key([ACVXZ])$/)?.[1]?.toLowerCase()
+    : undefined) ?? event.key;
+
+/**
  * Whether a key held with Ctrl or Cmd would edit the hidden input that forwards keys to the page.
  * That edit puts the input's sentinel in its undo history, and undo then types it into the page.
  */

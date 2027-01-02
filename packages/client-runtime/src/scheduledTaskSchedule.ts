@@ -8,7 +8,7 @@ import {
 } from "@t3tools/contracts/scheduledTask";
 import { type M, msg } from "gt-i18n";
 
-import { toAsciiDigits } from "./asciiDigits.ts";
+import { toAsciiDecimal, toAsciiDigits } from "./asciiDigits.ts";
 import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
@@ -92,7 +92,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
 }
 
 export function parseIntervalMinutes(value: string): number {
-  return Number(toAsciiDigits(value.trim()).replace(/[,\u066b]/, "."));
+  return Number(toAsciiDecimal(value));
 }
 
 export const WEBHOOK_SIGNATURE_ENCODINGS = ["hex", "base64"] as const;

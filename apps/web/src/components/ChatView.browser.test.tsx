@@ -27,6 +27,7 @@ import type {
   DesktopSnapShotId,
 } from "@t3tools/contracts/ipc";
 import {
+  missingWorkspaceMessage,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -94,11 +95,13 @@ import {
   answerRpc,
   dispatchedCommands,
   finishThread,
+  startThread,
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -1072,6 +1075,51 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   await vi.waitFor(() =>
     expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
   );
+});
+
+it("picks several suggestions in a thread pop-out while the main window draws no frames", async () => {
+  const thread = threadWithHistory("file-suggestions-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _search = answerRpc(WS_METHODS.projectsSearchEntries, () =>
+    Effect.succeed({
+      entries: ["a.ts", "b.ts"].map((path) => ({ path, kind: "file" })),
+      truncated: false,
+    }),
+  );
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popout = threadPopoutWindow(threadRef)!.document;
+  const editor = await vi.waitFor(() => {
+    const element = popout.querySelector<HTMLElement>('[contenteditable="true"]');
+    expect(element).not.toBeNull();
+    return element!;
+  });
+  const pick = async (file: string) => {
+    await act(async () => {
+      editor.focus();
+      popout.getSelection()!.selectAllChildren(editor);
+      popout.getSelection()!.collapseToEnd();
+    });
+    await act(async () => {
+      popout.execCommand("insertText", false, " @");
+    });
+    const option = await vi.waitFor(() => {
+      const row = popout.querySelector<HTMLElement>(`[data-composer-item-id="path:file:${file}"]`);
+      expect(row).not.toBeNull();
+      return row!;
+    });
+    await act(async () => option.click());
+  };
+
+  // A Wayland compositor sends no frames to a window on a hidden workspace.
+  using _frames = stubGlobal("requestAnimationFrame", () => 0);
+  await pick("a.ts");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[a.ts](a.ts)"));
+  await pick("b.ts");
+  await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[b.ts](b.ts)"));
 });
 
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {
@@ -2171,6 +2219,62 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
 
+it("a side chat with a missing folder offers no project-less move on a server that refuses it", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-missing-folder", 1);
+  const history = threadWithHistory("side-missing-folder", 1);
+  const run = history.runs[0]!;
+  const sideChat: FakeThread = {
+    ...history,
+    sideChatOf: parent.id,
+    runs: [{ ...run, status: "failed" }],
+    items: [
+      history.items[0]!,
+      {
+        id: TurnItemId.make("side-missing-folder-error"),
+        threadId: history.id,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: null,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        updatedAt: run.requestedAt,
+        type: "error",
+        failure: {
+          class: "provider_error",
+          message: missingWorkspaceMessage("/workspace/render"),
+          code: null,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  // Server 0.1.18 advertises threadWorkspaceMoves but refuses "scratch" for every side chat.
+  using _environment = installFakeEnvironment([parent, sideChat], { threadWorkspaceMoves: true });
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByRole("button", { name: "Change project folder" })).toBeVisible();
+  // regression: #71690
+  await expect
+    .element(pane.getByRole("button", { name: "Continue without project" }))
+    .not.toBeInTheDocument();
+});
+
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-draft", 1);
@@ -2376,6 +2480,85 @@ it("a captain's thread list counts the thread moved to it, not that thread's old
   const list = page.getByTestId("captain-threads");
   await expect.element(list.getByText("Thread moved")).toBeVisible();
   await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
+});
+
+// regression: #71667
+it("a captain's turn end is announced, and its steps are not at the default level", async () => {
+  const history = threadWithHistory("heard-captain", 1);
+  const captain = {
+    ...history,
+    captain: true as const,
+    working: true as const,
+    runs: [{ ...history.runs[0]!, status: "running" as const, completedAt: null }],
+  };
+  using _environment = installFakeEnvironment([captain]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-captain-status=working]")).not.toBeNull(),
+  );
+  const event = {
+    threadId: captain.id,
+    occurredAt: history.items[0]!.updatedAt,
+  };
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("event-step"),
+    type: "turn-item.updated",
+    payload: {
+      ...history.items[0]!,
+      id: TurnItemId.make("step"),
+      ordinal: 2,
+      status: "running",
+      completedAt: null,
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__t3_thread_send",
+      input: { threadId: "worker", message: "Add tests" },
+    } as never,
+  } as never);
+  const step = page.getByText("Messaging a thread", { exact: true });
+  await expect.element(step).toBeVisible();
+  expect
+    .soft(step.element().closest("[role=status], [aria-live]"), "the step is in a live region")
+    .toBeNull();
+
+  pushThreadEvent({
+    ...event,
+    id: EventId.make("event-run"),
+    type: "run.updated",
+    payload: history.runs[0]!,
+  } as never);
+  finishThread(captain.id);
+  await expect.element(step).not.toBeInTheDocument();
+  await vi.waitFor(() =>
+    expect(
+      [...document.querySelectorAll("[aria-live=polite]")].map((region) => region.textContent),
+    ).toContain("Done"),
+  );
+});
+
+it("a group folded in a captain's thread list stays folded while its threads start and finish", async () => {
+  const captain = { ...threadWithHistory("folding-captain", 1), captain: true as const };
+  const [finished, next] = ["finished", "next"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: captain.id,
+  }));
+  using _environment = installFakeEnvironment([captain, finished!, next!]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  const done = list.getByRole("button", { name: /^Done/ });
+  await expect.element(done).toHaveAttribute("aria-expanded", "true");
+  await done.click();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  startThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).toBeVisible();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  finishThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).not.toBeInTheDocument();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
 });
 
 it("a captain's thread search can still be closed once a nested thread ends and the list gets short", async () => {

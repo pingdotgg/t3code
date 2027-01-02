@@ -44,7 +44,8 @@ export function useScopedSettingSource(keys: readonly (keyof ServerSettings)[]) 
   return scopedSettingsSource(targets, keys);
 }
 
-function useRunScopedPlan() {
+/** Saves planned changes, and says which environments did not save. */
+export function useRunScopedPlan() {
   const m = useMessages();
   return (
     environments: Parameters<typeof saveScopedSettings>[0],

@@ -2913,7 +2913,7 @@ const make = Effect.gen(function* () {
     const waited = yield* restore(
       waitForTask(scope, taskId, timeoutMs).pipe(
         Effect.raceFirst(
-          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId), Option.none()),
+          Effect.as(threadManagement.awaitUserSteer(scope.thread.threadId, taskId), Option.none()),
         ),
       ),
     ).pipe(
@@ -3565,7 +3565,7 @@ const make = Effect.gen(function* () {
             // Closing leaves an answered card as it is, so the loop above still reads the answer.
             Effect.raceFirst(
               threadManagement
-                .awaitUserSteer(threadId)
+                .awaitUserSteer(threadId, null)
                 .pipe(Effect.andThen(closeCard), Effect.andThen(Effect.never)),
             ),
             Effect.timeoutOption(
@@ -5031,7 +5031,7 @@ const make = Effect.gen(function* () {
           timeoutMs,
           ...(scope.thread === undefined
             ? {}
-            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId) }),
+            : { giveUp: threadManagement.awaitUserSteer(scope.thread.threadId, input.threadId) }),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })

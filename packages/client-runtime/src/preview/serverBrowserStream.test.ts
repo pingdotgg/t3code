@@ -4,6 +4,7 @@ import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts/previe
 
 import {
   createPreviewStreamClient,
+  previewStreamKey,
   previewStreamShortcutEditsInput,
   type PreviewStreamControl,
 } from "./serverBrowserStream.ts";
@@ -266,6 +267,22 @@ describe("preview stream downloads", () => {
       sizeBytes: 3,
       url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
     });
+  });
+});
+
+describe("previewStreamKey", () => {
+  it.each([
+    { layout: "Russian", key: "м", code: "KeyV", sent: "v" },
+    { layout: "Hindi", key: "\u0902", code: "KeyX", sent: "x" },
+    { layout: "Russian", key: "к", code: "KeyR", sent: "к" },
+    { layout: "Turkish F", key: "ö", code: "KeyX", sent: "ö" },
+    { layout: "Dvorak", key: ";", code: "KeyZ", sent: ";" },
+  ])("sends $sent for Ctrl+$key on the $layout layout", ({ key, code, sent }) => {
+    const event = { key, code, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false };
+    expect(previewStreamKey(event)).toBe(sent);
+    // Typed text and AltGr characters stay what the layout typed.
+    expect(previewStreamKey({ ...event, ctrlKey: false })).toBe(key);
+    expect(previewStreamKey({ ...event, altKey: true })).toBe(key);
   });
 });
 

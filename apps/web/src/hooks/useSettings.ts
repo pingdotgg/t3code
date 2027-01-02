@@ -56,6 +56,10 @@ import { useTheme } from "./useTheme";
 import { type M, mSource, useMessages, msg } from "gt-react";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  applyPendingScopedWrites,
+  pendingScopedWritesAtom,
+} from "@t3tools/client-runtime/state/scoped-settings-writer";
 import { saveEnvironmentSettings } from "~/state/settingsWriter";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
@@ -584,6 +588,24 @@ export function useEnvironmentSettings<T = UnifiedSettings>(
 ): T {
   const serverSettings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   return useMergedSettings(serverSettings ?? DEFAULT_SERVER_SETTINGS, selector);
+}
+
+/** One environment's server settings with the saves still on their way, for what a control shows. */
+export function useShownServerSettings(environmentId: EnvironmentId): ServerSettings {
+  const settings =
+    useAtomValue(serverEnvironment.settingsValueAtom(environmentId)) ?? DEFAULT_SERVER_SETTINGS;
+  const [shown] = applyPendingScopedWrites(
+    [
+      {
+        environmentId,
+        label: environmentId,
+        connection: { phase: "connected" as const },
+        serverConfig: { settings },
+      },
+    ],
+    useAtomValue(pendingScopedWritesAtom),
+  );
+  return shown?.serverConfig.settings ?? settings;
 }
 
 export function usePersistEnvironmentProviderInstanceMutation(environmentId: EnvironmentId) {
