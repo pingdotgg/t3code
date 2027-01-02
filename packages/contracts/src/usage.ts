@@ -23,6 +23,7 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
   "githubCopilot",
+  "external",
 ]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
 
@@ -105,6 +106,8 @@ export type UsageSourceStatus = typeof UsageSourceStatus.Type;
 export const UsageSource = Schema.Struct({
   fingerprint: UsageSourceFingerprint,
   status: UsageSourceStatus,
+  /** A separately polled source can be newer or older than the transcript scan. */
+  checkedAt: Schema.optionalKey(Schema.String),
   scannedFiles: NonNegativeInt,
   skippedFiles: NonNegativeInt,
   malformedRecords: NonNegativeInt,

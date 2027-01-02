@@ -7,6 +7,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import { UsageTokenTotals } from "./usage.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
 /** Stable per-provider ids let sparse updates merge with full probes. */
@@ -105,9 +106,26 @@ export const HttpQuotaAccount = Schema.Struct({
   ),
 });
 
+export const HttpUsageHistory = Schema.Struct({
+  datasetId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  records: Schema.Array(
+    Schema.Struct({
+      timestampMs: NonNegativeInt.check(Schema.isLessThanOrEqualTo(8640000000000000)),
+      model: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      sessionId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+      totals: UsageTokenTotals,
+      costUsd: Schema.optional(
+        Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+      ),
+    }),
+  ).check(Schema.isMaxLength(5000)),
+});
+export type HttpUsageHistory = typeof HttpUsageHistory.Type;
+
 export const HttpQuotaResponse = Schema.Struct({
   version: Schema.Literal(1),
   accounts: Schema.Array(HttpQuotaAccount),
+  usageHistory: Schema.optional(HttpUsageHistory),
 });
 
 export const UsageLimitSourceSnapshot = Schema.Struct({

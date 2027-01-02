@@ -1,6 +1,7 @@
 import type { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import {
   HttpQuotaResponse,
+  type HttpUsageHistory,
   UsageLimitSourceError,
   type UsageLimitSourceConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
@@ -66,10 +67,13 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
   return yield* decodeHttpQuotaJson(text);
 });
 
+export type PolledUsageHistory = HttpUsageHistory & { readonly checkedAt: string };
+
 export class UsageLimitSources extends Context.Service<
   UsageLimitSources,
   {
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
+    readonly histories: Effect.Effect<ReadonlyArray<PolledUsageHistory>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
     readonly consumeResetCredit: (
@@ -189,6 +193,7 @@ export const make = Effect.gen(function* () {
     return settingsSecretLiteral(resolved.managementKey);
   });
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
+  const historyRef = yield* Ref.make<ReadonlyArray<PolledUsageHistory>>([]);
   const changes = yield* Effect.acquireRelease(
     PubSub.unbounded<ReadonlyArray<UsageLimitSourceSnapshot>>(),
     PubSub.shutdown,
@@ -246,7 +251,12 @@ export const make = Effect.gen(function* () {
           Effect.result,
         );
       return result._tag === "Success"
-        ? { ...base, accounts: [], quotaAccounts: result.success.accounts }
+        ? {
+            ...base,
+            accounts: [],
+            quotaAccounts: result.success.accounts,
+            usageHistory: result.success.usageHistory,
+          }
         : { ...base, accounts: [], error: "Could not read the HTTP quota source." };
     }
     if (managementKey.length === 0) {
@@ -288,7 +298,9 @@ export const make = Effect.gen(function* () {
       );
       const previous = yield* Ref.get(stateRef);
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      const snapshots = yield* Effect.forEach(
+      const readings: ReadonlyArray<
+        UsageLimitSourceSnapshot & { readonly usageHistory?: HttpUsageHistory | undefined }
+      > = yield* Effect.forEach(
         entries,
         ([id, config]) => {
           const last =
@@ -301,6 +313,13 @@ export const make = Effect.gen(function* () {
         },
         { concurrency: "unbounded" },
       );
+      // Raw session identifiers belong to the server, outside the configuration stream.
+      const histories: PolledUsageHistory[] = [];
+      const snapshots = readings.map(({ usageHistory, ...snapshot }) => {
+        if (usageHistory) histories.push({ ...usageHistory, checkedAt: snapshot.checkedAt });
+        return snapshot;
+      });
+      yield* Ref.set(historyRef, histories);
       yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
     },
     refreshLock.withPermits(1),
@@ -405,6 +424,7 @@ export const make = Effect.gen(function* () {
 
   return {
     current: Ref.get(stateRef),
+    histories: Ref.get(historyRef),
     consumeResetCredit,
     refresh,
     get streamChanges() {
