@@ -1,6 +1,6 @@
 import {
   normalizeProviderAccentColor,
-  providerAccentForegroundColor,
+  providerAccentTagColors,
   providerInstanceInitials,
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
@@ -125,6 +125,11 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
     );
   }
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const tagColors = accentColor
+    ? providerAccentTagColors(accentColor, theme.appearance)
+    : isDarkMode
+      ? { fill: "#454545", letters: "#ffffff" }
+      : { fill: "#e4e4e7", letters: "#171717" };
   const tab = providerInstanceTabMetrics(props.size);
   const badgeDim = props.opacity !== undefined && props.opacity !== 1;
   return (
@@ -147,7 +152,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           justifyContent: "center",
         }}
         style={{
-          background: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
+          background: tagColors.fill,
           borderColor: props.surfaceColor ?? theme.screen,
           cornerRadius: tab.borderRadius + tab.ring,
           ...(badgeDim ? { opacity: props.opacity } : {}),
@@ -157,13 +162,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
           fontSize={tab.fontSize}
           lineHeight={tab.height}
           fontWeight="bold"
-          color={
-            accentColor
-              ? providerAccentForegroundColor(accentColor)
-              : isDarkMode
-                ? "#ffffff"
-                : "#171717"
-          }
+          color={tagColors.letters}
           numberOfLines={1}
           iosRenderer="label"
         >

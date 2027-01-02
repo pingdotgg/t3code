@@ -190,6 +190,12 @@ export interface ThreadLaunchResult {
   readonly sequence?: number;
 }
 
+/** The run a launch's initial message started. A steering restart replaces `run.userMessageId`. */
+export function initialRun({ projection }: ThreadLaunchResult, messageId: MessageId) {
+  const runId = projection.messages.find((message) => message.id === messageId)?.runId;
+  return projection.runs.find((run) => run.id === runId);
+}
+
 export class ThreadLaunchError extends Schema.TaggedError<ThreadLaunchError>()(
   "ThreadLaunchError",
   {

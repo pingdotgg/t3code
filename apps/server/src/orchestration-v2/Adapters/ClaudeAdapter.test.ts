@@ -5813,6 +5813,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
           switched.cause,
           ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
         );
+        assert.equal(switched.cause.reason, "account");
       }
       assert.lengthOf(h.claude.offers(), 2);
     }).pipe(Effect.provide(layerAdapterTest)),
@@ -7554,6 +7555,45 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
         .flatMap((e) => (e.turnItem.type === "dynamic_tool" ? [e.turnItem] : []));
       assert.equal(started?.status, "running");
       assert.deepEqual(started?.input, {});
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps all text on interruption after one partial update in full response mode", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const input = yield* h.buildTurnInput("Write a plan");
+      yield* h.runtime.startTurn({ ...input, responseStreamingMode: "turn" });
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "reply" } }),
+        F.streamDelta({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "text", text: "" },
+        }),
+      ]);
+      for (const text of ["First", " and", " last"]) {
+        yield* h.claude.emitAndWait(
+          F.streamDelta({
+            type: "content_block_delta",
+            index: 0,
+            delta: { type: "text_delta", text },
+          }),
+        );
+        yield* TestClock.adjust("50 millis");
+      }
+      yield* h.claude.emitAndWait(F.result({ result: "", terminalReason: "aborted_streaming" }));
+      assert.equal((yield* h.awaitTerminal(1)).status, "interrupted");
+      const replies = h.harness
+        .eventsOf("turn_item.updated")
+        .flatMap(({ turnItem }) =>
+          turnItem.type === "assistant_message"
+            ? [[turnItem.text, turnItem.status, turnItem.streaming]]
+            : [],
+        );
+      assert.deepEqual(replies, [
+        ["First", "running", true],
+        ["First and last", "interrupted", false],
+      ]);
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
@@ -14528,7 +14568,8 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
         const failure = makeProviderFailure({ cause: refused, class: "provider_error" });
         assert.equal(
           failure.message,
-          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError().message,
+          new ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError({ reason: "model" })
+            .message,
         );
         // Mobile opens its hidden background line, which holds Stop, for this code.
         assert.equal(failure.code, "background_work_running");

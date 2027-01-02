@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/global-timers -- Host turns, not Effect.sleep, are the point.
 import * as Effect from "effect/Effect";
+import * as Scheduler from "effect/Scheduler";
 
 /** React Native's own task queue, the one React renders from. Other hosts do not have it. */
 interface NativeRuntimeScheduler {
@@ -71,5 +72,46 @@ export const scheduleFiberTask = (task: () => void): (() => void) => {
   }
   return () => {
     cancelled = true;
+  };
+};
+
+/** How long fibers that go first may run before the host gets one turn anyway. */
+const FIRST_BUDGET_MS = 100;
+
+/**
+ * A scheduler for the fibers of the one thing a person waits for while many others start, such as
+ * the thread a launch opens. Each step of a subscription is a task, and `scheduleFiberTask` can put
+ * each behind a render. These run at once until `end`, or for `limitMs`, and then as the others do.
+ */
+export const makeFirstFiberScheduler = (limitMs: number) => {
+  let until = performance.now() + limitMs;
+  let spent = 0;
+  const scheduler: Scheduler.Scheduler = new Scheduler.MixedScheduler("async", (task) => {
+    if (performance.now() >= until) return scheduleFiberTask(task);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      // Checked here, for tasks queued together. Every fiber has its own dispatcher, so the budget
+      // stays spent until the host's turn.
+      if (spent > FIRST_BUDGET_MS) {
+        runInHostTurn(() => {
+          spent = 0;
+          if (!cancelled) task();
+        });
+        return;
+      }
+      const start = performance.now();
+      task();
+      spent += performance.now() - start;
+    });
+    return () => {
+      cancelled = true;
+    };
+  });
+  return {
+    scheduler,
+    end: () => {
+      until = 0;
+    },
   };
 };

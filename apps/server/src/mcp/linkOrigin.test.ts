@@ -102,7 +102,12 @@ const makeTestLayer = () => {
   const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
     { name: "link-origin" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
-    { databaseLayer: layerDatabase, runEffectWorker: false, threadGroupsEnabled: true },
+    {
+      databaseLayer: layerDatabase,
+      runEffectWorker: false,
+      threadGroupsEnabled: true,
+      settings: { captainsEnabled: true },
+    },
   );
   const layerOrchestration = ThreadManagement.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
@@ -502,6 +507,58 @@ it.layer(makeTestLayer())("work a link starts", (it) => {
       // Reads are not fenced.
       const read = yield* call(laptop, "t3_thread_read", { threadId: users });
       assert.equal(read.isError, false);
+    }),
+  );
+
+  it.effect("keeps its captain off this environment's own links", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const captain = ThreadId.make("thread:link-captain");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:link-captain"),
+        linkOrigin: { sessionId: "laptop", label: "Laptop", access: "auto" },
+        captain: true,
+        threadId: captain,
+        projectId,
+        title: "Captain",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("start:link-captain"),
+        threadId: captain,
+        messageId: MessageId.make("message:link-captain"),
+        text: "Take over the login thread.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const result = yield* call(
+        {
+          environmentId: boxEnvironmentId,
+          requestNamespace: "session:link-captain",
+          thread: {
+            threadId: captain,
+            providerSessionId: "session",
+            providerInstanceId: instanceId,
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration", "captain"]),
+          issuedAt: 0,
+        },
+        "t3_captain_thread",
+        { action: "take_over", environmentId: "environment:attic", threadId: "thread:login" },
+      );
+      assert.equal(failureCode(result), "capability_denied");
+      assert.include(failureOf(result)?.message, "use this environment's links");
     }),
   );
 
