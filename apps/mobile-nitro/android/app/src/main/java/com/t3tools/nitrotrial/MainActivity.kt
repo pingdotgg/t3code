@@ -16,6 +16,7 @@ class MainActivity : NitroActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     // Preload libghostty-vt.so before NitroUIRuntime loads so Android's linker satisfies its SONAME.
     System.loadLibrary("ghostty-vt")
+    latest = this
     HybridT3Platform.startStartupPrefetch(applicationContext)
     val launchedFromHistory = isLaunchedFromHistory(intent)
     if (savedInstanceState != null || launchedFromHistory) {
@@ -46,8 +47,16 @@ class MainActivity : NitroActivity() {
 
   override fun onPause() {
     super.onPause()
-    // Back ends this JS runtime but not the process, and the next Activity can start before this one is destroyed.
+    // The next Activity can start before Android destroys the one that Back finished.
     if (isFinishing) HybridT3Platform.clearAppEventListeners()
+  }
+
+  override fun onDestroy() {
+    super.onDestroy()
+    if (latest !== this) return
+    latest = null
+    // This ends the JS runtime, but the process can live on.
+    if (!isChangingConfigurations) HybridT3Platform.clearAppEventListeners()
   }
 
   override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -103,6 +112,10 @@ class MainActivity : NitroActivity() {
     if (consumed) {
       clearNavigationIntent()
     }
+  }
+
+  private companion object {
+    var latest: MainActivity? = null
   }
 
   private fun extractNotificationBody(intent: Intent): String? {
