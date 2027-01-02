@@ -1,3 +1,4 @@
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindings";
 import {
   extendTo,
   normalizeRange,
@@ -328,3 +329,12 @@ function union(a: CellRange, b: CellRange): CellRange {
 function same(a: CellRange, b: CellRange) {
   return a.top === b.top && a.left === b.left && a.bottom === b.bottom && a.right === b.right;
 }
+
+/**
+ * The key the selection reducer reads. It only knows the Latin letter, which Ctrl+A does not type
+ * on a non-Latin layout, so that press reads as Ctrl+A, as apps/web's.
+ */
+export const sheetSelectionKey = <E extends ShortcutEventLike>(event: E) =>
+  (event.ctrlKey || event.metaKey) && resolveEventKeys(event).has("a")
+    ? { key: "a", ctrlKey: true, shiftKey: false, metaKey: false }
+    : event;

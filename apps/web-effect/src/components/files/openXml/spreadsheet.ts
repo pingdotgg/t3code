@@ -27,6 +27,7 @@ import {
   selectCell,
   selectedRange,
   settleMerges,
+  sheetSelectionKey,
   skipHidden,
   type Span,
 } from "./sheetSelection.ts";
@@ -1049,7 +1050,7 @@ function mountGrid(
       cols: Math.max((layout.used?.right ?? 0) + 1, selection.focus.col + 1),
       rowsPerPage: Math.max(1, Math.floor((root.clientHeight - HEADERS.height) / 20)),
     };
-    const action = selectionKeyReducer(selection, event, limits);
+    const action = selectionKeyReducer(selection, sheetSelectionKey(event), limits);
     if (action.type !== "move") return;
     event.preventDefault();
     const jump =
