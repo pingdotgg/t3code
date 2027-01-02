@@ -356,10 +356,14 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
       Atom.batch(() => {
         registry.set(
           captainAsksAtom,
-          asks.map((id) => ({
-            id,
-            pendingUserInputAt: "2026-06-29T10:00:00.000Z",
-            source: { pendingRuntimeRequest: id === "command" ? null : { id } },
+          asks.map((ask) => ({
+            id: "worker",
+            source: {
+              pendingRuntimeRequest: ask === "command" ? null : { id: ask.split("+")[0] },
+              pendingBackgroundTasks: [
+                { taskId: "command", needsUserAction: ask.endsWith("command") },
+              ],
+            },
           })),
         );
         registry.set(noRequestsAtom, new Map(done ? [["thread", "user_input"]] : []));
@@ -378,8 +382,8 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   // An alert goes out once the messages are there.
   await getMessages();
   expect(TestNotification.sent).toHaveLength(2);
-  // A command that waits for the user is no request.
-  turn("turn-6", ["question-1", "command"]);
+  // A command that waits for the user is no request, and the same thread can have both open.
+  turn("turn-6", ["question-1+command"]);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
   turn("turn-7", ["command"]);
   await getMessages();

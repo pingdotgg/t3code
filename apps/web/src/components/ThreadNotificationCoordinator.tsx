@@ -597,10 +597,12 @@ export function startThreadNotifications(
         rawThread.captain && subagentRequest !== null && requestId === null
           ? registry
               .get(captainRequestThreadsAtom({ environmentId, threadId: rawThread.id }))
-              .map(
-                ({ id, pendingUserInputAt, source }) =>
-                  source.pendingRuntimeRequest?.id ?? `${id}:${pendingUserInputAt}`,
-              )
+              .flatMap(({ id, source }) => [
+                ...(source.pendingRuntimeRequest ? [source.pendingRuntimeRequest.id] : []),
+                ...(source.pendingBackgroundTasks ?? []).flatMap((task) =>
+                  task.needsUserAction ? [`${id}:${task.taskId}:${task.needsUserActionAt}`] : [],
+                ),
+              ])
               .concat(spoke ? runId : [])
           : [];
       const captainNews = captainAsks.some((id) => !prior?.captainAlerted.has(id));
