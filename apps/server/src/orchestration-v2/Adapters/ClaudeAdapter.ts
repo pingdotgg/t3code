@@ -3843,6 +3843,9 @@ function makeProviderThread(input: {
   };
 }
 
+const decodeClaudeTranscriptEntry = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Unknown),
+);
 const decodeClaudeTranscriptLine = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ type: Schema.String })),
 );
@@ -4275,10 +4278,83 @@ function claudeRetainedBudget(entries: ReadonlyArray<object>) {
   return { bytesUsed, pagesUsed };
 }
 
-const makeClaudeAttachmentBudget = (used?: { pagesUsed: number; bytesUsed: number }) => ({
+type ClaudeAttachmentBudgetUsed = NonNullable<
+  NonNullable<OrchestrationV2ProviderThread["nativeMetadata"]>["claudeAttachmentBudget"]
+>;
+type ClaudeAttachmentRecount = NonNullable<ClaudeAttachmentBudgetUsed["recount"]>;
+
+/**
+ * Adds up what a partial compaction kept, from the transcript lines up to its boundary. The
+ * boundary follows the messages it kept and lists them. `result` is undefined unless the
+ * transcript holds all of them.
+ */
+function claudeKeptBudgetCounter(recount: ClaudeAttachmentRecount) {
+  const used = new Map<string, ReturnType<typeof claudeRetainedBudget>>();
+  let boundary: object | undefined;
+  let turnUuid: string | undefined;
+  return {
+    /** False once the boundary is reached. */
+    push(line: string) {
+      const entry = Option.getOrUndefined(decodeClaudeTranscriptEntry(line));
+      if (typeof entry !== "object" || entry === null) return true;
+      const uuid = field(entry, "uuid");
+      if (typeof uuid !== "string") return true;
+      // A fork gives its copies new ids and records the original ones.
+      const original = field(field(entry, "forkedFrom"), "messageUuid");
+      if (uuid === recount.boundaryUuid || original === recount.boundaryUuid) {
+        boundary = entry;
+        return false;
+      }
+      if (uuid === recount.turnUuid || original === recount.turnUuid) turnUuid = uuid;
+      used.set(uuid, claudeRetainedBudget([entry]));
+      return true;
+    },
+    result() {
+      const metadata = field(boundary, "compactMetadata");
+      const messages = field(metadata, "preservedMessages");
+      const segment = field(metadata, "preservedSegment");
+      const listed = field(messages, "allUuids") ?? field(messages, "uuids");
+      const order = [...used.keys()];
+      const head = order.findIndex((uuid) => uuid === field(segment, "headUuid"));
+      const tail = order.findIndex((uuid) => uuid === field(segment, "tailUuid"));
+      const kept = new Set<unknown>(
+        Array.isArray(listed) ? listed : head >= 0 ? order.slice(head, tail + 1) : [],
+      );
+      if (kept.size === 0) return undefined;
+      if (recount.turnUuid !== undefined) {
+        if (turnUuid === undefined) return undefined;
+        for (const uuid of order.slice(order.indexOf(turnUuid))) kept.add(uuid);
+      }
+      const total = { bytesUsed: 0, pagesUsed: 0 };
+      for (const uuid of kept) {
+        const entry = typeof uuid === "string" ? used.get(uuid) : undefined;
+        if (entry === undefined) return undefined;
+        total.bytesUsed += entry.bytesUsed;
+        total.pagesUsed += entry.pagesUsed;
+      }
+      return total;
+    },
+  };
+}
+
+/** The count without any recount, for history that can start before the compaction. */
+const claudeBudgetBeforeRecounts = ({
+  bytesUsed,
+  pagesUsed,
+  removed,
+}: ClaudeAttachmentBudgetUsed): ClaudeAttachmentBudgetUsed => ({
+  bytesUsed: bytesUsed + (removed?.bytes ?? 0),
+  pagesUsed: pagesUsed + (removed?.pages ?? 0),
+});
+
+const makeClaudeAttachmentBudget = (used?: ClaudeAttachmentBudgetUsed) => ({
   committed: { pages: used?.pagesUsed ?? 0, bytes: used?.bytesUsed ?? 0 },
   pending: { pages: 0, bytes: 0 },
   compacting: null as { pages: number; bytes: number } | null,
+  /** A partial compaction whose removed files are still in `committed`. */
+  recount: used?.recount,
+  /** What recounts took out of `committed`. History from before those compactions still has it. */
+  removed: { pages: used?.removed?.pages ?? 0, bytes: used?.removed?.bytes ?? 0 },
   get remainingPages() {
     return CLAUDE_ATTACHMENT_MAX_PAGES - this.committed.pages - this.pending.pages;
   },
@@ -4389,6 +4465,8 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly attachmentsDir: string;
   readonly fileSystem: FileSystem.FileSystem;
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
+  /** Runs only when a file does not fit, because it reads the transcript. */
+  readonly recountAttachments: Effect.Effect<void>;
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
 }) {
@@ -4407,6 +4485,10 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     input.pdfReservation.bytes += bytes;
     return message;
   }
+
+  const recountOnce = yield* Effect.cached(input.recountAttachments);
+  const fits = (check: () => boolean) =>
+    check() ? Effect.succeed(true) : Effect.map(recountOnce, check);
 
   const textWithAttachmentPaths = yield* providerMessageTextWithAttachmentPaths({
     text: input.text,
@@ -4479,7 +4561,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       ),
     );
     const retainedBytes = 4 * Math.ceil(bytes.length / 3) + 128;
-    if (retainedBytes > input.pdfReservation.budget.remainingBytes) continue;
+    if (!(yield* fits(() => retainedBytes <= input.pdfReservation.budget.remainingBytes))) continue;
     input.pdfReservation.budget.pending.bytes += retainedBytes;
     input.pdfReservation.bytes += retainedBytes;
     const sniffedMimeType = imageMimeTypeFromBytes(bytes);
@@ -4499,9 +4581,9 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   for (const [index, attachment] of input.attachments.entries()) {
     if (attachment.type === "file") {
       if (
-        input.pdfReservation.budget.remainingPages <= 0 ||
         attachment.mimeType.toLowerCase().split(";", 1)[0]?.trim() !== "application/pdf" ||
-        ("source" in attachment && attachment.source?._tag === "pasted-text")
+        ("source" in attachment && attachment.source?._tag === "pasted-text") ||
+        !(yield* fits(() => input.pdfReservation.budget.remainingPages > 0))
       )
         continue;
       const attachmentPath = resolveAttachmentPath({
@@ -4509,16 +4591,16 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
         attachment,
       });
       if (attachmentPath === null) continue;
-      const remainingBytes = Math.min(
-        PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-        20 * 1024 * 1024,
-        Math.floor(((input.pdfReservation.budget.remainingBytes - 1024) * 3) / 4),
-      );
+      const maxFileBytes = Math.min(PROVIDER_SEND_TURN_MAX_FILE_BYTES, 20 * 1024 * 1024);
+      const budgetFileBytes = () =>
+        Math.floor(((input.pdfReservation.budget.remainingBytes - 1024) * 3) / 4);
       const info = yield* input.fileSystem
         .stat(attachmentPath)
         .pipe(Effect.orElseSucceed(() => null));
-      if (info?.type !== "File" || Number(info.size) > remainingBytes || remainingBytes <= 0)
+      if (info?.type !== "File" || Number(info.size) > maxFileBytes) continue;
+      if (!(yield* fits(() => budgetFileBytes() > 0 && Number(info.size) <= budgetFileBytes())))
         continue;
+      const remainingBytes = Math.min(maxFileBytes, budgetFileBytes());
       const bytes = yield* input.fileSystem
         .stream(attachmentPath, { bytesToRead: remainingBytes + 1 })
         .pipe(
@@ -4535,7 +4617,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       const retainedBytes = 4 * Math.ceil(bytes.length / 3) + 128;
       if (
         pageCount <= 0 ||
-        pageCount > input.pdfReservation.budget.remainingPages ||
+        !(yield* fits(() => pageCount <= input.pdfReservation.budget.remainingPages)) ||
         retainedBytes > input.pdfReservation.budget.remainingBytes
       )
         continue;
@@ -8809,6 +8891,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                     claudeAttachmentBudget: {
                       bytesUsed: budget.committed.bytes,
                       pagesUsed: budget.committed.pages,
+                      ...(budget.recount === undefined ? {} : { recount: budget.recount }),
+                      ...(budget.removed.bytes === 0 && budget.removed.pages === 0
+                        ? {}
+                        : { removed: { ...budget.removed } }),
                     },
                   }),
               // A cleared title makes the next turn after a restart retry a rename that failed.
@@ -15289,7 +15375,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const budget = pdfBudgets.get(context.nativeThreadId);
               // Offers made while compaction runs are outside the history it
               // removes. Pending reservations must survive its boundary too.
-              if (budget !== undefined) budget.compacting = { ...budget.committed };
+              if (budget !== undefined)
+                budget.compacting = attachmentsReadByClaude(context, budget);
               context.compaction = compaction;
               yield* emitProviderEvent({
                 type: "turn_item.updated",
@@ -15302,15 +15389,28 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             adoptedCompactions.delete(context.nativeThreadId);
             const budget = pdfBudgets.get(context.nativeThreadId);
             if (budget !== undefined) {
-              // Aggregate persisted usage cannot identify attachments in a
-              // preserved segment. Retain it conservatively on partial compacts.
-              if (
-                message.compact_metadata.preserved_segment === undefined &&
-                message.compact_metadata.preserved_messages === undefined
-              ) {
-                const compacted = budget.compacting ?? { ...budget.committed };
+              const { preserved_messages, preserved_segment } = message.compact_metadata;
+              const compacted = budget.compacting ?? attachmentsReadByClaude(context, budget);
+              if (preserved_messages === undefined && preserved_segment === undefined) {
                 budget.committed.pages -= compacted.pages;
                 budget.committed.bytes -= compacted.bytes;
+                budget.recount = undefined;
+                budget.removed = { pages: 0, bytes: 0 };
+              } else {
+                // What the kept messages hold is only in the transcript. `recountAttachments` reads
+                // it when a later file does not fit, so no turn waits for it here.
+                // Claude can also keep what the running turn sent, which matters if that had files.
+                const turnHasFiles =
+                  context.input.message.attachments.length > 0 ||
+                  context.steerUuids.size > context.pendingSteers.size;
+                budget.recount = {
+                  boundaryUuid: message.uuid,
+                  bytes: compacted.bytes,
+                  pages: compacted.pages,
+                  ...(turnHasFiles && context.promptUuid !== null
+                    ? { turnUuid: context.promptUuid }
+                    : {}),
+                };
               }
               budget.compacting = null;
               yield* persistAttachmentBudget(context.nativeThreadId);
@@ -18679,6 +18779,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       attachmentsDir,
                       fileSystem,
                       pdfReservation,
+                      recountAttachments: recountAttachments(nativeThreadId),
                       ...(skills === undefined ? {} : { skills }),
                       uuid: promptUuid,
                     }).pipe(
@@ -19347,6 +19448,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               attachmentsDir,
               fileSystem,
               pdfReservation,
+              recountAttachments: recountAttachments(existing.nativeThreadId),
             }).pipe(
               Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
               Effect.provideService(Path.Path, path),
@@ -19607,6 +19709,54 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             .pipe(Stream.runForEach((chunk) => Effect.sync(() => reader.push(chunk))));
           return { path: transcriptPath, ...reader.end() };
         });
+
+        // A compaction cannot remove steers that Claude has not read yet.
+        const attachmentsReadByClaude = (
+          context: ActiveClaudeTurnContext,
+          budget: ReturnType<typeof makeClaudeAttachmentBudget>,
+        ) => {
+          const read = { ...budget.committed };
+          for (const { pdfReservation } of context.pendingSteers.values()) {
+            if (!pdfReservation.delivered) continue;
+            read.pages -= pdfReservation.pages;
+            read.bytes -= pdfReservation.bytes;
+          }
+          return read;
+        };
+
+        // Takes the files a partial compaction removed out of the count. The count stays, and the
+        // next file that does not fit tries again, while the transcript lacks a kept message.
+        const recountAttachments = Effect.fn("ClaudeAdapter.recountAttachments")(
+          function* (nativeThreadId: string) {
+            const budget = pdfBudgets.get(nativeThreadId);
+            const recount = budget?.recount;
+            if (budget === undefined || recount === undefined) return;
+            const transcriptPath = yield* locateClaudeTranscript(nativeThreadId);
+            if (transcriptPath === undefined) return;
+            const counter = claudeKeptBudgetCounter(recount);
+            yield* fileSystem.stream(transcriptPath).pipe(
+              Stream.decodeText(),
+              Stream.splitLines,
+              Stream.runForEachWhile((line) => Effect.sync(() => counter.push(line))),
+            );
+            const kept = counter.result();
+            // Another compaction or message can have settled it during the read.
+            if (kept === undefined || budget.recount !== recount) return;
+            const pages = Math.max(0, recount.pages - kept.pagesUsed);
+            const bytes = Math.max(0, recount.bytes - kept.bytesUsed);
+            budget.committed.pages -= pages;
+            budget.committed.bytes -= bytes;
+            budget.removed.pages += pages;
+            budget.removed.bytes += bytes;
+            // A compaction running now subtracts its snapshot, which still holds these files.
+            if (budget.compacting !== null) {
+              budget.compacting.pages -= pages;
+              budget.compacting.bytes -= bytes;
+            }
+            budget.recount = undefined;
+          },
+          Effect.ignore({ log: "Warn" }),
+        );
 
         // Rewrites the copy through a sibling file, so a failure leaves the copy as it was.
         const detachCopyTasks = Effect.fn("ClaudeAdapter.detachCopyTasks")(function* (
@@ -21029,6 +21179,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 rollbackInput.providerThread;
               const { claudeDeliveredAppContext: _delivered, ...nativeMetadata } =
                 providerThread.nativeMetadata ?? {};
+              // Rewinding past a compaction brings back what it removed, so count all of it.
+              if (resumeSessionAt !== null) {
+                const budget = pdfBudgets.get(resolveAdoptedNativeThreadId(nativeThreadId));
+                if (budget !== undefined) {
+                  budget.committed.pages += budget.removed.pages;
+                  budget.committed.bytes += budget.removed.bytes;
+                  budget.removed = { pages: 0, bytes: 0 };
+                  budget.recount = undefined;
+                }
+                if (nativeMetadata.claudeAttachmentBudget !== undefined) {
+                  nativeMetadata.claudeAttachmentBudget = claudeBudgetBeforeRecounts(
+                    nativeMetadata.claudeAttachmentBudget,
+                  );
+                }
+              }
               return {
                 providerThread: {
                   ...providerThread,
@@ -21129,8 +21294,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               const now = yield* DateTime.now;
               // Native forks retain document/image history. Inherit full current
               // usage even at an earlier fork point; this is conservative.
-              const claudeAttachmentBudget =
+              const sourceBudget =
                 forkInput.sourceProviderThread.nativeMetadata?.claudeAttachmentBudget;
+              // A pending recount stays: it applies only if the fork's transcript has the boundary.
+              const claudeAttachmentBudget =
+                sourceBudget === undefined || upToMessageId === undefined
+                  ? sourceBudget
+                  : {
+                      ...claudeBudgetBeforeRecounts(sourceBudget),
+                      ...(sourceBudget.recount === undefined
+                        ? {}
+                        : { recount: sourceBudget.recount }),
+                    };
               return makeProviderThread({
                 idAllocator,
                 providerInstanceId: adapterOptions.instanceId,

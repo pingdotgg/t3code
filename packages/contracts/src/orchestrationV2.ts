@@ -1528,7 +1528,21 @@ export const OrchestrationV2ProviderThreadNativeMetadata = Schema.Struct({
   itemIdentityVersion: Schema.optional(Schema.Literal(2)),
   forkHeadMessageId: Schema.optional(TrimmedNonEmptyString),
   claudeAttachmentBudget: Schema.optional(
-    Schema.Struct({ bytesUsed: NonNegativeInt, pagesUsed: NonNegativeInt }),
+    Schema.Struct({
+      bytesUsed: NonNegativeInt,
+      pagesUsed: NonNegativeInt,
+      /** A compaction that kept some messages; what it removed is still in the counts above. */
+      recount: Schema.optional(
+        Schema.Struct({
+          boundaryUuid: TrimmedNonEmptyString,
+          bytes: NonNegativeInt,
+          pages: NonNegativeInt,
+          turnUuid: Schema.optional(TrimmedNonEmptyString),
+        }),
+      ),
+      /** Already taken out of the counts above, but still in history from before the compaction. */
+      removed: Schema.optional(Schema.Struct({ bytes: NonNegativeInt, pages: NonNegativeInt })),
+    }),
   ),
   /** MCP app notes already in the Claude session's history: note key to a digest of its text. */
   claudeDeliveredAppContext: Schema.optional(Schema.Record(Schema.String, Schema.String)),

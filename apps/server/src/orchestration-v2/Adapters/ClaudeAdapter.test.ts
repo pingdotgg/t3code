@@ -3432,6 +3432,179 @@ describe("ClaudeAdapter attachments, native fork & background compaction", () =>
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["auto", "manual"] as const)(
+    "sends images again after a compaction that kept only recent messages (%s)",
+    (trigger) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const environment = yield* savedClaudeHome(NATIVE_SESSION);
+        const h = yield* makeClaudeHarness({ environment });
+        const image = ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make("large-image"),
+          name: "large.png",
+          mimeType: "image/png",
+          sizeBytes: 9 * 1024 * 1024,
+        });
+        yield* fileSystem.writeFile(
+          path.join(h.attachmentsDir, attachmentRelativePath(image)!),
+          Buffer.alloc(image.sizeBytes, 1),
+        );
+        const imagesSent = () => {
+          const content = h.claude.offers().at(-1)?.message.content;
+          return Array.isArray(content) ? content.filter((b) => b.type === "image").length : 0;
+        };
+        for (const _ of [1, 2]) {
+          yield* h.startTurn("Look at this.", { attachments: [image] });
+          assert.equal(imagesSent(), 1);
+          yield* h.finishTurn("Seen.");
+        }
+        const lastSeenTurn = h.lastProviderTurn();
+        yield* h.startTurn(trigger === "manual" ? "/compact" : "Continue.");
+        const reply = { type: "assistant", uuid: "00000000-0000-4000-8000-000000000803" };
+        const earlierTurn = {
+          ...lastSeenTurn,
+          nativeTurnRef: {
+            driver: ClaudeAdapter.CLAUDE_PROVIDER,
+            nativeId: reply.uuid,
+            strength: "weak",
+          },
+        } as const;
+        const [first, kept] = h.claude
+          .offers()
+          .map(({ uuid, message }) => ({ type: "user", uuid, message }));
+        const uuids = [reply.uuid, kept!.uuid!];
+        const boundary = F.compactBoundary({
+          trigger,
+          pre_tokens: 1500,
+          post_tokens: 400,
+          preserved_messages: { anchor_uuid: "00000000-0000-4000-8000-000000000802", uuids },
+        });
+        yield* h.claude.emitAndWait(F.status("compacting"));
+        yield* h.claude.emitAndWait(boundary);
+        yield* h.finishTurn("Done.");
+
+        const boundaryRow = {
+          type: "system",
+          subtype: "compact_boundary",
+          uuid: boundary.uuid,
+          compactMetadata: { preservedMessages: { uuids } },
+        };
+        const writeTranscript = (rows: ReadonlyArray<object>) =>
+          fileSystem.writeFileString(
+            path.join(
+              environment.CLAUDE_CONFIG_DIR,
+              "projects",
+              "-workspace",
+              `${NATIVE_SESSION}.jsonl`,
+            ),
+            rows.map((row) => `${encodeJsonString(row)}\n`).join(""),
+          );
+        // A transcript without every kept message cannot tell how much is left.
+        for (const rows of [
+          [first!, reply],
+          [first!, reply, boundaryRow],
+        ]) {
+          yield* writeTranscript(rows);
+          yield* h.startTurn("And this one?", { attachments: [image] });
+          assert.equal(imagesSent(), 0);
+          yield* h.finishTurn("Cannot see it.");
+        }
+        yield* writeTranscript([first!, reply, kept!, boundaryRow]);
+        const compactedThread = h.lastProviderThread();
+
+        const rewindTo = {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint-before-compaction"),
+          appRunOrdinal: 1,
+          providerTurn: earlierTurn,
+        } as const;
+        const rewound = yield* h.runtime.rollbackThread({
+          providerThread: compactedThread,
+          target: rewindTo,
+          providerThreadTurns: [],
+        });
+        const { recount, ...used } = compactedThread.nativeMetadata!.claudeAttachmentBudget!;
+        assert.isDefined(recount);
+        assert.deepEqual(rewound.providerThread.nativeMetadata?.claudeAttachmentBudget, used);
+
+        // The pending recount survives a new provider session.
+        const resumed = yield* makeClaudeHarness({
+          environment,
+          query: { onForkSession: () => Effect.succeed({ sessionId: "earlier-fork" }) },
+        });
+        yield* fileSystem.writeFile(
+          path.join(resumed.attachmentsDir, attachmentRelativePath(image)!),
+          Buffer.alloc(image.sizeBytes, 1),
+        );
+        const providerThread = yield* resumed.runtime.resumeThread({
+          providerThread: yield* decodeProviderThreadJson(
+            yield* encodeProviderThreadJson(compactedThread),
+          ),
+        });
+        const options = { providerThread, nativeThreadHasTurns: true };
+        if (trigger === "manual") {
+          yield* resumed.startTurn("And these?", { ...options, attachments: [image, image] });
+        } else {
+          const turn = yield* resumed.startTurn("Continue.", options);
+          yield* resumed.claude.emitAndWait(F.status("compacting"));
+          yield* resumed.steerTurn(turn, "And these?", { attachments: [image, image] });
+        }
+        const content = resumed.claude.offers().at(-1)?.message.content;
+        // One kept image and one new one fit.
+        assert.lengthOf(Array.isArray(content) ? content.filter((b) => b.type === "image") : [], 1);
+        if (trigger === "auto") {
+          // The running compaction must not take the recounted files out a second time.
+          yield* resumed.claude.emitAndWait(
+            F.compactBoundary({ trigger, pre_tokens: 1500, post_tokens: 400 }),
+          );
+          yield* resumed.finishTurn("Done.");
+          const left = resumed.lastProviderThread().nativeMetadata?.claudeAttachmentBudget;
+          assert.isAbove(left?.bytesUsed ?? 0, image.sizeBytes);
+          return;
+        }
+        yield* resumed.finishTurn("Seen.");
+
+        // History from before the compaction still holds all three images sent so far.
+        const recounted = resumed.lastProviderThread();
+        assert.isBelow(
+          recounted.nativeMetadata!.claudeAttachmentBudget!.bytesUsed,
+          3 * image.sizeBytes,
+        );
+        // The fake fork writes no file, so leave the adapter none to move.
+        yield* writeTranscript([]);
+        const forked = yield* resumed.runtime.forkThread({
+          sourceProviderThread: recounted,
+          sourceProviderTurns: [{ ...earlierTurn, providerThreadId: recounted.id }],
+          providerTurnId: earlierTurn.id,
+          targetThreadId: resumed.threadId,
+        });
+        const rewoundLater = yield* resumed.runtime.rollbackThread({
+          providerThread: recounted,
+          target: rewindTo,
+          providerThreadTurns: [],
+        });
+        for (const thread of [forked, rewoundLater.providerThread]) {
+          assert.isAbove(
+            thread.nativeMetadata?.claudeAttachmentBudget?.bytesUsed ?? 0,
+            3 * image.sizeBytes,
+          );
+        }
+        // The live session counts them too, so the next image goes by path.
+        yield* resumed.startTurn("Once more?", {
+          providerThread: rewoundLater.providerThread,
+          nativeThreadHasTurns: true,
+          attachments: [image],
+        });
+        yield* resumed.finishTurn("Cannot see it.");
+        assert.isAbove(
+          resumed.lastProviderThread().nativeMetadata?.claudeAttachmentBudget?.bytesUsed ?? 0,
+          3 * image.sizeBytes,
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each<{ readonly links: boolean; readonly newerEmptyFile: boolean }>([
     { links: true, newerEmptyFile: false },
     { links: false, newerEmptyFile: false },
