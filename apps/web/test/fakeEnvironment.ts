@@ -244,6 +244,8 @@ export interface FakeThread {
   readonly providerSubagentOf?: ThreadId;
   /** Makes this a captain, whose subagents are the threads it runs. */
   readonly captain?: true;
+  /** Makes the shell say this is at work. */
+  readonly running?: true;
   /** Makes this an older settled thread the shell leaves out; only its family read returns it. */
   readonly olderSettled?: true;
   /** Makes this a thread whose snooze has ended, which the sidebar marks Woke until it is visited. */
@@ -331,7 +333,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     latestRunId: latest?.id ?? null,
     activeRunId: null,
     // Idle reads as waiting on the user, which shows a per-second duration in the sidebar.
-    status: latest ? "completed" : "idle",
+    status: thread.running ? "running" : latest ? "completed" : "idle",
     pendingRuntimeRequest: null,
     latestVisibleMessage: null,
     latestUserMessageAt: AT,

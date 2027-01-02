@@ -2376,3 +2376,31 @@ it("a captain's thread list counts the thread moved to it, not that thread's old
   await expect.element(list.getByText("Thread moved")).toBeVisible();
   await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
 });
+
+it("a captain's thread search can be closed after a thread it listed is done", async () => {
+  const captain = { ...threadWithHistory("searched-captain", 1), captain: true as const };
+  const own = Array.from({ length: 7 }, (_, index) => ({
+    ...threadWithHistory(`own-${index}`, 1),
+    providerSubagentOf: captain.id,
+  }));
+  const subagent = { ...threadWithHistory("subagent", 1), providerSubagentOf: own[0]!.id };
+  using _environment = installFakeEnvironment([
+    captain,
+    ...own,
+    { ...subagent, running: true as const },
+  ]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  const toggle = list.getByRole("button", { name: "Find a thread" });
+  await toggle.click();
+  await list.getByRole("searchbox").fill("subagent");
+  await expect.element(list.getByText("Thread subagent")).toBeVisible();
+
+  using _done = installFakeEnvironment([captain, ...own, subagent]);
+  await expect.element(list.getByText("No thread matches.")).toBeVisible();
+  await toggle.click();
+  await expect.element(list.getByRole("searchbox")).not.toBeInTheDocument();
+  await expect.element(list.getByText("Thread own-0")).toBeVisible();
+});
