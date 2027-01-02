@@ -70,6 +70,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-odf-normal-weight",
       "data-odf-normal-style",
       "data-odf-caps",
+      "data-odf-small-caps",
       "data-odf-unmarked",
       "data-odf-bullet",
       "data-odf-prefix",
@@ -78,6 +79,7 @@ export function sanitizeDocumentHtml(source: string): string {
       "data-rtf-whitespace",
       "data-rtf-caps",
       "data-rtf-small-caps",
+      "data-rtf-symbol",
     ],
   });
   for (const image of fragment.querySelectorAll("img")) {
