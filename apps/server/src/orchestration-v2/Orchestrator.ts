@@ -14098,11 +14098,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? last
         : undefined;
     // A captain that takes the thread itself counts as told, and "Gave back" must not outlast that.
-    // The runs of a thread on another machine are not here.
-    const workedUntil =
-      untold && taken && !command.byCaptain && thread.environmentId === undefined
-        ? yield* withdrawnNoticeEnd(thread.id)
-        : undefined;
+    const worked = Effect.fnUntraced(function* (givenBack: NonNullable<typeof untold>) {
+      if (!taken || command.byCaptain) return false;
+      // Only times by the clock of the thread's machine compare.
+      if (thread.environmentId !== undefined) {
+        const before = givenBack.captainThread?.workedUntil;
+        return (
+          thread.workedUntil !== undefined &&
+          (before === undefined || Date.parse(thread.workedUntil) > Date.parse(before))
+        );
+      }
+      const workedUntil = yield* withdrawnNoticeEnd(thread.id);
+      return workedUntil != null && DateTime.isGreaterThan(workedUntil, givenBack.updatedAt);
+    });
     yield* emit(
       events,
       command,
@@ -14111,7 +14119,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: captainThreadId,
       occurredAt: now,
       payload:
-        untold && !(workedUntil && DateTime.isGreaterThan(workedUntil, untold.updatedAt))
+        untold && !(yield* worked(untold))
           ? { ...untold, status: "cancelled", updatedAt: now }
           : captainThreadNotice(command, captainThreadId, thread, taken, now),
     });
@@ -14248,7 +14256,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       emitCaptainThreadNotice(
         command,
         captain.id,
-        { id: threadId, environmentId, title },
+        { id: threadId, environmentId, title, workedUntil: command.workedUntil },
         added !== undefined,
         now,
         events,

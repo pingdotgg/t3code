@@ -2566,6 +2566,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
           told: Schema.Boolean,
           /** The marker is no move: it holds what the user wrote straight to the thread. */
           said: Schema.optional(Schema.String),
+          /** When a linked thread's last run had ended as it was given back, by its machine's clock. */
+          workedUntil: Schema.optional(IsoDateTime),
         }),
       ),
     }),
@@ -4601,6 +4603,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** The captain's own agent does this, so it needs no telling. */
     byCaptain: Schema.optional(Schema.Boolean),
+    /** When the thread's last run ended, by its machine's clock. Absent: none did, or not known. */
+    workedUntil: Schema.optional(IsoDateTime),
     change: Schema.Union([
       Schema.Struct({
         type: Schema.Literal("add"),

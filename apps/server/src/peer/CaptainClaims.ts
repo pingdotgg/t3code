@@ -118,7 +118,10 @@ const make = Effect.gen(function* () {
       Parameters<typeof threads.dispatch>[0],
       { readonly type: "thread.linked-thread.set" }
     >["change"],
-    byCaptain?: boolean,
+    {
+      byCaptain,
+      workedUntil,
+    }: { byCaptain?: boolean | undefined; workedUntil?: string | undefined } = {},
   ) {
     yield* threads
       .dispatch({
@@ -127,6 +130,7 @@ const make = Effect.gen(function* () {
         threadId: captainThreadId,
         change,
         ...(byCaptain === undefined ? {} : { byCaptain }),
+        ...(workedUntil === undefined ? {} : { workedUntil }),
       })
       .pipe(
         Effect.mapError((cause) =>
@@ -208,7 +212,7 @@ const make = Effect.gen(function* () {
     const { label } = yield* checkLink(environmentId);
     const claimId = yield* random.uuidV4();
     yield* Effect.gen(function* () {
-      const { taken } = yield* forwarding
+      const { taken, workedUntil } = yield* forwarding
         .call(scope, RemoteCaptainClaimTool, environmentId, {
           threadId,
           claimId,
@@ -226,7 +230,7 @@ const make = Effect.gen(function* () {
           linked: { claimId, environmentId, threadId, label, title, modelSelection },
           runs,
         },
-        byCaptain,
+        { byCaptain, workedUntil },
       );
     }).pipe(Effect.tapError(() => Effect.ignore(release({ claimId, environmentId, threadId }))));
     return { settled: true };
@@ -251,7 +255,14 @@ const make = Effect.gen(function* () {
     ) {
       return yield* released.failure;
     }
-    yield* record(captainThreadId, { type: "remove", claimId: claim.claimId }, byCaptain);
+    yield* record(
+      captainThreadId,
+      { type: "remove", claimId: claim.claimId },
+      {
+        byCaptain,
+        workedUntil: Result.isSuccess(released) ? released.success.workedUntil : undefined,
+      },
+    );
     return { settled: Result.isSuccess(released) };
   }, Effect.uninterruptible);
 
@@ -277,7 +288,12 @@ const make = Effect.gen(function* () {
     // Also for a release: anyone who can read the thread can read its claim id.
     yield* assertSameLink({ scope: caller.scope, caller: undefined }, shell);
     yield* assertTargetWithinLimits(caller.limits, shell, caller.scope.client);
-    if (captain === undefined && shell.delegatedFrom?.claimId !== claimId) return {};
+    // Read before a release and after a takeover, so a run that ends meanwhile counts as new work.
+    const workedUntil = ({ latestRunCompletedAt }: typeof shell) =>
+      latestRunCompletedAt == null ? {} : { workedUntil: DateTime.formatIso(latestRunCompletedAt) };
+    if (captain === undefined && shell.delegatedFrom?.claimId !== claimId) {
+      return workedUntil(shell);
+    }
     yield* threads
       .dispatch({
         type: "thread.captain-claim.set",
@@ -287,11 +303,13 @@ const make = Effect.gen(function* () {
         captain: captain ?? null,
       })
       .pipe(Effect.mapError(dispatchFailure));
-    if (captain === undefined) return {};
+    if (captain === undefined) return workedUntil(shell);
     const runs = yield* readRunsForCaptain(projections, threadId).pipe(
       Effect.mapError(unavailable),
     );
+    const after = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     return {
+      ...workedUntil(after ?? shell),
       taken: {
         title: shell.title,
         modelSelection: shell.modelSelection,
