@@ -2283,7 +2283,10 @@ describe("AcpAdapter", () => {
                   ...childMeta,
                 }),
               ),
-              u.tc("child-later", "Later tool", "other", "completed", { _meta: childMeta }),
+              u.tc("child-later", "Read a.txt", "other", "in_progress", { _meta: childMeta }),
+              u.done("child-later", {
+                _meta: { ...childMeta, "cognition.ai/inferenceToolName": "read" },
+              }),
               u.done("child-a", {
                 _meta: {
                   "cognition.ai/subagent_completed": {
@@ -2366,6 +2369,13 @@ describe("AcpAdapter", () => {
             i.output === "probe-workspace",
         ),
       );
+      const read = items.findLast(
+        (i) =>
+          i.threadId === task?.childThreadId &&
+          i.nativeItemRef?.nativeId === "child-a:tool:child-later",
+      );
+      assert.equal(read?.status, "completed");
+      assert.equal(read?.type === "dynamic_tool" && read.title, "Read a.txt");
       const childAnswers = items.filter(
         (i) => i.threadId === task?.childThreadId && i.type === "assistant_message",
       );
