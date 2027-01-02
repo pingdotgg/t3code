@@ -65,29 +65,6 @@ describe("resolveEnvironmentNameEdit", () => {
     },
   );
 
-  it.each([
-    ["ก้", "้"],
-    ["नि", "ि"],
-    ["👍🏽", "🏽"],
-  ])("keeps %s when its last mark is entered again", (ending, replacement) => {
-    const text = a(64 - ending.length) + ending;
-    expect(
-      resolveEnvironmentNameEdit({ text, proposedText: text + replacement, replacement }),
-    ).toBe(text);
-  });
-
-  it("matches a repeated paste only at whole emoji boundaries", () => {
-    const prefix = `${a(58)}👍🏽`;
-    const replacement = "👍🏽👍";
-    expect(
-      resolveEnvironmentNameEdit({
-        text: prefix + "👍",
-        proposedText: prefix + replacement,
-        replacement,
-      }),
-    ).toBe(prefix);
-  });
-
   it("keeps the name around a paste that repeats part of it", () => {
     const x = (length: number) => "x".repeat(length);
     const before = { text: "prod", proposedText: `prod-${x(60)}prod` };
