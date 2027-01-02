@@ -83,7 +83,7 @@ const scrollsInside = (popup: HTMLElement, target: EventTarget | null) => {
  * under it. It lets the pointer through until the pointer next moves, so the next notch scrolls
  * that list. A zoom, a selection in the popup or a scroll area of its own keeps the wheel.
  */
-const PassWheelThrough = Mount.makeStream(
+export const PassWheelThrough = Mount.makeStream(
   "PassTooltipWheelThrough",
   { args: {} },
   (node: HTMLElement) =>
@@ -135,6 +135,17 @@ export const Path = <M>(h: Html.H<M>, path: string) =>
       ),
     );
 
+const popupOf = <M>(
+  h: Html.H<M>,
+  options: {
+    readonly variant?: TooltipVariant | undefined;
+    readonly popupClass?: string | undefined;
+  },
+) =>
+  h.div
+    .attr("data-slot", "tooltip-popup")
+    .class(mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""));
+
 /**
  * The positioner and popup, drawn only while open (or once `keep` is set), so closed tooltips
  * cost no DOM. The popup fades and scales in through `@starting-style`, and out while the
@@ -165,12 +176,10 @@ export const Content = <M, C extends View.Children<M>>(
         .children(
           tooltip
             .popup(
-              h.div
-                .attr("data-slot", "tooltip-popup")
-                .class(
-                  mergeClasses(popupClass(options.variant ?? "default"), options.popupClass ?? ""),
-                )
-                .onMount(PassWheelThrough({})),
+              // Only an open popup can be under the pointer.
+              tooltip.open
+                ? popupOf(h, options).onMount(PassWheelThrough({}))
+                : popupOf(h, options),
             )
             .children(
               h.div

@@ -453,6 +453,7 @@ it.effect("breaks the Changes row down by kind of file, lock files as generated 
       })
       .resolve(LoadBranchChanges, ThreadDetailsCardMessage.LoadedBranchChanges({ changes: null }))
       .givenChild(Tooltip.Self, "changes", { open: true, opened: true })
+      .expectMount(Tooltip.PassWheelThrough({}))
       .expect(Locator.inside(breakdown, Locator.text("Generated", { exact: false })))
       .toExist()
       .expect(Locator.inside(breakdown, Locator.text("Tests", { exact: false })))
