@@ -40,7 +40,24 @@ Labeling a same-repo PR `relay:preview` deploys stage `pr-<number>` (cleaned up 
 
 ## Mobile releases
 
-- **iOS TestFlight / App Store:** Merges to `main` publish compatible OTAs and build TestFlight prereleases (`testflight` profile at `3.0.0`). To cut an App Store build, dispatch **Mobile EAS Production** (`mode=build`, `profile=production`, `platform=ios`, explicit version). Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
+- **Prereleases from `main`:** `main` always takes native changes. Merges to `main` publish OTAs and builds to TestFlight (`3.0.0`) and Google Play internal testing only. Before shipping `3.0.0` to the App Store, advance `build.testflight.env.T3CODE_MOBILE_VERSION` in `apps/mobile/eas.json` to the next unreleased major.
+- **Ship a store release:** Dispatch **Mobile EAS Production** from `main` with `mode=build`, `profile=production`, `platform=all`, and a new version. It submits both builds and cuts `release/mobile-X.Y.Z` with a tag per platform naming the build's fingerprint. Running with `platform=ios` alone leaves Android without a release tag, so its users get no OTAs (the run warns about it). On Google Play, promote the build that run made: later internal builds use the same version but have other fingerprints, and no release branch updates them. If one platform fails, rerun the failed jobs or dispatch from the release branch. A release branch builds only its own version, and a version with a branch can only be built from that branch. Manual production builds queue so a second build waits for the first to cut its release branch, then fails before building if that version already has a branch. Rerunning an old failed run fails the same way if another commit has since cut that version's branch.
+- **Release OTAs and hotfixes:** **Mobile Release OTA** runs hourly to merge `main` into each release branch, leave out commits that change the native fingerprint or app version, run format, lint, type checks, and mobile tests, and publish. Dispatch it by hand to publish now; if a publish fails, the next hourly run retries it. Versions with no native change between them share a fingerprint; only the newest one's branch sends updates, to users of both, so send hotfixes there. For a JS-only hotfix to the live app, open a PR against that release branch; it ships with the next run. For a native hotfix, branch from the release branch, put the fix there, and dispatch **Mobile EAS Production** from that branch with a new version to cut its release branch. Do not force-push or rebase a release branch: its merges record which `main` commits it has handled.
+- **Fix a failed OTA run:** The bot settles conflicts in other apps under `apps/` (except `package.json`) and Nitro-patch `pnpm-lock.yaml` conflicts by taking `main`'s version. Any other conflict (in `apps/mobile/`, shared packages, `package.json`, non-Nitro lockfile entries, or other repo files) or a check failure because merged code relies on a left-out commit stops the branch until fixed. From a clean checkout:
+
+  ```sh
+  git fetch origin
+  git switch --detach origin/main
+  APP_VARIANT=production node .github/scripts/mobile-release-sync.cjs plan origin/release/mobile-X.Y.Z origin/main /tmp/plan.json
+  vp i
+  # The merged result is now checked out. If /tmp/plan.json has "stopped", also run: git merge <stopped.sha>
+  # Fix it without adding native changes, run checks, commit, then:
+  git push origin HEAD:release/mobile-X.Y.Z
+  ```
+
+  To leave a commit out instead of fixing it, run `git merge -s ours <stopped.sha>` right after `plan` (it also leaves out any earlier unmerged commit).
+
+- **Retire a release branch:** Delete the branch about a week after the next version is live on both stores; its users then stop getting OTAs. Keep the tags.
 - **Android APK mirror:** `.github/workflows/mobile-android-apk.yml` polls Google Play Alpha hourly and mirrors new Play-signed universal APKs to `android-beta-<build-number>` prereleases (`GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`). Nightlies attach the latest internal-testing APK when available.
 
 ## Windows payload topology and update validation

@@ -1,13 +1,10 @@
 name: Mobile Fingerprint Check
 
-# Detects whether a PR changes the native fingerprint — i.e. whether merging
-# it would leave main un-OTA-able until a new store build ships. Native-change
-# PRs get the "📱 Native Change" label (applied by mobile-fingerprint-label.yml,
-# which runs from main so fork PRs get it too) so they can be held and merged as a
-# batch right before the next store submission, keeping main OTA-able for
-# everything else in between. (Once one native PR merges, every later merge
-# inherits the drifted fingerprint and loses OTA reach too — that is why the
-# signal has to fire before merge, not after.)
+# Detects whether a PR changes the native fingerprint and signals
+# mobile-fingerprint-label.yml (which runs from main so fork PRs get it too)
+# to apply the "📱 Native Change" label. Native PRs can merge any time: they
+# reach users with the next store build, and all of their code (JavaScript
+# included) stays out of OTAs until then.
 #
 # The check is advisory: it always passes, the label is the signal. Both
 # fingerprints are computed in this one job (same OS, same corepack-pinned
@@ -202,7 +199,7 @@ jobs:
                 continue
               fi
               changed="$changed $platform"
-              echo "- 📱 **$platform**: \`$base_hash\` → \`$head_hash\` — merging requires a new native build before OTAs work again"
+              echo "- 📱 **$platform**: \`$base_hash\` → \`$head_hash\` — reaches users with the next store build; all code in this PR stays out of OTAs until then"
               jq -r -n \
                 --slurpfile h "$RUNNER_TEMP/fp/head/$platform.json" \
                 --slurpfile b "$RUNNER_TEMP/fp/base/$platform.json" '

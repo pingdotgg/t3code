@@ -1,0 +1,301 @@
+name: Mobile Release OTA
+
+# Keeps OTAs reaching store builds while main takes native changes.
+# mobile-eas-production.yml cuts release/mobile-X.Y.Z per store build; this
+# merges main into each branch, leaves out native and app-version changes,
+# and publishes. Recovery steps: docs/operations/03_release.md.
+#
+# Hourly instead of per push so a stuck branch does not fail checks on every
+# commit to main.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  # A manual run also publishes when no app code changed.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release-ota
+  cancel-in-progress: false
+
+jobs:
+  list:
+    name: List release branches
+    if: github.repository == 'pingdotgg/t3code' && github.ref == 'refs/heads/main'
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      versions: ${{ steps.versions.outputs.versions }}
+    steps:
+      # A branch without a release tag has no store build to update.
+      - id: versions
+        name: List release branches
+        run: |
+          refs="$(git ls-remote "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
+            'refs/heads/release/mobile-*' 'refs/tags/mobile-ios-release/*' 'refs/tags/mobile-android-release/*')"
+          versions="$(sed -nE 's|.*\trefs/heads/release/mobile-([0-9]+(\.[0-9]+){1,2})$|\1|p' <<<"$refs" |
+            while read -r version; do
+              if grep -qF -e "refs/tags/mobile-ios-release/$version/" -e "refs/tags/mobile-android-release/$version/" <<<"$refs"; then
+                echo "$version"
+              fi
+            done | jq -Rnc '[inputs]')"
+          echo "versions=$versions" >> "$GITHUB_OUTPUT"
+          echo "Release branches: \`$versions\`" >> "$GITHUB_STEP_SUMMARY"
+
+  sync:
+    name: Update ${{ matrix.version }}
+    needs: list
+    if: needs.list.outputs.versions != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ${{ fromJSON(needs.list.outputs.versions) }}
+    runs-on: blacksmith-8vcpu-ubuntu-2404
+    # A timed-out run pushes no progress, so the next hourly run would repeat the same work and time out again.
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    env:
+      APP_VARIANT: production
+      NODE_OPTIONS: --max-old-space-size=8192
+      VERSION: ${{ matrix.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Merging needs the history of main and the branch, but few of its blobs.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Setup Vite+
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          save-pnpm-store: "false"
+
+      - name: Expose pnpm
+        run: |
+          vp_pnpm_bin="$(dirname "$(vp env which pnpm | head -n 1)")"
+          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+          "$vp_pnpm_bin/pnpm" --version
+
+      # Run from a copy: planning checks out other commits.
+      - name: Merge main without its native changes
+        run: |
+          cp .github/scripts/{mobile-release-sync.cjs,set-mobile-version.cjs,mobile-release-owner.sh} "$RUNNER_TEMP/"
+          node "$RUNNER_TEMP/mobile-release-sync.cjs" plan \
+            "origin/release/mobile-$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/plan-$VERSION.json"
+          {
+            echo "## release/mobile-$VERSION"
+            echo
+            jq -r '.steps | map(select(.action == "skip") | .sha) | .[]' "$RUNNER_TEMP/plan-$VERSION.json" |
+              while read -r sha; do git log -1 --format='- Left out for the next store build: %h %s' "$sha"; done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Planning may have left node_modules from a different commit.
+      - name: Install dependencies
+        run: vp install --frozen-lockfile
+
+      # Text that merges cleanly can still use code from a commit that was left out.
+      - name: Check types and lint
+        run: pnpm exec effect-tsgo vp check apps/mobile packages/client-runtime packages/contracts packages/shared
+
+      - name: Test
+        working-directory: apps/mobile
+        run: vp test run
+
+      # After the checks, so project tests never see the Expo token.
+      - name: Setup EAS
+        uses: expo/expo-github-action@c7b66a9c327a43a8fa7c0158e7f30d6040d2481e # v8.2.1
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
+          packager: npm
+
+      - name: Pull production environment variables
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
+        run: |
+          eas env:pull production --non-interactive
+          # EAS commands skip dotenv, and the Android fingerprint hashes this file.
+          node --input-type=module <<'NODE'
+          import { appendFileSync, readFileSync } from "node:fs";
+          import { parseEnv } from "node:util";
+          const env = parseEnv(readFileSync(".env.local", "utf8"));
+          const googleServicesFile = env.T3CODE_ANDROID_GOOGLE_SERVICES_FILE;
+          if (!googleServicesFile) {
+            throw new Error("T3CODE_ANDROID_GOOGLE_SERVICES_FILE is missing from the production environment");
+          }
+          appendFileSync(process.env.GITHUB_ENV, `T3CODE_ANDROID_GOOGLE_SERVICES_FILE=${googleServicesFile}\n`);
+          NODE
+
+      # An update with a mismatched fingerprint silently reaches nobody.
+      - id: platforms
+        name: Match the store builds
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
+        run: |
+          platforms=""
+          for platform in ios android; do
+            tags="$(git ls-remote origin "refs/tags/mobile-$platform-release/$VERSION/*")"
+            expected="$(cut -d/ -f5 <<<"$tags")"
+            if [ -z "$expected" ]; then
+              echo "- $platform: no $VERSION store build" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            hash="$(eas fingerprint:generate --platform "$platform" --environment production --json --non-interactive | sed -n '/^{/,$p' | jq -er '.hash | select(type == "string" and length > 0)')"
+            if ! grep -qxF "$hash" <<<"$expected"; then
+              echo "::error::$platform fingerprint is $hash, but the $VERSION store build has $expected."
+              exit 1
+            fi
+            platforms="$platforms $platform/$hash"
+          done
+          echo "platforms=${platforms# }" >> "$GITHUB_OUTPUT"
+
+      - name: Publish updates
+        working-directory: apps/mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_PRODUCTION_TOKEN }}
+          PLATFORMS: ${{ steps.platforms.outputs.platforms }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          branch="release/mobile-$VERSION"
+          if [ "$(git ls-remote origin "refs/heads/$branch" | cut -f1)" != "$(jq -r .base "$RUNNER_TEMP/plan-$VERSION.json")" ]; then
+            echo "::error::$branch moved during this run. The next run publishes it."
+            exit 1
+          fi
+          # This workflow only pushes commits it published; any other tip is a new branch, a
+          # manual fix, or a retry and still needs an OTA. Path list mirrors mobile-eas-production.yml.
+          author="$(git log -1 --format=%ae "origin/$branch")"
+          # Commits, not a diff: a change and its revert must still replace an update that was
+          # published by a run that then failed to push.
+          changes="$(git rev-list -1 --full-history "origin/$branch..HEAD" -- \
+            :/apps/mobile :/packages/client-runtime :/packages/contracts :/packages/shared \
+            :/assets :/scripts :/patches :/pnpm-lock.yaml :/pnpm-workspace.yaml)"
+          if [ "$FORCE" != "true" ] && [ -z "$changes" ] &&
+            [ "$author" = "41898282+github-actions[bot]@users.noreply.github.com" ]; then
+            echo "- No app changes to publish" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          message="$(git log -1 --pretty=%s | head -c 120) ($VERSION)"
+          for target in $PLATFORMS; do
+            platform="${target%%/*}"
+            # Recheck right before each upload: a newer release branch can take over this fingerprint mid-run.
+            owner="$("$RUNNER_TEMP/mobile-release-owner.sh" "$platform" "${target#*/}")"
+            if [ "$owner" != "$VERSION" ]; then
+              echo "- $platform: updated by release/mobile-$owner, which has the same fingerprint" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+            eas update \
+              --channel production \
+              --environment production \
+              --platform "$platform" \
+              --message "$message" \
+              --emit-metadata \
+              --non-interactive
+            # The next platform's export replaces dist; keep this one for the source map upload.
+            rm -rf "dist-$platform" && mv dist "dist-$platform"
+            echo "- $platform: update published" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Upload source maps
+        if: ${{ !cancelled() }}
+        working-directory: apps/mobile
+        env:
+          MOBILE_SOURCEMAPS_R2: ${{ secrets.MOBILE_SOURCEMAPS_R2 }}
+        run: |
+          for dir in dist-*; do
+            if [ -f "$dir/eas-update-metadata.json" ]; then
+              node scripts/upload-sourcemaps.mts ota "$dir"
+            fi
+          done
+
+      - name: Hand the plan to the push job
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mobile-release-plan-${{ matrix.version }}
+          path: ${{ runner.temp }}/plan-${{ matrix.version }}.json
+          if-no-files-found: error
+          retention-days: 7
+
+      # Last, so everything before the commit that needs a fix has already shipped.
+      - name: Report a stopped branch
+        run: |
+          sha="$(jq -r '.stopped.sha // empty' "$RUNNER_TEMP/plan-$VERSION.json")"
+          if [ -z "$sha" ]; then exit 0; fi
+          {
+            echo
+            echo "### Stopped at $(git log -1 --format='%h %s' "$sha")"
+            echo
+            echo "It conflicts with release/mobile-$VERSION in:"
+            jq -r '.stopped.conflicts[] | "- `\(.)`"' "$RUNNER_TEMP/plan-$VERSION.json"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::error::release/mobile-$VERSION needs $sha merged by hand. See docs/operations/03_release.md."
+          exit 1
+
+  # Repeats the merges from the plan with git alone. It installs nothing and runs no
+  # project code, so the token that can push never shares a runner with any.
+  push:
+    name: Push release branches
+    needs: [list, sync]
+    if: ${{ !cancelled() && needs.list.result == 'success' && needs.sync.result != 'skipped' }}
+    runs-on: blacksmith-2vcpu-ubuntu-2404
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - id: app_token
+        name: Mint release app token
+        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        with:
+          app-id: ${{ secrets.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          # main's commits include workflow changes.
+          permission-workflows: write
+
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          token: ${{ steps.app_token.outputs.token }}
+
+      - name: Download plans
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: mobile-release-plan-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/plans
+
+      - name: Push
+        env:
+          VERSIONS: ${{ needs.list.outputs.versions }}
+          FORCE: ${{ github.event_name == 'workflow_dispatch' }}
+        run: |
+          failed=0
+          for version in $(jq -r '.[]' <<<"$VERSIONS"); do
+            plan="$RUNNER_TEMP/plans/plan-$version.json"
+            branch="refs/heads/release/mobile-$version"
+            if [ -f "$plan" ]; then
+              base="$(jq -r .base "$plan")"
+              tip="$(node .github/scripts/mobile-release-sync.cjs replay "$plan" "$GITHUB_SHA")" || tip=""
+            elif [ "$FORCE" = "true" ] && base="$(git rev-parse --verify --quiet "origin/release/mobile-$version")"; then
+              # A non-bot commit tells the next hourly run to retry when a manual publish fails with no new commits.
+              tip="$(git -c user.name=mobile-release-retry -c user.email=mobile-release-retry@users.noreply.github.com \
+                commit-tree "$base^{tree}" -p "$base" -m "Retry after failed run")"
+            else
+              continue
+            fi
+            # The lease rejects the push if the branch was fixed or deleted during this run.
+            if [ -z "$tip" ] || ! git push --force-with-lease="$branch:$base" origin "$tip:$branch"; then
+              failed=1
+              echo "::error::Could not update release/mobile-$version."
+            fi
+          done
+          exit "$failed"
