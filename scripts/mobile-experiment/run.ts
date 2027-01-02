@@ -118,7 +118,7 @@ export async function runExperiment(options: RunOptions) {
         expire,
         dropOnReturn: returns > 0,
         thread: threadId?.slice(0, 8) ?? null,
-        forget: pair === null ? [] : (hosts ?? []).map((host) => host.environmentId),
+        forget: pair !== null,
         pair: pair ?? [],
       };
       if (expire && hosts === null) {
@@ -260,6 +260,7 @@ export async function runExperiment(options: RunOptions) {
       }
 
       let invalid = 0;
+      let previous: Build = builds[1];
       for (let pair = 1; !decided.has(phone.model); pair++) {
         const celsius = await coolDown();
         // A B, B A, A B: neither arm is always first, and phones start with different ones.
@@ -267,7 +268,18 @@ export async function runExperiment(options: RunOptions) {
         const mine: Run[] = [];
         const records: string[] = [];
         for (const build of order) {
-          if (await install(build)) await warmUp(build, 1);
+          const installed = await install(build);
+          // Both versions use the same saved data, and one may not read what the other wrote. A user
+          // pays for that once, after an update, so an extra launch takes it out of the measurement.
+          // A return is measured after its launch, which does the same.
+          const settle = installed || (previous !== build && SCENARIOS[scenario].returns === 0);
+          previous = build;
+          const settled = settle ? (await start(build, `settle-${build.arm.name}`)).sample : null;
+          if (settled !== null && settled.problems.length > 0) {
+            log(`${phone.id}: pair ${pair} is invalid: ${settled.problems.join("; ")}`);
+            discarded.push(settled.problems.join("; "));
+            break;
+          }
           const { sample, saved, expected } = await start(build, build.arm.name);
           const problems = [
             ...sample.problems,

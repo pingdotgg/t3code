@@ -13,7 +13,7 @@ const expected: Expected = {
     expire: false,
     dropOnReturn: false,
     thread: null,
-    forget: [],
+    forget: false,
     pair: [],
   },
   bundle: "bundle-b",

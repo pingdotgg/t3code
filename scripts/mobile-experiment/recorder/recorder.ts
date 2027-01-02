@@ -111,7 +111,7 @@ const machines = new Set<EnvironmentId>();
 const live = new Set<string>();
 const connected = new Set<string>();
 let threadFresh = false;
-let changing = (request?.forget.length ?? 0) > 0;
+let changing = request?.forget === true;
 
 let watchConnection: ((environmentId: EnvironmentId) => void) | null = null;
 
@@ -295,8 +295,8 @@ AppState.addEventListener("change", (state) => {
   }
 });
 
-/** Changes the saved machines. Only runs with test machines ask for it, and only for their own. */
-async function changeMachines({ forget, pair }: RecorderRequest) {
+/** Changes the saved machines. Only runs with test machines ask for it, in an app of their own. */
+async function changeMachines({ pair }: RecorderRequest) {
   const { runAtomCommand } =
     require("@t3tools/client-runtime/state/runtime") as typeof import("@t3tools/client-runtime/state/runtime");
   // Before the saved machines are read, every one of them looks forgotten already.
@@ -305,9 +305,9 @@ async function changeMachines({ forget, pair }: RecorderRequest) {
       if (isReady) resolve();
     });
   });
-  for (const id of forget) {
-    if (![...machines].some((machine) => machine === id)) continue;
-    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id as EnvironmentId, {
+  // Also ones from a run that was killed. iOS keeps them although the app was removed.
+  for (const id of machines) {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, id, {
       label: "mobile:experiment",
     });
     record("forgot", { env: short(id) });
@@ -334,6 +334,6 @@ queueMicrotask(() => watch(environmentCatalog.catalogValueAtom, onCatalog));
 // App's modules load in one task right after startup, so this timer runs once they are in.
 setTimeout(() => {
   watchApp();
-  if (request !== null && request.forget.length > 0) void changeMachines(request);
+  if (request?.forget === true) void changeMachines(request);
   else checkDone();
 }, 250);

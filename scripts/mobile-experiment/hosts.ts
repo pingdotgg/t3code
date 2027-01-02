@@ -11,7 +11,7 @@ import * as NodePath from "node:path";
 import * as NodeProcess from "node:process";
 
 import { checkout } from "./build.ts";
-import { CACHE, acquireLock, exec, git, hash, log, wait } from "./system.ts";
+import { CACHE, acquireLock, exec, git, hash, log, sleep, wait } from "./system.ts";
 
 export interface HostsOptions {
   readonly commit: string;
@@ -178,12 +178,13 @@ export async function startHosts(options: HostsOptions) {
   }
 
   const running = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-hosts-"));
-  const stops: Array<() => void> = [
-    () => NodeFS.rmSync(running, { recursive: true, force: true, maxRetries: 5 }),
-  ];
+  const stops: Array<() => void> = [];
+  const exits: Array<Promise<void>> = [];
   const stop = async () => {
-    for (const run of stops.toReversed()) run();
-    stops.length = 0;
+    for (const run of stops) run();
+    // They write until they end, so their data goes last.
+    await Promise.race([Promise.all(exits), sleep(10_000)]);
+    NodeFS.rmSync(running, { recursive: true, force: true, maxRetries: 5 });
   };
   const start = async (
     { directory, environmentId, thread }: Seed,
@@ -220,6 +221,7 @@ export async function startHosts(options: HostsOptions) {
     );
     NodeFS.closeSync(output);
     stops.push(() => server.stdin?.end());
+    exits.push(new Promise((resolve) => server.once("close", () => resolve())));
     for (let attempt = 0; ; attempt++) {
       const status = await fetch(`http://127.0.0.1:${port}/.well-known/t3/environment`).then(
         (response) => response.status,
