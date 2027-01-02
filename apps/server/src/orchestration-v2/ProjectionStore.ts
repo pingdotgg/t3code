@@ -132,6 +132,8 @@ import type * as Statement from "effect/sql/Statement";
 
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import {
+  MESSAGE_USER_TOOL_NAME,
+  SEND_TO_USER_TOOL_NAME,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
   sentMessageFromToolItem,
@@ -13458,33 +13460,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           })
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
 
-    /** The tool calls that hold what a captain told the user, which the messages view includes. */
+    // What a captain told the user sits in its tool calls. The flag is in the window index, so other
+    // items are passed over without their payload. OpenCode sends through "execute".
+    const isCaptainReply = sql`(inline_work_output = 1 AND type = 'dynamic_tool'
+      AND status = 'completed'
+      AND (json_extract(payload_json, '$.toolName') LIKE ${`%${MESSAGE_USER_TOOL_NAME}%`}
+        OR json_extract(payload_json, '$.toolName') LIKE ${`%${SEND_TO_USER_TOOL_NAME}%`}
+        OR json_extract(payload_json, '$.toolName') = 'execute')
+      AND json_extract(payload_json, '$.output') LIKE '%sentMessage%')`;
+
+    // Kept as long as the cached index, so paging or polling an unchanged thread reads them once.
+    const captainReplyIds = new WeakMap<TimelineIndex, ReadonlySet<string>>();
     const readCaptainReplyIds = Effect.fn("ProjectionStore.readCaptainReplyIds")(function* (
-      thread: OrchestrationV2AppThread,
-      threadIds: ReadonlyArray<ThreadId>,
-      options: ProjectionTimelinePageOptions,
+      index: TimelineIndex,
     ) {
-      if (options.view === "activity" || options.itemId !== undefined || !hasCaptainReplies(thread))
-        return [];
-      const calls = yield* sql<{ id: string; tools: string }>`
-        SELECT turn_item_id AS id, json_array(json_object(
-          'toolName', json_extract(payload_json, '$.toolName'),
-          'output', json(payload_json -> '$.output')
-        )) AS tools
-        FROM orchestration_v2_projection_turn_items
+      const known = captainReplyIds.get(index);
+      if (known !== undefined) return known;
+      const rows = yield* sql<{ id: string }>`
+        SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items
           INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
-        WHERE thread_id IN ${sql.in(threadIds)}
-          AND inline_work_output >= 0 AND inline_work_output = 1
-          AND type = 'dynamic_tool' AND status = 'completed'
-          AND payload_json LIKE '%sentMessage%'`;
-      const replies = yield* Effect.filter(calls, ({ tools }) =>
-        decodeQuietRunTools(tools).pipe(
-          Effect.map((decoded) =>
-            decoded.some((tool) => sentMessageFromToolItem(tool) !== undefined),
-          ),
-        ),
-      );
-      return replies.map(({ id }) => id);
+        WHERE thread_id IN ${sql.in(index.threadIds)} AND inline_work_output >= 0
+          AND ${isCaptainReply}`;
+      const ids = new Set(rows.map((row) => row.id));
+      captainReplyIds.set(index, ids);
+      return ids;
     });
 
     /** Page from the requested end. Positions count all visible items, even in the messages view. */
@@ -13525,12 +13524,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const allItems = sql`FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}`;
       const activity = options.view === "activity";
-      const replyIds = yield* readCaptainReplyIds(local.records.thread, [threadId], options);
       const matches = activity
         ? allItems
-        : replyIds.length > 0
-          ? sql`${allItems} AND (type IN ('user_message', 'assistant_message', 'proposed_plan')
-              OR turn_item_id IN (SELECT value FROM json_each(${encodeIdList(replyIds)})))`
+        : hasCaptainReplies(local.records.thread)
+          ? sql`FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
+            WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}
+              AND (type IN ('user_message', 'assistant_message', 'proposed_plan')
+                OR ${isCaptainReply})`
           : sql`FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} ${visible}
@@ -13653,9 +13654,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                         (row) => `${row.thread_id}:${row.turn_item_id}`,
                       ),
                     );
-              const replyIds = new Set<string>(
-                yield* readCaptainReplyIds(index.records.thread, index.threadIds, options),
-              );
+              const replyIds =
+                options.view !== "activity" &&
+                options.itemId === undefined &&
+                hasCaptainReplies(index.records.thread)
+                  ? yield* readCaptainReplyIds(index)
+                  : undefined;
               const inView = index.visible
                 .map((row, position) => ({ ...row, position }))
                 .filter((row) =>
@@ -13664,7 +13668,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       ["user_message", "assistant_message", "proposed_plan"].includes(
                         row.item.type,
                       ) ||
-                      replyIds.has(row.sourceItemId)
+                      replyIds?.has(row.sourceItemId) === true
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

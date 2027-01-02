@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts/orchestratorMcp";
 import { ProjectTrackedFolders } from "@t3tools/contracts/project";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { sentMessageFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -181,6 +182,14 @@ export const reportThreadErrors = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   );
 
 const decodeFailureText = Schema.decodeUnknownOption(Schema.fromJsonString(OrchestratorMcpFailure));
+const decodeToolCallText = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      toolName: Schema.NullOr(Schema.String),
+      output: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 export const printJson = (value: unknown) => Console.log(encodeJson(value));
 
@@ -745,6 +754,18 @@ const readFullText = Effect.fn("cli.thread.readFullText")(function* (
     nextTextOffset = chunk.textTruncated ? (chunk.nextTextOffset ?? null) : null;
   }
   return text;
+});
+
+/** A message's text. What a captain told the user is read out of the tool call that sent it. */
+export const readMessageText = Effect.fn("cli.thread.readMessageText")(function* (
+  tools: ThreadTools,
+  threadId: ThreadId,
+  item: OrchestratorMcpThreadTimelineItem,
+) {
+  const text = yield* readFullText(tools, threadId, item);
+  if (item.type !== "dynamic_tool") return text;
+  const call = Option.getOrUndefined(decodeToolCallText(text));
+  return (call && sentMessageFromToolItem(call)) ?? text;
 });
 
 /** The run's last assistant message, or its last error when it did not complete. */
@@ -1460,7 +1481,7 @@ const threadShowCommand = Command.make("show", {
             flags.messages,
           );
           const messages = yield* Effect.forEach(latest, (item) =>
-            readFullText(tools, threadId, item).pipe(
+            readMessageText(tools, threadId, item).pipe(
               Effect.map((text) => ({
                 role:
                   item.type !== "user_message"

@@ -29,6 +29,7 @@ import {
 import {
   launchModelSelection,
   readLatestMessages,
+  readMessageText,
   resolveProject,
   threadCommand,
   ThreadToolSessionConnector,
@@ -1111,20 +1112,28 @@ it.effect("show counts the replacement reply even when a withdrawn draft sorts l
   }),
 );
 
-it.effect("show includes what a captain told the user", () =>
+it.effect("show prints what a captain told the user, even when its tool call is cut off", () =>
   Effect.gen(function* () {
-    const items = [
-      { type: "user_message", status: "completed", text: "Name a fruit", position: 0 },
-      { type: "dynamic_tool", status: "completed", text: "Apple", position: 1 },
-    ];
+    const sentMessage = 'Fruits: "Apple",\nMango';
+    const call = JSON.stringify({
+      toolName: "mcp__t3-code__message_user",
+      input: { message: sentMessage },
+      output: { sentMessage },
+    });
+    const item = { type: "dynamic_tool", status: "completed", itemId: "told", position: 0 };
     const { tools } = scriptedTools({
-      t3_thread_read: [{ thread: { itemCount: items.length } }, { items, hasMore: false }],
+      t3_thread_read: [
+        { thread: { itemCount: 1 } },
+        {
+          items: [{ ...item, text: call.slice(0, 50), textTruncated: true, nextTextOffset: 50 }],
+          hasMore: false,
+        },
+        { items: [{ ...item, text: call.slice(50), textTruncated: false }] },
+      ],
     });
     const { messages } = yield* readLatestMessages(tools, threadId, 10);
-    assert.deepStrictEqual(
-      messages.map((item) => item.text),
-      ["Name a fruit", "Apple"],
-    );
+    assert.lengthOf(messages, 1);
+    assert.strictEqual(yield* readMessageText(tools, threadId, messages[0]!), sentMessage);
   }),
 );
 

@@ -1742,8 +1742,20 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const indexed = yield* service.readThread(scope, { threadId });
       expect(indexed.items.map((item) => item.text)).toEqual([
         "What can you help me with?",
-        sentMessage,
+        expect.stringContaining(sentMessage),
       ]);
+      // The truncation note names only the item and offset, so a cut in either view continues alike.
+      const whole = activity.items[1]!.text;
+      for (const view of ["messages", "activity"] as const) {
+        const cut = yield* service.readThread(scope, { threadId, view, maxCharsPerItem: 60 });
+        const { itemId, text, nextTextOffset } = cut.items[1]!;
+        const rest = yield* service.readThread(scope, {
+          threadId,
+          itemId,
+          textOffset: nextTextOffset!,
+        });
+        expect(`${text}${rest.items[0]?.text}`).toBe(whole);
+      }
     }).pipe(Effect.provide(layerService({}))),
   );
 
