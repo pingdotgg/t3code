@@ -461,7 +461,7 @@ const layerHttpServer = Layer.unwrap(
         websocket: RPC_WEBSOCKET_OPTIONS,
       },
     );
-    const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost)
+    const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost, config.port)
       ? Layer.effectDiscard(Effect.suspend(() => claimLoopback(httpServer!))).pipe(
           Layer.provideMerge(layerListen),
         )
