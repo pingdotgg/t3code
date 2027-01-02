@@ -86,14 +86,17 @@ export function SourceControlAccountSections(props: {
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const { saving, problem, save } = useAccountSave();
   const [changedHost, setChangedHost] = useState<string | null>(null);
-  const entries = hostAccountSettings(
+  const settings = hostAccountSettings(
     definition,
     hosts,
     props.auth,
-    projects
-      .filter((project) => project.environmentId === environmentId)
-      .map((project) => project.repositoryIdentity),
+    projects.filter((project) => project.environmentId === environmentId),
+    !props.disabled && props.managed === undefined,
   );
+  const tracked = useAtomValue(
+    sourceControlEnvironment.trackedRepositories(environmentId, settings.paths),
+  );
+  const entries = settings.entries(AsyncResult.getOrElse(tracked, () => []));
   if (entries.length === 0) {
     return (
       <GroupedSection

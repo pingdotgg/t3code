@@ -1,3 +1,6 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as Atom from "effect/reactivity/Atom";
 
@@ -21,7 +24,20 @@ export function createSourceControlEnvironmentAtoms<R, E>(
     label: "environment-data:server:source-control-discovery",
     tag: WS_METHODS.serverDiscoverSourceControl,
   });
+  const tracked = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:source-control:tracked-repositories",
+    tag: WS_METHODS.sourceControlTrackedRepositories,
+    refreshTrigger: ({ environmentId }) =>
+      discovery({ environmentId, input: {} }).pipe(
+        Atom.map((result) => (result._tag === "Success" ? result.timestamp : 0)),
+      ),
+    idleTtlMs: 0,
+    staleTimeMs: 0,
+  });
+  const empty = Atom.make(AsyncResult.success<ReadonlyArray<RepositoryIdentity>>([]));
   return {
+    trackedRepositories: (environmentId: EnvironmentId, paths: ReadonlyArray<string>) =>
+      paths.length ? tracked({ environmentId, input: { paths } }) : empty,
     discovery,
     discoveries: createEnvironmentQueriesAtom(discovery),
     appAccess: createEnvironmentRpcQueryAtomFamily(runtime, {

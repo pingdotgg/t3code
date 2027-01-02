@@ -1,3 +1,4 @@
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
@@ -5,6 +6,7 @@ import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   accountRuleChange,
   hostAccountSettings,
+  hostAccountsLocked,
   hostAccountsUpdate,
   newOverrideAccount,
   projectAccountChoice,
@@ -15,6 +17,7 @@ import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useManagedPolicy } from "../../state/managedPolicy";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -269,15 +272,19 @@ export function SourceControlAccountSettings({
   const anyRevealed = revealed || accountReveal.revealed;
 
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
+  const policy = useManagedPolicy(environmentId);
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const groups = hostAccountSettings(
+  const settings = hostAccountSettings(
     definition,
     hosts,
     auth,
-    projects
-      .filter((project) => project.environmentId === environmentId)
-      .map((project) => project.repositoryIdentity),
+    projects.filter((project) => project.environmentId === environmentId),
+    writable && !hostAccountsLocked(policy, definition.kind),
   );
+  const tracked = useAtomValue(
+    sourceControlEnvironment.trackedRepositories(environmentId, settings.paths),
+  );
+  const groups = settings.entries(AsyncResult.getOrElse(tracked, () => []));
 
   const save = async (host: string, change: Parameters<typeof hostAccountsUpdate>[3]) => {
     setSaving(true);

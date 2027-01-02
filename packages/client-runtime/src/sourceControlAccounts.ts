@@ -1,3 +1,5 @@
+import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { EnvironmentProject } from "./state/models.ts";
 import type { RepositoryIdentity } from "@t3tools/contracts/environment";
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import type {
@@ -193,30 +195,42 @@ export interface HostAccountSettings {
   readonly candidates: ReturnType<typeof accountRuleCandidates>;
 }
 
-/** Every host of a forge on one environment, with the logins it can use and the ones chosen. */
+/** Resolve tracked folders only when an editable host can offer account overrides. */
 export function hostAccountSettings(
   definition: SourceControlDefinition,
   hosts: HostCredentialSettings["hosts"],
   auth: SourceControlProviderAuth,
-  identities: ReadonlyArray<RepositoryIdentity | null | undefined>,
-): ReadonlyArray<HostAccountSettings> {
+  projects: ReadonlyArray<EnvironmentProject>,
+  writable: boolean,
+) {
   const ruled = definition.credentials?.accountRules === true;
-  return withSavedRuleHosts(groupHostAccounts(auth.accounts ?? []), hosts).map((group) => {
-    const choice = hosts[group.host];
-    const stalePin = choice?.account !== undefined && !group.selectable.includes(choice.account);
-    const labels = accountRuleLabels(definition.kind, group.host, ruled ? identities : []);
-    const overrides = accountOverrides(labels, choice);
-    return {
-      group,
-      choice,
-      enabled: choice?.enabled ?? true,
-      pinned: stalePin ? null : (choice?.account ?? null),
-      stalePin,
-      overrides,
-      showOverrides: ruled && (group.selectable.length > 1 || overrides.length > 0),
-      candidates: accountRuleCandidates(labels, choice),
-    };
-  });
+  const groups = withSavedRuleHosts(groupHostAccounts(auth.accounts ?? []), hosts);
+  const paths =
+    ruled &&
+    writable &&
+    groups.some((group) => group.selectable.length > 1 && hosts[group.host]?.enabled !== false)
+      ? projects.flatMap((project) => (project.trackedFolders ?? []).map((folder) => folder.path))
+      : [];
+  function entries(tracked: ReadonlyArray<RepositoryIdentity>): ReadonlyArray<HostAccountSettings> {
+    const identities = [...projects.map((project) => project.repositoryIdentity), ...tracked];
+    return groups.map((group) => {
+      const choice = hosts[group.host];
+      const stalePin = choice?.account !== undefined && !group.selectable.includes(choice.account);
+      const labels = accountRuleLabels(definition.kind, group.host, ruled ? identities : []);
+      const overrides = accountOverrides(labels, choice);
+      return {
+        group,
+        choice,
+        enabled: choice?.enabled ?? true,
+        pinned: stalePin ? null : (choice?.account ?? null),
+        stalePin,
+        overrides,
+        showOverrides: ruled && (group.selectable.length > 1 || overrides.length > 0),
+        candidates: accountRuleCandidates(labels, choice),
+      };
+    });
+  }
+  return { paths, entries };
 }
 
 /** Why a host's logins are not used as chosen, or undefined. */
@@ -233,6 +247,13 @@ export function hostAccountsNote(
   return stalePin
     ? resolve(msg`The chosen login is signed out, so the active ${{ cli: cliName }} login is used.`)
     : undefined;
+}
+
+export function hostAccountsLocked(
+  policy: ManagedPolicySummary | undefined,
+  kind: SourceControlProviderKind,
+) {
+  return isManagedSettingPath(policy, `sourceControlHosts.${kind}.hosts`);
 }
 
 /** From settings as they are when it is sent, since `hosts` is saved whole. */
