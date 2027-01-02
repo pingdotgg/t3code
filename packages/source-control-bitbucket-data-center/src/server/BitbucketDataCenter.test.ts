@@ -249,6 +249,42 @@ describe("Bitbucket Data Center driver", () => {
     ),
   );
 
+  it.effect("finds the posted summary of a review whose verdict was refused", () => {
+    const activities: Array<Record<string, unknown>> = [];
+    return withDriver(
+      ({ method, path, body }) => {
+        if (method === "POST") {
+          const id = activities.length + 1;
+          const entry = { id, createdDate: 5 };
+          const comment = { ...entry, version: 0, updatedDate: 5, author: user("mo"), ...body };
+          activities.unshift({ ...entry, action: "COMMENTED", user: user("mo"), comment });
+          return { body: comment };
+        }
+        if (method === "PUT") return { status: 409, body: problem("SomeException") };
+        if (path.includes("/activities")) return { body: { values: activities, isLastPage: true } };
+        if (path.includes("/users")) return { body: { values: [user("mo")], isLastPage: true } };
+        return { body: pullRequest() };
+      },
+      Effect.fnUntraced(function* ({ pullRequests }) {
+        const review = {
+          ...REPOSITORY,
+          number: 7,
+          verdict: "approve" as const,
+          body: "Looks good",
+          comments: [
+            { path: "a.ts", position: { kind: "added" as const, newLine: 3 }, body: "Here" },
+          ],
+        };
+        yield* Effect.flip(pullRequests!.submitReview(review));
+        const { threads } = yield* pullRequests!.getReviewRemarks!({ ...REPOSITORY, number: 7 });
+        expect(threads.map(({ path, comments }) => [path, comments[0]?.body])).toEqual([
+          ["a.ts", "Here"],
+          [null, "Looks good"],
+        ]);
+      }),
+    );
+  });
+
   it.effect("tells a refused token, a missing permission and merge vetoes apart", () =>
     Effect.gen(function* () {
       const comment = (reply: Reply) =>

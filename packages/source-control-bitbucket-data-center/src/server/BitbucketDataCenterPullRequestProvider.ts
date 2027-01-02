@@ -1,4 +1,5 @@
 import {
+  pullRequestConversationThreads,
   resolvePullRequestAuthorFilter,
   type PullRequestAction,
   type PullRequestCapabilities,
@@ -1014,9 +1015,12 @@ export const make = Effect.gen(function* () {
 
     // This mode leaves nothing out: only the commits can be missing from an activity here.
     getReviewRemarks: (input) =>
-      provider
-        .getChangeRequestActivity(input, "conversation")
-        .pipe(Effect.map(({ comments, reviewThreads }) => ({ comments, threads: reviewThreads }))),
+      provider.getChangeRequestActivity(input, "conversation").pipe(
+        Effect.map((activity) => ({
+          comments: activity.comments,
+          threads: pullRequestConversationThreads(activity),
+        })),
+      ),
 
     // Straight from the server: this is what a write is refused or let through on.
     getViewerPermissions: (input) =>
