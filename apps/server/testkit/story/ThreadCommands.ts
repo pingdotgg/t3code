@@ -753,7 +753,11 @@ export const Thread = {
     threadId: ThreadId,
     number: number,
     text: string,
-    options: { readonly outcome: "failed" | "updated"; readonly checksPending: boolean },
+    options: {
+      readonly outcome: "failed" | "updated";
+      readonly checksPending: boolean;
+      readonly headSha?: string;
+    },
   ): CommandBuilder => ({
     _tag: "CommandBuilder",
     label: `prNews (#${number}: ${text})`,
@@ -772,7 +776,11 @@ export const Thread = {
           repository: "pingdotgg/t3code",
           number,
           startedAt: watch.startedAt,
-          watch: { ...watch, checksPending: options.checksPending },
+          watch: {
+            ...watch,
+            headSha: options.headSha ?? watch.headSha,
+            checksPending: options.checksPending,
+          },
           wake: {
             messageId: ctx.nextMessageId("pr-news"),
             text,
@@ -784,6 +792,19 @@ export const Thread = {
           },
         })),
       ),
+  }),
+
+  /** What a push by the agent records before the watch reads the new head. */
+  pushPr: (threadId: ThreadId): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: "pushPr",
+    threadId,
+    build: (ctx, tid) =>
+      Effect.succeed({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: ctx.nextCommandId("push-pr"),
+        threadId: tid,
+      }),
   }),
 
   unwatchPr: (threadId: ThreadId, number: number): CommandBuilder => ({

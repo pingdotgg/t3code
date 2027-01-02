@@ -741,9 +741,17 @@ describe("Spec: Captains", () => {
       );
     });
 
-    it.effect("a captain hears what its thread made of a review queued in its first task", () => {
+    describe("a pull request update queued during a worker's first task", () => {
       const worker = Thread.ref("captain-worker");
-      return story(
+      const update = (text: string) =>
+        Story.when(
+          Thread.prNews(worker, 7, text, {
+            outcome: "updated",
+            checksPending: false,
+            headSha: "abc1234",
+          }),
+        );
+      const working = [
         ...startCaptain,
         Story.when(Thread.send(captain, "fix the login crash")),
         Story.turnStarts(captain),
@@ -752,20 +760,46 @@ describe("Spec: Captains", () => {
         Story.emit(sent("started", "On it.")),
         Story.emit(Provider.turnCompleted(captain)),
         Story.when(Thread.watchPr(worker, 7)),
-        Story.when(
-          Thread.prNews(worker, 7, "New review on #7", {
-            outcome: "updated",
-            checksPending: false,
-          }),
-        ),
         Story.emit(Provider.assistantMessage(worker, "Opened #7.")),
-        Story.emit(Provider.turnCompleted(worker)),
-        Story.turnStarts(worker, /New review/),
-        Story.advance("10 seconds"),
-        Story.runs(captain, ["completed", "completed"]),
-        Story.emit(Provider.assistantMessage(worker, "The review asks for a rewrite.")),
-        Story.emit(Provider.turnCompleted(worker)),
-        Story.turnStarts(captain, /asks for a rewrite/),
+      ];
+
+      it.effect("holds the result until the worker handled it", () =>
+        story(
+          ...working,
+          update("New review on #7"),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.turnStarts(worker, /New review/),
+          Story.advance("10 seconds"),
+          Story.runs(captain, ["completed", "completed"]),
+          Story.emit(Provider.assistantMessage(worker, "The review asks for a rewrite.")),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.turnStarts(captain, /asks for a rewrite/),
+        ),
+      );
+
+      it.effect("keeps the earlier reply when the worker says nothing to it", () =>
+        story(
+          ...working,
+          update("New review on #7"),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.turnStarts(worker, /New review/),
+          update("New comment on #7"),
+          Story.emit(Provider.assistantMessage(worker, "The review found a blocker.")),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.turnStarts(worker, /New comment/),
+          Story.emit(Provider.turnCompleted(worker)),
+          Story.turnStarts(captain, /found a blocker/),
+        ),
+      );
+
+      it.effect("does not hold back a failure", () =>
+        story(
+          ...working,
+          update("Checks await approval on #7"),
+          Story.when(Thread.pushPr(worker)),
+          Story.emit(Provider.turnFailed(worker, { message: "The provider broke" })),
+          Story.turnStarts(captain, /The provider broke/),
+        ),
       );
     });
 

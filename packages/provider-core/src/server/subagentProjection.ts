@@ -271,17 +271,20 @@ type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notific
  * Monitor-update runs that are never a task's work: queued ones, which can wait on a usage limit
  * without a hold, and completed ones, which only acknowledged the update. One executing, or one
  * that ended without completing, may have stopped or lost the work the task waits on.
+ * `pullRequestsAreWork` leaves out runs for pull request updates, whose replies are results.
  */
 export function monitorUpdateRunIds(
   messages: ReadonlyArray<MonitorNotice>,
   runs: ReadonlyArray<Pick<OrchestrationV2Run, "id" | "status">>,
+  pullRequestsAreWork = false,
 ) {
   const updateRunIds = new Set(
     messages
       .filter(
         (message) =>
           message.notification?.source.kind === "monitor" &&
-          message.notification.outcome === "updated",
+          message.notification.outcome === "updated" &&
+          !(pullRequestsAreWork && message.notification.source.pullRequest !== undefined),
       )
       .map((message) => message.runId),
   );
@@ -306,7 +309,7 @@ export function delegatedTaskReportRuns(
   run: OrchestrationV2Run,
 ): ReadonlyArray<OrchestrationV2Run> {
   if (run.status !== "completed") return [];
-  const monitorRuns = monitorUpdateRunIds(projection.messages, projection.runs);
+  const monitorRuns = monitorUpdateRunIds(projection.messages, projection.runs, true);
   const earlier = projection.runs
     .filter(
       (candidate) =>
@@ -440,9 +443,9 @@ export function subagentHoldsCompletion(
 
 /**
  * `unsettled`: the task has no result and no cancel, so a Monitor-woken run that completed
- * continued its wait and is its work, not an acknowledgement after its report. A queued pull
- * request update is its work too: reported now, the parent would never hear what came of it.
- * A cancel keeps the run it stopped as the result.
+ * continued its wait and is its work, not an acknowledgement after its report. So is a queued
+ * pull request update after a completed run: reported now, the parent would never hear what came
+ * of it. A failure is reported at once. A cancel keeps the run it stopped as the result.
  */
 export function delegatedTaskProgress(
   projection: {
@@ -466,13 +469,7 @@ export function delegatedTaskProgress(
   const terminal = (status: string) =>
     ["completed", "failed", "cancelled", "interrupted", "rolled_back"].includes(status);
   const monitorRuns = monitorUpdateRunIds(
-    options?.unsettled === true
-      ? projection.messages.filter(
-          ({ notification }) =>
-            notification?.source.kind !== "monitor" ||
-            notification.source.pullRequest === undefined,
-        )
-      : projection.messages,
+    projection.messages,
     options?.unsettled === true
       ? projection.runs.filter((run) => run.status === "queued")
       : projection.runs,
@@ -481,8 +478,19 @@ export function delegatedTaskProgress(
     (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
-  const active = workRuns.some(
-    (run) => !terminal(run.status) && !held(run) && options?.limitedRunIds?.has(run.id) !== true,
+  const resultRun = workRuns
+    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
+    .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
+  const ignored =
+    options?.unsettled === true && resultRun?.status === "completed"
+      ? monitorUpdateRunIds(projection.messages, projection.runs, true)
+      : monitorRuns;
+  const active = projection.runs.some(
+    (run) =>
+      !ignored.has(run.id) &&
+      !terminal(run.status) &&
+      !held(run) &&
+      options?.limitedRunIds?.has(run.id) !== true,
   );
   // Held wakes wait on nobody, but a held message the user wrote is the child's next work.
   const userRunIds = new Set(
@@ -498,9 +506,6 @@ export function delegatedTaskProgress(
     projection.providerThreads.some((thread) =>
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
-  const resultRun = workRuns
-    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
-    .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
     state:
       active || awaitsUserRun || resultRun === undefined
