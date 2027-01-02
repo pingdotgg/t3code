@@ -342,6 +342,7 @@ import {
   isCaptainHere,
   isRunBy,
   originalTaskId,
+  readLastRunEnd,
   readRunsForCaptain,
   readUntoldMoves,
 } from "./captain.ts";
@@ -3354,14 +3355,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const withdrawnNoticeEnd = Effect.fn("Orchestrator.withdrawnNoticeEnd")(function* (
     threadId: ThreadId,
   ) {
-    const { runs } = yield* projectionStore
-      .getThreadRecords(threadId, ["runs"], {
-        runStatuses: [],
-        includeLatestExecutedRun: true,
-        latestExecutedRunSkipsIdleCompactions: true,
-      })
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-    return latestExecutedRun(runs)?.completedAt;
+    return yield* readLastRunEnd(projectionStore, threadId).pipe(
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+    );
   });
 
   const cancelStaleQuestionWakes = Effect.fn("Orchestrator.cancelStaleQuestionWakes")(function* (
@@ -14102,6 +14098,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (!taken || command.byCaptain) return false;
       // Only times by the clock of the thread's machine compare.
       if (thread.environmentId !== undefined) {
+        // Unknown when the user freed the thread on its own machine: then finished work is news.
         const before = givenBack.captainThread?.workedUntil;
         return (
           thread.workedUntil !== undefined &&

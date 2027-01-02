@@ -30,7 +30,7 @@ import {
   readCaller,
   unavailable,
 } from "../mcp/threadAccess.ts";
-import { isCaptainHere, readRunsForCaptain } from "../orchestration-v2/captain.ts";
+import { isCaptainHere, readLastRunEnd, readRunsForCaptain } from "../orchestration-v2/captain.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
@@ -289,11 +289,14 @@ const make = Effect.gen(function* () {
     yield* assertSameLink({ scope: caller.scope, caller: undefined }, shell);
     yield* assertTargetWithinLimits(caller.limits, shell, caller.scope.client);
     // Read before a release and after a takeover, so a run that ends meanwhile counts as new work.
-    const workedUntil = ({ latestRunCompletedAt }: typeof shell) =>
-      latestRunCompletedAt == null ? {} : { workedUntil: DateTime.formatIso(latestRunCompletedAt) };
-    if (captain === undefined && shell.delegatedFrom?.claimId !== claimId) {
-      return workedUntil(shell);
-    }
+    const readWorkedUntil = readLastRunEnd(projections, threadId).pipe(
+      Effect.map((endedAt) =>
+        endedAt == null ? {} : { workedUntil: DateTime.formatIso(endedAt) },
+      ),
+      Effect.mapError(unavailable),
+    );
+    const released = captain === undefined ? yield* readWorkedUntil : undefined;
+    if (released !== undefined && shell.delegatedFrom?.claimId !== claimId) return released;
     yield* threads
       .dispatch({
         type: "thread.captain-claim.set",
@@ -303,13 +306,12 @@ const make = Effect.gen(function* () {
         captain: captain ?? null,
       })
       .pipe(Effect.mapError(dispatchFailure));
-    if (captain === undefined) return workedUntil(shell);
+    if (released !== undefined) return released;
     const runs = yield* readRunsForCaptain(projections, threadId).pipe(
       Effect.mapError(unavailable),
     );
-    const after = yield* threads.getThreadShell(threadId).pipe(Effect.mapError(unavailable));
     return {
-      ...workedUntil(after ?? shell),
+      ...(yield* readWorkedUntil),
       taken: {
         title: shell.title,
         modelSelection: shell.modelSelection,
