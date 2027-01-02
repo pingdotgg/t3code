@@ -256,6 +256,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -2438,6 +2439,7 @@ export const makeClaudeQueryRunner = (
         ),
       );
 
+      const jobPids = agentScope.windowsJobPids;
       const streamMarkers = new WeakMap<object, () => void>();
       const failedStdio = () =>
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
@@ -2675,6 +2677,20 @@ export const makeClaudeQueryRunner = (
             catch: (cause) => queryRunnerError(cause, "withdrawPrompt"),
           }),
         hasListeningServer: portDiscovery.hasAgentServerForThreads(new Set([input.threadId])),
+        ...(unit !== undefined &&
+          jobPids !== undefined && {
+            hasWindowsShellProcess: Effect.gen(function* () {
+              const binding = yield* WindowsProcessEnvironment.NativeBinding;
+              if (binding === null) return false;
+              // MCP servers are in the job too. Claude sets this variable only on its shells.
+              const processes = WindowsProcessEnvironment.readNativeWindowsProcessEnvironments(
+                binding,
+                jobPids(unit),
+                "CLAUDE_CODE_CHILD_SESSION",
+              );
+              return [...(processes?.values() ?? [])].some(({ value }) => value !== null);
+            }),
+          }),
         mcpServerStatus: Effect.tryPromise({
           try: async () => {
             const statuses = await queryRuntime.mcpServerStatus();
@@ -20266,6 +20282,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               }
             }
             return false;
+          }),
+          // Start-Process can finish while its worker still belongs to the CLI's kill job.
+          hasDetachedShellProcess: Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            return (
+              live !== null &&
+              !hasClaudeQueryEnded(live) &&
+              (yield* live.query.hasWindowsShellProcess ?? Effect.succeed(false))
+            );
           }),
           holdsSkillHooks: Ref.get(queryContext).pipe(
             Effect.map((live) => live !== null && !hasClaudeQueryEnded(live) && live.hasSkillHooks),

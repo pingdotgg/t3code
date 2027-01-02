@@ -2380,10 +2380,20 @@ export const layerWithOptions = (
             : yield* hasListeningAgentServerFor(entry.attachedThreadIds, input.providerSessionId);
           const holdsSkillHooks =
             probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
+          const otherwiseProcessBound =
+            runtimeProcessBound || hasListeningAgentServer || holdsSkillHooks;
+          // Reads every process of the session, so ask only when nothing else keeps it open.
+          const hasDetachedShellProcess =
+            !otherwiseProcessBound &&
+            probedRuntime.hasDetachedShellProcess !== undefined &&
+            (yield* probedRuntime.hasDetachedShellProcess.pipe(
+              Effect.catchCause(() => Effect.succeed(false)),
+            ));
+          // Closing the process would kill work that ends with it, so only cap pins it would survive.
+          const processBound = otherwiseProcessBound || hasDetachedShellProcess;
           const hasPendingWork =
             hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            holdsSkillHooks ||
+            processBound ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
@@ -2409,8 +2419,6 @@ export const layerWithOptions = (
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
-            // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer || holdsSkillHooks;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -2434,6 +2442,7 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
                 ...(hasListeningAgentServer ? { listeningAgentServer: true } : {}),
                 ...(holdsSkillHooks ? { skillHooks: true } : {}),
+                ...(hasDetachedShellProcess ? { detachedShellProcess: true } : {}),
               });
               return "retry";
             }

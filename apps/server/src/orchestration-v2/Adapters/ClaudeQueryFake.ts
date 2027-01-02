@@ -527,6 +527,7 @@ export interface FakeClaudeQueryOptions {
   readonly onBackgroundTasks?: QueryHook<string, boolean>;
   readonly onForkSession?: ClaudeAdapter.ClaudeAgentSdkQueryRunnerShape["forkSession"];
   readonly hasListeningServer?: ClaudeAdapter.ClaudeAgentSdkQuerySession["hasListeningServer"];
+  readonly hasWindowsShellProcess?: Effect.Effect<boolean>;
   readonly usesOAuthToken?: ClaudeAdapter.ClaudeAgentSdkQuerySession["usesOAuthToken"];
   readonly mcp?: Partial<
     Pick<
@@ -979,6 +980,9 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
         }),
         exited: Deferred.await(exited),
         hasListeningServer: options.hasListeningServer ?? Effect.succeed(false),
+        ...(options.hasWindowsShellProcess === undefined
+          ? {}
+          : { hasWindowsShellProcess: options.hasWindowsShellProcess }),
       };
       return querySession;
     }),
