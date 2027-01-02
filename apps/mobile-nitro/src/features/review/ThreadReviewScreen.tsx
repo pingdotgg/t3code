@@ -55,6 +55,7 @@ import {
   relocateReviewComments,
 } from "../../state/reviewComments.ts";
 import { Button } from "../../ui/Button.tsx";
+import { OfflineFallback } from "../connection/OfflineFallback.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
@@ -400,7 +401,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       return;
     }
     const pendingRange = selection.pending;
-    if (pendingRange !== null && pendingRange.filePath === target.filePath) {
+    // A type change has two blocks at one path. Resolve both rows in the current diff.
+    if (
+      pendingRange !== null &&
+      data.commentTargetsByRowId.get(pendingRange.rowId)?.lines === target.lines
+    ) {
       appAtomRegistry.set(reviewCommentSelectionAtom, {
         scope,
         target: buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
@@ -612,12 +617,14 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         }}
       />
       {empty ? (
-        <ListMessage
-          {...empty}
-          {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
-            ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
-            : {})}
-        />
+        <OfflineFallback environmentId={environmentId} resource="review">
+          <ListMessage
+            {...empty}
+            {...(error && checkout.gitRepositoryError && section?.kind !== "turn"
+              ? { actionLabel: m(msg("Retry")), onAction: pull.onRefresh }
+              : {})}
+          />
+        </OfflineFallback>
       ) : (
         <ReviewDiffView
           data={data}
