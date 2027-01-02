@@ -6,6 +6,7 @@ import { offerablePromptSuggestion } from "@t3tools/provider-core/server/promptS
 
 import {
   PULL_REQUEST_WATCH_WAKE_LIMIT,
+  type PullRequestWatchChange,
   evaluatePullRequestWatch as evaluate,
   pullRequestWatchMessage,
 } from "./pullRequestWatch.ts";
@@ -1283,6 +1284,105 @@ The guide gains a section called Failed checks.
     }
     return kinds;
   };
+
+  describe("a required check that has not reported", () => {
+    const required = (name: string, status: PullRequestCheck["status"]) => ({
+      ...check(name, status),
+      required: true,
+    });
+    const mergeGate: PullRequestCheck = {
+      ...required("merge-gate", "pending"),
+      url: null,
+      unreported: true,
+    };
+    const readEveryTwoMinutes = (
+      first: ThreadPullRequestWatch,
+      reads: ReadonlyArray<ReadonlyArray<PullRequestCheck>>,
+    ) => {
+      let current = first;
+      return reads.map((checks, index) => {
+        const { changes, next } = evaluate(
+          current,
+          detail({ checks }),
+          noRemarks,
+          index * 2 * 60_000,
+        );
+        current = next;
+        return { changes, pending: next.checksPending };
+      });
+    };
+
+    it("wakes once when the other required checks have passed and stayed settled", () => {
+      const settled = [required("ci", "success"), check("preview", "failure"), mergeGate];
+      const reads = readEveryTwoMinutes(watch(), [
+        [required("ci", "pending"), check("preview", "failure"), mergeGate],
+        ...Array.from({ length: 6 }, () => settled),
+        [required("ci", "success"), check("preview", "failure"), required("merge-gate", "success")],
+      ]);
+      const partial: PullRequestWatchChange = {
+        kind: "checks-passed",
+        count: 1,
+        required: true,
+        unreported: ["merge-gate"],
+      };
+      assert.deepEqual(
+        reads.slice(1).map(({ changes }) => changes),
+        [[], [], [], [partial], [], [], [{ kind: "checks-passed", count: 2, required: true }]],
+      );
+      assert.deepEqual(
+        reads.map(({ pending }) => pending),
+        [true, true, true, true, false, false, false, false],
+      );
+    });
+
+    it("starts its wait over when a job ran between two reads", () => {
+      const missing = (name: string) => ({ ...mergeGate, name });
+      const before = [required("lint", "success"), missing("test"), missing("deploy")];
+      const after = [required("lint", "success"), required("test", "success"), missing("deploy")];
+      const reads = readEveryTwoMinutes(watch(), [
+        before,
+        before,
+        before,
+        after,
+        after,
+        after,
+        after,
+      ]);
+      assert.deepEqual(
+        reads.map(({ changes }) => changes.map((change) => change.kind)),
+        [[], [], [], [], [], [], ["checks-passed"]],
+      );
+    });
+
+    it("keeps its wait through a read without approvals", () => {
+      const settled = [required("ci", "success"), mergeGate];
+      const unread: PullRequestCheck = { ...check("approvals", "pending"), placeholder: true };
+      const reads = readEveryTwoMinutes(watch(), [
+        settled,
+        [...settled, unread],
+        settled,
+        [...settled, unread],
+        settled,
+        [...settled, unread],
+        settled,
+      ]);
+      assert.deepEqual(
+        reads.map(({ changes }) => changes.map((change) => change.kind)),
+        [[], [], [], [], ["checks-passed"], [], []],
+      );
+      assert.deepEqual(
+        reads.map(({ pending }) => pending),
+        [true, true, true, true, false, false, false],
+      );
+    });
+
+    it("starts its wait over on a new head", () => {
+      const checks = [required("ci", "success"), mergeGate];
+      const first = evaluate(watch(), detail({ checks }), noRemarks, 0).next;
+      const pushed = detail({ checks, headSha: "bbbbbbbbbb" });
+      assert.deepEqual(evaluate(first, pushed, noRemarks, 60 * 60_000).changes, []);
+    });
+  });
 
   it("starts the no-checks clock while a fresh watch awaits its baseline", () => {
     assert.deepEqual(
