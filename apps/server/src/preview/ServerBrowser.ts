@@ -186,6 +186,10 @@ const REVEAL_VIEWER_WAIT_MS = 1000;
 const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
+const BACKGROUND_NOT_VISIBLE_REASON =
+  "This tab is in the background and hidden from the thread's browser panel on desktop and web. If the user should see it, call preview_open with this tabId and open: true.";
+const OTHER_AGENT_BACKGROUND_NOT_VISIBLE_REASON =
+  "This tab is in the background and hidden from the thread's browser panel on desktop and web. It belongs to another agent, so only that agent can reveal it.";
 
 // An open without `open: true` is not awaited, and clients with automatic previews off ignore it.
 const REVEAL_UNCONFIRMED_REASON =
@@ -487,6 +491,7 @@ interface ServerTab {
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
   readonly openerTabId: string | undefined;
+  revealed: boolean;
 
   readonly downloads: Array<ServerDownload>;
   fileChooser: {
@@ -1439,6 +1444,7 @@ const make = Effect.gen(function* () {
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
+      revealed: snapshot.reveal !== false,
       downloads: [],
       fileChooser: null,
       dialog: null,
@@ -2611,6 +2617,15 @@ const make = Effect.gen(function* () {
     return loadError?.url ?? (url === "about:blank" ? null : url);
   };
 
+  const notVisibleReason = (tab: ServerTab, agentSessionId?: string) => {
+    if (tab.revealed) {
+      return tab.revealUnconfirmed ? REVEAL_UNCONFIRMED_REASON : NOT_VISIBLE_REASON;
+    }
+    return agentSessionId === undefined || tab.control.agentMayAct(agentSessionId)
+      ? BACKGROUND_NOT_VISIBLE_REASON
+      : OTHER_AGENT_BACKGROUND_NOT_VISIBLE_REASON;
+  };
+
   const statusWithTitle = async (
     tab: ServerTab | undefined,
     agentSessionId?: string,
@@ -2647,13 +2662,7 @@ const make = Effect.gen(function* () {
     return {
       available: true,
       visible,
-      ...(visible
-        ? {}
-        : {
-            notVisibleReason: tab.revealUnconfirmed
-              ? REVEAL_UNCONFIRMED_REASON
-              : NOT_VISIBLE_REASON,
-          }),
+      ...(visible ? {} : { notVisibleReason: notVisibleReason(tab, agentSessionId) }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -3324,7 +3333,14 @@ const make = Effect.gen(function* () {
               { reclaimIdleSlot: true },
             ),
           ));
-        if (existing?.dialog)
+        const reveal = open.open ?? open.show;
+        // Only the user can answer a sign-in prompt, so a hidden tab must still be revealable.
+        const revealsPendingAuth = () =>
+          (!tab.revealed || (tab.revealUnconfirmed && reveal === true)) &&
+          tab.dialog?.type === "auth" &&
+          !url &&
+          reveal !== false;
+        if (existing?.dialog && !revealsPendingAuth())
           throw new BrowserControlInterrupted({
             message:
               "A browser dialog is pending. Read preview_status and use preview_dialog first.",
@@ -3334,7 +3350,7 @@ const make = Effect.gen(function* () {
           request.agentSessionId,
           async () => {
             // A new tab's first page may already show a dialog; report it.
-            if (tab.dialog && existing)
+            if (tab.dialog && existing && !revealsPendingAuth())
               throw new BrowserControlInterrupted({
                 message:
                   "A browser dialog is pending. Read preview_status and use preview_dialog first.",
@@ -3366,7 +3382,6 @@ const make = Effect.gen(function* () {
                   throw cause;
                 });
             }
-            const reveal = open.open ?? open.show;
             if (reveal !== false) {
               // A desktop that has not reported yet has not confirmed anything either.
               tab.revealUnconfirmed = reveal === undefined && !isVisible(tab, true);
@@ -3377,6 +3392,7 @@ const make = Effect.gen(function* () {
                   force: reveal === true,
                 }),
               );
+              tab.revealed = true;
               if (reveal === true && !isVisible(tab, true)) {
                 const remainingMs = Math.max(0, deadlineMs - performance.now());
                 const { promise, resolve } = Promise.withResolvers<void>();

@@ -10,6 +10,7 @@ import { it } from "@effect/vitest";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { PreviewTabId } from "@t3tools/contracts/preview";
 import type {
+  PreviewAutomationOpenInput,
   PreviewAutomationResizeResult,
   PreviewAutomationSnapshot,
   PreviewAutomationSnapshotMetadata,
@@ -3166,7 +3167,18 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
         type: "auth",
         message: "http://localhost:18914 asks you to sign in. It says: test",
       });
+      const reopen = (input: PreviewAutomationOpenInput) =>
+        broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input });
+      const navigate = yield* reopen({ url: "http://localhost:5173/other" }).pipe(Effect.flip);
+      expect(navigate).toMatchObject({ reason: "dialogPending" });
+      expect((yield* reopen({})).notVisibleReason).toContain("may still be opening");
+      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
+      const reveal = yield* reopen({ open: true }).pipe(Effect.forkScoped);
+      let event;
+      do event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || !event.snapshot.revealRequest?.force);
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      expect((yield* Fiber.join(reveal)).dialog).toEqual(pending.dialog);
       yield* viewer.input({ type: "takeControl" });
       expect(pending.dialog?.authChallengeId).toBeTypeOf("string");
       yield* viewer.input({ type: "dialog", accept: false, authChallengeId: "stale" });
@@ -4301,12 +4313,18 @@ it.effect(
     ).pipe(Effect.provide(layer)),
 );
 
-it.effect("preview_open returns when the desktop reports this reveal is off screen", () =>
+it.effect("preview_open tells a hidden tab from one the desktop reports off screen", () =>
   Effect.scoped(
     Effect.gen(function* () {
       desktopRendersNext = true;
       const { broker, tabId } = yield* ready;
       const manager = yield* Manager.PreviewManager;
+      const hiddenReason = (caller: typeof scope) =>
+        broker
+          .invoke<PreviewAutomationStatus>({ scope: caller, tabId, operation: "status", input: {} })
+          .pipe(Effect.map((status) => status.notVisibleReason));
+      expect(yield* hiddenReason(scope)).toContain("call preview_open");
+      expect(yield* hiddenReason(asSession("agent-b"))).toContain("belongs to another agent");
       yield* manager.events.pipe(
         Stream.runForEach((event) => {
           if (event.type !== "navigated" || !event.snapshot.revealRequest) return Effect.void;
@@ -4381,15 +4399,19 @@ it.effect.each([{ open: undefined }, { open: false }])(
         for (const { visible, notVisibleReason } of [opened, status]) {
           expect(visible).toBe(false);
           expect(notVisibleReason?.includes("may still be opening")).toBe(open === undefined);
-          expect(notVisibleReason?.includes("will not show it")).toBe(open !== undefined);
+          expect(notVisibleReason?.includes("hidden from the thread's browser panel")).toBe(
+            open === false,
+          );
         }
 
-        // Once the user has seen the tab, hiding it does not mean it is still opening.
+        // Once the user has seen a revealed tab, hiding it does not mean it is still opening.
         const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
         yield* viewer.setPaused(true);
         const hidden = yield* readStatus;
         expect(hidden.visible).toBe(false);
-        expect(hidden.notVisibleReason).toContain("will not show it");
+        expect(hidden.notVisibleReason).toContain(
+          open === false ? "call preview_open" : "will not show it",
+        );
       }),
     ).pipe(Effect.provide(layer)),
 );
