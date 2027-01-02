@@ -109,6 +109,21 @@ describe("Spec: what a working captain hears of moved threads", () => {
       Story.emit(sent("told", "I have it.")),
       ...turnEnds,
       ...turnsStarted(1),
+      // The steer was read, so the next message forgets it and later ones look nothing up.
+      Story.when(Thread.send(captain, "what now?")),
+      Story.turnStarts(captain, /^what now\?(?![\s\S]*assigned these threads)/),
+      Story.emit(sent("next", "Nothing new.")),
+      ...turnEnds,
+      Story.projection(captain, ({ turnItems }) =>
+        assert.deepStrictEqual(
+          turnItems.flatMap((item) =>
+            item.type === "system_notice" && item.captainThread !== undefined
+              ? [{ told: item.captainThread.told, toldBy: item.captainThread.toldBy }]
+              : [],
+          ),
+          [{ told: true, toldBy: undefined }],
+        ),
+      ),
     ),
   );
 
@@ -150,16 +165,19 @@ describe("Spec: what a working captain hears of moved threads", () => {
   it.effect.each([
     {
       stopped: "after the provider took it",
-      steps: [Story.succeed(Provider.steerTurn), ...stop, ...stopped],
+      steps: [
+        Story.succeed(Provider.steerTurn),
+        ...stop,
+        Story.emit(Provider.turnInterrupted(captain)),
+      ],
     },
     {
       stopped: "while the provider was taking it",
       steps: [
         ...stop,
         Story.emit(Provider.steerUpdated(captain, { status: "cancelled" })),
-        ...stopped,
+        Story.emit(Provider.turnInterrupted(captain)),
         Story.succeed(Provider.steerTurn),
-        ...reactorRuns,
       ],
     },
   ])("a move in a message it never read, stopped $stopped, comes with the next", ({ steps }) =>
@@ -169,7 +187,11 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...give(login),
       ...steerBringsTheNews,
       ...steps,
+      // Sent at once: nothing in the background has to run first.
       ...nextMessage(hearsOfLogin),
+      Story.emit(sent("told", "I have it.")),
+      ...turnEnds,
+      ...nextMessage(/^what now\?(?![\s\S]*assigned these threads)/),
     ),
   );
 
@@ -197,6 +219,31 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...stop,
       ...stopped,
       ...nextMessage(/^what now\?(?![\s\S]*assigned these threads)/),
+    ),
+  );
+
+  it.effect("what the user wrote to a thread that has left since is not news", () =>
+    story(
+      ...Story.runningTurn(login, "work on login"),
+      ...busyCaptain,
+      ...give(login),
+      Story.when(Thread.steer(login, "leave the signup page alone")),
+      Story.call(Provider.steerTurn, { threadId: login }),
+      Story.succeed(Provider.steerTurn),
+      Story.when(Thread.queue(captain, "take care of the login thread")),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /assigned these threads[\s\S]*wrote straight to[\s\S]*signup page/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      ...stop,
+      ...stopped,
+      // Stop reaches the thread it runs as well.
+      Story.call(Provider.interruptTurn, { threadId: login }),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(login)),
+      Story.when(Thread.removeFromCaptain(login)),
+      ...nextMessage(/^(?![\s\S]*(assigned these threads|signup page))[\s\S]*what now\?/),
     ),
   );
 

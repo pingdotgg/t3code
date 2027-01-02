@@ -77,10 +77,11 @@ import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   markMovesTold,
+  NO_MOVES,
   captainBrief,
   makeReadCaptainInstructions,
   readCompactedAt,
-  readUntoldMoves,
+  readMoves,
   withCaptainNote,
   withUntoldMoves,
 } from "./captain.ts";
@@ -2505,10 +2506,11 @@ export const layer: Layer.Layer<
         DateTime.formatIso(projection.thread.snoozedUntil) === INDEFINITE_SNOOZE_UNTIL
           ? `${askedText}\n\n${SNOOZED_WAKE_NOTE}`
           : askedText;
-      const untoldMoves =
+      const moves =
         projection.thread.captain == null || plainText
-          ? []
-          : yield* readUntoldMoves(projectionStore, threadId, providerMessage);
+          ? NO_MOVES
+          : yield* readMoves(projectionStore, threadId, providerMessage);
+      const untoldMoves = moves.untold;
       const captainInstructions =
         projection.thread.captain == null ? null : yield* readCaptainInstructions();
       const notedText =
@@ -4680,7 +4682,7 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      const recordTold = markMovesTold(projectionStore, providerMessage, untoldMoves, false).pipe(
+      const recordTold = markMovesTold(projectionStore, providerMessage, moves, false).pipe(
         Effect.flatMap((events) =>
           events.length === 0 ? Effect.void : eventSink.write({ events }),
         ),
@@ -4768,7 +4770,7 @@ export const layer: Layer.Layer<
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
-        ...(prompt.steers.length === 0 && untoldMoves.length === 0
+        ...(prompt.steers.length === 0 && untoldMoves.length === 0 && moves.read.length === 0
           ? {}
           : {
               onPromptAccepted: Effect.andThen(

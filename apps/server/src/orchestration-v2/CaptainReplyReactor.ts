@@ -18,9 +18,7 @@ import {
   captainUnansweredMessage,
   hasUnansweredUserMessage,
   readUntoldMoves,
-  untellMoves,
 } from "./captain.ts";
-import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -34,24 +32,7 @@ const isUntoldMove = (
   event.payload.type === "system_notice" &&
   event.payload.status === "completed" &&
   event.payload.captainThread?.told === false &&
-  // Set on news an unread steer carried. That waits for the next message, as after Stop.
-  event.payload.captainThread.toldBy === undefined &&
   event.payload.captainThread.said === undefined;
-
-const isUnread = ({ status }: OrchestrationV2TurnItem) =>
-  status === "cancelled" || status === "interrupted";
-
-/** The item of a steer that may have told a captain of its threads and gone unread. */
-const toldByItemId = (event: OrchestrationV2DomainEvent) => {
-  if (event.type !== "turn-item.updated") return undefined;
-  const item = event.payload;
-  if (item.type === "user_message" || item.type === "notification") {
-    return isUnread(item) ? item.id : undefined;
-  }
-  return item.type === "system_notice" && item.captainThread?.told === true
-    ? item.captainThread.toldBy
-    : undefined;
-};
 
 /** Cards that wait for the user. A captain's chat also shows the ones of the threads it runs. */
 const ASKS_USER: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
@@ -91,8 +72,6 @@ export class CaptainReplyReactor extends Context.Service<
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
     /** Wakes a captain that was given a thread, so the user hears what becomes of it. */
     readonly handleMove: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
-    /** Keeps what a steer told a captain as news when the agent never read that steer. */
-    readonly handleUnread: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
     /** Reopens a settled captain once it, or a thread it runs, has something for the user. */
     readonly handleNews: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
@@ -101,7 +80,6 @@ export class CaptainReplyReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const eventSink = yield* EventSink.EventSinkV2;
 
   // Runs for every lifecycle event; most return before any read.
   const handle: CaptainReplyReactor["Service"]["handle"] = Effect.fnUntraced(
@@ -209,31 +187,6 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  // A steer can end unread before or after the write that says it told the captain, so both
-  // events come here, and the later one finds the other stored.
-  const handleUnread: CaptainReplyReactor["Service"]["handleUnread"] = Effect.fnUntraced(
-    function* (event) {
-      const itemId = toldByItemId(event);
-      if (itemId === undefined) return;
-      const { threadId } = event;
-      if (event.type === "turn-item.updated" && event.payload.type === "system_notice") {
-        const message = yield* projections.getTurnItem({ threadId, itemId });
-        if (message === null || !isUnread(message)) return;
-      }
-      const events = yield* untellMoves(projections, threadId, itemId);
-      if (events.length > 0) yield* eventSink.write({ events });
-    },
-    (effect, event) =>
-      effect.pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("keeping a captain's unread news failed", {
-            threadId: event.threadId,
-            cause,
-          }),
-        ),
-      ),
-  );
-
   // Untraced as well: it reads for few events, and the reopening has its own span.
   const handleNews: CaptainReplyReactor["Service"]["handleNews"] = Effect.fnUntraced(
     function* (event) {
@@ -305,12 +258,9 @@ const make = Effect.gen(function* () {
         Stream.runForEach(engine.streamReactorEvents("withTurnItems"), (event) =>
           isUntoldMove(event)
             ? Effect.forkScoped(handleMove(event))
-            : toldByItemId(event) !== undefined
-              ? // In turn, so the second of a pair sees what the first wrote.
-                handleUnread(event)
-              : isNews(event)
-                ? Effect.forkScoped(handleNews(event))
-                : Effect.void,
+            : isNews(event)
+              ? Effect.forkScoped(handleNews(event))
+              : Effect.void,
         ).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning("captain move event stream failed", { cause }),
@@ -320,13 +270,7 @@ const make = Effect.gen(function* () {
     },
   );
 
-  return {
-    start,
-    handle,
-    handleMove,
-    handleUnread,
-    handleNews,
-  } satisfies CaptainReplyReactor["Service"];
+  return { start, handle, handleMove, handleNews } satisfies CaptainReplyReactor["Service"];
 });
 
 export const layer = Layer.effect(CaptainReplyReactor, make);

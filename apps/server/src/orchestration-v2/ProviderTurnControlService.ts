@@ -26,7 +26,8 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import {
   markMovesTold,
-  readUntoldMoves,
+  NO_MOVES,
+  readMoves,
   makeReadCaptainInstructions,
   withCaptainNote,
   withUntoldMoves,
@@ -466,10 +467,11 @@ export const layer: Layer.Layer<
             }),
           );
           const { captain } = yield* projections.getThread(input.threadId);
-          const untoldMoves =
+          const moves =
             captain == null
-              ? []
-              : yield* readUntoldMoves(projections, input.threadId, storedMessage);
+              ? NO_MOVES
+              : yield* readMoves(projections, input.threadId, storedMessage);
+          const untoldMoves = moves.untold;
           const captainText =
             captain == null
               ? steerText
@@ -535,9 +537,9 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
-          if (untoldMoves.length === 0) return;
+          if (untoldMoves.length === 0 && moves.read.length === 0) return;
           // The message is out. Saying it twice is better than sending the message again.
-          yield* markMovesTold(projections, storedMessage, untoldMoves, true).pipe(
+          yield* markMovesTold(projections, storedMessage, moves, true).pipe(
             Effect.flatMap((events) =>
               events.length === 0 ? Effect.void : eventSink.write({ events }),
             ),

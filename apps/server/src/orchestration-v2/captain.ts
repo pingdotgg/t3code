@@ -165,90 +165,85 @@ type ThreadNotice = SystemNotice & {
 const isThreadNotice = (item: OrchestrationV2TurnItem): item is ThreadNotice =>
   item.type === "system_notice" && item.captainThread !== undefined;
 
-/**
- * Whether a marker an unread message carried is worth saying again: it is of the captain's current
- * role, and the thread has not moved since.
- */
-const isStillNews = (
-  thread: Pick<OrchestrationV2AppThread, "captain">,
-  items: ReadonlyArray<OrchestrationV2TurnItem>,
-  { captainThread, id, startedAt }: ThreadNotice,
-): boolean => {
-  if (thread.captain == null || startedAt === null) return false;
-  if (DateTime.toEpochMillis(startedAt) < Date.parse(thread.captain.promotedAt)) return false;
-  const lastMove = items.findLast(
-    (item): item is ThreadNotice =>
-      isThreadNotice(item) &&
-      item.captainThread.said === undefined &&
-      item.captainThread.threadId === captainThread.threadId &&
-      item.captainThread.environmentId === captainThread.environmentId,
-  );
-  return captainThread.said === undefined
-    ? lastMove?.id === id
-    : lastMove?.captainThread.taken !== false;
-};
-
-const readNotices = (projections: ProjectionStoreV2["Service"], captainThreadId: ThreadId) =>
-  projections.getThreadRecords(captainThreadId, ["turnItems"], {
-    turnItemTypes: ["system_notice"],
-    turnItemStatuses: ["completed"],
-  });
+const moveKey = ({ environmentId, threadId }: ThreadNotice["captainThread"]) =>
+  `${environmentId ?? ""}:${threadId}`;
 
 /**
- * What happened to this captain's threads that its agent has not heard of, oldest first. What
- * `resent` carried as a steer counts too: it is going out again, so the agent never read that steer.
+ * What happened to this captain's threads, oldest first. `untold` is what its agent has not heard
+ * of. A steer can be dropped unread after it is recorded as the teller, so what a steer told counts
+ * as heard only once that steer was read: `read` holds those, to forget their steer. `resent` is
+ * the message going out now: what its own steer carried before was not read either.
  */
-export const readUntoldMoves = Effect.fn("Captain.readUntoldMoves")(function* (
+export const readMoves = Effect.fn("Captain.readMoves")(function* (
   projections: ProjectionStoreV2["Service"],
   captainThreadId: ThreadId,
   resent?: Pick<OrchestrationV2ConversationMessage, "id">,
 ) {
-  const { thread, turnItems } = yield* readNotices(projections, captainThreadId);
+  const { thread, turnItems } = yield* projections.getThreadRecords(
+    captainThreadId,
+    ["turnItems"],
+    {
+      turnItemTypes: ["system_notice"],
+      turnItemStatuses: ["completed"],
+    },
+  );
+  const notices = turnItems.filter(isThreadNotice);
+  const steered = notices.filter(({ captainThread }) => captainThread.toldBy !== undefined);
+  if (steered.length === 0 || thread.captain == null) {
+    return { untold: notices.filter(({ captainThread }) => !captainThread.told), read: [] };
+  }
+  const promotedAt = Date.parse(thread.captain.promotedAt);
+  const lastMoves = new Map(
+    notices.flatMap((notice) =>
+      notice.captainThread.said === undefined
+        ? [[moveKey(notice.captainThread), notice] as const]
+        : [],
+    ),
+  );
+  // Worth saying again only in this role, and only while the thread is where the marker says.
+  const open = steered.filter((notice) => {
+    if (notice.startedAt === null || DateTime.toEpochMillis(notice.startedAt) < promotedAt)
+      return false;
+    const last = lastMoves.get(moveKey(notice.captainThread));
+    return notice.captainThread.said === undefined
+      ? last?.id === notice.id
+      : last?.captainThread.taken === true;
+  });
   const resentItemId =
     resent === undefined ? undefined : IdAllocator.derive.userTurnItem({ messageId: resent.id });
-  return turnItems.filter(
-    (item): item is ThreadNotice =>
-      isThreadNotice(item) &&
-      (item.captainThread.told === false ||
-        (resentItemId !== undefined &&
-          item.captainThread.toldBy === resentItemId &&
-          isStillNews(thread, turnItems, item))),
+  const steers = new Map<TurnItemId, OrchestrationV2TurnItem["status"] | undefined>();
+  for (const { captainThread } of open) {
+    const itemId = captainThread.toldBy;
+    if (itemId === undefined || itemId === resentItemId || steers.has(itemId)) continue;
+    steers.set(
+      itemId,
+      (yield* projections.getTurnItem({ threadId: captainThreadId, itemId }))?.status,
+    );
+  }
+  const unread = new Set(
+    open.flatMap(({ captainThread, id }) => {
+      const status = captainThread.toldBy && steers.get(captainThread.toldBy);
+      return captainThread.toldBy === resentItemId ||
+        status === "cancelled" ||
+        status === "interrupted"
+        ? [id]
+        : [];
+    }),
   );
+  return {
+    untold: notices.filter(({ captainThread, id }) => !captainThread.told || unread.has(id)),
+    read: open.filter(
+      ({ captainThread }) =>
+        captainThread.toldBy !== undefined && steers.get(captainThread.toldBy) === "completed",
+    ),
+  };
 });
 
-/**
- * Makes news again of what the steer of `unreadItemId` told the captain, for when that steer went
- * unread. The reactor reads this once the steer's end is stored, and again once a marker names the
- * steer, so whichever of the two is stored last finds the other.
- */
-export const untellMoves = Effect.fn("Captain.untellMoves")(function* (
-  projections: ProjectionStoreV2["Service"],
-  captainThreadId: ThreadId,
-  unreadItemId: TurnItemId,
-) {
-  const { thread, turnItems } = yield* readNotices(projections, captainThreadId);
-  const now = yield* DateTime.now;
-  return turnItems.flatMap((item) =>
-    isThreadNotice(item) &&
-    item.captainThread.told &&
-    item.captainThread.toldBy === unreadItemId &&
-    isStillNews(thread, turnItems, item)
-      ? [
-          {
-            id: EventId.make(
-              `event:captain-untold:${item.id}:${unreadItemId}:${DateTime.toEpochMillis(now)}`,
-            ),
-            type: "turn-item.updated" as const,
-            threadId: captainThreadId,
-            // The captain did nothing, so this does not count as activity in its thread.
-            cleanup: true as const,
-            occurredAt: now,
-            payload: { ...item, captainThread: { ...item.captainThread, told: false } },
-          },
-        ]
-      : [],
-  );
-});
+export const NO_MOVES: Effect.Success<ReturnType<typeof readMoves>> = { untold: [], read: [] };
+
+/** What happened to this captain's threads that its agent has not heard of, oldest first. */
+export const readUntoldMoves = (...input: Parameters<typeof readMoves>) =>
+  Effect.map(readMoves(...input), ({ untold }) => untold);
 
 /** When this conversation was last compacted. */
 export const readCompactedAt = Effect.fn("Captain.readCompactedAt")(function* (
@@ -267,31 +262,29 @@ export const readCompactedAt = Effect.fn("Captain.readCompactedAt")(function* (
 
 /**
  * Records that a message took these moves to the agent. One undone meanwhile stays undone. A steer
- * can still go unread, so it leaves its name on them. A turn's own message is read.
+ * leaves its name on them, and is forgotten once it was read. A turn's own message is read.
  */
 export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
   projections: ProjectionStoreV2["Service"],
   message: Pick<OrchestrationV2ConversationMessage, "id" | "threadId">,
-  told: Effect.Success<ReturnType<typeof readUntoldMoves>>,
+  told: Effect.Success<ReturnType<typeof readMoves>>,
   steered: boolean,
 ) {
-  if (told.length === 0) return [];
-  const ids = new Set(told.map((item) => item.id));
+  if (told.untold.length === 0 && told.read.length === 0) return [];
+  const ids = new Set(told.untold.map((item) => item.id));
   const now = yield* DateTime.now;
-  // A steer sent again already has its name on what it carried the first time.
-  const untold = yield* readUntoldMoves(
-    projections,
-    message.threadId,
-    steered ? undefined : message,
-  );
-  return untold.flatMap((item) => {
-    if (!ids.has(item.id)) return [];
-    const { toldBy: steer, ...captainThread } = item.captainThread;
+  const moves = yield* readMoves(projections, message.threadId, message);
+  const toldBy = IdAllocator.derive.userTurnItem({ messageId: message.id });
+  return [...moves.untold.filter((item) => ids.has(item.id)), ...moves.read].flatMap((item) => {
+    const { toldBy: before, ...captainThread } = item.captainThread;
+    const brought = ids.has(item.id);
+    // Nothing to record for what this steer told before and brings again.
+    if (brought && steered && before === toldBy && captainThread.told) return [];
     return [
       {
-        // A steer that went unread recorded the plain pair before.
+        // A steer recorded the plain pair for a marker that has been told before.
         id: EventId.make(
-          `event:captain-told:${item.id}:${message.id}${steer === undefined ? "" : `:${DateTime.toEpochMillis(now)}`}`,
+          `event:captain-told:${item.id}:${message.id}${captainThread.told ? `:${DateTime.toEpochMillis(now)}` : ""}`,
         ),
         type: "turn-item.updated" as const,
         threadId: message.threadId,
@@ -301,9 +294,7 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
           captainThread: {
             ...captainThread,
             told: true,
-            ...(steered
-              ? { toldBy: IdAllocator.derive.userTurnItem({ messageId: message.id }) }
-              : {}),
+            ...(brought && steered ? { toldBy } : {}),
           },
         },
       },
