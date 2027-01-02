@@ -13461,13 +13461,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         : readThreadHistoryPage(threadId, cursor, throughEntryId, conversationOnly, mode);
 
     // What a captain told the user sits in its tool calls. The flag is in the window index, so other
-    // items are passed over without their payload. OpenCode sends through "execute".
-    const isCaptainReply = sql`(inline_work_output = 1 AND type = 'dynamic_tool'
+    // items are passed over without their payload. OpenCode sends through "execute", whose output can
+    // mention the field without a message, so `isSentMessageCall` has the last word on each match.
+    const mayBeCaptainReply = sql`(inline_work_output = 1 AND type = 'dynamic_tool'
       AND status = 'completed'
       AND (json_extract(payload_json, '$.toolName') LIKE ${`%${MESSAGE_USER_TOOL_NAME}%`}
         OR json_extract(payload_json, '$.toolName') LIKE ${`%${SEND_TO_USER_TOOL_NAME}%`}
         OR json_extract(payload_json, '$.toolName') = 'execute')
       AND json_extract(payload_json, '$.output') LIKE '%sentMessage%')`;
+    const toolCallJson = sql`json_array(json_object(
+      'toolName', json_extract(payload_json, '$.toolName'),
+      'output', json(payload_json -> '$.output')
+    ))`;
+    const isSentMessageCall = (json: string) =>
+      decodeQuietRunTools(json).pipe(
+        Effect.map((calls) => calls.some((call) => sentMessageFromToolItem(call) !== undefined)),
+      );
 
     // Kept as long as the cached index, so paging or polling an unchanged thread reads them once.
     const captainReplyIds = new WeakMap<TimelineIndex, ReadonlySet<string>>();
@@ -13476,12 +13485,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     ) {
       const known = captainReplyIds.get(index);
       if (known !== undefined) return known;
-      const rows = yield* sql<{ id: string }>`
-        SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items
+      const rows = yield* sql<{ id: string; call: string }>`
+        SELECT turn_item_id AS id, ${toolCallJson} AS call
+        FROM orchestration_v2_projection_turn_items
           INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
         WHERE thread_id IN ${sql.in(index.threadIds)} AND inline_work_output >= 0
-          AND ${isCaptainReply}`;
-      const ids = new Set(rows.map((row) => row.id));
+          AND ${mayBeCaptainReply}`;
+      const replies = yield* Effect.filter(rows, (row) => isSentMessageCall(row.call));
+      const ids = new Set(replies.map((row) => row.id));
       captainReplyIds.set(index, ids);
       return ids;
     });
@@ -13524,14 +13535,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const allItems = sql`FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}`;
       const activity = options.view === "activity";
+      const withReplies = !activity && hasCaptainReplies(local.records.thread);
       const matches = activity
         ? allItems
-        : hasCaptainReplies(local.records.thread)
+        : withReplies
           ? sql`FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx
             WHERE thread_id = ${threadId} AND inline_work_output >= 0 ${visible}
               AND (type IN ('user_message', 'assistant_message', 'proposed_plan')
-                OR ${isCaptainReply})`
+                OR ${mayBeCaptainReply})`
           : sql`FROM orchestration_v2_projection_turn_items
             INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} ${visible}
@@ -13558,17 +13570,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const past = sql.literal(descending ? "<" : ">");
       const through = sql.literal(descending ? ">=" : "<=");
       const cursor = boundary && sql`(${boundary.ordinal}, ${boundary.turn_item_id})`;
-      const keys = yield* sql<typeof TimelineKey.Type>`
-        SELECT ordinal, turn_item_id ${matches}
-        ${cursor ? sql`AND (ordinal, turn_item_id) ${past} ${cursor}` : sql``}
-        ORDER BY ordinal ${direction}, turn_item_id ${direction}
-        LIMIT ${Math.min(totalItems, options.limit) + 1}`;
+      // Reads on past tool calls that turn out to hold no message, so they never take a page slot.
+      const readMessageKeys = Effect.fnUntraced(function* (
+        start: Statement.Fragment,
+        toward: Statement.Fragment,
+        beyond: Statement.Fragment,
+        count: number,
+      ) {
+        const found: Array<typeof TimelineKey.Type> = [];
+        let from = start;
+        for (let size = count; ; size *= 2) {
+          const rows = yield* sql<typeof TimelineKey.Type & { call: string | null }>`
+            SELECT ordinal, turn_item_id,
+              CASE WHEN type = 'dynamic_tool' THEN ${toolCallJson} END AS call ${matches} ${from}
+            ORDER BY ordinal ${toward}, turn_item_id ${toward}
+            LIMIT ${size}`;
+          found.push(
+            ...(yield* Effect.filter(rows, ({ call }) =>
+              call === null ? Effect.succeed(true) : isSentMessageCall(call),
+            )),
+          );
+          const last = rows.at(-1);
+          if (last === undefined || rows.length < size || found.length >= count)
+            return found.slice(0, count);
+          from = sql`AND (ordinal, turn_item_id) ${beyond} (${last.ordinal}, ${last.turn_item_id})`;
+        }
+      });
+      const pastCursor = cursor ? sql`AND (ordinal, turn_item_id) ${past} ${cursor}` : sql``;
+      const count = Math.min(totalItems, options.limit) + 1;
+      const keys = withReplies
+        ? yield* readMessageKeys(pastCursor, direction, past, count)
+        : yield* sql<typeof TimelineKey.Type>`
+            SELECT ordinal, turn_item_id ${matches} ${pastCursor}
+            ORDER BY ordinal ${direction}, turn_item_id ${direction}
+            LIMIT ${count}`;
       const hasOppositePage =
         cursor !== undefined &&
         (activity ||
-          (yield* sql`
-            SELECT 1 ${matches}
-            AND (ordinal, turn_item_id) ${through} ${cursor} LIMIT 1`).length > 0);
+          (withReplies
+            ? yield* readMessageKeys(
+                sql`AND (ordinal, turn_item_id) ${through} ${cursor}`,
+                sql.literal(descending ? "ASC" : "DESC"),
+                sql.literal(descending ? ">" : "<"),
+                1,
+              )
+            : yield* sql`
+                SELECT 1 ${matches}
+                AND (ordinal, turn_item_id) ${through} ${cursor} LIMIT 1`
+          ).length > 0);
 
       // Count disjoint intervals on the covering index, excluding the previous message
       // and including the current one. The item id breaks ordinal ties in both directions.

@@ -8,6 +8,7 @@ import {
   RuntimeRequestId,
   ThreadId,
   TrimmedNonEmptyString,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import { ModelSelection } from "@t3tools/contracts/modelSelection";
 import { isNativeMaintenanceCommand } from "@t3tools/contracts/orchestrationV2";
@@ -632,6 +633,9 @@ export const resolveProject = Effect.fn("cli.thread.resolveProject")(function* (
   return match;
 });
 
+/** No item has this id, so a wait that polls a thread's state reads none of its timeline. */
+const NO_ITEM = TurnItemId.make("none");
+
 /** Every item on a timeline view, oldest first. */
 const readTimeline = Effect.fn("cli.thread.readTimeline")(function* (
   tools: ThreadTools,
@@ -836,7 +840,7 @@ const runsAfter = Effect.fn("cli.thread.runsAfter")(function* (
 ) {
   const { recentRuns } = yield* tools.call(
     "t3_thread_read",
-    { threadId, limit: 1, runLimit: 50 },
+    { threadId, itemId: NO_ITEM, runLimit: 50 },
     OrchestratorMcpThreadReadResult,
   );
   const own = recentRuns.find((run) => run.runId === runId);
@@ -888,7 +892,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
       // behind, blocks it until someone answers.
       const { thread } = yield* tools.call(
         "t3_thread_read",
-        { threadId, limit: 1, runLimit: 1 },
+        { threadId, itemId: NO_ITEM, runLimit: 1 },
         OrchestratorMcpThreadReadResult,
       );
       if (thread.pendingRequestCount > 0) {
@@ -940,7 +944,7 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
     workOutlivedRun = true;
     const { thread } = yield* tools.call(
       "t3_thread_read",
-      { threadId, limit: 1, runLimit: 1 },
+      { threadId, itemId: NO_ITEM, runLimit: 1 },
       OrchestratorMcpThreadReadResult,
     );
     // Earlier runs have ended, so the request is on a run this one's work woke.

@@ -1717,6 +1717,18 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           toolInput: { message: sentMessage },
           toolOutput: { sentMessage },
         }),
+        // OpenCode sends through "execute" too, but these only mention the field.
+        ...[2, 3, 4].map((position) =>
+          makeDynamicToolTimelineRow({
+            position,
+            sourceThreadId: threadId,
+            sourceItemId: TurnItemId.make(`captain-read-script-${position}`),
+            runId,
+            toolName: "execute",
+            toolInput: { code: "inspect()" },
+            toolOutput: "sentMessage is a field",
+          }),
+        ),
       ];
       for (const { item } of rows) {
         yield* store.apply({
@@ -1731,7 +1743,12 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
       const scope = { ...makeScope(), thread: { ...makeScope().thread!, threadId } };
       const activity = yield* service.readThread(scope, { threadId, view: "activity" });
-      expect(activity.items).toHaveLength(2);
+      expect(activity.items).toHaveLength(5);
+      const newest = yield* service.readThread(scope, { threadId, limit: 1 });
+      expect(newest.items.map((item) => item.itemId)).toEqual(["captain-read-told"]);
+      const upToReply = { beforePosition: 2, limit: 1 };
+      const replyPage = yield* store.getTimelinePage(threadId, upToReply);
+      expect(replyPage).toMatchObject({ hasMore: false, hasEarlier: true });
       const { items } = yield* service.readThread(scope, { threadId });
       expect(items.map((item) => item.text)).toEqual([
         "What can you help me with?",
@@ -1744,11 +1761,16 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         "What can you help me with?",
         expect.stringContaining(sentMessage),
       ]);
+      const newestIndexed = yield* service.readThread(scope, { threadId, limit: 1 });
+      expect(newestIndexed.items.map((item) => item.itemId)).toEqual(["captain-read-told"]);
+      expect(yield* store.getTimelinePage(threadId, upToReply)).toEqual(replyPage);
       // The truncation note names only the item and offset, so a cut in either view continues alike.
       const whole = activity.items[1]!.text;
       for (const view of ["messages", "activity"] as const) {
         const cut = yield* service.readThread(scope, { threadId, view, maxCharsPerItem: 60 });
-        const { itemId, text, nextTextOffset } = cut.items[1]!;
+        const { itemId, text, nextTextOffset } = cut.items.find(
+          (item) => item.itemId === "captain-read-told",
+        )!;
         const rest = yield* service.readThread(scope, {
           threadId,
           itemId,
