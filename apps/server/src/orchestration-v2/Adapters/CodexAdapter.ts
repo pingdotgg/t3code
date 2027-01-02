@@ -37,6 +37,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexDefaultReasoningEffortOverride,
+  codexTrimsRetainedAudio,
   makeCodexPluginSkillsReady,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -1521,6 +1522,9 @@ const decodeLateInterrupt = Schema.decodeUnknownOption(
   ),
 );
 
+const localAudioPaths = (content: ReadonlyArray<CodexSchema.V2UserInput>) =>
+  content.flatMap((part) => (part.type === "localAudio" ? [part.path] : []));
+
 function codexErrorInfoCode(value: unknown): string | null {
   if (typeof value === "string") {
     return value;
@@ -1995,12 +1999,14 @@ interface CodexMcpServerNames {
    * to compact at that limit, so a background start above it would never run.
    */
   readonly defaultCompactLimit: boolean;
+  readonly trimsRetainedAudio: (provider?: string) => boolean;
 }
 
 const NO_CODEX_MCP_SERVER_NAMES: CodexMcpServerNames = {
   stdio: [],
   all: [],
   defaultCompactLimit: false,
+  trimsRetainedAudio: (provider) => provider === undefined || provider === "openai",
 };
 
 /** Names of the MCP servers in a `config/read` config. */
@@ -2009,9 +2015,10 @@ function codexMcpServerNames(config: {
   readonly model_auto_compact_token_limit?: number | null;
 }): CodexMcpServerNames {
   const defaultCompactLimit = config.model_auto_compact_token_limit == null;
+  const trimsRetainedAudio = (provider?: string) => codexTrimsRetainedAudio(config, provider);
   const mcpServers = config.mcp_servers;
   if (mcpServers === null || typeof mcpServers !== "object")
-    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit };
+    return { ...NO_CODEX_MCP_SERVER_NAMES, defaultCompactLimit, trimsRetainedAudio };
   // Codex splits config override keys on every dot.
   const entries = Object.entries(mcpServers).filter(
     ([name, server]) => !name.includes(".") && server !== null && typeof server === "object",
@@ -2031,6 +2038,7 @@ function codexMcpServerNames(config: {
     ),
     all: entries.map(([name]) => name),
     defaultCompactLimit,
+    trimsRetainedAudio,
   };
 }
 
@@ -2987,7 +2995,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexMcpServerNames(response.config)),
+            Effect.map(({ config }) => codexMcpServerNames(config)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
                 Effect.as(NO_CODEX_MCP_SERVER_NAMES),
@@ -3167,6 +3175,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           string,
           {
             servers: ReadonlySet<string>;
+            trimsRetainedAudio: boolean;
             backgroundCompaction: boolean;
             hasT3Mcp: boolean;
             captain: boolean;
@@ -3191,9 +3200,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
           },
         });
+        // A message can arrive both live and in a concurrent history read. Count its clips once.
+        const retainedClips = new Map<
+          string,
+          { complete: boolean; byItem: Map<string, string[]> }
+        >();
         const recordLoad = (
           id: string,
           names: CodexMcpServerNames,
+          modelProvider: string | undefined,
           backgroundCompaction: boolean,
           mcpSession: McpProviderSession.McpProviderSessionConfig | undefined,
           loadId: string,
@@ -3202,6 +3217,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const previous = loadedConfig.get(id);
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
+            trimsRetainedAudio: names.trimsRetainedAudio(modelProvider),
             // An in-place resume cannot change async compaction.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? mcpSession !== undefined,
@@ -5232,9 +5248,85 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           Effect.orElseSucceed(() => undefined),
         );
 
+        const rememberAudio = (
+          clips: Map<string, string[]>,
+          turnId: string,
+          item: Extract<CodexSchema.V2ThreadItem, { type: "userMessage" }>,
+        ) => {
+          const paths = localAudioPaths(item.content);
+          // Legacy history regenerates item IDs. Steers have client IDs, the initial prompt may not.
+          if (paths.length > 0) clips.set(JSON.stringify([turnId, item.clientId ?? paths]), paths);
+        };
+
+        const readRetainedClips = Effect.fn("CodexAdapter.readRetainedClips")(function* (
+          threadId: string,
+        ) {
+          const clips = new Map<string, string[]>();
+          let cursor: string | null = null;
+          do {
+            const page: CodexSchema.V2ThreadTurnsListResponse = yield* client.request(
+              "thread/turns/list",
+              // The summary view leaves out compactions and steered messages.
+              { threadId, cursor, limit: 20, sortDirection: "desc", itemsView: "full" },
+            );
+            for (const turn of page.data) {
+              for (const item of turn.items.toReversed()) {
+                if (item.type === "contextCompaction") return clips;
+                if (item.type === "userMessage") rememberAudio(clips, turn.id, item);
+              }
+            }
+            cursor = page.nextCursor ?? null;
+          } while (cursor !== null);
+          return clips;
+        }, Effect.timeout("5 seconds"));
+
+        const decodedAudioBytesByPath = new Map<string, number>();
+        /** Whether the clips Codex resends leave less than `needed` of its decoded budget. */
+        const retainedAudioExceeds = Effect.fn("CodexAdapter.retainedAudioExceeds")(
+          function* (threadId: string, needed: number, pending: CodexSteerState["pendingSteers"]) {
+            if (loadedConfig.get(threadId)?.trimsRetainedAudio !== false) return false;
+            let clips = retainedClips.get(threadId);
+            if (!clips?.complete) {
+              clips ??= { complete: false, byItem: new Map() };
+              retainedClips.set(threadId, clips);
+              const history = yield* readRetainedClips(threadId);
+              // A compaction replaces the entry and invalidates the in-flight snapshot.
+              if (retainedClips.get(threadId) === clips) {
+                for (const [id, paths] of history) clips.byItem.set(id, paths);
+                clips.complete = true;
+              } else {
+                clips = retainedClips.get(threadId);
+                if (!clips?.complete) return false;
+              }
+            }
+            let total = needed;
+            for (const steer of pending?.values() ?? []) {
+              for (const path of steer.audioPaths ?? [])
+                total += decodedAudioBytesByPath.get(path) ?? 0;
+            }
+            for (const path of Array.from(clips.byItem.values()).flat()) {
+              const decoded =
+                decodedAudioBytesByPath.get(path) ??
+                (yield* nativeAudioBytes(
+                  path,
+                  attachmentFileExtension(path),
+                  codexEncodedAudioBudget,
+                ))?.decoded ??
+                0;
+              decodedAudioBytesByPath.set(path, decoded);
+              total += decoded;
+            }
+            return total > codexDecodedAudioBudget;
+          },
+          // Unknown history still sends the clip; a rejection recovers on the next turn.
+          Effect.orElseSucceed(() => false),
+        );
+
         const toCodexInput = Effect.fn("CodexAdapter.toCodexInput")(function* (
           message: ProviderAdapter.ProviderAdapterTurnMessage,
           model: string,
+          nativeThreadId: string | null | undefined,
+          pending?: CodexSteerState["pendingSteers"],
         ) {
           yield* waitForMentionedPlugin(message.text);
           const inputItems: Array<CodexSchema.V2UserInput> = [];
@@ -5294,13 +5386,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             oversizedAudio ||= audio.size > codexAudioFileBudget;
             audioBytes += audio.size;
             decodedAudioBytes += audio.decoded;
+            decodedAudioBytesByPath.set(path, audio.decoded);
             inputItems.push({ type: "localAudio", path });
           }
           // Send audio natively only when every clip and the request as a whole fit Codex's limits.
           if (
             oversizedAudio ||
             audioBytes > codexEncodedAudioBudget ||
-            decodedAudioBytes > codexDecodedAudioBudget
+            decodedAudioBytes > codexDecodedAudioBudget ||
+            (decodedAudioBytes > 0 &&
+              nativeThreadId != null &&
+              (yield* retainedAudioExceeds(nativeThreadId, decodedAudioBytes, pending)))
           ) {
             return inputItems.filter((item) => item.type !== "localAudio");
           }
@@ -7268,6 +7364,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (payload.item.type === "userMessage") {
+              const clips = retainedClips.get(payload.threadId);
+              if (clips) rememberAudio(clips.byItem, payload.turnId, payload.item);
               context.promptPending = false;
               yield* markSteerRecorded(context, payload.item.clientId);
               yield* emitSubagentUserMessage(
@@ -7425,10 +7523,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "contextCompaction")
+            if (payload.item.type === "contextCompaction") {
+              retainedClips.set(payload.threadId, { complete: true, byItem: new Map() });
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
               );
+            }
+            if (payload.item.type === "userMessage") {
+              const clips = retainedClips.get(payload.threadId);
+              if (clips) rememberAudio(clips.byItem, payload.turnId, payload.item);
+            }
             if (
               (payload.item.type === "subAgentActivity" ||
                 payload.item.type === "collabAgentToolCall") &&
@@ -9753,12 +9857,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }
               }),
             ),
-            Effect.tap(() =>
+            Effect.tap((response) =>
               Effect.sync(() => {
                 archivedThreads.delete(threadId);
                 recordLoad(
                   threadId,
                   mcpServerNames,
+                  // Resume can restore a different provider than the current workspace default.
+                  typeof response === "object" &&
+                    response !== null &&
+                    "modelProvider" in response &&
+                    typeof response.modelProvider === "string"
+                    ? response.modelProvider
+                    : undefined,
                   Object.hasOwn(params.config, "features.async_compaction"),
                   mcpSession,
                   loadId,
@@ -9992,6 +10103,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   : yield* toCodexInput(
                       withRestartGoalContext(turnInput.message, activeGoal),
                       turnInput.modelSelection.model,
+                      threadId,
                     );
             }
             pendingTurn.hasPrompt = input.length > 0;
@@ -10296,6 +10408,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       text: `This thread's goal is already set. Do not call create_goal. Start working on it now: ${command.objective}`,
                     },
                     turnInput.modelSelection.model,
+                    threadId,
                   )
                 : Effect.succeed([]),
             );
@@ -10599,9 +10712,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   .pipe(
                     Effect.tap((response) =>
                       Effect.sync(() => {
+                        retainedClips.set(response.thread.id, {
+                          complete: true,
+                          byItem: new Map(),
+                        });
                         recordLoad(
                           response.thread.id,
                           mcpServerNames,
+                          response.modelProvider,
                           backgroundCompaction,
                           mcpSession,
                           loadId,
@@ -10909,7 +11027,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 return yield* activateGoal(
                   turnInput,
                   nativeThreadId,
-                  toCodexInput(turnInput.message, turnInput.modelSelection.model),
+                  toCodexInput(turnInput.message, turnInput.modelSelection.model, nativeThreadId),
                 );
               }
               // Not in startNativeTurn: a retry would replay its captured, possibly stale title.
@@ -10919,7 +11037,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               yield* startNativeTurn(
                 turnInput,
                 turnInput.resume !== true
-                  ? yield* toCodexInput(turnInput.message, turnInput.modelSelection.model)
+                  ? yield* toCodexInput(
+                      turnInput.message,
+                      turnInput.modelSelection.model,
+                      nativeThreadId,
+                    )
                   : [],
                 continuesRestartGoal,
               );
@@ -10988,6 +11110,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 turnInput.message,
                 reroutedTurnModels.get(activeTurn.nativeTurnId) ??
                   activeTurn.input.modelSelection.model,
+                threadId,
+                activeTurn.pendingSteers,
               );
               // turn/steer takes no additionalContext, so notes the thread has not been sent go
               // as quoted user input, the way restoreAdditionalContext resends them.
@@ -11009,6 +11133,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               pendingSteers.set(clientUserMessageId, {
                 update: pendingSteer,
                 message: turnInput.message,
+                audioPaths: localAudioPaths(codexInput),
               });
               yield* emitProviderEvent(pendingSteer);
               yield* client
@@ -11094,6 +11219,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
+              retainedClips.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
@@ -12136,6 +12262,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
               turnTokenUsageByThread.delete(threadId);
+              retainedClips.delete(threadId);
               return {
                 providerThread: {
                   ...threadInput.providerThread,
@@ -12231,6 +12358,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               recordLoad(
                 response.thread.id,
                 mcpServerNames,
+                response.modelProvider,
                 forkBackgroundCompaction,
                 mcpSession,
                 loadId,

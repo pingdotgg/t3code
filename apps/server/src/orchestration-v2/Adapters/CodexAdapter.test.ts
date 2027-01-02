@@ -3718,6 +3718,171 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #68019 Codex resends earlier clips, and only "OpenAI" drops old ones to fit
+  it.effect.each([
+    { name: "custom provider", provider: "Gateway", between: "nothing", native: [1, 0] },
+    {
+      name: "same message in live and legacy history",
+      provider: "Gateway",
+      between: "overlap",
+      native: [1, 1],
+    },
+    {
+      name: "after an unload with a changed default",
+      provider: "Gateway",
+      between: "unload",
+      native: [1, 0],
+    },
+    { name: "after a compaction", provider: "Gateway", between: "compaction", native: [1, 1] },
+    { name: "OpenAI alongside Gateway", provider: "OpenAI", between: "workspace", native: [1, 1] },
+    {
+      name: "compaction during history read",
+      provider: "Gateway",
+      between: "compactLoading",
+      native: [1, 1],
+    },
+    {
+      name: "message during history read",
+      provider: "Gateway",
+      between: "messageLoading",
+      native: [1, 0],
+    },
+  ])(
+    "counts audio from earlier turns toward the decoded budget ($name)",
+    ({ provider, between, native }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+        // A phone recording is far smaller on disk than decoded, so its duration must count.
+        const recording = Effect.fnUntraced(function* (id: string, seconds: number) {
+          const mvhd = Buffer.alloc(100);
+          mvhd.writeUInt32BE(1_000, 12);
+          mvhd.writeUInt32BE(seconds * 1_000, 16);
+          const bytes = Buffer.from(
+            box("ftyp", "M4A \0\0\0\0") +
+              box("mdat") +
+              // `box` writes one-byte lengths, so size this one by hand.
+              "\0\0\0" +
+              String.fromCharCode(8 + 108 + track("soun").length) +
+              "moov" +
+              box("mvhd", mvhd.toString("latin1")) +
+              track("soun"),
+            "latin1",
+          );
+          const clip = {
+            type: "file" as const,
+            id,
+            name: `${id}.m4a`,
+            mimeType: "audio/mp4",
+            sizeBytes: bytes.length,
+          };
+          yield* fs.writeFile(resolveAttachmentPath({ attachmentsDir, attachment: clip })!, bytes);
+          return clip;
+        });
+        const turns: Array<{ id: string; status: string; items: Array<Record<string, unknown>> }> =
+          [];
+        const unload = ["unload", "compactLoading", "messageLoading", "overlap"].includes(between);
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: `codex-retained-audio-${provider}-${between}`,
+          attachmentsDir,
+          models: Effect.succeed([
+            {
+              slug: CODEX_TEST_MODEL_SELECTION.model,
+              name: "Test model",
+              isCustom: false,
+              capabilities: null,
+              supportsAudioInput: true,
+            },
+          ]),
+          client: {
+            onRequest: (method, params, client, fallback) => {
+              if (method === "config/read") {
+                const name = (params as { cwd?: string }).cwd === "/gateway" ? "Gateway" : provider;
+                return Effect.succeed({
+                  config: {
+                    model_provider: between === "unload" && turns.length > 0 ? "openai" : "hub",
+                    model_providers: { hub: { name } },
+                  },
+                  origins: {},
+                });
+              }
+              if (method === "thread/start" || method === "thread/resume") {
+                return fallback().pipe(
+                  Effect.map((response) => ({ ...(response as object), modelProvider: "hub" })),
+                );
+              }
+              if (method !== "thread/turns/list") return fallback();
+              return Effect.gen(function* () {
+                const first = turns[0]!;
+                if (between !== "unload") {
+                  yield* client.emitItem({
+                    phase: "completed",
+                    threadId: (params as { threadId: string }).threadId,
+                    turnId: first.id,
+                    item:
+                      between === "compactLoading"
+                        ? { type: "contextCompaction", id: "compact" }
+                        : { ...first.items[0]!, id: "live" },
+                  });
+                }
+                return {
+                  data: between === "messageLoading" ? [] : turns.toReversed(),
+                  nextCursor: null,
+                };
+              });
+            },
+            onTurnStart: ({ threadId, turnId, params, controller }) =>
+              Effect.gen(function* () {
+                const { input } = params as { readonly input: ReadonlyArray<unknown> };
+                const items = [
+                  { type: "userMessage", id: `user-${turnId}`, content: input },
+                  ...(between === "compaction"
+                    ? [{ type: "contextCompaction", id: `compaction-${turnId}` }]
+                    : []),
+                ];
+                turns.push({ id: turnId, status: "completed", items });
+                for (const item of items) {
+                  yield* controller.emitItem({ phase: "completed", threadId, turnId, item });
+                }
+                yield* controller.completeTurn({ threadId, turnId });
+              }),
+          },
+        });
+        yield* thread.turn("", {
+          attachments: [yield* recording("voice-earlier", between === "overlap" ? 600 : 1_080)],
+        });
+        if (between === "workspace") {
+          yield* harness.ensureThread({
+            threadId: ThreadId.make("gateway"),
+            runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, cwd: "/gateway" },
+          });
+        }
+        if (unload) {
+          yield* harness.session.unloadThread!({
+            providerThread: thread.currentProviderThread(),
+          });
+          yield* thread.resume();
+        }
+        yield* thread.turn("", { attachments: [yield* recording("voice-later", 402)] });
+        assert.deepEqual(
+          controller
+            .requests()
+            .filter((request) => request.method === "turn/start")
+            .map((request) => {
+              const { input } = request.params as {
+                readonly input: ReadonlyArray<{ readonly type: string }>;
+              };
+              return input.filter((item) => item.type === "localAudio").length;
+            }),
+          native,
+        );
+        assert.lengthOf(
+          controller.requests().filter((request) => request.method === "thread/turns/list"),
+          unload ? 1 : 0,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #61812 Codex limits each audio data URL to 50 MiB of base64, not of file bytes
   it.effect("keeps a WAV whose base64 data URL exceeds 50 MiB out of native audio", () =>
     Effect.gen(function* () {
