@@ -473,7 +473,8 @@ export const make = Effect.gen(function* () {
     const completedRunId = threadId === undefined ? undefined : completedRunIds.get(threadId);
     if (threadId !== undefined) completedRunIds.delete(threadId);
     const settlesWithoutTimer = (thread: ProjectionStore.ProjectionSettlementCandidate) =>
-      isDelegatedAppThread(thread) ||
+      // One a captain took over is still the user's thread, and settles like it.
+      (isDelegatedAppThread(thread) && thread.takenOver == null) ||
       (thread.latestRunQuiet === true && thread.latestRunId === completedRunId);
     // A thread that is not a candidate now (still running) must not keep a merged PR's quiet entry.
     if (mergedPullRequest !== null) yield* pauseQuietReads();
@@ -489,6 +490,8 @@ export const make = Effect.gen(function* () {
     // Merge events resweep all candidates because unlinked threads settle through branch lookup.
     const candidates = threads.filter(
       (thread) =>
+        // A captain is where the user finds its threads, however long it has nothing to say.
+        thread.captain == null &&
         (automaticSettlementEnabled || settlesWithoutTimer(thread)) &&
         isAutoSettlementCandidate(thread, nowMs),
     );
@@ -952,6 +955,8 @@ export const make = Effect.gen(function* () {
       // Read the thread once the slot is held: it may have re-engaged, moved or gone while queued.
       const queued = yield* projections.getThread(threadId);
       if (queued.deletedAt !== null || queued.settledOverride !== "settled") return yield* dequeue;
+      // A captain and the threads in its worktree work on after it settles.
+      if (queued.captain != null) return yield* dequeue;
       const worktreePath = queued.worktreePath;
       if (worktreePath === null) return yield* dequeue;
       // A held script tears down the worktree that held it, never the one its thread moved to.
@@ -1017,6 +1022,9 @@ export const make = Effect.gen(function* () {
         return;
       }
       const primary = { at: settledAtMs, pendingWrites: 1, waiting: false };
+      // The check before the write and the slot limit both decide here, in one step each, so the limit
+      // never closes a shell that may run the script, and a late shell never gets it.
+      let verdict = "waiting" as "waiting" | "granted" | "stale" | "unreadable" | "expired";
       // A ready shell can check permission before runForThread returns.
       settleActions.set(threadId, primary);
       const run = yield* projectScripts
@@ -1026,12 +1034,40 @@ export const make = Effect.gen(function* () {
           worktreePath,
           trigger: "settle",
           observeCompletion: {},
-          // A newer settlement can already be queued while this shell still holds the slot.
-          canWriteCommand: Effect.sync(
-            () =>
-              settleActions.get(threadId) === primary &&
-              primary.pendingWrites > 0 &&
-              pendingSettleScripts.isQueued(threadId, settledAt),
+          // The shell can take long to start: the thread may be reopened, moved or deleted by then,
+          // or another thread may work in the worktree again. A move drops the queued row, also when the
+          // thread moves back. Read it first, so a newer settlement's row meets a newer snapshot.
+          canWriteCommand: Effect.all([
+            pendingSettleScripts.isPersisted(threadId),
+            projections.getShellSnapshot({ worktreePath }),
+          ]).pipe(
+            Effect.map(([persisted, current]) => {
+              if (verdict === "expired") return false;
+              const settled = [...current.threads, ...current.archivedThreads].find(
+                ({ id }) => id === threadId,
+              );
+              const stale =
+                !persisted ||
+                settled?.settledOverride !== "settled" ||
+                toMillis(settled.settledAt) !== settledAtMs ||
+                worktreeUsedByOtherThread(threadId, current);
+              // A newer settlement can already be queued while this shell still holds the slot.
+              const granted =
+                !stale &&
+                settleActions.get(threadId) === primary &&
+                primary.pendingWrites > 0 &&
+                pendingSettleScripts.isQueued(threadId, settledAt);
+              verdict = stale ? "stale" : granted ? "granted" : "waiting";
+              return granted;
+            }),
+            Effect.catchCause((cause) => {
+              // Not "waiting": the limit must leave this script queued for the next start.
+              verdict = "unreadable";
+              return Effect.logWarning("settle script skipped: its thread could not be read", {
+                threadId,
+                cause,
+              }).pipe(Effect.as(false));
+            }),
           ),
         })
         .pipe(
@@ -1068,14 +1104,15 @@ export const make = Effect.gen(function* () {
       yield* (run.commandWritten ?? Effect.succeed(true)).pipe(
         Effect.flatMap((written): Effect.Effect<void> => {
           if (!written) {
-            // Release all claims before retrying only the siblings that yielded their turn.
+            // Release all claims before retrying only the siblings that yielded their turn, and a
+            // stale settlement, which the retry drops or holds.
             // Retrying every claimed thread would bounce failed writes between siblings.
             const waiting = covered.filter(({ id, action }) => {
               if (settleActions.get(id) !== action || action.pendingWrites === 0) return false;
               action.pendingWrites--;
               if (action.pendingWrites > 0) return false;
               settleActions.delete(id);
-              return id !== threadId && action.waiting;
+              return id === threadId ? verdict === "stale" : action.waiting;
             });
             return Effect.forEach(
               waiting,
@@ -1100,18 +1137,26 @@ export const make = Effect.gen(function* () {
         FiberSet.run(settleScriptRuns),
       );
       if (run.completion) {
-        // Interrupting the completion closes the script's terminal, so only the wait is bounded:
-        // a script that never finishes keeps running but stops holding back later settlements.
+        // Interrupting the completion closes the script's terminal, so once a script started only the
+        // wait is bounded: one that never finishes keeps running but stops holding back the next.
         const completion = yield* run.completion.pipe(Effect.forkDetach);
         const finished = yield* Fiber.await(completion).pipe(
           Effect.timeoutOption(SETTLE_SCRIPT_SLOT_TIMEOUT),
         );
         if (Option.isNone(finished)) {
-          yield* Effect.logWarning("settle script still running; starting the next one", {
-            threadId,
-            worktreePath,
-            terminalId: run.terminalId,
-          });
+          const details = { threadId, worktreePath, terminalId: run.terminalId };
+          if (verdict === "granted") {
+            yield* Effect.logWarning("settle script still running; starting the next one", details);
+          } else if (verdict === "waiting") {
+            verdict = "expired";
+            // A shell that hangs while it starts would hang again on every server start.
+            yield* Effect.logWarning(
+              "settle script skipped: its shell was not ready to run it in time",
+              details,
+            );
+            yield* Fiber.interrupt(completion);
+            yield* pendingSettleScripts.settle(threadId, settledAt);
+          }
         }
       }
     },

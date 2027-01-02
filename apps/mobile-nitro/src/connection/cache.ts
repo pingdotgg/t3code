@@ -206,6 +206,8 @@ function tryFastDecodeStoredServerConfig(
     if (!isRecord(parsed) || parsed.schemaVersion !== 1) return null;
     if (typeof parsed.environmentId !== "string") return null;
     if (parsed.environmentId !== expectedEnvironmentId) return Option.none();
+    // Only the shared decoder checks that this app may send a host's digest.
+    if (parsed.hostDigest !== undefined) return null;
     const config = parsed.config;
     if (
       !isRecord(config) ||

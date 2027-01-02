@@ -1,5 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { createUnsentLineComments } from "@t3tools/client-runtime/unsent-line-comments";
+import { workspaceAssetResource } from "@t3tools/client-runtime/workspace-asset-resource";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { DownloadIcon, CopyIcon, CheckIcon, Code2Icon, EyeIcon, Table2Icon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -166,7 +167,6 @@ import {
   RENDER_MARKDOWN_STORAGE_KEY,
   resolveFilePreviewPath,
   shouldShowFileExplorer,
-  workspaceAssetResource,
 } from "./filePreviewMode";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import {
@@ -246,10 +246,9 @@ function WorkspaceImagePreview(props: {
   const reference = mediaFileReference(props.absolutePath, props.workspaceRoot);
   const media = workspaceAssetResource({
     kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
-    absolutePath: props.absolutePath,
+    path: props.absolutePath,
   });
   // A missing workspace image must not fall back to the same path on the client.
   const resource =
@@ -257,12 +256,13 @@ function WorkspaceImagePreview(props: {
       ? { ...media, hostOnly: true as const }
       : media;
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision);
-  const { assetUrl } = useOpenAssetUrlState(props.environmentId, resource, assetRevision);
+  const openAssetUrl = useOpenAssetUrlState(props.environmentId, resource, assetRevision);
+  const { assetUrl } = openAssetUrl;
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
   // An explicit refresh must retry a failed image even when the file hasn't changed.
-  const revision = withRefreshRevision(
-    fileRevision ?? props.workspaceMutationId,
-    props.refreshRevision,
+  const revision = useOpenedRevision(
+    withRefreshRevision(fileRevision ?? props.workspaceMutationId, props.refreshRevision),
+    openAssetUrl,
   );
   const revisionSuffix =
     revision === null
@@ -345,6 +345,21 @@ function withRefreshRevision(
     : `${workspaceMutationId}:refresh:${refreshRevision}`;
 }
 
+/**
+ * The PDF viewer and media players keep the first URL they get for a revision, and an unchanged
+ * file can get the same URL again after a reconnect. So a new revision waits for its own URL while
+ * `assetUrl` is still the previous one.
+ */
+function useOpenedRevision(
+  latestRevision: string | null,
+  { assetUrl, isCurrent }: ReturnType<typeof useOpenAssetUrlState>,
+): string | null {
+  const [opened, setOpened] = useState(latestRevision);
+  if (assetUrl._tag === "Success" && !isCurrent) return opened;
+  if (opened !== latestRevision) setOpened(latestRevision);
+  return latestRevision;
+}
+
 export function WorkspaceBrowserPreview(props: {
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef;
@@ -361,19 +376,15 @@ export function WorkspaceBrowserPreview(props: {
   const pdf = isPdfPreviewFile(props.absolutePath);
   const resource = workspaceAssetResource({
     kind: pdf ? "media-file" : "workspace-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
-    absolutePath: props.absolutePath,
+    path: props.absolutePath,
   });
   const assetRevision = withRefreshRevision(props.workspaceMutationId, props.refreshRevision ?? 0);
   // Each workspace mutation or manual refresh re-mints the URL: a file outside the workspace is
   // signed by its inode, which an atomic replace changes.
-  const { assetUrl, reconnects } = useOpenAssetUrlState(
-    props.environmentId,
-    resource,
-    assetRevision,
-  );
+  const openAssetUrl = useOpenAssetUrlState(props.environmentId, resource, assetRevision);
+  const { assetUrl, reconnects } = openAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged page stay loaded; older ones only
   // offer the workspace mutation, which changes after every command.
@@ -382,6 +393,7 @@ export function WorkspaceBrowserPreview(props: {
     fileRevision ?? props.workspaceMutationId,
     props.refreshRevision ?? 0,
   );
+  const pdfRevision = useOpenedRevision(latestRevision, openAssetUrl);
   // The HTML frame keeps the URL it loaded, so it moves only once a re-minted URL has arrived.
   const [frame, setFrame] = useState<HtmlPreviewFrame | null>(null);
   const [endingGrant, setEndingGrant] = useState<string | null>(null);
@@ -413,7 +425,7 @@ export function WorkspaceBrowserPreview(props: {
     const timer = setTimeout(() => renewGrant(frame.url), frame.renewAt - Date.now());
     return () => clearTimeout(timer);
   }, [frame]);
-  const revision = pdf ? latestRevision : (frame?.revision ?? latestRevision);
+  const revision = pdf ? pdfRevision : (frame?.revision ?? latestRevision);
   const url =
     assetUrl._tag !== "Success" ? null : pdf ? assetUrl.url : (frame?.url ?? assetUrl.url);
   const revisionSuffix =
@@ -518,25 +530,25 @@ function WorkspaceVideoPreview(props: {
 }) {
   const resource = workspaceAssetResource({
     kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
-    absolutePath: props.absolutePath,
+    path: props.absolutePath,
   });
   // Each workspace mutation re-mints the URL, so an edited file loads its new bytes.
-  const { assetUrl } = useOpenAssetUrlState(
+  const openAssetUrl = useOpenAssetUrlState(
     props.environmentId,
     resource,
     withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
+  const { assetUrl } = openAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   // Servers that report the file's revision let an unchanged file stay loaded; older ones
   // only offer the workspace mutation, which changes after every command. The revision also
   // goes in the URL, since two mints in the same millisecond sign identical URLs.
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = withRefreshRevision(
-    fileRevision ?? props.workspaceMutationId,
-    props.refreshRevision,
+  const revision = useOpenedRevision(
+    withRefreshRevision(fileRevision ?? props.workspaceMutationId, props.refreshRevision),
+    openAssetUrl,
   );
   const revisionSuffix =
     revision === null
@@ -580,22 +592,22 @@ function WorkspaceAudioPreview(props: {
   const gt = useGT();
   const resource = workspaceAssetResource({
     kind: "media-file",
-    threadRef: props.threadRef,
-    draft: props.draft,
+    threadId: props.draft ? null : props.threadRef.threadId,
     workspaceRoot: props.workspaceRoot,
-    absolutePath: props.absolutePath,
+    path: props.absolutePath,
   });
-  const { assetUrl } = useOpenAssetUrlState(
+  const openAssetUrl = useOpenAssetUrlState(
     props.environmentId,
     resource,
     withRefreshRevision(props.workspaceMutationId, props.refreshRevision),
   );
+  const { assetUrl } = openAssetUrl;
   const refreshAssetUrl = useAssetUrlRefresh(props.environmentId, resource);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const fileRevision = assetUrl._tag === "Success" ? assetUrl.fileRevision : undefined;
-  const revision = withRefreshRevision(
-    fileRevision ?? props.workspaceMutationId,
-    props.refreshRevision,
+  const revision = useOpenedRevision(
+    withRefreshRevision(fileRevision ?? props.workspaceMutationId, props.refreshRevision),
+    openAssetUrl,
   );
   const revisionSuffix =
     revision === null
@@ -1400,6 +1412,7 @@ function EditableFileSurface({
       }
     }
   };
+  const handleEditChangeStable = useStableCallback(handleEditChange);
 
   const removeAnnotationEntry = (entryId: string) => {
     setSelectedRange(null);
@@ -1412,8 +1425,9 @@ function EditableFileSurface({
     });
   };
 
-  const currentContents = () =>
-    editorRef.current?.getText() ?? editedContents ?? externalFile.contents;
+  const currentContents = useStableCallback(
+    () => editorRef.current?.getText() ?? editedContents ?? externalFile.contents,
+  );
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
@@ -1631,7 +1645,9 @@ function EditableFileSurface({
             file={externalFile}
             edit={editable}
             editorOptions={editorOptions}
-            onEditChange={handleEditChange}
+            // Pierre draws an edit on the main window's next frame, which may never come while a
+            // pop-out is in front. There a new handler per edit makes React draw it instead.
+            onEditChange={view === window ? handleEditChangeStable : handleEditChange}
             options={{
               disableFileHeader: true,
               enableGutterUtility: !hasOpenCommentForm,
@@ -2009,16 +2025,14 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     !(isMarkdown && renderMarkdown) &&
     !(tableDelimiter && renderTable);
-  const copyableContents =
+  const canCopyContents =
     previewPath !== null &&
     !isMedia &&
     !isDocument &&
     !isPdf &&
-    file.data &&
+    file.data !== null &&
     !file.data.truncated &&
-    file.data.contents.length > 0
-      ? file.data.contents
-      : null;
+    file.data.contents.length > 0;
   const showsLargeText =
     previewPath !== null &&
     attachment === undefined &&
@@ -2040,6 +2054,11 @@ function FilePreviewPanelContent({
       }),
   });
   const isCopied = hasCopied && copiedPath === previewPath;
+  // The header and the explorer take no value that changes with the text, so typing skips both.
+  const copyContents = useStableCallback(() => {
+    if (file.data && previewPath !== null) copyToClipboard(file.data.contents, previewPath);
+  });
+  const refreshFile = file.refresh;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
   const focusEditorFromContent = () => {
@@ -2134,6 +2153,8 @@ function FilePreviewPanelContent({
     revealRequestId,
     savePosition,
   );
+  // Kept apart from the file's contents: a new callback makes the editor render its rows again.
+  const revealInEditor = fileLineReveal("virtualizer");
   // Mounting the file read under the workspace mutation id refetches it after each mutation.
   useAtomMount(
     canReadFiles &&
@@ -2322,10 +2343,10 @@ function FilePreviewPanelContent({
               )}
             </FileSurfaceAction>
           ) : null}
-          {copyableContents !== null && previewPath !== null ? (
+          {canCopyContents ? (
             <FileSurfaceAction
               label={isCopied ? gt`Copied` : gt`Copy contents`}
-              onPress={() => copyToClipboard(copyableContents, previewPath)}
+              onPress={copyContents}
             >
               {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
             </FileSurfaceAction>
@@ -2411,7 +2432,7 @@ function FilePreviewPanelContent({
             onClick={() => {
               dropFileDraft({ environmentId, cwd, relativePath });
               handlePendingChange(relativePath, false);
-              file.refresh();
+              refreshFile();
             }}
           >
             <T>Load the file and drop my changes</T>
@@ -2534,7 +2555,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && isImage && absolutePath ? (
             <WorkspaceImagePreview
-              key={absolutePath}
+              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2546,7 +2567,7 @@ function FilePreviewPanelContent({
             />
           ) : relativePath && renderBrowserFile && absolutePath ? (
             <WorkspaceBrowserPreview
-              key={absolutePath}
+              key={`${environmentId}:${threadRef.threadId}:${absolutePath}`}
               environmentId={environmentId}
               threadRef={threadRef}
               draft={draft}
@@ -2688,7 +2709,7 @@ function FilePreviewPanelContent({
                   resolvedTheme={resolvedTheme}
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
-                  onPostRender={fileLineReveal("virtualizer")}
+                  onPostRender={revealInEditor}
                   onPendingChange={handlePendingChange}
                   onEditorChange={handleEditorChangeStable}
                 />
@@ -2728,7 +2749,7 @@ function FilePreviewPanelContent({
                 {...(previewPath
                   ? {
                       onRefreshSelectedFile: () => {
-                        if (!isDocument && !isPdf && !isMedia) file.refresh();
+                        if (!isDocument && !isPdf && !isMedia) refreshFile();
                         setFileRefreshRevision((value) => value + 1);
                       },
                     }
