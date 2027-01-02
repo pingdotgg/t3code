@@ -25,7 +25,7 @@ import {
   type IncomingShareDraft,
 } from "./incoming-share-model";
 import { createIncomingSharePayloadReader } from "./incoming-share-native";
-import { IncomingShareInbox } from "./incoming-share-inbox";
+import { incomingShareFingerprint, IncomingShareInbox } from "./incoming-share-inbox";
 import { persistComposerAttachmentFile } from "../../lib/composerImages";
 import { subscribeAppActive } from "../../lib/appState";
 import { coalescedRun } from "../../lib/coalescedRun";
@@ -79,14 +79,10 @@ async function resolvedPayloadsForFiles(): Promise<ReadonlyArray<ResolvedSharePa
 }
 
 async function incomingShareIdForPayloads(payloads: ReadonlyArray<SharePayload>): Promise<string> {
-  const fingerprint = JSON.stringify(
-    payloads.map((payload) => ({
-      shareType: payload.shareType,
-      mimeType: payload.mimeType ?? null,
-      value: payload.value,
-    })),
+  const digest = await Crypto.digestStringAsync(
+    Crypto.CryptoDigestAlgorithm.SHA256,
+    incomingShareFingerprint(payloads),
   );
-  const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, fingerprint);
   return `share-${digest}`;
 }
 

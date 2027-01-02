@@ -147,6 +147,28 @@ describe("IncomingShareInbox", () => {
     expect(buildDraft).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps a share that arrives while the one before it is being imported", async () => {
+    const later: SharePayload = { ...PAYLOAD, value: "Then this" };
+    let native: ReadonlyArray<SharePayload> = [PAYLOAD];
+    const { inbox, persisted } = createHarness({
+      getPayloads: () => native,
+      clearPayloads: () => {
+        native = [];
+      },
+      idForPayloads: async (payloads) => `share-${payloads[0]?.value}`,
+      buildDraft: async ({ id, createdAt }) => {
+        // The system replaces the one batch it keeps.
+        if (id === "share-Fix this") native = [later];
+        return { draft: draft(id, createdAt), cleanup: async () => undefined };
+      },
+    });
+
+    const shares = await inbox.refresh({ ingestNative: true });
+    expect(shares.map(({ id }) => id).sort()).toEqual(["share-Fix this", "share-Then this"]);
+    expect([...persisted.keys()].sort()).toEqual(["share-Fix this", "share-Then this"]);
+    expect(native).toEqual([]);
+  });
+
   it("consumes only the addressed share when another share has identical content", async () => {
     const { inbox, persisted } = createHarness();
     persisted.set("share-first", draft("share-first", "2026-07-16T07:59:00.000Z"));

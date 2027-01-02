@@ -45,6 +45,17 @@ function sortAndDedupeIncomingShares(
     });
 }
 
+/** Names one native handoff by its content. */
+export function incomingShareFingerprint(payloads: ReadonlyArray<SharePayload>): string {
+  return JSON.stringify(
+    payloads.map((payload) => ({
+      shareType: payload.shareType,
+      mimeType: payload.mimeType ?? null,
+      value: payload.value,
+    })),
+  );
+}
+
 /** Serialization prevents stale loads or refreshes from restoring consumed items. */
 export class IncomingShareInbox {
   private readonly operations = new SerializedAsyncQueue();
@@ -68,12 +79,24 @@ export class IncomingShareInbox {
     });
   }
 
-  private clearNativePayloads(): void {
+  /**
+   * The system keeps one batch, which a new share replaces while the import waits for files.
+   * Returns false, and clears nothing, when that happened.
+   */
+  private acknowledgePayloads(payloads: ReadonlyArray<SharePayload>): boolean {
     try {
+      const current = this.dependencies.getPayloads();
+      if (
+        current.length > 0 &&
+        incomingShareFingerprint(current) !== incomingShareFingerprint(payloads)
+      ) {
+        return false;
+      }
       this.dependencies.clearPayloads();
     } catch (error) {
       this.dependencies.onClearError?.(error);
     }
+    return true;
   }
 
   private async cleanup(operation: () => Promise<void>): Promise<void> {
@@ -85,7 +108,7 @@ export class IncomingShareInbox {
   }
 
   refresh(options: { readonly ingestNative: boolean }): Promise<ReadonlyArray<IncomingShareDraft>> {
-    return this.runExclusive(async () => {
+    const ingest = async (): Promise<ReadonlyArray<IncomingShareDraft>> => {
       const payloads = options.ingestNative ? this.dependencies.getPayloads() : [];
       // A resume without a native handoff has nothing new to read.
       if (options.ingestNative && payloads.length === 0 && this.drafts !== null) {
@@ -103,8 +126,7 @@ export class IncomingShareInbox {
         if (this.dependencies.cleanupReplayedPayloads) {
           await this.cleanup(() => this.dependencies.cleanupReplayedPayloads!(payloads));
         }
-        this.clearNativePayloads();
-        return persisted;
+        return this.acknowledgePayloads(payloads) ? persisted : ingest();
       }
 
       const built = await this.dependencies.buildDraft({
@@ -115,7 +137,7 @@ export class IncomingShareInbox {
       const { draft } = built;
       if (!hasIncomingShareContent(draft)) {
         await this.cleanup(built.cleanup);
-        this.clearNativePayloads();
+        this.acknowledgePayloads(payloads);
         throw new Error(
           draft.warnings[0] ??
             (await getMessages())(msg("The shared content is not supported by the composer.")),
@@ -132,9 +154,11 @@ export class IncomingShareInbox {
         throw error;
       }
       await this.cleanup(built.cleanup);
-      this.clearNativePayloads();
-      return sortAndDedupeIncomingShares([draft, ...persisted]);
-    });
+      return this.acknowledgePayloads(payloads)
+        ? sortAndDedupeIncomingShares([draft, ...persisted])
+        : ingest();
+    };
+    return this.runExclusive(ingest);
   }
 
   consume(shareId: string): Promise<ReadonlyArray<IncomingShareDraft>> {
