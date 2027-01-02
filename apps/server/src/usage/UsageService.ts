@@ -1145,8 +1145,7 @@ export const make = Effect.gen(function* () {
           }),
         );
         if (!built) return;
-        yield* writeCacheFile(indexPath, built.contents);
-        if (version !== fileCacheVersion || inflightScans.size) return;
+        if (version !== fileCacheVersion || inflightScans.size) return "retry";
         const opened = prepareIndex(file.fd, built.index);
         // A formerly isolated file can now have a copy. Read it before releasing its snapshot.
         for (const [path, entry] of fileCache) {
@@ -1169,8 +1168,9 @@ export const make = Effect.gen(function* () {
         const old = backingFile;
         backingFile = file;
         if (old) yield* closeFile(old);
+        yield* writeCacheFile(indexPath, built.contents);
       }),
-    ).pipe(Effect.ignoreCause);
+    ).pipe(Effect.catchCause(() => Effect.void));
   let scanCacheLoaded = false;
   const unmergedLegacyPaths = new Set<string>();
   // Share first loads so concurrent readers cannot scan against a still-empty cache.
@@ -1523,10 +1523,11 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    if (pendingLayout && base && scanCacheLoaded) {
-      const layout = pendingLayout;
-      pendingLayout = undefined;
-      yield* saveIndex(layout, base);
+    // Keep the layout visible while building. A concurrent scan schedules the next
+    // flush on exit, even if it finishes before the build notices a version change.
+    if (pendingLayout && base && scanCacheLoaded && !inflightScans.size) {
+      const result = yield* saveIndex(pendingLayout, base);
+      if (result !== "retry") pendingLayout = undefined;
     }
     if (
       summaryCacheDirty &&
@@ -2982,7 +2983,7 @@ export const make = Effect.gen(function* () {
         yield* readWindow(input, settings, provisional).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
-              Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
+              Effect.andThen(Exit.isSuccess(exit) || pendingLayout ? schedulePersist : Effect.void),
               Effect.andThen(Deferred.done(created, exit)),
             ),
           ),
