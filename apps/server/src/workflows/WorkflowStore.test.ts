@@ -1111,6 +1111,31 @@ it("cuts a long detail between grapheme clusters", () => {
   assert.strictEqual(WorkflowStore.detailCut("a".repeat(2001)), "a".repeat(2000));
 });
 
+it.effect("a step result too long to keep whole stays an object with its long fields cut", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      yield* started(store, "r1");
+      const kept = Effect.fnUntraced(function* (name: string, value: Schema.Json) {
+        yield* store.stepStarted("r1", name, "ask");
+        yield* store.stepResult("r1", name, value);
+        const json = (yield* store.steps("r1")).find((step) => step.name === name)?.result_json;
+        assert.isAtMost(json?.length ?? Infinity, 8_000);
+        return WorkflowStore.jsonValue(json ?? "null");
+      });
+      const long = "why\n".repeat(3_000);
+      assert.deepStrictEqual(yield* kept("answer", { choice: "Ship it", reason: long }), {
+        choice: "Ship it",
+        reason: `${long.slice(0, 4_000)}…`,
+      });
+      assert.deepStrictEqual(
+        yield* kept("withdrawal", { withdrawn: { by: "CLI", reason: long } }),
+        { withdrawn: { by: "CLI", reason: `${long.slice(0, 4_000)}…` } },
+      );
+    }),
+  ),
+);
+
 it.effect("keeps new runs in start order when the list and watch share a timestamp", () =>
   withStore(
     Effect.gen(function* () {

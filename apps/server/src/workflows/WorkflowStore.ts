@@ -216,10 +216,36 @@ const WAKE_REDONE_AFTER = Duration.seconds(30);
 // Long enough for a sender's retries, short enough that the table stays small.
 // Enough to read what a step said; the page that shows it is not a place for a whole report.
 const STEP_RESULT_KEPT = 8_000;
-const stepResultCut = (text: string) => `${graphemePrefix(text, STEP_RESULT_KEPT)}…`;
-const stepResultJson = (value: Schema.Json) => {
+const stepResultCut = (text: string, kept = STEP_RESULT_KEPT) => `${graphemePrefix(text, kept)}…`;
+// Deeper objects are cut as text, so a very deep result cannot overflow the stack.
+const FIELD_DEPTH_KEPT = 8;
+const cutFields = (value: Schema.Json, kept: number, depth = 0): Schema.Json => {
+  if (
+    depth < FIELD_DEPTH_KEPT &&
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value)
+  ) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, field]) => [key, cutFields(field, kept, depth + 1)]),
+    );
+  }
+  const text = typeof value === "string" ? value : jsonText(value);
+  return text.length <= kept ? value : stepResultCut(text, kept);
+};
+/** An object keeps its fields, the long ones cut, because clients read an answer by field. */
+const stepResultJson = (value: Schema.Json): string => {
   const full = jsonText(value);
-  return full.length <= STEP_RESULT_KEPT ? full : jsonText(stepResultCut(full));
+  if (full.length <= STEP_RESULT_KEPT) return full;
+  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+    let cut: Schema.Json = value;
+    for (let kept = STEP_RESULT_KEPT / 2; kept >= 50; kept = Math.floor(kept / 2)) {
+      cut = cutFields(cut, kept);
+      const text = jsonText(cut);
+      if (text.length <= STEP_RESULT_KEPT) return text;
+    }
+  }
+  return jsonText(stepResultCut(full));
 };
 /** The most runs waiting on a person the whole list holds, newest first. */
 export const WAITING_LISTED = 500;
