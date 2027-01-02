@@ -868,7 +868,12 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const committedEvents = yield* Ref.get(committed);
         assert.isNotEmpty(committedEvents);
         for (const event of committedEvents) {
-          assert.equal(DateTime.formatIso(event.occurredAt), expectedA, event.type);
+          assert.equal(
+            DateTime.formatIso(event.occurredAt),
+            DateTime.formatIso(capturedAt),
+            event.type,
+          );
+          assert.equal(event.cleanup, true, event.type);
         }
 
         const replayEvents = storedEvents.toSorted((left, right) => left.sequence - right.sequence);

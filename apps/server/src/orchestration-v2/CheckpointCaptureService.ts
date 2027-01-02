@@ -3,6 +3,7 @@ import {
   CHECKPOINT_TOO_LARGE_NOTICE,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2CheckpointScope,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
@@ -288,8 +289,11 @@ export const layer: Layer.Layer<
           const settlesRun = legacyWaiting || stopRequest !== undefined;
           // The run ended when its terminal was written, however late this capture commits.
           const endedAt = currentRun.completedAt ?? capturedAt;
-          // Keep capture times on the records, but never rewind the thread's activity time.
-          const eventOccurredAt = DateTime.max(capturedAt, thread.updatedAt);
+          // Preserve event times so listeners still match a recovered run's completion, and mark
+          // a late capture as cleanup so it never rewinds newer thread activity.
+          const isLate = DateTime.isLessThan(capturedAt, thread.updatedAt);
+          const finalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
+            isLate ? events.map((event) => ({ ...event, cleanup: true as const })) : events;
           // Omit delegatedCompletion to preserve cohort writes made after capture loaded the run.
           const { delegatedCompletion: _delegatedCompletion, ...runWithoutDelegatedCompletion } =
             currentRun;
@@ -299,11 +303,9 @@ export const layer: Layer.Layer<
             commandType: "checkpoint.capture",
             acceptedAt: capturedAt,
             effects: [],
-            events: [
+            events: finalizeEvents([
               // Root records come last: a client that takes the latest ordinal-0 baseline gets the thread's.
-              ...repositoryEvents
-                .flat()
-                .map((event) => ({ ...event, occurredAt: eventOccurredAt })),
+              ...repositoryEvents.flat(),
               ...(threadStartCheckpoint === null
                 ? []
                 : [
@@ -314,7 +316,7 @@ export const layer: Layer.Layer<
                       nodeId: threadStartCheckpoint.nodeId,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: eventOccurredAt,
+                      occurredAt: capturedAt,
                       payload: threadStartCheckpoint,
                     },
                   ]),
@@ -328,7 +330,7 @@ export const layer: Layer.Layer<
                       nodeId: baselineCheckpoint.nodeId,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: eventOccurredAt,
+                      occurredAt: capturedAt,
                       payload: baselineCheckpoint,
                     },
                   ]),
@@ -340,7 +342,7 @@ export const layer: Layer.Layer<
                 nodeId: rootNode.id,
                 driver: providerThread.driver,
                 providerInstanceId: run.providerInstanceId,
-                occurredAt: eventOccurredAt,
+                occurredAt: capturedAt,
                 payload: checkpoint,
               },
               {
@@ -351,7 +353,7 @@ export const layer: Layer.Layer<
                 nodeId: rootNode.id,
                 driver: providerThread.driver,
                 providerInstanceId: run.providerInstanceId,
-                occurredAt: eventOccurredAt,
+                occurredAt: capturedAt,
                 payload: makeCheckpointTurnItem({
                   idAllocator: ids,
                   run,
@@ -372,7 +374,7 @@ export const layer: Layer.Layer<
                       nodeId: rootNode.id,
                       driver: providerThread.driver,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: eventOccurredAt,
+                      occurredAt: capturedAt,
                       payload: {
                         id: ids.derive.runSignalTurnItem({
                           runId: run.id,
@@ -407,7 +409,7 @@ export const layer: Layer.Layer<
                       runId: run.id,
                       nodeId: rootNode.id,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: eventOccurredAt,
+                      occurredAt: capturedAt,
                       payload: makeInterruptResultTurnItem({
                         idAllocator: ids,
                         run,
@@ -425,7 +427,7 @@ export const layer: Layer.Layer<
                 runId: run.id,
                 nodeId: rootNode.id,
                 providerInstanceId: run.providerInstanceId,
-                occurredAt: eventOccurredAt,
+                occurredAt: capturedAt,
                 payload: settlesRun
                   ? {
                       ...runWithoutDelegatedCompletion,
@@ -445,7 +447,7 @@ export const layer: Layer.Layer<
                       runId: run.id,
                       nodeId: rootNode.id,
                       providerInstanceId: run.providerInstanceId,
-                      occurredAt: eventOccurredAt,
+                      occurredAt: capturedAt,
                       payload: {
                         ...rootNode,
                         status: settledStatus,
@@ -454,7 +456,7 @@ export const layer: Layer.Layer<
                       },
                     },
                   ]),
-            ],
+            ]),
           });
         }),
       );
