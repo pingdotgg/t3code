@@ -1,6 +1,7 @@
 import * as Option from "effect/Option";
 
 export type JoinPath = (first: string, ...segments: string[]) => string;
+export type ResolvePath = (...segments: string[]) => string;
 
 function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Option<string> {
   if (Option.isNone(t3Home)) {
@@ -13,17 +14,20 @@ function normalizeConfiguredBaseDir(t3Home: Option.Option<string>): Option.Optio
 export function resolveDesktopBaseDir(input: {
   readonly homeDirectory: string;
   readonly joinPath: JoinPath;
+  readonly resolvePath: ResolvePath;
   readonly t3Home: Option.Option<string>;
 }): string {
   const configured = normalizeConfiguredBaseDir(input.t3Home);
   if (Option.isNone(configured)) return input.joinPath(input.homeDirectory, ".t3");
   const baseDir = configured.value;
   // Same rule as the server's resolveBaseDir, or the two would keep their state in different folders.
-  if (baseDir === "~") return input.homeDirectory;
-  if (baseDir.startsWith("~/") || baseDir.startsWith("~\\")) {
-    return input.joinPath(input.homeDirectory, baseDir.slice(2));
-  }
-  return baseDir;
+  const expanded =
+    baseDir === "~"
+      ? input.homeDirectory
+      : baseDir.startsWith("~/") || baseDir.startsWith("~\\")
+        ? input.joinPath(input.homeDirectory, baseDir.slice(2))
+        : baseDir;
+  return input.resolvePath(expanded);
 }
 
 export function resolveDesktopStateDir(input: {

@@ -10,12 +10,14 @@ import {
 
 describe("DesktopEarlyElectronStartup", () => {
   const joinPath = NodePath.posix.join;
+  const resolvePath = NodePath.posix.resolve;
 
   it("reads the persisted linux password-store preference before Electron is ready", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: { T3CODE_HOME: "/home/user/.t3-test" },
       homeDirectory: "/home/user",
       joinPath,
+      resolvePath,
       readFileString: (path) => {
         assert.equal(path, "/home/user/.t3-test/userdata/desktop-settings.json");
         return JSON.stringify({ linuxPasswordStore: "kwallet6" });
@@ -25,11 +27,30 @@ describe("DesktopEarlyElectronStartup", () => {
     assert.equal(preference, "kwallet6");
   });
 
+  it("resolves a relative T3CODE_HOME before reading early settings", () => {
+    const preference = resolveEarlyLinuxPasswordStorePreference({
+      env: { T3CODE_HOME: "./work-profile" },
+      homeDirectory: "/home/user",
+      joinPath,
+      resolvePath,
+      readFileString: (path) => {
+        assert.equal(
+          path,
+          joinPath(resolvePath("./work-profile"), "userdata/desktop-settings.json"),
+        );
+        return JSON.stringify({ linuxPasswordStore: "gnome-libsecret" });
+      },
+    });
+
+    assert.equal(preference, "gnome-libsecret");
+  });
+
   it("falls back to auto when the early settings document is missing or invalid", () => {
     const preference = resolveEarlyLinuxPasswordStorePreference({
       env: {},
       homeDirectory: "/home/user",
       joinPath,
+      resolvePath,
       readFileString: () => {
         throw new Error("missing");
       },
@@ -101,6 +122,7 @@ describe("Linux device scale persistence failures", () => {
     env: { T3CODE_HOME: "/isolated" },
     homeDirectory: "/home/user",
     joinPath: NodePath.posix.join,
+    resolvePath: NodePath.posix.resolve,
   };
 
   it("keeps startup available with default scaling when saved state cannot be read", () => {

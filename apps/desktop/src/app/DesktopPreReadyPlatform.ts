@@ -95,6 +95,7 @@ export const resolveEarlyLinuxElectronOptionsFromProcess = (
     env: process.env,
     homeDirectory,
     joinPath: NodePath.posix.join,
+    resolvePath: NodePath.posix.resolve,
     readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
   });
 
@@ -239,6 +240,7 @@ export const configureAfterSingleInstanceLock = Effect.fn(
         env: process.env,
         homeDirectory,
         joinPath: NodePath.posix.join,
+        resolvePath: NodePath.posix.resolve,
         commandLine: Electron.app.commandLine,
         readFileString: (path) => NodeFS.readFileSync(path, "utf8"),
         writeFileString: (path, value) => {
@@ -316,13 +318,12 @@ export const configureAfterSingleInstanceLock = Effect.fn(
                 pid: process.pid,
                 t3Home: Option.as(
                   linuxDesktopEntryConfig.t3Home,
-                  NodePath.posix.resolve(
-                    resolveDesktopBaseDir({
-                      homeDirectory,
-                      joinPath: NodePath.posix.join,
-                      t3Home: linuxDesktopEntryConfig.t3Home,
-                    }),
-                  ),
+                  resolveDesktopBaseDir({
+                    homeDirectory,
+                    joinPath: NodePath.posix.join,
+                    resolvePath: NodePath.posix.resolve,
+                    t3Home: linuxDesktopEntryConfig.t3Home,
+                  }),
                 ),
               }),
               { encoding: "utf8", mode: 0o755 },
