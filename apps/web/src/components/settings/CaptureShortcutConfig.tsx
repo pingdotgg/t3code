@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import type {
   DesktopCaptureConfigApplied,
   DesktopCaptureConfigPreview,
@@ -6,19 +7,21 @@ import type {
 import { isModifierPairShortcut, type SnapShotKeyChord } from "@t3tools/contracts/settings";
 import { isCaptureConfigShortcut, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
 import { FileDiff } from "@pierre/diffs/react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { parseDiffFromFile } from "@pierre/diffs";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { useState } from "react";
 import { getDesktopSnapShotBridge } from "../../lib/desktopSnapShot";
 import { useDiffThemeName } from "../../lib/diffRendering";
+import { snapShotKeybindingConflict } from "../../lib/snapShotShortcut";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
+import { commandLabel, shortcutToKeybindingInput } from "./KeybindingsSettings.logic";
 import { useSnapShotShortcutRecorder } from "./useSnapShotShortcutRecorder";
 
 const DEFAULT_SHORTCUT = parseKeybindingShortcut("Ctrl+Shift+2")!;
@@ -43,6 +46,8 @@ export function CaptureShortcutConfig({
   onComplete?: () => Promise<void>;
 }) {
   const gt = useGT();
+  const messages = useMessages();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const bridge = getDesktopSnapShotBridge();
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
@@ -58,6 +63,18 @@ export function CaptureShortcutConfig({
   const niri = state.linuxBackend === "niri";
   const desktop = niri ? "Niri" : "Hyprland";
   const shortcutKeys = (keys ?? preview?.shortcut)?.trim();
+  const recordedKeys = keys?.trim() ?? "";
+  const recordedShortcut = recordedKeys
+    ? parseKeybindingShortcut(recordedKeys.replace(/super/gi, "meta"))
+    : null;
+  const recordedConflict = recordedShortcut
+    ? snapShotKeybindingConflict(recordedShortcut, keybindings)
+    : null;
+  const conflictMessage = recordedConflict
+    ? gt`T3 Code already uses this for "${{ command: commandLabel(recordedConflict, messages) }}".`
+    : null;
+  const alertMessage =
+    preview?.operation === "remove" ? error?.message : (conflictMessage ?? error?.message);
   const recorder = useSnapShotShortcutRecorder({
     shortcut: shortcutKeys
       ? (parseKeybindingShortcut(shortcutKeys.replace(/super/gi, "meta")) ?? DEFAULT_SHORTCUT)
@@ -95,7 +112,7 @@ export function CaptureShortcutConfig({
     onBusyChange?.(false);
   };
   const read = async (chooseFile = customFile, operation: "install" | "remove" = "install") => {
-    if (actionBusy || !bridge) return;
+    if (actionBusy || !bridge || (operation === "install" && recordedConflict)) return;
     begin("reading");
     setPreview(null);
     setResult(null);
@@ -119,7 +136,8 @@ export function CaptureShortcutConfig({
     end();
   };
   const apply = async () => {
-    if (actionBusy || !preview || !bridge) return;
+    if (actionBusy || !preview || !bridge || (preview.operation === "install" && recordedConflict))
+      return;
     begin("writing");
     const saved = await settlePromise(async () => {
       const applied = await bridge.applySnapShotConfig(preview.id);
@@ -203,7 +221,8 @@ export function CaptureShortcutConfig({
               <Button
                 disabled={
                   actionBusy ||
-                  (preview.operation === "install" && state.shortcutActionRegistered === false)
+                  (preview.operation === "install" &&
+                    (state.shortcutActionRegistered === false || recordedConflict !== null))
                 }
                 aria-busy={working === "writing"}
                 onClick={() => void apply()}
@@ -231,7 +250,7 @@ export function CaptureShortcutConfig({
             </T>
           </p>
           <Button
-            disabled={actionBusy || !bridge}
+            disabled={actionBusy || !bridge || recordedConflict !== null}
             aria-busy={working === "reading"}
             onClick={() => void read()}
           >
@@ -239,9 +258,9 @@ export function CaptureShortcutConfig({
           </Button>
         </>
       )}
-      {error ? (
+      {alertMessage ? (
         <p role="alert" className="text-destructive">
-          {error.message}
+          {alertMessage}
         </p>
       ) : null}
       {state.shortcutActionRegistered === false && state.shortcutMessage ? (
@@ -290,7 +309,7 @@ export function CaptureShortcutConfig({
             <Button
               size="sm"
               variant="outline"
-              disabled={actionBusy || !bridge}
+              disabled={actionBusy || !bridge || recordedConflict !== null}
               onClick={() => void read(true)}
             >
               <T>Choose a different file…</T>
@@ -307,7 +326,7 @@ export function CaptureShortcutConfig({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={actionBusy || !bridge}
+                disabled={actionBusy || !bridge || recordedConflict !== null}
                 onClick={() => void read()}
               >
                 <T>Review changes</T>
