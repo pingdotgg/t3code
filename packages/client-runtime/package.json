@@ -24,6 +24,7 @@
     "./welcome-motion": "./src/welcomeMotion.ts",
     "./navigation-entries": "./src/navigationEntries.ts",
     "./search-query-history": "./src/searchQueryHistory.ts",
+    "./unsent-line-comments": "./src/unsentLineComments.ts",
     "./pull-request-diff-fold": "./src/pullRequestDiffFold.ts",
     "./turn-fold-replies": "./src/turnFoldReplies.ts",
     "./highlighting-extensions": "./src/highlightingExtensions.ts",

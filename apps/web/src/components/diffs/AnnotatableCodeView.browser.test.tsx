@@ -176,4 +176,30 @@ describe("diff comment drafts", () => {
     ]);
     expect(container.querySelector("p")?.textContent).toBe("Keep this draft");
   });
+
+  it("brings an unfinished comment back after the diff was closed, once its lines are shown", async () => {
+    using _drafts = setup();
+    const commented = file("later.ts");
+    const other = file("first.ts");
+    {
+      await using _screen = await render(view([other, commented]), { container });
+      await click("Comment on later.ts");
+      await typeComment("Finish this later");
+    }
+
+    // Its file is folded, as a lazy one is before it loads: the + works on the other file.
+    await using screen = await render(view([other, { ...commented, collapsed: true }]), {
+      container,
+    });
+    expect(container.querySelector("textarea")).toBeNull();
+    await click("Comment on first.ts");
+    await click("Cancel");
+
+    await screen.rerender(view([other, commented]));
+    expect(editor().value).toBe("Finish this later");
+    expect(container.querySelector("mark")?.textContent).toBe("Line 1");
+    await click("Cancel");
+    await screen.rerender(view([other, commented], "reopened"));
+    expect(container.querySelector("textarea")).toBeNull();
+  });
 });

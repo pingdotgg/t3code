@@ -1,8 +1,13 @@
 import type { LineAnnotation, SelectedLineRange } from "@pierre/diffs";
 import type { EditorChange } from "@pierre/diffs/edit";
+import { createUnsentLineCommentStore } from "@t3tools/client-runtime/unsent-line-comments";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
-import { fileReviewCommentMatches, type ReviewCommentContext } from "~/reviewCommentContext";
+import {
+  fileLineRange,
+  fileReviewCommentMatches,
+  type ReviewCommentContext,
+} from "~/reviewCommentContext";
 
 export interface FileCommentAnnotationEntry {
   id: string;
@@ -210,6 +215,33 @@ export function restoreFileCommentAnnotations(
     lineNumber,
     metadata: { entries },
   }));
+}
+
+/** The comment being typed on a file, with its text, for when the file is shown again. */
+export const unsentFileComments = createUnsentLineCommentStore<FileCommentAnnotationEntry>();
+
+/**
+ * Puts an unfinished comment back on the lines it was on. One whose lines are past the end of the
+ * file is left out: it would stay hidden and keep new comments off for the whole file.
+ */
+export function restoreUnsentFileComment(
+  annotations: FileCommentLineAnnotation[],
+  unsent: FileCommentAnnotationEntry | undefined,
+  contents: string,
+): FileCommentLineAnnotation[] {
+  if (!unsent || fileLineRange(contents, unsent.endLine, unsent.endLine).length === 0) {
+    return annotations;
+  }
+  // The text stays in the store; the box reads it from there.
+  const entry = { ...unsent, text: "" };
+  const onLine = annotations.find((annotation) => annotation.lineNumber === entry.endLine);
+  if (!onLine)
+    return [...annotations, { lineNumber: entry.endLine, metadata: { entries: [entry] } }];
+  return annotations.map((annotation) =>
+    annotation === onLine
+      ? { ...annotation, metadata: { entries: [...annotation.metadata.entries, entry] } }
+      : annotation,
+  );
 }
 
 /** Drafts and the comments still in the prompt; sent or removed ones are not shown or re-added. */

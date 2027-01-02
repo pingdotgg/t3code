@@ -536,6 +536,40 @@ describe("source file focus", () => {
       .element(screen.getByRole("textbox", { name: "Comment on lines L1" }))
       .toBeInTheDocument();
   });
+
+  it("keeps an unfinished comment while another file is shown, until it is cancelled", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const file = (relativePath: string) => {
+      const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+      state.file = { relativePath, contents, byteLength: contents.length, truncated: false };
+      return filePreview(relativePath);
+    };
+    const lineNumber = (line: number) =>
+      [...document.querySelectorAll("*")]
+        .map((element) =>
+          element.shadowRoot?.querySelector<HTMLElement>(`[data-column-number="${line}"]`),
+        )
+        .find((cell) => cell != null);
+    const draft = () => screen.getByRole("textbox", { name: "Comment on lines L2" });
+
+    await using screen = await render(file("unsent.ts"));
+    await vi.waitFor(() => expect(lineNumber(2)).toBeDefined());
+    await userEvent.click(lineNumber(2)!);
+    await draft().fill("Finish this later");
+
+    await screen.rerender(file("other.ts"));
+    await vi.waitFor(() => expect(lineNumber(2)).toBeDefined());
+    expect(screen.container.querySelector("textarea")).toBeNull();
+    await screen.rerender(file("unsent.ts"));
+    await expect.element(draft()).toHaveValue("Finish this later");
+
+    await screen.getByRole("button", { name: "Cancel" }).click();
+    await screen.rerender(file("other.ts"));
+    await screen.rerender(file("unsent.ts"));
+    await vi.waitFor(() => expect(lineNumber(2)).toBeDefined());
+    expect(screen.container.querySelector("textarea")).toBeNull();
+  });
 });
 
 describe("source file line selection", () => {

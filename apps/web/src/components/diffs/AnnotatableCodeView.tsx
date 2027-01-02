@@ -7,6 +7,7 @@ import type {
   SelectedLineRange,
 } from "@pierre/diffs";
 import type { CodeViewHandle, CodeViewProps } from "@pierre/diffs/react";
+import { createUnsentLineCommentStore } from "@t3tools/client-runtime/unsent-line-comments";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useGT } from "gt-react";
@@ -47,33 +48,17 @@ export type AnnotatableCodeViewHandle = CodeViewHandle<DiffCommentAnnotationGrou
 const EMPTY_REVIEW_COMMENTS: ReadonlyArray<ReviewCommentContext> = [];
 const EMPTY_ANNOTATIONS: DiffCommentLineAnnotation[] = [];
 
-interface DraftTextStore {
-  readonly get: (entryId: string) => string;
-  readonly set: (entryId: string, text: string) => void;
-  readonly clear: (entryId?: string) => void;
-}
-
-function createDraftTextStore(): DraftTextStore {
-  let activeId: string | null = null;
-  let activeText = "";
-  return {
-    get: (entryId) => (activeId === entryId ? activeText : ""),
-    set: (entryId, text) => {
-      activeId = entryId;
-      activeText = text;
-    },
-    clear: (entryId) => {
-      if (entryId === undefined || activeId === entryId) {
-        activeId = null;
-        activeText = "";
-      }
-    },
-  };
-}
+/** The comment being typed on a diff, with its text, for when the diff is shown again. */
+const unsentDiffComments = createUnsentLineCommentStore<{
+  readonly filePath: string;
+  readonly comment: ReviewCommentContext;
+  readonly text: string;
+}>();
 
 interface DiffCommentDraftComposerProps {
   readonly entryId: string;
-  readonly draftTextStore: DraftTextStore;
+  readonly unsentKey: string;
+  readonly onTextChange: (entryId: string, text: string) => void;
   readonly environmentId?: EnvironmentId | undefined;
   readonly projectId?: ProjectId | null | undefined;
   readonly ownerKey: string;
@@ -84,7 +69,8 @@ interface DiffCommentDraftComposerProps {
 
 function DiffCommentDraftComposer({
   entryId,
-  draftTextStore,
+  unsentKey,
+  onTextChange,
   environmentId,
   projectId,
   ownerKey,
@@ -93,9 +79,12 @@ function DiffCommentDraftComposer({
   onSubmit,
 }: DiffCommentDraftComposerProps) {
   const gt = useGT();
-  const [text, setText] = useState(() => draftTextStore.get(entryId));
+  const [text, setText] = useState(() => {
+    const unsent = unsentDiffComments.get(unsentKey);
+    return unsent?.comment.id === entryId ? unsent.text : "";
+  });
   const handleTextChange = (nextText: string) => {
-    draftTextStore.set(entryId, nextText);
+    onTextChange(entryId, nextText);
     setText(nextText);
   };
   return (
@@ -235,7 +224,7 @@ export function AnnotatableCodeView({
     fileVersion: number;
     comment: ReviewCommentContext;
   } | null>(null);
-  const [draftTextStore] = useState(createDraftTextStore);
+  const unsentKey = JSON.stringify([environmentId, composerDraftTarget, sectionId]);
 
   const filesByKey = new Map(files.map((file) => [file.fileKey, file]));
   const selectedFileDiff = selectedLines ? filesByKey.get(selectedLines.id)?.fileDiff : undefined;
@@ -270,6 +259,25 @@ export function AnnotatableCodeView({
     setDraft({ ...draft, fileVersion: draftFile.fileVersion, comment: moved ?? draft.comment });
     if (moved?.selection && selectedLines?.id === draft.fileKey) {
       setSelectedLines({ id: draft.fileKey, range: moved.selection });
+    }
+  }
+  const unsent = draft === null ? unsentDiffComments.get(unsentKey) : undefined;
+  if (unsent) {
+    // The box turns the + off on every file, so it comes back only where it can be seen: on a
+    // loaded, unfolded file that still has its lines. Until then other lines stay commentable.
+    const file = files.find(
+      (candidate) => candidate.filePath === unsent.filePath && !candidate.collapsed,
+    );
+    const comment = file ? relocateDiffReviewComment(file.fileDiff, unsent.comment) : null;
+    if (file && comment?.selection) {
+      setDraft({
+        fileKey: file.fileKey,
+        filePath: unsent.filePath,
+        previousFilePath: resolveFileDiffPreviousPath(file.fileDiff),
+        fileVersion: file.fileVersion,
+        comment,
+      });
+      setSelectedLines({ id: file.fileKey, range: comment.selection });
     }
   }
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- queued comments live in the composer draft store; a refreshed diff moves the lines they quote, so their label and excerpt follow
@@ -374,10 +382,24 @@ export function AnnotatableCodeView({
     },
   );
 
+  const saveDraftText = useStableCallback((entryId: string, text: string) => {
+    if (draft?.comment.id !== entryId) return;
+    if (text === "") unsentDiffComments.delete(unsentKey);
+    else
+      unsentDiffComments.set(unsentKey, { filePath: draft.filePath, comment: draft.comment, text });
+  });
+
+  // A comment saved for a file that is not shown yet stays when another one is started and ended.
+  const forgetUnsentComment = (entryId: string) => {
+    if (unsentDiffComments.get(unsentKey)?.comment.id === entryId) {
+      unsentDiffComments.delete(unsentKey);
+    }
+  };
+
   const removeEntry = (entryId: string) => {
     setSelectedLines(null);
     if (draft?.comment.id === entryId) {
-      draftTextStore.clear(entryId);
+      forgetUnsentComment(entryId);
       setDraft(null);
     } else {
       removeReviewComment(composerDraftTarget, entryId);
@@ -387,7 +409,7 @@ export function AnnotatableCodeView({
 
   const submitEntry = (entryId: string, text: string) => {
     if (draft?.comment.id !== entryId) return;
-    draftTextStore.clear(entryId);
+    forgetUnsentComment(entryId);
     addReviewComment(composerDraftTarget, { ...draft.comment, text: text.trim() });
     setSelectedLines(null);
     setDraft(null);
@@ -411,7 +433,6 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
-    draftTextStore.clear();
     setDraft({
       fileKey: item.id,
       filePath,
@@ -475,7 +496,8 @@ export function AnnotatableCodeView({
                   <DiffCommentDraftComposer
                     key={entry.id}
                     entryId={entry.id}
-                    draftTextStore={draftTextStore}
+                    unsentKey={unsentKey}
+                    onTextChange={saveDraftText}
                     environmentId={environmentId}
                     projectId={projectId}
                     ownerKey={ownerKey}

@@ -137,6 +137,8 @@ import {
   remapFileCommentAnnotations,
   promptFileCommentEntries,
   restoreFileCommentAnnotations,
+  restoreUnsentFileComment,
+  unsentFileComments,
 } from "./fileCommentAnnotations";
 import { clearFileEditorNativeSelection, installFileEditorDismissal } from "./fileEditorDismissal";
 import {
@@ -1211,6 +1213,33 @@ function WorkspaceSourcePreview({
   return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
+/** The box of a comment being typed. Its text is kept in `unsentFileComments` as it changes. */
+function FileCommentDraft({
+  unsentKey,
+  entry,
+  ...props
+}: Omit<ComponentProps<typeof DiffCommentAnnotation>, "kind" | "text" | "onTextChange"> & {
+  unsentKey: string;
+  entry: FileCommentAnnotationEntry;
+}) {
+  const [text, setText] = useState(() => {
+    const unsent = unsentFileComments.get(unsentKey);
+    return unsent?.id === entry.id ? unsent.text : "";
+  });
+  return (
+    <DiffCommentAnnotation
+      {...props}
+      kind="draft"
+      text={text}
+      onTextChange={(next) => {
+        setText(next);
+        if (next === "") unsentFileComments.delete(unsentKey);
+        else unsentFileComments.set(unsentKey, { ...entry, text: next });
+      }}
+    />
+  );
+}
+
 interface EditableFileSurfaceProps {
   environmentId: EnvironmentId;
   projectId?: ProjectId | undefined;
@@ -1255,9 +1284,17 @@ function EditableFileSurface({
     (store) => store.getComposerDraft(composerDraftTarget)?.reviewComments ?? EMPTY_REVIEW_COMMENTS,
   );
   const promptCommentIds = new Set(reviewComments.map((comment) => comment.id));
+  const unsentKey = JSON.stringify([environmentId, composerDraftTarget, cwd, relativePath]);
   const [lineAnnotations, setLineAnnotations] = useState<FileCommentLineAnnotation[]>(() =>
-    restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+    restoreUnsentFileComment(
+      restoreFileCommentAnnotations(reviewComments, relativePath, contents),
+      unsentFileComments.get(unsentKey),
+      contents,
+    ),
   );
+  const forgetUnsentComment = (entryId: string) => {
+    if (unsentFileComments.get(unsentKey)?.id === entryId) unsentFileComments.delete(unsentKey);
+  };
   const [selectionOverride, setSelectionOverride] = useState<FileSelectionOverride | null>(null);
   const selectedRange =
     selectionOverride?.revealRequestId === revealRequestId ? selectionOverride.range : null;
@@ -1301,6 +1338,9 @@ function EditableFileSurface({
     if (lineAnnotations.some((annotation) => annotation.metadata.entries.some(isStale))) {
       setLineAnnotations(
         lineAnnotations.flatMap((annotation) => {
+          for (const entry of annotation.metadata.entries) {
+            if (isStale(entry)) forgetUnsentComment(entry.id);
+          }
           const entries = annotation.metadata.entries.filter((entry) => !isStale(entry));
           return entries.length > 0 ? [{ ...annotation, metadata: { entries } }] : [];
         }),
@@ -1349,8 +1389,12 @@ function EditableFileSurface({
         ? lineAnnotations
         : remapFileCommentAnnotations(nextLineAnnotations, lineAnnotations, changes, editedText);
     setLineAnnotations(remapped);
+    const unsent = unsentFileComments.get(unsentKey);
     for (const annotation of remapped) {
       for (const entry of annotation.metadata.entries) {
+        if (entry.id === unsent?.id) {
+          unsentFileComments.set(unsentKey, { ...entry, text: unsent.text });
+        }
         if (entry.kind !== "comment" || !promptCommentIds.has(entry.id)) continue;
         addReviewComment(
           composerDraftTarget,
@@ -1369,6 +1413,7 @@ function EditableFileSurface({
 
   const removeAnnotationEntry = (entryId: string) => {
     setSelectedRange(null);
+    forgetUnsentComment(entryId);
     removeReviewComment(composerDraftTarget, entryId);
     setLineAnnotations((current) => {
       return current.flatMap((annotation) => {
@@ -1383,6 +1428,7 @@ function EditableFileSurface({
 
   const submitAnnotationEntry = (entryId: string, text: string) => {
     setSelectedRange(null);
+    forgetUnsentComment(entryId);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
       .find((candidate) => candidate.id === entryId);
@@ -1425,6 +1471,7 @@ function EditableFileSurface({
       focused.blur();
     }
     setSelectedRange(null);
+    forgetUnsentComment(entryId);
     const entry = lineAnnotations
       .flatMap((annotation) => annotation.metadata.entries)
       .find((candidate) => candidate.id === entryId);
@@ -1624,37 +1671,45 @@ function EditableFileSurface({
               if (entries.length === 0) return null;
               return (
                 <div className="py-1">
-                  {entries.map((entry) => (
-                    <DiffCommentAnnotation
-                      key={entry.id}
-                      environmentId={environmentId}
-                      projectId={projectId}
-                      ownerKey={JSON.stringify([
+                  {entries.map((entry) => {
+                    const annotationProps = {
+                      environmentId,
+                      projectId,
+                      ownerKey: JSON.stringify([
                         environmentId,
                         composerDraftTarget,
                         relativePath,
                         entry.id,
-                      ])}
-                      kind={entry.kind}
-                      rangeLabel={formatFileCommentRange(entry.startLine, entry.endLine, messages)}
-                      text={entry.text}
-                      onCancel={() => removeAnnotationEntry(entry.id)}
-                      onComment={(text) => submitAnnotationEntry(entry.id, text)}
-                      onDelete={() => removeAnnotationEntry(entry.id)}
-                      {...(entry.kind === "draft"
-                        ? {
-                            secondaryAction: {
-                              label: gt({
-                                context: "verb, quotes selected code into the prompt",
-                              })`Quote`,
-                              icon: <QuoteIcon className="size-3" aria-hidden="true" />,
-                              allowEmpty: true,
-                              onAction: (text: string) => quoteAnnotationEntry(entry.id, text),
-                            },
-                          }
-                        : {})}
-                    />
-                  ))}
+                      ]),
+                      rangeLabel: formatFileCommentRange(entry.startLine, entry.endLine, messages),
+                      onCancel: () => removeAnnotationEntry(entry.id),
+                      onComment: (text: string) => submitAnnotationEntry(entry.id, text),
+                      onDelete: () => removeAnnotationEntry(entry.id),
+                    };
+                    return entry.kind === "draft" ? (
+                      <FileCommentDraft
+                        key={entry.id}
+                        {...annotationProps}
+                        unsentKey={unsentKey}
+                        entry={entry}
+                        secondaryAction={{
+                          label: gt({
+                            context: "verb, quotes selected code into the prompt",
+                          })`Quote`,
+                          icon: <QuoteIcon className="size-3" aria-hidden="true" />,
+                          allowEmpty: true,
+                          onAction: (text: string) => quoteAnnotationEntry(entry.id, text),
+                        }}
+                      />
+                    ) : (
+                      <DiffCommentAnnotation
+                        key={entry.id}
+                        {...annotationProps}
+                        kind="comment"
+                        text={entry.text}
+                      />
+                    );
+                  })}
                 </div>
               );
             }}
