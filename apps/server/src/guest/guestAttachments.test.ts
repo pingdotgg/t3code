@@ -3,8 +3,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   classifyGuestUploads,
-  guestHostImagePaths,
   guestHostImageType,
+  releaseReplyText,
+  repliesShowImage,
+  type SentReply,
 } from "./guestAttachments.ts";
 
 describe("guest host images", () => {
@@ -20,8 +22,20 @@ describe("guest host images", () => {
     ["![a](//host/s/x.png)", "//host/s/x.png", null],
     ["![a](/w/a.svg)", "/w/a.svg", null],
   ])("%j serves %j as %j", (text, path, type) => {
-    const served = guestHostImagePaths(chatMarkdownImageSources(text)).includes(path);
-    expect(served ? guestHostImageType(path) : null).toBe(type);
+    const reply: SentReply = { text };
+    const served = () =>
+      guestHostImageType(path) !== null &&
+      repliesShowImage(
+        path,
+        [reply],
+        ({ text, sources }) => sources ?? chatMarkdownImageSources(text),
+      )
+        ? guestHostImageType(path)
+        : null;
+    expect(served()).toBe(type);
+    releaseReplyText(reply, chatMarkdownImageSources);
+    expect(reply.text).toBe("");
+    expect(served()).toBe(type);
   });
 });
 

@@ -42,7 +42,6 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { SHARED_THREAD_REPLY_CHARS_LIMIT } from "./guestAttachments.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
@@ -1405,31 +1404,6 @@ it.effect("serves an image on the host only when an agent reply the guest sees s
     });
     yield* sentItem("item:later-image");
     assert.equal((yield* Effect.flip(guestShares.media(session, later))).reason, "unavailable");
-
-    // Past the limit the share releases the oldest text, and the image still loads.
-    const longReplies = ["long-old", "long-new"].map((name) => ({
-      id: `item:${name}`,
-      path: `${directory}/${name}.png`,
-    }));
-    for (const { path } of longReplies) yield* fileSystem.writeFile(path, PNG);
-    const long = "x".repeat(SHARED_THREAD_REPLY_CHARS_LIMIT * 0.6);
-    yield* eventSink.write({
-      events: longReplies.map(({ id, path }, index) =>
-        item(
-          id,
-          1_000 + index,
-          { type: "assistant_message", text: `${long}\n![Long](${path})` },
-          inFork,
-        ),
-      ),
-    });
-    yield* sentItem("item:long-new");
-    for (const { path } of longReplies) {
-      assert.deepStrictEqual(yield* guestShares.media(session, path), {
-        path,
-        mimeType: "image/png",
-      });
-    }
   }).pipe(Effect.scoped, Effect.provide(layerTest)),
 );
 

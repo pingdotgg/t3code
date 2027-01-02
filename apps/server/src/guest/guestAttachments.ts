@@ -36,12 +36,6 @@ export interface GuestAttachmentDraft {
 /** Bytes of the file the signature check reads. */
 export const GUEST_UPLOAD_HEADER_BYTES = 12;
 
-/** Characters of reply text and parsed image paths kept per guest share. */
-export const SHARED_THREAD_REPLY_CHARS_LIMIT = 4 * 1024 * 1024;
-
-/** Ids kept per guest share of replies past that limit, a backstop against an endless thread. */
-export const SHARED_THREAD_RELEASED_REPLIES_LIMIT = 20_000;
-
 const startsWith = (header: Uint8Array, bytes: ReadonlyArray<number>, offset = 0) =>
   bytes.every((byte, index) => header[offset + index] === byte);
 const ascii = (text: string) => Array.from(text, (character) => character.charCodeAt(0));
@@ -75,16 +69,39 @@ export function guestHostImageType(path: string): string | null {
   return IMAGE_TYPE_BY_EXTENSION.get(path.split(".").at(-1)!.toLowerCase()) ?? null;
 }
 
-/** The images on the host that a reply's image sources name, out of those a guest may ask for. */
-export function guestHostImagePaths(sources: ReadonlyArray<string>): ReadonlyArray<string> {
-  const paths = new Set<string>();
-  for (const source of sources) {
+/** A reply a guest's stream sent, with its image sources once something parsed them. */
+export interface SentReply {
+  /** Empty once released. */
+  text: string;
+  sources?: ReadonlyArray<string>;
+}
+
+/** Drops a sent reply's text and keeps the sources of the host images it shows. */
+export function releaseReplyText(
+  reply: SentReply,
+  imageSources: (text: string) => ReadonlyArray<string>,
+) {
+  reply.sources = (reply.sources ?? imageSources(reply.text)).flatMap((source) => {
     const path = markdownDestinationHostPath(source);
-    if (path === null || guestHostImageType(path) === null) continue;
-    // V8 keeps a whole string alive for a slice of it, so a copy lets the reply's text go.
-    paths.add(Buffer.from(path, "utf16le").toString("utf16le"));
-  }
-  return [...paths];
+    if (path === null || guestHostImageType(path) === null) return [];
+    // V8 keeps a whole string alive for a slice of it, so only a copy frees the text.
+    return [Buffer.from(source, "utf16le").toString("utf16le")];
+  });
+  reply.text = "";
+}
+
+/**
+ * Whether an agent reply shows the image at `path`, so the guest already sees it. `imageSources`
+ * lets the caller reuse a reply's parse across requests.
+ */
+export function repliesShowImage<Reply>(
+  path: string,
+  replies: ReadonlyArray<Reply>,
+  imageSources: (reply: Reply) => ReadonlyArray<string>,
+) {
+  return replies.some((reply) =>
+    imageSources(reply).some((source) => markdownDestinationHostPath(source) === path),
+  );
 }
 
 /**
