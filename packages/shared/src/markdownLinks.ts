@@ -853,19 +853,32 @@ export function extractInlineCodeSpans(text: string): string[] {
   return spans;
 }
 
-/** Fenced and indented code lines, and inline code that closes on its own line, in text order. */
-export function markdownCodeRanges(text: string) {
+/**
+ * Fenced and indented code lines, and inline code, in text order. Inline code must close on its
+ * own line unless `wrappedSpans` lets it run through its paragraph.
+ */
+export function markdownCodeRanges(text: string, { wrappedSpans = false } = {}) {
   const ranges: Array<{ start: number; end: number }> = [];
   if (!/`|~~~| {4}|\t/.test(text)) return ranges;
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, start, code) => {
-    if (code) {
-      ranges.push({ start, end: start + line.length });
-      return;
-    }
-    visitLineCodeSpans(line, (open, close, ticks) => {
-      ranges.push({ start: start + open, end: start + close + ticks });
+  const source = normalizeLoneCarriageReturns(text);
+  let proseStart = 0;
+  let proseEnd = 0;
+  const visitProse = () => {
+    const from = proseStart;
+    visitLineCodeSpans(source.slice(from, proseEnd), (open, close, ticks) => {
+      ranges.push({ start: from + open, end: from + close + ticks });
     });
+  };
+  visitMarkdownLines(source, (line, start, code, boundary) => {
+    const end = start + line.length;
+    if (code || boundary || !wrappedSpans) {
+      visitProse();
+      proseStart = code ? end : start;
+    }
+    proseEnd = end;
+    if (code) ranges.push({ start, end });
   });
+  visitProse();
   return ranges;
 }
 

@@ -8,7 +8,7 @@ import type * as Scope from "effect/Scope";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
-  cursorInvokedSkillNames,
+  matchCursorSkillMentions,
   discoverCursorSkills,
   probeCursorSkills,
   rewriteCursorSkillMentions,
@@ -213,9 +213,11 @@ describe("Cursor skills", () => {
       ),
   );
 
+  const mentioned = (prompt: string) => matchCursorSkillMentions(prompt).map(({ name }) => name);
+
   it("rewrites only discovered skill mentions into Cursor slash invocations", () => {
-    expect(cursorInvokedSkillNames("use $Review_Pr:V2 here")).toEqual(new Set(["Review_Pr:V2"]));
-    expect(cursorInvokedSkillNames("please $review this")).toEqual(new Set(["review"]));
+    expect(mentioned("use $Review_Pr:V2 here")).toEqual(["Review_Pr:V2"]);
+    expect(mentioned("please $review this")).toEqual(["review"]);
     expect(
       rewriteCursorSkillMentions("use $review, keep $HOME and 5$review", new Set(["review"])),
     ).toBe("use /review, keep $HOME and 5$review");
@@ -224,6 +226,6 @@ describe("Cursor skills", () => {
     );
     const rewritten = rewriteCursorSkillMentions("请用，$review。", new Set(["review"]));
     expect(rewritten).toBe("请用，/review。");
-    expect(cursorInvokedSkillNames(rewritten)).toEqual(new Set(["review"]));
+    expect(mentioned(rewritten)).toEqual(["review"]);
   });
 });

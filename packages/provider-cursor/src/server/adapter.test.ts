@@ -3969,6 +3969,8 @@ describe("CursorAdapter", () => {
       );
       assert.notInclude(sent[1], "Instructions for review.");
       assert.include(sent[1], "Instructions for deploy.");
+      yield* thread.turn("Compare `old\nvalue` then /review against `new\nvalue`.");
+      assert.include(sent[2], "Instructions for review.");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
