@@ -1,5 +1,5 @@
 import type { ToolCall } from "@cursor/sdk";
-import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
+import * as Effect from "effect/Effect";
 
 /**
  * Where Cursor saved a generated image. `args.filePath` is only the name the model asked for:
@@ -31,11 +31,16 @@ export class CursorGeneratedImages<Reply extends { readonly text: string }> {
   }
 
   /** Adds each image `text` does not show yet. The images are handed out once. */
-  embedIn(text: string) {
-    if (this.paths.size === 0) return text;
-    const embedded = appendGeneratedImageEmbeds(text, this.paths);
-    this.paths.clear();
-    return embedded;
+  embedIn(text: string): Effect.Effect<string> {
+    if (this.paths.size === 0) return Effect.succeed(text);
+    // The chat markdown pipeline is about 3 MB of heap; load it only once a turn made an image.
+    return Effect.promise(() => import("@t3tools/shared/generatedImageMarkdown")).pipe(
+      Effect.map(({ appendGeneratedImageEmbeds }) => {
+        const embedded = appendGeneratedImageEmbeds(text, this.paths);
+        this.paths.clear();
+        return embedded;
+      }),
+    );
   }
 
   /**
@@ -45,7 +50,8 @@ export class CursorGeneratedImages<Reply extends { readonly text: string }> {
   take() {
     const { reply } = this;
     const before = reply?.text ?? "";
-    const text = this.embedIn(before);
-    return text === before ? undefined : { reply, text };
+    return this.embedIn(before).pipe(
+      Effect.map((text) => (text === before ? undefined : { reply, text })),
+    );
   }
 }

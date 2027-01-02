@@ -1017,16 +1017,24 @@ function captainThreadGroup(
   return row.status === "completed" ? "done" : "stopped";
 }
 
-/** Sorts a captain's threads by what the user should know about them first. */
+/**
+ * Sorts a captain's threads by what the user should know about them first. Of the threads those
+ * run it keeps the ones still at work, failed or asking: what a thread's subagents finished stays
+ * with that thread.
+ */
 export function groupCaptainThreads(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,
-  requestThreads: ReadonlyArray<EnvironmentThreadShell>,
+  requestThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id">>,
   environmentId: EnvironmentId,
 ): ReadonlyMap<CaptainThreadGroup, ReadonlyArray<ThreadSubagentOverviewRow>> {
   const needsYou = threadKeys(requestThreads);
   const groups = new Map<CaptainThreadGroup, ThreadSubagentOverviewRow[]>();
   for (const group of CAPTAIN_THREAD_GROUPS) groups.set(group, []);
-  for (const row of rows) groups.get(captainThreadGroup(row, needsYou, environmentId))!.push(row);
+  for (const row of rows) {
+    const group = captainThreadGroup(row, needsYou, environmentId);
+    if (row.depth > 0 && (group === "done" || group === "stopped")) continue;
+    groups.get(group)!.push(row);
+  }
   // The order their cards have.
   const order = [...needsYou];
   const place = (row: ThreadSubagentOverviewRow) =>

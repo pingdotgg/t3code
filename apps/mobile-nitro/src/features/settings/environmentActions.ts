@@ -34,11 +34,12 @@ import { copyText } from "../../platform/native.ts";
 import { relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { environmentSession, serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
+import { environmentSession, useEnvironmentScope } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 import { connectionDiagnosis, connectionState } from "./environmentStatus.ts";
 import { showReason } from "./ProblemRow.tsx";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 /** apps/mobile's useRetryEnvironment: a retry does nothing while the environment is switched off. */
 export function reconnectEnvironment(environmentId: EnvironmentId): void {
@@ -177,12 +178,7 @@ export async function saveEnvironmentIdentity(
   patch: ServerSettingsPatch,
   title: string,
 ): Promise<boolean> {
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    serverEnvironment.updateSettings,
-    { environmentId, input: { patch } },
-    { reportFailure: false },
-  );
+  const result = await saveEnvironmentSettings(environmentId, patch);
   if (result._tag === "Success") return true;
   if (!isAtomCommandInterrupted(result)) {
     await showReason(
