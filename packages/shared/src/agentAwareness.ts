@@ -101,6 +101,38 @@ export function subagentUserWait(
   };
 }
 
+/** What a subagent asks its coordinator. A question it doesn't wait for outlives the run. */
+export function subagentQuestion(
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "creationSource" | "lineage" | "pendingRuntimeRequest"
+  >,
+): OrchestrationV2ThreadShell["pendingRuntimeRequest"] {
+  const request = thread.pendingRuntimeRequest;
+  return thread.lineage.relationshipToParent === "subagent" &&
+    !isProviderNativeSubagentThread(thread) &&
+    request?.kind === "user_input" &&
+    (thread.activityRunStatus != null || request.blocking === false)
+    ? request
+    : null;
+}
+
+/**
+ * Whether a captain can still answer what its thread asked at `askedAt`. It is told to leave open
+ * what only the user can decide, so the end of a turn after the question makes it the user's.
+ */
+export const captainMayAnswer = (
+  captain: Pick<
+    OrchestrationV2ThreadShell,
+    "activityRunStatus" | "latestRunCompletedAt" | "status"
+  >,
+  askedAt: DateTime.Utc,
+): boolean =>
+  captain.activityRunStatus != null ||
+  captain.status === "queued" ||
+  captain.latestRunCompletedAt == null ||
+  DateTime.isLessThan(captain.latestRunCompletedAt, askedAt);
+
 export interface AgentAwarenessState {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
