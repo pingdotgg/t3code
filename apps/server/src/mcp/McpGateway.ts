@@ -36,6 +36,8 @@ interface ThreadBinding {
   readonly candidates: ReadonlyMap<string, McpGatewayUpstream>;
   /** The subset the session was pointed at the gateway for. */
   readonly routed: ReadonlySet<string>;
+  /** Routed servers whose sign-in had ended when the session opened, until the next one is used. */
+  signedOut: Set<string>;
   /** Upstream MCP session ids each routed server issued to this credential. */
   readonly sessions: Map<string, Set<string>>;
   /** Routed servers T3 holds no usable grant for, as the relay last found. */
@@ -53,6 +55,11 @@ export interface McpGatewayRouteInput {
   readonly endpoint: string;
   readonly authorizationHeader: string;
   readonly tools: McpProviderSessionTools;
+  /**
+   * Whether the agent connects a server again as it runs; asked only about an ended sign-in. One
+   * that can't gains nothing from the gateway until then, and may run where it can't reach it.
+   */
+  readonly canReconnect?: Effect.Effect<boolean>;
 }
 
 export interface McpGatewayRoute {
@@ -65,6 +72,9 @@ export interface McpGatewayRoute {
   readonly claimSession: (sessionId: string) => void;
   /** Records whether the upstream needs T3 to sign it in again. */
   readonly setSignInRequired: (required: boolean) => void;
+  /** Whether the session opened after the server's sign-in ended and has used none since. */
+  readonly signedOut: () => boolean;
+  readonly signedIn: () => void;
   readonly dropSession: (sessionId: string) => void;
 }
 
@@ -73,7 +83,8 @@ export class McpGateway extends Context.Service<
   {
     /**
      * Records the thread's upstreams and returns its tools with every server T3 holds a sign-in
-     * for pointed at the gateway. Off, or for another provider, the tools come back unchanged.
+     * for pointed at the gateway, and for an agent that can reconnect, one whose sign-in ended.
+     * Off, or for another provider, the tools come back unchanged.
      */
     readonly route: (input: McpGatewayRouteInput) => Effect.Effect<McpProviderSessionTools>;
     /** Command servers join once their adapter knows what environment the agent gives them. */
@@ -172,6 +183,8 @@ const make = Effect.gen(function* () {
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
+    const signedOut = new Set<string>();
+    const canReconnect = input.canReconnect ?? Effect.succeed(false);
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
@@ -180,11 +193,13 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      const signIn = yield* oauth.signInState(server);
+      if (signIn === undefined || (signIn === "ended" && !(yield* canReconnect))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
       routed.add(server.name);
+      if (signIn === "ended") signedOut.add(server.name);
       servers.push({
         name: server.name,
         transport: {
@@ -200,13 +215,16 @@ const make = Effect.gen(function* () {
       const sameSession =
         previous?.credentialId === input.credentialId &&
         previous.providerInstanceId === input.providerInstanceId;
-      if (sameSession && sameUpstreams(previous, candidates, routed))
+      if (sameSession && sameUpstreams(previous, candidates, routed)) {
+        previous.signedOut = signedOut;
         return [undefined, map] as const;
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
+        signedOut,
         stdio: sameSession ? previous.stdio : new StdioRoutes(),
         sessions: new Map(),
         signInRequired: new Set(),
@@ -265,6 +283,8 @@ const make = Effect.gen(function* () {
       claimSession: (sessionId: string) => void sessions.add(sessionId),
       setSignInRequired: (required: boolean) =>
         void (required ? binding.signInRequired.add(name) : binding.signInRequired.delete(name)),
+      signedOut: () => binding.signedOut.has(name),
+      signedIn: () => void binding.signedOut.delete(name),
       dropSession: (sessionId: string) => void sessions.delete(sessionId),
     } satisfies McpGatewayRoute;
   });

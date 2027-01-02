@@ -46,6 +46,7 @@ export const CopilotProviderCapabilities = {
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: false,
     supportsBackgroundWait: true,
+    supportsMcpReconnect: true,
   },
   approvals: {
     supportsCommandApproval: true,

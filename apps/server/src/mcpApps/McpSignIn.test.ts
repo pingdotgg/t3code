@@ -375,6 +375,8 @@ const withHarness = <A, E>(
       status: () => Effect.succeed("signedOut"),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
+      signInState: (server) =>
+        Effect.succeed(server.name === "logs" && holdsToken ? "held" : undefined),
       signOut: () => Effect.void,
     }),
   );
@@ -714,6 +716,11 @@ const withToolsHarness = <A, E, R = never>(
         ),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
+      // T3's sign-in to `lapsed` ended.
+      signInState: (server) =>
+        Effect.succeed(
+          signedIn.has(grantOf(server)) ? "held" : server.name === "lapsed" ? "ended" : undefined,
+        ),
       start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
       complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
       signOut: (server) =>
@@ -1028,12 +1035,12 @@ it.effect("keeps a sign-in a project's own server at the same address still uses
   return withToolsHarness(
     true,
     {
-      extraServers: { shared },
+      extraServers: { shared, lapsed: shared },
       projectSettingsOverrides: {
-        [ProjectId.make("project-a")]: { mcpServers: { shared } },
+        [ProjectId.make("project-a")]: { mcpServers: { shared, lapsed: shared } },
       },
     },
-    ({ service }) =>
+    ({ service, calls }) =>
       Effect.gen(function* () {
         const name = McpServerName.make("shared");
         yield* service.gatewaySignInStart({ server: name });
@@ -1043,6 +1050,10 @@ it.effect("keeps a sign-in a project's own server at the same address still uses
         yield* service.saveServer({ threadId: undefined, name, config: shared });
         const listed = (yield* service.gatewayServers({})).servers.find((s) => s.name === "shared");
         assert.strictEqual(listed?.signIn, "signed-in");
+        // So does one whose sign-in ended, for the project's sessions to take the next.
+        const lapsed = McpServerName.make("lapsed");
+        yield* service.saveServer({ threadId: undefined, name: lapsed, config: null });
+        assert.deepStrictEqual(calls.signedOut, []);
       }),
   );
 });

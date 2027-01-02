@@ -120,6 +120,7 @@ export class FakeCopilotSession {
       rename: (name) => call(`rename:${name}`),
       mcpConnected: async () => false,
       signInToMcp: async () => undefined,
+      restartMcpServer: (server) => call(`restartMcpServer:${server}`),
       events: async () => {
         await call("events");
         return this.history;

@@ -80,6 +80,7 @@ export const CodexProviderCapabilities = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
+    supportsMcpReconnect: true,
   },
   approvals: {
     supportsCommandApproval: true,

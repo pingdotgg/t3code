@@ -65,6 +65,8 @@ const mockUpstream = Effect.acquireRelease(
         readonly hits: Array<UpstreamHit>;
         /** Access tokens /mcp refuses as if the upstream revoked them. */
         readonly refused: Set<string>;
+        /** Once ended, the sign-in server refuses to refresh. */
+        readonly grant: { ended: boolean };
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
         /** Resolves when a stalled call reached the upstream. */
@@ -74,6 +76,7 @@ const mockUpstream = Effect.acquireRelease(
       }>((resolve) => {
         const hits: Array<UpstreamHit> = [];
         const refused = new Set<string>();
+        const grant = { ended: false };
         let held: NodeHttp.ServerResponse | undefined;
         let markClosed: () => void = () => undefined;
         const heldClosed = new Promise<void>((done) => (markClosed = done));
@@ -104,6 +107,9 @@ const mockUpstream = Effect.acquireRelease(
             if (path === "/register") return json(201, { client_id: "registered" });
             if (path === "/token") {
               const form = new URLSearchParams(body);
+              if (form.get("grant_type") === "refresh_token" && grant.ended) {
+                return json(400, { error: "invalid_grant" });
+              }
               return form.get("grant_type") === "refresh_token"
                 ? json(200, { access_token: "second", expires_in: 3600 })
                 : json(200, { access_token: "first", expires_in: 3600, refresh_token: "r" });
@@ -124,6 +130,7 @@ const mockUpstream = Effect.acquireRelease(
                 },
               );
             }
+            if (request.method === "GET") return json(405, {});
             const message = JSON.parse(body) as {
               id?: number;
               method: string;
@@ -199,6 +206,7 @@ const mockUpstream = Effect.acquireRelease(
             base: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
             hits,
             refused,
+            grant,
             heldClosed,
             stallArrived,
             releaseHeld: () => held?.end(),
@@ -415,9 +423,10 @@ const setup = Effect.gen(function* () {
   yield* signIn(logs).pipe(Effect.provide(services));
   const gateway = Context.get(services, McpGateway.McpGateway);
   const servers = [unsigned, local, logs];
-  const route = (enabled = true) =>
+  const route = (enabled = true, canReconnect = true) =>
     gateway.route({
       enabled,
+      canReconnect: Effect.succeed(canReconnect),
       providerInstanceId: claude,
       threadId: threadA,
       credentialId: "credential-a",
@@ -877,6 +886,50 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
     const recovered = yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
     assert.strictEqual(recovered.status, 200);
     assert.isFalse(yield* gateway.signInRequired(threadA, "logs"));
+  }).pipe(Effect.scoped),
+);
+
+it.live("a session opened after the sign-in ended takes the next one without a restart", () =>
+  Effect.gen(function* () {
+    const { route, services, upstream, servers, logs } = yield* setup;
+    const { handler } = yield* handlerFor(services, { servers });
+    const initialize = call(handler, "/mcp/up/logs", { bearer: "session-a" });
+    yield* route();
+    // "" refuses a request without a token.
+    for (const token of ["", "first"]) upstream.refused.add(token);
+    upstream.grant.ended = true;
+    assert.strictEqual((yield* initialize).status, 401);
+    // Without a token, a session opened signed in is answered here, not by the server.
+    const asked = upstream.hits.length;
+    assert.strictEqual((yield* initialize).status, 401);
+    assert.strictEqual(upstream.hits.length, asked);
+
+    // T3 holds no sign-in now, and the agent opens its next session. One that can't reconnect,
+    // such as OpenCode on another machine, keeps an address it can reach.
+    for (const [canReconnect, url] of [
+      [false, `${upstream.base}/mcp`],
+      [true, "http://127.0.0.1:3773/mcp/up/logs"],
+    ] as const) {
+      const { servers: opened } = yield* route(true, canReconnect);
+      const transport = opened.find((server) => server.name === "logs")?.transport;
+      assert.strictEqual(transport?.type === "http" ? transport.url : undefined, url);
+    }
+    assert.strictEqual((yield* initialize).status, 401);
+
+    // A server that stopped asking for a sign-in is reached without one, its refusals included.
+    upstream.refused.delete("");
+    assert.strictEqual((yield* initialize).status, 200);
+    assert.isUndefined(upstream.hits.at(-1)?.headers.authorization);
+    const listen = new Request("http://t3.local/mcp/up/logs", {
+      headers: { authorization: "Bearer session-a" },
+    });
+    assert.strictEqual((yield* Effect.promise(() => handler(listen))).status, 405);
+
+    upstream.refused.add("");
+    upstream.refused.delete("first");
+    yield* signIn(logs).pipe(Effect.provide(services));
+    assert.strictEqual((yield* initialize).status, 200);
+    assert.strictEqual(upstream.hits.at(-1)?.headers.authorization, "Bearer first");
   }).pipe(Effect.scoped),
 );
 
