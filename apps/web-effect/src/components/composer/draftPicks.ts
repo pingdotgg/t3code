@@ -7,6 +7,7 @@ import {
   InteractionModeValue,
   ModelChoice,
   ModelOptionSelection,
+  RuntimeModeValue,
 } from "../../domain/composer/composerSchemas.ts";
 import {
   draftEntryOf,
@@ -120,6 +121,28 @@ export const SaveDraftPickOptions = Command.make(
           ? entry
           : entryWithModelPick(entry, { ...held, options });
       });
+      return Component.noop;
+    }),
+);
+
+/**
+ * apps/web's finalizePromotedDraftThread moves a sent draft's composer draft to the thread it
+ * started, so the thread keeps the draft's model (with its traits), permissions and mode.
+ */
+export const CarryDraftPicks = Command.make(
+  "CarryDraftPicks",
+  {
+    args: {
+      key: Schema.String,
+      model: DraftModelPick,
+      runtimeMode: RuntimeModeValue,
+      interactionMode: InteractionModeValue,
+    },
+  },
+  ({ key, model, runtimeMode, interactionMode }) =>
+    Effect.sync(() => {
+      writeDraftPick(key, { model, interactionMode });
+      updateDraftEntry(key, (entry) => entryWithMode(entry, "runtimeMode", runtimeMode));
       return Component.noop;
     }),
 );
