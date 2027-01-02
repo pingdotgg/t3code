@@ -652,7 +652,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 </SettingsSection>
                 {offersFastCheckout ? (
                   <SettingsSection
-                    footer={gt`Speed up new worktrees by caching on macOS or preparing them while you type.`}
+                    footer={gt`Cache worktrees on macOS and Linux or prepare them as you type.`}
                   >
                     <SettingSwitch
                       icon="bolt.circle"

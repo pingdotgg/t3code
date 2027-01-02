@@ -12039,10 +12039,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           if (commitSha === early.commitSha && (yield* taken))
             return { worktreePath, cloned: null };
         }
-        // Git on Windows records other stat data than Node reads, and macOS is untested. The cache
-        // drops its copy of a checkout whose files and index disagree.
+        // Git on Windows records other stat data than Node reads, and macOS is untested. A cloned
+        // checkout already has settled stats; one that falls back to Git still needs this.
         const tracePath =
-          hostPlatform === "linux" && !fastCheckout
+          hostPlatform === "linux"
             ? yield* fileSystem
                 .makeTempFileScoped({ prefix: "t3code-git-trace2-" })
                 .pipe(Effect.orElseSucceed(() => undefined))
@@ -12132,20 +12132,16 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(
           Effect.tap(sparseCheckout),
           Effect.tap(
-            fastCheckout
-              ? checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers)
-              : Effect.void,
-          ),
-          // Before anyone is told of the folder, so that nothing else writes to it.
-          Effect.tap(
-            tracePath === undefined
-              ? Effect.void
-              : // A sparse worktree takes three commands.
-                settleNewWorktree(worktreePath, tracePath, sparsePatterns === null ? 1 : 3).pipe(
-                  Effect.map((result) => {
-                    settled = result;
-                  }),
-                ),
+            // Before anyone is told of the folder, so that nothing else writes to it.
+            (cloned) =>
+              tracePath === undefined || cloned !== null
+                ? Effect.void
+                : // A sparse worktree takes three commands.
+                  settleNewWorktree(worktreePath, tracePath, sparsePatterns === null ? 1 : 3).pipe(
+                    Effect.map((result) => {
+                      settled = result;
+                    }),
+                  ),
           ),
           Effect.tap(
             onWorktreeClaimed
@@ -12242,6 +12238,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             Effect.logWarning("worktree base-ref configuration failed; using base-branch fallback"),
         }),
       );
+    }
+
+    // A draft's temporary path can move or disappear while a build is running.
+    // Warm the cache only from the final worktree, including one claimed on send.
+    if (fastCheckout && !input.ahead) {
+      yield* checkoutCache.schedule(worktreePath, cacheGeneration, checkoutWorkers);
     }
 
     return {
@@ -12343,7 +12345,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const unused = `${folder}-unused`;
       const early = makeEarlyWorktree(folder, commitSha);
       earlyWorktrees.set(cwd, early);
-      const detached = { cwd, refName: commitSha, path: folder };
+      const detached = { cwd, refName: commitSha, path: folder, ahead: true };
       // Git cannot move a worktree whose submodules are checked out; the thread's own launch does it.
       const ahead = { ...options, submodules: "none" } as const;
       yield* createWorktree(detached, ahead, readGitCommonDir(cwd)).pipe(
@@ -13928,7 +13930,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd, resolveCommonDir)),
       );
     }),
-    prepareWorktreeCheckout: checkoutCache?.prepare ?? (() => Effect.succeed(Effect.succeed(null))),
+    // A draft already preparing this worktree can supply it on send. Don't clone it twice.
+    prepareWorktreeCheckout: Effect.fn("GitVcsDriver.prepareWorktreeCheckout")((cwd, refName) =>
+      checkoutCache && !earlyWorktrees.has(cwd)
+        ? checkoutCache.prepare(cwd, refName)
+        : Effect.succeed(Effect.succeed(null)),
+    ),
     updateWorktreeSubmodules,
     clearWorktreeCheckoutCache: checkoutCache?.clear ?? Effect.void,
     fetchRefIntoBranch: Effect.fnUntraced(function* (input) {

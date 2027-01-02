@@ -11004,7 +11004,7 @@
   "cddc988a3dec56bf": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas.",
   "16c4d5f3c37666d0": "Återställ nya worktrees startar från fjärr till standard",
   "d013fecdabd3c75f": "Starta nya worktrees från fjärrgrenen som standard",
-  "a54b2471ccd887b8": "Snabba upp nya worktrees med cache på macOS eller förberedelse medan du skriver.",
+  "4ac0c656d167322c": "Cachelagra worktrees på macOS och Linux eller förbered dem medan du skriver.",
   "f679a90b37c71003": "Skapande",
   "c7dc5fc7033b8b8f": "Grenar",
   "91cc78b8513ee55c": [["domains"], " och ", ["last"]],

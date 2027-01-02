@@ -8,6 +8,8 @@ In **Settings → Projects** pin, archive or restore a project (under **Organize
 
 In **Settings → Worktrees**, choose branch naming, submodule depth and the location for new worktrees. If a folder inside another repo can't start a worktree, add the repo root or initialize and commit a separate repo there.
 
+Enable **Fast worktree checkout** (under **Advanced** on web and desktop) to reuse a cached checkout on macOS (APFS) or Linux (reflink support and GNU `cp`) with Git 2.42+. Unchanged files share disk space until you edit them. Turn it off to delete the cache.
+
 For sparse checkout set `worktreeSparsePatternsPath` in `t3.json` to a repo-relative file of non-cone Git patterns (Git 2.35+). Select **Skip** for submodules to avoid initializing excluded ones. See [multi-repo projects](./multi-repo-projects.md).
 
 ### Storage cleanup

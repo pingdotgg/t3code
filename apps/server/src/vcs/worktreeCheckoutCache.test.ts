@@ -15,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as CheckoutCloner from "./CheckoutCloner.ts";
@@ -26,11 +27,23 @@ const layerTest = ServerConfig.layerTest(process.cwd(), {
   prefix: "t3-worktree-checkout-cache-test-",
 }).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
 
-// macOS clones for real; elsewhere `cp -a` stands in, keeping mtimes like a clone does.
-const testCloner = Effect.gen(function* () {
+// Exercise the real cloner where possible. On filesystems without reflinks
+// the cache parity tests still need a copy that preserves mtimes.
+const testCloner = Effect.fn("testCloner")(function* (root: string) {
   const native = yield* CheckoutCloner.CheckoutCloner.pipe(Effect.provide(CheckoutCloner.layer));
+  const linux = (yield* HostProcess.Platform) === "linux";
+  if (linux) {
+    const source = NodePath.join(root, "probe");
+    NodeFS.writeFileSync(source, new Uint8Array(64 * 1024).fill(1));
+    if (
+      NodeChildProcess.spawnSync("cp", ["--reflink=always", source, source + "-copy"]).status === 0
+    ) {
+      assert.isDefined(native);
+      return native!;
+    }
+  }
   return (
-    native ??
+    (linux ? undefined : native) ??
     ((source: string, destination: string) =>
       Effect.try({
         try: () => void NodeChildProcess.execFileSync("cp", ["-a", source, destination]),
@@ -75,19 +88,23 @@ const setup = Effect.gen(function* () {
     if (ChildProcess.isStandardCommand(command)) spawned.push(command.args.map(String));
     return delegate.spawn(command);
   });
-  const cloner = yield* testCloner;
-  const cloneHooks = { count: 0, before: Effect.void };
+  const cloner = yield* testCloner(root);
+  const cloneHooks = {
+    count: 0,
+    before: Effect.void as Effect.Effect<void, CheckoutCloner.CheckoutCloneError>,
+  };
   const clone: typeof cloner = (source, destination) =>
     Effect.suspend(() => {
       cloneHooks.count++;
       return cloneHooks.before.pipe(Effect.andThen(cloner(source, destination)));
     });
+  const environment = yield* HostProcess.Environment;
   const provide = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(CheckoutCloner.CheckoutCloner, clone),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {
-        ...process.env,
+        ...environment,
         GIT_CONFIG_GLOBAL: "/dev/null",
         GIT_CONFIG_NOSYSTEM: "1",
       }),
@@ -114,16 +131,20 @@ const setup = Effect.gen(function* () {
     spawned.some(
       (args) =>
         args.includes("add") &&
-        args.includes(NodePath.join(root, name)) &&
+        args.includes(NodePath.resolve(root, name)) &&
         !args.includes("--no-checkout"),
     );
+  const indexRefreshes = () => spawned.filter((args) => args.includes("update-index")).length;
   return {
     root,
     repo,
+    driver,
+    provide,
     create,
     prepare: provide(driver.prepareWorktreeCheckout(repo, "main")),
     cloneHooks,
     checkedOutWithGit,
+    indexRefreshes,
     cacheDir: worktreeCheckoutCacheDir,
     build: (worktreePath: string) => provide(cache.build(worktreePath, 0, "0")),
   };
@@ -157,7 +178,7 @@ const indexMatchesFiles = (worktreePath: string) => {
   return true;
 };
 
-// The feature is macOS-only; the fixtures need symlinks.
+// The fixtures need symlinks.
 describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
   it.effect.each(["fast"])(
     "clones a cached checkout that matches what git worktree add writes (%s)",
@@ -176,7 +197,64 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
         // The clone has its own files: editing one leaves the cache and the other worktree alone.
         NodeFS.writeFileSync(NodePath.join(fast, "README.md"), "changed\n");
         assert.equal(sh(stock, ["status", "--porcelain"]), "");
+        const next = yield* fixture.create("next");
+        assert.isFalse(fixture.checkedOutWithGit("next"));
+        assert.deepStrictEqual(snapshot(next), snapshot(stock));
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("uses Git without building a full cache when Linux cannot reflink", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      fixture.cloneHooks.before = Effect.fail(
+        new CheckoutCloner.CheckoutCloneError({ source: "probe", destination: "copy" }),
+      );
+      const stock = yield* fixture.create("stock", "main", false);
+      yield* fixture.build(stock);
+      yield* fixture.build(stock);
+      assert.equal(fixture.cloneHooks.count, 1);
+      assert.deepStrictEqual(NodeFS.readdirSync(fixture.cacheDir), []);
+      const fallback = yield* fixture.create("fallback");
+      assert.isTrue(fixture.checkedOutWithGit("fallback"));
+      assert.equal(fixture.cloneHooks.count, 1);
+      assert.deepStrictEqual(snapshot(fallback), snapshot(stock));
+      // Git re-reads every file here unless the checkout was settled, which only real Linux does.
+      if (HostProcess.Platform.defaultValue() === "linux") {
+        assert.equal(fixture.indexRefreshes(), 0);
+      }
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(layerTest),
+    ),
+  );
+
+  it.effect("backs off after a warm Linux clone fails, then reuses the cache", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      yield* fixture.build(fixture.repo);
+      fixture.cloneHooks.count = 0;
+      fixture.cloneHooks.before = Effect.fail(
+        new CheckoutCloner.CheckoutCloneError({ source: "cache", destination: "staging" }),
+      );
+      const first = yield* fixture.create("first");
+      assert.isTrue(fixture.checkedOutWithGit("first"));
+      const prepared = yield* fixture.prepare;
+      assert.isNull(yield* prepared);
+      yield* fixture.create("second");
+      assert.isTrue(fixture.checkedOutWithGit("second"));
+      assert.equal(fixture.cloneHooks.count, 1);
+
+      fixture.cloneHooks.before = Effect.void;
+      yield* TestClock.adjust("10 minutes");
+      const recovered = yield* fixture.create("recovered");
+      assert.isFalse(fixture.checkedOutWithGit("recovered"));
+      assert.deepStrictEqual(snapshot(recovered), snapshot(first));
+    }).pipe(
+      Effect.scoped,
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(layerTest),
+    ),
   );
 
   it.effect.each(["with", "without"])(
@@ -312,6 +390,45 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("preparing a draft clones once and runs the hook only on send", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup;
+      const { repo: cwd, driver, provide } = fixture;
+      yield* fixture.build(yield* fixture.create("base", "main", false));
+      const hook = NodePath.join(cwd, ".git/hooks/post-checkout");
+      const log = NodePath.join(fixture.root, "branches");
+      NodeFS.writeFileSync(hook, `#!/bin/sh\ngit branch --show-current >> "${log}"\n`, {
+        mode: 0o755,
+      });
+      const ready = yield* Deferred.make<string>();
+      const refName = sh(cwd, ["rev-parse", "HEAD"]);
+      const input = { cwd, refName, path: null };
+      const ahead = yield* provide(
+        driver.createWorktree(
+          { ...input, ahead: true },
+          {
+            fastCheckout: true,
+            progress: { onWorktreeClaimed: (path) => Deferred.succeed(ready, path) },
+          },
+        ),
+      ).pipe(Effect.forkChild);
+      const early = yield* Deferred.await(ready);
+      assert.isFalse(NodeFS.existsSync(log));
+      assert.isFalse(fixture.checkedOutWithGit(early));
+      const preparedCheckout = yield* provide(driver.prepareWorktreeCheckout(cwd, refName));
+      assert.isNull(yield* preparedCheckout);
+      const { worktree } = yield* provide(
+        driver.createWorktree(
+          { ...input, newRefName: "sent" },
+          { fastCheckout: true, preparedCheckout },
+        ),
+      );
+      yield* Fiber.join(ahead);
+      assert.equal(NodeFS.readFileSync(log, "utf8"), "sent\n");
+      assert.equal(sh(worktree.path, ["status", "--porcelain"]), "");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("runs the post-checkout hook as git worktree add would", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
@@ -324,6 +441,22 @@ describe.skipIf(!symlinksSupported)("worktree checkout cache", () => {
       assert.isFalse(fixture.checkedOutWithGit("fast"));
       const commit = sh(fixture.repo, ["rev-parse", "main"]);
       assert.equal(NodeFS.readFileSync(marker, "utf8").trim(), `${"0".repeat(40)} ${commit} 1`);
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("rejects a configured index hook even when GIT_CONFIG hides it from git config", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup.pipe(
+        Effect.provideService(HostProcess.Environment, { ...process.env, GIT_CONFIG: "/dev/null" }),
+      );
+      sh(fixture.repo, ["config", "hook.branch.event", "post-index-change"]);
+      sh(fixture.repo, ["config", "hook.branch.command", "git branch --show-current > README.md"]);
+      yield* fixture.build(fixture.repo);
+      if (NodeFS.existsSync(fixture.cacheDir)) {
+        assert.deepStrictEqual(NodeFS.readdirSync(fixture.cacheDir), []);
+      }
+      yield* fixture.create("next");
+      assert.isTrue(fixture.checkedOutWithGit("next"));
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

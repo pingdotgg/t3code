@@ -76,7 +76,7 @@ function FastWorktreeCheckoutRow() {
       serverScoped
       {...searchableSetting("worktree-fast-checkout")}
       settingKeys={["fastWorktreeCheckout"]}
-      description={gt`Speed up new worktrees by caching on macOS or preparing them while you type.`}
+      description={gt`Cache worktrees on macOS and Linux or prepare them as you type.`}
       control={
         <ScopedSwitch
           settingKeys={["fastWorktreeCheckout"]}

@@ -893,11 +893,7 @@ export function ServerSettingsScreen() {
             </GroupedSection>
             {offersFastCheckout ? (
               <GroupedSection
-                footer={m(
-                  msg(
-                    "Speed up new worktrees by caching on macOS or preparing them while you type.",
-                  ),
-                )}
+                footer={m(msg("Cache worktrees on macOS and Linux or prepare them as you type."))}
               >
                 <SettingSwitch
                   page={settingsPage}
