@@ -322,10 +322,13 @@ export class T3Server extends Context.Service<
       readonly cwd: string;
       readonly query: string;
     }) => Effect.Effect<ReadonlyArray<ProjectFileEntry>, T3ServerError>;
-    readonly createNewProject: (
-      name: string,
-    ) => Effect.Effect<
-      { readonly projectId: ProjectId; readonly workspaceRoot: string },
+    readonly createNewProject: (name: string) => Effect.Effect<
+      {
+        readonly projectId: ProjectId;
+        readonly workspaceRoot: string;
+        /** Why the project has no first commit, when Git could not make one. */
+        readonly commitError: string | null;
+      },
       T3ServerError
     >;
     /** Makes a repository on a source control host from a folder, and pushes it there. */
@@ -923,7 +926,11 @@ const make = Effect.gen(function* () {
     }).pipe(
       Effect.mapError((cause) => new T3ServerRequestError({ operation: "createProject", cause })),
     );
-    return { projectId: result.projectId, workspaceRoot: result.workspaceRoot };
+    return {
+      projectId: result.projectId,
+      workspaceRoot: result.workspaceRoot,
+      commitError: result.commitError ?? null,
+    };
   });
 
   const publishRepository = Effect.fn("T3Server.publishRepository")(function* (

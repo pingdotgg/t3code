@@ -128,6 +128,7 @@ import {
   type LucideIconNode,
   PickerRowContent,
   PlainButton,
+  Select,
   Toast,
   Tooltip,
   Button,
@@ -216,7 +217,8 @@ import {
 import {
   addProjectOperation,
   addProjectRemoteSources,
-  newProjectOptionGroups,
+  newProjectEnvironmentsOf,
+  newProjectGroups,
   browsePlatformOf,
   cloneDestination,
   cloneLeafName,
@@ -262,6 +264,7 @@ import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
 import { currentSnoozePresets } from "./sidebar/sidebarMenus.ts";
 import {
   makeNewProjectCreator,
+  makeNewProjectPublisher,
   makeOperationRunner,
   makeProjectAdder,
   operationErrorText,
@@ -347,8 +350,10 @@ export const CommandPaletteModel = Schema.Struct({
   /** The host a "clone-repository" step looks the repository up on, and that lookup in flight. */
   cloneProvider: Schema.NullOr(SourceControlProviderKind),
   cloneLookingUp: Schema.Boolean,
-  /** apps/web's new project "Create private repository" option. */
+  /** apps/web's new project "Create private repository" option, the host picked, and its picker. */
   newProjectPublishes: Schema.Boolean,
+  newProjectPublishKind: Schema.NullOr(SourceControlProviderKind),
+  newProjectHostPickerOpen: Schema.Boolean,
   /** Connected environments with display labels, for the add-project machine step. */
   environments: Schema.Array(PaletteEnvironmentSchema),
   /** The environment rows' order when one was pinned, so rows stay in place while open. */
@@ -439,6 +444,23 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   RequestedCloseDialog: {},
   Ticked: { now: Schema.String },
   FailedPaletteOperation: { message: Schema.String },
+  /** apps/web's "Created" toast; then the repository is made when `publish` names a host. */
+  CreatedNewProject: {
+    environmentId: EnvironmentId,
+    name: Schema.String,
+    workspaceRoot: Schema.String,
+    commitError: Schema.NullOr(Schema.String),
+    publish: Schema.NullOr(
+      Schema.Struct({
+        provider: SourceControlProviderKind,
+        owner: Schema.NullOr(Schema.String),
+        label: Schema.String,
+      }),
+    ),
+  },
+  /** The host picked beside "Create private repository", and its picker opening or closing. */
+  PickedNewProjectHost: { kind: SourceControlProviderKind },
+  RequestedNewProjectHostPicker: { open: Schema.Boolean },
   /** A new project's private repository was made on `label`, or not, for `message`. */
   PublishedNewProject: { label: Schema.String, nameWithOwner: Schema.String },
   FailedPublishNewProject: { label: Schema.String, message: Schema.String },
@@ -601,6 +623,14 @@ export class RunPaletteOperations extends Command.Service<RunPaletteOperations>(
   );
 }
 
+const isSourceControlProviderKind = Schema.is(SourceControlProviderKind);
+
+const NewProjectPublishArgs = Schema.Struct({
+  provider: SourceControlProviderKind,
+  owner: Schema.NullOr(Schema.String),
+  label: Schema.String,
+});
+
 /** apps/web's new project: made on its machine, then published when its option is on. */
 export class CreatePaletteProject extends Command.Service<CreatePaletteProject>()(
   "commandPalette/CreatePaletteProject",
@@ -608,35 +638,61 @@ export class CreatePaletteProject extends Command.Service<CreatePaletteProject>(
     args: {
       environmentId: Schema.NullOr(EnvironmentId),
       name: Schema.String,
-      publish: Schema.NullOr(
-        Schema.Struct({
-          provider: SourceControlProviderKind,
-          owner: Schema.NullOr(Schema.String),
-          label: Schema.String,
-        }),
-      ),
+      publish: Schema.NullOr(NewProjectPublishArgs),
     },
-    success: Schema.Union([CommandPaletteMessage, Component.Noop]),
+    success: CommandPaletteMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const create = yield* makeNewProjectCreator;
       return ({ environmentId, name, publish }) =>
-        create({ environmentId, name, publish }).pipe(
+        create({ environmentId, name }).pipe(
+          Effect.match({
+            onSuccess: (created) =>
+              CommandPaletteMessage.CreatedNewProject({
+                environmentId: created.environmentId,
+                name,
+                workspaceRoot: created.workspaceRoot,
+                commitError: created.commitError,
+                publish,
+              }),
+            onFailure: (error) =>
+              CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web's publishNewRepository, once the new project's "Created" toast showed. */
+export class PublishPaletteProject extends Command.Service<PublishPaletteProject>()(
+  "commandPalette/PublishPaletteProject",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      workspaceRoot: Schema.String,
+      publish: NewProjectPublishArgs,
+    },
+    success: CommandPaletteMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const publishTo = yield* makeNewProjectPublisher;
+      return ({ environmentId, workspaceRoot, publish }) =>
+        publishTo({ environmentId, workspaceRoot, publish }).pipe(
           Effect.match({
             onSuccess: (outcome) =>
-              outcome === null || publish === null
-                ? Component.noop
-                : outcome._tag === "Published"
-                  ? CommandPaletteMessage.PublishedNewProject({
-                      label: publish.label,
-                      nameWithOwner: outcome.nameWithOwner,
-                    })
-                  : CommandPaletteMessage.FailedPublishNewProject({
-                      label: publish.label,
-                      message: outcome.message,
-                    }),
+              outcome._tag === "Published"
+                ? CommandPaletteMessage.PublishedNewProject({
+                    label: publish.label,
+                    nameWithOwner: outcome.nameWithOwner,
+                  })
+                : CommandPaletteMessage.FailedPublishNewProject({
+                    label: publish.label,
+                    message: outcome.message,
+                  }),
             onFailure: (error) =>
               CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
           }),
@@ -1595,7 +1651,7 @@ function groupsFor(
   return groups;
 }
 
-/** apps/web's new-project publish target: the first host signed in on the project's machine. */
+/** apps/web's new-project publish targets: the hosts signed in on the project's machine. */
 function newProjectPublishTargetsOf(
   props: CommandPaletteProps,
   model: CommandPaletteModel,
@@ -1614,13 +1670,19 @@ function newProjectGroupsOf(
   m: M,
   results: PaletteResults,
 ) {
-  return newProjectOptionGroups({
+  const environmentId = sourcesEnvironmentOf(props, model);
+  return newProjectGroups({
     targets: newProjectPublishTargetsOf(props, model, results),
     publishes: model.newProjectPublishes,
+    publishKind: model.newProjectPublishKind,
     name: model.query,
-    newProjectsRoot: newProjectFolderOf(
-      configIn(results.configs, sourcesEnvironmentOf(props, model)),
-    ),
+    newProjectsRoot: newProjectFolderOf(configIn(results.configs, environmentId)),
+    environments: newProjectEnvironmentsOf({
+      environments: model.environments,
+      heldEnvironmentOrder: model.heldEnvironmentOrder,
+      caps: capabilitiesOf(props, results.configs),
+    }),
+    environmentId,
     resolve: m,
   });
 }
@@ -1758,6 +1820,8 @@ type Resolution =
     }
   | { readonly kind: "open-url"; readonly url: string }
   | { readonly kind: "toggle-publish" }
+  | { readonly kind: "new-project-environment"; readonly environmentId: EnvironmentId }
+  | { readonly kind: "existing-project"; readonly environmentId: EnvironmentId }
   | { readonly kind: "none" };
 
 function resolveThreadAction(
@@ -2004,6 +2068,10 @@ function resolveAction(props: CommandPaletteProps, action: PaletteAction, now: s
       };
     case "ToggleNewProjectPublish":
       return { kind: "toggle-publish" };
+    case "SwitchNewProjectEnvironment":
+      return { kind: "new-project-environment", environmentId: action.environmentId };
+    case "AddExistingProject":
+      return { kind: "existing-project", environmentId: action.environmentId };
     case "OpenFile":
       return events(
         CommandPaletteEvents.RequestedOpenFile({
@@ -2027,6 +2095,8 @@ const reset = {
   cloneProvider: null,
   cloneLookingUp: false,
   newProjectPublishes: false,
+  newProjectPublishKind: null,
+  newProjectHostPickerOpen: false,
   inputMode: null,
   searchResults: [],
   searchQuery: "",
@@ -2306,6 +2376,7 @@ function PaletteRow(
     readonly look: RowLook;
     readonly m: M;
     readonly pinShortcut: string | null;
+    readonly hostPickerOpen: boolean;
   },
 ) {
   const icon = rowIcon(h, item, options.look);
@@ -2441,6 +2512,48 @@ function PaletteRow(
           "-me-0.5 ms-auto size-4 shrink-0 text-muted-foreground/70",
         ),
     );
+  const hostPicker = item.hostPicker;
+  if (hostPicker !== undefined) {
+    // apps/web's NewProjectPublishHostPicker, before the checkbox; a sibling, as the pin is.
+    return h.div
+      .key(item.id)
+      .attr("role", "none")
+      .class("relative flex min-w-0 flex-col")
+      .children(
+        button.class("pe-28"),
+        h.span.class("absolute top-1/2 end-8 flex -translate-y-1/2").children(
+          Select.Root(h, {
+            key: `${item.id}:host`,
+            props: {
+              open: options.hostPickerOpen,
+              items: hostPicker.hosts.map((host) => ({ value: host.kind, label: host.label })),
+              value: hostPicker.value,
+            },
+            onEmit: Select.events(h, {
+              onOpen: () => CommandPaletteMessage.RequestedNewProjectHostPicker({ open: true }),
+              onClose: () => CommandPaletteMessage.RequestedNewProjectHostPicker({ open: false }),
+              onPick: (value) =>
+                isSourceControlProviderKind(value)
+                  ? CommandPaletteMessage.PickedNewProjectHost({ kind: value })
+                  : undefined,
+            }),
+            view: (select) =>
+              h.div.class("contents").children(
+                Select.Trigger(h, select, {
+                  size: "compact",
+                  variant: "ghost",
+                  width: "w-auto",
+                }).attr("aria-label", options.m(msg("Host for the new repository"))),
+                Select.Content(h, select, {
+                  children: hostPicker.hosts.map((host) =>
+                    Select.Item(h, select, { value: host.kind, label: host.label }).key(host.kind),
+                  ),
+                }),
+              ),
+          }),
+        ),
+      );
+  }
   const pin = item.pin;
   if (pin === undefined) return button;
   // apps/web's ProjectPinButton: a pinned row always shows its pin, others while highlighted.
@@ -2815,6 +2928,28 @@ const choose = (item: PaletteItem | undefined) =>
         return $.model;
       case "toggle-publish":
         return $.evolve({ newProjectPublishes: !$.model.newProjectPublishes });
+      case "new-project-environment":
+        return $.evolve({ inputEnvironment: resolution.environmentId });
+      case "existing-project": {
+        // apps/web's "Add existing project": back to the machine's sources when they opened it.
+        const sources = `add-project:${resolution.environmentId}`;
+        const fromSources =
+          $.model.submenu === sources ||
+          ($.model.submenu === "add-project" &&
+            sourcesEnvironmentOf($.props, { ...$.model, inputMode: null }) ===
+              resolution.environmentId);
+        return $.evolve({
+          inputMode: null,
+          inputEnvironment: null,
+          query: "",
+          activeIndex: -1,
+          activeItem: null,
+          newProjectPublishes: false,
+          newProjectPublishKind: null,
+          newProjectHostPickerOpen: false,
+          ...(fromSources ? {} : { submenu: sources }),
+        }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
+      }
       case "submenu": {
         // apps/web opens a submenu with no row highlighted until the keyboard or pointer picks one.
         const step = $.evolve({
@@ -2853,6 +2988,8 @@ const choose = (item: PaletteItem | undefined) =>
             resolution.mode === "add-project-path" || resolution.mode === "new-project" ? -1 : 0,
           activeItem: null,
           newProjectPublishes: false,
+          newProjectPublishKind: null,
+          newProjectHostPickerOpen: false,
         }).run(HtmlCommand.focus(PaletteInput, () => Component.noop));
       }
       case "operations":
@@ -3347,7 +3484,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         const target = $.model.newProjectPublishes
           ? getNewProjectPublishTarget(
               newProjectPublishTargetsOf($.props, $.model, $.queries),
-              null,
+              $.model.newProjectPublishKind,
             )
           : null;
         return $.evolve(reset)
@@ -3408,6 +3545,35 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         ? $.model
         : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
     FailedPaletteOperation: ($, { message }) => $.combine(failedOperation(message)),
+    CreatedNewProject: ($, { environmentId, name, workspaceRoot, commitError, publish }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      const created = $.send(
+        Toast.Owner,
+        Toast.add(
+          commitError === null
+            ? {
+                id: "palette-new-project",
+                variant: "success",
+                title: m(msg`Created ${{ name }}`),
+                description: workspaceRoot,
+              }
+            : {
+                id: "palette-new-project",
+                variant: "warning",
+                title: m(msg`Created ${{ name }} without a first commit`),
+                description: m(
+                  msg`${{ error: commitError }} The project is in ${{ path: workspaceRoot }}.`,
+                ),
+              },
+        ),
+      );
+      return publish === null
+        ? created
+        : created.run(PublishPaletteProject.make({ environmentId, workspaceRoot, publish }));
+    },
+    PickedNewProjectHost: ($, { kind }) =>
+      $.evolve({ newProjectPublishKind: kind, newProjectHostPickerOpen: false }),
+    RequestedNewProjectHostPicker: ($, { open }) => $.evolve({ newProjectHostPickerOpen: open }),
     PublishedNewProject: ($, { label, nameWithOwner }) =>
       $.send(
         Toast.Owner,
@@ -4332,6 +4498,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                                     look,
                                     m,
                                     pinShortcut,
+                                    hostPickerOpen: model.newProjectHostPickerOpen,
                                   }),
                                 ),
                               ),
@@ -4414,7 +4581,13 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
 
 export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(RunPaletteOperations.layer),
-  Component.provide(Layer.mergeAll(AddPaletteProject.layer, CreatePaletteProject.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      AddPaletteProject.layer,
+      CreatePaletteProject.layer,
+      PublishPaletteProject.layer,
+    ),
+  ),
   Component.provide(PickProjectFolder.layer),
   Component.provide(LookupCloneRepository.layer),
   Component.provide(BrowseFilesystem.layer),
