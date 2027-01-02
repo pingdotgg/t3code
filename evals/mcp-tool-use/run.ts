@@ -43,6 +43,7 @@ import { AgentFeedbackMode, DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/s
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Config from "effect/Config";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -64,6 +65,8 @@ import {
   openQuestionsText,
   remoteQuestionNotice,
 } from "../../apps/server/src/peer/remoteQuestion.ts";
+import { captainBrief, withCaptainNote } from "../../apps/server/src/orchestration-v2/captain.ts";
+import { CAPTAIN_TOOLS } from "../../apps/server/src/mcp/captainTools.ts";
 import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
@@ -440,8 +443,17 @@ export const McpToolUseCase = Schema.Struct({
   rule: Schema.optional(Schema.String),
   privacy: Schema.optional(Schema.Literals(["commit-safe", "private"])),
   setup: Schema.Struct({
-    /** `outside-client`: a harness on its own, with T3 as an MCP server and none of T3's text. */
-    role: Schema.Literals(["top", "delegated-child", "native-subagent", "outside-client"]),
+    /**
+     * `outside-client`: a harness on its own, with T3 as an MCP server and none of T3's text.
+     * `captain` needs a GPT model: the Claude template keeps tools a captain goes without.
+     */
+    role: Schema.Literals([
+      "top",
+      "captain",
+      "delegated-child",
+      "native-subagent",
+      "outside-client",
+    ]),
     /** Runs only on this harness, for cases whose right answer depends on it. */
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
@@ -703,6 +715,7 @@ const forgeToolNames = new Set(
 const forArm = (value: string, arm: Arm | undefined) =>
   arm === "raw" ? value.replace(`\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`, "") : value;
 const visibleT3Tools = (options: {
+  readonly captain?: boolean;
   readonly subagent?: boolean;
   readonly outsideClient?: boolean;
   readonly forge?: boolean;
@@ -711,6 +724,7 @@ const visibleT3Tools = (options: {
 }) =>
   t3Tools.filter(
     (tool) =>
+      (options.captain !== true || CAPTAIN_TOOLS.has(normalizeToolName(tool.name))) &&
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? defaultAgentFeedback) !== "off" ||
         !hiddenWhileFeedbackOff.has(tool.name)) &&
@@ -947,6 +961,7 @@ const buildCodexBase = (
     readonly model: Model;
     readonly keepUserInstructions: boolean;
     readonly effort?: string | undefined;
+    readonly captain?: boolean;
     readonly subagent?: boolean;
     /** The harness runs outside T3, which adds no context to it. */
     readonly outsideClient?: boolean;
@@ -1001,6 +1016,7 @@ const buildCodexBase = (
       browser: options.browserAccess ?? true,
       device: options.deviceAccess ?? true,
       homeWidgets: true,
+      captain: options.captain === true,
     },
   );
   input.push(
@@ -1470,6 +1486,17 @@ export const buildMessages = (sample: Sample) => {
   ];
   const reminders = base.reminders.toSpliced(base.gitStatusAt, 0, reminder(gitStatus(testCase)));
   push("user", ...reminders, ...notes.flatMap((note) => (note ? [reminder(note)] : [])));
+  let briefed = false;
+  const fromUser = (value: string) => {
+    if (role !== "captain") return value;
+    const now = DateTime.makeUnsafe(0);
+    const thread = { captain: { promotedAt: DateTime.formatIso(now) } };
+    const brief = briefed ? "" : captainBrief(thread, [], null, now, null);
+    briefed = true;
+    return [withCaptainNote(value, { role: "user", text: value, createdBy: "user" }, null), brief]
+      .filter(Boolean)
+      .join("\n\n");
+  };
   const toolSearch = findTool(base, "ToolSearch")?.name ?? "ToolSearch";
   let nextId = 0;
   for (const turn of priorTurns) {
@@ -1522,7 +1549,7 @@ export const buildMessages = (sample: Sample) => {
       const failed = sample.priorErrors.has(prior) || FAILED_OUTPUT.test(valueText(replayed));
       push("user", failed ? { ...answer, is_error: true } : answer);
     }
-    if (turn.text) push(turn.role, text(turn.text));
+    if (turn.text) push(turn.role, text(turn.role === "user" ? fromUser(turn.text) : turn.text));
   }
   const requestText =
     testCase.promptContext === undefined
@@ -1544,7 +1571,7 @@ export const buildMessages = (sample: Sample) => {
       : withMessageSenderNote({ createdBy: "agent", creationSource: "mcp", linkedSender }, task);
   };
   if (testCase.prompt !== "")
-    push("user", text(role === "delegated-child" ? childPrompt() : prompt));
+    push("user", text(role === "delegated-child" ? childPrompt() : fromUser(prompt)));
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
   if (native && base.subagentContext) {
     push("user", reminder(`SubagentStart hook additional context: ${base.subagentContext}`));
@@ -3996,6 +4023,7 @@ const main = Effect.gen(function* () {
               model: flags.model,
               keepUserInstructions,
               effort: flags.effort,
+              captain: role === "captain",
               subagent: role === "delegated-child",
               outsideClient: role === "outside-client",
               forge,

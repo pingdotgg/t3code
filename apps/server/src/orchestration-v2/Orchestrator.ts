@@ -2280,6 +2280,8 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
       isOrchestrationV2WorkActive(task.status),
   );
 
+const CAPTAIN_QUESTION_REQUEST_PREFIX = "runtime-request:captain:";
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
@@ -15523,7 +15525,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     ) {
       const projection = yield* projectionStore
-        .getThreadRecords(command.threadId, ["runs", "nodes", "attempts", "providerTurns"])
+        .getThreadRecords(
+          command.threadId,
+          ["runs", "nodes", "attempts", "providerTurns", "runtimeRequests", "turnItems"],
+          {
+            runtimeRequestStatuses: ["pending"],
+            turnItemTypes: ["user_input_request"],
+            turnItemStatuses: ["waiting"],
+          },
+        )
         .pipe(
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
@@ -15544,8 +15554,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: "Cannot ask the user without an active captain turn.",
         });
       }
+      // An identical question keeps its card, which the user may be answering. Only the captain's own
+      // cards count: an agent's native questions can also be answered with a message.
+      const alreadyOpen = projection.turnItems.some(
+        (item) =>
+          item.type === "user_input_request" &&
+          item.requestId.startsWith(CAPTAIN_QUESTION_REQUEST_PREFIX) &&
+          projection.runtimeRequests.some((request) => request.id === item.requestId) &&
+          item.questions.some(
+            ({ question, options }) =>
+              question === command.question &&
+              options.length === command.choices.length &&
+              options.every((option, index) => option.label === command.choices[index]),
+          ),
+      );
+      if (alreadyOpen) return;
       const now = yield* DateTime.now;
-      const requestId = RuntimeRequestId.make(`runtime-request:captain:${command.commandId}`);
+      const requestId = RuntimeRequestId.make(
+        `${CAPTAIN_QUESTION_REQUEST_PREFIX}${command.commandId}`,
+      );
       const nodeId = NodeId.make(`node:captain-question:${command.commandId}`);
       const providerTurnId = providerTurnForRun(projection, run)?.id ?? null;
       const scope = {
@@ -22993,6 +23020,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "queued-run.reorder" ||
           // A group the thread already has changes nothing; a launch claims its command id this way.
           command.type === "thread.group.set" ||
+          // The card of a question that is still open stays as it is.
+          command.type === "captain_question.record" ||
           // A claim released before, or one that no longer matches, changes nothing.
           command.type === "thread.delegated-from.release" ||
           (command.type === "thread.delete" && command.onlyIfUnused === true),
