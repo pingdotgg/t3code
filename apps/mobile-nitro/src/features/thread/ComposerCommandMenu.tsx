@@ -111,6 +111,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { providerWorkspaceSnapshotRefresh } from "../../state/providerWorkspace.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
+import { useThreadSearch } from "../../state/threadList.ts";
 import {
   environmentProjects,
   environmentThreadDetails,
@@ -928,6 +929,13 @@ function MenuPopover(props: {
       link.label,
     ]),
   );
+  // Mounts older settled threads matching the mention, here and on linked machines, which shells
+  // may leave out.
+  const threadSearch = useThreadSearch(
+    trigger.kind === "path" ? [environmentId, ...linkedEnvironments.keys()] : [],
+    pathQuery,
+    { titlesOnly: true },
+  );
   const results: CommandItem[] =
     trigger.kind === "slash-command"
       ? slashItems({
@@ -1005,7 +1013,11 @@ function MenuPopover(props: {
   const { items, trigger: settledTrigger } = settleComposerSearch({
     trigger,
     results,
-    isPending: pathSearch.isPending,
+    // Found threads reach `shells` only by the time their search has settled.
+    isPending:
+      pathSearch.isPending ||
+      threadSearch.isPending ||
+      (threadSearch.query !== "" && !threadSearch.isSettled),
   });
   const { onSettle } = props;
   // Search results from the server decide whether text typed past a space is still a name.
