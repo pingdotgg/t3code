@@ -55,6 +55,8 @@
     "./ascii-digits": "./src/asciiDigits.ts",
     "./localized-digits": "./src/localizedDigits.ts",
     "./typed-text": "./src/typedText.ts",
+    "./clock-format": "./src/clockFormat.ts",
+    "./state/thread-confirmations": "./src/state/threadConfirmations.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./color-picker": "./src/colorPicker.ts",
     "./hex-color": "./src/hexColor.ts",

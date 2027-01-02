@@ -1,3 +1,4 @@
+import { readPreferences } from "../state/preferences.ts";
 import { useAtomValue } from "@effect/atom-react";
 import { sameChangeRequestRoute } from "@t3tools/client-runtime/change-request-routes";
 import {
@@ -732,10 +733,20 @@ export function recordRootNavigationState(): void {
   }
 
   const activeRoutes = tabs?.routes[tabs.index ?? 0]?.state?.routes ?? [];
-  t3Platform().setForegroundSuppressedDeepLink(threadDeepLinkOnScreen(activeRoutes));
+  threadPathOnScreen = threadDeepLinkOnScreen(activeRoutes);
+  applyForegroundSuppression();
 
   resolvePendingNewTaskPromptLink(promptLinkNav);
   resolvePendingThreadPromptLink(isThreadOnActiveStack);
+}
+
+let threadPathOnScreen: string | undefined;
+
+/** Keeps the thread on screen from alerting, or every thread while In-app notifications is off. */
+export function applyForegroundSuppression(): void {
+  t3Platform().setForegroundSuppressedDeepLink(
+    readPreferences().inAppNotificationsEnabled ? threadPathOnScreen : "*",
+  );
 }
 
 let installed = false;
