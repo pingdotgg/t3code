@@ -419,20 +419,13 @@ const SEARCH_TARGET_KEYS = [
   "root",
 ] as const;
 
-function firstInputString(
+function firstNonBlankInput(
   record: Record<string, unknown> | undefined,
   keys: readonly string[],
 ): string | undefined {
-  if (!record) {
-    return undefined;
-  }
-  for (const key of keys) {
-    const value = asTrimmedString(record[key]);
-    if (value) {
-      return value;
-    }
-  }
-  return undefined;
+  return keys
+    .map((key) => record?.[key])
+    .find((value): value is string => typeof value === "string" && value.trim().length > 0);
 }
 
 function searchInputRecord(
@@ -455,9 +448,9 @@ function searchTargetName(value: string | undefined): string | undefined {
 export function searchToolLabelParts(data: Record<string, unknown> | undefined) {
   const input = searchInputRecord(data);
   return {
-    query: firstInputString(input, SEARCH_QUERY_KEYS),
-    glob: firstInputString(input, SEARCH_GLOB_KEYS),
-    target: searchTargetName(firstInputString(input, SEARCH_TARGET_KEYS)),
+    query: firstNonBlankInput(input, SEARCH_QUERY_KEYS)?.trim(),
+    glob: firstNonBlankInput(input, SEARCH_GLOB_KEYS)?.trim(),
+    target: searchTargetName(firstNonBlankInput(input, SEARCH_TARGET_KEYS)),
   };
 }
 
@@ -485,12 +478,11 @@ export function formatSearchToolLabel(
 }
 
 export function formatReadToolLabel(path: string, extraCount = 0): string {
-  const trimmed = path.trim();
   const suffix = extraCount > 0 ? ` +${extraCount} more` : "";
-  if (!trimmed) {
+  if (!path.trim()) {
     return `Read file${suffix}`;
   }
-  return `Read ${trimmed}${suffix}`;
+  return `Read ${path}${suffix}`;
 }
 
 export interface ToolActivityPresentationInput {

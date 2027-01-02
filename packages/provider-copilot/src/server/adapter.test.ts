@@ -674,6 +674,7 @@ describe("CopilotAdapter", () => {
               call("edit", { path: file });
               call("apply_patch", {}, { fileEdits: [{ kind: "edit", path: file }] });
               call("grep", { pattern: "x", path: file }, { result: { content: "match" } });
+              call("view", { path: file });
               call(
                 "make_image",
                 {},
@@ -699,6 +700,14 @@ describe("CopilotAdapter", () => {
                   : [],
             ),
             [file, file, file],
+          );
+          assert.equal(
+            items.find((item) => item.type === "file_search")?.title,
+            `Searched x in ${file}`,
+          );
+          assert.equal(
+            items.find((item) => item.type === "dynamic_tool" && item.toolName === "Read")?.title,
+            `Read ${file}`,
           );
           const reply = items.find((item) => item.type === "assistant_message");
           assert.include(reply?.text, image);

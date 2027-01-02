@@ -156,6 +156,28 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it("keeps edge spaces of the path in read and search labels", () => {
+  const read: OrchestrationV2TurnItem = {
+    ...base("read", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    title: "Read  a.ts ",
+    toolName: "Read",
+    input: { path: " a.ts " },
+  };
+  const search: OrchestrationV2TurnItem = {
+    ...base("search", "2026-08-29T00:00:01.000Z", 2),
+    type: "file_search",
+    title: "Searched x in  src ",
+    pattern: "x",
+  };
+  const labels = buildThreadFeed([projected(read, 0), projected(search, 1)]).flatMap((entry) =>
+    entry.type === "activity-group"
+      ? entry.activities.map(({ workEntry }) => workEntryRowLabel(workEntry))
+      : [],
+  );
+  expect(labels).toEqual(["Read  a.ts ", "Searched x in  src "]);
+});
+
 it("finds text an agent sent with send_to_user by its item id", () => {
   const item: OrchestrationV2TurnItem = {
     ...base("sent-draft", "2026-08-29T00:00:00.000Z", 1),

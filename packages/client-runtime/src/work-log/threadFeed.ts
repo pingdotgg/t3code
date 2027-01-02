@@ -573,9 +573,12 @@ function isUserInputActivityGroup(entry: ThreadFeedActivityGroup): boolean {
   return entry.activities.some((activity) => activity.workEntry.questionAnswer !== undefined);
 }
 
+function capitalizeFirst(value: string): string {
+  return `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+}
+
 function capitalizePhrase(value: string): string {
-  const trimmed = value.trim();
-  return trimmed.length === 0 ? value : `${trimmed.charAt(0).toUpperCase()}${trimmed.slice(1)}`;
+  return capitalizeFirst(value.trim()) || value;
 }
 
 function memoizeValue<T>(build: () => T): () => T {
@@ -773,6 +776,8 @@ function itemSummary(
       : undefined) ?? item.title?.trim();
   if (item.type === "subagent")
     return formatSubagentDisplayTitle(title || resolve(msg("Subagent")));
+  // A search title can end in the searched path, whose edge spaces are part of its name.
+  if (title && item.type === "file_search" && item.title) return capitalizeFirst(item.title);
   if (title) return toolPresentation?.displayName ?? capitalizePhrase(title);
   switch (item.type) {
     case "reasoning":
@@ -792,9 +797,7 @@ function itemSummary(
           )
         : resolve(msg`Changed ${{ fileName: item.fileName }}`);
     case "file_search":
-      return (
-        item.title?.trim() || formatSearchToolLabel(item, resolve) || resolve(msg("Searched files"))
-      );
+      return formatSearchToolLabel(item, resolve) || resolve(msg("Searched files"));
     case "web_search":
       return resolve(msg("Searched the web"));
     case "approval_request":

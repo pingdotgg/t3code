@@ -442,7 +442,11 @@ function projectedWorkEntry(
     case "file_search":
       return {
         ...common,
-        label: title ?? formatSearchToolLabel(item, resolve) ?? resolve(msg("Searched files")),
+        // The title can end in the searched path, whose edge spaces are part of its name.
+        label:
+          (title && item.title) ??
+          formatSearchToolLabel(item, resolve) ??
+          resolve(msg("Searched files")),
         ...(item.pattern ? { detail: item.pattern } : {}),
         toolTitle: title ?? resolve(msg({ context: "noun, a tool title" })`File search`),
         toolData: item,

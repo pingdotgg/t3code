@@ -37,6 +37,7 @@ import {
   deriveMessagesTimelineRowsWithState,
   type MessagesTimelineRow,
   workEntryDisplayLabel,
+  workEntryReadOutput,
   workEntryIsVisibleInGroup,
 } from "./MessagesTimeline.logic";
 
@@ -151,6 +152,54 @@ describe("deriveMessagesTimelineRows", () => {
       expect(approvalOnlyRows.some((row) => row.kind === "thinking")).toBe(false);
     },
   );
+
+  it("keeps edge spaces of the path in read and search labels", () => {
+    const fixture = makeStreamingTimelineFixture();
+    const common = {
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      startedAt: DateTime.makeUnsafe(fixture.time(1)),
+      completedAt: DateTime.makeUnsafe(fixture.time(1)),
+      updatedAt: DateTime.makeUnsafe(fixture.time(1)),
+      status: "completed" as const,
+    };
+    const items: OrchestrationV2ProjectedTurnItem["item"][] = [
+      {
+        ...common,
+        id: TurnItemId.make("read"),
+        type: "dynamic_tool",
+        title: "Read  a.ts ",
+        toolName: "Read",
+        input: { path: " a.ts " },
+      },
+      {
+        ...common,
+        id: TurnItemId.make("search"),
+        type: "file_search",
+        title: "Searched x in  src ",
+        pattern: "x",
+      },
+    ];
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item) => ({
+        ...fixture.visibleTurnItems[0]!,
+        sourceItemId: item.id,
+        item,
+      })),
+      optimisticMessages: [],
+    }).flatMap((entry) => (entry.kind === "work" ? [entry.entry] : []));
+    expect(entries.map((entry) => workEntryDisplayLabel(entry, "/repo"))).toEqual([
+      "Read repo/ a.ts ",
+      "Searched x in  src ",
+    ]);
+    expect(workEntryReadOutput(entries[0]!, "/repo")).toBe("/repo/ a.ts ");
+  });
 
   it.each(["running", "completed", "superseded"] as const)(
     "keeps system notices visible as non-failing warnings through %s work",
