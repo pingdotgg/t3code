@@ -1257,6 +1257,15 @@ describe("extractMcpToolCallIdentity", () => {
         `grep -n '<<EOF' run.sh\n${call} html_render '{"path":"/tmp/p.html"}'`,
         { ...render, input: page },
       ],
+      [
+        "'{}' | & $env:T3_ACP_MCP_CALL orchestrator_capabilities -",
+        { server: "t3-code", tool: "orchestrator_capabilities" },
+      ],
+      ['echo {} | "%T3_ACP_MCP_CALL%" html_render -', render],
+      [
+        `& "C:\\Users\\Jo Doe\\.t3\\acp\\acp-mcp-call.cmd" html_render '{"path":"C:/p.html"}'`,
+        { ...render, input: { path: "C:/p.html" } },
+      ],
       ['grep -c "acp-mcp-call" notes.txt', undefined],
       ['grep -n "acp-mcp-call html_render" README.md', undefined],
       [
