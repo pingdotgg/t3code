@@ -253,7 +253,7 @@ describe("SettingsServerControlsRouteScreen", () => {
     await act(async () => compaction.click());
     expect(mocks.updateSettings.mock.calls).toEqual(
       mocks.targets.map(({ environmentId }) => [
-        { environmentId, input: { patch: { externalBrowsersEnabled: true } } },
+        { environmentId, input: { patch: { backgroundCompactionEnabled: true } } },
       ]),
     );
     expect(mocks.alert).toHaveBeenCalledOnce();
