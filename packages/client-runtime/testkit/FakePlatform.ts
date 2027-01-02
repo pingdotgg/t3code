@@ -336,7 +336,8 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
             }
-            (options?.connectOnly === true ? unlistedEnvs : removedEnvs).add(environmentId);
+            if (options?.connectOnly === true) unlistedEnvs.add(environmentId);
+            else if (options?.recordRemoval !== false) removedEnvs.add(environmentId);
           }),
           setEnabled: (environmentId, enabled) =>
             Effect.sync(() => {
