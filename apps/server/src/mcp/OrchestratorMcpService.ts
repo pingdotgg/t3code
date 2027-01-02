@@ -3204,6 +3204,18 @@ const make = Effect.gen(function* () {
     return task;
   });
 
+  /** For a linked captain: the takeover the thread is under now, so it learns when it lost one. */
+  const captainClaimFor = Effect.fnUntraced(function* (
+    scope: McpInvocationScope,
+    threadId: ThreadId,
+  ) {
+    if (scope.client?.linked !== true) return {};
+    const shell = yield* threadManagement
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(() => failure("orchestration_error", "The thread could not be read.")));
+    return { captainClaimId: shell?.delegatedFrom?.claimId ?? null };
+  });
+
   return OrchestratorMcpService.of({
     scheduleTask: Effect.fn("OrchestratorMcpService.scheduleTask")(function* (scope, input) {
       const { parent, limits } = yield* loadCaller(scope, ["runs"]);
@@ -4984,6 +4996,7 @@ const make = Effect.gen(function* () {
         status: result.run.status,
         delivery: result.delivery,
         ...(result.read === undefined ? {} : { read: result.read }),
+        ...(yield* captainClaimFor(scope, input.threadId)),
         // Fresh and result-asking sends always wait for their own turn, so nothing can deliver them sooner.
         ...(input.mode === "queue" &&
         !input.freshContext &&
@@ -5120,9 +5133,21 @@ const make = Effect.gen(function* () {
             }),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
         ...(failureCode == null ? {} : { failureCode }),
+        ...(yield* captainClaimFor(scope, input.threadId)),
       } satisfies OrchestratorMcpThreadWaitResult;
     }),
     interruptThread: Effect.fn("OrchestratorMcpService.interruptThread")(function* (scope, input) {
+      // A linked captain's stop for a thread its user has taken back stops nothing.
+      if (
+        scope.captainClaimId !== undefined &&
+        (yield* captainClaimFor(scope, input.threadId)).captainClaimId !== scope.captainClaimId
+      ) {
+        return {
+          threadId: input.threadId,
+          runId: null,
+          status: "claim_released",
+        } satisfies OrchestratorMcpThreadInterruptResult;
+      }
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread, scope.client);
