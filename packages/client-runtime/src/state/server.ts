@@ -1148,6 +1148,15 @@ export function createServerEnvironmentAtoms<R, E>(
   const configProjectionStreamFamily = Atom.family((environmentId: EnvironmentId) =>
     groupUpdates(configProjectionSourceFamily(environmentId)),
   );
+  /**
+   * True once the cached config read is visible through `configValueAtom`, including when nothing
+   * was saved or the read failed. Follows `groupUpdates`, unlike `configCacheReadAtom`.
+   */
+  const configLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) => !AsyncResult.isInitial(get(configProjectionStreamFamily(environmentId))),
+    ).pipe(Atom.withLabel(`environment-data:server:config-loaded:${environmentId}`)),
+  );
   const configProjectionFamily = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const current = get(configProjectionStreamFamily(environmentId));
@@ -1646,6 +1655,7 @@ export function createServerEnvironmentAtoms<R, E>(
   return {
     configValueAtom,
     configCacheReadAtom,
+    configLoadedAtom,
     skillMentionsAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",

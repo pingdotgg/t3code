@@ -46,6 +46,7 @@ import {
   withFetchedWorkspaceSnapshots,
 } from "./environmentServers.ts";
 import * as EnvironmentServers from "./environmentServers.ts";
+import { groupUpdatesIn, publishWaitingUpdates } from "./groupedUpdates.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import type { ServerConfigProjection } from "./serverConfigProjection.ts";
 
@@ -141,6 +142,124 @@ it.effect("hides tagged threads from the first read, before an environment's con
     expect(yield* Queue.take(reopened.seen)).toEqual(["secret", "work"]);
     reopened.registry.dispose();
   }),
+);
+
+it.effect(
+  "configLoadedAtom waits for grouped cached config delivery and settles when empty or failed",
+  () =>
+    Effect.gen(function* () {
+      const emptyEnvId = EnvironmentId.make("environment-empty");
+      const cachedGate = yield* Deferred.make<Option.Option<ServerConfigProjection>>();
+      const emptyGate = yield* Deferred.make<Option.Option<ServerConfigProjection>>();
+      const runtime = Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentServers.EnvironmentServers, {
+            projection: (id: EnvironmentId) =>
+              Stream.fromEffect(Deferred.await(id === ENVIRONMENT_ID ? cachedGate : emptyGate)),
+            workspaceSnapshots: () => Stream.empty,
+          } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
+          registryOf(yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(new Map())),
+          cacheOf({}),
+        ),
+      );
+      const atoms = createServerEnvironmentAtoms(runtime, {
+        initialConfigValueAtom: () => Atom.make(null),
+      });
+      const registry = AtomRegistry.make();
+      groupUpdatesIn(registry);
+      try {
+        const cacheRead = yield* Queue.unbounded<boolean>();
+        const unsubCached = registry.subscribe(
+          atoms.configCacheReadAtom(ENVIRONMENT_ID),
+          (read) => Queue.offerUnsafe(cacheRead, read),
+          { immediate: true },
+        );
+        const unmountCachedLoaded = registry.mount(atoms.configLoadedAtom(ENVIRONMENT_ID));
+        const unmountCachedValue = registry.mount(atoms.configValueAtom(ENVIRONMENT_ID));
+        const emptyRead = yield* Queue.unbounded<boolean>();
+        const unsubEmpty = registry.subscribe(
+          atoms.configCacheReadAtom(emptyEnvId),
+          (read) => Queue.offerUnsafe(emptyRead, read),
+          { immediate: true },
+        );
+        const unmountEmptyLoaded = registry.mount(atoms.configLoadedAtom(emptyEnvId));
+
+        expect(yield* Queue.take(cacheRead)).toBe(false);
+        expect(yield* Queue.take(emptyRead)).toBe(false);
+        expect(registry.get(atoms.configLoadedAtom(ENVIRONMENT_ID))).toBe(false);
+        expect(registry.get(atoms.configLoadedAtom(emptyEnvId))).toBe(false);
+
+        const cachedConfig = {
+          ...CONFIG,
+          scratchWorkspaceRoot: "/scratch",
+        } as unknown as ServerConfig;
+        yield* Deferred.succeed(
+          cachedGate,
+          Option.some({
+            config: cachedConfig,
+            latestEvent: snapshotEvent(cachedConfig),
+            source: "cache" as const,
+          }),
+        );
+        expect(yield* Queue.take(cacheRead)).toBe(true);
+        // While groupUpdates still buffers the projection, configLoadedAtom stays in sync with configValueAtom.
+        expect(registry.get(atoms.configValueAtom(ENVIRONMENT_ID))).toBeNull();
+        expect(registry.get(atoms.configLoadedAtom(ENVIRONMENT_ID))).toBe(false);
+
+        publishWaitingUpdates();
+        expect(registry.get(atoms.configLoadedAtom(ENVIRONMENT_ID))).toBe(true);
+        expect(registry.get(atoms.configValueAtom(ENVIRONMENT_ID))?.scratchWorkspaceRoot).toBe(
+          "/scratch",
+        );
+
+        // An environment with nothing cached (or a failed load caught to Option.none) still settles.
+        yield* Deferred.succeed(emptyGate, Option.none());
+        expect(yield* Queue.take(emptyRead)).toBe(true);
+        publishWaitingUpdates();
+        expect(registry.get(atoms.configLoadedAtom(emptyEnvId))).toBe(true);
+        expect(registry.get(atoms.configValueAtom(emptyEnvId))).toBeNull();
+
+        unsubCached();
+        unmountCachedLoaded();
+        unmountCachedValue();
+        unsubEmpty();
+        unmountEmptyLoaded();
+      } finally {
+        registry.dispose();
+      }
+
+      // A failing cache read in makeEnvironmentServerConfigState also settles as Option.none.
+      const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(
+        new Map([[ENVIRONMENT_ID, {}]]),
+      );
+      const scope = yield* Scope.make();
+      try {
+        const state = yield* EnvironmentServers.makeEnvironmentServerConfigState({}).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, {
+            target: { environmentId: ENVIRONMENT_ID },
+            session: yield* SubscriptionRef.make(Option.none()),
+          } as never),
+          Effect.provide(
+            Layer.mergeAll(
+              registryOf(entries),
+              cacheOf({
+                loadServerConfig: () =>
+                  Effect.fail(
+                    new Persistence.ConnectionPersistenceError({
+                      operation: "load-server-config",
+                      message: "corrupt cache",
+                    }),
+                  ),
+              }),
+            ),
+          ),
+          Scope.provide(scope),
+        );
+        expect(yield* SubscriptionRef.get(state)).toEqual(Option.none());
+      } finally {
+        yield* Scope.close(scope, Exit.void);
+      }
+    }),
 );
 
 it.effect("does not save the config of an environment that was removed", () =>

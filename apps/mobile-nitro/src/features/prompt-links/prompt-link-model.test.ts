@@ -1,4 +1,17 @@
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+} from "@t3tools/client-runtime/connection";
+import { createPendingNewTaskPromptLink } from "@t3tools/client-runtime/prompt-links";
+import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
+import * as Option from "effect/Option";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import {
   latestThreadEnvironmentIds,
@@ -69,5 +82,119 @@ describe("prompt-link-model", () => {
       pending: null,
       resolve: "p",
     });
+  });
+
+  it("waits for offline cached configs on scratch links, resolves empty loads, and keeps repo links immediate", () => {
+    const environmentId = EnvironmentId.make("offline-nitro");
+    const scratchRoot = "/scratch/no-project";
+    const snapshotAtom = Atom.family((_id: EnvironmentId) =>
+      Atom.make<OrchestrationV2ShellSnapshot | null>({
+        schemaVersion: 1,
+        snapshotSequence: 1,
+        projects: [
+          {
+            id: ProjectId.make("scratch-proj"),
+            title: "No project",
+            workspaceRoot: scratchRoot,
+            defaultModelSelection: null,
+            scripts: [],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+            archivedAt: null,
+          },
+        ],
+        threads: [],
+        archivedThreads: [],
+      }),
+    );
+    const configAtom = Atom.family((_id: EnvironmentId) =>
+      Atom.make<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>(null),
+    );
+    const configLoadedAtom = Atom.family((_id: EnvironmentId) => Atom.make(false));
+    const catalogValueAtom = Atom.make({
+      isReady: true,
+      entries: new Map([
+        [
+          environmentId,
+          {
+            target: new PrimaryConnectionTarget({
+              environmentId,
+              label: "Offline",
+              httpBaseUrl: "https://offline.example.test",
+              wsBaseUrl: "wss://offline.example.test",
+            }),
+            profile: Option.none(),
+            enabled: true,
+          },
+        ],
+      ]),
+    });
+    const connectionStateAtom = Atom.family((_id: EnvironmentId) =>
+      Atom.make(AsyncResult.success(AVAILABLE_CONNECTION_STATE)),
+    );
+    const projects = createEnvironmentProjectAtoms({
+      catalogValueAtom,
+      snapshotAtom,
+      serverConfigValueAtom: configAtom,
+      serverConfigLoadedAtom: configLoadedAtom,
+      connectionStateAtom,
+    });
+    const shellsSettledAtom = Atom.make(true);
+    const registry = AtomRegistry.make();
+    try {
+      const pending = createPendingNewTaskPromptLink({
+        registry,
+        shellsSettledAtom,
+        offlineScratchReadyAtom: projects.offlineScratchProjectsReadyAtom,
+      });
+      const resolved: string[] = [];
+      let focused = true;
+      const advance = () => {
+        const next = pending.step(focused, advance);
+        if (next !== null) resolved.push(next);
+      };
+
+      // Non-scratch links do not wait for offline cached configs.
+      pending.take("prompt=Check&repo=pingdotgg%2Ft3code");
+      advance();
+      expect(resolved).toEqual(["prompt=Check&repo=pingdotgg%2Ft3code"]);
+
+      // A scratch link waits while cached config load is pending, and a newer link replaces it.
+      pending.take("prompt=Older");
+      advance();
+      pending.take("prompt=Cached");
+      advance();
+      expect(resolved).toEqual(["prompt=Check&repo=pingdotgg%2Ft3code"]);
+
+      registry.set(configAtom(environmentId), { scratchWorkspaceRoot: scratchRoot });
+      registry.set(configLoadedAtom(environmentId), true);
+      expect(resolved).toEqual(["prompt=Check&repo=pingdotgg%2Ft3code", "prompt=Cached"]);
+      expect(registry.get(projects.offlineScratchProjectsAtom).get(environmentId)?.isScratch).toBe(
+        true,
+      );
+
+      // A finished load with nothing cached resolves instead of hanging, and leaving drops the link.
+      registry.set(configAtom(environmentId), null);
+      registry.set(configLoadedAtom(environmentId), false);
+      pending.take("prompt=Empty+cache");
+      advance();
+      expect(resolved).toHaveLength(2);
+      registry.set(configLoadedAtom(environmentId), true);
+      expect(resolved).toEqual([
+        "prompt=Check&repo=pingdotgg%2Ft3code",
+        "prompt=Cached",
+        "prompt=Empty+cache",
+      ]);
+
+      registry.set(configLoadedAtom(environmentId), false);
+      pending.take("prompt=Dropped");
+      advance();
+      focused = false;
+      advance();
+      registry.set(configLoadedAtom(environmentId), true);
+      expect(resolved).toHaveLength(3);
+    } finally {
+      registry.dispose();
+    }
   });
 });

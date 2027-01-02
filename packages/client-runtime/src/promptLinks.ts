@@ -11,12 +11,15 @@ import type {
 import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
 import type * as AsyncResult from "effect/reactivity/AsyncResult";
-import type {
-  NewThreadLink,
-  PromptLinkPullRequest,
-  PromptLinkRepository,
-  PromptLinkResult,
-  PromptLinkSourceControl,
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import {
+  readPrompt,
+  type NewThreadLink,
+  type PromptLinkPullRequest,
+  type PromptLinkRepository,
+  type PromptLinkResult,
+  type PromptLinkSourceControl,
 } from "@t3tools/shared/promptLinks";
 import {
   type PromptLinkFormatOptions,
@@ -250,6 +253,94 @@ export function parseNewThreadLink(
   options: PromptLinkFormatOptions & PromptLinkHosts = {},
 ): PromptLinkResult<NewThreadLink> {
   return parseNewThreadLinkWith(search, promptLinkSourceControl(options), resolve, options);
+}
+
+/** Whether a `/new` prompt link opens a "No project" draft directly instead of matching a repo or PR. */
+export function newThreadLinkNeedsScratchProject(search: string): boolean {
+  const params = new URLSearchParams(search);
+  if (params.has("pr") || params.has("repo")) return false;
+  const prompt = readPrompt(params);
+  return prompt.ok && prompt.value !== null;
+}
+
+/**
+ * Holds a pending `/new` prompt link until its screen is focused and the state it needs has
+ * settled. Links that open a "No project" draft also wait for disconnected environments' cached
+ * server configs to finish loading; repo and PR links keep waiting only for shells to settle.
+ */
+export function createPendingNewTaskPromptLink(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly shellsSettledAtom: Atom.Atom<boolean>;
+  readonly offlineScratchReadyAtom: Atom.Atom<boolean>;
+  readonly label?: string;
+}) {
+  const scratchReadyAtom = Atom.make((get) => {
+    // Read both so cached config loads start while shells are still settling.
+    const shellsSettled = get(input.shellsSettledAtom);
+    const offlineScratchReady = get(input.offlineScratchReadyAtom);
+    return shellsSettled && offlineScratchReady;
+  }).pipe(Atom.withLabel(input.label ?? "prompt-link-scratch-ready"));
+
+  const readyAtomFor = (search: string) =>
+    newThreadLinkNeedsScratchProject(search) ? scratchReadyAtom : input.shellsSettledAtom;
+
+  let pending: string | null = null;
+  let waitingAtom: Atom.Atom<boolean> | null = null;
+  let stopWaiting: (() => void) | null = null;
+  let onReadyCallback: (() => void) | null = null;
+
+  const clearWait = () => {
+    stopWaiting?.();
+    stopWaiting = null;
+    waitingAtom = null;
+    onReadyCallback = null;
+  };
+
+  const drop = () => {
+    pending = null;
+    clearWait();
+  };
+
+  const subscribe = (atom: Atom.Atom<boolean>, onReady: () => void) => {
+    onReadyCallback = onReady;
+    if (waitingAtom === atom && stopWaiting !== null) return;
+    stopWaiting?.();
+    waitingAtom = atom;
+    stopWaiting = input.registry.subscribe(atom, (ready) => {
+      if (ready) onReadyCallback?.();
+    });
+  };
+
+  return {
+    scratchReadyAtom,
+    hasPending: () => pending !== null,
+    take: (search: string, options?: { readonly keepWaiting?: boolean }) => {
+      const wasWaiting = options?.keepWaiting === true && stopWaiting !== null;
+      const savedOnReady = wasWaiting ? onReadyCallback : null;
+      if (!wasWaiting) clearWait();
+      pending = search;
+      if (savedOnReady !== null) {
+        const atom = readyAtomFor(search);
+        subscribe(atom, savedOnReady);
+        if (input.registry.get(atom)) queueMicrotask(() => onReadyCallback?.());
+      }
+    },
+    step: (screenOnStack: boolean, onReady: () => void): string | null => {
+      if (pending === null) return null;
+      if (!screenOnStack) {
+        drop();
+        return null;
+      }
+      const atom = readyAtomFor(pending);
+      if (input.registry.get(atom)) {
+        const resolved = pending;
+        drop();
+        return resolved;
+      }
+      subscribe(atom, onReady);
+      return null;
+    },
+  };
 }
 
 // GitCafe syncs a repository two-way with GitHub under the same path, so a checkout cloned from

@@ -41,6 +41,7 @@ export function createEnvironmentProjectAtoms(input: {
   readonly serverConfigValueAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<Pick<ServerConfig, "scratchWorkspaceRoot"> | null>;
+  readonly serverConfigLoadedAtom?: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
   readonly connectionStateAtom?: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<AsyncResult.AsyncResult<SupervisorConnectionState, unknown>>;
@@ -193,6 +194,24 @@ export function createEnvironmentProjectAtoms(input: {
     return previousOfflineScratch;
   }).pipe(Atom.withLabel("environment-offline-scratch-projects"));
 
+  /**
+   * True once every enabled disconnected environment has finished loading its cached server
+   * config (including when nothing was saved or loading failed), so `offlineScratchProjectsAtom`
+   * will not miss a cached scratch project.
+   */
+  const offlineScratchProjectsReadyAtom = Atom.make((get) => {
+    const catalog = get(input.catalogValueAtom);
+    if (!catalog.isReady) return false;
+    if (!input.serverConfigLoadedAtom) return true;
+    // Read every disconnected environment so their cached config loads run in parallel.
+    let allLoaded = true;
+    for (const environmentId of enabledEnvironmentIds(catalog)) {
+      if (!get(disconnectedAtom(environmentId))) continue;
+      if (!get(input.serverConfigLoadedAtom(environmentId))) allLoaded = false;
+    }
+    return allLoaded;
+  }).pipe(Atom.withLabel("environment-offline-scratch-projects-ready"));
+
   const projectConfigsReadyAtom = Atom.make((get) => {
     const catalog = get(input.catalogValueAtom);
     if (!catalog.isReady) return false;
@@ -213,6 +232,7 @@ export function createEnvironmentProjectAtoms(input: {
     projectConfigsReadyAtom,
     cachedScratchProjectAtom,
     offlineScratchProjectsAtom,
+    offlineScratchProjectsReadyAtom,
     projectAtom: (ref: ScopedProjectRef) => projectAtomFamily(projectKey(ref)),
   };
 }

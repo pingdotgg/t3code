@@ -10,6 +10,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
+  serverConfigLoadedAtom: serverEnvironment.configLoadedAtom,
   connectionStateAtom: environmentCatalog.stateAtom,
 });
 export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {

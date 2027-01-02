@@ -35,6 +35,7 @@ function makeHarness(withConfig = true) {
   const configAtom = Atom.family((_environmentId: EnvironmentId) =>
     Atom.make<(Pick<ServerConfig, "scratchWorkspaceRoot"> & { revision?: number }) | null>(null),
   );
+  const configLoadedAtom = Atom.family((_environmentId: EnvironmentId) => Atom.make(false));
   const catalogValueAtom = Atom.make({
     isReady: true,
     entries: new Map(
@@ -60,12 +61,15 @@ function makeHarness(withConfig = true) {
     connectionStateAtom: connectionAtom,
     catalogValueAtom,
     snapshotAtom,
-    ...(withConfig ? { serverConfigValueAtom: configAtom } : {}),
+    ...(withConfig
+      ? { serverConfigValueAtom: configAtom, serverConfigLoadedAtom: configLoadedAtom }
+      : {}),
   });
   return {
     registry: AtomRegistry.make(),
     projects,
     configAtom,
+    configLoadedAtom,
     connectionAtom,
     snapshotAtom,
     catalogValueAtom,
@@ -134,6 +138,51 @@ describe("project scratch identity", () => {
         })),
       });
       expect(registry.get(projects.offlineScratchProjectsAtom).size).toBe(0);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("tracks cached config load completion for enabled disconnected environments only", () => {
+    const { registry, projects, configAtom, configLoadedAtom, connectionAtom, catalogValueAtom } =
+      makeHarness();
+    try {
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
+
+      // A connected environment does not hold offline scratch readiness.
+      registry.set(
+        connectionAtom(remoteEnvironmentId),
+        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
+      );
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
+
+      // Finishing the disconnected environment's load with a cached scratch project makes it ready.
+      registry.set(configAtom(environmentId), { scratchWorkspaceRoot: v2Project.workspaceRoot });
+      registry.set(configLoadedAtom(environmentId), true);
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
+      expect(registry.get(projects.offlineScratchProjectsAtom).get(environmentId)).toMatchObject({
+        id: v2Project.id,
+        isScratch: true,
+      });
+
+      // Another disconnected environment holds readiness until its load finishes, even with no config.
+      registry.set(
+        connectionAtom(remoteEnvironmentId),
+        AsyncResult.success(AVAILABLE_CONNECTION_STATE),
+      );
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
+      registry.set(configLoadedAtom(remoteEnvironmentId), true);
+      expect(registry.get(configAtom(remoteEnvironmentId))).toBeNull();
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
+
+      // A disabled disconnected environment whose load is still pending does not hold readiness.
+      registry.set(configLoadedAtom(remoteEnvironmentId), false);
+      const catalog = registry.get(catalogValueAtom);
+      const entries = new Map(catalog.entries);
+      const remoteEntry = entries.get(remoteEnvironmentId)!;
+      entries.set(remoteEnvironmentId, { ...remoteEntry, enabled: false });
+      registry.set(catalogValueAtom, { ...catalog, entries });
+      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
     } finally {
       registry.dispose();
     }
