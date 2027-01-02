@@ -4835,8 +4835,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         );
         if (routed.handled) return true;
         const paste = routed.paste;
-        if (composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData)))
-          return true;
+        const promptBeforeFold = promptRef.current;
         const promptLength = promptRef.current.length;
         if (
           !paste.hasCopiedContext &&
@@ -4845,9 +4844,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             end: promptLength,
           })
         ) {
-          focusComposer();
+          if (promptRef.current === promptBeforeFold) focusComposer();
           return true;
         }
+        if (
+          !paste.hasCopiedContext &&
+          composerEditorRef.current?.pasteAtCodeBlockEnd(readPastedPlainText(clipboardData))
+        )
+          return true;
         return insertComposerTextAtEndStable(paste.text, { clipboardPaste: paste });
       },
       citeAssistantText: (citation, sourceAnchor) =>
