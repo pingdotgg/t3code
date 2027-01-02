@@ -77,7 +77,6 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
-import { ScrollArea } from "../ui/scroll-area";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { AppRouteModal, AppRouteModalClose } from "../AppRouteModal";
 import { Skeleton } from "../ui/skeleton";
@@ -551,7 +550,11 @@ export function UsagePage() {
           <AppRouteModalClose />
         </header>
 
-        <ScrollArea className="min-h-0 flex-1" observeContent>
+        {/* Keep the thumb moving with compositor scrolling while JS is busy. */}
+        <div
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring scrollbar-thumb-(--app-scrollbar-thumb) scrollbar-track-transparent scrollbar-thin sm:mb-3"
+        >
           <WorkspacePageContainer width="wide">
             {accessPrompts.length > 0 ? (
               <UsageAccessQuestion prompts={accessPrompts} />
@@ -600,7 +603,7 @@ export function UsagePage() {
               />
             )}
           </WorkspacePageContainer>
-        </ScrollArea>
+        </div>
       </div>
       {showingLimits ? null : (
         <UsageModelDialogHost
