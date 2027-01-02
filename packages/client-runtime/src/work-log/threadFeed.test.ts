@@ -156,7 +156,7 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
-it("keeps edge spaces of the path in read and search labels", () => {
+it("keeps the spaces of a path in grouped, lone and live row labels", () => {
   const read: OrchestrationV2TurnItem = {
     ...base("read", "2026-08-29T00:00:00.000Z", 1),
     type: "dynamic_tool",
@@ -170,12 +170,50 @@ it("keeps edge spaces of the path in read and search labels", () => {
     title: "Searched x in  src ",
     pattern: "x",
   };
-  const labels = buildThreadFeed([projected(read, 0), projected(search, 1)]).flatMap((entry) =>
-    entry.type === "activity-group"
-      ? entry.activities.map(({ workEntry }) => workEntryRowLabel(workEntry))
-      : [],
+  const edit: OrchestrationV2TurnItem = {
+    ...base("edit", "2026-08-29T00:00:02.000Z", 3),
+    type: "file_change",
+    fileName: " a  b.ts ",
+    operation: "edit",
+  };
+  const patch: OrchestrationV2TurnItem = {
+    ...base("patch", "2026-08-29T00:00:03.000Z", 4),
+    type: "file_change",
+    fileName: " a  b.ts ",
+  };
+  const activitiesOf = (feed: ReadonlyArray<ThreadFeedEntry>) =>
+    feed.flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []));
+  const grouped = buildThreadFeed(
+    [read, search, edit, patch].map((item, index) => projected(item, index)),
   );
-  expect(labels).toEqual(["Read  a.ts ", "Searched x in  src "]);
+  expect(activitiesOf(grouped).map(({ workEntry }) => workEntryRowLabel(workEntry))).toEqual([
+    "Read  a.ts ",
+    "Searched x in  src ",
+    "Edited  a  b.ts ",
+    " a  b.ts ",
+  ]);
+
+  const loneLabel = (item: OrchestrationV2TurnItem, status: "completed" | "running") => {
+    const live = status === "running";
+    const rows = [userMessage(), { ...item, status }].map((row, index) =>
+      projected(live ? { ...row, runId: null } : row, index),
+    );
+    const presented = deriveThreadFeedPresentation(
+      buildThreadFeed(rows),
+      null,
+      new Set([runId]),
+      new Set(),
+      live ? "2026-08-29T00:00:00.000Z" : null,
+      live,
+    );
+    return activitiesOf(presented)[0]?.groupStandIn?.label;
+  };
+  expect(loneLabel(read, "completed")).toBe("Read  a.ts ");
+  expect(loneLabel(read, "running")).toBe("Read  a.ts ");
+  expect(loneLabel(search, "completed")).toBe("Searched x in  src ");
+  expect(loneLabel(edit, "completed")).toBe("Edited  a  b.ts ");
+  expect(loneLabel(edit, "running")).toBe("Editing  a  b.ts ");
+  expect(loneLabel(patch, "running")).toBe(" a  b.ts ");
 });
 
 it("finds text an agent sent with send_to_user by its item id", () => {
