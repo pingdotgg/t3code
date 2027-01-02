@@ -458,6 +458,17 @@ export const OlderSettledCut = Schema.Struct({
   count: Schema.Number,
   /** The count by project (`projectKey`), for a sidebar scoped to some projects. */
   byProject: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  /**
+   * Tasks linked environments delegated here, settled below the cut, which the shell counts apart
+   * by the environment that delegated them (`projectKey` keys). The counts above leave them out.
+   */
+  delegatedCounts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ environmentId: EnvironmentId, project: Schema.String, count: Schema.Number }),
+    ),
+  ),
+  /** The delegating environments whose tasks `count` and `byProject` include, and pages list. */
+  delegatedFrom: Schema.optional(Schema.Array(EnvironmentId)),
 });
 export type OlderSettledCut = typeof OlderSettledCut.Type;
 
@@ -1052,6 +1063,15 @@ export function makeShellProjector(
                   entry.count,
                 ]),
               ),
+              ...(snapshot.olderSettled.delegatedCounts === undefined
+                ? {}
+                : {
+                    delegatedCounts: snapshot.olderSettled.delegatedCounts.map((entry) => ({
+                      environmentId: entry.environmentId,
+                      project: projectKey({ environmentId, projectId: entry.projectId }),
+                      count: entry.count,
+                    })),
+                  }),
             },
     };
   };

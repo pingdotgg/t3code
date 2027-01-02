@@ -351,6 +351,8 @@ export class LoadOlderSettled extends Command.Service<LoadOlderSettled>()(
       settledAt: Schema.String,
       threadId: Schema.optional(ThreadId),
       projectIds: Schema.Array(ProjectId),
+      /** Delegating environments whose tasks the page lists too, as its shell counted them. */
+      delegatedFrom: Schema.optional(Schema.Array(EnvironmentId)),
     },
     success: SidebarMessage,
     // Environments page side by side; the model reads one page per environment at a time.
@@ -362,11 +364,12 @@ export class LoadOlderSettled extends Command.Service<LoadOlderSettled>()(
       const context = yield* Effect.context<
         EnvironmentServices.EnvironmentServiceSet | EnvironmentServices.EnvironmentServices
       >();
-      return ({ environmentId, generation, settledAt, threadId, projectIds }) =>
+      return ({ environmentId, generation, settledAt, threadId, projectIds, delegatedFrom }) =>
         Effect.flatMap(SidebarApi.SidebarApi, (api) =>
           api.loadOlderSettled({
             before: { settledAt, threadId },
             projectIds,
+            ...(delegatedFrom === undefined ? {} : { delegatedFrom }),
             limit: SETTLED_PAGE_LIMIT,
           }),
         ).pipe(
@@ -1933,6 +1936,13 @@ export const pickedSnoozePreset = (thread: ScopedThreadRef, presetId: string) =>
  * apps/web's older settled shelf growth: the environments at the shelf's frontier read their
  * next page, below the oldest row each has loaded, while the shelf lists fewer than it shows.
  */
+const delegatedFromOf = (props: SidebarProps, environmentId: EnvironmentId) => {
+  const delegatedFrom = props.olderSettledCuts?.find(
+    (entry) => entry.environmentId === environmentId,
+  )?.cut.delegatedFrom;
+  return delegatedFrom === undefined || delegatedFrom.length === 0 ? {} : { delegatedFrom };
+};
+
 export const loadOlderSettled = SidebarDef.update(($) => {
   const reads = ctxFor($).derived.olderToLoad;
   if (reads.length === 0) return $.model;
@@ -1963,6 +1973,7 @@ export const loadOlderSettled = SidebarDef.update(($) => {
         projectIds: $.model.projectScope.flatMap((ref) =>
           ref.environmentId === read.environmentId ? [ref.projectId] : [],
         ),
+        ...delegatedFromOf($.props, read.environmentId),
       }),
     ),
   );
