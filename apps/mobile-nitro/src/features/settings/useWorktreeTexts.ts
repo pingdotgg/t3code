@@ -1,8 +1,8 @@
 import {
   discardTextDrafts,
-  forgetLandedTexts,
   readSettingsTextDrafts,
   type SettingsTextDrafts,
+  showSettingsTextDrafts,
   withLandedTexts,
   withSentTexts,
   withSettingsTextDraft,
@@ -21,25 +21,28 @@ export function useWorktreeTexts(props: {
   readonly write: (patch: ServerSettingsPatch) => Promise<boolean>;
 }) {
   const { targetsKey, saved, write } = props;
-  const [drafts, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey>>({});
+  const [held, setDrafts] = useState<SettingsTextDrafts<WorktreeTextKey>>({
+    targetsKey,
+    texts: {},
+  });
   const [discards, setDiscards] = useState(0);
-  const unsaved = forgetLandedTexts(drafts, targetsKey, saved);
-  if (unsaved !== drafts) setDrafts(unsaved);
-  const { typed, patch } = readSettingsTextDrafts(drafts, targetsKey, saved);
+  const drafts = showSettingsTextDrafts(held, targetsKey, saved);
+  if (drafts !== held) setDrafts(drafts);
+  const { typed, patch } = readSettingsTextDrafts(drafts, saved);
   const changed = Object.keys(patch).length > 0;
   return {
     changed,
     /** For a reset: text typed before it must not be saved after it. */
     discard: () => {
-      setDrafts((current) => discardTextDrafts(current, targetsKey));
+      setDrafts(discardTextDrafts);
       setDiscards((count) => count + 1);
     },
     save: () => {
       if (!changed) return;
-      const sent = withSentTexts(drafts, targetsKey, patch);
+      const sent = withSentTexts(drafts, patch);
       setDrafts(sent);
       void write(patch).then((done) => {
-        if (done) setDrafts((current) => withLandedTexts(current, targetsKey, sent, patch));
+        if (done) setDrafts((current) => withLandedTexts(current, sent, patch));
       });
     },
     field: (key: WorktreeTextKey) => ({
@@ -49,7 +52,10 @@ export function useWorktreeTexts(props: {
       mixed: saved[key] === null,
       setText: (text: string) =>
         setDrafts((current) =>
-          withSettingsTextDraft(current, targetsKey, key, { text, over: saved[key] }),
+          // A field of the selection just left can still report its last edit.
+          current.targetsKey === targetsKey
+            ? withSettingsTextDraft(current, key, { text, over: saved[key] })
+            : current,
         ),
     }),
   };

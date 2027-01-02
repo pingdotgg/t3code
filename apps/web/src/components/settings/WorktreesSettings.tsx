@@ -92,8 +92,6 @@ function FastWorktreeCheckoutRow() {
 export function WorktreesSettingsPanel() {
   const gt = useGT();
   const searchableSetting = useSearchableSetting();
-  const { scope } = useSettingsScope();
-  const isProjectScope = scope.kind === "project" || scope.kind === "checkout";
 
   return (
     <SettingsPageContainer>
@@ -101,7 +99,7 @@ export function WorktreesSettingsPanel() {
         id="worktree-creation"
         title={gt({ context: "settings section about creating worktrees" })`Creation`}
       >
-        {!isProjectScope && <WorktreesDirectoryRow />}
+        <WorktreesDirectoryRow />
         <StartFromRemoteRow />
         <AdvancedSettings
           targetIds={[
