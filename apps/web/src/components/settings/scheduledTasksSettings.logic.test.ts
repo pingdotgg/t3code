@@ -278,6 +278,36 @@ it("keeps an edited schedule put back after its type was changed elsewhere", () 
   );
 });
 
+describe("interval start times", () => {
+  it("sends null only for a start time the user cleared", () => {
+    const interval = { type: "interval", everyMs: 10_800_000 } as const;
+    const draft = taskToDraft({ ...legacyTask, schedule: { ...interval, startTime: "9:00" } });
+    expect(scheduleFromDraft(draft)).toEqual({ ...interval, startTime: "09:00" });
+    expect(scheduleFromDraft({ ...draft, startTime: "" })).toEqual({
+      ...interval,
+      startTime: null,
+    });
+    expect(scheduleFromDraft({ ...draft, intervalMinutes: "1441" })).toBeNull();
+    // An unset one is left out, so a time set elsewhere meanwhile is kept.
+    expect(scheduleFromDraft(taskToDraft({ ...legacyTask, schedule: interval }))).toStrictEqual(
+      interval,
+    );
+  });
+
+  it("follows a start time changed elsewhere unless it was edited here", () => {
+    const at = (startTime: string): ScheduledTask => ({
+      ...legacyTask,
+      schedule: { type: "interval", everyMs: 10_800_000, startTime },
+    });
+    const opened = taskToDraft(at("09:00"));
+    const startTime = (draft: typeof opened) =>
+      rebaseTaskDraft({ base: opened, draft }, at("10:00")).draft.startTime;
+    expect(startTime({ ...opened, title: "Renamed" })).toBe("10:00");
+    expect(startTime({ ...opened, scheduleMode: "fixed" })).toBe("10:00");
+    expect(startTime({ ...opened, startTime: "08:00" })).toBe("08:00");
+  });
+});
+
 describe("one-time scheduled tasks", () => {
   afterEach(() => vi.unstubAllEnvs());
 

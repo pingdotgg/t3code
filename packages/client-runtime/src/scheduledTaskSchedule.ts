@@ -10,6 +10,13 @@ import { type M, msg } from "gt-i18n";
 
 import { toAsciiDecimal, toAsciiDigits } from "./asciiDigits.ts";
 import {
+  EMPTY_START_TIME,
+  startTimeDraft,
+  startTimeError,
+  startTimeInput,
+  type StartTimeDraft,
+} from "./scheduledTaskStartTime.ts";
+import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
@@ -37,7 +44,7 @@ export type ScheduleDraft = WebhookDedupeDraft & {
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   /** The filter rows the form opened with. */
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+} & StartTimeDraft;
 
 export const DEFAULT_SCHEDULE: ScheduleDraft = {
   mode: "fixed_time",
@@ -45,6 +52,7 @@ export const DEFAULT_SCHEDULE: ScheduleDraft = {
   runAt: "",
   weekdays: [1, 2, 3, 4, 5],
   intervalMinutes: "15",
+  ...EMPTY_START_TIME,
   signature: null,
   savedSignature: null,
   signatureSecret: "",
@@ -73,6 +81,7 @@ export function scheduleDraftForTask(task: Pick<ScheduledTask, "schedule">): Sch
         ...DEFAULT_SCHEDULE,
         mode: "interval",
         intervalMinutes: String(scheduledTaskEffectiveIntervalMs(task.schedule.everyMs) / 60_000),
+        ...startTimeDraft(task.schedule),
       };
     case "webhook":
       return {
@@ -206,7 +215,9 @@ export function scheduleFromDraft(
   if (draft.mode === "interval") {
     const minutes = parseIntervalMinutes(draft.intervalMinutes);
     const everyMs = Math.round(minutes * 60_000);
-    return minutes >= 1 && Number.isSafeInteger(everyMs) ? { type: "interval", everyMs } : null;
+    if (!(minutes >= 1) || !Number.isSafeInteger(everyMs)) return null;
+    if (startTimeError(draft.startTime, everyMs) !== null) return null;
+    return { type: "interval", everyMs, ...startTimeInput(draft) };
   }
   const weekdays = [...new Set(draft.weekdays)].sort((a, b) => a - b);
   if (

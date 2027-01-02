@@ -1,3 +1,4 @@
+import type { StartTimeDraft } from "./scheduledTaskStartTime.ts";
 import {
   webhookFilterDraftsChanged,
   type WebhookDedupeDraft,
@@ -119,6 +120,8 @@ function belongsToScheduleType(key: PropertyKey, type: unknown) {
     case "savedRunAt":
       return type === "once";
     case "intervalMinutes":
+    case "startTime":
+    case "savedStartTime":
       return type === "interval";
     default:
       return type === "webhook";
@@ -181,7 +184,7 @@ type MobileScheduleDraft = WebhookDedupeDraft & {
   readonly maxDeliveryAgeMinutes: unknown;
   readonly filters: ReadonlyArray<WebhookFilterDraft>;
   readonly savedFilters: ReadonlyArray<WebhookFilterDraft>;
-};
+} & StartTimeDraft;
 
 type MobileTaskDraft = {
   readonly task: unknown;
@@ -232,6 +235,7 @@ export function rebaseMobileScheduledTaskDraft<T extends MobileTaskDraft>(
       ["runAt"],
       ["weekdays"],
       ["intervalMinutes"],
+      ["startTime", "savedStartTime"],
       ["signature", "savedSignature"],
       ["signatureSecret"],
       ["maxDeliveryAgeMinutes"],

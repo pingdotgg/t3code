@@ -27,6 +27,7 @@ Open **Settings → Scheduled tasks**. Choose a new thread each run, continue on
 
 - **Once** uses your local time and catches up when the server returns. Recurring fixed times use the environment's time zone. A slot more than ten minutes late is missed.
 - Use **Run now** to test (except webhooks). Pause or resume from the list. Successful silent checks can settle without a notification.
+- An interval counts from when you save it. Add a **start time** to line it up with the clock: every 180 minutes from 09:00 runs at 9:00, 12:00, 15:00 and on through the night, starting over at 09:00 each day. It uses the environment's time zone and works with intervals up to 24 hours.
 
 ### Webhook automations
 

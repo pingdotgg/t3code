@@ -16,6 +16,13 @@ import {
   type ScheduledTaskUpsertSchedule,
 } from "@t3tools/contracts/scheduledTask";
 import {
+  intervalFromLabel,
+  startTimeDraft,
+  startTimeError,
+  startTimeInput,
+  type StartTimeDraft,
+} from "@t3tools/client-runtime/scheduled-task-start-time";
+import {
   parseMaxDeliveryAge,
   parseWebhookFilterDrafts,
   webhookDedupeDraft,
@@ -67,9 +74,12 @@ export function scheduleLabel(
   if (schedule.type === "interval") {
     const everyMs = scheduledTaskEffectiveIntervalMs(schedule.everyMs);
     const minutes = everyMs / 60_000;
-    return Number.isInteger(minutes)
+    const interval = Number.isInteger(minutes)
       ? resolve(msg`Every ${{ minutes }} min`)
       : resolve(msg`Every ${{ seconds: Math.round(everyMs / 1000) }} sec`);
+    if (schedule.startTime === undefined) return interval;
+    const startTime = formatTimeOfDay(schedule.startTime, timestampFormat);
+    return resolve(intervalFromLabel(interval, startTime, scheduleTimeZoneLabel(timeZone, runAt)));
   }
   const weekdays = [...new Set(schedule.weekdays ?? [])]
     .filter((day) => day >= 0 && day <= 6)
@@ -128,7 +138,7 @@ export function validateScheduledTasksSearch(raw: Record<string, unknown>): {
 export type ScheduleMode = "fixed" | "once" | "interval" | "webhook";
 export type WorkspaceMode = "root" | "worktree" | "existing_worktree";
 
-export interface DraftState extends WebhookDedupeDraft {
+export interface DraftState extends WebhookDedupeDraft, StartTimeDraft {
   readonly editingId: string | null;
   readonly title: string;
   readonly prompt: string;
@@ -185,6 +195,12 @@ export function scheduleDraftErrors(draft: DraftState, resolve: MessageResolver 
   }
   if (draft.scheduleMode === "fixed" && !draft.timeOfDay)
     return invalidRunTime(resolve(msg("Pick a time.")));
+  if (draft.scheduleMode === "interval") {
+    const error = startTimeError(draft.startTime, Number(draft.intervalMinutes) * 60_000);
+    return error === null
+      ? []
+      : [{ title: resolve(msg("Invalid start time")), description: resolve(error) }];
+  }
   if (draft.scheduleMode !== "webhook") return [];
   if (parseMaxDeliveryAge(draft.maxDeliveryAgeMinutes) === undefined)
     return [
@@ -279,7 +295,7 @@ export function scheduleFromDraft(
   }
   if (draft.scheduleMode === "interval") {
     const everyMs = Math.round(Number(draft.intervalMinutes) * 60_000);
-    return { type: "interval", everyMs };
+    return { type: "interval", everyMs, ...startTimeInput(draft) };
   }
   const selectedEveryDay = draft.weekdays.size === 0 || draft.weekdays.size === 7;
   return {
@@ -315,6 +331,7 @@ export function taskToDraft(task: ScheduledTask): DraftState {
       schedule.type === "interval"
         ? String(scheduledTaskEffectiveIntervalMs(schedule.everyMs) / 60_000)
         : "15",
+    ...startTimeDraft(schedule),
     // A time input shows nothing for an unpadded hour such as 9:05, which agents may save.
     timeOfDay: schedule.type === "fixed_time" ? schedule.timeOfDay.padStart(5, "0") : "09:00",
     ...scheduledRunAtDraft(schedule.type === "once" ? schedule.runAt : undefined),
@@ -360,6 +377,7 @@ export function rebaseTaskDraft(
       ["runAt", "savedRunAt"],
       ["weekdays"],
       ["intervalMinutes"],
+      ["startTime", "savedStartTime"],
       [
         "signatureEnabled",
         "signatureHeader",

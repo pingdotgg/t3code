@@ -1,4 +1,5 @@
 import { clockOptions } from "@t3tools/client-runtime/clock-format";
+import { intervalFromLabel } from "@t3tools/client-runtime/scheduled-task-start-time";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
 import {
@@ -75,12 +76,17 @@ export function describeSchedule(
       msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+  if (task.schedule.type === "interval") {
+    const { everyMs, startTime } = task.schedule;
+    const interval = formatScheduledTaskInterval(everyMs, resolve);
+    return startTime === undefined
+      ? interval
+      : resolve(intervalFromLabel(interval, formatTime(startTime), zone));
+  }
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
-  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)

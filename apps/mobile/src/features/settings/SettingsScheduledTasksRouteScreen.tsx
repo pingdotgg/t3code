@@ -69,6 +69,12 @@ import {
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
+  EMPTY_START_TIME,
+  intervalFromLabel,
+  startTimeError,
+  startTimeHint,
+} from "@t3tools/client-runtime/scheduled-task-start-time";
+import {
   nextLocalHour,
   scheduleTimeZoneLabel,
 } from "@t3tools/client-runtime/scheduled-task-time-zone";
@@ -157,6 +163,8 @@ type ScheduledTaskRoutes = {
 
 const DAYS = [1, 2, 3, 4, 5, 6, 0].map((index) => ({ index }));
 
+const DEFAULT_START_TIME = "09:00";
+
 const THREAD_MODE_LABELS: Record<ScheduledTaskThreadMode, string> = {
   new_thread: msg("New thread each run"),
   continue: msg("One thread, same conversation"),
@@ -176,12 +184,17 @@ function describeSchedule(
       msg`Once, ${{ date: formatRunAtDate(runAt) }} at ${{ time: formatRunAtTime(runAt) }}`,
     );
   }
-  if (task.schedule.type === "interval")
-    return formatScheduledTaskInterval(task.schedule.everyMs, resolve);
+  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
+  if (task.schedule.type === "interval") {
+    const { everyMs, startTime } = task.schedule;
+    const interval = formatScheduledTaskInterval(everyMs, resolve);
+    return startTime === undefined
+      ? interval
+      : resolve(intervalFromLabel(interval, formatTime(startTime), zone));
+  }
   const days = task.schedule.weekdays?.length
     ? repeatLabel(task.schedule.weekdays, resolve, locale)
     : resolve(msg("Every day"));
-  const zone = scheduleTimeZoneLabel(timeZone, task.nextRunAt);
   const time = formatTime(task.schedule.timeOfDay);
   return zone === undefined
     ? resolve(msg`${{ days }} at ${{ time }}`)
@@ -210,6 +223,10 @@ function formatRunAtTime(value: Date): string {
     minute: "2-digit",
     ...clockOptions(),
   });
+}
+
+function timeOfDayValue(value: Date): string {
+  return `${String(value.getHours()).padStart(2, "0")}:${String(value.getMinutes()).padStart(2, "0")}`;
 }
 
 function timePickerValue(value: string): Date {
@@ -860,6 +877,15 @@ function TaskForm({
     tasks.data !== null &&
     !tasks.data.tasks.some((task) => task.id === draft.task?.id);
   const runAtZone = scheduleTimeZoneLabel(tasks.data?.timeZone);
+  const startTimeLabel = draft.schedule.startTime
+    ? `${formatTime(draft.schedule.startTime)}${runAtZone ? ` ${runAtZone}` : ""}`
+    : gt({ context: "no start time is set" })`None`;
+  const startTimeProblem = startTimeError(
+    draft.schedule.startTime,
+    parseIntervalMinutes(draft.schedule.intervalMinutes) * 60_000,
+  );
+  const setStartTime = (startTime: string) =>
+    setDraft((current) => ({ ...current, schedule: { ...current.schedule, startTime } }));
   const environmentUnavailable = !availableTargets.some(
     (target) => target.environmentId === environmentId,
   );
@@ -875,6 +901,7 @@ function TaskForm({
   const offersOnce =
     config?.environment.capabilities.oneTimeSchedules === true ||
     draft.task?.schedule.type === "once";
+  const offersStartTime = config?.environment.capabilities.intervalStartTimes === true;
   const offersThreadModes = config?.environment.capabilities.scheduledTaskThreadModes === true;
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
   const save = async () => {
@@ -898,7 +925,10 @@ function TaskForm({
       liveTask?.schedule.type,
     );
     const schedule = scheduleFromDraft(
-      draft.schedule,
+      offersStartTime
+        ? draft.schedule
+        : // The hidden field can still hold a time picked for another environment.
+          { ...draft.schedule, ...EMPTY_START_TIME },
       sendWebhookSettings,
       liveTask?.schedule.type === "webhook" ? liveTask.schedule.signature : undefined,
     );
@@ -1347,10 +1377,9 @@ function TaskForm({
                   onDismiss={() => setTimePickerOpen(false)}
                   onValueChange={(_, selected) => {
                     if (Platform.OS === "android") setTimePickerOpen(false);
-                    const timeOfDay = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
                     setDraft((current) => ({
                       ...current,
-                      schedule: { ...current.schedule, timeOfDay },
+                      schedule: { ...current.schedule, timeOfDay: timeOfDayValue(selected) },
                     }));
                   }}
                 />
@@ -1578,6 +1607,75 @@ function TaskForm({
                     of at least 1 minute.
                   </T>
                 </Text>
+              ) : null}
+              {offersStartTime ? (
+                <>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={gt`Start time, ${{ time: startTimeLabel }}`}
+                    disabled={saving}
+                    onPress={() => {
+                      // The iOS spinner has no confirm step, so opening it picks the time it shows.
+                      if (Platform.OS === "ios" && !draft.schedule.startTime) {
+                        setStartTime(DEFAULT_START_TIME);
+                      }
+                      setTimePickerOpen((open) => !open);
+                    }}
+                    className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
+                  >
+                    <Text textRole="body" className="text-foreground">
+                      {gt`Start time`}
+                    </Text>
+                    <Text
+                      textRole="footnote"
+                      className="min-w-0 flex-1 text-right text-foreground-muted"
+                    >
+                      {startTimeLabel}
+                    </Text>
+                    <SymbolView
+                      name="chevron.right"
+                      size={14}
+                      tintColorClassName="accent-chevron"
+                      type="monochrome"
+                    />
+                  </Pressable>
+                  {timePickerOpen ? (
+                    <DateTimePicker
+                      value={timePickerValue(draft.schedule.startTime || DEFAULT_START_TIME)}
+                      mode="time"
+                      display={Platform.OS === "ios" ? "spinner" : "default"}
+                      onDismiss={() => setTimePickerOpen(false)}
+                      onValueChange={(_, selected) => {
+                        if (Platform.OS === "android") setTimePickerOpen(false);
+                        setStartTime(timeOfDayValue(selected));
+                      }}
+                    />
+                  ) : null}
+                  {draft.schedule.startTime ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      disabled={saving}
+                      onPress={() => {
+                        setTimePickerOpen(false);
+                        setStartTime("");
+                      }}
+                      className="min-h-14 justify-center border-t border-border-subtle px-4 py-3 active:opacity-70"
+                    >
+                      <Text textRole="body" className="text-foreground">
+                        {gt`Remove start time`}
+                      </Text>
+                    </Pressable>
+                  ) : null}
+                  <Text
+                    className={
+                      startTimeProblem === null
+                        ? "px-4 pb-3 text-sm text-foreground-muted"
+                        : "px-4 pb-3 text-sm text-danger-foreground"
+                    }
+                  >
+                    {m(startTimeProblem ?? startTimeHint(draft.schedule.startTime))}
+                  </Text>
+                </>
               ) : null}
             </>
           )}

@@ -122,6 +122,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.schedule.mode === "once" ? draft.schedule.runAt : null,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
+    draft.schedule.startTime,
     draft.schedule.signature,
     draft.schedule.signatureSecret,
     draft.schedule.maxDeliveryAgeMinutes,
