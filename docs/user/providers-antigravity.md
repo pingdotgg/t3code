@@ -17,7 +17,7 @@ API keys are stored outside `settings.json`, and ambient `GEMINI_API_KEY` / Goog
 
 ## Skills and attachments
 
-Project skills load from `.gemini/skills`, `.agents/skills` then `.agent/skills`. Global skills live in `~/.gemini/config/skills` or `~/.gemini/antigravity-cli/skills`. When `~/.gemini/config/mcp_config.json` lists servers, another available provider handles titles and commit messages.
+Project skills load from `.gemini/skills`, `.agents/skills` then `.agent/skills`. Global skills live in `~/.gemini/config/skills`, `~/.gemini/antigravity-cli/skills` or `~/.agents/skills`; a skill in `~/.agents/skills` gives way to another of your skills with the same name. When `~/.gemini/config/mcp_config.json` lists servers, another available provider handles titles and commit messages.
 
 Supported Gemini models take video directly. Audio requires a compatible runtime and up to 20 MiB per file. Images, documents and audio share 50 MiB per message. Other files pass by path.
 

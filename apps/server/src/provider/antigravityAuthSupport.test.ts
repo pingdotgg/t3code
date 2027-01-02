@@ -530,6 +530,50 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
     }),
   );
 
+  it.effect("references ~/.agents/skills without the folders another user skill shadows", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const homeAgents = path.join(userHome, ".agents", "skills");
+      const configSkills = path.join(userHome, ".gemini", "config", "skills");
+      const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+      const writeSkill = Effect.fn(function* (directory: string, name: string) {
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`);
+      });
+      const generated = Effect.map(
+        Effect.andThen(
+          prepareAntigravityProfile({ profileDirectory, userHome }),
+          fs.readFileString(profileSkillsJson),
+        ),
+        decodeJson,
+      );
+      yield* writeSkill(path.join(homeAgents, "kept"), "kept");
+      // agy matches exclusions by folder, and skills by the name in the file.
+      yield* writeSkill(path.join(homeAgents, "other-folder"), "review");
+      yield* writeSkill(path.join(homeAgents, "installed"), "installed");
+      expect(yield* generated).toEqual({ entries: [{ path: homeAgents }] });
+
+      yield* writeSkill(path.join(configSkills, "review"), "review");
+      yield* writeSkill(path.join(profileDirectory, "config", "skills", "installed"), "installed");
+      expect(yield* generated).toEqual({
+        entries: [
+          { path: configSkills },
+          { path: homeAgents, exclude: ["installed", "other-folder"] },
+        ],
+      });
+
+      // The file with exclusions is still T3's own, so the next launch updates it.
+      yield* fs.remove(path.join(configSkills, "review"), { recursive: true });
+      expect(yield* generated).toEqual({
+        entries: [{ path: configSkills }, { path: homeAgents, exclude: ["installed"] }],
+      });
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "replaces legacy skill links and links skills only beside the profile's own skills.json",
     () =>

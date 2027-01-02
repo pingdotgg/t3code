@@ -22,7 +22,9 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityHomeAgentsSkillsDirectory,
   antigravityUserSkillDirectories,
+  findShadowedAntigravityHomeAgentsSkills,
   resolveAntigravityUserHome,
 } from "./Drivers/AntigravitySkills.ts";
 
@@ -391,7 +393,14 @@ const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
 const ProfileSkillsConfigJson = Schema.fromJsonString(
   Schema.Struct({
     inherits: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
-    entries: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
+    entries: Schema.optional(
+      Schema.Array(
+        Schema.Struct({
+          path: Schema.String,
+          exclude: Schema.optional(Schema.Array(Schema.String)),
+        }),
+      ),
+    ),
   }),
 );
 const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
@@ -401,11 +410,13 @@ const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
  * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
  * skill folders under the long profile path evicts skills. agy also denies reads through links
  * that leave --gemini-dir. Referencing the global paths in skills.json avoids both problems.
+ * ~/.agents/skills is referenced the same way because agy reads it only next to ~/.gemini.
  */
 const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConfig")(
   function* (input: {
     readonly profileDirectory: string;
     readonly userHome: string;
+    readonly expandsHome: boolean;
   }): Effect.fn.Return<
     "synced" | "profile-owned" | "failed",
     never,
@@ -415,6 +426,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
     const path = yield* Path.Path;
     const userGemini = path.join(input.userHome, ".gemini");
     const userSkillDirectories = antigravityUserSkillDirectories(path, userGemini);
+    const homeAgentsSkills = antigravityHomeAgentsSkillsDirectory(path, input.userHome);
     const userSkillsJson = path.join(userGemini, "config", "skills.json");
     const profileSkillsJson = path.join(input.profileDirectory, "config", "skills.json");
     const isType = (target: string, type: FileSystem.File.Type) =>
@@ -425,19 +437,6 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
 
     return yield* Effect.gen(function* () {
       if (yield* isSymlink(fs, path.dirname(profileSkillsJson))) return "profile-owned" as const;
-      const entries: Array<{ readonly path: string }> = [];
-      for (const directory of userSkillDirectories) {
-        if (yield* isType(directory, "Directory")) entries.push({ path: directory });
-      }
-      const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
-      const desired =
-        entries.length === 0 && inherits.length === 0
-          ? undefined
-          : `${encodeProfileSkillsConfig({
-              ...(inherits.length > 0 ? { inherits } : {}),
-              ...(entries.length > 0 ? { entries } : {}),
-            })}\n`;
-
       // Earlier versions linked (POSIX) or copied (Windows) ~/.gemini/config/skills.json here.
       const linkTarget = yield* fs.readLink(profileSkillsJson).pipe(
         Effect.map((target): string | undefined => target),
@@ -453,27 +452,25 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             Effect.map((text): string | undefined => text),
             Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
           );
-      if (current !== undefined && current !== "" && current !== desired) {
-        const legacyCopy = yield* fs
-          .readFileString(path.join(input.profileDirectory, ".t3-rule-copies.json"))
-          .pipe(
-            Effect.map(
-              (text) => Option.getOrUndefined(decodeRuleCopies(text))?.["config/skills.json"],
-            ),
-            Effect.orElseSucceed(() => undefined),
-          );
+      if (current !== undefined && current !== "") {
         const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
         const hasInherits =
           references?.inherits !== undefined &&
           references.inherits.length === 1 &&
           references.inherits[0]?.path === userSkillsJson;
         const entryPaths = references?.entries?.map((entry) => entry.path);
-        // Entries must be our global roots in our order, with no extras or duplicates.
+        // Entries must be our global roots in our order, with no extras or duplicates, and only
+        // the ~/.agents/skills entry excludes folders.
         const hasEntries =
           entryPaths !== undefined &&
           entryPaths.length > 0 &&
           entryPaths.join("\0") ===
-            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
+            [...userSkillDirectories, homeAgentsSkills]
+              .filter((directory) => entryPaths.includes(directory))
+              .join("\0") &&
+          references?.entries?.every(
+            (entry) => entry.exclude === undefined || entry.path === homeAgentsSkills,
+          ) === true;
         // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
         const isGenerated =
           references !== undefined &&
@@ -481,8 +478,46 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
           (references.inherits === undefined || hasInherits) &&
           (references.entries === undefined || hasEntries) &&
           (hasInherits || hasEntries);
-        if (!isGenerated && current !== legacyCopy) return "profile-owned" as const;
+        if (!isGenerated) {
+          const legacyCopy = yield* fs
+            .readFileString(path.join(input.profileDirectory, ".t3-rule-copies.json"))
+            .pipe(
+              Effect.map(
+                (text) => Option.getOrUndefined(decodeRuleCopies(text))?.["config/skills.json"],
+              ),
+              Effect.orElseSucceed(() => undefined),
+            );
+          if (current !== legacyCopy) return "profile-owned" as const;
+        }
       }
+
+      const entries: Array<{ readonly path: string; readonly exclude?: ReadonlyArray<string> }> =
+        [];
+      for (const directory of userSkillDirectories) {
+        if (yield* isType(directory, "Directory")) entries.push({ path: directory });
+      }
+      if (yield* isType(homeAgentsSkills, "Directory")) {
+        // Without the exclusions a ~/.agents/skills copy could replace a skill the session has
+        // today, so a failed scan leaves the folder out.
+        const exclude = yield* findShadowedAntigravityHomeAgentsSkills(input).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("Antigravity skills in ~/.agents/skills are not referenced.", {
+              error,
+            }).pipe(Effect.as(undefined)),
+          ),
+        );
+        if (exclude !== undefined) {
+          entries.push({ path: homeAgentsSkills, ...(exclude.length > 0 ? { exclude } : {}) });
+        }
+      }
+      const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
+      const desired =
+        entries.length === 0 && inherits.length === 0
+          ? undefined
+          : `${encodeProfileSkillsConfig({
+              ...(inherits.length > 0 ? { inherits } : {}),
+              ...(entries.length > 0 ? { entries } : {}),
+            })}\n`;
 
       if (desired === undefined) {
         if (isLegacyLink || current !== undefined) {
@@ -668,6 +703,8 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
   readonly userHome?: string;
+  /** Whether this agy expands a leading `~` in the user's skills.json (1.5.30+). */
+  readonly expandsHome?: boolean;
 }) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
@@ -797,6 +834,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
     profileDirectory: geminiHome,
     userHome,
+    expandsHome: input.expandsHome ?? false,
   });
   yield* linkAntigravityUserConfig({
     profileDirectory: geminiHome,

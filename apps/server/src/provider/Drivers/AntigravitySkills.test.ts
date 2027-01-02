@@ -231,6 +231,104 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
     }),
   );
 
+  it.effect("lists ~/.agents/skills below every other skill except the bundled ones", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const skill = (name: string) => `---\nname: ${name}\n---\n`;
+      const homeAgents = path.join(input.userHome, ".agents", "skills");
+      for (const name of ["bundled", "global", "home-only", "plugin", "project"]) {
+        yield* writeSkill(path.join(homeAgents, name), skill(name));
+      }
+      const plugin = path.join(input.profileDirectory, "config", "plugins", "demo");
+      const winners = {
+        global: path.join(input.userHome, ".gemini", "config", "skills", "global"),
+        plugin: path.join(plugin, "skills", "plugin"),
+        project: path.join(input.cwd, ".agents", "skills", "project"),
+      };
+      for (const [name, directory] of Object.entries(winners)) {
+        yield* writeSkill(directory, skill(name));
+      }
+      yield* fileSystem.writeFileString(path.join(plugin, "plugin.json"), "{}");
+      yield* writeSkill(
+        path.join(input.profileDirectory, "antigravity-acp", "builtin", "skills", "bundled"),
+        skill("bundled"),
+      );
+
+      const skillFile = (directory: string) => path.join(directory, "SKILL.md");
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills(input)).map(({ name, path }) => [name, path]),
+        [
+          ["bundled", skillFile(path.join(homeAgents, "bundled"))],
+          ["global", skillFile(winners.global)],
+          ["home-only", skillFile(path.join(homeAgents, "home-only"))],
+          ["plugin", skillFile(winners.plugin)],
+          ["project", skillFile(winners.project)],
+        ],
+      );
+    }),
+  );
+
+  it.effect("lists from ~/.agents/skills what the profile's skills.json lets agy load", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const homeAgents = path.join(input.userHome, ".agents", "skills");
+      yield* writeSkill(path.join(homeAgents, "kept"), "---\nname: kept\n---\n");
+      yield* writeSkill(path.join(homeAgents, "excluded"), "---\nname: excluded\n---\n");
+      const profileConfig = path.join(input.profileDirectory, "config");
+      yield* fileSystem.makeDirectory(profileConfig, { recursive: true });
+      const names = Effect.map(discoverAntigravitySkills(input), (skills) =>
+        skills.map(({ name }) => name),
+      );
+
+      yield* fileSystem.writeFileString(
+        path.join(profileConfig, "skills.json"),
+        JSON.stringify({ entries: [{ path: homeAgents, exclude: ["excluded"] }] }),
+      );
+      assert.deepEqual(yield* names, ["kept"]);
+
+      // A skills.json the user keeps in the profile: T3 adds no reference, so agy loads none.
+      yield* fileSystem.writeFileString(path.join(profileConfig, "skills.json"), "{}");
+      assert.deepEqual(yield* names, []);
+    }),
+  );
+
+  it.effect("keeps the user's skills when they fill the byte budget and T3 references more", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      // Eight headers of 1,000,000 bytes each spend the whole byte budget.
+      for (let index = 0; index < 8; index += 1) {
+        const opening = `---\nname: item-${index}\ndescription: `;
+        yield* writeSkill(
+          path.join(input.cwd, ".agents", "skills", `item-${index}`),
+          `${opening}${"x".repeat(1_000_000 - opening.length - 4)}\n---`,
+        );
+      }
+      const homeAgents = path.join(input.userHome, ".agents", "skills");
+      yield* writeSkill(path.join(homeAgents, "review"), "---\nname: review\n---\n");
+      const names = Effect.map(discoverAntigravitySkills(input), (skills) =>
+        skills.map(({ name }) => name),
+      );
+      const expected = [...Array.from({ length: 8 }, (_, index) => `item-${index}`), "review"];
+      assert.deepEqual(yield* names, expected);
+
+      // What a launch writes for this user.
+      yield* fileSystem.makeDirectory(path.join(input.profileDirectory, "config"), {
+        recursive: true,
+      });
+      yield* fileSystem.writeFileString(
+        path.join(input.profileDirectory, "config", "skills.json"),
+        `${JSON.stringify({ entries: [{ path: homeAgents }] })}\n`,
+      );
+      assert.deepEqual(yield* names, expected);
+    }),
+  );
+
   it.effect("keeps the other skills when the built-in skills do not fit the scan budget", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -485,14 +583,14 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       const path = yield* Path.Path;
       const input = yield* makeWorkspace();
       const skillPath = yield* writeSkill(
-        path.join(input.userHome, ".agents", "skills", "yagni"),
+        path.join(input.userHome, "shared-skills", "yagni"),
         "---\nname: yagni\n---\n",
       );
       const globalConfigDir = path.join(input.userHome, ".gemini", "config");
       yield* fileSystem.makeDirectory(globalConfigDir, { recursive: true });
       yield* fileSystem.writeFileString(
         path.join(globalConfigDir, "skills.json"),
-        JSON.stringify({ entries: [{ path: "~/.agents/skills" }] }),
+        JSON.stringify({ entries: [{ path: "~/shared-skills" }] }),
       );
 
       assert.deepEqual(yield* discoverAntigravitySkills(input), [
