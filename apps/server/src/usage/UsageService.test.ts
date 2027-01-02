@@ -65,6 +65,7 @@ import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usa
 import * as UsageService from "./UsageService.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import { SCAN_INDEX_FILE_NAME } from "./usageScanIndex.ts";
 
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -3477,8 +3478,37 @@ describe("UsageService", () => {
         }
         yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.rm(file)));
         const restored = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
+        const index = NodePath.join(stateDir, SCAN_INDEX_FILE_NAME);
+        const scans: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "UsageService.scanSummary") scans.push(span);
+            return span;
+          },
+        });
+        const summary = yield* restored.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
+        assert.strictEqual(totalOutputTokens(summary), 20);
+        // Only the two files in .changes need pricing again.
+        assert.strictEqual(scans.at(-1)?.attributes.get("usage.rollups_built"), 2);
+        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(HOURLY)), 20);
+
+        // An indexed request was copied with a larger total. It now needs cross-file dedupe.
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(15, 5)));
+        const copied = yield* restored.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(copied), 24);
         yield* restored.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        const restarted = yield* UsageService.make;
+        assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, copied.buckets);
+        yield* restarted.awaitPersisted;
+
+        // A truncated index must leave even deleted transcripts available and the base intact.
+        yield* Effect.promise(() => NodeFSP.truncate(index, 64));
+        const fallback = yield* UsageService.make;
+        assert.deepStrictEqual((yield* fallback.readSummary(WINDOW)).buckets, copied.buckets);
+        yield* fallback.awaitPersisted;
+        yield* Effect.promise(() => checkScanDelta(cachePath, base));
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),

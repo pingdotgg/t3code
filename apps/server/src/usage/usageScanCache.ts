@@ -54,6 +54,8 @@ export interface CachedFile {
   readonly provider: UsageProviderKind;
   /** The owning session when Claude forks share the same immutable request records. */
   readonly sessionId?: string;
+  /** Indexed snapshots can count rows without reading the transcript's saved records. */
+  readonly indexed?: { readonly count: number; readonly read: () => CachedFile };
   readonly records: readonly UsageRecord[];
   /** Unterminated tail records stay separate because incremental parsing rereads them. */
   readonly tailRecords: readonly UsageRecord[];
@@ -63,6 +65,11 @@ export interface CachedFile {
 }
 
 export type ScanCache = Map<string, CachedFile>;
+
+export interface ScanLayout {
+  readonly ranges: Map<string, readonly [offset: number, length: number]>;
+  header?: object;
+}
 
 function singleSession(records: readonly UsageRecord[], tail: readonly UsageRecord[]) {
   const id = records[0]?.sessionId;
@@ -262,21 +269,38 @@ function serializeFile(
 }
 
 /** Yields the document in pieces so large caches never become one string; growing intern tables preserve indexes, retaining unused strings until restart. */
-export function makeScanCacheWriter(): (
-  cache: ScanCache,
-  extra: Readonly<Record<string, unknown>>,
-) => Iterable<string> {
+export function makeScanCacheWriter(
+  layout?: ScanLayout,
+): (cache: ScanCache, extra: Readonly<Record<string, unknown>>) => Iterable<string> {
   const tables = makeInternTables();
   function* encode(entries: readonly (readonly [string, CachedFile])[], extra: object) {
     const locations = entries.some(([, entry]) => entry.sessionId !== undefined)
       ? new Map<UsageRecord, CopyRange>()
       : undefined;
-    yield '{"files":{';
+    const prefix = '{"files":{';
+    yield prefix;
+    let offset = prefix.length;
     for (const [index, [path, entry]] of entries.entries()) {
-      yield `${index === 0 ? "" : ","}${JSON.stringify(path)}:${JSON.stringify(serializeFile(entry, tables, path, locations))}`;
+      const key = `${index === 0 ? "" : ","}${JSON.stringify(path)}:`;
+      // On-disk records have no object identity in common with other entries.
+      const value = JSON.stringify(
+        serializeFile(
+          entry.indexed?.read() ?? entry,
+          tables,
+          path,
+          entry.indexed ? undefined : locations,
+        ),
+      );
+      if (layout) {
+        offset += Buffer.byteLength(key);
+        const length = Buffer.byteLength(value);
+        layout.ranges.set(path, [offset, length]);
+        offset += length;
+      }
+      yield key + value;
     }
     // Encoded after the files, which may have added to the intern tables.
-    const tail = JSON.stringify({
+    const header = {
       ...extra,
       version: USAGE_SCAN_CACHE_VERSION,
       grokTurnFallback: true,
@@ -284,8 +308,9 @@ export function makeScanCacheWriter(): (
       codexRepeatedSnapshot: true,
       models: tables.models,
       sessions: tables.sessions,
-    });
-    yield `},${tail.slice(1)}`;
+    };
+    if (layout) layout.header = header;
+    yield `},${JSON.stringify(header).slice(1)}`;
   }
   // Snapshot now: the encoding runs later, while the file is written.
   return (cache, extra) => encode([...cache], extra);
@@ -295,7 +320,8 @@ export function makeScanCacheWriter(): (
  * Reads a document too large for one string, fed in chunks. The intern tables follow the files, so
  * each file stays as bytes, outside the JS heap, and is parsed when `decodeScanCache` reaches it.
  */
-export function makeScanCacheReader() {
+export function makeScanCacheReader(layout?: ScanLayout) {
+  let offset = 0;
   const root: Record<string, unknown> = {};
   const files: Record<string, unknown> = {};
   let parts: Uint8Array[] = [];
@@ -313,7 +339,7 @@ export function makeScanCacheReader() {
   };
   const text = (bytes: Uint8Array) =>
     Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("utf8");
-  const endMember = () => {
+  const endMember = (end: number) => {
     const bytes = take();
     if (!inFiles) {
       const member = text(bytes);
@@ -324,6 +350,7 @@ export function makeScanCacheReader() {
       if (text(bytes).trim() !== "") throw new SyntaxError("Malformed usage scan cache");
       return;
     }
+    layout?.ranges.set(filePath, [end - bytes.length, bytes.length]);
     Object.defineProperty(files, filePath, {
       configurable: true,
       enumerable: true,
@@ -385,7 +412,7 @@ export function makeScanCacheReader() {
           case 0x5d: // ]
             if (depth === 1 || (depth === 2 && inFiles)) {
               cut(index);
-              endMember();
+              endMember(offset + index);
               inFiles = false;
             }
             depth--;
@@ -393,7 +420,7 @@ export function makeScanCacheReader() {
           case 0x2c: // ,
             if (depth === 1 || (depth === 2 && inFiles)) {
               cut(index);
-              endMember();
+              endMember(offset + index);
             }
             break;
           case 0x3a: // :
@@ -405,10 +432,15 @@ export function makeScanCacheReader() {
         }
       }
       if (depth > 0) parts.push(chunk.subarray(start));
+      offset += chunk.length;
     },
     /** Throws when the document was cut short. */
     end(): unknown {
       if (!started || depth !== 0) throw new SyntaxError("Truncated usage scan cache");
+      if (layout) {
+        const { files: _, ...header } = root;
+        layout.header = header;
+      }
       return root;
     },
   };
@@ -418,7 +450,12 @@ type PathRange = [start: number, count: number];
 const isPathOrder = Schema.is(Schema.Array(Schema.Tuple([Schema.Int, Schema.Int])));
 
 function rowCount(entry: CachedFile) {
-  return 1 + entry.records.length + entry.tailRecords.length + entry.malformedRecords.length;
+  return (
+    1 +
+    (entry.indexed?.count ?? entry.records.length) +
+    entry.tailRecords.length +
+    entry.malformedRecords.length
+  );
 }
 
 /**
@@ -432,6 +469,8 @@ export function scanCacheBase(id: string, files: ScanCache, paths = [...files.ke
   for (const entry of files.values()) baseRows += rowCount(entry);
   return {
     id,
+    includes: (entry: CachedFile) => entries.has(entry),
+    register: (entry: CachedFile) => entries.add(entry),
     /** Undefined when the base must be rewritten: a quarter of either side is new or obsolete. */
     changes(current: ScanCache) {
       const changes: ScanCache = new Map();
@@ -488,6 +527,7 @@ export function decodeScanCache(
   document: unknown,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
   pool = new Map<string, UsageRecord>(),
+  indexed?: ScanCache,
 ): ScanCache {
   const cache: ScanCache = new Map();
   const isValidState = makeStateValidators(formats);
@@ -529,16 +569,17 @@ export function decodeScanCache(
         // transcript can restore usage unique to a rejected fork.
         const [path, start, count] = row;
         const source = cache.get(path);
+        if (source?.provider !== "claude") return null;
+        const original = source.records;
         if (
-          source?.provider !== "claude" ||
           !Number.isSafeInteger(start) ||
           start < 0 ||
           !Number.isSafeInteger(count) ||
           count < 1 ||
-          start + count > source.records.length
+          start + count > original.length
         )
           return null;
-        for (let j = start; j < start + count; j++) records.push(source.records[j]!);
+        for (let j = start; j < start + count; j++) records.push(original[j]!);
         continue;
       }
       if (row.length < 11) return null;
@@ -649,6 +690,11 @@ export function decodeScanCache(
 
   // Read one at a time: a streamed document parses each entry on access.
   for (const path of Object.keys(root.files)) {
+    const saved = indexed?.get(path);
+    if (saved !== undefined) {
+      cache.set(path, saved);
+      continue;
+    }
     const raw: unknown = root.files[path];
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedFile>;
