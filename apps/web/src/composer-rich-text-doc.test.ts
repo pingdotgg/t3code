@@ -875,14 +875,19 @@ describe("inline code entry", () => {
     },
   );
 
-  it.each(["re: *.ts and *.tsx x", "2 * 3 * 4", "**kwargs and **opts", "x ~~ y ~~ z", "*a *b"])(
-    "keeps typed delimiters beside spaces literal in %j",
-    (input) => {
-      const editor = editorFor();
-      type(editor, input);
-      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
-    },
-  );
+  it.each([
+    "re: *.ts and *.tsx x",
+    "2 * 3 * 4",
+    "**kwargs and **opts",
+    "x ~~ y ~~ z",
+    "*a *b",
+    "Rename *.ts files and `*.md` files",
+    "see *ptr and *it* and p*",
+  ])("keeps typed delimiters literal in %j", (input) => {
+    const editor = editorFor();
+    type(editor, input);
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+  });
 
   it.each([
     ["a *b* c", "italic", "b"],
