@@ -85,17 +85,13 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     const sql = yield* SqlClient.SqlClient;
 
     const ranges = new Map<ThreadId, Map<number, { high: number; first: boolean }>>();
-    const positions = new Map<
-      ThreadId,
-      Map<TurnItemId, { ordinal: number; rolledBack: boolean }>
-    >();
+    const positions = new Map<ThreadId, Map<TurnItemId, { ordinal: number | undefined }>>();
     const prepare: TurnItemPositionStoreV2Shape["prepare"] = Effect.fnUntraced(
       function* (input) {
         const { threadId, turnItemId, runId, placement, moveToEnd, keepExisting } = input;
         const undo = yield* Undo;
         const items =
-          positions.get(threadId) ??
-          new Map<TurnItemId, { ordinal: number; rolledBack: boolean }>();
+          positions.get(threadId) ?? new Map<TurnItemId, { ordinal: number | undefined }>();
         positions.set(threadId, items);
         const thread = ranges.get(threadId) ?? new Map<number, { high: number; first: boolean }>();
         ranges.set(threadId, thread);
@@ -125,10 +121,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           const range = thread.get(base) ?? { high: seed?.high ?? base, first: !!seed?.first };
           thread.set(base, range);
           const prior = items.get(turnItemId);
-          const existing =
-            prior?.ordinal ??
-            (reserved?.rolledBack ? undefined : reserved?.ordinal) ??
-            seed?.existing;
+          const existing = prior?.ordinal ?? reserved?.ordinal ?? seed?.existing;
           if (
             existing != null &&
             (moveToEnd
@@ -142,10 +135,12 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           const atStart = placement === "run_start" && !range.first;
           const ordinal = atStart ? base : ++range.high;
           if (atStart) range.first = true;
-          const reservation = { ordinal, rolledBack: false };
+          const reservation: { ordinal: number | undefined } = { ordinal };
           items.set(turnItemId, reservation);
           undo?.push(() => {
-            reservation.rolledBack = true;
+            // A write that prepared meanwhile holds on to this reservation, so the item's old place
+            // has to be in it.
+            reservation.ordinal = existing ?? undefined;
             if (items.get(turnItemId) !== reservation) return;
             if (prior === undefined) items.delete(turnItemId);
             else items.set(turnItemId, prior);
