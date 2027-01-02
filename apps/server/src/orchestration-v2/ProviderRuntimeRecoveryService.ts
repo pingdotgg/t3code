@@ -362,18 +362,15 @@ export const make = Effect.gen(function* () {
       });
       let latest = latestExecutedRun(runs);
       if (latest === null) return new Set<RunId>();
-      let { turnItems } = yield* projections.getThreadRecords(projection.thread.id, ["turnItems"], {
-        turnItemTypes: ["error"],
-        turnItemRunIds: [latest.id],
-      });
+      let turnItems: OrchestrationV2ThreadProjection["turnItems"];
       if (latest.status !== "failed") {
-        // A neutral buffered continuation that completed during cooldown must not hide the 503.
+        // A neutral buffered continuation that ended during cooldown must not hide the 503.
         const { messages: latestMessages } = yield* projections.getThreadRecords(
           projection.thread.id,
           ["messages"],
           { messageIds: [latest.userMessageId], messageRoles: ["user"] },
         );
-        if (!isNeutralBufferedCooldownRun(latest, latestMessages[0], turnItems)) {
+        if (!isNeutralBufferedCooldownRun(latest, latestMessages[0])) {
           return new Set<RunId>();
         }
         const history = yield* projections.getThreadRecords(
@@ -384,6 +381,11 @@ export const make = Effect.gen(function* () {
         latest = latestCooldownRelevantRun(history);
         if (latest?.status !== "failed") return new Set<RunId>();
         turnItems = history.turnItems;
+      } else {
+        ({ turnItems } = yield* projections.getThreadRecords(projection.thread.id, ["turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemRunIds: [latest.id],
+        }));
       }
       return new Set(
         wakes

@@ -814,6 +814,33 @@ describe("Spec: Queue and Holds", () => {
         Story.turnStarts(bareAuth, "durable-after-buffered-503"),
         Story.emit(Provider.turnCompleted(bareAuth)),
 
+        // A buffered continuation failing with a non-cooldown error is a normal failure, not neutral.
+        Story.when(Thread.send(bareAuth, "active-503")),
+        Story.turnStarts(bareAuth, "active-503"),
+        Story.when(Thread.queue(bareAuth, "buffered-plain-503", bufferedProviderWake)),
+        Story.when(Thread.queue(bareAuth, "held wake", monitorWake)),
+        Story.emit(Provider.turnFailed(bareAuth, poolCooldown503)),
+        Story.turnStarts(bareAuth, "buffered-plain-503"),
+        Story.emit(
+          Provider.turnFailed(bareAuth, {
+            ...poolCooldown503,
+            message: "Claude API server error (503).",
+          }),
+        ),
+        Story.runs(bareAuth, [
+          "completed",
+          "failed",
+          "completed",
+          "failed",
+          "failed",
+          "queued:held",
+        ]),
+        Story.when(Thread.queue(bareAuth, "next wake", monitorWake)),
+        Story.turnStarts(bareAuth, "next wake"),
+        Story.emit(Provider.turnCompleted(bareAuth)),
+        Story.turnStarts(bareAuth, "held wake"),
+        Story.emit(Provider.turnCompleted(bareAuth)),
+
         // Check notice arriving during cooldown must not merge into an already-held failure notice.
         Story.runningTurn(prHeld, "active"),
         Story.when(Thread.watchPr(prHeld, 7)),

@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 const POOL_COOLDOWN_BACKOFF_SECONDS = [15, 30, 60] as const;
+const MAX_POOL_COOLDOWN_BACKOFF_SECONDS = Math.max(...POOL_COOLDOWN_BACKOFF_SECONDS);
 const POOL_COOLDOWN_EXHAUSTED =
   /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b(?:[^.\r\n]|\.\d)*\bcooling down)\b/i;
 const POOL_COOLDOWN_REASON =
@@ -53,25 +54,21 @@ export function isAutomaticNotificationPrompt(
 }
 
 /**
- * Whether an executed run is a buffered provider continuation that did not itself fail with an
- * explicit pool cooldown. Such runs drain in-memory output and are neutral for cooldown backoff;
- * a buffered continuation that itself failed with a 503 pool cooldown proves the pool is cooling
- * down and counts toward backoff.
+ * Whether an executed run is a non-failed buffered provider continuation. Such runs drain
+ * in-memory output and are neutral for cooldown backoff; any failed run (whether explicit 503
+ * pool cooldown or another provider error) still counts as the latest outcome.
  */
 export function isNeutralBufferedCooldownRun(
-  run: OrchestrationV2Run,
+  run: Pick<OrchestrationV2Run, "status">,
   message:
     | Pick<
         OrchestrationV2ConversationMessage,
         "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
       >
     | undefined,
-  turnItems: OrchestrationV2ThreadProjection["turnItems"],
 ): boolean {
   return (
-    message !== undefined &&
-    isBufferedProviderNotification(message) &&
-    !isExplicitPoolCooldownFailure(latestRootProviderFailure(run, turnItems))
+    run.status !== "failed" && message !== undefined && isBufferedProviderNotification(message)
   );
 }
 
@@ -80,36 +77,50 @@ export function isNeutralBufferedCooldownRun(
  * provider continuations.
  */
 export function latestCooldownRelevantRun(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
 ): OrchestrationV2Run | null {
   const messagesById = new Map(
     projection.messages.map((message) => [message.id, message] as const),
   );
   const relevantRuns = projection.runs.filter(
-    (run) =>
-      !isNeutralBufferedCooldownRun(run, messagesById.get(run.userMessageId), projection.turnItems),
+    (run) => !isNeutralBufferedCooldownRun(run, messagesById.get(run.userMessageId)),
   );
   return latestExecutedRun(relevantRuns);
 }
 
 /**
- * Fast-path check on a possibly trimmed command projection: only threads whose latest executed run
- * is a 503 pool cooldown, a neutral buffered continuation, or missing its user message need full
- * user-message/error history to compute cooldown backoff accurately.
+ * Fast-path check on a possibly trimmed command projection: only threads with a failed run on
+ * this provider inside the max backoff window whose latest executed run is a 503 pool cooldown,
+ * a neutral buffered continuation, or missing its user message need full user-message/error
+ * history to compute cooldown backoff accurately.
  */
 export function needsFullCooldownHistory(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+  providerInstanceId: ProviderInstanceId,
+  now: DateTime.Utc,
 ): boolean {
+  const hasRecentProviderFailure = projection.runs.some(
+    (run) =>
+      run.status === "failed" &&
+      run.providerInstanceId === providerInstanceId &&
+      DateTime.isGreaterThan(
+        DateTime.add(run.completedAt ?? run.requestedAt, {
+          seconds: MAX_POOL_COOLDOWN_BACKOFF_SECONDS,
+        }),
+        now,
+      ),
+  );
+  if (!hasRecentProviderFailure) return false;
   const latest = latestExecutedRun(projection.runs);
   if (latest === null) return false;
-  if (isExplicitPoolCooldownFailure(latestRootProviderFailure(latest, projection.turnItems))) {
+  if (
+    latest.providerInstanceId === providerInstanceId &&
+    isExplicitPoolCooldownFailure(latestRootProviderFailure(latest, projection.turnItems))
+  ) {
     return true;
   }
   const latestMessage = projection.messages.find((message) => message.id === latest.userMessageId);
-  return (
-    latestMessage === undefined ||
-    isNeutralBufferedCooldownRun(latest, latestMessage, projection.turnItems)
-  );
+  return latestMessage === undefined || isNeutralBufferedCooldownRun(latest, latestMessage);
 }
 
 /**
@@ -127,8 +138,7 @@ export function poolCooldownBackoffUntil(
     projection.messages.map((message) => [message.id, message] as const),
   );
   const relevantRuns = projection.runs.filter(
-    (run) =>
-      !isNeutralBufferedCooldownRun(run, messagesById.get(run.userMessageId), projection.turnItems),
+    (run) => !isNeutralBufferedCooldownRun(run, messagesById.get(run.userMessageId)),
   );
   const latest = latestExecutedRun(relevantRuns);
   const cooledDown = (run: OrchestrationV2Run) =>

@@ -3503,14 +3503,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   // Command projections trim older messages, so read full user-message/error history only when
-  // the latest executed run actually puts the thread in (or immediately after) a cooldown/buffer.
+  // a recent failure on this provider could still put the thread inside a cooldown window.
   const resolvePoolCooldownBackoff = Effect.fnUntraced(function* (
     threadId: ThreadId,
     projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
     providerInstanceId: ProviderInstanceId,
     now: DateTime.Utc,
   ) {
-    if (!needsFullCooldownHistory(projection)) return undefined;
+    if (!needsFullCooldownHistory(projection, providerInstanceId, now)) return undefined;
     const history = yield* projectionStore.getThreadRecords(
       threadId,
       ["runs", "messages", "turnItems"],
