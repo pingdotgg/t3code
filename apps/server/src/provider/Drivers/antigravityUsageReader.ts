@@ -528,7 +528,14 @@ const readDatabase = Effect.fn("readDatabase")(function* (
               rememberModel(models, entry.modelId, entry.model);
           }
           return foldDatabase(
-            usageCandidates(sessionId, generations, steps, trajectoryTimestamp, fallbackTimestamp),
+            usageCandidates(
+              sessionId,
+              generations,
+              steps,
+              trajectoryTimestamp,
+              fallbackTimestamp,
+              models,
+            ),
             models,
           );
         });
@@ -545,14 +552,171 @@ const readDatabase = Effect.fn("readDatabase")(function* (
   );
 });
 
+interface UsageOrigin {
+  readonly source: "step" | "generation";
+  readonly index: number;
+  readonly usageIndex: number;
+}
+
+const fallbackDedupeKey = (sessionId: string, { source, index, usageIndex }: UsageOrigin) =>
+  `antigravity:${sessionId}:${source}:${index}:${usageIndex}`;
+
+function parseFallbackDedupeKey(key: string | null): UsageOrigin | null {
+  const match = key === null ? null : /:(step|generation):(\d+):(\d+)$/.exec(key);
+  return match === null
+    ? null
+    : {
+        source: match[1] === "step" ? "step" : "generation",
+        index: Number(match[2]),
+        usageIndex: Number(match[3]),
+      };
+}
+
+// In real databases a step is stamped 2 seconds to 4 minutes after its generation; the lead allows for clock skew.
+const KEYLESS_STEP_MAX_LAG_MS = 10 * 60_000;
+const KEYLESS_STEP_MAX_LEAD_MS = 5_000;
+
+/**
+ * Without request ids, one call's copies (generation, step, retry list) are only recognizable by equal
+ * token counts. Drops a retry that repeats its row's primary usage and gives a matching generation and
+ * step one shared key. `origins` runs parallel to `candidates`; null means the origin is unknown.
+ */
+function dedupeKeylessCandidates(
+  candidates: readonly UsageCandidate[],
+  origins: readonly (UsageOrigin | null)[],
+  models: ReadonlyMap<number, string | null>,
+): UsageCandidate[] {
+  if (candidates.every(({ keys }) => keys.length > 0)) return [...candidates];
+  const signatures = candidates.map(
+    ({ record: { totals } }) =>
+      `${totals.uncachedInputTokens}:${totals.cachedInputTokens}:${totals.cacheCreationTokens}:${totals.outputTokens}:${totals.reasoningTokens}`,
+  );
+  const rateModels = new Map<string, string | undefined>();
+  const rateModelOf = ({ record, modelId }: UsageCandidate) => {
+    const cacheKey = `${modelId}:${record.model}`;
+    if (rateModels.has(cacheKey)) return rateModels.get(cacheKey);
+    const named = antigravityRateModel(record.model);
+    const learned = models.get(modelId);
+    const known = learned === null ? undefined : (learned ?? MODEL_IDS[modelId]);
+    const rateModel = isConcreteModel(named)
+      ? named
+      : known === undefined
+        ? undefined
+        : antigravityRateModel(known);
+    rateModels.set(cacheKey, rateModel);
+    return rateModel;
+  };
+  const sameModel = (a: number, b: number) => {
+    const left = candidates[a]!;
+    const right = candidates[b]!;
+    if (left.modelId === right.modelId && left.record.model === right.record.model) {
+      return true;
+    }
+    const leftRate = rateModelOf(left);
+    const rightRate = rateModelOf(right);
+    if (leftRate !== undefined && rightRate !== undefined) return leftRate === rightRate;
+    return left.modelId === right.modelId || left.modelId === 0 || right.modelId === 0;
+  };
+
+  const dropped = new Set<number>();
+  for (const [primary, origin] of origins.entries()) {
+    if (origin?.usageIndex !== 0) continue;
+    const mirrors: number[] = [];
+    for (let retry = primary + 1; retry < candidates.length; retry += 1) {
+      const other = origins[retry];
+      if (!other) continue;
+      if (other.source !== origin.source || other.index !== origin.index) break;
+      if (signatures[retry] === signatures[primary] && sameModel(primary, retry)) {
+        mirrors.push(retry);
+      }
+    }
+    const isKeyed = (index: number) => candidates[index]!.keys.length > 0;
+    // Prefer the copy with a request id; any further equal retry is a call of its own.
+    if (!isKeyed(primary) && mirrors.some(isKeyed)) dropped.add(primary);
+    else {
+      const mirror = mirrors.find((index) => !isKeyed(index));
+      if (mirror !== undefined) dropped.add(mirror);
+    }
+  }
+
+  const buckets = new Map<string, { step: number[]; generation: number[] }>();
+  for (const [index, { keys }] of candidates.entries()) {
+    const origin = origins[index];
+    if (keys.length > 0 || !origin || dropped.has(index)) continue;
+    let bucket = buckets.get(signatures[index]!);
+    if (bucket === undefined) {
+      bucket = { step: [], generation: [] };
+      buckets.set(signatures[index]!, bucket);
+    }
+    bucket[origin.source].push(index);
+  }
+
+  const result = [...candidates];
+  const timeOf = (index: number) => candidates[index]!.record.timestampMs;
+  const byTime = (a: number, b: number) => timeOf(a) - timeOf(b) || a - b;
+  const occurrences = new Map<string, number>();
+  for (const [signature, { step: steps, generation: generations }] of buckets) {
+    steps.sort(byTime);
+    generations.sort(byTime);
+    // Keyed by time, not position, so another copy of the same conversation yields the same keys.
+    const assignKey = (timestampMs: number, copies: readonly number[]) => {
+      const call = `${signature}:${timestampMs}`;
+      const occurrence = (occurrences.get(call) ?? 0) + 1;
+      occurrences.set(call, occurrence);
+      const { sessionId } = candidates[copies[0]!]!.record;
+      const key = `antigravity:keyless:${sessionId}:${call}:${occurrence}`;
+      for (const index of copies) {
+        const { record } = candidates[index]!;
+        result[index] = {
+          ...candidates[index]!,
+          record: { ...record, dedupeKey: key },
+          keys: [key],
+        };
+      }
+    };
+    // Every generation has the same window, so taking the earliest free step in time order pairs the most calls.
+    const paired = new Set<number>();
+    let first = 0;
+    for (const generation of generations) {
+      const time = timeOf(generation);
+      while (
+        first < steps.length &&
+        (paired.has(steps[first]!) || timeOf(steps[first]!) < time - KEYLESS_STEP_MAX_LEAD_MS)
+      ) {
+        first += 1;
+      }
+      let match: number | undefined;
+      for (let position = first; position < steps.length; position += 1) {
+        const step = steps[position]!;
+        if (timeOf(step) > time + KEYLESS_STEP_MAX_LAG_MS) break;
+        if (paired.has(step) || !sameModel(generation, step)) continue;
+        match = step;
+        break;
+      }
+      if (match === undefined) {
+        assignKey(time, [generation]);
+        continue;
+      }
+      paired.add(match);
+      const stepIsMoreExact =
+        candidates[match]!.timestampQuality > candidates[generation]!.timestampQuality;
+      assignKey(stepIsMoreExact ? timeOf(match) : time, [generation, match]);
+    }
+    for (const step of steps) if (!paired.has(step)) assignKey(timeOf(step), [step]);
+  }
+  return result.filter((_, index) => !dropped.has(index));
+}
+
 function usageCandidates(
   sessionId: string,
   generations: ReadonlyArray<{ idx: number; entry: Metadata }>,
   steps: ReadonlyArray<{ idx: number; entry: Metadata }>,
   trajectoryTimestamp: number | null,
   fallbackTimestamp: number,
+  models: ReadonlyMap<number, string | null>,
 ): UsageCandidate[] {
   const records: UsageCandidate[] = [];
+  const origins: UsageOrigin[] = [];
   const generationModels = new Map(generations.map(({ idx, entry }) => [idx, entry]));
   for (const [source, entries] of [
     ["step", steps],
@@ -573,6 +737,7 @@ function usageCandidates(
         const parsed = parseUsageEntry(usage);
         if (parsed === undefined) continue;
         const { totals, keys } = parsed;
+        const origin: UsageOrigin = { source, index, usageIndex };
         const record: UsageRecord = {
           provider: "antigravity",
           sessionId,
@@ -581,8 +746,9 @@ function usageCandidates(
           totals,
           reportedCostUsd: null,
           speed: "standard",
-          dedupeKey: keys[0] ?? `antigravity:${sessionId}:${source}:${index}:${usageIndex}`,
+          dedupeKey: keys[0] ?? fallbackDedupeKey(sessionId, origin),
         };
+        origins.push(origin);
         records.push({
           record,
           modelId,
@@ -593,7 +759,7 @@ function usageCandidates(
       }
     }
   }
-  return records;
+  return dedupeKeylessCandidates(records, origins, models);
 }
 
 /** Merges two candidates for the same request; `first` is the one read earlier. */
@@ -697,8 +863,10 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 4 as const;
-// Version 3 holds unfolded rows with plain keys. Dropping it would lose the usage of deleted databases.
+const ANTIGRAVITY_CACHE_VERSION = 5 as const;
+// Version 4 folded keyed rows and compacted keys, but keyless copies still hold their own fallback keys.
+const ANTIGRAVITY_UNPAIRED_CACHE_VERSION = 4 as const;
+// Version 3 holds unfolded rows with plain keys and unpaired keyless copies. Dropping it would lose deleted databases.
 const ANTIGRAVITY_UNFOLDED_CACHE_VERSION = 3 as const;
 
 type SerializedCandidateKeys = readonly [mask: number, sharedId: string] | readonly string[];
@@ -817,9 +985,10 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
     readonly databases?: unknown;
   };
   const strings = root.strings;
+  const unfolded = root.version === ANTIGRAVITY_UNFOLDED_CACHE_VERSION;
+  const unpaired = unfolded || root.version === ANTIGRAVITY_UNPAIRED_CACHE_VERSION;
   if (
-    (root.version !== ANTIGRAVITY_CACHE_VERSION &&
-      root.version !== ANTIGRAVITY_UNFOLDED_CACHE_VERSION) ||
+    (root.version !== ANTIGRAVITY_CACHE_VERSION && !unpaired) ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
@@ -839,7 +1008,6 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       continue;
     }
     if (!Array.isArray(entry.m) || !Array.isArray(entry.c)) continue;
-    const unfolded = root.version === ANTIGRAVITY_UNFOLDED_CACHE_VERSION;
     const latestTimestampMs = entry.t;
     if (!unfolded && latestTimestampMs !== null && !isFiniteNumber(latestTimestampMs)) continue;
     const models = new Map<number, string | null>();
@@ -931,12 +1099,32 @@ export function decodeAntigravityUsageCache(document: unknown): Map<string, Cach
       });
     }
     if (!valid) continue;
+    if (!unpaired && latestTimestampMs !== undefined) {
+      databases.set(canonical, {
+        fingerprint: entry.f,
+        data: { candidates, models, latestTimestampMs },
+      });
+      continue;
+    }
+    const origins = candidates.map(({ keys, record }) =>
+      keys.length > 0 ? null : parseFallbackDedupeKey(record.dedupeKey),
+    );
+    const hasKeyless = origins.some((origin) => origin !== null);
+    // A keyed candidate's row is not in the cache, so a database mixing both kinds is read again if it still exists.
+    const mixed = hasKeyless && origins.includes(null);
+    const deduped = hasKeyless ? dedupeKeylessCandidates(candidates, origins, models) : candidates;
+    const data =
+      !unfolded && !hasKeyless && latestTimestampMs !== undefined
+        ? { candidates: deduped, models, latestTimestampMs }
+        : (() => {
+            const folded = foldDatabase(deduped, models);
+            return !unfolded && latestTimestampMs !== undefined
+              ? { ...folded, latestTimestampMs }
+              : folded;
+          })();
     databases.set(canonical, {
-      fingerprint: entry.f,
-      data:
-        unfolded || latestTimestampMs === undefined
-          ? foldDatabase(candidates, models)
-          : { candidates, models, latestTimestampMs },
+      fingerprint: mixed ? "" : entry.f,
+      data,
     });
   }
   return databases;

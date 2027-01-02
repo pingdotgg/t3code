@@ -763,7 +763,7 @@ describe("readAntigravityUsage", () => {
       );
 
       const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
-      assert.strictEqual(encoded.version, 4);
+      assert.strictEqual(encoded.version, 5);
       assert.deepStrictEqual(encoded.databases[file].c[0].at(-1), [7, "a"]);
       const reloaded = load(encoded);
       assert.deepStrictEqual(reloaded.databases, cache.databases);
@@ -794,6 +794,177 @@ describe("readAntigravityUsage", () => {
         );
       assert.strictEqual(yield* liveModel(4000), "gemini-3-pro");
       assert.strictEqual(yield* liveModel(6000), "antigravity-model-9002");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("counts an Antigravity call without request ids once, also from v3 and v4 caches", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.realPath(yield* tempDir);
+      const start = 1780000000;
+      const usage = (input: number, modelId = 0) => [
+        ...(modelId > 0 ? protoNumber(1, modelId) : []),
+        ...protoNumber(2, input),
+        ...protoNumber(3, 10),
+      ];
+      const generation = (at: number, primary: number[], ...retries: number[][]) =>
+        new Uint8Array(
+          protoBytes(1, [
+            ...protoBytes(4, primary),
+            ...retries.flatMap((retry) => protoBytes(17, protoBytes(2, retry))),
+            ...protoText(19, "gemini-3.8-flash-n"),
+            ...protoBytes(9, protoBytes(4, protoNumber(1, start + at))),
+          ]),
+        );
+      const step = (at: number, primary: number[], ...retries: number[][]) =>
+        new Uint8Array([
+          ...protoBytes(9, primary),
+          ...retries.flatMap((retry) => protoBytes(28, protoBytes(2, retry))),
+          ...protoBytes(8, protoNumber(1, start + at)),
+          ...protoBytes(24, protoText(12, "Gemini 3.8 Flash High")),
+        ]);
+      const generations = [
+        // Two turns with equal tokens; the first also has a failed retry on another model.
+        generation(0, usage(100), usage(100), usage(100, 1026)),
+        generation(10, usage(100), usage(100)),
+        // Pairing each generation with its nearest step would leave one of these four over.
+        generation(1000, usage(200)),
+        generation(1599, usage(200)),
+        // Steps stamped slightly before their generation still respect the 5-second lead bound.
+        generation(2000, usage(250)),
+        generation(2006, usage(250)),
+        // Equal tokens an hour apart are two calls.
+        generation(5000, usage(300)),
+      ];
+      const steps = [
+        step(5, usage(100), usage(100)),
+        step(15, usage(100)),
+        step(1600, usage(200)),
+        step(1601, usage(200)),
+        step(1999, usage(250)),
+        step(2001, usage(250)),
+        step(8600, usage(300)),
+      ];
+      const seed = (
+        file: string,
+        generationRows: readonly Uint8Array[],
+        stepRows: readonly Uint8Array[],
+      ) =>
+        seedDatabase(file, (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, data] of generationRows.entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [idx, data]);
+            }
+            for (const [idx, data] of stepRows.entries()) {
+              yield* db.run("INSERT INTO steps VALUES (?, ?)", [idx, data]);
+            }
+          }),
+        );
+      const calls = (result: Parameters<typeof records>[0]) =>
+        records(result)
+          .map(({ timestampMs, totals, model, rateModel }) => [
+            timestampMs / 1000 - start,
+            totals.uncachedInputTokens,
+            rateModel ?? model,
+          ])
+          .sort((a, b) => Number(a[0]) - Number(b[0]) || String(a[2]).localeCompare(String(b[2])));
+      const flash = "gemini-3.8-flash";
+      const expected = [
+        [0, 100, "claude-opus-4-6"],
+        [0, 100, flash],
+        [10, 100, flash],
+        [1000, 200, flash],
+        [1599, 200, flash],
+        [1999, 250, flash],
+        [2001, 250, flash],
+        [5000, 300, flash],
+        [8600, 300, flash],
+      ];
+
+      const database = path.join(dir, "keyless.db");
+      yield* seed(database, generations, steps);
+      const cache = makeAntigravityUsageCache();
+      const fresh = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(calls(fresh), expected);
+
+      // An older copy of the same conversation (including a generation whose matched step changed) adds nothing.
+      const backup = yield* fs.realPath(yield* tempDir);
+      yield* seed(
+        path.join(backup, "keyless.db"),
+        [...generations.slice(0, 3), generations[4]!],
+        [...steps.slice(0, 2), steps[5]!],
+      );
+      assert.deepStrictEqual(calls(yield* readAntigravityUsage([dir, backup], 0)), expected);
+
+      // v3 and v4 kept every keyless copy under its own fallback key. The database is gone, so the cache is all that is left of it.
+      const row = (at: number, model: number, input: number, modelId: number, origin: string) => [
+        (start + at) * 1000,
+        model,
+        0,
+        input,
+        0,
+        0,
+        10,
+        0,
+        `antigravity:keyless:${origin}`,
+        modelId,
+        4,
+        2,
+        [],
+      ];
+      const deletedPath = path.join(dir, "deleted.db");
+      const keylessRows = [
+        row(5, 2, 100, 0, "step:0:0"),
+        row(5, 2, 100, 0, "step:0:1"),
+        row(0, 1, 100, 0, "generation:0:0"),
+        row(0, 1, 100, 0, "generation:0:1"),
+        row(0, 3, 100, 1026, "generation:0:2"),
+      ];
+      const loadCache = (document: unknown) => {
+        const next = makeAntigravityUsageCache();
+        for (const [canonical, entry] of decodeAntigravityUsageCache(document)) {
+          next.databases.set(canonical, entry);
+        }
+        return next;
+      };
+      const strings = ["keyless", "gemini-3.8-flash-n", "gemini-3.8-flash-high", "claude-opus-4-6"];
+      const upgradedV3 = loadCache({
+        version: 3,
+        strings,
+        databases: { [deletedPath]: { f: "1:1:1/-", m: [], c: keylessRows } },
+      });
+      assert.strictEqual(upgradedV3.databases.get(deletedPath)?.data?.candidates.length, 2);
+      assert.deepStrictEqual(
+        calls(yield* readAntigravityUsageFromCache([dir], 0, upgradedV3)),
+        expected.slice(0, 2),
+      );
+
+      // v4 also has folded keyed rows and a stored latestTimestampMs that must survive pairing keyless rows.
+      const upgradedV4 = loadCache({
+        version: 4,
+        strings,
+        databases: {
+          [deletedPath]: {
+            f: "1:1:1/-",
+            t: (start + 90) * 1000,
+            m: [],
+            c: [
+              [(start + 20) * 1000, 1, 0, 150, 0, 0, 10, 0, 0, 0, 4, 2, [1, "keyed-1"]],
+              ...keylessRows,
+            ],
+          },
+        },
+      });
+      const v4Entry = upgradedV4.databases.get(deletedPath);
+      assert.strictEqual(v4Entry?.fingerprint, "");
+      assert.strictEqual(v4Entry?.data?.latestTimestampMs, (start + 90) * 1000);
+      assert.strictEqual(v4Entry?.data?.candidates.length, 3);
+      assert.deepStrictEqual(calls(yield* readAntigravityUsageFromCache([dir], 0, upgradedV4)), [
+        ...expected.slice(0, 2),
+        [20, 150, flash],
+      ]);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
