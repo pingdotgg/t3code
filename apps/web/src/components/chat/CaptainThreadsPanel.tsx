@@ -6,7 +6,7 @@ import {
   captainRequestText,
   captainRowThreadKey,
   captainThreadModel,
-  canRemoveFromCaptain,
+  captainRowRemoval,
   groupCaptainThreads,
   pickCaptainRequest,
   sharedCaptainModel,
@@ -327,10 +327,10 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     });
 
   /** Undefined for a row the captain cannot give back, such as a thread one of its threads runs. */
-  const removal = ({ childShell }: ThreadSubagentOverviewRow) =>
-    canOperate && childShell !== null && canRemoveFromCaptain(childShell, threadId)
-      ? () => moveToCaptain([scopeThreadRef(environmentId, childShell.id)], { from: threadId })
-      : undefined;
+  const removal = (row: ThreadSubagentOverviewRow) => {
+    const target = canOperate ? captainRowRemoval(row, threadRef) : null;
+    return target === null ? undefined : () => void moveToCaptain([target], { from: threadRef });
+  };
 
   const showRequest = (request: CaptainRequest) => {
     pickCaptainRequest(appAtomRegistry, threadRef, request.key);
