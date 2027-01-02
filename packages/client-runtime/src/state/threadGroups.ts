@@ -177,7 +177,12 @@ export function threadGroupAllMembers<T extends Grouped>(
   threads: readonly T[],
   groupId: string,
 ): T[] {
-  return threads.filter((thread) => threadGroupContainsId(thread.group, groupId));
+  const forest = canonicalThreadGroupForest(threads);
+  return threads.filter((thread) => {
+    if (!thread.group) return false;
+    const canonical = forest.get(thread.group.id)?.group ?? thread.group;
+    return threadGroupContainsId(canonical, groupId);
+  });
 }
 
 export function canReparentThreadGroup(
@@ -292,6 +297,17 @@ export function buildThreadGroupDissolveChanges<T extends Archivable>(
     readonly includeArchived?: boolean;
   },
 ): Array<{ readonly thread: T; readonly group: ThreadGroup | null }> {
+  const liveThreads = threads.filter((thread) => thread.archivedAt === null);
+  const canonicalNode = canonicalThreadGroupForest(liveThreads).get(groupId);
+  const canonicalPromotedParent: ThreadGroup | null | undefined =
+    canonicalNode !== undefined
+      ? canonicalNode.parents.length > 0
+        ? normalizeThreadGroup({
+            ...canonicalNode.parents.at(-1)!,
+            parents: canonicalNode.parents.slice(0, -1),
+          })
+        : null
+      : undefined;
   const changes: Array<{ readonly thread: T; readonly group: ThreadGroup | null }> = [];
   for (const thread of threads) {
     if (
@@ -303,6 +319,10 @@ export function buildThreadGroupDissolveChanges<T extends Archivable>(
     }
     const live = thread.group;
     if (live.id === groupId) {
+      if (canonicalPromotedParent !== undefined) {
+        changes.push({ thread, group: canonicalPromotedParent });
+        continue;
+      }
       const parents = live.parents ?? [];
       if (parents.length > 0) {
         const parent = parents.at(-1)!;
@@ -470,13 +490,16 @@ export function threadGroupPinnable(section: ThreadListSection) {
   return section !== "snoozed" && section !== "settled";
 }
 
-/** Every unarchived pinned thread, indexed under every group id in its ancestor path. */
+/** Every unarchived pinned thread, indexed under every group id in its canonical ancestor path. */
 export function pinnedThreadsByGroup<T extends Pinnable>(threads: readonly T[]) {
+  const liveThreads = threads.filter((thread) => thread.archivedAt === null);
+  const forest = canonicalThreadGroupForest(liveThreads);
   const groups = new Map<string, T[]>();
-  for (const thread of threads) {
-    if (thread.archivedAt !== null || thread.pinnedAt == null || !thread.group) continue;
+  for (const thread of liveThreads) {
+    if (thread.pinnedAt == null || !thread.group) continue;
+    const canonical = forest.get(thread.group.id)?.group ?? thread.group;
     const seen = new Set<string>();
-    for (const ref of threadGroupPath(thread.group)) {
+    for (const ref of threadGroupPath(canonical)) {
       if (seen.has(ref.id)) continue;
       seen.add(ref.id);
       const members = groups.get(ref.id);
@@ -869,7 +892,22 @@ export function currentThreadGroup(
   threads: readonly Archivable[],
 ): ThreadGroup {
   const live = threads.filter((thread) => thread.archivedAt === null);
-  return canonicalThreadGroupForest(live).get(group.id)?.group ?? normalizeThreadGroup(group);
+  const forest = canonicalThreadGroupForest(live);
+  const existing = forest.get(group.id)?.group;
+  if (existing) return existing;
+  const parentRef = group.parents?.at(-1);
+  if (parentRef) {
+    const liveParent = forest.get(parentRef.id)?.group;
+    if (liveParent && !threadGroupContainsId(liveParent, group.id)) {
+      return normalizeThreadGroup({
+        id: group.id,
+        name: group.name,
+        ...(group.icon !== undefined ? { icon: group.icon } : {}),
+        parents: threadGroupPath(liveParent),
+      });
+    }
+  }
+  return normalizeThreadGroup(group);
 }
 
 const NO_DESTINATIONS: readonly ThreadGroupDestination[] = [];
@@ -891,14 +929,17 @@ export function createThreadGroupDestinationsCache() {
     readonly environmentLabel: (environmentId: EnvironmentId) => string | null;
   }) => {
     const next = new Map<string, { key: string; destinations: ThreadGroupDestination[] }>();
+    const liveThreads = input.threads.filter((thread) => thread.archivedAt === null);
+    const forest = canonicalThreadGroupForest(liveThreads);
     const membersByGroup = new Map<
       string,
       Array<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>
     >();
-    for (const thread of input.threads) {
-      if (thread.archivedAt !== null || !thread.group) continue;
+    for (const thread of liveThreads) {
+      if (!thread.group) continue;
+      const canonical = forest.get(thread.group.id)?.group ?? thread.group;
       const seen = new Set<string>();
-      for (const ref of threadGroupPath(thread.group)) {
+      for (const ref of threadGroupPath(canonical)) {
         if (seen.has(ref.id)) continue;
         seen.add(ref.id);
         const members = membersByGroup.get(ref.id);

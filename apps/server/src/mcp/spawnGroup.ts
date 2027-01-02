@@ -2,7 +2,11 @@
 import * as NodeCrypto from "node:crypto";
 
 import { CommandId, type ThreadId } from "@t3tools/contracts/baseSchemas";
-import { sameThreadGroup, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
+import {
+  sameThreadGroup,
+  withExplicitThreadGroupParents,
+  type ThreadGroup,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -68,7 +72,7 @@ const leaveBatch = (threads: Threads, parentId: ThreadId, batch: Batch) =>
                   commandId: CommandId.make(`spawn-group:undo:${NodeCrypto.randomUUID()}`),
                   threadId: parentId,
                   group: null,
-                  expectedGroup: group,
+                  expectedGroup: withExplicitThreadGroupParents(group),
                   // A thread can join after the read above.
                   onlyIfAlone: true,
                 }),
@@ -158,8 +162,8 @@ const groupInBatch = Effect.fnUntraced(function* <E, R>(
         type: "thread.group.set",
         commandId: CommandId.make(`spawn-group:launch:${once ?? NodeCrypto.randomUUID()}`),
         threadId: parentId,
-        group,
-        expectedGroup: parent.group ?? null,
+        group: withExplicitThreadGroupParents(group),
+        expectedGroup: parent.group ? withExplicitThreadGroupParents(parent.group) : null,
       })
       .pipe(
         Effect.match({

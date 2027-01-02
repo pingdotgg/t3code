@@ -44,7 +44,7 @@ export function ThreadGroupEditSheet() {
   const theme = useTheme();
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
-  const [parentOptions] = useState(() => threadGroupParentChoices(group.id));
+  const [parentOptions, setParentOptions] = useState(() => threadGroupParentChoices(group.id));
   const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
   const parentLabel = draft.parentGroup
@@ -204,8 +204,11 @@ export function ThreadGroupEditSheet() {
         disabled={!next}
         onPress={() => {
           if (!next) return;
-          editThreadGroup(draft);
-          navigation.goBack();
+          if (editThreadGroup(draft)) {
+            navigation.goBack();
+          } else {
+            setParentOptions(threadGroupParentChoices(group.id));
+          }
         }}
       />
       <Button label={m(msg("Cancel"))} tone="text" onPress={() => navigation.goBack()} />

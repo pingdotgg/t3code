@@ -25,6 +25,7 @@ import {
   sameThreadGroupIdentity,
   threadGroupContainsId,
   threadGroupParentId,
+  withExplicitThreadGroupParents,
   type ThreadGroup,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Option from "effect/Option";
@@ -127,7 +128,11 @@ export function useSetThreadGroups() {
       changes.map(({ thread, group }) =>
         setGroup({
           environmentId: thread.environmentId,
-          input: { threadId: thread.id, group, expectedGroup: thread.group ?? null },
+          input: {
+            threadId: thread.id,
+            group: group ? withExplicitThreadGroupParents(group) : null,
+            expectedGroup: thread.group ? withExplicitThreadGroupParents(thread.group) : null,
+          },
         }),
       ),
     );
@@ -437,12 +442,22 @@ export function ThreadGroupDialog({
 
   const applyCreateSubgroup = async (nextName: string) => {
     if (request.kind !== "create-subgroup") return;
-    const liveParent = currentThreadGroup(
-      request.parentGroup,
-      currentShells().filter((thread) => thread.archivedAt === null),
-    );
-    const subgroup =
-      createdSubgroup ?? buildNewSubgroup(liveParent, { id: randomUUID(), name: nextName });
+    const liveShells = currentShells().filter((thread) => thread.archivedAt === null);
+    let subgroup: ThreadGroup;
+    if (createdSubgroup !== null) {
+      subgroup = currentThreadGroup(createdSubgroup, liveShells);
+    } else {
+      const liveParent = canonicalThreadGroupForest(liveShells).get(request.parentGroup.id)?.group;
+      if (!liveParent) {
+        toastManager.add({
+          type: "error",
+          title: gt`Could not move group`,
+          description: gt`The selected parent group is no longer valid.`,
+        });
+        return;
+      }
+      subgroup = buildNewSubgroup(liveParent, { id: randomUUID(), name: nextName });
+    }
     if (selectedSubgroupThreads.length === 0) {
       if (!request.onStartNewThreadInSubgroup) return;
       request.onStartNewThreadInSubgroup(subgroup);

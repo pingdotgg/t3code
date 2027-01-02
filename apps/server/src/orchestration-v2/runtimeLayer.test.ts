@@ -4166,6 +4166,44 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         assert.instanceOf(cyclicCreate, Orchestrator.OrchestratorDispatchError);
         assert.include(String(cyclicCreate.cause), "cycles");
 
+        // Ancestry-aware root expectation (`parents: []`) rejects a concurrently nested group,
+        // while legacy omitted-parents expectation still matches and preserves ancestry.
+        const nestedTarget = {
+          id: "race-g",
+          name: "Race",
+          parents: [{ id: root.id, name: root.name }],
+        };
+        yield* orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("nested-groups-race-setup"),
+          threadId,
+          group: nestedTarget,
+        });
+        const staleRootFailure = yield* orchestrator
+          .dispatch({
+            type: "thread.group.set",
+            commandId: CommandId.make("nested-groups-stale-root-expected"),
+            threadId,
+            group: { id: "race-g", name: "Race Renamed", parents: [] },
+            expectedGroup: { id: "race-g", name: "Race", parents: [] },
+          })
+          .pipe(Effect.flip);
+        assert.instanceOf(staleRootFailure, Orchestrator.OrchestratorDispatchError);
+
+        // Legacy flat rename omitting `parents` preserves stored ancestry.
+        yield* orchestrator.dispatch({
+          type: "thread.group.set",
+          commandId: CommandId.make("nested-groups-legacy-preserve-parents"),
+          threadId,
+          group: { id: "race-g", name: "Race Legacy" },
+          expectedGroup: { id: "race-g", name: "Race" },
+        });
+        assert.deepEqual(yield* shellGroup(threadId), {
+          id: "race-g",
+          name: "Race Legacy",
+          parents: [{ id: root.id, name: root.name }],
+        });
+
         const longParentCreate = yield* orchestrator
           .dispatch({
             ...createBase,

@@ -1,6 +1,8 @@
 import {
   normalizeThreadGroup,
   sameThreadGroup,
+  threadGroupContainsId,
+  threadGroupHasCycle,
   threadGroupPath,
   threadGroupRefOf,
   type ThreadGroup,
@@ -177,28 +179,56 @@ export function groupDraft(group: ThreadGroup, threads: readonly EnvironmentThre
   };
 }
 
-export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThreadShell[]) {
+export type ThreadGroupEditsResult =
+  | {
+      readonly ok: true;
+      readonly changes: Array<{
+        readonly thread: EnvironmentThreadShell;
+        readonly group: ThreadGroup;
+      }>;
+    }
+  | { readonly ok: false; readonly reason: "invalid-draft" | "invalid-parent" };
+
+export function resolveThreadGroupEdits(
+  draft: Draft,
+  threads: readonly EnvironmentThreadShell[],
+): ThreadGroupEditsResult {
   const next = editedThreadGroup(draft);
-  if (!next) return [];
+  if (!next) return { ok: false, reason: "invalid-draft" };
   const keepName = next.name === draft.originalName;
   const keepIcon = sameThreadGroup(next, { ...next, icon: draft.originalIcon });
   const nextParentId = draft.parentGroup?.id ?? null;
   if (nextParentId !== draft.originalParentId) {
-    const liveNode = canonicalThreadGroupForest(
+    const liveForest = canonicalThreadGroupForest(
       threads.filter((thread) => thread.archivedAt === null),
-    ).get(draft.id);
-    return buildThreadGroupEditChanges(
-      threads,
-      draft.id,
-      {
-        name: keepName ? (liveNode?.name ?? next.name) : next.name,
-        icon: keepIcon ? (liveNode ? liveNode.icon : next.icon) : next.icon,
-        parentGroup: draft.parentGroup,
-      },
-      { includeArchived: true },
     );
+    if (draft.parentGroup !== null) {
+      const resolvedParent = liveForest.get(draft.parentGroup.id)?.group;
+      if (
+        !resolvedParent ||
+        threadGroupHasCycle(resolvedParent) ||
+        threadGroupContainsId(resolvedParent, draft.id) ||
+        !canReparentThreadGroup(liveForest, draft.id, resolvedParent.id)
+      ) {
+        return { ok: false, reason: "invalid-parent" };
+      }
+    }
+    const liveNode = liveForest.get(draft.id);
+    return {
+      ok: true,
+      changes: buildThreadGroupEditChanges(
+        threads,
+        draft.id,
+        {
+          name: keepName ? (liveNode?.name ?? next.name) : next.name,
+          icon: keepIcon ? (liveNode ? liveNode.icon : next.icon) : next.icon,
+          parentGroup: draft.parentGroup,
+        },
+        { includeArchived: true },
+      ),
+    };
   }
-  return threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
+  const changes = threadGroupEditTargets(threads, draft.id).flatMap((thread) => {
     const live = thread.group!;
     if (live.id === draft.id) {
       const name = next.name === draft.originalName ? live.name : next.name;
@@ -228,6 +258,12 @@ export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThre
     });
     return sameThreadGroup(live, group) ? [] : [{ thread, group }];
   });
+  return { ok: true, changes };
+}
+
+export function threadGroupEdits(draft: Draft, threads: readonly EnvironmentThreadShell[]) {
+  const result = resolveThreadGroupEdits(draft, threads);
+  return result.ok ? result.changes : [];
 }
 
 export function editedThreadGroup(draft: Draft): ThreadGroup | null {

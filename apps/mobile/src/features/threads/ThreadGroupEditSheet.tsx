@@ -37,7 +37,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
   const gt = useGT();
   const m = useMessages();
   const [draft, setDraft] = useState(() => threadGroupDraft(group));
-  const [parentOptions] = useState(() => threadGroupParentChoices(group.id));
+  const [parentOptions, setParentOptions] = useState(() => threadGroupParentChoices(group.id));
   const [parentPickerOpen, setParentPickerOpen] = useState(false);
   const [search, setSearch] = useState("");
   const next = editedThreadGroup(draft);
@@ -68,8 +68,11 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
             disabled: !next,
             onPress: () => {
               if (!next) return;
-              editThreadGroup(draft, m);
-              navigation.goBack();
+              if (editThreadGroup(draft, m)) {
+                navigation.goBack();
+              } else {
+                setParentOptions(threadGroupParentChoices(group.id));
+              }
             },
           }}
         />

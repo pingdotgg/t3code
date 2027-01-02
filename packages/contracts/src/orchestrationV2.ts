@@ -43,6 +43,8 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  ThreadGroupId,
+  ThreadGroupName,
   ScheduledTaskId,
   ThreadId,
   NonBlankString,
@@ -607,14 +609,7 @@ export function missingWorkspacePath(message: string | null | undefined): string
     : cwd;
 }
 
-const ThreadGroupId = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(64),
-  Schema.isPattern(/^[a-zA-Z0-9_-]+$/),
-);
-const ThreadGroupName = TrimmedNonEmptyString.check(
-  Schema.isMaxLength(80),
-  Schema.isPattern(/^[^\p{Cc}]+$/u),
-);
+export { ThreadGroupId, ThreadGroupName };
 
 export const ThreadGroupRef = Schema.Struct({
   id: ThreadGroupId,
@@ -722,6 +717,18 @@ export const normalizeThreadGroup = (group: ThreadGroup): ThreadGroup => ({
     ? { parents: group.parents.map(threadGroupRefOf) }
     : {}),
 });
+
+/**
+ * Serializes a thread group with an explicit `parents` array (`[]` for top-level groups) so the
+ * server distinguishes ancestry-aware clients from legacy flat clients that omit `parents`.
+ */
+export const withExplicitThreadGroupParents = (group: ThreadGroup): ThreadGroup => {
+  const normalized = normalizeThreadGroup(group);
+  return {
+    ...normalized,
+    parents: normalized.parents ?? [],
+  };
+};
 
 /**
  * Labs "T3 Captains": this thread delegates its work and speaks to the user only through

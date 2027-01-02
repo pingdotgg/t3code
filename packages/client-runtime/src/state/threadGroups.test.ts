@@ -6,7 +6,12 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mSource } from "gt-i18n";
 import { describe, expect, it } from "vite-plus/test";
 
-import { editedThreadGroup, groupDraft, threadGroupEdits } from "../threadGroupEditor.ts";
+import {
+  editedThreadGroup,
+  groupDraft,
+  resolveThreadGroupEdits,
+  threadGroupEdits,
+} from "../threadGroupEditor.ts";
 import { previewThreads } from "../threadRowPreviewThreads.ts";
 import { groupThreadsForNewCaptain, moveThreadsWithOneUndo } from "./captain.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
@@ -607,81 +612,168 @@ describe("pinnedThreadsByGroup, listedThreadGroups cache, breadcrumb search, and
         },
       ],
     ]);
+
+    // Stale/dissolved or cyclic selected parent returns a distinct invalid-parent rejection.
+    const reparentDraft = { ...groupDraft(leaf, threads), parentGroup: root };
+    const withoutRoot = threads.map((thread) =>
+      thread.group?.id === "backend"
+        ? { ...thread, group: { id: "backend", name: "Backend" } }
+        : {
+            ...thread,
+            group: { id: "auth", name: "Auth", parents: [{ id: "backend", name: "Backend" }] },
+          },
+    );
+    expect(resolveThreadGroupEdits(reparentDraft, withoutRoot)).toEqual({
+      ok: false,
+      reason: "invalid-parent",
+    });
+  });
+
+  it("uses canonical forest ancestry for destinations, pins, new subgroup drafts, and archived dissolves", () => {
+    const local = EnvironmentId.make("local");
+    const projA = ProjectId.make("proj-a");
+    const projB = ProjectId.make("proj-b");
+    const groupC: ThreadGroup = { id: "c", name: "C" };
+    const groupB: ThreadGroup = { id: "b", name: "B", parents: [{ id: "c", name: "C" }] };
+    // A only stores immediate parent B (missing transitive ancestor C); canonical forest links A -> B -> C.
+    const groupAStale: ThreadGroup = { id: "a", name: "A", parents: [{ id: "b", name: "B" }] };
+
+    const tA = {
+      ...makeThread("tA", groupAStale, { pinnedAt: "2026-06-01T00:00:00.000Z" }),
+      environmentId: local,
+      projectId: projA,
+    };
+    const tB = {
+      ...makeThread("tB", groupB, { pinnedAt: "2026-06-01T00:00:00.000Z" }),
+      environmentId: local,
+      projectId: projB,
+    };
+
+    // Transitive descendant membership includes A under C.
+    expect(threadGroupAllMembers([tA, tB], "c").map((t) => t.id)).toEqual(["tA", "tB"]);
+
+    // Destinations cache includes A's project under C.
+    const cache = createThreadGroupDestinationsCache();
+    const read = cache({
+      threads: [tA, tB],
+      projectLabel: ({ projectId }) => `Project ${projectId}`,
+      environmentLabel: () => "Local",
+    });
+    expect(read("c").map((d) => d.projectRef.projectId)).toEqual([projA, projB]);
+
+    // Pinned index includes pinned A under C.
+    expect(
+      pinnedThreadsByGroup([tA, tB])
+        .get("c")
+        ?.map((t) => t.id),
+    ).toEqual(["tA", "tB"]);
+
+    // New subgroup draft refreshes its immediate parent chain from the live forest.
+    const draftD: ThreadGroup = {
+      id: "d",
+      name: "D",
+      parents: [
+        { id: "old-root", name: "Old" },
+        { id: "b", name: "B" },
+      ],
+    };
+    expect(currentThreadGroup(draftD, [tB])).toEqual({
+      id: "d",
+      name: "D",
+      parents: [
+        { id: "c", name: "C" },
+        { id: "b", name: "B" },
+      ],
+    });
+
+    // Dissolving B with includeArchived promotes an archived B member with a stale flat path to C.
+    const archivedB = makeThread(
+      "tB-archived",
+      { id: "b", name: "B" },
+      { archivedAt: "2026-06-01T00:00:00.000Z" },
+    );
+    const dissolve = buildThreadGroupDissolveChanges([tB, archivedB], "b", {
+      includeArchived: true,
+    });
+    expect(dissolve.map((c) => [c.thread.id, c.group])).toEqual([
+      ["tB", groupC],
+      ["tB-archived", groupC],
+    ]);
   });
 });
 
 describe("captain thread groups", () => {
-it("offers a new captain only the threads under its group heading that it can take", () => {
-  const now = "2026-04-10T12:00:00.000Z";
-  const member = (id: string, fields: Partial<EnvironmentThreadShell> = {}) =>
-    ({
-      id: ThreadId.make(id),
-      environmentId: EnvironmentId.make("local"),
-      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
-      group: { id: "launch", name: "Launch" },
-      archivedAt: null,
-      settledOverride: null,
-      ...fields,
-    }) as EnvironmentThreadShell;
-  const lead = member("lead");
-  const settled = member("settled", { settledOverride: "settled" });
-  const threads = [
-    lead,
-    member("sibling"),
-    settled,
-    member("settled-too", { settledOverride: "settled" }),
-    member("snoozed", { snoozedUntil: "2026-04-11T00:00:00.000Z" }),
-    member("remote", { environmentId: EnvironmentId.make("remote") }),
-    member("captain", { captain: { promotedAt: now } }),
-    member("elsewhere", { group: { id: "other", name: "Other" } }),
-  ];
-  const offered = (thread: EnvironmentThreadShell, ...claims: string[]) =>
-    groupThreadsForNewCaptain(
-      thread,
-      threads,
-      now,
-      new Set(claims.map((id) => EnvironmentId.make(id))),
-    ).map(({ id }) => id);
-  expect(offered(lead)).toEqual(["sibling"]);
-  expect(offered(settled)).toEqual([]);
-  // Another machine's threads come along once both can hand one over.
-  expect(offered(lead, "local")).toEqual(["sibling"]);
-  expect(offered(lead, "local", "remote")).toEqual(["sibling", "remote"]);
-});
+  it("offers a new captain only the threads under its group heading that it can take", () => {
+    const now = "2026-04-10T12:00:00.000Z";
+    const member = (id: string, fields: Partial<EnvironmentThreadShell> = {}) =>
+      ({
+        id: ThreadId.make(id),
+        environmentId: EnvironmentId.make("local"),
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: id },
+        group: { id: "launch", name: "Launch" },
+        archivedAt: null,
+        settledOverride: null,
+        ...fields,
+      }) as EnvironmentThreadShell;
+    const lead = member("lead");
+    const settled = member("settled", { settledOverride: "settled" });
+    const threads = [
+      lead,
+      member("sibling"),
+      settled,
+      member("settled-too", { settledOverride: "settled" }),
+      member("snoozed", { snoozedUntil: "2026-04-11T00:00:00.000Z" }),
+      member("remote", { environmentId: EnvironmentId.make("remote") }),
+      member("captain", { captain: { promotedAt: now } }),
+      member("elsewhere", { group: { id: "other", name: "Other" } }),
+    ];
+    const offered = (thread: EnvironmentThreadShell, ...claims: string[]) =>
+      groupThreadsForNewCaptain(
+        thread,
+        threads,
+        now,
+        new Set(claims.map((id) => EnvironmentId.make(id))),
+      ).map(({ id }) => id);
+    expect(offered(lead)).toEqual(["sibling"]);
+    expect(offered(settled)).toEqual([]);
+    // Another machine's threads come along once both can hand one over.
+    expect(offered(lead, "local")).toEqual(["sibling"]);
+    expect(offered(lead, "local", "remote")).toEqual(["sibling", "remote"]);
+  });
 
-it("undoes every thread of a group that moved to a captain, and alerts once", async () => {
-  const environmentId = EnvironmentId.make("local");
-  const refs = ["a", "b", "c", "d"].map((id) => ({ environmentId, threadId: ThreadId.make(id) }));
-  const sent: string[] = [];
-  const alerts: string[] = [];
-  let undo = async () => {};
-  await moveThreadsWithOneUndo(
-    refs,
-    { to: { environmentId, threadId: ThreadId.make("captain") } },
-    {
-      moves: {
-        assign: async ({ threadId }, move) => {
-          if (threadId === "c" || threadId === "d") {
-            return AsyncResult.failure(Cause.fail(new Error("refused")));
-          }
-          sent.push(`${"to" in move ? "to" : "from"} ${threadId}`);
-          return AsyncResult.success(undefined);
+  it("undoes every thread of a group that moved to a captain, and alerts once", async () => {
+    const environmentId = EnvironmentId.make("local");
+    const refs = ["a", "b", "c", "d"].map((id) => ({ environmentId, threadId: ThreadId.make(id) }));
+    const sent: string[] = [];
+    const alerts: string[] = [];
+    let undo = async () => {};
+    await moveThreadsWithOneUndo(
+      refs,
+      { to: { environmentId, threadId: ThreadId.make("captain") } },
+      {
+        moves: {
+          assign: async ({ threadId }, move) => {
+            if (threadId === "c" || threadId === "d") {
+              return AsyncResult.failure(Cause.fail(new Error("refused")));
+            }
+            sent.push(`${"to" in move ? "to" : "from"} ${threadId}`);
+            return AsyncResult.success(undefined);
+          },
+          moveLinked: () => Promise.reject(new Error("all on one machine")),
+          offerLink: () => Promise.reject(new Error("all on one machine")),
         },
-        moveLinked: () => Promise.reject(new Error("all on one machine")),
-        offerLink: () => Promise.reject(new Error("all on one machine")),
+        alert: (_title, message) => alerts.push(message),
+        showUndo: (notice) => {
+          undo = async () => {
+            notice.claim.finish();
+            await notice.undo();
+          };
+        },
       },
-      alert: (_title, message) => alerts.push(message),
-      showUndo: (notice) => {
-        undo = async () => {
-          notice.claim.finish();
-          await notice.undo();
-        };
-      },
-    },
-    mSource,
-  );
-  await undo();
-  expect(sent).toEqual(["to a", "to b", "from a", "from b"]);
-  expect(alerts).toEqual(["refused"]);
-});
+      mSource,
+    );
+    await undo();
+    expect(sent).toEqual(["to a", "to b", "from a", "from b"]);
+    expect(alerts).toEqual(["refused"]);
+  });
 });

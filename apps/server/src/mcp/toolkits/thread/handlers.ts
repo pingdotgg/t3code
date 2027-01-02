@@ -8,8 +8,8 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import {
-  normalizeThreadGroup,
   threadGroupHasCycle,
+  withExplicitThreadGroupParents,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2Command,
 } from "@t3tools/contracts/orchestrationV2";
@@ -767,12 +767,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             ? {
                 ...common,
                 type: "thread.group.set",
-                group: normalizeThreadGroup({
+                group: withExplicitThreadGroupParents({
                   ...input.group,
                   ...(icon !== undefined ? { icon } : {}),
                   ...(parents !== undefined ? { parents } : {}),
                 }),
-                expectedGroup: current,
+                expectedGroup: current ? withExplicitThreadGroupParents(current) : null,
               }
             : { ...common, type: "thread.group.set", group: null },
         )
