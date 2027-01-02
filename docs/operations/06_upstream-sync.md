@@ -41,7 +41,7 @@ AgentVela's migration `121` is `QuickReplies`. The migrator only runs ids above 
 
 ## Current state
 
-### `v0.1.18` sync (in progress)
+### `v0.1.18` sync
 
 The window is `7d83e0cad9..54edf6af83`, 2,398 commits, pinned as `refs/upstream-sync/v0.1.18`. Every fix that applies here is in scope; a new feature is ported only when someone names it. Each batch stops for a person to read the diff before it reaches `main`.
 
