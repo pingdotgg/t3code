@@ -5,7 +5,6 @@ import {
   sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "@t3tools/client-runtime/state/thread-inbox";
-import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import {
   getThreadListOrderedSection,
   partitionThreadList,
@@ -15,11 +14,16 @@ import {
 } from "@t3tools/client-runtime/state/thread-list";
 import {
   createThreadMovePlanner,
-  threadArrangementPreviewTops,
   threadDragAction,
-  type ThreadMoveDestination,
 } from "@t3tools/client-runtime/state/thread-order";
+import {
+  resolveThreadArrangementDrop,
+  threadArrangementDropModel,
+  type ThreadArrangementDrop,
+  type ThreadArrangementRow,
+} from "@t3tools/client-runtime/state/thread-drop";
 import { effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
+import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
 import { sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
 import { msg, part, plural } from "gt-i18n";
 import { type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -63,31 +67,31 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { threadDragGapOffset } from "./threadDragGap.ts";
-import { moveThread } from "./threadListActions.ts";
+import { joinThreadGroup, removeThreadFromGroup } from "./threadGroupActions.ts";
+import { dropThread, moveThread } from "./threadListActions.ts";
 
 const ROW_HEIGHT = 60;
 const HEADER_HEIGHT = 44;
 
 const keyOf = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
 type Section = "pinned" | "active" | "snoozed" | "settled";
-type Destination = Exclude<ThreadMoveDestination, string>;
 
-type Row = {
-  readonly key: string;
-  readonly section: Section;
-  readonly thread?: EnvironmentThreadShell;
-  readonly more?: true;
+type Row = (
+  | ThreadArrangementRow<EnvironmentThreadShell>
+  | { readonly kind: "more"; readonly key: string; readonly section: "settled" }
+) & {
   readonly offset: number;
   readonly height: number;
 };
 
 type Drag = {
   readonly orderVersion: string;
+  /** The dragged thread's or group heading's row key. */
+  readonly key: string;
+  readonly title: string;
   readonly sourceSection: Section;
-  readonly thread: EnvironmentThreadShell;
   readonly startY: number;
-  destination: Destination | null;
-  orderKeys?: ReadonlyMap<string, string> | undefined;
+  drop: ThreadArrangementDrop<EnvironmentThreadShell> | null;
 };
 
 const SECTION_LABELS = {
@@ -102,6 +106,7 @@ function ArrangementRow(props: {
   readonly offset: number;
   readonly lifted: boolean;
   readonly dragging: boolean;
+  readonly indented: boolean;
   readonly children: ReactNode;
 }) {
   const theme = useTheme();
@@ -127,7 +132,7 @@ function ArrangementRow(props: {
           flex: 1,
           flexDirection: "row",
           alignItems: "center",
-          paddingLeft: 20,
+          paddingLeft: props.indented ? 40 : 20,
           paddingRight: 12,
         }}
       >
@@ -256,7 +261,6 @@ export function ThreadArrangementSheet() {
     return {
       pinned: adjacentGroupMembers([...pinned, ...followers]),
       arrangeablePinned: pinned,
-      followers,
       active: boringSidebarEnabled
         ? sortWorkingThreadsBySend(active)
         : workingShelfEnabled
@@ -268,6 +272,8 @@ export function ThreadArrangementSheet() {
   }, [threads, now, pendingOrder, workingShelfEnabled, boringSidebarEnabled]);
 
   const { isListed: isListedSettled, unloadedCount: countUnloadedSettled } = olderSettledShelf;
+  // The rows the order hold refreshes against: unpinned members of pinned groups hold no place.
+  const heldRows = { pinned: sections.arrangeablePinned, active: sections.active };
   const listedSettled = useMemo(
     () => sections.settled.filter(isListedSettled),
     [sections.settled, isListedSettled],
@@ -297,40 +303,86 @@ export function ThreadArrangementSheet() {
     return { pinned: planner("pinned"), active: planner("active") };
   }, [sections, threads, listEnvironments, activeAutoSorted, holdingEnvironmentIds]);
 
+  const model = useMemo(
+    () =>
+      threadArrangementDropModel({
+        sections: {
+          pinned: sections.pinned,
+          active: sections.active,
+          snoozed: sections.snoozed.length === 0 ? null : expanded.snoozed ? sections.snoozed : [],
+          settled: expanded.settled ? visibleSettled : [],
+        },
+        activeGrouped: !boringSidebarEnabled,
+        allThreads: threads,
+      }),
+    [sections, expanded, visibleSettled, boringSidebarEnabled, threads],
+  );
+  const reorderableKeys = useMemo(
+    () =>
+      new Set(
+        threads
+          .filter(
+            (thread) =>
+              listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
+              !holdingEnvironmentIds.has(thread.environmentId),
+          )
+          .map(keyOf),
+      ),
+    [threads, listEnvironments, holdingEnvironmentIds],
+  );
+
   const rows = useMemo(() => {
     const result: Row[] = [];
     let offset = 0;
-    for (const section of ["pinned", "active", "snoozed", "settled"] as const) {
-      if (section === "snoozed" && sections[section].length === 0) continue;
-      result.push({ key: section, section, offset, height: HEADER_HEIGHT });
-      offset += HEADER_HEIGHT;
-      if ((section === "snoozed" || section === "settled") && !expanded[section]) continue;
-      for (const thread of section === "settled" ? visibleSettled : sections[section]) {
-        result.push({ key: keyOf(thread), section, thread, offset, height: ROW_HEIGHT });
-        offset += ROW_HEIGHT;
-      }
-      if (section === "settled" && settledCount > visibleSettled.length) {
-        result.push({ key: "settled-more", section, more: true, offset, height: ROW_HEIGHT });
-        offset += ROW_HEIGHT;
-      }
-    }
+    const push = (row: Row extends infer R ? Omit<R, "offset" | "height"> : never) => {
+      const height = row.kind === "header" ? HEADER_HEIGHT : ROW_HEIGHT;
+      result.push({ ...row, offset, height } as Row);
+      offset += height;
+    };
+    for (const row of model.rows) push(row);
+    if (expanded.settled && settledCount > visibleSettled.length)
+      push({ kind: "more", key: "settled-more", section: "settled" });
     return result;
-  }, [sections, expanded, visibleSettled, settledCount]);
+  }, [model, expanded.settled, visibleSettled, settledCount]);
+
+  const resolveDrop = (activeKey: string, overKey: string) =>
+    resolveThreadArrangementDrop({
+      model,
+      activeKey,
+      overKey,
+      activeAutoSorted,
+      activeGrouped: !boringSidebarEnabled,
+      reorderableKeys,
+      configLoaded: (thread) => configs.has(thread.environmentId),
+      groupsEnabled: (thread) =>
+        configs.get(thread.environmentId)?.settings.threadGroupsEnabled === true,
+    });
+  const commit = (drop: ThreadArrangementDrop<EnvironmentThreadShell>) => {
+    if (drop.kind === "group") {
+      if (drop.group) joinThreadGroup(drop.thread, drop.group);
+      else removeThreadFromGroup(drop.thread);
+      return Promise.resolve(true);
+    }
+    return drop.kind === "lifecycle"
+      ? moveThread(drop.thread, { section: "active", targetId: null, placement: "before" })
+      : dropThread(drop.planned, heldRows);
+  };
 
   const containerRef = useRef<ViewRef | null>(null);
   const contentRef = useRef<ScrollViewContentRef | null>(null);
   const previewRef = useRef<ViewRef | null>(null);
   const drag = useRef<Drag | null>(null);
   const [preview, setPreview] = useState<Drag | null>(null);
-  const latest = useRef({ rows, planners, configs, activeAutoSorted });
+  const latest = useRef({ rows, resolveDrop });
   const orderVersion = rows
     .map(
-      (row) => `${row.key}:${row.height}:${row.thread?.pinOrderKey}:${row.thread?.activeOrderKey}`,
+      (row) =>
+        `${row.key}:${row.height}:${row.kind === "thread" ? `${row.thread.pinOrderKey}:${row.thread.activeOrderKey}:${row.thread.group?.id}` : ""}`,
     )
     .join("|");
 
   useLayoutEffect(() => {
-    latest.current = { rows, planners, configs, activeAutoSorted };
+    latest.current = { rows, resolveDrop };
     if (drag.current !== null && drag.current.orderVersion !== orderVersion) {
       drag.current = null;
     }
@@ -363,67 +415,30 @@ export function ThreadArrangementSheet() {
     const currentRows = latest.current.rows;
     const target =
       currentRows.find((row) => contentY < row.offset + row.height) ?? currentRows.at(-1);
-    let destination: Destination | null = null;
-    let assignments: ReturnType<typeof planners.pinned> = null;
+    const drop =
+      target && y >= 0 && y <= height ? latest.current.resolveDrop(current.key, target.key) : null;
     if (
-      target &&
-      y >= 0 &&
-      y <= height &&
-      (target.section === "pinned" || target.section === "active" || target.section === "settled")
+      current.drop?.section !== drop?.section ||
+      current.drop?.before !== drop?.before ||
+      current.drop?.group?.id !== drop?.group?.id ||
+      (current.drop === null) !== (drop === null)
     ) {
-      // A follower holds no place, so a drop on it lands after the pin above it.
-      const anchor =
-        target.section === "pinned" && target.thread && target.thread.pinnedAt == null
-          ? currentRows.findLast(
-              (row) => row.thread?.pinnedAt != null && row.offset < target.offset,
-            )
-          : undefined;
-      const candidate: Destination = anchor
-        ? { section: "pinned", targetId: anchor.key, placement: "after" }
-        : {
-            section: target.section,
-            targetId: target.thread ? target.key : null,
-            placement:
-              !target.thread || contentY < target.offset + target.height / 2 ? "before" : "after",
-          };
-      if (
-        target.section === "settled" ||
-        (target.section === "active" && latest.current.activeAutoSorted)
-      ) {
-        if (
-          current.sourceSection !== target.section &&
-          latest.current.configs.has(current.thread.environmentId)
-        ) {
-          destination = { section: target.section, targetId: null, placement: "before" };
-        }
-      } else {
-        assignments = latest.current.planners[target.section](keyOf(current.thread), candidate);
-        if (assignments) destination = candidate;
-      }
-    }
-    if (
-      current.destination?.targetId !== destination?.targetId ||
-      current.destination?.section !== destination?.section ||
-      current.destination?.placement !== destination?.placement
-    ) {
-      current.destination = destination;
-      const orderKeys = assignments
-        ? new Map(assignments.map(({ id, orderKey }) => [id, orderKey]))
-        : undefined;
-      setPreview({ ...current, orderKeys });
+      current.drop = drop;
+      setPreview({ ...current });
     }
   };
 
   const start = (row: Row) => {
-    if (!row.thread || drag.current !== null) return;
+    if ((row.kind !== "thread" && row.kind !== "group") || drag.current !== null) return;
     impactHaptic();
     const { scrollOffset } = currentGeometry();
     drag.current = {
       orderVersion,
+      key: row.key,
+      title: row.kind === "thread" ? row.thread.title : row.group.name,
       sourceSection: row.section,
-      thread: row.thread,
       startY: row.offset + row.height / 2 - scrollOffset,
-      destination: null,
+      drop: null,
     };
     setPreview({ ...drag.current });
     requestAnimationFrame(() => update(0));
@@ -431,49 +446,65 @@ export function ThreadArrangementSheet() {
 
   const finish = (cancelled: boolean) => {
     const current = drag.current;
-    if (cancelled || !current?.destination) {
+    if (cancelled || !current?.drop) {
       stop();
       return;
     }
     drag.current = null;
-    void moveThread(current.thread, current.destination).finally(stop);
+    void commit(current.drop).finally(stop);
   };
 
   const visiblePreview = preview?.orderVersion === orderVersion ? preview : null;
   const lastRow = rows.at(-1);
   const contentHeight = (lastRow ? lastRow.offset + lastRow.height : 0) + Math.max(bottomInset, 24);
-  const sourceRow = visiblePreview
-    ? rows.find((row) => row.key === keyOf(visiblePreview.thread))
-    : undefined;
-  const destination = visiblePreview?.destination;
-  const targetRow = destination
-    ? rows.find(
-        (row) =>
-          row.section === destination.section &&
-          row.key === (destination.targetId ?? destination.section),
-      )
-    : undefined;
-  const previewTops =
-    sourceRow?.thread && destination?.section
-      ? threadArrangementPreviewTops({
-          sections,
-          threads,
-          source: sourceRow.thread,
-          section: destination.section,
-          keys: visiblePreview?.orderKeys ?? new Map(),
-          now,
-          boringSidebarEnabled,
-          workingShelfEnabled,
-          returnedAt: threadListInboxReturns.returnedAt,
-          headerHeight: HEADER_HEIGHT,
-          rowHeight: ROW_HEIGHT,
-        })
-      : undefined;
-  const insertionOffset = targetRow
-    ? targetRow.offset +
-      (!targetRow.thread || destination?.placement === "after" ? targetRow.height : 0)
-    : sourceRow?.offset;
-
+  const sourceRow = visiblePreview ? rows.find((row) => row.key === visiblePreview.key) : undefined;
+  // A group heading carries its members.
+  const liftedKeys = new Set(
+    sourceRow?.kind === "group"
+      ? [sourceRow.key, ...sourceRow.members.map(keyOf)]
+      : sourceRow
+        ? [sourceRow.key]
+        : [],
+  );
+  const liftedHeight = rows
+    .filter((row) => liftedKeys.has(row.key))
+    .reduce((sum, row) => sum + row.height, 0);
+  const drop = visiblePreview?.drop;
+  const insertionOffset = (() => {
+    if (!drop) return sourceRow?.offset;
+    if (drop.before !== null) return rows.find((row) => row.key === drop.before)?.offset;
+    // The end of the section: the next section's header, or the end of the list.
+    const header = rows.findIndex((row) => row.kind === "header" && row.section === drop.section);
+    const next = rows.findIndex((row, index) => index > header && row.kind === "header");
+    const end = rows.at(-1);
+    return next === -1 ? (end ? end.offset + end.height : 0) : rows[next]!.offset;
+  })();
+  // A drop that only changes the thread's group names the group instead of a move.
+  const leavesGroup =
+    !!drop &&
+    !drop.group &&
+    sourceRow?.kind === "thread" &&
+    !!sourceRow.thread.group &&
+    drop.section === sourceRow.section;
+  const dropAction =
+    !drop || !visiblePreview
+      ? null
+      : leavesGroup
+        ? m(msg("Remove from group"))
+        : drop.kind === "group"
+          ? null
+          : threadDragAction(visiblePreview.sourceSection, drop.section, m);
+  const dropGroup =
+    drop && sourceRow?.kind === "thread" && drop.section !== "settled" ? drop.group : null;
+  const headingStep = (row: Extract<Row, { kind: "group" }>, direction: "up" | "down") => {
+    const index = model.items.findIndex((item) => item.kind === "group" && item.key === row.key);
+    const over =
+      direction === "up" ? model.items[index - 1] : model.items[index + 1 + row.members.length];
+    // A group moves within its section, so a section header ends its steps.
+    if (!over || over.kind === "marker") return null;
+    const result = resolveDrop(row.key, over.key);
+    return result?.kind === "plan" ? result : null;
+  };
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
@@ -507,7 +538,7 @@ export function ThreadArrangementSheet() {
             }}
           >
             {rows.map((item) => {
-              const thread = item.thread;
+              const thread = item.kind === "thread" ? item.thread : undefined;
               const planner =
                 item.section === "pinned" || item.section === "active"
                   ? planners[item.section]
@@ -566,37 +597,80 @@ export function ThreadArrangementSheet() {
                     });
                   }
                 }
+                if (
+                  (item.section === "pinned" || item.section === "active") &&
+                  configs.get(thread.environmentId)?.settings.threadGroupsEnabled === true
+                ) {
+                  for (const candidate of rows) {
+                    if (
+                      candidate.kind !== "group" ||
+                      candidate.section !== item.section ||
+                      candidate.group.id === thread.group?.id
+                    )
+                      continue;
+                    menuItems.push({
+                      id: `group:${candidate.group.id}`,
+                      title: m(
+                        msg({
+                          context: "accessibility action, moves a thread into a thread group",
+                        })`Move to ${{ name: candidate.group.name }}`,
+                      ),
+                      systemImage: "rectangle.stack",
+                    });
+                  }
+                  if (thread.group) {
+                    menuItems.push({
+                      id: "group:remove",
+                      title: m(msg("Remove from group")),
+                      systemImage: "minus",
+                    });
+                  }
+                }
               }
+              const headingUp = item.kind === "group" ? headingStep(item, "up") : null;
+              const headingDown = item.kind === "group" ? headingStep(item, "down") : null;
+              if (headingUp)
+                menuItems.push({ id: "up", title: m(msg("Move up")), systemImage: "arrow.up" });
+              if (headingDown)
+                menuItems.push({
+                  id: "down",
+                  title: m(msg("Move down")),
+                  systemImage: "arrow.down",
+                });
 
-              const previewTop =
-                item.key === sourceRow?.key ? undefined : previewTops?.get(item.key);
               const gapOffset =
-                previewTop !== undefined
-                  ? previewTop - item.offset
-                  : sourceRow && insertionOffset !== undefined
-                    ? threadDragGapOffset(
-                        item.offset,
-                        sourceRow.offset,
-                        sourceRow.height,
-                        insertionOffset,
-                      )
-                    : 0;
+                sourceRow && insertionOffset !== undefined
+                  ? threadDragGapOffset(
+                      item.offset,
+                      sourceRow.offset,
+                      liftedHeight,
+                      insertionOffset,
+                    )
+                  : 0;
 
+              const rowThreads = item.kind === "group" ? item.members : thread ? [thread] : [];
               const handleDisabled =
                 dropBusy ||
+                // An Active that sorts itself has no order to move a group in.
+                (item.kind === "group" && item.section === "active" && activeAutoSorted) ||
                 pendingOrder !== null ||
-                (thread !== undefined &&
-                  ((item.section === "pinned" && thread.pinnedAt == null) ||
-                    holdingEnvironmentIds.has(thread.environmentId) ||
-                    (!listEnvironments.pinReorderEnvironmentIds.has(thread.environmentId) &&
-                      !listEnvironments.activeReorderEnvironmentIds.has(thread.environmentId))));
+                // An unpinned member of a pinned group holds no place to arrange.
+                (item.kind === "thread" &&
+                  item.section === "pinned" &&
+                  item.thread.pinnedAt == null) ||
+                rowThreads.some(
+                  (rowThread) =>
+                    holdingEnvironmentIds.has(rowThread.environmentId) ||
+                    !listEnvironments.pinReorderEnvironmentIds.has(rowThread.environmentId),
+                );
 
               return (
                 <ArrangementRow
                   key={item.key}
                   height={item.height}
                   dragging={visiblePreview !== null}
-                  lifted={item.key === sourceRow?.key}
+                  lifted={liftedKeys.has(item.key)}
+                  indented={item.kind === "thread" && item.grouped}
                   offset={gapOffset}
                 >
                   {thread ? (
@@ -619,7 +693,13 @@ export function ThreadArrangementSheet() {
                         onMenuSelect={(id) => {
                           if (id === "up") void moveThread(thread, "up");
                           else if (id === "down") void moveThread(thread, "down");
-                          else if (id.startsWith("section:")) {
+                          else if (id === "group:remove") removeThreadFromGroup(thread);
+                          else if (id.startsWith("group:")) {
+                            const group = [...model.headings.values()].find(
+                              (heading) => `group:${heading.group.id}` === id,
+                            )?.group;
+                            if (group) joinThreadGroup(thread, group);
+                          } else if (id.startsWith("section:")) {
                             const targetSection = id.slice("section:".length) as
                               | "pinned"
                               | "active"
@@ -633,7 +713,31 @@ export function ThreadArrangementSheet() {
                         }}
                       />
                     </>
-                  ) : item.more ? (
+                  ) : item.kind === "group" ? (
+                    <>
+                      <Text
+                        fontSize={14}
+                        fontWeight="semibold"
+                        color={theme.muted}
+                        numberOfLines={1}
+                        layout={{ flex: 1, paddingRight: 8 }}
+                      >
+                        {item.group.name}
+                      </Text>
+                      <DragHandle
+                        disabled={handleDisabled}
+                        containerRef={containerRef}
+                        onStart={() => start(item)}
+                        onMove={update}
+                        onEnd={finish}
+                        menuItems={menuItems}
+                        onMenuSelect={(id) => {
+                          const step = id === "up" ? headingUp : id === "down" ? headingDown : null;
+                          if (step) void dropThread(step.planned, heldRows);
+                        }}
+                      />
+                    </>
+                  ) : item.kind === "more" ? (
                     <Pressable
                       onPress={() => {
                         if (olderSettledShelf.loading) return;
@@ -706,7 +810,7 @@ export function ThreadArrangementSheet() {
             layout={{
               position: "absolute",
               top: 0,
-              left: insets.left + 20,
+              left: insets.left + (dropGroup ? 40 : 20),
               right: insets.right + 20,
               height: ROW_HEIGHT,
               justifyContent: "center",
@@ -725,17 +829,15 @@ export function ThreadArrangementSheet() {
               fontSize={16}
               fontWeight="medium"
               color={theme.foreground}
-              numberOfLines={visiblePreview.destination?.section ? 1 : 2}
+              numberOfLines={dropAction || dropGroup ? 1 : 2}
             >
-              {visiblePreview.thread.title}
+              {visiblePreview.title}
             </Text>
-            {visiblePreview.destination?.section ? (
+            {dropAction || dropGroup ? (
               <Text fontSize={12} color={theme.muted} numberOfLines={1} iosRenderer="label">
-                {threadDragAction(
-                  visiblePreview.sourceSection,
-                  visiblePreview.destination.section,
-                  m,
-                ) ?? ""}
+                {[dropAction, dropGroup && m(msg`In group ${{ name: dropGroup.name }}`)]
+                  .filter(Boolean)
+                  .join(" · ")}
               </Text>
             ) : null}
           </View>
