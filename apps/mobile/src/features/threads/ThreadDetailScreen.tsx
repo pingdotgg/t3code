@@ -28,8 +28,10 @@ import * as Atom from "effect/reactivity/Atom";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { mobilePreferencesAtom } from "../../state/preferences";
-import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import {
+  createThreadVisitTracker,
+  createWakeAwareShellAtom,
+} from "@t3tools/client-runtime/state/thread-visits";
 import {
   useChildThreadInputs,
   useEnvironmentServerConfig,
@@ -461,27 +463,10 @@ const USER_INPUT_TOGGLE_TIMING = {
   easing: Easing.out(Easing.cubic),
 };
 
-// A scheduled wake can happen without a newer server update, so the tracker
-// is told when one takes effect. The shell's updatedAt ticks while a run
-// streams; the tracker follows it outside React.
-const wakeAwareVisitShell = Atom.family((key: string) => {
-  const ref = parseThreadKey(key);
-  return Atom.make((get) => {
-    const shell = get(environmentThreadShells.threadShellAtom(ref));
-    if (shell === null) return null;
-    const nowMs = Date.now();
-    const wokeAt = threadWokeAt(shell, { now: new Date(nowMs).toISOString() });
-    const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
-    if (wokeAt === null && wakeAtMs > nowMs) {
-      const timer = setTimeout(
-        () => get.refreshSelf(),
-        Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
-      );
-      get.addFinalizer(() => clearTimeout(timer));
-    }
-    return { ...shell, wokeAt };
-  }).pipe(Atom.withLabel(`mobile-thread-visit-shell:${key}`));
-});
+const wakeAwareShellAtom = createWakeAwareShellAtom(
+  environmentThreadShells.threadShellAtom,
+  environmentThreadDetails.stateAtom,
+);
 
 // A result that lands in the background or under another screen is still unread, and its phone
 // alert must go out.
@@ -491,7 +476,7 @@ function createScreenVisitTracker(screen: {
 }) {
   return createThreadVisitTracker({
     threadOpens,
-    threadShellAtom: (ref) => wakeAwareVisitShell(threadKey(ref)),
+    threadShellAtom: wakeAwareShellAtom,
     sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
     visit: threadEnvironment.visit,
     viewingAtom: Atom.make((get) => {
@@ -2033,11 +2018,7 @@ function ThreadDetailBody(
       <ThreadViewEffects
         threadRef={props.selectedThreadDetailRef}
         // Showing the thread counts as viewing it, before its live shell arrives too.
-        visitRef={
-          showContent && !props.draftMode
-            ? { environmentId: props.environmentId, threadId: props.selectedThread.id }
-            : null
-        }
+        visitRef={showContent && !props.draftMode ? props.selectedThreadDetailRef : null}
       />
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
       {props.draftMode ? (

@@ -1,8 +1,12 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
-import { latestResultCompletedAt } from "@t3tools/contracts/orchestrationV2";
+import {
+  latestResultCompletedAt,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -20,7 +24,9 @@ import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentSessions from "./environmentSessions.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
 import { type AtomCommand, runAtomCommand } from "./runtime.ts";
+import { type ThreadSnoozeShell, threadWokeAt } from "./threadSettled.ts";
 import { selectThreadShell } from "./threadShell.ts";
+import type { EnvironmentThreadState } from "./threadState.ts";
 import { type ThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 
 // During an active turn the thread's updatedAt advances several times per
@@ -49,6 +55,68 @@ interface VisitedShell {
   readonly wokeAt?: string | null | undefined;
 }
 
+type VisitedDetail = Pick<EnvironmentThreadState, "data">;
+
+function visitedShellFromDetail(
+  environmentId: EnvironmentId,
+  { thread, runs, updatedAt }: OrchestrationV2ThreadProjection,
+): VisitedShell {
+  const latestRun = runs.at(-1);
+  return {
+    environmentId,
+    id: thread.id,
+    updatedAt: DateTime.formatIso(updatedAt),
+    lastVisitedAt: thread.lastVisitedAt === null ? null : DateTime.formatIso(thread.lastVisitedAt),
+    opens: thread.opens,
+    latestRun:
+      latestRun === undefined
+        ? null
+        : {
+            completedAt:
+              latestRun.completedAt === null ? null : DateTime.formatIso(latestRun.completedAt),
+          },
+  };
+}
+
+/**
+ * A shell with the wake it currently shows, rebuilt when a scheduled one takes effect without a
+ * server update. `threadDetailAtom` stands in for a row the server leaves out (an older settled
+ * thread opened by link), and is read only then.
+ */
+export function createWakeAwareShellAtom<Shell extends VisitedShell & ThreadSnoozeShell>(
+  threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<Shell | null>,
+  threadDetailAtom?: (ref: ScopedThreadRef) => Atom.Atom<VisitedDetail>,
+) {
+  const family = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    const shellAtom = threadShellAtom(ref);
+    return Atom.make((get): VisitedShell | null => {
+      const shell = get(shellAtom);
+      if (shell === null) {
+        const detail =
+          threadDetailAtom === undefined ? null : Option.getOrNull(get(threadDetailAtom(ref)).data);
+        return detail === null ? null : visitedShellFromDetail(ref.environmentId, detail);
+      }
+      // oxlint-disable-next-line effecttsgo/global-date -- Atom reads run outside an Effect runtime
+      const nowMs = Date.now();
+      const wokeAt = threadWokeAt(shell, {
+        now: DateTime.formatIso(DateTime.makeUnsafe(nowMs)),
+      });
+      const wakeAtMs = shell.snoozedUntil == null ? NaN : Date.parse(shell.snoozedUntil);
+      if (wokeAt === null && wakeAtMs > nowMs) {
+        // oxlint-disable-next-line effecttsgo/global-timers -- Atom reads run outside an Effect runtime
+        const timer = setTimeout(
+          () => get.refreshSelf(),
+          Math.min(wakeAtMs - nowMs + 50, 2_147_483_647),
+        );
+        get.addFinalizer(() => clearTimeout(timer));
+      }
+      return { ...shell, wokeAt };
+    }).pipe(Atom.withLabel(`thread-visit-shell:${key}`));
+  });
+  return (ref: ScopedThreadRef) => family(threadKey(ref));
+}
+
 export interface ThreadVisitTrackerOptions {
   readonly threadOpens: ThreadOpenLedger;
   readonly threadShellAtom: (ref: ScopedThreadRef) => Atom.Atom<VisitedShell | null>;
@@ -68,6 +136,11 @@ export interface ThreadVisitTrackerOptions {
    * recorded; the open and the watermark catch up when it turns true.
    */
   readonly viewingAtom?: Atom.Atom<boolean>;
+  /**
+   * False sends only opens, results and wakes, and leaves out the throttled visits in between,
+   * which no unread marker needs.
+   */
+  readonly visitWhileStreaming?: boolean;
 }
 
 interface ThreadVisitTrackerHooks {
@@ -87,6 +160,7 @@ interface ThreadVisitTrackerHooks {
     onCancelled?: () => void,
   ) => void;
   readonly markLocalVisit?: ((ref: ScopedThreadRef, visitedAt: string) => void) | undefined;
+  readonly visitWhileStreaming?: boolean | undefined;
 }
 
 /**
@@ -322,12 +396,9 @@ function startThreadVisitTracker(hooks: ThreadVisitTrackerHooks) {
       lastDispatchedUpdatedAt === null ? -Infinity : Date.parse(lastDispatchedUpdatedAt),
     );
     const hasUnseenWake = !Number.isNaN(wokeAtMs) && wokeAtMs > wakeSeenAtMs;
-    if (
-      retryPending ||
-      hasUnseenCompletion ||
-      hasUnseenWake ||
-      elapsed >= VISIT_DISPATCH_THROTTLE_MS
-    ) {
+    const sendNow = retryPending || hasUnseenCompletion || hasUnseenWake;
+    if (!sendNow && hooks.visitWhileStreaming === false) return;
+    if (sendNow || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
       dispatch(shell, visitedAt, false);
       return;
     }
@@ -379,6 +450,7 @@ export function createThreadVisitTracker(options: ThreadVisitTrackerOptions) {
           );
         },
         markLocalVisit: options.markLocalVisit,
+        visitWhileStreaming: options.visitWhileStreaming,
       });
       get.addFinalizer(tracker.stop);
       // `subscribe`, not `get`: a rebuild would reset the open and throttle

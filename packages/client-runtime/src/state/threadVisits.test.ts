@@ -4,6 +4,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2ShellStreamItem,
   type OrchestrationV2Command,
+  type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -24,10 +25,12 @@ import type { VisitThreadInput } from "../operations/commands.ts";
 import { recordRpcStream } from "../../testkit/story/Runner.ts";
 import * as Story from "../../testkit/story/Story.ts";
 import * as EnvironmentShells from "./environmentShells.ts";
-import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { type EnvironmentThreadShell, presentThreadShell } from "./models.ts";
+import { v2Projection, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { makeThreadOpenLedger, ThreadOpens } from "./threadSearch.ts";
 import {
   createThreadVisitTracker,
+  createWakeAwareShellAtom,
   layer,
   ThreadViewing,
   ThreadVisits,
@@ -51,7 +54,11 @@ function at(seconds: number) {
   return `2026-01-01T00:00:${String(seconds).padStart(2, "0")}.000Z`;
 }
 
-function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> | null) {
+function setup(
+  threadName: string,
+  initial: Omit<Shell, "environmentId" | "id"> | null,
+  options?: { readonly visitWhileStreaming: boolean },
+) {
   vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
   const threadId = ThreadId.make(threadName);
   const ref = { environmentId, threadId };
@@ -68,6 +75,7 @@ function setup(threadName: string, initial: Omit<Shell, "environmentId" | "id"> 
   const threadOpens = makeThreadOpenLedger();
   const viewingAtom = Atom.make(true).pipe(Atom.keepAlive);
   const tracker = createThreadVisitTracker({
+    ...options,
     threadOpens,
     threadShellAtom: () => shellAtom,
     sessionGenerationAtom: () => sessionGenerationAtom,
@@ -167,6 +175,26 @@ it("sends an unseen completion without waiting for the throttle", () => {
   });
   t.mount();
   t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
+});
+
+it("sends no streaming visits when asked not to, and leaves a covered result unread until return", () => {
+  using t = setup(
+    "thread-covered",
+    { updatedAt: at(10), lastVisitedAt: at(0), latestRun: { completedAt: null } },
+    { visitWhileStreaming: false },
+  );
+  t.mount();
+  t.update({ updatedAt: at(11), lastVisitedAt: at(10) });
+  vi.advanceTimersByTime(2 * VISIT_DISPATCH_THROTTLE_MS);
+  t.update({ updatedAt: at(12) });
+  expect(t.visits).toHaveLength(1);
+
+  t.setViewing(false);
+  t.update({ updatedAt: at(20), latestRun: { completedAt: at(20) } });
+  expect(t.visits).toHaveLength(1);
+
+  t.setViewing(true);
   expect(t.visits.slice(1)).toEqual([{ threadId: t.ref.threadId, visitedAt: at(20) }]);
 });
 
@@ -549,5 +577,78 @@ it("bypasses throttling for unvisited wakes even when wokeAt equals updatedAt, a
     t.update({ updatedAt: at(15), wokeAt: at(20) });
     expect(t.visits).toEqual([]);
     expect(t.localVisits).toEqual([at(10), at(15), at(20)]);
+  }
+});
+
+it("records one open for a thread the shell leaves out, from its detail", () => {
+  const registry = AtomRegistry.make();
+  try {
+    const ref = { environmentId, threadId: v2Projection.thread.id };
+    const shellAtom = Atom.make<EnvironmentThreadShell | null>(null);
+    const detailAtom = Atom.make({
+      data: Option.none<OrchestrationV2ThreadProjection>(),
+    });
+    const visits: Array<VisitThreadInput> = [];
+    const tracker = createThreadVisitTracker({
+      threadOpens: makeThreadOpenLedger(),
+      threadShellAtom: createWakeAwareShellAtom(
+        () => shellAtom,
+        () => detailAtom,
+      ),
+      sessionGenerationAtom: () => Atom.make(1),
+      visit: {
+        label: "test-visit",
+        run: (_registry, value) => Effect.sync(() => void visits.push(value.input)),
+      },
+    });
+    registry.mount(tracker(ref));
+    expect(visits).toEqual([]);
+
+    registry.set(detailAtom, {
+      data: Option.some({ ...v2Projection, updatedAt: DateTime.makeUnsafe(at(10)) }),
+    });
+    const open = { threadId: ref.threadId, visitedAt: at(10), opened: true };
+    expect(visits).toEqual([open]);
+
+    // The visit can bring the row back into the shell; that is not another open.
+    registry.set(
+      shellAtom,
+      presentThreadShell(environmentId, {
+        ...v2ThreadShell,
+        id: ref.threadId,
+        updatedAt: DateTime.makeUnsafe(at(10)),
+        lastVisitedAt: DateTime.makeUnsafe(at(10)),
+      }),
+    );
+    expect(visits).toEqual([open]);
+  } finally {
+    registry.dispose();
+  }
+});
+
+it("reports a scheduled wake when it takes effect, without a shell update", () => {
+  vi.useFakeTimers({ now: Date.UTC(2026, 0, 1) });
+  const registry = AtomRegistry.make();
+  try {
+    const ref = { environmentId, threadId: ThreadId.make("thread-scheduled-wake") };
+    const shellAtom = Atom.make({
+      environmentId,
+      id: ref.threadId,
+      updatedAt: at(0),
+      latestRun: null,
+      session: null,
+      hasPendingApprovals: false,
+      hasPendingUserInput: false,
+      snoozedAt: at(0),
+      snoozedUntil: at(30),
+    });
+    const wakeAware = createWakeAwareShellAtom(() => shellAtom)(ref);
+    registry.mount(wakeAware);
+    expect(registry.get(wakeAware)?.wokeAt).toBeNull();
+    vi.advanceTimersByTime(31_000);
+    expect(registry.get(wakeAware)?.wokeAt).toBe(at(30));
+  } finally {
+    registry.dispose();
+    vi.useRealTimers();
   }
 });
