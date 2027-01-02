@@ -778,6 +778,8 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   /** With `steered`: whether the provider has read the message yet. */
   read: Schema.optional(Schema.Boolean),
   next: Schema.optional(Schema.String),
+  /** The takeover the thread is under now, or null. Only for linked environments. */
+  captainClaimId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 
@@ -816,6 +818,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   output: Schema.optional(Schema.Json),
   /** The failed run's failure code. Only for linked environments, and missing from older peers. */
   failureCode: Schema.optional(Schema.String),
+  /** The takeover the thread is under now, or null. Only for linked environments. */
+  captainClaimId: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 
@@ -851,6 +855,8 @@ export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
   status: Schema.Union([
     Schema.Literal("interrupt_requested"),
     Schema.Literal("no_active_run"),
+    /** The linked captain that asked no longer runs this thread, so nothing was stopped. */
+    Schema.Literal("claim_released"),
     Schema.Literals(["completed", "failed", "cancelled", "interrupted", "rolled_back"]),
   ]),
 });
@@ -1039,6 +1045,31 @@ export const OrchestratorMcpDelegationClaimsResult = Schema.Struct({
 });
 export type OrchestratorMcpDelegationClaimsResult =
   typeof OrchestratorMcpDelegationClaimsResult.Type;
+
+/** A captain in the calling environment takes over a thread here, or gives that takeover up. */
+export const OrchestratorMcpCaptainClaimInput = Schema.Struct({
+  threadId: ThreadId,
+  /** Names one takeover, so a late or repeated call never touches another. */
+  claimId: TrimmedNonEmptyString,
+  /** The captain to hand the thread to. Absent: release it. */
+  captain: Schema.optional(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, title: Schema.String }),
+  ),
+});
+export type OrchestratorMcpCaptainClaimInput = typeof OrchestratorMcpCaptainClaimInput.Type;
+
+export const OrchestratorMcpCaptainClaimResult = Schema.Struct({
+  /** What the captain's side records of a thread it now runs. Absent after a release. */
+  taken: Schema.optional(
+    Schema.Struct({
+      title: TrimmedNonEmptyString,
+      modelSelection: ModelSelection,
+      /** The work under way here, which reports to the captain. */
+      runs: Schema.Array(Schema.Struct({ runId: RunId, queued: Schema.Boolean })),
+    }),
+  ),
+});
+export type OrchestratorMcpCaptainClaimResult = typeof OrchestratorMcpCaptainClaimResult.Type;
 
 export const OrchestratorMcpThreadHandoffInput = Schema.Struct({
   environmentId: Schema.optional(

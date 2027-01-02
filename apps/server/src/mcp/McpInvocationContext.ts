@@ -94,6 +94,8 @@ export const SENDER_THREAD_HEADER = "t3-sender-thread";
 
 /** A header because older peers reject unknown tool arguments. */
 export const QUESTION_CURSOR_HEADER = "t3-question-cursor";
+/** On a linked captain's stop: the takeover it stops under. A thread under another is left alone. */
+export const CAPTAIN_CLAIM_HEADER = "t3-captain-claim";
 
 /**
  * `T3-Link-Label: <URI-encoded name>`: a linked environment's current name. The
@@ -173,6 +175,8 @@ export interface McpInvocationScope {
   /** HTTP requests can defer work until the server finishes writing the reply. */
   readonly afterResponseSent?: (work: Effect.Effect<void>) => Effect.Effect<void>;
   readonly questionCursor?: string | undefined;
+  /** See `CAPTAIN_CLAIM_HEADER`. */
+  readonly captainClaimId?: string | undefined;
   readonly environmentId: EnvironmentId;
   readonly capabilities: ReadonlySet<McpCapability>;
   readonly issuedAt: number;
