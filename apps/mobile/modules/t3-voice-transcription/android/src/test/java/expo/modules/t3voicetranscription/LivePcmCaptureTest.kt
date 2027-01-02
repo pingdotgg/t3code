@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
@@ -208,14 +209,23 @@ class LivePcmCaptureTest {
       output.first.await()
       assertTrue(capture.isRecording)
       assertArrayEquals(first, output.bytes.toByteArray())
+      // Wait for capture to enter the next read, advance virtual time past the 2.5s stall window,
+      // then verify a later zero-byte read does not inherit the earlier stall start time.
+      repeat(4) { source.reading.receive() }
+      delay(2600)
+      val second = ByteArray(1600) { (it % 199).toByte() }
+      source.chunks.send(ByteArray(0))
+      source.chunks.send(second)
+      repeat(2) { source.reading.receive() }
+      assertTrue(capture.isRecording)
       val tail = byteArrayOf(1, 2, 3, 4)
       val stopped = async(start = CoroutineStart.UNDISPATCHED) { capture.stop() }
       source.chunks.send(tail)
       stopped.await()
       capture.awaitFinished()
       assertEquals("Recovered.", transcript.await())
-      assertArrayEquals(first + tail, output.bytes.toByteArray())
-      assertArrayEquals(first + tail, file.readBytes())
+      assertArrayEquals(first + second + tail, output.bytes.toByteArray())
+      assertArrayEquals(first + second + tail, file.readBytes())
     } finally {
       capture.cancel()
       file.delete()
@@ -236,7 +246,7 @@ class LivePcmCaptureTest {
       val failure = runCatching { stalledCapture.awaitFinished() }.exceptionOrNull()
       assertEquals("incomplete-audio", (failure as VoiceTranscriptionException).code)
       assertEquals("The microphone stopped supplying audio.", failure.message)
-      assertTrue(stallStart.elapsedNow().inWholeMilliseconds >= 2500L)
+      assertEquals(2500L, stallStart.elapsedNow().inWholeMilliseconds)
     } finally {
       stalledCapture.cancel()
       stalledFile.delete()
