@@ -286,7 +286,7 @@ import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ExternalBrowserCard } from "../browser/ExternalBrowserCard";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import type { ThreadContentPresentation } from "@t3tools/client-runtime/thread-connection-status";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";

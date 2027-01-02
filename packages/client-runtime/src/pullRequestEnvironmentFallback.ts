@@ -1,5 +1,5 @@
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
-import type { EnvironmentConnectionSummary } from "@t3tools/client-runtime/state/presentation";
+import type { EnvironmentProject } from "./state/models.ts";
+import type { EnvironmentConnectionSummary } from "./state/presentation.ts";
 
 export type PullRequestEnvironmentTarget = {
   readonly environmentId: string;
@@ -8,6 +8,7 @@ export type PullRequestEnvironmentTarget = {
   readonly host?: string;
 };
 
+/** A connected environment with the same repository, for a pull request whose own cannot be reached. */
 export function pullRequestFallbackEnvironment(
   target: PullRequestEnvironmentTarget,
   projects: ReadonlyArray<EnvironmentProject>,

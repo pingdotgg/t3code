@@ -13,13 +13,14 @@ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import {
-  narrowSettingsScope,
-  applyPendingScopedWrites,
-  pendingScopedWritesAtom,
   resolveScopedSettingsTargets,
   type ScopedSettingsTarget,
   selectScopedSettingsEnvironments,
-} from "./scopedSettings";
+} from "@t3tools/client-runtime/state/scoped-server-settings";
+import {
+  applyPendingScopedWrites,
+  pendingScopedWritesAtom,
+} from "@t3tools/client-runtime/state/scoped-settings-writer";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import { selectSingleEnvironmentScope } from "./settingsScopeAxis";
 
@@ -163,7 +164,18 @@ export function SettingsScopeSubset({
         ...value,
         targets,
         target,
-        scope: narrowSettingsScope(value.scope, targets),
+        // Saves are planned from the scope and the environments, so both leave out the rest.
+        scope: {
+          ...value.scope,
+          environmentIds: value.scope.environmentIds.filter((id) => included.has(id)),
+          members: value.scope.members.filter((member) =>
+            targets.some(
+              (entry) =>
+                entry.environmentId === member.environmentId && entry.projectId === member.id,
+            ),
+          ),
+        },
+        environments: value.environments.filter(({ environmentId }) => included.has(environmentId)),
         connectedEnvironments,
         environment:
           connectedEnvironments.find(
