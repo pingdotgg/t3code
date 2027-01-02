@@ -262,7 +262,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         };
       },
       onKeyDown: (event) => {
-        if (event.key !== "Escape") return false;
+        if (event.key !== "Escape" || event.repeat) return false;
         const selection = useThreadSelectionStore.getState();
         if (selection.selectedThreadKeys.size === 0) return false;
         event.preventDefault();

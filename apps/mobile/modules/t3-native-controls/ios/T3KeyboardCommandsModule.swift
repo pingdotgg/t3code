@@ -77,6 +77,8 @@ public final class T3KeyboardCommandsView: ExpoView {
 
   func setEnabledCommands(_ commands: [String]) {
     enabledCommands = Set(commands)
+    // Only the palette and thread selection enable Escape, so an iPhone rarely needs the hook.
+    if enabledCommands.contains("paletteDismiss") { _ = T3JumpModifierMonitor.installSendEventHook }
     if isFirstResponder {
       resignFirstResponder()
     }
@@ -153,7 +155,9 @@ public final class T3KeyboardCommandsView: ExpoView {
   @objc private func openCommandPalette() { emit("commandPalette") }
   @objc private func paletteNext() { emit("paletteNext") }
   @objc private func palettePrevious() { emit("palettePrevious") }
-  @objc private func paletteDismiss() { emit("paletteDismiss") }
+  @objc private func paletteDismiss() {
+    if !T3EscapePress.isRepeating { emit("paletteDismiss") }
+  }
   @objc private func jumpToThread(_ sender: UIKeyCommand) {
     guard let input = sender.input else { return }
     emit("thread.jump.\(input)")
@@ -197,6 +201,29 @@ private extension UIView {
   }
 }
 
+/// Tells an Escape command of a held key from a fresh one. `UIKeyCommand` repeats while a key is
+/// held, so holding Escape to close any overlay would also dismiss the thread selection behind it.
+@MainActor
+private enum T3EscapePress {
+  private static var beganAt: TimeInterval?
+
+  static func observe(_ event: UIPressesEvent) {
+    for press in event.allPresses where press.key?.keyCode == .keyboardEscape {
+      switch press.phase {
+      case .began: beganAt = ProcessInfo.processInfo.systemUptime
+      case .ended: beganAt = nil
+      default: break
+      }
+    }
+  }
+
+  /// A press sends its own command at once; repeats start only after the system's longer delay.
+  static var isRepeating: Bool {
+    guard let beganAt else { return false }
+    return ProcessInfo.processInfo.systemUptime - beganAt > 0.15
+  }
+}
+
 /// Reports ⌘ held on its own. It reads every key press in `UIApplication.sendEvent`, because a
 /// focused text field takes presses before any responder of ours would see them.
 final class T3JumpModifierMonitor {
@@ -205,7 +232,7 @@ final class T3JumpModifierMonitor {
     .keyboard1, .keyboard2, .keyboard3, .keyboard4, .keyboard5, .keyboard6, .keyboard7,
     .keyboard8, .keyboard9,
   ]
-  private static let installSendEventHook: Void = {
+  fileprivate static let installSendEventHook: Void = {
     guard
       let original = class_getInstanceMethod(
         UIApplication.self, #selector(UIApplication.sendEvent(_:))),
@@ -269,6 +296,8 @@ final class T3JumpModifierMonitor {
 extension UIApplication {
   /// Swapped with `sendEvent(_:)`, so this call runs the original.
   @objc fileprivate func t3JumpModifierSendEvent(_ event: UIEvent) {
+    // Before the original call, which already runs the press's own key command.
+    if let presses = event as? UIPressesEvent { T3EscapePress.observe(presses) }
     t3JumpModifierSendEvent(event)
     if let presses = event as? UIPressesEvent { T3JumpModifierMonitor.observe(presses) }
   }

@@ -90,6 +90,7 @@ public final class T3HardwareKeyboardManager {
 
   public func handle(_ command: UIKeyCommand) {
     guard let id = command.propertyList as? String, enabledCommands.contains(id) else { return }
+    if id == "paletteDismiss", T3EscapePress.isRepeating { return }
     listener?.callAndForget(id)
   }
 
@@ -116,6 +117,29 @@ private extension UIView {
       if let responder = subview.t3FirstResponder { return responder }
     }
     return nil
+  }
+}
+
+/// Tells an Escape command of a held key from a fresh one. `UIKeyCommand` repeats while a key is
+/// held, so holding Escape to close any overlay would also dismiss the thread selection behind it.
+@MainActor
+private enum T3EscapePress {
+  private static var beganAt: TimeInterval?
+
+  static func observe(_ event: UIPressesEvent) {
+    for press in event.allPresses where press.key?.keyCode == .keyboardEscape {
+      switch press.phase {
+      case .began: beganAt = ProcessInfo.processInfo.systemUptime
+      case .ended: beganAt = nil
+      default: break
+      }
+    }
+  }
+
+  /// A press sends its own command at once; repeats start only after the system's longer delay.
+  static var isRepeating: Bool {
+    guard let beganAt else { return false }
+    return ProcessInfo.processInfo.systemUptime - beganAt > 0.15
   }
 }
 
@@ -191,6 +215,8 @@ final class T3JumpModifierMonitor {
 extension UIApplication {
   /// Swapped with `sendEvent(_:)`, so this call runs the original.
   @objc fileprivate func t3JumpModifierSendEvent(_ event: UIEvent) {
+    // Before the original call, which already runs the press's own key command.
+    if let presses = event as? UIPressesEvent { T3EscapePress.observe(presses) }
     t3JumpModifierSendEvent(event)
     if let presses = event as? UIPressesEvent { T3JumpModifierMonitor.observe(presses) }
   }
