@@ -8,6 +8,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   defaultInstanceIdForDriver,
+  type ProviderInstanceConfig,
   ProviderDriverKind,
   ProviderInstanceId,
 } from "@t3tools/contracts/providerInstance";
@@ -429,6 +430,18 @@ function setMembership(names: readonly string[], name: string, include: boolean)
   return include ? [...names, name] : names.filter((entry) => entry !== name);
 }
 
+/** Older clients do not know `usageAccess` and save instances without it; keep the user's answer. */
+export function keepProviderUsageAccess(
+  stored: ProviderInstanceConfig | undefined,
+  next: ProviderInstanceConfig,
+): ProviderInstanceConfig {
+  return next.usageAccess === undefined &&
+    stored?.usageAccess !== undefined &&
+    stored.driver === next.driver
+    ? { ...next, usageAccess: stored.usageAccess }
+    : next;
+}
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -618,7 +631,17 @@ export function applyServerSettingsPatch(
       ? { backgroundActivity: backgroundActivityPatch }
       : {}),
     ...(patch.providerInstances !== undefined
-      ? { providerInstances: patch.providerInstances }
+      ? {
+          providerInstances: Object.fromEntries(
+            Object.entries(patch.providerInstances).map(([id, instance]) => [
+              id,
+              keepProviderUsageAccess(
+                current.providerInstances[ProviderInstanceId.make(id)],
+                instance,
+              ),
+            ]),
+          ),
+        }
       : {}),
     // A set layout replaces the old one whole, so `{}` restores the stock layout.
     ...(patch.defaultSidebarRowLayout !== undefined

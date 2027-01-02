@@ -457,6 +457,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("keeps usage access when an older client saves a provider without it", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const instanceId = ProviderInstanceId.make("codex");
+      const driver = ProviderDriverKind.make("codex");
+      yield* serverSettings.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: { driver, usageAccess: "allowed" },
+      });
+
+      // Clients up to 0.1.11 have no usageAccess in their schema, so they send the instance without it.
+      yield* serverSettings.updateProviderInstance({
+        operation: "upsert",
+        instanceId,
+        instance: { driver, enabled: true },
+      });
+
+      const settings = yield* serverSettings.getSettings;
+      assert.deepEqual(settings.providerInstances[instanceId], {
+        driver,
+        enabled: true,
+        usageAccess: "allowed",
+      });
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("refuses to save over a settings file it cannot parse", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
