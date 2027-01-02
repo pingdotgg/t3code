@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { VcsProcessTimeoutError } from "@t3tools/contracts/vcs";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -393,6 +394,49 @@ describe("AzureDevOpsCli.executeAll", () => {
       expect(
         results.map((result) => (result._tag === "Success" ? result.success.stdout.trim() : null)),
       ).toEqual(['{"id":1}', '{"again":2}', '{"id":3}']);
+    }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(windows)))),
+  );
+
+  it.effect("does not ask again for reads that were rate limited or ran out of time", () =>
+    Effect.gen(function* () {
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const commands = [show("1"), show("2")];
+      const read = az
+        .executeAll({ cwd: "/repo", concurrency: 2, commands })
+        .pipe(
+          Effect.map((results) =>
+            results.map((result) =>
+              result._tag === "Success" ? result.success.stdout.trim() : result.failure._tag,
+            ),
+          ),
+        );
+
+      mockRun.mockImplementation((input) => {
+        const boundary = input.args.at(-1) ?? "";
+        return Effect.succeed({
+          ...processOutput(`{"id":1}\n${boundary} 0\n${boundary} 1\n`),
+          stderr: `${boundary} 0\nERROR: TF400733: The request has been canceled\n${boundary} 1\n`,
+        });
+      });
+      expect(yield* read).toEqual(['{"id":1}', "AzureDevOpsCliRateLimitError"]);
+      expect(mockRun).toHaveBeenCalledTimes(1);
+
+      mockRun.mockReset();
+      mockRun.mockImplementation((input) =>
+        Effect.fail(
+          new VcsProcessTimeoutError({
+            operation: input.operation,
+            command: input.command,
+            cwd: input.cwd,
+            timeoutMs: 120_000,
+          }),
+        ),
+      );
+      expect(yield* read).toEqual([
+        "AzureDevOpsCommandFailedError",
+        "AzureDevOpsCommandFailedError",
+      ]);
+      expect(mockRun).toHaveBeenCalledTimes(1);
     }).pipe(Effect.provide(AzureDevOpsCli.layer.pipe(Layer.provide(windows)))),
   );
 

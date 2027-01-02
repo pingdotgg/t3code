@@ -11,7 +11,11 @@ import {
   trimAsciiWhitespace,
 } from "@t3tools/contracts/baseSchemas";
 import type { SourceControlRepositoryVisibility } from "@t3tools/contracts/sourceControl";
-import type { VcsError, VcsProcessExitFailureKind } from "@t3tools/contracts/vcs";
+import {
+  type VcsError,
+  VcsProcessExitError,
+  type VcsProcessExitFailureKind,
+} from "@t3tools/contracts/vcs";
 
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import { decodeGitRemotePathSeparators } from "@t3tools/shared/git";
@@ -233,7 +237,7 @@ export class AzureDevOpsCli extends Context.Service<
     /**
      * `execute` for several reads at once, each with its own outcome. Where the interpreter is
      * known they share one `az` process; a command that fails there runs again through `execute`,
-     * so only reads belong here.
+     * unless it was rate limited or the batch ran out of time, so only reads belong here.
      */
     readonly executeAll: <const Commands extends ReadonlyArray<ReadonlyArray<string>>>(input: {
       readonly cwd: string;
@@ -675,6 +679,18 @@ export const make = Effect.gen(function* () {
   }) {
     // Random, so nothing a command prints can pass for the marker that ends its output.
     const boundary = SecureRandom.uuidV4Unsafe();
+    const failed = (index: number, cause: VcsError) =>
+      Result.fail(
+        AzureDevOpsCommandFailedError.fromVcsError(
+          {
+            operation: "execute",
+            command: "az",
+            cwd: input.cwd,
+            argumentCount: input.commands[index]?.length ?? 0,
+          },
+          cause,
+        ),
+      );
     return yield* process
       .run({
         operation: "AzureDevOpsCli.executeBatch",
@@ -693,18 +709,38 @@ export const make = Effect.gen(function* () {
           return input.commands.map((_, index) => {
             const written = stdout[index];
             const logged = stderr[index];
-            return written?.exitCode === "0" && logged !== undefined
-              ? {
-                  ...output,
-                  stdout: written.text,
-                  stderr: logged.text,
-                  stdoutTruncated: false,
-                  stderrTruncated: false,
-                }
+            if (written === undefined || logged === undefined) return undefined;
+            if (written.exitCode === "0") {
+              return Result.succeed({
+                ...output,
+                stdout: written.text,
+                stderr: logged.text,
+                stdoutTruncated: false,
+                stderrTruncated: false,
+              });
+            }
+            return classifyAzFailure(logged.text) === "rate-limited"
+              ? failed(
+                  index,
+                  VcsProcessExitError.fromProcessExit(
+                    { operation: "AzureDevOpsCli.executeBatch", command: "az", cwd: input.cwd },
+                    {
+                      exitCode: Number(written.exitCode) || 1,
+                      stderr: logged.text,
+                      stderrTruncated: false,
+                    },
+                    "rate-limited",
+                  ),
+                )
               : undefined;
           });
         }),
-        // Whatever the batch could not answer is asked again, one command per process.
+        // Asking again would only add load to a throttled host, or wait out the same limit again.
+        Effect.catchTags({
+          VcsProcessTimeoutError: (error) =>
+            Effect.succeed(input.commands.map((_, index) => failed(index, error))),
+        }),
+        // Whatever else the batch could not answer is asked again, one command per process.
         Effect.orElseSucceed(() => []),
       );
   });
@@ -727,7 +763,7 @@ export const make = Effect.gen(function* () {
         const output = answered[index];
         return output === undefined
           ? Effect.result(execute({ cwd: input.cwd, args }))
-          : Effect.succeed(Result.succeed(output));
+          : Effect.succeed(output);
       },
       { concurrency: input.concurrency },
     );
