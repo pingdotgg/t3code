@@ -75,9 +75,20 @@ export const keepImage = Effect.fn("MediaCopies.keepImage")(
             ),
           catch: (cause) => new MediaCopyError({ path: file, cause }),
         }).pipe(
-          Effect.andThen(fileSystem.rename(part, copy)),
+          // A copy that is there stays: its URL is bound to that file. Not every disk has links.
+          Effect.andThen(
+            fileSystem
+              .link(part, copy)
+              .pipe(
+                Effect.catch(() =>
+                  Effect.flatMap(fileSystem.exists(copy), (isKept) =>
+                    isKept ? Effect.void : fileSystem.rename(part, copy),
+                  ),
+                ),
+              ),
+          ),
           Effect.as(name),
-          Effect.onError(() => fileSystem.remove(part, { force: true }).pipe(Effect.ignore)),
+          Effect.ensuring(fileSystem.remove(part, { force: true }).pipe(Effect.ignore)),
         );
       }),
       Effect.scoped,
