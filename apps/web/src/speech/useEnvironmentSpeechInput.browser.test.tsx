@@ -322,6 +322,8 @@ function setup(options: { readonly destination?: string | null } = {}) {
   mocks.draft = "";
   mocks.appleSpeech = false;
   mocks.storedDraft = "";
+  // The disconnected label outlives each test's screen, and keeps its presentation cached.
+  [...mocks.refreshPresentations].forEach((refresh) => refresh());
 }
 
 function setDestination(environmentId: string | null) {
@@ -451,7 +453,7 @@ it.each([
     setup({ destination: "env-a" });
     vi.mocked(toastManager.add).mockClear();
     breakDestination();
-    mocks.refreshPresentations.forEach((refresh) => refresh());
+    [...mocks.refreshPresentations].forEach((refresh) => refresh());
     // A thread on the disconnected machine disables its composer, and the press must still explain.
     await using _screen = await render(<Probe disabled={notices.length > 0} />);
     await act(() => mocks.voice.start());
