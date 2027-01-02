@@ -4770,7 +4770,7 @@ export const layer: Layer.Layer<
           ),
         loadUnsettledWork: runControls.loadUnsettledWork,
         loadOpenStreamedSteps: runControls.loadOpenStreamedSteps,
-        ...(prompt.steers.length === 0 && untoldMoves.length === 0 && moves.read.length === 0
+        ...(prompt.steers.length === 0 && untoldMoves.length === 0 && moves.settled.length === 0
           ? {}
           : {
               onPromptAccepted: Effect.andThen(

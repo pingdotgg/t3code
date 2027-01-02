@@ -537,7 +537,7 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
-          if (untoldMoves.length === 0 && moves.read.length === 0) return;
+          if (untoldMoves.length === 0 && moves.settled.length === 0) return;
           // The message is out. Saying it twice is better than sending the message again.
           yield* markMovesTold(projections, storedMessage, moves, true).pipe(
             Effect.flatMap((events) =>

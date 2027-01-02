@@ -259,4 +259,28 @@ describe("Spec: what a working captain hears of moved threads", () => {
       ...nextMessage(/^what now\?(?![\s\S]*assigned these threads)/),
     ),
   );
+  it.effect("a move in a worker's result it never read comes with the next message", () => {
+    const worker = Thread.ref("worker");
+    return story(
+      ...Story.runningTurn(login, "work on login"),
+      ...busyCaptain,
+      Story.when(Thread.delegate(captain, "check the build", { as: worker })),
+      Story.turnStarts(worker),
+      ...give(login),
+      Story.emit(Provider.assistantMessage(worker, "BUILD_GREEN")),
+      Story.emit(Provider.turnCompleted(worker)),
+      Story.call(Provider.steerTurn, {
+        threadId: captain,
+        text: /BUILD_GREEN[\s\S]*assigned these threads[\s\S]*login/,
+      }),
+      Story.succeed(Provider.steerTurn),
+      ...stop,
+      Story.emit(Provider.turnInterrupted(captain)),
+      // Stop reaches the thread it runs as well.
+      Story.call(Provider.interruptTurn, { threadId: login }),
+      ...nextMessage(/assigned these threads[\s\S]*login/),
+      Story.succeed(Provider.interruptTurn),
+      Story.emit(Provider.turnInterrupted(login)),
+    );
+  });
 });

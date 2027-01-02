@@ -169,10 +169,9 @@ const moveKey = ({ environmentId, threadId }: ThreadNotice["captainThread"]) =>
   `${environmentId ?? ""}:${threadId}`;
 
 /**
- * What happened to this captain's threads, oldest first. `untold` is what its agent has not heard
- * of. A steer can be dropped unread after it is recorded as the teller, so what a steer told counts
- * as heard only once that steer was read: `read` holds those, to forget their steer. `resent` is
- * the message going out now: what its own steer carried before was not read either.
+ * `untold` is what this captain's agent has not heard of, oldest first. What a steer told counts as
+ * heard only once that steer was read, and `resent`, the message going out now, was not. `settled`
+ * holds the markers whose steer no longer matters, to forget it.
  */
 export const readMoves = Effect.fn("Captain.readMoves")(function* (
   projections: ProjectionStoreV2["Service"],
@@ -187,59 +186,78 @@ export const readMoves = Effect.fn("Captain.readMoves")(function* (
       turnItemStatuses: ["completed"],
     },
   );
-  const notices = turnItems.filter(isThreadNotice);
-  const steered = notices.filter(({ captainThread }) => captainThread.toldBy !== undefined);
-  if (steered.length === 0 || thread.captain == null) {
-    return { untold: notices.filter(({ captainThread }) => !captainThread.told), read: [] };
+  const untold: Array<ThreadNotice> = [];
+  const steered: Array<ThreadNotice> = [];
+  for (const item of turnItems) {
+    if (!isThreadNotice(item)) continue;
+    if (item.captainThread.toldBy !== undefined) steered.push(item);
+    else if (!item.captainThread.told) untold.push(item);
   }
-  const promotedAt = Date.parse(thread.captain.promotedAt);
+  if (steered.length === 0) return { untold, settled: steered };
+  const promotedAt = thread.captain == null ? Infinity : Date.parse(thread.captain.promotedAt);
   const lastMoves = new Map(
-    notices.flatMap((notice) =>
-      notice.captainThread.said === undefined
-        ? [[moveKey(notice.captainThread), notice] as const]
+    turnItems.flatMap((item) =>
+      isThreadNotice(item) && item.captainThread.said === undefined
+        ? [[moveKey(item.captainThread), item] as const]
         : [],
     ),
   );
-  // Worth saying again only in this role, and only while the thread is where the marker says.
-  const open = steered.filter((notice) => {
-    if (notice.startedAt === null || DateTime.toEpochMillis(notice.startedAt) < promotedAt)
-      return false;
-    const last = lastMoves.get(moveKey(notice.captainThread));
-    return notice.captainThread.said === undefined
-      ? last?.id === notice.id
-      : last?.captainThread.taken === true;
-  });
   const resentItemId =
     resent === undefined ? undefined : IdAllocator.derive.userTurnItem({ messageId: resent.id });
-  const steers = new Map<TurnItemId, OrchestrationV2TurnItem["status"] | undefined>();
-  for (const { captainThread } of open) {
-    const itemId = captainThread.toldBy;
-    if (itemId === undefined || itemId === resentItemId || steers.has(itemId)) continue;
-    steers.set(
-      itemId,
-      (yield* projections.getTurnItem({ threadId: captainThreadId, itemId }))?.status,
-    );
+  const unreadSteers = new Map<TurnItemId, boolean | undefined>();
+  const unread = new Set<TurnItemId>();
+  const settled: Array<ThreadNotice> = [];
+  for (const notice of steered) {
+    const { said, toldBy } = notice.captainThread;
+    const last = lastMoves.get(moveKey(notice.captainThread));
+    // Worth saying again only in this role, and only while the thread is where the marker says.
+    const open =
+      notice.startedAt !== null &&
+      DateTime.toEpochMillis(notice.startedAt) >= promotedAt &&
+      (said === undefined ? last?.id === notice.id : last?.captainThread.taken === true);
+    if (toldBy === undefined || !open) {
+      settled.push(notice);
+      continue;
+    }
+    if (toldBy !== resentItemId && !unreadSteers.has(toldBy)) {
+      const steer = yield* projections.getTurnItem({ threadId: captainThreadId, itemId: toldBy });
+      // A result the provider dropped stays pending until the end of its stopped run is handled,
+      // which a message sent right after Stop can beat. On any other run it is read or sent again.
+      const run =
+        steer?.status === "pending" && steer.runId !== null
+          ? yield* projections.getRun(captainThreadId, steer.runId)
+          : undefined;
+      unreadSteers.set(
+        toldBy,
+        steer?.status === "completed"
+          ? false
+          : steer?.status === "cancelled" ||
+              steer?.status === "interrupted" ||
+              run?.status === "interrupted"
+            ? true
+            : undefined,
+      );
+    }
+    const steerUnread = toldBy === resentItemId ? true : unreadSteers.get(toldBy);
+    if (steerUnread) unread.add(notice.id);
+    else if (steerUnread === false) settled.push(notice);
   }
-  const unread = new Set(
-    open.flatMap(({ captainThread, id }) => {
-      const status = captainThread.toldBy && steers.get(captainThread.toldBy);
-      return captainThread.toldBy === resentItemId ||
-        status === "cancelled" ||
-        status === "interrupted"
-        ? [id]
-        : [];
-    }),
-  );
   return {
-    untold: notices.filter(({ captainThread, id }) => !captainThread.told || unread.has(id)),
-    read: open.filter(
-      ({ captainThread }) =>
-        captainThread.toldBy !== undefined && steers.get(captainThread.toldBy) === "completed",
-    ),
+    untold:
+      unread.size === 0
+        ? untold
+        : turnItems.filter(
+            (item): item is ThreadNotice =>
+              isThreadNotice(item) &&
+              (item.captainThread.toldBy === undefined
+                ? !item.captainThread.told
+                : unread.has(item.id)),
+          ),
+    settled,
   };
 });
 
-export const NO_MOVES: Effect.Success<ReturnType<typeof readMoves>> = { untold: [], read: [] };
+export const NO_MOVES: Effect.Success<ReturnType<typeof readMoves>> = { untold: [], settled: [] };
 
 /** What happened to this captain's threads that its agent has not heard of, oldest first. */
 export const readUntoldMoves = (...input: Parameters<typeof readMoves>) =>
@@ -270,12 +288,13 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
   told: Effect.Success<ReturnType<typeof readMoves>>,
   steered: boolean,
 ) {
-  if (told.untold.length === 0 && told.read.length === 0) return [];
+  if (told.untold.length === 0 && told.settled.length === 0) return [];
   const ids = new Set(told.untold.map((item) => item.id));
   const now = yield* DateTime.now;
-  const moves = yield* readMoves(projections, message.threadId, message);
+  // Read again only for what was brought: one undone meanwhile stays undone.
+  const moves = ids.size === 0 ? told : yield* readMoves(projections, message.threadId, message);
   const toldBy = IdAllocator.derive.userTurnItem({ messageId: message.id });
-  return [...moves.untold.filter((item) => ids.has(item.id)), ...moves.read].flatMap((item) => {
+  return [...moves.untold.filter((item) => ids.has(item.id)), ...moves.settled].flatMap((item) => {
     const { toldBy: before, ...captainThread } = item.captainThread;
     const brought = ids.has(item.id);
     // Nothing to record for what this steer told before and brings again.
@@ -293,7 +312,7 @@ export const markMovesTold = Effect.fn("Captain.markMovesTold")(function* (
           ...item,
           captainThread: {
             ...captainThread,
-            told: true,
+            told: brought || captainThread.told,
             ...(brought && steered ? { toldBy } : {}),
           },
         },
