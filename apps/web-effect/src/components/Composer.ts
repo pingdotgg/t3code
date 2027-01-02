@@ -463,6 +463,7 @@ import {
   secretRequestFailureMessage,
 } from "@t3tools/client-runtime/secret-request";
 import {
+  ensureInlineContextReferences,
   leadingBoundary,
   removeInlineContextReference,
   withReplyReference,
@@ -6959,7 +6960,14 @@ const pasteContext = (
   if (target === "refused") return $.model;
   if (target !== "draft") return pasteContextIntoAnswer($, prepared, target);
   const imported = importPastedContext({
-    paste: { text: prepared.text, context: prepared.context },
+    paste: {
+      // A removed key line can take a file's chip with it; the file still lands behind the text.
+      text: ensureInlineContextReferences(
+        prepared.text,
+        prepared.context.records.filter((record) => record.kind === "file"),
+      ),
+      context: prepared.context,
+    },
     environmentId: $.props.environmentId,
     linked: new Set(prepared.linked),
     existing: new Map(
