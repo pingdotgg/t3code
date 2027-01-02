@@ -57,6 +57,7 @@ import {
 import type { CursorNativeGoal } from "./nativeGoal.ts";
 import { CURSOR_QUESTION_UNANSWERED, type CursorQuestionRequest } from "./questions.ts";
 import { loadCursorSdk, loadCursorSqlite, tagCursorSdkError } from "./sdk.ts";
+import { cursorUsageResponseToLimits } from "./usageLimits.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -269,6 +270,11 @@ describe("CursorAdapter", () => {
   );
 
   const noProgressMsg = "Agent turn stopped after repeated resume attempts made no progress";
+  const weeklyLimit = {
+    message: "Weekly usage limit reached. It resets in 5 days.",
+    code: "USAGE_PRICING_REQUIRED",
+  };
+  const weeklyReset = "1970-01-06T00:00:00.000Z";
   it.effect.each([
     {
       reason: "the spent allowance Cursor reports under a rate-limit code",
@@ -277,14 +283,16 @@ describe("CursorAdapter", () => {
     },
     {
       reason: "the weekly limit Cursor reports with its pricing code",
-      runError: {
-        message: "Weekly usage limit reached. It resets in 5 days.",
-        code: "USAGE_PRICING_REQUIRED",
-      },
-      failure: {
-        class: "usage_limit",
-        message: "Weekly usage limit reached. It resets in 5 days.",
-      },
+      runError: weeklyLimit,
+      // Weekly plans can report an unused third-party allowance beside the spent one.
+      planUsage: { totalPercentUsed: 100, autoPercentUsed: 100, apiPercentUsed: 0 },
+      failure: { class: "usage_limit", message: weeklyLimit.message, resetAt: weeklyReset },
+    },
+    {
+      reason: "no reset time when no allowance is spent",
+      runError: weeklyLimit,
+      planUsage: { totalPercentUsed: 40, autoPercentUsed: 40 },
+      failure: { class: "usage_limit", message: weeklyLimit.message },
     },
     {
       reason: "a model outside the plan, which shares the weekly limit's code",
@@ -292,6 +300,7 @@ describe("CursorAdapter", () => {
         message: "Claude Opus 5.5 is not included in your weekly usage",
         code: "USAGE_PRICING_REQUIRED",
       },
+      planUsage: { totalPercentUsed: 100 },
       failure: {
         class: "provider_error",
         message: "Claude Opus 5.5 is not included in your weekly usage",
@@ -408,6 +417,7 @@ describe("CursorAdapter", () => {
       rejectCause,
       resultText,
       failure,
+      planUsage,
       rateLimited,
       answers,
       usage,
@@ -433,6 +443,14 @@ describe("CursorAdapter", () => {
           model: "claude-fable-5",
           agentId: "native-cursor-failure",
           readContextUsage: Effect.succeed(contextFill),
+          ...(planUsage && {
+            readUsageLimits: Effect.succeed(
+              cursorUsageResponseToLimits(
+                { billingCycleEnd: Date.parse(weeklyReset), planUsage },
+                "1970-01-01T00:00:00.000Z",
+              ),
+            ),
+          }),
           onSend: Effect.fn("CursorOutcome.onSend")(function* ({ emitDelta, agentId }) {
             for (const update of updates) yield* emitDelta(update);
             return { agentId, runId: "native-cursor-run", wait, cancel: Effect.void };
@@ -442,6 +460,7 @@ describe("CursorAdapter", () => {
         assert.equal(terminal.status, failure === null ? "completed" : "failed");
         assert.equal(terminal.failure?.class, failure?.class);
         assert.equal(terminal.failure?.message, failure?.message);
+        assert.equal(terminal.failure?.resetAt, failure?.resetAt);
         assert.equal("rateLimited" in terminal ? terminal.rateLimited : undefined, rateLimited);
         if (answers !== undefined) {
           assert.deepEqual(

@@ -194,6 +194,17 @@ export const CursorDriver: ProviderDriver<
         },
       });
 
+    const checkUsageLimits = auth.readApiKey.pipe(
+      Effect.orElseSucceed(() => undefined),
+      Effect.flatMap((apiKey) =>
+        readCursorUsageLimits(effectiveConfig, {
+          ...processEnv,
+          CURSOR_API_KEY: apiKey,
+        }),
+      ),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    );
+
     let catalogModels: ReadonlyArray<ServerProviderModel> = [];
     let catalogSdkModels: ReadonlyArray<SDKModel> = [];
     // The status check needs api.cursor.com, so a failure Cursor did not answer with a 4xx
@@ -213,6 +224,7 @@ export const CursorDriver: ProviderDriver<
           instanceId,
           environment: processEnv,
           readEnabledPlugins,
+          readUsageLimits: checkUsageLimits,
           getModels: () => catalogModels,
           getSdkModels: () => catalogSdkModels,
         }).pipe(
@@ -321,17 +333,6 @@ export const CursorDriver: ProviderDriver<
         ),
       ),
       Effect.provide(CursorSdkCatalog.layer),
-      Effect.provideService(HttpClient.HttpClient, httpClient),
-    );
-
-    const checkUsageLimits = auth.readApiKey.pipe(
-      Effect.orElseSucceed(() => undefined),
-      Effect.flatMap((apiKey) =>
-        readCursorUsageLimits(effectiveConfig, {
-          ...processEnv,
-          CURSOR_API_KEY: apiKey,
-        }),
-      ),
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
 
