@@ -3934,7 +3934,7 @@ describe("CursorAdapter", () => {
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
-  it.effect("does not load a skill named only in handed-off history", () =>
+  it.effect("does not load skills named only in handed-off history or code", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -3964,6 +3964,11 @@ describe("CursorAdapter", () => {
       yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
       assert.include(sent[0], "Instructions for review.");
       assert.notInclude(sent[0], "Instructions for deploy.");
+      yield* thread.turn(
+        "Explain `GET /review HTTP/1.1` and this request:\n```http\nGET /review HTTP/1.1\n```\nUse /deploy instead.",
+      );
+      assert.notInclude(sent[1], "Instructions for review.");
+      assert.include(sent[1], "Instructions for deploy.");
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 

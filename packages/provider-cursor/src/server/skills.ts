@@ -11,11 +11,12 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  excludeOverlappingRanges,
   matchSkillMentions,
   replaceSkillMentions,
   SKILL_TRAILING_BOUNDARY,
 } from "@t3tools/shared/composerInlineTokens";
-import { SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
+import { markdownCodeRanges, SCRIPT_PUNCTUATION } from "@t3tools/shared/markdownLinks";
 import { routineSpan } from "@t3tools/shared/routineSpan";
 
 import { CURSOR_PUBLIC_MARKETPLACE, type CursorEnabledPlugin } from "./enabledPlugins.ts";
@@ -517,10 +518,15 @@ export function cursorInvokedSkillNames(prompt: string): ReadonlySet<string> {
   // Read chips before rewriting: **$review** becomes **/review**, where the slash
   // no longer follows whitespace. Don't relax slash matching and pick up ~/review.
   const mentions = matchSkillMentions(prompt);
-  for (const match of prompt.matchAll(SLASH_SKILL_PATTERN)) {
+  const slashMentions = Array.from(prompt.matchAll(SLASH_SKILL_PATTERN), (match) => {
     const name = match[1]!;
     const end = match.index + match[0].length;
-    mentions.push({ name, start: end - name.length - 1, end });
+    return { name, start: end - name.length - 1, end };
+  });
+  if (slashMentions.length > 0) {
+    for (const mention of excludeOverlappingRanges(slashMentions, markdownCodeRanges(prompt))) {
+      mentions.push(mention);
+    }
   }
   return new Set(mentions.sort((a, b) => a.start - b.start).map(({ name }) => name));
 }
