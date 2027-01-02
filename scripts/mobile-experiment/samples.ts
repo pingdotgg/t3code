@@ -195,6 +195,8 @@ export function readSample(recording: Recording, expected: Expected): Sample {
     wait: until - from,
     ...readWindow(recording, from, until, expectedMachines, request.thread, returns === 0),
   }));
+  // A lost network or test machines that are gone would look like a very slow app.
+  if (read.some(({ reached }) => reached === 0)) problems.push("no machine answered");
   const names = [...new Set(read.flatMap(({ found }) => Object.keys(found)))];
   const missing = names.filter((name) => read.some(({ found }) => found[name] == null));
   const config = countConfigs(js);

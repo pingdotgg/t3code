@@ -78,6 +78,7 @@ describe("readSample", () => {
     ["saved machines", native, js.filter((event) => event.env !== "off")],
     ["throttling", [{ ...native[0]!, thermal: 2 }, ...native.slice(1)], js],
     ["no native recording", [], js],
+    ["no machine answered", native, js.filter((event) => event.status !== "live")],
   ] satisfies ReadonlyArray<[string, Event[], Event[], Partial<Expected["request"]>?]>)(
     "rejects a run: %s",
     (reason, nativeEvents, jsEvents) => {
