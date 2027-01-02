@@ -38,6 +38,7 @@ function header(title: string) {
         isServerThread
         activeProject={null}
         originTitle={null}
+        originKind={null}
         originDescription={null}
         onOpenOrigin={() => {}}
         rightPanelOpen={false}
@@ -101,6 +102,7 @@ it("does not open the current thread's menu when the parent is right-clicked", a
       isServerThread
       activeProject={null}
       originTitle="Parent thread"
+      originKind="subagent"
       originDescription="Open parent thread: Parent thread"
       onOpenOrigin={() => {}}
       originThreadEnvironmentId={EnvironmentId.make("environment")}

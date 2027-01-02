@@ -4,6 +4,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { contextMenuSourceOf } from "~/contextMenuSource";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import type { ThreadOrigin } from "@t3tools/client-runtime/thread-origin";
 import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
@@ -63,6 +64,8 @@ interface ChatHeaderProps {
   activeProject: EnvironmentProject | null;
   /** Where the thread came from: its parent, the thread it was forked from or that launched it. */
   originTitle: string | null;
+  /** A launch is named by its first message, not as a nesting level in the header. */
+  originKind: ThreadOrigin["kind"] | null;
   /** How it came from there, for the link's tooltip and accessible name. */
   originDescription: string | null;
   onOpenOrigin: () => void;
@@ -94,6 +97,7 @@ export const ChatHeader = memo(function ChatHeader({
   isServerThread,
   activeProject,
   originTitle,
+  originKind,
   originDescription,
   onOpenOrigin,
   originThreadEnvironmentId,
@@ -153,10 +157,11 @@ export const ChatHeader = memo(function ChatHeader({
       ? renaming.title
       : null;
   const isRenamingTitle = renamingTitle !== null;
+  const breadcrumbOriginTitle = originKind === "launched" ? null : originTitle;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the breadcrumb list DOM via ResizeObserver, a frame and font loads to collapse the parent title
   useEffect(() => {
     const list = breadcrumbContainerRef.current?.querySelector("ol");
-    if (!list || originTitle === null) return;
+    if (!list || breadcrumbOriginTitle === null) return;
     const measure = () => {
       const gap = Number.parseFloat(getComputedStyle(list).columnGap) || 0;
       const width = Array.from(list.children).reduce(
@@ -189,7 +194,7 @@ export const ChatHeader = memo(function ChatHeader({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures
     activeProjectName,
     activeThreadTitle,
-    originTitle,
+    breadcrumbOriginTitle,
     interfaceFont,
     isRenamingTitle,
   ]);
@@ -370,28 +375,28 @@ export const ChatHeader = memo(function ChatHeader({
             </WorkspaceBreadcrumbSeparator>
           </>
         ) : null}
-        {originTitle !== null ? (
+        {breadcrumbOriginTitle !== null ? (
           <>
             <WorkspaceBreadcrumbItem>
               <SharedTooltipTrigger
                 render={
                   <button
                     type="button"
-                    aria-label={originDescription ?? originTitle}
+                    aria-label={originDescription ?? breadcrumbOriginTitle}
                     onClick={onOpenOrigin}
                     onContextMenu={handleOriginContextMenu}
                     className="inline-flex min-w-0 max-w-full cursor-pointer items-center rounded-sm text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     data-abandons-rename
                   />
                 }
-                label={originDescription ?? originTitle}
+                label={originDescription ?? breadcrumbOriginTitle}
               >
                 <WorkspaceBreadcrumbText
                   aria-hidden
-                  dir={textDirection(originTitle)}
+                  dir={textDirection(breadcrumbOriginTitle)}
                   className={collapseParentTitle ? "w-0" : undefined}
                 >
-                  {originTitle}
+                  {breadcrumbOriginTitle}
                 </WorkspaceBreadcrumbText>
                 {collapseParentTitle ? (
                   <span aria-hidden data-parent-breadcrumb-ellipsis>
