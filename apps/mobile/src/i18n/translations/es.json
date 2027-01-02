@@ -1774,6 +1774,7 @@
   "9690c2d52c75b8dc": "Permite que invitados vean y sugieran mensajes. Inicia sesión en T3 Connect para activar.",
   "8d64869059ad6f90": "Enlaces de invitado",
   "24347eb5784bd4e3": "Permite que invitados vean y sugieran mensajes. Al desactivarlo se cortan todos los enlaces.",
+  "e1c4765720caf75a": "Iniciar sesión en T3 Connect",
   "fcfd9931dae568c4": "Conecta un entorno para cambiar sus ajustes.",
   "5f4e3704eb9ccb53": ["Esta conexión puede ver los ajustes de ", ["environment"], ", pero no cambiarlos."],
   "139f2f9796aca470": ["Algunos ajustes están gestionados por ", ["organizations"], " y no se pueden cambiar aquí."],

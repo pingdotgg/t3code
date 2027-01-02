@@ -133,9 +133,10 @@ function GuestLinksSection({ page }: { readonly page: ScopedSettings }) {
   const m = useMessages();
   const account = useAtomValue(cloudAccountAtom);
   const accountLoaded = useAtomValue(cloudAccountLoadedAtom);
+  const signedOut = accountLoaded && account === null;
   const inUse = page.targets.some(({ settings }) => settings.guestSharingEnabled);
   // Turning guest links off works without T3 Connect.
-  if (accountLoaded && account === null && !inUse) {
+  if (signedOut && !inUse) {
     return page.targets.length === 0 ? null : (
       <GroupedSection
         footer={m(msg("Let guests watch and suggest messages. Sign in to T3 Connect to enable."))}
@@ -161,7 +162,8 @@ function GuestLinksSection({ page }: { readonly page: ScopedSettings }) {
       )}
       // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
       denied={({ environment }) =>
-        managedCapabilityDenial(environment.serverConfig.managedPolicy, "connect", m)
+        managedCapabilityDenial(environment.serverConfig.managedPolicy, "connect", m) ??
+        (signedOut ? m(msg("Sign in to T3 Connect")) : undefined)
       }
     />
   );

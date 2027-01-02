@@ -1774,6 +1774,7 @@
   "9690c2d52c75b8dc": "Let guests watch and suggest messages. Sign in to T3 Connect to enable.",
   "8d64869059ad6f90": "Guest links",
   "24347eb5784bd4e3": "Let guests watch and suggest messages. Turning it off stops every guest link.",
+  "e1c4765720caf75a": "Sign in to T3 Connect",
   "fcfd9931dae568c4": "Connect an environment to change its settings.",
   "5f4e3704eb9ccb53": ["This connection can view ", ["environment"], "'s settings but can't change them."],
   "139f2f9796aca470": ["Some settings are managed by ", ["organizations"], " and cannot be changed here."],

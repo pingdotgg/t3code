@@ -164,7 +164,8 @@ function GuestLinksWithSignIn({ page }: { readonly page: ScopedSettings }) {
   const { isLoaded, isSignedIn } = useAuth({ treatPendingAsSignedOut: false });
   const inUse = page.targets.some(({ settings }) => settings.guestSharingEnabled);
   // Turning guest links off works without T3 Connect.
-  if (!isLoaded || isSignedIn || inUse) return <GuestLinksSection page={page} />;
+  const signedOut = isLoaded && !isSignedIn;
+  if (!signedOut || inUse) return <GuestLinksSection page={page} signedOut={signedOut} />;
   if (page.targets.length === 0) return null;
   return (
     <SettingsSection
@@ -181,7 +182,13 @@ function GuestLinksWithSignIn({ page }: { readonly page: ScopedSettings }) {
   );
 }
 
-function GuestLinksSection({ page }: { readonly page: ScopedSettings }) {
+function GuestLinksSection({
+  page,
+  signedOut = false,
+}: {
+  readonly page: ScopedSettings;
+  readonly signedOut?: boolean;
+}) {
   const gt = useGT();
   const m = useMessages();
   return (
@@ -193,7 +200,8 @@ function GuestLinksSection({ page }: { readonly page: ScopedSettings }) {
       footer={gt`Let guests watch and suggest messages. Turning it off stops every guest link.`}
       // Guests arrive through T3 Connect, so a policy that turns Connect off turns this off too.
       denied={({ environment }) =>
-        managedCapabilityDenial(environment.serverConfig.managedPolicy, "connect", m)
+        managedCapabilityDenial(environment.serverConfig.managedPolicy, "connect", m) ??
+        (signedOut ? gt`Sign in to T3 Connect` : undefined)
       }
     />
   );
