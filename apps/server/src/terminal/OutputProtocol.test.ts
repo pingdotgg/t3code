@@ -396,6 +396,79 @@ const chunkBytes = (message: RpcMessage.FromServerEncoded) =>
   Buffer.byteLength(JSON.stringify(message));
 
 describe("terminal output stream", () => {
+  it.effect("sends replies before terminal output that waits on a full socket", () =>
+    Effect.gen(function* () {
+      const sent: Array<string> = [];
+      const receive = yield* Deferred.make<Parameters<RpcServer.Protocol["Service"]["run"]>[0]>();
+      const socketFull = yield* Deferred.make<void>();
+      const drained = yield* Deferred.make<void>();
+      const base = yield* RpcServer.Protocol.make((write) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(receive, write);
+          const serialization = yield* RpcSerialization.RpcSerialization;
+          return {
+            disconnects: yield* Queue.unbounded<number>(),
+            send: (_clientId, response) =>
+              Effect.gen(function* () {
+                sent.push("requestId" in response ? String(response.requestId) : response._tag);
+                if (sent.length > 1) return;
+                yield* Deferred.succeed(socketFull, undefined);
+                yield* Deferred.await(drained);
+              }),
+            end: () => Effect.void,
+            clientIds: Effect.succeed(new Set([0])),
+            initialMessage: Effect.succeedNone,
+            supportsAck: true,
+            supportsTransferables: false,
+            supportsSpanPropagation: false,
+            supportsNotifications: true,
+            codecFor: serialization.codecFor,
+          };
+        }),
+      );
+      const protocol = withOutputWindow(base);
+      yield* Effect.forkScoped(
+        protocol.run(() => Effect.void),
+        { startImmediately: true },
+      );
+      const write = yield* Deferred.await(receive);
+      const output = (requestId: string): RpcMessage.ResponseChunkEncoded => ({
+        _tag: "Chunk",
+        requestId,
+        values: [eventWith("data", "x")],
+      });
+      const exit = (requestId: string): RpcMessage.ResponseExitEncoded => ({
+        _tag: "Exit",
+        requestId,
+        exit: { _tag: "Success", value: null },
+      });
+      const queue = (response: RpcMessage.FromServerEncoded) =>
+        Effect.forkChild(protocol.send(0, response), { startImmediately: true });
+      for (const id of ["1", "2", "3"]) {
+        yield* write(0, {
+          _tag: "Request",
+          id,
+          tag: WS_METHODS.terminalAttach,
+          payload: null,
+          headers: [],
+        });
+      }
+
+      const first = yield* queue(output("1"));
+      yield* Deferred.await(socketFull);
+      const second = yield* queue(output("2"));
+      const closed = yield* queue(output("3"));
+      const replies = yield* Effect.forEach(["4", "5"], (id) => queue(exit(id)));
+      // A stream that ends while it waits must not keep the turn.
+      yield* Fiber.interrupt(closed);
+      yield* Deferred.succeed(drained, undefined);
+      yield* Fiber.joinAll([first, second, ...replies]);
+      yield* protocol.send(0, exit("6"));
+
+      assert.deepEqual(sent, ["1", "4", "5", "2", "6"]);
+    }).pipe(Effect.provide(RpcSerialization.layerJson)),
+  );
+
   it.effect.each([WS_METHODS.terminalAttach])(
     "releases only the ACK-stalled subscriber on %s and resumes safely",
     (tag) =>

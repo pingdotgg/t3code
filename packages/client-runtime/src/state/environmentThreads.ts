@@ -320,76 +320,30 @@ function onlyOpenStatsChanged(
   );
 }
 
-const missingPendingQuestionCardCache = new WeakMap<OrchestrationV2ThreadProjection, boolean>();
-
-function sameEnvironmentThreadState(
-  left: EnvironmentThreadState,
-  right: EnvironmentThreadState,
-): boolean {
-  return (
-    left === right ||
-    (left.status === right.status &&
-      left.sequence === right.sequence &&
-      Option.getOrUndefined(left.data) === Option.getOrUndefined(right.data) &&
-      Option.getOrUndefined(left.error) === Option.getOrUndefined(right.error) &&
-      left.history === right.history)
-  );
-}
-
 function cachedThreadState(value: EnvironmentThreadState): EnvironmentThreadState {
   const live = value.status === "live" && Option.isSome(value.data);
-  const data = Option.isSome(value.data)
-    ? (() => {
-        const restored = restoreCachedProjectionVisibility(value.data.value);
-        return restored === value.data.value ? value.data : Option.some(restored);
-      })()
-    : value.data;
-  const status =
-    value.status === "deleted" || live ? value.status : statusWithoutLiveData(value.data);
-  const unconfirmed = live ? true : undefined;
-  const history =
-    value.history.loading === false && value.history.error === null
-      ? value.history
-      : { ...value.history, loading: false, error: null };
-  if (
-    data === value.data &&
-    status === value.status &&
-    unconfirmed === value.unconfirmed &&
-    Option.isNone(value.error) &&
-    history === value.history
-  ) {
-    return value;
-  }
   return {
     ...value,
-    data,
-    status,
-    unconfirmed,
+    data: Option.map(value.data, restoreCachedProjectionVisibility),
+    status: value.status === "deleted" || live ? value.status : statusWithoutLiveData(value.data),
+    unconfirmed: live ? true : undefined,
     error: Option.none(),
-    history,
+    history: { ...value.history, loading: false, error: null },
   };
 }
 
 function hasMissingPendingQuestionCard(projection: OrchestrationV2ThreadProjection): boolean {
-  const cached = missingPendingQuestionCardCache.get(projection);
-  if (cached !== undefined) return cached;
-  let pending: Set<string> | undefined;
-  for (const request of projection.runtimeRequests) {
-    if (request.kind === "user_input" && request.status === "pending") {
-      pending ??= new Set();
-      pending.add(request.id);
-    }
+  const pending = new Set(
+    projection.runtimeRequests
+      .filter((request) => request.kind === "user_input" && request.status === "pending")
+      .map((request) => request.id),
+  );
+  if (pending.size === 0) return false;
+  for (const item of projection.turnItems) {
+    if (item.type === "user_input_request") pending.delete(item.requestId);
+    if (pending.size === 0) return false;
   }
-  let missing = false;
-  if (pending !== undefined) {
-    for (const item of projection.turnItems) {
-      if (item.type === "user_input_request") pending.delete(item.requestId);
-      if (pending.size === 0) break;
-    }
-    missing = pending.size > 0;
-  }
-  missingPendingQuestionCardCache.set(projection, missing);
-  return missing;
+  return true;
 }
 
 // One full connection attempt. A replaced supervisor never gets a session, so the wait must end.
@@ -2201,9 +2155,9 @@ const make = Effect.gen(function* () {
         },
       ).pipe(
         Stream.runForEach((next) =>
-          SubscriptionRef.updateSome(state, (current) =>
-            sameEnvironmentThreadState(current, next) ? Option.none() : Option.some(next),
-          ).pipe(Effect.andThen(Deferred.succeed(started, undefined))),
+          SubscriptionRef.set(state, next).pipe(
+            Effect.andThen(Deferred.succeed(started, undefined)),
+          ),
         ),
         Effect.forkScoped,
       );

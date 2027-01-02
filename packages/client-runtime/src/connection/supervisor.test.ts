@@ -22,6 +22,7 @@ import {
   BearerConnectionTarget,
   RelayConnectionTarget,
   ConnectionTransientError,
+  type NetworkStatus,
 } from "./model.ts";
 import { connectionRouteId } from "./routes.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
@@ -410,5 +411,69 @@ it.effect("checks the old host before a replacement only while the network is th
     yield* TestClock.adjust("1 second");
     expect(yield* Queue.take(dialed)).toBe(3);
     expect(hostChecks).toBe(3);
+  }),
+);
+
+it.effect("replaces a socket that died offline as soon as the network is back", () =>
+  Effect.gen(function* () {
+    const network = yield* Queue.unbounded<NetworkStatus>();
+    const probed = yield* Deferred.make<void>();
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({
+          status: Effect.succeed("unknown"),
+          changes: Stream.fromQueue(network),
+        }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: () =>
+            Effect.succeed({
+              prepared: {
+                environmentId,
+                label: "Host",
+                httpBaseUrl: "https://host.example.test",
+                socketUrl: "wss://host.example.test/ws",
+                httpAuthorization: null,
+                target: RELAY,
+              },
+              session: {
+                client: {} as WsRpcProtocolClient,
+                initialConfig: Effect.succeed({} as never),
+                subscribeServerConfig: () => Stream.never,
+                ready: Effect.void,
+                probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Effect.never)),
+                socketOpened: Effect.void,
+                inboundFrames: Effect.succeed(0),
+                awaitingReply: Effect.succeed(false),
+                closed: Effect.never,
+              },
+              refusedRouteIds: [],
+            }),
+          preflight: () => Effect.succeed("silent"),
+          checkHost: () => Effect.succeed("answered"),
+        }),
+      ),
+    );
+    const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+      initiallyDesired: true,
+    }).pipe(Effect.provide(dependencies));
+    const connected = (generation: number) =>
+      SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.filter((state) => state.phase === "connected" && state.generation === generation),
+        Stream.runHead,
+      );
+    yield* connected(1);
+
+    yield* Queue.offer(network, "online");
+    yield* Deferred.await(probed);
+    yield* TestClock.adjust("15 seconds");
+    yield* connected(2);
   }),
 );

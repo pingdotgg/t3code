@@ -6,9 +6,9 @@ import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
-import * as Exit from "effect/Exit";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Latch from "effect/Latch";
 import * as Stream from "effect/Stream";
 import type * as RpcServer from "effect/rpc/RpcServer";
@@ -110,6 +110,60 @@ function recordAck(window: Window, now: number) {
 
 const millis = (clock: Clock.Clock) => Number(clock.monotonicTimeNanosUnsafe()) / 1e6;
 
+interface SendLane {
+  readonly replies: Array<Deferred.Deferred<void>>;
+  readonly output: Array<Deferred.Deferred<void>>;
+}
+
+/**
+ * Sends one message per client at a time. The socket makes a send wait once its buffer is full, and
+ * what waits here meanwhile goes out replies first, so busy terminals do not hold up the rest.
+ */
+function makeSendLanes() {
+  // A client has a lane only while one of its sends runs.
+  const lanes = new Map<number, SendLane>();
+  const release = (clientId: number, lane: SendLane) =>
+    Effect.sync(() => {
+      const next = lane.replies.shift() ?? lane.output.shift();
+      if (next === undefined) lanes.delete(clientId);
+      else Deferred.doneUnsafe(next, Exit.void);
+    });
+  return <A, E, R>(
+    clientId: number,
+    queue: keyof SendLane,
+    send: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.suspend(() => {
+        const lane = lanes.get(clientId);
+        if (lane === undefined) {
+          const opened: SendLane = { replies: [], output: [] };
+          lanes.set(clientId, opened);
+          return Effect.ensuring(restore(send), release(clientId, opened));
+        }
+        const turn = Deferred.makeUnsafe<void>();
+        const waiting = lane[queue];
+        waiting.push(turn);
+        return restore(Deferred.await(turn)).pipe(
+          Effect.onInterrupt(() => {
+            const index = waiting.indexOf(turn);
+            // Gone from the queue means the turn was already handed over, so pass it on.
+            if (index === -1) return release(clientId, lane);
+            waiting.splice(index, 1);
+            return Effect.void;
+          }),
+          Effect.andThen(
+            // Yields first: handing the turn on within this call would nest once per waiting send.
+            Effect.ensuring(
+              restore(Effect.andThen(Effect.yieldNow, send)),
+              release(clientId, lane),
+            ),
+          ),
+        );
+      }),
+    );
+}
+
 export interface OutputWindowOptions {
   readonly ackWindow?: number;
 }
@@ -126,99 +180,7 @@ export function withOutputWindow(
   // RpcServer drops a disconnected client before its streams exit, so their Exit never
   // reaches send; departed clients are pruned when a window opens instead.
   const clients = new Map<number, Map<string, Window>>();
-  // Per-client priority lane prevents bulk PTY output chunks from head-of-line blocking
-  // interactive RPC replies (probes, commands, thread switches, control frames).
-  interface PriorityWaiter {
-    readonly grant: Deferred.Deferred<void>;
-    cancelled: boolean;
-  }
-  interface ClientLane {
-    busy: boolean;
-    high: Array<PriorityWaiter | undefined>;
-    low: Array<PriorityWaiter | undefined>;
-    highHead: number;
-    lowHead: number;
-  }
-  const lanes = new Map<number, ClientLane>();
-  const laneFor = (clientId: number): ClientLane => {
-    let lane = lanes.get(clientId);
-    if (!lane) {
-      lane = { busy: false, high: [], low: [], highHead: 0, lowHead: 0 };
-      lanes.set(clientId, lane);
-    }
-    return lane;
-  };
-  const shiftWaiter = (
-    queue: Array<PriorityWaiter | undefined>,
-    head: number,
-  ): {
-    readonly waiter: PriorityWaiter | undefined;
-    readonly queue: Array<PriorityWaiter | undefined>;
-    readonly head: number;
-  } => {
-    let cursor = head;
-    while (cursor < queue.length) {
-      const candidate = queue[cursor];
-      queue[cursor] = undefined;
-      cursor += 1;
-      if (candidate !== undefined && !candidate.cancelled) {
-        if (cursor * 2 >= queue.length) {
-          return { waiter: candidate, queue: queue.slice(cursor), head: 0 };
-        }
-        return { waiter: candidate, queue, head: cursor };
-      }
-    }
-    return { waiter: undefined, queue: [], head: 0 };
-  };
-  const releaseLane = (lane: ClientLane) => {
-    const highNext = shiftWaiter(lane.high, lane.highHead);
-    lane.high = highNext.queue;
-    lane.highHead = highNext.head;
-    if (highNext.waiter !== undefined) {
-      Deferred.doneUnsafe(highNext.waiter.grant, Exit.void);
-      return;
-    }
-    const lowNext = shiftWaiter(lane.low, lane.lowHead);
-    lane.low = lowNext.queue;
-    lane.lowHead = lowNext.head;
-    if (lowNext.waiter !== undefined) {
-      Deferred.doneUnsafe(lowNext.waiter.grant, Exit.void);
-      return;
-    }
-    lane.busy = false;
-  };
-  const withPriorityLane = <A, E, R>(
-    clientId: number,
-    highPriority: boolean,
-    effect: Effect.Effect<A, E, R>,
-  ): Effect.Effect<A, E, R> =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.suspend(() => {
-        const lane = laneFor(clientId);
-        if (!lane.busy) {
-          lane.busy = true;
-          return restore(effect).pipe(Effect.ensuring(Effect.sync(() => releaseLane(lane))));
-        }
-        const waiter: PriorityWaiter = {
-          grant: Deferred.makeUnsafe<void>(),
-          cancelled: false,
-        };
-        if (highPriority) lane.high.push(waiter);
-        else lane.low.push(waiter);
-        return restore(Deferred.await(waiter.grant)).pipe(
-          Effect.onInterrupt(() =>
-            Effect.sync(() => {
-              waiter.cancelled = true;
-              if (Deferred.isDoneUnsafe(waiter.grant)) releaseLane(lane);
-            }),
-          ),
-          Effect.andThen(
-            restore(effect).pipe(Effect.ensuring(Effect.sync(() => releaseLane(lane)))),
-          ),
-        );
-      }),
-    );
-
+  const sendInLane = makeSendLanes();
   let receive: Parameters<RpcServer.Protocol["Service"]["run"]>[0];
   const windowFor = (clientId: number, requestId: string) => clients.get(clientId)?.get(requestId);
   const openWindow = Effect.fnUntraced(function* (
@@ -227,12 +189,7 @@ export function withOutputWindow(
     bytes: boolean,
   ) {
     const connected = yield* protocol.clientIds;
-    for (const id of clients.keys()) {
-      if (!connected.has(id)) {
-        clients.delete(id);
-        lanes.delete(id);
-      }
-    }
+    for (const id of clients.keys()) if (!connected.has(id)) clients.delete(id);
     let windows = clients.get(clientId);
     if (!windows) clients.set(clientId, (windows = new Map()));
     let window = windows.get(requestId);
@@ -280,17 +237,16 @@ export function withOutputWindow(
     },
     send: (clientId, response, transferables) =>
       Effect.clockWith((clock) => {
-        const send = protocol.send(clientId, response, transferables);
+        const reply = protocol.send(clientId, response, transferables);
         if (response._tag === "Exit") {
           clients.get(clientId)?.delete(String(response.requestId));
-          return withPriorityLane(clientId, true, send);
         } else if (response._tag === "Chunk") {
           const requestId = String(response.requestId);
           const pushAndAck = (window: Window) => {
-            const prioritizedSend = withPriorityLane(clientId, !window.bytes, send);
+            const send = sendInLane(clientId, window.bytes ? "output" : "replies", reply);
             recordSend(window, window.bytes ? chunkSize(response.values) : 0, millis(clock));
             if (!isFull(window)) {
-              return prioritizedSend.pipe(
+              return send.pipe(
                 Effect.andThen(() =>
                   receive(clientId, {
                     _tag: "Ack",
@@ -299,7 +255,7 @@ export function withOutputWindow(
                 ),
               );
             }
-            return prioritizedSend;
+            return send;
           };
           const window = windowFor(clientId, requestId);
           if (window) {
@@ -311,7 +267,7 @@ export function withOutputWindow(
             return openWindow(clientId, requestId, false).pipe(Effect.flatMap(pushAndAck));
           }
         }
-        return withPriorityLane(clientId, true, send);
+        return sendInLane(clientId, "replies", reply);
       }),
   };
 }

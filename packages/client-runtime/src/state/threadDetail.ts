@@ -75,19 +75,10 @@ const EMPTY_CHECKPOINT_SUMMARIES: ReadonlyArray<ThreadCheckpointSummary> = Objec
  * they can mutate the workspace without reporting the paths they touched. Tools still running
  * before the latest settled one are counted, so a background tool that finishes late changes it.
  */
-const workspaceMutationIdCache = new WeakMap<
-  ReadonlyArray<ThreadStructureVisibleTurnItem>,
-  { readonly latestCheckpointCompletedAt: string | null; readonly value: string | null }
->();
-
 export function deriveWorkspaceMutationId(
   visibleTurnItems: ReadonlyArray<ThreadStructureVisibleTurnItem>,
   latestCheckpointCompletedAt: string | null,
 ) {
-  const cached = workspaceMutationIdCache.get(visibleTurnItems);
-  if (cached !== undefined && cached.latestCheckpointCompletedAt === latestCheckpointCompletedAt) {
-    return cached.value;
-  }
   let itemId: string | null = null;
   let unsettledBefore = 0;
   for (let index = visibleTurnItems.length - 1; index >= 0; index -= 1) {
@@ -107,16 +98,12 @@ export function deriveWorkspaceMutationId(
     }
     itemId ??= item.id;
   }
-  const value =
-    itemId === null && latestCheckpointCompletedAt === null
-      ? null
-      : JSON.stringify(
-          unsettledBefore === 0
-            ? [itemId, latestCheckpointCompletedAt]
-            : [itemId, latestCheckpointCompletedAt, unsettledBefore],
-        );
-  workspaceMutationIdCache.set(visibleTurnItems, { latestCheckpointCompletedAt, value });
-  return value;
+  if (itemId === null && latestCheckpointCompletedAt === null) return null;
+  return JSON.stringify(
+    unsettledBefore === 0
+      ? [itemId, latestCheckpointCompletedAt]
+      : [itemId, latestCheckpointCompletedAt, unsettledBefore],
+  );
 }
 
 type TurnItem = OrchestrationV2ThreadProjection["turnItems"][number];
@@ -127,52 +114,10 @@ type AppThread = OrchestrationV2ThreadProjection["thread"];
 // structure changes, which the incremental timeline relies on.
 const structureTurnItems = new WeakMap<TurnItem, ThreadStructureTurnItem>();
 const structureVisibleTurnItems = new WeakMap<VisibleTurnItem, ThreadStructureVisibleTurnItem>();
-// WeakMap projection caches survive Atom.setIdleTTL(0) teardown so warm thread switches
-// reuse derived structures in O(1) without leaking memory after eviction.
-const structureThreads = new WeakMap<AppThread, ThreadStructureThread>();
-const threadStructureByProjection = new WeakMap<OrchestrationV2ThreadProjection, ThreadStructure>();
-const threadOutlineByStructure = new WeakMap<
-  ThreadStructure,
-  EnvironmentThreadOutline["projection"]
->();
-const usageLimitNoticeRowsByStructure = new WeakMap<ThreadStructure, UsageLimitNoticeRows | null>();
-const visibleTurnItemsByProjection = new WeakMap<
-  OrchestrationV2ThreadProjection,
-  {
-    readonly notice: UsageLimitNoticeRows | null;
-    readonly rows: OrchestrationV2ThreadProjection["visibleTurnItems"];
-  }
->();
-const quietVisibleTurnItemsByStructure = new WeakMap<
-  ThreadStructure,
-  ReadonlyArray<ThreadStructureVisibleTurnItem>
->();
-const stopRequestedByStructure = new WeakMap<ThreadStructure, boolean>();
-const queueWorkflowByProjection = new WeakMap<
-  OrchestrationV2ThreadProjection,
-  ThreadQueueWorkflowState
->();
-const runStopByProjection = new WeakMap<
-  Pick<ThreadStructure, "runs" | "turnItems">,
-  RunStopPresentation | null
->();
-const checkpointSummariesByCheckpoints = new WeakMap<
-  ThreadStructure["checkpoints"],
-  {
-    readonly checkpointScopes: ThreadStructure["checkpointScopes"];
-    readonly messages: ThreadStructure["messages"];
-    readonly value: ReadonlyArray<ThreadCheckpointSummary>;
-  }
->();
-const pendingRequestsByProjection = new WeakMap<
-  OrchestrationV2ThreadProjection,
-  {
-    readonly pendingRequests: OrchestrationV2ThreadProjection["runtimeRequests"];
-    readonly pendingIds: ReadonlySet<string>;
-    readonly turnItems: OrchestrationV2ThreadProjection["turnItems"];
-    readonly value: PendingThreadRequests;
-  }
->();
+// A closed thread's atoms go at once while its projection stays in memory, so reopening it finds
+// these instead of walking every item again.
+const structureByProjection = new WeakMap<OrchestrationV2ThreadProjection, ThreadStructure>();
+const noticeRowsByStructure = new WeakMap<ThreadStructure, UsageLimitNoticeRows | null>();
 
 function isNonWorkflowMessageReplacement(
   previous: ReadonlyArray<OrchestrationV2ConversationMessage>,
@@ -261,12 +206,12 @@ export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row 
 // not in the shell index yet, so a mark is not structure. Showing the thread
 // also records an open, which only ranks search and is read from the shell.
 function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
-  let structure = structureThreads.get(thread);
-  if (structure === undefined) {
-    const { updatedAt: _updatedAt, lastVisitedAt: _lastVisitedAt, opens: _opens, ...rest } = thread;
-    structure = rest;
-    structureThreads.set(thread, structure);
-  }
+  const {
+    updatedAt: _updatedAt,
+    lastVisitedAt: _lastVisitedAt,
+    opens: _opens,
+    ...structure
+  } = thread;
   return structure;
 }
 
@@ -495,22 +440,19 @@ export function makeThreadStructureSelector() {
     if (next === null) {
       previousProjection = null;
       previous = null;
-    } else if (previousProjection === null) {
-      let projection = threadStructureByProjection.get(next.projection);
-      if (projection === undefined) {
-        projection = toThreadStructure(next.projection, null, undefined);
-        threadStructureByProjection.set(next.projection, projection);
-      }
-      previous = { environmentId: next.environmentId, projection };
-    } else if (!sameThreadStructure(previousProjection, next.projection)) {
-      let projection = threadStructureByProjection.get(next.projection);
-      if (projection === undefined) {
-        projection = toThreadStructure(next.projection, previousProjection, previous?.projection);
-        threadStructureByProjection.set(next.projection, projection);
-      }
-      previous = { environmentId: next.environmentId, projection };
-    } else if (previous !== null && !threadStructureByProjection.has(next.projection)) {
-      threadStructureByProjection.set(next.projection, previous.projection);
+    } else if (
+      previousProjection === null ||
+      !sameThreadStructure(previousProjection, next.projection)
+    ) {
+      previous = {
+        environmentId: next.environmentId,
+        projection:
+          structureByProjection.get(next.projection) ??
+          toThreadStructure(next.projection, previousProjection, previous?.projection),
+      };
+    }
+    if (next !== null && previous !== null && next.projection !== previousProjection) {
+      structureByProjection.set(next.projection, previous.projection);
     }
     // Comparing the latest projection lets consecutive replacements bypass history scans.
     previousProjection = next?.projection ?? null;
@@ -557,20 +499,13 @@ export function makeThreadOutlineSelector() {
     }
     previousStructure = structure;
     if (!same) {
-      let projection = threadOutlineByStructure.get(structure);
-      if (projection === undefined) {
-        const {
-          nodes: _nodes,
-          turnItems: _turnItems,
-          visibleTurnItems: _visibleTurnItems,
-          ...rest
-        } = structure;
-        projection = rest;
-        threadOutlineByStructure.set(structure, projection);
-      }
+      const {
+        nodes: _nodes,
+        turnItems: _turnItems,
+        visibleTurnItems: _visibleTurnItems,
+        ...projection
+      } = structure;
       previous = { environmentId: next.environmentId, projection };
-    } else if (previous !== null && !threadOutlineByStructure.has(structure)) {
-      threadOutlineByStructure.set(structure, previous.projection);
     }
     return previous;
   };
@@ -586,15 +521,12 @@ export function makeUsageLimitNoticeRowsSelector() {
   return (thread: EnvironmentThreadStructure | null): UsageLimitNoticeRows | null => {
     if (thread !== previous) {
       previous = thread;
-      if (thread === null) {
-        value = null;
+      const known = thread === null ? null : noticeRowsByStructure.get(thread.projection);
+      if (thread === null || known !== undefined) {
+        value = known ?? null;
       } else {
-        if (usageLimitNoticeRowsByStructure.has(thread.projection)) {
-          value = usageLimitNoticeRowsByStructure.get(thread.projection) ?? null;
-        } else {
-          value = deriveUsageLimitNoticeRows(thread.projection);
-          usageLimitNoticeRowsByStructure.set(thread.projection, value);
-        }
+        value = deriveUsageLimitNoticeRows(thread.projection);
+        noticeRowsByStructure.set(thread.projection, value);
       }
     }
     return value;
@@ -607,7 +539,6 @@ export function makeUsageLimitNoticeRowsSelector() {
  */
 export function makeVisibleTurnItemsSelector() {
   const projectQuestionHistory = createQuestionHistoryProjector();
-  let previousProjection: OrchestrationV2ThreadProjection | null = null;
   let previousRows: OrchestrationV2ThreadProjection["visibleTurnItems"] | null = null;
   let previousNotice: UsageLimitNoticeRows | null = null;
   let previous = EMPTY_VISIBLE_TURN_ITEMS;
@@ -615,25 +546,12 @@ export function makeVisibleTurnItemsSelector() {
     projection: OrchestrationV2ThreadProjection,
     notice: UsageLimitNoticeRows | null,
   ): OrchestrationV2ThreadProjection["visibleTurnItems"] => {
-    if (projection === previousProjection && notice === previousNotice) {
-      return previous;
-    }
-    const cached = visibleTurnItemsByProjection.get(projection);
-    if (cached !== undefined && cached.notice === notice) {
-      previousProjection = projection;
-      previousRows = null;
-      previousNotice = notice;
-      previous = cached.rows;
-      return previous;
-    }
     const rows = projectQuestionHistory(projection);
-    previousProjection = projection;
     if (rows !== previousRows || notice !== previousNotice) {
       previousRows = rows;
       previousNotice = notice;
       previous = withoutUsageLimitNoticeRows(rows, notice);
     }
-    visibleTurnItemsByProjection.set(projection, { notice, rows: previous });
     return previous;
   };
 }
@@ -654,11 +572,7 @@ export function makeQuietVisibleTurnItemsSelector() {
       previousRows = null;
       value = EMPTY_THREAD_STRUCTURE_TURN_ITEMS;
     } else if (thread !== previousThread) {
-      let rows = quietVisibleTurnItemsByStructure.get(thread.projection);
-      if (rows === undefined) {
-        rows = projectQuestionHistory(thread.projection);
-        quietVisibleTurnItemsByStructure.set(thread.projection, rows);
-      }
+      const rows = projectQuestionHistory(thread.projection);
       value = rows === previousRows ? rows.slice() : rows;
       previousThread = thread;
       previousRows = rows;
@@ -704,19 +618,9 @@ export function makeQueueWorkflowSelector() {
     const projection = Option.getOrNull(state.data);
     if (structure !== previousStructure) {
       previousStructure = structure;
-      if (structure === null) {
-        stopRequested = false;
-      } else {
-        let cachedStop = stopRequestedByStructure.get(structure.projection);
-        if (cachedStop === undefined) {
-          cachedStop = runStopRequested(
-            structure.projection,
-            resolveActiveThreadRun(structure.projection)?.id,
-          );
-          stopRequestedByStructure.set(structure.projection, cachedStop);
-        }
-        stopRequested = cachedStop;
-      }
+      stopRequested =
+        structure !== null &&
+        runStopRequested(structure.projection, resolveActiveThreadRun(structure.projection)?.id);
     }
     if (projection === null) {
       previous = null;
@@ -733,11 +637,7 @@ export function makeQueueWorkflowSelector() {
         (value === null ||
           !isNonWorkflowMessageReplacement(previous.messages, projection.messages, value)))
     ) {
-      let next = queueWorkflowByProjection.get(projection);
-      if (next === undefined) {
-        next = deriveThreadQueueWorkflowState(projection);
-        queueWorkflowByProjection.set(projection, next);
-      }
+      const next = deriveThreadQueueWorkflowState(projection);
       if (value === null || !queueWorkflowStatesEqual(value, next)) value = next;
       const { thread, runs, messages, providerThreads, providerSessions, providerTurns } =
         projection;
@@ -764,13 +664,7 @@ export function makeRunStopSelector() {
     } else if (projection.runs !== previous?.runs || projection.turnItems !== previous?.turnItems) {
       const { runs, turnItems } = projection;
       previous = { runs, turnItems };
-      let next: RunStopPresentation | null;
-      if (runStopByProjection.has(projection)) {
-        next = runStopByProjection.get(projection) ?? null;
-      } else {
-        next = presentRunStop(previous);
-        runStopByProjection.set(projection, next);
-      }
+      const next = presentRunStop(previous);
       if (
         next?.state !== stop?.state ||
         next?.runId !== stop?.runId ||
@@ -861,25 +755,7 @@ export function makeCheckpointSummariesSelector() {
       projection.messages !== previous?.messages
     ) {
       const { checkpoints, checkpointScopes, messages } = projection;
-      const cached = checkpointSummariesByCheckpoints.get(checkpoints);
-      const next =
-        cached !== undefined &&
-        cached.checkpointScopes === checkpointScopes &&
-        cached.messages === messages
-          ? cached.value
-          : (() => {
-              const computed = deriveThreadCheckpointSummaries({
-                checkpoints,
-                checkpointScopes,
-                messages,
-              });
-              checkpointSummariesByCheckpoints.set(checkpoints, {
-                checkpointScopes,
-                messages,
-                value: computed,
-              });
-              return computed;
-            })();
+      const next = deriveThreadCheckpointSummaries({ checkpoints, checkpointScopes, messages });
       // The same checkpoints give the same summaries; messages only pick each assistant message.
       if (
         checkpoints !== previous?.checkpoints ||
@@ -900,7 +776,7 @@ export function makePendingRequestsSelector() {
   let previousSourceRequests: OrchestrationV2ThreadProjection["runtimeRequests"] | null = null;
   let previousSourceTurnItems: OrchestrationV2ThreadProjection["turnItems"] | null = null;
   let pendingRequests: OrchestrationV2ThreadProjection["runtimeRequests"] = [];
-  let pendingIds: ReadonlySet<string> = new Set<string>();
+  let pendingIds = new Set<string>();
   let previous: Pick<OrchestrationV2ThreadProjection, "runtimeRequests" | "turnItems"> | null =
     null;
   let value: PendingThreadRequests | null = null;
@@ -914,18 +790,6 @@ export function makePendingRequestsSelector() {
       previous = null;
       value = null;
       return value;
-    }
-    if (previous === null) {
-      const cached = pendingRequestsByProjection.get(projection);
-      if (cached !== undefined) {
-        previousSourceRequests = projection.runtimeRequests;
-        previousSourceTurnItems = projection.turnItems;
-        pendingRequests = cached.pendingRequests;
-        pendingIds = cached.pendingIds;
-        previous = { runtimeRequests: cached.pendingRequests, turnItems: cached.turnItems };
-        value = cached.value;
-        return value;
-      }
     }
     const sameRequests = projection.runtimeRequests === previousSourceRequests;
     if (sameRequests && previous !== null) {
@@ -965,14 +829,6 @@ export function makePendingRequestsSelector() {
     ) {
       previous = { runtimeRequests: pendingRequests, turnItems };
       value = derivePendingThreadRequests(previous);
-    }
-    if (value !== null) {
-      pendingRequestsByProjection.set(projection, {
-        pendingRequests,
-        pendingIds,
-        turnItems,
-        value,
-      });
     }
     return value;
   };

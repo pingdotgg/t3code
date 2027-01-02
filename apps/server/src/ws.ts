@@ -1751,14 +1751,9 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
           ),
         );
-      // An idle thread's cursor sits at its own high-water: nothing was missed, so skip
-      // prunedThroughSequence, getAgentReplayStats, and loadReplayThrough completely.
-      if (input.afterSequence === highWater) {
-        return initialThenLive([], highWater);
-      }
-      if (input.afterSequence > highWater) {
-        return yield* snapshotThenLive();
-      }
+      // An idle thread's cursor sits at its own high-water: nothing was missed, so replay nothing.
+      if (input.afterSequence === highWater) return initialThenLive([], highWater);
+      if (input.afterSequence > highWater) return yield* snapshotThenLive();
       const prunedThrough = yield* applicationEvents.prunedThroughSequence.pipe(
         Effect.mapError(
           threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
@@ -1800,13 +1795,12 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
       if (
-        input.afterSequence < highWater &&
         input.afterSequence <
-          (yield* applicationEvents.prunedThroughSequence.pipe(
-            Effect.mapError(
-              threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
-            ),
-          ))
+        (yield* applicationEvents.prunedThroughSequence.pipe(
+          Effect.mapError(
+            threadError(`Failed to prepare orchestration V2 thread ${input.threadId} replay`),
+          ),
+        ))
       ) {
         return yield* snapshotThenLive();
       }
