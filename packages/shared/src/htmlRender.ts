@@ -370,20 +370,24 @@ export function htmlRenderHeightFollower() {
       previous = height;
       return apply(height);
     }
-    const releaseFlipsLater = () => {
+    const applyLater = (ms: number, onResume: () => void) => {
       // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
       pause = setTimeout(() => {
         pause = undefined;
+        grows = [];
+        onResume();
+        previous = height;
+        apply(height);
+      }, ms);
+    };
+    const releaseFlipsLater = () =>
+      applyLater(flipHeldUntil - now, () => {
         flipHeld = false;
         flips = [];
         direction = 0;
-        grows = [];
         chases = 0;
         flipReleasedAt = performance.now();
-        previous = height;
-        apply(height);
-      }, flipHeldUntil - now);
-    };
+      });
     if (flipHeld) {
       const change = Math.sign(height - lastReported);
       lastReported = height;
@@ -418,17 +422,9 @@ export function htmlRenderHeightFollower() {
       chases = now - resumedAt <= GROWTH_PAUSE_MS ? chases + 1 : 0;
       if (chases > 0 || grows.length >= 8) {
         if (chases < 2) {
-          // oxlint-disable-next-line effecttsgo/global-timers -- runs in the browser, outside Effect
-          pause = setTimeout(
-            () => {
-              pause = undefined;
-              grows = [];
-              resumedAt = performance.now();
-              previous = height;
-              apply(height);
-            },
-            GROWTH_PAUSE_MS * (chases + 1),
-          );
+          applyLater(GROWTH_PAUSE_MS * (chases + 1), () => {
+            resumedAt = performance.now();
+          });
         }
         return apply(shown);
       }
