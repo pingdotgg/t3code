@@ -87,6 +87,7 @@ const decodeAgentDeviceFailure = Schema.decodeUnknownOption(
         details: Schema.Struct({
           reason: Schema.String,
           inspection: Schema.optional(Schema.Struct({ reason: Schema.String })),
+          component: Schema.optional(Schema.String),
         }),
       }),
     }),
@@ -628,6 +629,19 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
   > {
     const stateDir = agentDeviceStateDir(path, config.stateDir);
     yield* prepareDirectory(stateDir);
+    // agent-device also refuses a state directory below a base directory that group or others can
+    // write, and a 002 umask creates ~/.t3 that way. A --base-dir, T3CODE_HOME or linked folder may
+    // be shared on purpose, so only the real default is closed; the start error names any other.
+    if (config.baseDir === path.join(yield* HostProcess.HomeDirectory, ".t3")) {
+      yield* fs.lstat(config.baseDir).pipe(
+        Effect.flatMap((info) =>
+          info.type === "Directory" && info.mode & 0o022
+            ? fs.chmod(config.baseDir, info.mode & 0o7755)
+            : Effect.void,
+        ),
+        Effect.ignore,
+      );
+    }
     const existing = yield* readDaemonFile().pipe(Effect.option);
     const daemonEnvironment: NodeJS.ProcessEnv = {
       ...(yield* currentHostEnvironment),
@@ -721,12 +735,17 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
             : "daemon_registration_unproven"
           : details?.reason === "daemon_retirement_unconfirmed"
             ? "daemon_retirement_unconfirmed"
-            : "command_failed";
+            : details?.reason === "daemon_state_root_unsafe"
+              ? "state_dir_unsafe"
+              : "command_failed";
       return yield* new DeviceHost.AgentDeviceStartError({
         hostId,
         stateDir,
         exitCode: result.code === null ? null : Number(result.code),
         reason,
+        ...(reason === "state_dir_unsafe" && details?.component !== undefined
+          ? { refusedFolder: details.component }
+          : {}),
         cause: result,
       });
     }
