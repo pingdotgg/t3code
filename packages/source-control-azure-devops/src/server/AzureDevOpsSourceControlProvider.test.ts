@@ -1,10 +1,14 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
+import { probeSourceControlProvider } from "@t3tools/source-control-core/server/discovery";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import { processOutput } from "@t3tools/source-control-testing/TestSourceControlHost";
 import { assert, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -32,6 +36,61 @@ it("reads the signed-in Azure account and says when az is signed out", () => {
   );
   assert.strictEqual(parseAuth(processOutput("\n")).status, "unknown");
 });
+
+// An `az devops login` token, the only sign-in Azure DevOps Server takes, has no `az login` account.
+it.effect("asks the azure-devops extension for a sign-in when az has no account", () =>
+  Effect.gen(function* () {
+    const commands: Array<string> = [];
+    const item = yield* probeSourceControlProvider({
+      spec: AzureDevOpsSourceControlProvider.discovery,
+      cwd: "/repo",
+      process: {
+        run: ({ args, env }) => {
+          commands.push(args[0] ?? "");
+          if (args[0] === "devops") {
+            // Detection would send the token to the host of the server directory's remote.
+            assert.strictEqual(args[args.indexOf("--detect") + 1], "false");
+            // A background probe must not make az install the extension.
+            assert.strictEqual(env?.AZURE_EXTENSION_USE_DYNAMIC_INSTALL, "no");
+            return Effect.succeed(processOutput('{ "providerDisplayName": "José Admin" }\n'));
+          }
+          return Effect.succeed(
+            args[0] === "account"
+              ? processOutput("", {
+                  stderr: "ERROR: Please run 'az login' to setup account.\n",
+                  exitCode: ChildProcessSpawner.ExitCode(1),
+                })
+              : processOutput("azure-cli: 2.92.0\n"),
+          );
+        },
+      },
+    });
+    assert.include(commands, "devops");
+    assert.strictEqual(item.auth.status, "authenticated");
+    assert.deepStrictEqual(item.auth.account, Option.some("José Admin"));
+    assert.deepStrictEqual(item.auth.host, Option.none());
+  }).pipe(Effect.provideService(SpawnExecutableResolution, (command) => `/usr/bin/${command}`)),
+);
+
+it.effect("asks the extension only when a self-hosted server is the default organization", () =>
+  Effect.gen(function* () {
+    for (const [config, expected] of [
+      ["[defaults]\norganization = http://tfs.example:8080/tfs/DefaultCollection\n", true],
+      ["[defaults]\norganization = https://dev.azure.com/acme/\nproject = web\n", false],
+      ["[defaults]\nproject = web\n", false],
+    ] as const) {
+      const { authRetryWhen } = yield* AzureDevOpsSourceControlProvider.makeDiscovery.pipe(
+        Effect.provide(
+          FileSystem.layerNoop({
+            readFileString: (path) =>
+              Effect.succeed(path === "/azure/azuredevops/config" ? config : ""),
+          }),
+        ),
+      );
+      assert.strictEqual(yield* authRetryWhen, expected, config);
+    }
+  }).pipe(Effect.provideService(HostProcess.Environment, { AZURE_CONFIG_DIR: "/azure" })),
+);
 
 it.effect("names the remote's repository when reading the default branch", () => {
   const run = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>(() =>
