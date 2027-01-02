@@ -383,7 +383,9 @@ export function useThreadListActions(): {
       !(await confirmed(unpinConfirmation([thread], m)))
     )
       return false;
-    return unpinThread(liveThread(thread));
+    // Another client may have unpinned it while the question was open.
+    const live = liveThread(thread);
+    return live.pinnedAt != null && unpinThread(live);
   };
   const runUndoPlan = async (
     thread: EnvironmentThreadShell,

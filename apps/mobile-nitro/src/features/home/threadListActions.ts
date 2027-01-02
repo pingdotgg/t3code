@@ -585,7 +585,8 @@ export async function unpinThread(input: Thread) {
   if (!checkPermission(thread, m(msg("Could not unpin thread")))) return false;
   if (readPreferences().confirmThreadUnpin && !(await confirm(unpinConfirmation([thread], m))))
     return false;
-  return unpinNow(thread);
+  // Another client may have unpinned it while the question was open.
+  return liveThread(thread).pinnedAt != null && unpinNow(thread);
 }
 
 async function unpinNow(input: Thread) {
