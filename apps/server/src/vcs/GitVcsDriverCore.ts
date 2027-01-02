@@ -11175,13 +11175,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     refName: string,
   ) {
     // `git show` does not read a lone - as the previous checkout either.
-    const ref = refName === "-" ? "@{-1}" : refName;
-    const projectFile = yield* executeGit(
-      "GitVcsDriver.createWorktree.readProjectFile",
-      cwd,
-      ["show", `${ref}:${T3_PROJECT_FILE_NAME}`],
-      { allowNonZeroExit: true },
-    );
+    let ref = refName === "-" ? "@{-1}" : refName;
+    const readProjectFile = (from: string) =>
+      executeGit(
+        "GitVcsDriver.createWorktree.readProjectFile",
+        cwd,
+        ["-c", "core.warnAmbiguousRefs=true", "show", `${from}:${T3_PROJECT_FILE_NAME}`],
+        { allowNonZeroExit: true },
+      );
+    let projectFile = yield* readProjectFile(ref);
+    // Git read the tag, but the worktree starts from the branch. Its warning saves every other
+    // worktree a process to look for the branch.
+    if (/^warning: refname .* is ambiguous/m.test(projectFile.stderr)) {
+      ref = yield* qualifyBranchName(cwd, ref);
+      projectFile = yield* readProjectFile(ref);
+    }
     if (projectFile.exitCode !== 0) return null;
     const file = parseT3ProjectFile(projectFile.stdout);
     if (file === null) {
