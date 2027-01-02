@@ -85,6 +85,39 @@ describe("startDesktopUpdateLaunchNotice", () => {
     }
   });
 
+  it("finishes a committed restart before the server config refreshes", () => {
+    const environmentId = EnvironmentId.make("committed-machine");
+    const stateAtom = serverEnvironment.updateStateAtom(environmentId);
+    const outcomeAtom = Atom.make<AsyncResult.AsyncResult<ServerSelfUpdateOutcome>>(
+      AsyncResult.initial(),
+    );
+    using _outcome = vi.spyOn(serverEnvironment, "updateOutcome").mockReturnValue(outcomeAtom);
+    const stop = relaunchWhileRestarting(environmentId, "update-2");
+    const release = appAtomRegistry.mount(stateAtom);
+    const committed = (id: string, targetVersion: string) =>
+      AsyncResult.success<ServerSelfUpdateOutcome>({
+        id,
+        fromVersion: "9.9.8",
+        targetVersion,
+        status: "committed",
+      });
+    try {
+      appAtomRegistry.set(outcomeAtom, committed("update-1", "9.9.9"));
+      appAtomRegistry.set(outcomeAtom, committed("update-2", "9.9.8"));
+      expect(appAtomRegistry.get(stateAtom)).toMatchObject({ status: "running" });
+
+      appAtomRegistry.set(outcomeAtom, committed("update-2", "9.9.9"));
+      expect(appAtomRegistry.get(stateAtom)).toEqual({ status: "idle" });
+      setUpdateEverythingRun((run) => {
+        expect(run).toBeNull();
+        return run;
+      });
+    } finally {
+      release();
+      stop();
+    }
+  });
+
   it("reports this update's rollback instead of restarting until the timeout", async () => {
     const environmentId = EnvironmentId.make("rolled-back-machine");
     const stateAtom = serverEnvironment.updateStateAtom(environmentId);
