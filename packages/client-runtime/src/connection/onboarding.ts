@@ -3,6 +3,7 @@ import { detailFromError, translatableDetail } from "../errors/translatable.ts";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ExecutionEnvironmentDescriptor } from "@t3tools/contracts/environment";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
+import { formatIrohUrl, irohOrigin, parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -37,7 +38,11 @@ import {
   SshConnectionRegistration,
 } from "./catalog.ts";
 import * as ConnectionCredentialStore from "./credentialStore.ts";
-import { mapRemoteDpopEnvironmentError, mapRemoteEnvironmentError } from "./errors.ts";
+import {
+  irohUnavailableError,
+  mapRemoteDpopEnvironmentError,
+  mapRemoteEnvironmentError,
+} from "./errors.ts";
 import {
   BearerConnectionTarget,
   ConnectionBlockedError,
@@ -134,8 +139,19 @@ const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.reso
 );
 
 function bearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
-  return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
+  const iroh = parseIrohUrl(httpBaseUrl);
+  const origin = iroh !== null ? irohOrigin(iroh) : new URL(httpBaseUrl).origin;
+  return `bearer:${environmentId}:${origin}`;
 }
+
+const resolveRequestHttpBaseUrl = Effect.fn(
+  "clientRuntime.connection.onboarding.resolveRequestHttpBaseUrl",
+)(function* (httpBaseUrl: string) {
+  if (parseIrohUrl(httpBaseUrl) === null) return httpBaseUrl;
+  const iroh = yield* ClientCapabilities.IrohGateway;
+  if (iroh === null) return yield* irohUnavailableError();
+  return (yield* iroh.resolve(httpBaseUrl)).httpBaseUrl;
+});
 
 function differentMachineError(label: string) {
   return new ConnectionBlockedError({
@@ -150,9 +166,10 @@ const preparePairingRegistration = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
 )(function* (input: PairingConnectionInput) {
   const target = yield* resolvePairingTarget(input);
+  const requestHttpBaseUrl = yield* resolveRequestHttpBaseUrl(target.httpBaseUrl);
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
-    httpBaseUrl: target.httpBaseUrl,
+    httpBaseUrl: requestHttpBaseUrl,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
   // Checked before redeeming the one-time code, so a wrong link is not spent.
   if (
@@ -194,13 +211,13 @@ const preparePairingRegistration = Effect.fn(
       ? yield* signer.value
           .createProof({
             method: "POST",
-            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
+            url: environmentEndpointUrl(requestHttpBaseUrl, "/oauth/token"),
           })
           .pipe(Effect.option)
       : Option.none<string>();
   if (Option.isSome(dpopProof)) {
     const access = yield* exchangeRemoteDpopAccessToken({
-      httpBaseUrl: target.httpBaseUrl,
+      httpBaseUrl: requestHttpBaseUrl,
       credential: target.credential,
       clientMetadata: presentation.metadata,
       dpopProof: dpopProof.value,
@@ -221,7 +238,7 @@ const preparePairingRegistration = Effect.fn(
     });
   }
   const access = yield* bootstrapRemoteBearerSession({
-    httpBaseUrl: target.httpBaseUrl,
+    httpBaseUrl: requestHttpBaseUrl,
     credential: target.credential,
     clientMetadata: presentation.metadata,
   }).pipe(Effect.mapError(mapRemoteEnvironmentError));
@@ -373,14 +390,18 @@ const REACHABILITY_TIMEOUT_MS = 6_000;
 
 const reachesEnvironment = Effect.fn("clientRuntime.connection.onboarding.reachesEnvironment")(
   function* (input: { readonly host: string; readonly environmentId: EnvironmentId }) {
-    const httpBaseUrl = yield* Effect.try({
-      try: () => normalizeHttpBaseUrl(input.host),
-      catch: () =>
-        new ConnectionBlockedError({
-          reason: "configuration",
-          ...translatableDetail(msg("The environment URL is invalid.")),
-        }),
-    });
+    const iroh = parseIrohUrl(input.host);
+    const httpBaseUrl =
+      iroh !== null
+        ? yield* resolveRequestHttpBaseUrl(formatIrohUrl(iroh))
+        : yield* Effect.try({
+            try: () => normalizeHttpBaseUrl(input.host),
+            catch: () =>
+              new ConnectionBlockedError({
+                reason: "configuration",
+                ...translatableDetail(msg("The environment URL is invalid.")),
+              }),
+          });
     const descriptor = yield* fetchRemoteEnvironmentDescriptor({
       httpBaseUrl,
       timeoutMs: REACHABILITY_TIMEOUT_MS,
@@ -443,16 +464,30 @@ export const prepareBearerConnectionUpdate = Effect.fn(
 
   // The server names itself, so a new address keeps the saved name.
   const label = entry.target.label;
-  const httpBaseUrl = yield* Effect.try({
-    try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
-    catch: (cause) =>
-      new ConnectionBlockedError({
-        reason: "configuration",
-        ...(cause instanceof Error
-          ? detailFromError(cause)
-          : translatableDetail(msg("The environment URL is invalid."))),
-      }),
-  });
+  const iroh = parseIrohUrl(options.input.httpBaseUrl);
+  const httpBaseUrl =
+    iroh !== null
+      ? formatIrohUrl(iroh)
+      : yield* Effect.try({
+          try: () => normalizeHttpBaseUrl(options.input.httpBaseUrl),
+          catch: (cause) =>
+            new ConnectionBlockedError({
+              reason: "configuration",
+              ...(cause instanceof Error
+                ? detailFromError(cause)
+                : translatableDetail(msg("The environment URL is invalid."))),
+            }),
+        });
+  // An iroh address names one machine, so only its relay can change. Anything else needs pairing,
+  // which also checks that this device can use iroh.
+  const savedIroh = parseIrohUrl(entry.profile.value.httpBaseUrl);
+  if (iroh?.endpointId !== savedIroh?.endpointId) {
+    return yield* new ConnectionBlockedError({
+      reason: "configuration",
+      ...translatableDetail(msg("Pair with that machine again to use this address.")),
+    });
+  }
+  const wsBaseUrl = iroh !== null ? httpBaseUrl : deriveWsBaseUrl(httpBaseUrl);
   const connectionId = entry.target.connectionId;
   return new BearerConnectionRegistration({
     target: new BearerConnectionTarget({
@@ -465,7 +500,7 @@ export const prepareBearerConnectionUpdate = Effect.fn(
       environmentId: options.input.environmentId,
       label,
       httpBaseUrl,
-      wsBaseUrl: deriveWsBaseUrl(httpBaseUrl),
+      wsBaseUrl,
       ...(entry.profile.value.pairedOver === undefined
         ? {}
         : { pairedOver: entry.profile.value.pairedOver }),
@@ -548,6 +583,7 @@ export const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const credentials = yield* ConnectionCredentialStore.ConnectionCredentialStore;
+  const iroh = yield* ClientCapabilities.IrohGateway;
 
   // Provisioning retains the delegated onboarding operation spans.
   return ConnectionOnboarding.of({
@@ -558,6 +594,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ClientCapabilities.IrohGateway, iroh),
     ),
     pairDirectly: Effect.fnUntraced(
       function* (input) {
@@ -566,6 +603,7 @@ export const make = Effect.gen(function* () {
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ClientCapabilities.IrohGateway, iroh),
     ),
     registerSsh: Effect.fnUntraced(
       function* (input) {
@@ -586,6 +624,7 @@ export const make = Effect.gen(function* () {
         return yield* reachesEnvironment(input);
       },
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(ClientCapabilities.IrohGateway, iroh),
     ),
   });
 });

@@ -126,6 +126,24 @@ describe("AddEnvironmentDialog", () => {
     });
   });
 
+  it("never sends one machine's pairing code to another over iroh", async () => {
+    using _bridge = stubGlobal("desktopBridge", { resolveIroh: () => {} });
+    mocks.connectPairing.mockClear();
+    await using _screen = await render(<Owner />);
+
+    await userEvent.click(page.getByRole("button", { name: "Add environment" }));
+    const host = page.getByPlaceholder("backend.example.com");
+    await userEvent.fill(host, `iroh://${"a".repeat(64)}/#token=PAIRCODE`);
+    await userEvent.fill(host, `iroh://${"b".repeat(64)}/`);
+    await userEvent.click(page.getByRole("button", { name: /Iroh tunnel/ }));
+    await userEvent.click(
+      page.getByRole("dialog").getByRole("button", { name: "Add environment" }),
+    );
+
+    await expect.element(page.getByText(/isn't a whole iroh tunnel link/)).toBeInTheDocument();
+    expect(mocks.connectPairing).not.toHaveBeenCalled();
+  });
+
   it("reopens on Remote link after adding an SSH environment", async () => {
     using _bridge = setup();
     await using _screen = await render(<Owner />);

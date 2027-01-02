@@ -1189,7 +1189,7 @@ export function environmentThemeFileHasColors(file: EnvironmentThemeFile): boole
 }
 
 /** tailnet means this machine's Tailscale interface; other private addresses are lan. */
-export const ServerDirectEndpointKind = Schema.Literals(["lan", "tailnet"]);
+export const ServerDirectEndpointKind = Schema.Literals(["lan", "tailnet", "iroh"]);
 export type ServerDirectEndpointKind = typeof ServerDirectEndpointKind.Type;
 
 export const ServerDirectEndpoint = Schema.Struct({
@@ -1197,6 +1197,10 @@ export const ServerDirectEndpoint = Schema.Struct({
   httpBaseUrl: TrimmedNonEmptyString,
 });
 export type ServerDirectEndpoint = typeof ServerDirectEndpoint.Type;
+
+/** Why iroh is on but not running: its relay addresses are not usable, or it could not start. */
+export const ServerIrohFailure = Schema.Literals(["settings", "start"]);
+export type ServerIrohFailure = typeof ServerIrohFailure.Type;
 
 /**
  * A stretch where the server's event loop could not run, so it answered
@@ -1239,6 +1243,7 @@ export const ServerConfig = Schema.Struct({
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  irohFailure: Schema.optionalKey(Schema.NullOr(ServerIrohFailure)),
   observability: ServerObservability,
   settings: ServerSettingsFullWire,
   /** Present when an administrator's policy file manages this environment. */
@@ -1651,6 +1656,7 @@ export const ServerConfigDiscoveryUpdatedPayload = Schema.Struct({
   shellRevealInFileManagerKind: Schema.optionalKey(FileManagerRevealKind),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
+  irohFailure: Schema.optionalKey(Schema.NullOr(ServerIrohFailure)),
   refusedUpdates: Schema.optionalKey(Schema.Array(ServerUpdateRefusal)),
 });
 export type ServerConfigDiscoveryUpdatedPayload = typeof ServerConfigDiscoveryUpdatedPayload.Type;

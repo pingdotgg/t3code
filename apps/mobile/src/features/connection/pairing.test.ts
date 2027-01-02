@@ -45,6 +45,17 @@ describe("extractPairingUrlFromQrPayload", () => {
 });
 
 describe("parsePairingUrl", () => {
+  it("keeps only the iroh relay hint from a QR or pasted link through submission", () => {
+    const host = `iroh://${"ab".repeat(32)}/?relay=https%3A%2F%2Frelay.example%2F`;
+    const link = `${host}&host=https://other.example#token=a%2Bb`;
+    const qr = `t3code://pair?pairingUrl=${encodeURIComponent(link)}`;
+    for (const value of [link, extractPairingUrlFromQrPayload(qr)]) {
+      const pairing = parsePairingUrl(value);
+      expect(pairing).toEqual({ host, code: "a+b" });
+      expect(buildPairingUrl(pairing.host, pairing.code)).toBe(`${host}#token=a%2Bb`);
+    }
+  });
+
   it("reads hosted pairing links into backend host fields", () => {
     expect(
       parsePairingUrl(

@@ -5,6 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@t3tools/shared/hostClassification";
+import { formatIrohUrl, irohOrigin, isIrohLocalHost, parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { parseUrl, readPlainHttpUrl } from "@t3tools/shared/url";
 import type { DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import * as Option from "effect/Option";
@@ -16,6 +17,7 @@ import {
 } from "./catalog.ts";
 import {
   BearerConnectionTarget,
+  type ConnectionRouteKind,
   type ConnectionTarget,
   type PreparedConnection,
   PrimaryConnectionTarget,
@@ -25,14 +27,7 @@ import {
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-export type ConnectionRouteKind =
-  | "relay"
-  | "loopback"
-  | "lan"
-  | "tailnet"
-  | "vpn"
-  | "public"
-  | "ssh";
+export type { ConnectionRouteKind } from "./model.ts";
 
 export const RELAY_ROUTE_ID = "relay";
 
@@ -126,6 +121,8 @@ function routeHostname(route: ConnectionRoute): string | null {
 }
 
 export function directAddressKind(hostname: string, tailscale = false) {
+  // `t3 iroh connect` serves a browser from this machine, but the server is on another one.
+  if (isIrohLocalHost(hostname)) return "iroh";
   if (isLocalLoopbackHost(hostname)) return "loopback";
   if (tailscale || isTailnetHost(hostname)) return "tailnet";
   if (isSharedAddressSpaceHost(hostname)) return "vpn";
@@ -143,6 +140,8 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
       return "ssh";
     case "PrimaryConnectionTarget":
     case "BearerConnectionTarget": {
+      const httpBaseUrl = routeHttpBaseUrl(route);
+      if (httpBaseUrl !== null && parseIrohUrl(httpBaseUrl) !== null) return "iroh";
       const hostname = routeHostname(route);
       if (hostname === null) return "public";
       const profile = Option.getOrNull(route.profile);
@@ -156,13 +155,14 @@ export function connectionRouteKind(route: ConnectionRoute): ConnectionRouteKind
 
 /**
  * Whether the route's address reaches the same machine on every network: TLS
- * proves who answers, and loopback cannot move. Any other plain http address,
- * a tailnet one too once Tailscale is down, can belong to another machine after
- * a network change, so an answer from it is not kept.
+ * and iroh keys prove who answers, and loopback cannot move. Any other plain
+ * http address, a tailnet one too once Tailscale is down, can belong to another
+ * machine after a network change, so an answer from it is not kept.
  */
 export function routeKeepsItsHost(route: ConnectionRoute): boolean {
   if (routeHttpBaseUrl(route)?.startsWith("https:") === true) return true;
-  return connectionRouteKind(route) === "loopback";
+  const kind = connectionRouteKind(route);
+  return kind === "loopback" || kind === "iroh";
 }
 
 /**
@@ -172,11 +172,13 @@ export function routeKeepsItsHost(route: ConnectionRoute): boolean {
  * The server can confirm a Tailscale peer even when the client dials a custom domain.
  */
 export function isDirectUploadConnection(
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "routeKind"> | null,
   tailscalePeer = false,
 ): boolean {
   const tag = connection?.target._tag;
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
+  // Its address is this device's own end of the forward.
+  if (connection!.routeKind === "iroh") return false;
   try {
     const kind = directAddressKind(hostnameOf(connection!.httpBaseUrl), tailscalePeer);
     return kind === "loopback" || kind === "lan" || kind === "tailnet" || kind === "vpn";
@@ -189,7 +191,7 @@ export function isDirectUploadConnection(
 export type IndirectUploadRoute = "t3-connect" | "other";
 
 export function indirectUploadRoute(
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null,
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "routeKind"> | null,
   tailscalePeer = false,
 ): IndirectUploadRoute | null {
   if (connection === null || isDirectUploadConnection(connection, tailscalePeer)) return null;
@@ -198,6 +200,7 @@ export function indirectUploadRoute(
 
 /** A loopback or LAN host answers within a few seconds or is not there. */
 export function isNearbyAddress(httpBaseUrl: string): boolean {
+  if (parseIrohUrl(httpBaseUrl) !== null) return false;
   try {
     const kind = directAddressKind(hostnameOf(httpBaseUrl));
     return kind === "loopback" || kind === "lan";
@@ -211,9 +214,10 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   lan: 1,
   tailnet: 2,
   vpn: 2,
-  public: 3,
-  ssh: 4,
-  relay: 5,
+  iroh: 3,
+  public: 4,
+  ssh: 5,
+  relay: 6,
 };
 
 export function insertRoute(
@@ -252,11 +256,16 @@ export function findRouteToSameAddress(
   return key === null ? undefined : routes.find((existing) => routeAddressKey(existing) === key);
 }
 
+function routeOriginKey(url: string): string {
+  const iroh = parseIrohUrl(url);
+  return iroh !== null ? irohOrigin(iroh) : url.replace(/\/+$/, "");
+}
+
 function routeAddressKey(route: ConnectionRoute): string | null {
   const profile = Option.getOrNull(route.profile);
   switch (profile?._tag) {
     case "BearerConnectionProfile":
-      return `bearer:${profile.httpBaseUrl.replace(/\/+$/, "")}`;
+      return `bearer:${routeOriginKey(profile.httpBaseUrl)}`;
     case "SshConnectionProfile":
       return `ssh:${sshTargetKey(profile.target)}`;
     default:
@@ -285,6 +294,8 @@ export function addressLabelText(
         : "Tailscale";
     case "vpn":
       return "VPN";
+    case "iroh":
+      return "Iroh";
     case "public":
       return (
         (httpBaseUrl === null ? null : (parseUrl(httpBaseUrl)?.hostname ?? null)) ??
@@ -336,6 +347,8 @@ export function mergeLearnedRoutes(input: {
   readonly reported: ReadonlyArray<ReportedEndpoint>;
   /** Plain HTTP routes are unusable from an HTTPS page (mixed content). */
   readonly allowInsecure: boolean;
+  /** `iroh://` routes are only usable in clients that provide an `IrohGateway`. */
+  readonly allowIroh?: boolean;
 }): ReadonlyArray<ConnectionRoute> | null {
   const { entry } = input;
   const active = input.activeRoute.target;
@@ -354,9 +367,37 @@ export function mergeLearnedRoutes(input: {
     authorization === undefined && active._tag === "BearerConnectionTarget"
       ? credentialConnectionId(active.connectionId)
       : undefined;
-  const reported = new Map<string, URL>();
-  const tailscaleOrigins = new Set<string>();
+  type ParsedReportedEndpoint =
+    | {
+        readonly kind: "http";
+        readonly origin: string;
+        readonly httpBaseUrl: string;
+        readonly wsBaseUrl: string;
+        readonly plainHttp: boolean;
+        readonly tailscale: boolean;
+      }
+    | {
+        readonly kind: "iroh";
+        readonly origin: string;
+        readonly httpBaseUrl: string;
+        readonly wsBaseUrl: string;
+      };
+  const reported = new Map<string, ParsedReportedEndpoint>();
   for (const endpoint of input.reported) {
+    const iroh = parseIrohUrl(endpoint.httpBaseUrl);
+    if (iroh !== null) {
+      if (input.allowIroh !== true) continue;
+      if (endpoint.kind !== undefined && endpoint.kind !== "iroh") continue;
+      const origin = irohOrigin(iroh);
+      const formatted = formatIrohUrl(iroh);
+      reported.set(origin, {
+        kind: "iroh",
+        origin,
+        httpBaseUrl: formatted,
+        wsBaseUrl: formatted,
+      });
+      continue;
+    }
     let url: URL;
     try {
       url = new URL(endpoint.httpBaseUrl);
@@ -367,45 +408,57 @@ export function mergeLearnedRoutes(input: {
     if (url.protocol === "http:" && !input.allowInsecure) continue;
     // A loopback address names whichever device opens it, never the server.
     if (isLocalLoopbackHost(url.hostname)) continue;
-    reported.set(url.origin, url);
-    if (endpoint.kind === "tailnet") tailscaleOrigins.add(url.origin);
+    reported.set(url.origin, {
+      kind: "http",
+      origin: url.origin,
+      httpBaseUrl: `${url.origin}/`,
+      wsBaseUrl: `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}/`,
+      plainHttp: url.protocol === "http:",
+      tailscale: endpoint.kind === "tailnet",
+    });
   }
-  const normalized = (url: string) => url.replace(/\/+$/, "");
   const known = new Set(
     saved.flatMap((route) => {
       const url = routeHttpBaseUrl(route);
-      return url === null || isLearned(route) ? [] : [normalized(url)];
+      return url === null || isLearned(route) ? [] : [routeOriginKey(url)];
     }),
   );
   const kept = saved.flatMap((route): ReadonlyArray<ConnectionRoute> => {
     const url = routeHttpBaseUrl(route);
+    const key = url === null ? null : routeOriginKey(url);
+    const matched = key === null ? undefined : reported.get(key);
     if (!isLearned(route)) {
+      if (matched === undefined) return [route];
       return [
-        url === null || !reported.has(normalized(url))
-          ? route
-          : withNetwork(route, tailscaleOrigins.has(normalized(url))),
+        matched.kind === "iroh"
+          ? withIrohUrl(route, matched.httpBaseUrl)
+          : withNetwork(route, matched.tailscale),
       ];
     }
-    if (url === null || !reported.has(normalized(url)) || known.has(normalized(url))) return [];
-    if (sendsTokenInClear(saved, route, tailscaleOrigins.has(normalized(url)))) return [];
-    known.add(normalized(url));
-    return [withNetwork(route, tailscaleOrigins.has(normalized(url)))];
+    if (key === null || matched === undefined || known.has(key)) return [];
+    if (matched.kind === "http" && sendsTokenInClear(saved, route, matched.tailscale)) return [];
+    known.add(key);
+    return [
+      matched.kind === "iroh"
+        ? withIrohUrl(route, matched.httpBaseUrl)
+        : withNetwork(route, matched.tailscale),
+    ];
   });
   let next: ReadonlyArray<ConnectionRoute> = kept;
-  for (const url of reported.values()) {
-    if (known.has(url.origin)) continue;
+  for (const endpoint of reported.values()) {
+    if (known.has(endpoint.origin)) continue;
     if (
-      url.protocol === "http:" &&
+      endpoint.kind === "http" &&
+      endpoint.plainHttp &&
       sharedCredential !== undefined &&
-      !tailscaleOrigins.has(url.origin) &&
+      !endpoint.tailscale &&
       !tokenAllowsPlainHttp(saved, sharedCredential)
     ) {
       continue;
     }
-    const httpBaseUrl = `${url.origin}/`;
     const connectionId = learnedConnectionId(
       entry.target.environmentId,
-      url.origin,
+      endpoint.origin,
       sharedCredential,
     );
     next = insertRoute(next, {
@@ -419,11 +472,13 @@ export function mergeLearnedRoutes(input: {
           connectionId,
           environmentId: entry.target.environmentId,
           label: entry.target.label,
-          httpBaseUrl,
-          wsBaseUrl: `${url.protocol === "https:" ? "wss:" : "ws:"}//${url.host}/`,
+          httpBaseUrl: endpoint.httpBaseUrl,
+          wsBaseUrl: endpoint.wsBaseUrl,
           learned: true,
           ...(authorization === undefined ? {} : { authorization }),
-          ...(tailscaleOrigins.has(url.origin) ? { network: "tailscale" as const } : {}),
+          ...(endpoint.kind === "http" && endpoint.tailscale
+            ? { network: "tailscale" as const }
+            : {}),
         }),
       ),
     });
@@ -486,6 +541,32 @@ export function usableRoutes(entry: ConnectionCatalogEntry): ReadonlyArray<Conne
 export interface ReportedEndpoint {
   readonly httpBaseUrl: string;
   readonly kind?: string;
+}
+
+function withIrohUrl(route: ConnectionRoute, httpBaseUrl: string): ConnectionRoute {
+  const profile = Option.getOrNull(route.profile);
+  if (
+    profile?._tag !== "BearerConnectionProfile" ||
+    (profile.httpBaseUrl === httpBaseUrl && profile.wsBaseUrl === httpBaseUrl)
+  ) {
+    return route;
+  }
+  return {
+    target: route.target,
+    profile: Option.some(
+      new BearerConnectionProfile({
+        connectionId: profile.connectionId,
+        environmentId: profile.environmentId,
+        label: profile.label,
+        httpBaseUrl,
+        wsBaseUrl: httpBaseUrl,
+        ...(profile.learned === undefined ? {} : { learned: profile.learned }),
+        ...(profile.authorization === undefined ? {} : { authorization: profile.authorization }),
+        ...(profile.network === undefined ? {} : { network: profile.network }),
+        ...(profile.pairedOver === undefined ? {} : { pairedOver: profile.pairedOver }),
+      }),
+    ),
+  };
 }
 
 function withNetwork(route: ConnectionRoute, tailscale: boolean): ConnectionRoute {

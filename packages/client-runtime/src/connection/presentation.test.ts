@@ -94,6 +94,20 @@ describe("connection presentation", () => {
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
+
+    const iroh = route("iroh", `iroh://${"cc".repeat(32)}/?relay=https%3A%2F%2Fr.example%2F`);
+    expect(
+      environmentMcpUrl({
+        entry: { ...ENTRY, target: iroh.target, profile: iroh.profile, alternateRoutes: [lan] },
+        connectedTarget: iroh.target,
+      }),
+    ).toBe("http://192.168.4.53:3773/mcp");
+    expect(
+      environmentMcpUrl({
+        entry: { ...ENTRY, target: iroh.target, profile: iroh.profile },
+        connectedTarget: iroh.target,
+      }),
+    ).toBeNull();
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

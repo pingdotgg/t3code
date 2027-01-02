@@ -114,6 +114,14 @@ fun canWriteClipboard(context: Context): Boolean {
 
 class HybridT3Platform : HybridT3PlatformSpec() {
   private val random = SecureRandom()
+  private val forwards = expo.modules.t3iroh.IrohForwards()
+
+  override fun startIroh(id: String, relay: String, relays: Array<String>): Promise<Double> =
+    Promise.async { forwards.start(AndroidHost.context, id, relay, relays.toList()).toDouble() }
+
+  override fun changeIrohNetwork(): Promise<Unit> = Promise.async { forwards.networkChange() }
+
+  override fun stopIroh(id: String): Promise<Unit> = Promise.async { forwards.stop(id) }
 
   init {
     AndroidDeviceSignals.ensureInitialized()
@@ -978,7 +986,9 @@ private object AndroidStartupPrefetch {
         val base = profileById[connId] ?: continue
         val resolved = runCatching {
           val baseWithSlash = if (base.endsWith("/")) base else "$base/"
-          URI(baseWithSlash).resolve(".well-known/t3/environment").toString()
+          val uri = URI(baseWithSlash)
+          if (uri.scheme?.lowercase() !in setOf("http", "https")) return@runCatching null
+          uri.resolve(".well-known/t3/environment").toString()
         }.getOrNull() ?: continue
         val norm = normalizeUrl(resolved)
         if (seen.add(norm)) urls.add(resolved)

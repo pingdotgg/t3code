@@ -44,6 +44,19 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
   It stays with the tailnet you turned it on for: on another one it pauses, and it comes back when you switch back. If you turned it on before T3 Code remembered the tailnet, the one in use when you first start the updated app counts. To use it on the other tailnet instead, turn it off and on there. The route on the first tailnet stays until you switch back and remove it with the command below.
 - **CLI**: Run `t3 serve --tailscale-serve` or `t3 pair --tailscale` (use `--tailscale-serve-port` if 443 is taken; remove with `tailscale serve --https=443 --set-path=/ off`).
 
+### Iroh tunnel
+
+Iroh connects your devices without T3 Connect or a VPN, and with no limit on the number of machines. Traffic goes straight between the two devices when their networks allow it, and through a relay when they don't. It is off by default.
+
+1. On the host, turn on **Settings → Sharing & access → Iroh tunnel**, then choose **Show link** next to it and copy the link.
+2. On the other machine, open T3 Code, choose **Add environment → Iroh tunnel**, and paste the link. In the mobile app, paste it under **Or paste an Iroh tunnel link** instead. A machine already added through T3 Connect switches to iroh on its own once both run a version with iroh; nothing to paste.
+
+The link expires after a few minutes; choose **Show link** again for a new one. On a host without the settings page, set `"irohEnabled": true` in its `userdata/settings.json`, wait a few seconds for the tunnel to start, then run `t3 pair`, which prints the link as **Iroh app link**. For a browser, run `t3 iroh connect '<link>'` on the computer you are using, with the link inside the quotes, and open the address it prints. Keep that command running while you use it. Safari on older versions of macOS cannot open that address; use another browser there.
+
+The address alone only gets a device to the sign-in page; the link is what pairs it. Anyone who has the address can also learn this host's IP addresses while the tunnel is on, including a device you have since removed. For a new address, turn the tunnel off, delete `userdata/secrets/iroh-host-key.bin` on the host, and turn it on again. Devices that reach the host only over iroh then need a new link. The hosted web app and phone browsers cannot use iroh, so use T3 Connect there.
+
+Iroh's public relays are shared and rate limited. A relay sees both devices' IP addresses and how much traffic passes, but cannot read it. To use your own, list their HTTPS addresses in `irohRelayUrls` in the host's `settings.json`.
+
 ### Balance new threads across machines
 
 On web and desktop with 2+ connected machines, enable **Settings → Environments → Load balancing** (per client) to auto-select a host for new threads in shared projects. Set each machine to **Prefer**, **Normal**, **Less often**, or **Manual only**.

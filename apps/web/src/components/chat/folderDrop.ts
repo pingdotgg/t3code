@@ -14,7 +14,7 @@ export function folderDropTarget(input: {
   environmentId: EnvironmentId;
   primaryEnvironmentId: EnvironmentId | null;
   hostEnvironmentId?: string | null;
-  connection: Pick<PreparedConnection, "target" | "httpBaseUrl"> | null;
+  connection: Pick<PreparedConnection, "target" | "httpBaseUrl" | "routeKind"> | null;
   isDesktopRenderer: boolean;
   primaryRunsInWsl: boolean;
   /**
@@ -44,12 +44,17 @@ export function folderDropTarget(input: {
     : "remote";
 }
 
-// A direct saved connection to loopback shares the desktop's filesystem; SSH forwards do not.
+// A direct saved connection to loopback shares the desktop's filesystem; SSH and iroh forwards do not.
 function isSavedLoopbackConnection({
   target,
   httpBaseUrl,
-}: Pick<PreparedConnection, "target" | "httpBaseUrl">): boolean {
-  if (target._tag !== "BearerConnectionTarget" || isDesktopLocalConnectionTarget(target)) {
+  routeKind,
+}: Pick<PreparedConnection, "target" | "httpBaseUrl" | "routeKind">): boolean {
+  if (
+    target._tag !== "BearerConnectionTarget" ||
+    routeKind === "iroh" ||
+    isDesktopLocalConnectionTarget(target)
+  ) {
     return false;
   }
   try {

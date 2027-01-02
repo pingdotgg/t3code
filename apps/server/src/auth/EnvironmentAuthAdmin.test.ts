@@ -83,6 +83,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
             client: { deviceType: "unknown", ipAddress },
           });
         const startupPhone = yield* startup("192.168.1.20");
+        const startupIroh = yield* startup("iroh");
         const startupBrowser = yield* startup("127.0.0.1");
         yield* environmentAuth.createPairingLink({ subject: "one-time-token" });
         yield* environmentAuth.issuePairingCredential({ access: "auto" });
@@ -96,6 +97,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
         const remaining = (yield* sessions.listActive()).map((session) => session.sessionId);
         assert.notInclude(remaining, phone.sessionId);
         assert.notInclude(remaining, startupPhone.sessionId);
+        assert.notInclude(remaining, startupIroh.sessionId);
         assert.include(remaining, startupBrowser.sessionId);
         assert.include(remaining, bot.sessionId);
         assert.lengthOf(yield* pairingLinks.listActive(), 0);

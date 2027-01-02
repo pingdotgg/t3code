@@ -471,6 +471,32 @@ export const DesktopSshBearerBootstrapInputSchema = Schema.Struct({
   credential: Schema.String,
 });
 
+export const DesktopIrohResolvedSchema = Schema.Struct({
+  httpBaseUrl: Schema.String,
+  wsBaseUrl: Schema.String,
+});
+export type DesktopIrohResolved = typeof DesktopIrohResolvedSchema.Type;
+
+/** `unsupported` is final for this build; the other two follow from the request or the network. */
+export const DesktopIrohResolveFailureReason = Schema.Literals([
+  "unsupported",
+  "unreachable",
+  "invalid",
+]);
+
+export const DesktopIrohResolveFailureSchema = Schema.Struct({
+  reason: DesktopIrohResolveFailureReason,
+  detail: Schema.String,
+});
+export type DesktopIrohResolveFailure = typeof DesktopIrohResolveFailureSchema.Type;
+
+/** A failure is data, not a rejected promise: an `Error` thrown in main reaches the renderer as text alone. */
+export const DesktopIrohResolveResultSchema = Schema.Union([
+  DesktopIrohResolvedSchema,
+  DesktopIrohResolveFailureSchema,
+]);
+export type DesktopIrohResolveResult = typeof DesktopIrohResolveResultSchema.Type;
+
 export const DesktopSshPasswordPromptResolutionInputSchema = Schema.Struct({
   requestId: Schema.String,
   password: Schema.NullOr(Schema.String),
@@ -1250,6 +1276,11 @@ export interface DesktopBridge {
   /** Fires with a prompt's request id once it is answered, cancelled, expired or abandoned. */
   onSshPasswordPromptSettled: (listener: (requestId: string) => void) => () => void;
   resolveSshPasswordPrompt: (requestId: string, password: string | null) => Promise<void>;
+  /**
+   * Opens (or reuses) a loopback port that reaches an `iroh://` address. Missing from shells that
+   * predate iroh, and from every browser.
+   */
+  resolveIroh?: (irohUrl: string) => Promise<DesktopIrohResolveResult>;
   getServerExposureState: () => Promise<DesktopServerExposureState>;
   setServerExposureMode: (mode: DesktopServerExposureMode) => Promise<DesktopServerExposureState>;
   setTailscaleServeEnabled: (input: {

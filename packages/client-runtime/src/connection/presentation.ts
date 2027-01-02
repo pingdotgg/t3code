@@ -7,6 +7,7 @@ import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
+import { isIncompatibleServerError } from "./errors.ts";
 import type { ConnectionTarget, SupervisorConnectionState } from "./model.ts";
 import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
 
@@ -91,7 +92,7 @@ export function presentConnectionState(
       };
     case "blocked":
       return {
-        phase: state.lastFailure?.reason === "unsupported" ? "unsupported" : "error",
+        phase: isIncompatibleServerError(state.lastFailure) ? "unsupported" : "error",
         ...failureError(state.lastFailure),
       };
   }
@@ -228,6 +229,7 @@ function mcpUrlFromBase(httpBaseUrl: string): string | null {
   } catch {
     return null;
   }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
   url.pathname = "/mcp";
   url.search = "";
   url.hash = "";

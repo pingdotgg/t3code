@@ -88,6 +88,7 @@ import {
 } from "./httpCors.ts";
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 import { allowLongUpload } from "./httpResponseErrorGuard.ts";
+import { isIrohRequest } from "./iroh/ingress.ts";
 import { requestUrl } from "./requestUrl.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
@@ -752,6 +753,7 @@ export const layerDesktopReadinessProofRoute = HttpRouter.add(
     );
     if (
       secret === undefined ||
+      isIrohRequest(request) ||
       !challenge ||
       challenge.length > DESKTOP_READINESS_CHALLENGE_MAX_LENGTH
     ) {
@@ -1091,7 +1093,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
 
-    if (config.devUrl && isLoopbackHostname(url.value.hostname)) {
+    if (config.devUrl && !isIrohRequest(request) && isLoopbackHostname(url.value.hostname)) {
       return HttpServerResponse.redirect(resolveDevRedirectUrl(config.devUrl, url.value), {
         status: 302,
       });

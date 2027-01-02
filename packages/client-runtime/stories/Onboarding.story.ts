@@ -1,6 +1,16 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
-import { describe, it } from "@effect/vitest";
+import { formatIrohUrl, irohOrigin, parseIrohUrl } from "@t3tools/shared/irohUrl";
+import { buildPairingAppLink } from "@t3tools/shared/remote";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
+import { BearerConnectionCredential } from "../src/connection/catalog.ts";
+import { ConnectionBlockedError } from "../src/connection/model.ts";
+import { prepareBearerConnectionUpdate } from "../src/connection/onboarding.ts";
+import { isDirectUploadConnection, routeHttpBaseUrl } from "../src/connection/routes.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection, Onboarding } = Story;
@@ -51,6 +61,27 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
           expectedHttpBaseUrl: "https://moved.example.test/",
           expectedWsBaseUrl: "wss://moved.example.test/",
         }),
+        Story.do("an iroh address cannot replace a saved URL without pairing", (state) =>
+          Effect.gen(function* () {
+            const exit = yield* Effect.exit(
+              prepareBearerConnectionUpdate({
+                input: {
+                  environmentId: hostA.environmentId,
+                  httpBaseUrl: formatIrohUrl({ endpointId: "9c".repeat(32) }),
+                },
+                entry: Option.fromUndefinedOr(
+                  (yield* SubscriptionRef.get(state.registry().entries)).get(hostA.environmentId),
+                ),
+                credential: Option.some(new BearerConnectionCredential({ token: "unused" })),
+              }),
+            );
+            expect(Exit.isFailure(exit)).toBe(true);
+            const reason = Exit.isFailure(exit) ? exit.cause.reasons[0] : undefined;
+            expect(reason?._tag === "Fail" ? reason.error.message : undefined).toBe(
+              "Pair with that machine again to use this address.",
+            );
+          }),
+        ),
       );
     },
   );
@@ -494,4 +525,166 @@ describe("Spec: Onboarding, Pairing, SSH, and Direct Pairing", () => {
       );
     },
   );
+
+  it.effect(
+    "pairs two iroh hosts via bare and app links, signs DPoP for loopback, and reaches",
+    () => {
+      const idA = "1a".repeat(32);
+      const idB = "2b".repeat(32);
+      const relayUrl = "https://relay.iroh.example/";
+      const savedUrlA = formatIrohUrl({ endpointId: idA, relayUrl });
+      const savedUrlB = formatIrohUrl({ endpointId: idB, relayUrl });
+      const loopbackA = "http://127.0.0.1:42101";
+      const loopbackB = "http://127.0.0.1:42102";
+      const hostA = Story.Host.define("env-iroh-a", {
+        label: "Iroh Mac",
+        httpBaseUrl: loopbackA,
+        dpopEnabled: true,
+        capabilities: {
+          repositoryIdentity: true,
+          connectionProbe: true,
+          accessTokenRenewal: true,
+        },
+      });
+      const hostB = Story.Host.define("env-iroh-b", {
+        label: "Iroh Linux",
+        httpBaseUrl: loopbackB,
+        dpopEnabled: true,
+        capabilities: {
+          repositoryIdentity: true,
+          connectionProbe: true,
+          accessTokenRenewal: true,
+        },
+      });
+      const resolvedCalls: Array<string> = [];
+      const irohGateway = {
+        resolve: (irohUrl: string) => {
+          resolvedCalls.push(irohUrl);
+          const parsed = parseIrohUrl(irohUrl);
+          if (parsed?.endpointId === idA) {
+            return Effect.succeed({
+              httpBaseUrl: `${loopbackA}/`,
+              wsBaseUrl: "ws://127.0.0.1:42101/",
+            });
+          }
+          if (parsed?.endpointId === idB) {
+            return Effect.succeed({
+              httpBaseUrl: `${loopbackB}/`,
+              wsBaseUrl: "ws://127.0.0.1:42102/",
+            });
+          }
+          return Effect.fail(
+            new ConnectionBlockedError({ reason: "configuration", detail: "unknown iroh host" }),
+          );
+        },
+      };
+
+      const bareLinkA = `iroh://${idA}/pair?relay=${encodeURIComponent(relayUrl)}#token=code-a`;
+      const appLinkB = buildPairingAppLink(
+        `iroh://${idB}/pair?relay=${encodeURIComponent(relayUrl)}#token=code-b`,
+      );
+
+      return Story.make({
+        name: "iroh-pairing-two-hosts-and-reaches",
+        hosts: [hostA, hostB],
+        irohGateway,
+      })(
+        Story.Client.pair(hostA, { pairingUrl: bareLinkA }),
+        Story.Client.awaitConnected(hostA, { minGeneration: 1 }),
+        Story.Client.pair(hostB, { pairingUrl: appLinkB }),
+        Story.Client.awaitConnected(hostB, { minGeneration: 1 }),
+
+        Story.do("saved profiles store canonical iroh URLs and distinct origins", (state) =>
+          Effect.gen(function* () {
+            const entries = yield* SubscriptionRef.get(state.registry().entries);
+            const entryA = entries.get(hostA.environmentId)!;
+            const entryB = entries.get(hostB.environmentId)!;
+            expect(entryA.target._tag).toBe("BearerConnectionTarget");
+            expect(entryB.target._tag).toBe("BearerConnectionTarget");
+            if (
+              entryA.target._tag === "BearerConnectionTarget" &&
+              entryB.target._tag === "BearerConnectionTarget"
+            ) {
+              expect(entryA.target.connectionId).toBe(
+                `bearer:${hostA.environmentId}:${irohOrigin({ endpointId: idA })}`,
+              );
+              expect(entryB.target.connectionId).toBe(
+                `bearer:${hostB.environmentId}:${irohOrigin({ endpointId: idB })}`,
+              );
+              expect(entryA.target.connectionId).not.toBe(entryB.target.connectionId);
+            }
+            expect(routeHttpBaseUrl({ target: entryA.target, profile: entryA.profile })).toBe(
+              savedUrlA,
+            );
+            expect(routeHttpBaseUrl({ target: entryB.target, profile: entryB.profile })).toBe(
+              savedUrlB,
+            );
+            const tokenProofUrls = state.dpopSigner.proofs
+              .filter((p) => p.url.endsWith("/oauth/token"))
+              .map((p) => p.url);
+            expect(tokenProofUrls).toContain(`${loopbackA}/oauth/token`);
+            expect(tokenProofUrls).toContain(`${loopbackB}/oauth/token`);
+            expect(state.dpopSigner.proofs.some((p) => p.url.startsWith("iroh:"))).toBe(false);
+
+            const preparedA = yield* state.currentPrepared(hostA.environmentId);
+            expect(preparedA?.httpBaseUrl).toBe(`${loopbackA}/`);
+            expect(preparedA?.routeKind).toBe("iroh");
+            expect(isDirectUploadConnection(preparedA ?? null)).toBe(false);
+
+            expect(
+              yield* state.onboarding().reaches({
+                host: savedUrlA,
+                environmentId: hostA.environmentId,
+              }),
+            ).toBe(true);
+            expect(
+              yield* state.onboarding().reaches({
+                host: savedUrlA,
+                environmentId: hostB.environmentId,
+              }),
+            ).toBe(false);
+            expect(resolvedCalls.every((url) => url.startsWith("iroh://"))).toBe(true);
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect("rejects iroh pairing with unsupported when no gateway is available", () => {
+    const id = "3c".repeat(32);
+    const host = Story.Host.define("env-iroh-nogw", {
+      label: "Iroh Box",
+      httpBaseUrl: "http://127.0.0.1:42103",
+    });
+    const link = `iroh://${id}/pair?relay=${encodeURIComponent("https://r.example/")}#token=code-x`;
+
+    return Story.make({
+      name: "iroh-pairing-without-gateway",
+      hosts: [host],
+    })(
+      Story.do("pairing fails with unsupported and reaches returns false", (state) =>
+        Effect.gen(function* () {
+          const exit = yield* Effect.exit(state.onboarding().registerPairing({ pairingUrl: link }));
+          expect(Exit.isFailure(exit)).toBe(true);
+          const reason = Exit.isFailure(exit) ? exit.cause.reasons[0] : undefined;
+          expect(reason?._tag).toBe("Fail");
+          if (reason?._tag === "Fail") {
+            expect(reason.error).toMatchObject({
+              _tag: "ConnectionBlockedError",
+              reason: "unsupported",
+            });
+            expect(reason.error.message.toLowerCase()).toContain("not available in this client");
+          }
+          expect(state.host(host).httpRequests).toHaveLength(0);
+          expect(
+            yield* state.onboarding().reaches({
+              host: `iroh://${id}/`,
+              environmentId: host.environmentId,
+            }),
+          ).toBe(false);
+          expect(yield* state.currentPrepared(host.environmentId)).toBeUndefined();
+        }),
+      ),
+    );
+  });
 });

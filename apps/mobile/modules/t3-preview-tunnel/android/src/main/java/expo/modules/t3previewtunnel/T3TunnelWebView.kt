@@ -25,7 +25,7 @@ import kotlin.math.abs
  * in this process, which carries each connection over the environment's tunnel.
  *
  * Android's proxy override applies to every WebView in the app, so it is set while this view is
- * attached and cleared when it detaches. Other webviews here never load loopback pages. Each
+ * attached and cleared when it detaches. Other webviews here load no loopback pages but iroh's. Each
  * environment gets its own WebView profile, so one environment's localhost cookies and storage
  * never reach another's.
  */
@@ -157,6 +157,8 @@ class T3TunnelWebView(context: Context, appContext: AppContext) : ExpoView(conte
         .addProxyRule("$scheme://127.0.0.1:${listener.port}")
         .addBypassRule("*")
         .removeImplicitRules()
+        // Machines reached over iroh, for the app's other webviews. See IrohForwards.kt.
+        .addBypassRule("127.84.3.1")
         .build()
       val set = runCatching {
         ProxyController.getInstance().setProxyOverride(config, { it.run() }, onSet)

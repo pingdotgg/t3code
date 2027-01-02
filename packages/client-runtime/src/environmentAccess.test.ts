@@ -189,4 +189,36 @@ describe("connectedPairingEndpoints", () => {
       }),
     ).toEqual([]);
   });
+
+  it("offers an iroh pairing link from the active route and deduplicates by iroh origin", () => {
+    const endpointId = "de".repeat(32);
+    const irohRelay1 = `iroh://${endpointId}/?relay=${encodeURIComponent("https://r1.example/")}`;
+    const irohRelay2 = `iroh://${endpointId}/?relay=${encodeURIComponent("https://r2.example/")}`;
+    const saved: ConnectionRoute = {
+      target: new BearerConnectionTarget({
+        environmentId,
+        label: "Host",
+        connectionId: `bearer:${environmentId}:iroh://${endpointId}`,
+      }),
+      profile: Option.some(
+        new BearerConnectionProfile({
+          connectionId: `bearer:${environmentId}:iroh://${endpointId}`,
+          environmentId,
+          label: "Host",
+          httpBaseUrl: irohRelay1,
+          wsBaseUrl: irohRelay1,
+        }),
+      ),
+    };
+    expect(
+      share({
+        entry: { ...saved, enabled: true },
+        directEndpoints: [{ kind: "iroh", httpBaseUrl: irohRelay2 }],
+        prepared: { target: saved.target, httpBaseUrl: "http://127.0.0.1:45678/" },
+        connectHttpBaseUrl: undefined,
+      }),
+    ).toEqual([
+      `iroh://${endpointId}/pair?relay=${encodeURIComponent("https://r1.example/")}#token=CODE`,
+    ]);
+  });
 });

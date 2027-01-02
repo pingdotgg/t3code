@@ -3,7 +3,8 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { mSource, msg } from "gt-react";
 
-import { getPairingTokenFromUrl } from "@t3tools/shared/remote";
+import { formatIrohUrl, parseIrohUrl } from "@t3tools/shared/irohUrl";
+import { getPairingTokenFromUrl, readPairingAppLink } from "@t3tools/shared/remote";
 import { readHostedPairingRequest } from "../../hostedPairing";
 import type { MessageResolver } from "../../i18n/messages";
 import { ipcErrorMessage } from "../../lib/ipcError";
@@ -190,10 +191,15 @@ export function parseManualDesktopSshTarget(
 export function parsePairingUrlFields(
   input: string,
 ): { readonly host: string; readonly pairingCode: string } | null {
-  const trimmed = input.trim();
+  const trimmed = readPairingAppLink(input) ?? input.trim();
   if (!trimmed) return null;
 
   try {
+    const iroh = parseIrohUrl(trimmed);
+    if (iroh !== null) {
+      const pairingCode = getPairingTokenFromUrl(new URL(trimmed));
+      return pairingCode === null ? null : { host: formatIrohUrl(iroh), pairingCode };
+    }
     const urlLikeInput =
       /^[a-zA-Z][a-zA-Z\d+.-]*:\/\//u.test(trimmed) || trimmed.startsWith("//")
         ? trimmed

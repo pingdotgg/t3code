@@ -1,4 +1,5 @@
-import { readHostedPairingRequest } from "@t3tools/shared/remote";
+import { formatIrohUrl, parseIrohUrl } from "@t3tools/shared/irohUrl";
+import { readHostedPairingRequest, resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
@@ -46,6 +47,8 @@ export function buildPairingUrl(host: string, code: string): string {
   const c = code.trim();
   if (!h) return "";
   if (!c) return h;
+  const address = parseIrohUrl(h);
+  if (address) return `${formatIrohUrl(address)}#${new URLSearchParams([["token", c]])}`;
 
   try {
     const url = new URL(h.includes("://") ? h : `${isIpLiteral(h) ? "http" : "https"}://${h}`);
@@ -63,6 +66,11 @@ export function parsePairingUrl(url: string): { host: string; code: string } {
   if (!trimmed) return { host: "", code: "" };
 
   try {
+    const pairingUrl = extractPairingUrlFromQrPayload(trimmed);
+    if (parseIrohUrl(pairingUrl)) {
+      const target = resolveRemotePairingTarget({ pairingUrl });
+      return { host: target.httpBaseUrl, code: target.credential };
+    }
     const parsed = new URL(trimmed);
     const hostedPairingRequest = readHostedPairingRequest(parsed);
     if (hostedPairingRequest) {

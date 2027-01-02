@@ -2183,7 +2183,7 @@ it.effect(
       assert.deepEqual(directEvent, {
         version: 1,
         type: "discoveryUpdated",
-        payload: { directEndpoints: endpoints },
+        payload: { directEndpoints: endpoints, irohFailure: null },
       });
       yield* acknowledge;
 

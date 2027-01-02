@@ -14,6 +14,7 @@ import {
   ConnectionTransientError,
   Connectivity,
   mapRemoteEnvironmentError,
+  openIroh,
   type PlatformConnectionRegistration,
   PrimaryConnectionRegistration,
   PrimaryConnectionTarget,
@@ -32,6 +33,7 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
+  type DesktopIrohResolveFailure,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
@@ -212,6 +214,53 @@ function sshPreparationError(cause: unknown) {
     reason: "remote-unavailable",
     ...translatableDetail(msg`Could not prepare the SSH environment: ${{ message }}`),
   });
+}
+
+// Opening the port binds a socket and loads the addon; reaching the machine happens with the first request.
+const IROH_RESOLVE_TIMEOUT = Duration.seconds(10);
+
+function irohResolveFailure(failure: DesktopIrohResolveFailure): ConnectionAttemptError {
+  switch (failure.reason) {
+    case "unsupported":
+      return new ConnectionBlockedError({
+        reason: "unsupported",
+        ...translatableDetail(msg("This version of T3 Code cannot connect over iroh.")),
+        // Without this the driver reads an incompatible server and gives up on the other routes.
+        hop: "device",
+      });
+    case "invalid":
+      return new ConnectionBlockedError({
+        reason: "configuration",
+        ...translatableDetail(msg("That iroh address is not valid.")),
+      });
+    case "unreachable":
+      return new ConnectionTransientError({
+        reason: "remote-unavailable",
+        ...translatableDetail(
+          msg`Could not reach the machine over iroh: ${{ detail: failure.detail }}`,
+        ),
+      });
+  }
+}
+
+/** Only a desktop shell that offers `resolveIroh` can reach `iroh://` addresses; a browser or an older shell gets none. */
+export function makeIrohGateway(bridge: DesktopBridge | undefined) {
+  const resolveIroh = bridge?.resolveIroh;
+  if (resolveIroh === undefined) return null;
+  return {
+    resolve: Effect.fn("web.connectionPlatform.iroh.resolve")(function* (irohUrl: string) {
+      const result = yield* openIroh(() => resolveIroh(irohUrl)).pipe(
+        Effect.timeoutOption(IROH_RESOLVE_TIMEOUT),
+      );
+      if (Option.isNone(result)) {
+        return yield* new ConnectionTransientError({
+          reason: "timeout",
+          ...translatableDetail(msg("Opening an iroh connection timed out.")),
+        });
+      }
+      return "reason" in result.value ? yield* irohResolveFailure(result.value) : result.value;
+    }),
+  };
 }
 
 // IPC keeps running after its waiter is interrupted. A retry can adopt only
@@ -545,12 +594,15 @@ const layerCapabilities = Layer.effectContext(
       }),
     });
 
+    const irohGateway = makeIrohGateway(window.desktopBridge);
+
     return Context.make(ClientCapabilities.CloudSession, cloudSession).pipe(
       Context.add(ClientCapabilities.AnalyticsDevice, analyticsDevice),
       Context.add(ClientCapabilities.PrimaryEnvironmentAuth, primaryAuth),
       Context.add(ClientCapabilities.RelayDeviceIdentity, identity),
       Context.add(ClientCapabilities.ClientPresentation, presentation),
       Context.add(ClientCapabilities.SshEnvironmentGateway, ssh),
+      Context.add(ClientCapabilities.IrohGateway, irohGateway),
     );
   }),
 );

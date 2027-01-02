@@ -496,7 +496,7 @@ patchedDependencies:
   micromark-extension-llm-math@3.1.0: 3652a497931824c56cb3f80628e9ffccc1781ff89ca9e07c08d3395a776e7ff2
   micromark@4.0.2: 32ec954ba995c4df88b7ae7d27b226b8b0d8cf555a3fb967db47d4e499d5b42a
   nitro-ui-bundler@0.6.1: a551ae293bb32cf2aef5361ecdf9dad3bc8bfe325b29265652c47e6e06c7d22d
-  nitro-ui-cli@0.6.1: 09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc
+  nitro-ui-cli@0.6.1: 06d44baa3cdecbba84d64b29dea19fbe751b491e7b35da1b36e82c89a313bd5d
   nitro-ui-dev@0.6.1: 3181fd30580eb6d844ddde83bbbea197c33dd4dcbfe9d8b369403834dc1860de
   nitro-ui-layout-starlight@0.6.1: a56920804afabd1ddf1de021960b542de7df1d68ee25292cd80c66d7b8939a59
   nitro-ui-navigation@0.6.1: 48a9d9850d86147796c993e6f49d5724d58ce1cf0bcd833e9d511e1e4cc4dab5
@@ -555,12 +555,18 @@ importers:
       '@napi-rs/keyring':
         specifier: ^1.3.0
         version: 1.3.0
+      '@number0/iroh':
+        specifier: 2.0.0
+        version: 2.0.0
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/iroh':
+        specifier: workspace:*
+        version: link:../../packages/iroh
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -1061,7 +1067,7 @@ importers:
         version: 0.6.1
       nitro-ui-cli:
         specifier: 0.6.1
-        version: 0.6.1(patch_hash=09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc)(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0)
+        version: 0.6.1(patch_hash=06d44baa3cdecbba84d64b29dea19fbe751b491e7b35da1b36e82c89a313bd5d)(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0)
       nitro-ui-core:
         specifier: 0.6.1
         version: 0.6.1
@@ -1189,6 +1195,9 @@ importers:
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
+      '@number0/iroh':
+        specifier: 2.0.0
+        version: 2.0.0
       '@t3tools/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira
@@ -1346,6 +1355,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/iroh':
+        specifier: workspace:*
+        version: link:../../packages/iroh
       '@t3tools/provider-testing':
         specifier: workspace:*
         version: link:../../packages/provider-testing
@@ -2086,6 +2098,19 @@ importers:
       '@effect/vitest':
         specifier: 4.2.0
         version: 4.2.0(patch_hash=ad2db0b4df808cf52800fb8320afbf7b7a008b16c9c5e3d19c97c489581b20c0)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(effect@4.2.2(patch_hash=e1da98d4a21fddb18e560660e7d9cfb450961e1d793f208221c610750111f453))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      vite-plus:
+        specifier: 1.12.0
+        version: 1.12.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.2)(@vitest/ui@5.1.2)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(yaml@2.9.0)
+
+  packages/iroh:
+    dependencies:
+      '@number0/iroh':
+        specifier: 2.0.0
+        version: 2.0.0
+    devDependencies:
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
@@ -6371,6 +6396,98 @@ packages:
     engines: {node: '>=18'}
     cpu: [x64]
     os: [win32]
+
+  '@number0/iroh-android-arm-eabi@2.0.0':
+    resolution: {integrity: sha512-E6J1EckNj8bZd3OoDt/gDxsxvYsHJm82Kr6c3GFPlqewJqh0mQQK6Tl9zbi3PosARJsN/TI7Jc8Xi5n2mpixow==}
+    engines: {node: '>= 10'}
+    cpu: [arm]
+    os: [android]
+
+  '@number0/iroh-android-arm64@2.0.0':
+    resolution: {integrity: sha512-a0XIEX4QqxwUspJTlZcJVtujhJqkgOcRZgBzbetJ5jEh9FI5lxkKwFamZs5Jk27oucfoO4zKEbC8TF8m6IVcdQ==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [android]
+
+  '@number0/iroh-darwin-arm64@2.0.0':
+    resolution: {integrity: sha512-eZcNuYuZutJgeRXCS+oSqpSv76xX6cABldooxsjMQX+hrS6PSwYsuE5Nr/fHA+FZaDZK+KGSMe2l8HVYbY1nkQ==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@number0/iroh-darwin-x64@2.0.0':
+    resolution: {integrity: sha512-+PJFyN3FafAR2gzBiHoQwppXO29uepSCeLSO0aBoVYJc2rDm/UciUhpQP6fB+dGs9zpzYRSLUDMcVijPUJwTdw==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [darwin]
+
+  '@number0/iroh-freebsd-arm64@2.0.0':
+    resolution: {integrity: sha512-+kJM1LwAiwLATP9RbqroQaFUjzK05ZpTfvRF/DLyK3Ws0R7wDzygVTJMxOEuFUwKT4jaW+tLyQyMrxhn0Msm1w==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [freebsd]
+
+  '@number0/iroh-freebsd-x64@2.0.0':
+    resolution: {integrity: sha512-/jiVmYEYWDewAmBnThR0DTptxF4jQ5CX0JugOymvumxWDuHgAxbaGEM/htDyv/OnVKqbuOssN8jnbERcEuhIbQ==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [freebsd]
+
+  '@number0/iroh-linux-arm-gnueabihf@2.0.0':
+    resolution: {integrity: sha512-wdDz1pXy36ZaNDaySdsdoImSDuiAgaaLnDglXYGLg7Z2s0T80jRtWdRGzQ/GDR4k2YuDpRhgqyJa3cqgDssBDw==}
+    engines: {node: '>= 10'}
+    cpu: [arm]
+    os: [linux]
+
+  '@number0/iroh-linux-arm-musleabihf@2.0.0':
+    resolution: {integrity: sha512-u7rHIEE+bzLLITIFrP7J5HwLzKMUVwyKZldEltjut8zF0FQIC9V8WeYbLc2YahbIJ1lPxm64kHmjE6hXB35Qzw==}
+    engines: {node: '>= 10'}
+    cpu: [arm]
+    os: [linux]
+
+  '@number0/iroh-linux-arm64-gnu@2.0.0':
+    resolution: {integrity: sha512-WIQjH59pbxBXgtM6ioD8wd6LrR5Z2UF9lm08j7nrOCddhlhK5ds1AXd/BjdisxVBnycLaK3i7rPbg3kF2+SSRg==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@number0/iroh-linux-arm64-musl@2.0.0':
+    resolution: {integrity: sha512-wm9aJ9X00xbrP7SO822vgHfC+ERxwefUCOX0rWK7vQ0iU2FzGWSLYtkfLHwSxSs8rfwz0iEuG7NjbxKxS7dxXQ==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@number0/iroh-linux-x64-gnu@2.0.0':
+    resolution: {integrity: sha512-N30Xdk9NDQ7enYgyK+cax3Ewe25hhRYK7FTubygIp/dTcqKUnIQVAdU4M7HBl9uERhGqaZg8qp9k6RvoKAqs1w==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@number0/iroh-linux-x64-musl@2.0.0':
+    resolution: {integrity: sha512-+Qf9a9rFuz0zdPk0LJlrSrqIYkX8Oic5kBgjniQ1ivbgKG2CL4NPI7Ai5K2jaDClNWqr8i6LNcfXJNsUSIAAJw==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@number0/iroh-win32-arm64-msvc@2.0.0':
+    resolution: {integrity: sha512-IEeVFuCfbCTRVaCUxzl5hxqyMDL4lXGakeIikM8HSiaTbf7QoKdkuWPSihQ5U4jElV24w5iE4SDUbOFfkHYGEg==}
+    engines: {node: '>= 10'}
+    cpu: [arm64]
+    os: [win32]
+
+  '@number0/iroh-win32-x64-msvc@2.0.0':
+    resolution: {integrity: sha512-pTSqsKQaL0YbqZ1E6jpjH3nMu4oAvv2A3490u1nIzxZlJCtVEBcqci1GGUYoI1HBRDIQu5IboRogY5c++e+bbg==}
+    engines: {node: '>= 10'}
+    cpu: [x64]
+    os: [win32]
+
+  '@number0/iroh@2.0.0':
+    resolution: {integrity: sha512-j5sVU1QjjbNFsR5R6S+Fx7ekbdqTTRI26857P46m7fz1nmzwe/JwhAWoJS17xVPzyq1rzlqdBQSbdsLCmjoPCA==}
+    engines: {node: '>= 20.3.0'}
 
   '@opencode-ai/sdk@1.15.13':
     resolution: {integrity: sha512-4TwojIoQ8EG6/mVBuUVYZXiFcwNmiiytEnjnvyuvSJjGwFIlw2YIBFxtSVC3FbwwbwHT63teh1RHiQUUC4U5xw==}
@@ -19626,6 +19743,65 @@ snapshots:
   '@noxcturnal/noxcturnal-win32-x64-msvc@0.1.14':
     optional: true
 
+  '@number0/iroh-android-arm-eabi@2.0.0':
+    optional: true
+
+  '@number0/iroh-android-arm64@2.0.0':
+    optional: true
+
+  '@number0/iroh-darwin-arm64@2.0.0':
+    optional: true
+
+  '@number0/iroh-darwin-x64@2.0.0':
+    optional: true
+
+  '@number0/iroh-freebsd-arm64@2.0.0':
+    optional: true
+
+  '@number0/iroh-freebsd-x64@2.0.0':
+    optional: true
+
+  '@number0/iroh-linux-arm-gnueabihf@2.0.0':
+    optional: true
+
+  '@number0/iroh-linux-arm-musleabihf@2.0.0':
+    optional: true
+
+  '@number0/iroh-linux-arm64-gnu@2.0.0':
+    optional: true
+
+  '@number0/iroh-linux-arm64-musl@2.0.0':
+    optional: true
+
+  '@number0/iroh-linux-x64-gnu@2.0.0':
+    optional: true
+
+  '@number0/iroh-linux-x64-musl@2.0.0':
+    optional: true
+
+  '@number0/iroh-win32-arm64-msvc@2.0.0':
+    optional: true
+
+  '@number0/iroh-win32-x64-msvc@2.0.0':
+    optional: true
+
+  '@number0/iroh@2.0.0':
+    optionalDependencies:
+      '@number0/iroh-android-arm-eabi': 2.0.0
+      '@number0/iroh-android-arm64': 2.0.0
+      '@number0/iroh-darwin-arm64': 2.0.0
+      '@number0/iroh-darwin-x64': 2.0.0
+      '@number0/iroh-freebsd-arm64': 2.0.0
+      '@number0/iroh-freebsd-x64': 2.0.0
+      '@number0/iroh-linux-arm-gnueabihf': 2.0.0
+      '@number0/iroh-linux-arm-musleabihf': 2.0.0
+      '@number0/iroh-linux-arm64-gnu': 2.0.0
+      '@number0/iroh-linux-arm64-musl': 2.0.0
+      '@number0/iroh-linux-x64-gnu': 2.0.0
+      '@number0/iroh-linux-x64-musl': 2.0.0
+      '@number0/iroh-win32-arm64-msvc': 2.0.0
+      '@number0/iroh-win32-x64-msvc': 2.0.0
+
   '@opencode-ai/sdk@1.15.13(patch_hash=8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4)':
     dependencies:
       cross-spawn: 7.0.6
@@ -27209,7 +27385,7 @@ snapshots:
       - '@types/react'
       - oxc-parser
 
-  nitro-ui-cli@0.6.1(patch_hash=09b0db0e69af859c6ad78f54552a1ecc40fa8926872911db771d02298eba1fcc)(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0):
+  nitro-ui-cli@0.6.1(patch_hash=06d44baa3cdecbba84d64b29dea19fbe751b491e7b35da1b36e82c89a313bd5d)(@oxc-project/types@0.161.0)(@types/react@19.3.0)(oxc-parser@0.161.0):
     dependencies:
       nitro-core: 1.0.0-alpha.nightly.137.gd4793c40b8b8
       nitro-hermes: 0.6.1

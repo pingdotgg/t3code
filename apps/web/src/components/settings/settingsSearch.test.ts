@@ -174,6 +174,7 @@ describe("searchSettings", () => {
       "auto-settle-merged-threads",
       "days-before-auto-settle",
       "linked-environments",
+      "iroh-connections",
       "agent-feedback",
       "fold-background-updates",
     ]);

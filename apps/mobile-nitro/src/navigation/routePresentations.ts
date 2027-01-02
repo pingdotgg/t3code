@@ -64,6 +64,7 @@ const presentations: Partial<Record<keyof TabStackRoutes | keyof SettingsRoutes,
   ImagePreview: modal,
   VoiceModels: sheet(0.75),
   CloudVoice: fitted(0.75, 1),
+  IrohTunnelLink: fitted(0.5, 1),
   // A long form, so it opens at full height.
   McpServer: fitted(1),
   SourceControlCredential: fitted(1),

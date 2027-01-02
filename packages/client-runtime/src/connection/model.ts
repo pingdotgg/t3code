@@ -59,6 +59,16 @@ export type PersistedConnectionTarget = typeof PersistedConnectionTarget.Type;
 
 export type NetworkStatus = "unknown" | "offline" | "online";
 
+export type ConnectionRouteKind =
+  | "relay"
+  | "loopback"
+  | "lan"
+  | "tailnet"
+  | "vpn"
+  | "iroh"
+  | "public"
+  | "ssh";
+
 export const ConnectionTransientReason = Schema.Literals([
   "network",
   "timeout",
@@ -179,6 +189,8 @@ export interface PreparedConnection {
   readonly socketHeaders?: Readonly<Record<string, string>>;
   readonly httpAuthorization: PreparedHttpAuthorization | null;
   readonly target: ConnectionTarget;
+  /** The saved route kind that produced this connection, before any local forward. */
+  readonly routeKind?: ConnectionRouteKind;
   /** What the server said about itself while this connection was prepared. */
   readonly descriptor?: ExecutionEnvironmentDescriptor;
 }

@@ -19,6 +19,7 @@ import type * as Socket from "effect/socket/Socket";
 
 import { authenticateMediaRequest } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
+import * as IrohHost from "../iroh/IrohHost.ts";
 import { requestUrl } from "../requestUrl.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 
@@ -83,6 +84,7 @@ export class PreviewTunnel extends Context.Service<
 const make = Effect.gen(function* () {
   const serverSettings = yield* ServerSettingsService;
   const managedPolicy = serverSettings.managedPolicy;
+  const host = yield* Effect.serviceOption(IrohHost.IrohHost);
   const allowedBy = (settings: { readonly enablePreviewTunnel: boolean }) =>
     allowsPreviewTunnel({ settings, managedPolicy });
   // Unreadable settings fail closed: the tunnel is raw TCP into the host.
@@ -111,7 +113,7 @@ const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({ port });
       if (!(yield* enabled)) return yield* new PreviewTunnelDisabledError();
       // Tunnelling to this server would hand the page an unauthenticated loopback client.
-      if (port === servedPort) {
+      if (port === servedPort || Option.exists(host, (iroh) => iroh.ownsPort(port))) {
         return yield* new PreviewTunnelPortRefusedError({ port });
       }
       return yield* dial("127.0.0.1", port).pipe(

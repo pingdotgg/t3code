@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingAppLink, readPairingAppLink, resolveRemotePairingTarget } from "./remote.ts";
+import {
+  buildPairingAppLink,
+  readPairingAppLink,
+  RemotePairingCodeMissingError,
+  RemotePairingTokenMissingError,
+  RemotePairingUrlInvalidError,
+  resolveRemotePairingTarget,
+} from "./remote.ts";
+
+const IROH_ENDPOINT_ID = "ab".repeat(32);
 
 describe("remote", () => {
   it("derives backend urls and token from a pairing url", () => {
@@ -80,5 +89,69 @@ describe("remote", () => {
     expect(
       readPairingAppLink(`https://pair?pairingUrl=${encodeURIComponent(pairingUrl)}`),
     ).toBeNull();
+  });
+
+  it("resolves bare and app-link iroh pairing URLs without keeping path or token", () => {
+    const relay = "https://relay.example.com/";
+    const upperId = IROH_ENDPOINT_ID.toUpperCase();
+    const bare = `iroh://${upperId}/pair?relay=${encodeURIComponent(relay)}#token=iroh-secret`;
+    const expectedBase = `iroh://${IROH_ENDPOINT_ID}/?relay=${encodeURIComponent(relay)}`;
+    expect(resolveRemotePairingTarget({ pairingUrl: bare })).toEqual({
+      credential: "iroh-secret",
+      httpBaseUrl: expectedBase,
+      wsBaseUrl: expectedBase,
+    });
+    expect(resolveRemotePairingTarget({ pairingUrl: buildPairingAppLink(bare) })).toEqual({
+      credential: "iroh-secret",
+      httpBaseUrl: expectedBase,
+      wsBaseUrl: expectedBase,
+    });
+    expect(
+      resolveRemotePairingTarget({
+        pairingUrl: buildPairingAppLink(bare).replace("t3code:", "t3code-dev:"),
+      }),
+    ).toEqual({
+      credential: "iroh-secret",
+      httpBaseUrl: expectedBase,
+      wsBaseUrl: expectedBase,
+    });
+    expect(
+      resolveRemotePairingTarget({
+        pairingUrl: `iroh://${IROH_ENDPOINT_ID}/pair?token=query-secret`,
+      }),
+    ).toEqual({
+      credential: "query-secret",
+      httpBaseUrl: `iroh://${IROH_ENDPOINT_ID}/`,
+      wsBaseUrl: `iroh://${IROH_ENDPOINT_ID}/`,
+    });
+    expect(
+      resolveRemotePairingTarget({
+        host: `iroh://${IROH_ENDPOINT_ID}/?relay=${encodeURIComponent(relay)}`,
+        pairingCode: "manual-code",
+      }),
+    ).toEqual({
+      credential: "manual-code",
+      httpBaseUrl: expectedBase,
+      wsBaseUrl: expectedBase,
+    });
+  });
+
+  it("keeps t3code:// unchanged for non-iroh links and rejects incomplete iroh targets", () => {
+    expect(() =>
+      resolveRemotePairingTarget({
+        pairingUrl: buildPairingAppLink("https://vps.example.com/pair#token=ABC123"),
+      }),
+    ).toThrow(RemotePairingUrlInvalidError);
+    expect(() =>
+      resolveRemotePairingTarget({
+        pairingUrl: `iroh://${IROH_ENDPOINT_ID}/pair`,
+      }),
+    ).toThrow(RemotePairingTokenMissingError);
+    expect(() =>
+      resolveRemotePairingTarget({
+        host: `iroh://${IROH_ENDPOINT_ID}/`,
+        pairingCode: "",
+      }),
+    ).toThrow(RemotePairingCodeMissingError);
   });
 });

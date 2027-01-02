@@ -4,6 +4,7 @@ import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type DesktopBridge,
   type DesktopEnvironmentBootstrap,
+  type DesktopIrohResolveFailure,
   type DesktopSshEnvironmentBootstrap,
   type DesktopSshEnvironmentTarget,
 } from "@t3tools/contracts/ipc";
@@ -23,6 +24,7 @@ import {
   canRetainCachedPlatformRegistrationAfterRefreshFailure,
   canReuseCachedPlatformRegistration,
   isRejectedSecondaryBootstrap,
+  makeIrohGateway,
   nextRejectedSecondaryBootstrap,
   prepareDesktopSshEnvironment,
   provisionDesktopSshEnvironment,
@@ -558,6 +560,69 @@ describe("desktop primary bearer refresh", () => {
       yield* Fiber.interrupt(pending);
 
       expect(signal.aborted).toBe(true);
+    }),
+  );
+});
+
+function irohBridge(
+  resolveIroh: DesktopBridge["resolveIroh"],
+): NonNullable<ReturnType<typeof makeIrohGateway>> {
+  const gateway = makeIrohGateway({ resolveIroh } as unknown as DesktopBridge);
+  expect(gateway).not.toBeNull();
+  return gateway!;
+}
+
+describe("iroh gateway", () => {
+  it("offers no gateway to a browser or to a desktop shell without resolveIroh", () => {
+    const oldShell = { getClientPlatform: () => "linux" } as unknown as DesktopBridge;
+    expect(makeIrohGateway(undefined)).toBeNull();
+    expect(makeIrohGateway(oldShell)).toBeNull();
+  });
+
+  const failures: ReadonlyArray<{
+    readonly failure: DesktopIrohResolveFailure;
+    readonly error: Record<string, unknown>;
+  }> = [
+    {
+      failure: { reason: "unsupported", detail: "no addon" },
+      error: { _tag: "ConnectionBlockedError", reason: "unsupported", hop: "device" },
+    },
+    {
+      failure: { reason: "invalid", detail: "not iroh" },
+      error: { _tag: "ConnectionBlockedError", reason: "configuration" },
+    },
+    {
+      failure: { reason: "unreachable", detail: "listen EADDRINUSE" },
+      error: {
+        _tag: "ConnectionTransientError",
+        reason: "remote-unavailable",
+        detail: "Could not reach the machine over iroh: listen EADDRINUSE",
+      },
+    },
+  ];
+
+  it.effect.each(failures)("maps a $failure.reason result from the shell", (row) =>
+    Effect.gen(function* () {
+      const gateway = irohBridge(async () => row.failure);
+      const error = yield* gateway.resolve("iroh://abc/").pipe(Effect.flip);
+      expect(error).toMatchObject(row.error);
+    }),
+  );
+
+  it.effect("returns the loopback URLs, and gives up when the shell never answers", () =>
+    Effect.gen(function* () {
+      const urls = { httpBaseUrl: "http://127.0.0.1:41000/", wsBaseUrl: "ws://127.0.0.1:41000/" };
+      expect(yield* irohBridge(async () => urls).resolve("iroh://abc/")).toEqual(urls);
+
+      const silent = irohBridge(() => new Promise<never>(() => {}));
+      const pending = yield* Effect.forkChild(silent.resolve("iroh://abc/"), {
+        startImmediately: true,
+      });
+      yield* TestClock.adjust(Duration.seconds(11));
+      expect(yield* Fiber.join(pending).pipe(Effect.flip)).toMatchObject({
+        _tag: "ConnectionTransientError",
+        reason: "timeout",
+      });
     }),
   );
 });

@@ -146,6 +146,22 @@ export const NITRO_LICENSES: ReadonlyArray<LicenseEntry> = [
     noticeText: mitNotice("Copyright (c) Mitchell Hashimoto"),
   },
   {
+    key: "iroh-ffi@2.0.0",
+    name: "iroh (iroh-ffi)",
+    version: "2.0.0",
+    license: "MIT",
+    source: "https://github.com/n0-computer/iroh-ffi",
+    noticeText: mitNotice("Copyright 2025 N0, INC."),
+  },
+  {
+    key: "jna@5.17.0",
+    name: "Java Native Access (JNA, Android)",
+    version: "5.17.0",
+    license: "Apache-2.0",
+    source: "https://github.com/java-native-access/jna",
+    noticeText: apacheNotice("Copyright (c) 2007-2015 Timothy Wall, All Rights Reserved"),
+  },
+  {
     key: "gt-i18n",
     name: "gt-i18n",
     version: "12.x",

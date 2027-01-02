@@ -25,6 +25,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { SettingsScreen } from "../settings/components/SettingsScreen";
 import { AppText as Text, AppTextInput, type AppTextInputProps } from "../../components/ui/AppText";
 import { FrostedCutout } from "../../components/ui/FrostedCutout";
+import { parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -149,7 +150,11 @@ function PairingForm({
   };
 
   const handleHostChange = (value: string) => {
-    if (!fillFromPairingLink(value)) setHostInput(value);
+    if (!fillFromPairingLink(value)) {
+      setHostInput(value);
+      // An earlier link's code belongs to another machine.
+      if (parseIrohUrl(value) !== null) setCodeInput("");
+    }
     clearError();
   };
 
@@ -335,6 +340,31 @@ function PairingForm({
                 (linked
                   ? gt`Create a pairing code on ${{ environment: linked.label }}, in its Settings → Sharing & access or with \`t3 auth pairing create\`, and enter it here.`
                   : gt`For machines on your local network or tailnet. The machine keeps its own provider credentials.`)}
+            </Text>
+          </View>
+
+          <View collapsable={false} className="gap-2">
+            <Text className="px-4 text-sm font-t3-medium text-foreground-muted">
+              {gt`Or paste an Iroh tunnel link`}
+            </Text>
+            <View
+              collapsable={false}
+              className="overflow-hidden rounded-[26px] border-continuous border bg-grouped-card"
+            >
+              <PairingInputRow
+                label={gt`Link`}
+                keyboardType="url"
+                placeholder={gt`Paste the iroh tunnel link`}
+                value={hostInput}
+                onChangeText={handleHostChange}
+                returnKeyType="go"
+                onSubmitEditing={() => {
+                  if (!connectDisabled) void handleSubmit();
+                }}
+              />
+            </View>
+            <Text className="px-4 text-sm leading-normal text-foreground-muted">
+              {gt`On the other machine: Settings → Sharing & access → Iroh tunnel → Show link.`}
             </Text>
           </View>
 

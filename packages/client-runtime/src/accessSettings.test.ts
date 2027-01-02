@@ -16,6 +16,7 @@ import { mSource } from "gt-i18n";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  accessSettingOffQuestion,
   accessSettingTarget,
   type AccessSettingsEnvironment,
   createAccessSettingsAtom,
@@ -236,7 +237,10 @@ describe("the managed tunnel", () => {
     ),
   });
   const use = (active: ConnectionRoute, ...others: ReadonlyArray<ConnectionRoute>) =>
-    tunnelUse({ ...active, enabled: true, alternateRoutes: others }, active);
+    tunnelUse(
+      { ...active, enabled: true, alternateRoutes: others },
+      { target: active.target, httpBaseUrl: "http://192.168.1.20:3773" },
+    );
   const settings = (
     connection: AccessSettingsEnvironment["connection"],
     publishAgentActivity: boolean,
@@ -264,7 +268,11 @@ describe("the managed tunnel", () => {
     expect(use(paired, relay).needsTunnel).toBe(false);
     expect(use(learned, relay, paired).needsTunnel).toBe(false);
     expect(use(learned, relay).needsTunnel).toBe(true);
-    expect(use(relay, paired)).toEqual({ throughTunnel: true, needsTunnel: true });
+    expect(use(relay, paired)).toEqual({
+      throughIroh: false,
+      throughTunnel: true,
+      needsTunnel: true,
+    });
 
     const admin = [...PHONE, AuthRelayConfigureScope];
     expect(tunnelOffQuestion([settings(use(paired, relay), false, admin)], mSource)).toBeNull();
@@ -279,5 +287,65 @@ describe("the managed tunnel", () => {
       accessSettingTarget("tunnel", settings(use(relay), publish, admin))?.blocked.off;
     expect(off(true)).toBe("Turn off Agent activity first");
     expect(off(false)).toBeNull();
+  });
+});
+
+describe("iroh connections", () => {
+  const entry = (
+    config: {
+      readonly on: boolean;
+      readonly supported?: boolean;
+      readonly clients?: ReadonlyArray<"desktop" | "remote">;
+    },
+    httpBaseUrl = "http://192.168.1.20:3773",
+    routeKind?: "iroh",
+  ): AccessSettingsEnvironment => {
+    const target = new BearerConnectionTarget({
+      environmentId: EnvironmentId.make("mini"),
+      label: "mini",
+      connectionId: "paired",
+    });
+    return {
+      environment: environment("mini"),
+      config: {
+        environment: { capabilities: { irohSetting: config.supported ?? true } },
+        settings: { irohEnabled: config.on },
+        ...(config.clients === undefined
+          ? {}
+          : {
+              managedPolicy: {
+                organization: "Example Corp",
+                lockedSettings: [],
+                limits: { clients: config.clients },
+              },
+            }),
+      } as unknown as AccessSettingsEnvironment["config"],
+      link: null,
+      linkPending: false,
+      linkFailure: null,
+      relayProviderKind: undefined,
+      connection: tunnelUse(
+        { target, profile: Option.none(), enabled: true, alternateRoutes: [] },
+        { target, httpBaseUrl, ...(routeKind === undefined ? {} : { routeKind }) },
+      ),
+    };
+  };
+
+  it("needs no T3 Connect, and is hidden on a server without it", () => {
+    expect(accessSettingTarget("iroh", entry({ on: true }))).toMatchObject({
+      on: true,
+      blocked: { on: null, off: null },
+    });
+    expect(accessSettingTarget("iroh", entry({ on: true, supported: false }))).toBeNull();
+    const locked = accessSettingTarget("iroh", entry({ on: false, clients: ["desktop"] }));
+    expect(mSource(locked?.blocked.on ?? "")).toBe("Managed by Example Corp.");
+  });
+
+  it("asks before this device cuts itself off, in the app or through t3 iroh connect", () => {
+    const question = (...connection: [string?, "iroh"?]) =>
+      accessSettingOffQuestion("iroh", [entry({ on: true }, ...connection)], mSource);
+    expect(question()).toBeNull();
+    expect(question("http://127.0.0.1:41000/", "iroh")?.message).toContain("connected to mini");
+    expect(question("http://0123456789abcdef.localhost:25235/")).not.toBeNull();
   });
 });

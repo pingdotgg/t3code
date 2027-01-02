@@ -39,6 +39,7 @@ plist["AvailableLibraries"] = [library for library in plist["AvailableLibraries"
 with open(sys.argv[1], "wb") as file:
     plistlib.dump(plist, file)
 ' "$scratch/ios/ghostty-vt.xcframework/Info.plist"
+  bash "$module/scripts/nest-module-maps.sh" "$scratch/ios/ghostty-vt.xcframework"
   diff -r "$scratch/ios/ghostty-vt.xcframework" "$module/Vendor/libghostty-vt/ghostty-vt.xcframework" ||
     differs "$module/Vendor/libghostty-vt" "Run scripts/vendor-libghostty-vt-ios.sh."
 

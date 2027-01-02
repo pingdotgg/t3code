@@ -5,6 +5,10 @@ import {
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import {
+  makeMobileIrohGateway,
+  type NativeIroh,
+} from "@t3tools/client-runtime/mobile-iroh-gateway";
+import {
   managedRelayCredentialWakeups,
   managedRelaySessionAtom,
 } from "@t3tools/client-runtime/relay";
@@ -17,9 +21,10 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { requireOptionalNativeModule } from "expo";
 import Constants from "expo-constants";
 import * as Network from "expo-network";
-import { AppState } from "react-native";
+import { AppState, Platform } from "react-native";
 
 import { authClientMetadata } from "../lib/authClientMetadata";
 import * as Runtime from "../lib/runtime";
@@ -30,6 +35,12 @@ import { appState } from "./background-activity";
 import * as EnvironmentOwnedDataCleanup from "./environment-owned-data-cleanup";
 import { createMobileNetworkState } from "./network-state";
 import * as ConnectionStorage from "./storage";
+
+const irohGateway = makeMobileIrohGateway(
+  requireOptionalNativeModule<NativeIroh>("T3Iroh"),
+  // Android's address is LOCAL_HOST in IrohForwards.kt, which says why.
+  Platform.OS === "android" ? "127.84.3.1" : "127.0.0.1",
+);
 
 const mobileNetworkState = createMobileNetworkState({
   getNetworkState: () => Network.getNetworkStateAsync(),
@@ -70,6 +81,21 @@ const layerWakeups = Wakeups.layer({
     { concurrency: "unbounded" },
   ),
 });
+
+/** Without this iroh keeps its old network paths, on Android above all. */
+const layerIrohNetworkChanges = Layer.effectDiscard(
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (!irohGateway) return [];
+      const network = Network.addNetworkStateListener(irohGateway.networkChange);
+      const app = AppState.addEventListener("change", (state) => {
+        if (state === "active") irohGateway.networkChange();
+      });
+      return [() => network.remove(), () => app.remove()];
+    }),
+    (stops) => Effect.sync(() => stops.forEach((stop) => stop())),
+  ),
+);
 
 const layerCapabilities = Layer.effectContext(
   Effect.gen(function* () {
@@ -121,6 +147,7 @@ const layerCapabilities = Layer.effectContext(
           bearerToken: Effect.succeedNone,
         }),
       ),
+      Context.add(ClientCapabilities.IrohGateway, irohGateway),
       Context.add(ClientCapabilities.AnalyticsDevice, {
         id: storage.loadOrCreateAnalyticsDeviceId.pipe(Effect.option),
       }),
@@ -207,6 +234,7 @@ export const layer: Layer.Layer<
   Runtime.layer,
   layerConnectivity,
   layerWakeups,
+  layerIrohNetworkChanges,
   layerProvidedCapabilities,
   layerPlatformConnectionSource,
   EnvironmentOwnedDataCleanup.layer,

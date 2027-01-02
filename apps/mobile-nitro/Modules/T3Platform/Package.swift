@@ -38,12 +38,13 @@ func userHeaderSearchPaths(relativeTo targetPath: String) -> [CXXSetting] {
 // Bare-host integration. Nitrogen generates the bindings; this manifest owns the targets.
 let package = Package(
   name: name,
-  platforms: [.iOS(.v16), .macOS(.v13)],
+  platforms: [.iOS("17.5"), .macOS("14.5")],
   products: [
     .library(name: name, targets: ["\(name)Cxx", name, "\(name)SwiftBridge"])
   ],
   dependencies: [
-    .package(path: "../nitro-core")
+    .package(path: "../nitro-core"),
+    .package(url: "https://github.com/n0-computer/iroh-ffi.git", exact: "2.0.0"),
   ],
   targets: [
     .target(
@@ -63,7 +64,10 @@ let package = Package(
     ),
     .target(
       name: name,
-      dependencies: [.target(name: "\(name)AppleCxx")] + nitroDependencies,
+      dependencies: [
+        .target(name: "\(name)AppleCxx"),
+        .product(name: "IrohLib", package: "iroh-ffi"),
+      ] + nitroDependencies,
       path: ".",
       exclude: excludes(in: ".", keeping: swiftSources),
       sources: swiftSources,

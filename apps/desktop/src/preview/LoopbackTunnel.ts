@@ -8,6 +8,7 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { DesktopPortForward, DesktopPreviewTunnelAccessRequest } from "@t3tools/contracts/ipc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isIrohLocalHost } from "@t3tools/shared/irohUrl";
 import * as NetService from "@t3tools/shared/Net";
 import type * as Arr from "effect/Array";
 import * as Context from "effect/Context";
@@ -122,10 +123,17 @@ const readSocksRequest = Effect.fn("LoopbackTunnel.readSocksRequest")(function* 
   }
 });
 
+/** Node asks the system to resolve `*.localhost`, which not every system does. It sends no cookies. */
+const nodeUrl = (tunnelUrl: string) => {
+  const url = new URL(tunnelUrl);
+  if (isIrohLocalHost(url.hostname)) url.hostname = "127.0.0.1";
+  return url;
+};
+
 // Over an SSH forward the environment's own origin is a loopback port here, and signed asset
 // URLs point at it. That port is the environment, not one of its loopback servers.
 const tunnelEndpoint = (tunnelUrl: string) => {
-  const url = new URL(tunnelUrl);
+  const url = nodeUrl(tunnelUrl);
   return {
     host: url.hostname.replace(/^\[|\]$/g, ""),
     port: Number(url.port || (url.protocol === "wss:" ? 443 : 80)),
@@ -153,7 +161,7 @@ const dialDestination = Effect.fn("LoopbackTunnel.dialDestination")(function* (
     });
     return { pull: yield* Socket.readerBytes(endpoint), writer: yield* endpoint.writer };
   }
-  const url = new URL(tunnelUrl);
+  const url = nodeUrl(tunnelUrl);
   url.searchParams.set("port", String(port));
   const tunnel = yield* Effect.acquireRelease(
     Effect.sync(() => {

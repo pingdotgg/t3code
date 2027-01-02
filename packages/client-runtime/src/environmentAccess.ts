@@ -25,6 +25,7 @@ import type { AdvertisedEndpoint } from "@t3tools/contracts/remoteAccess";
 import type { ServerDirectEndpoint } from "@t3tools/contracts/server";
 import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
+import { formatIrohUrl, irohOrigin, parseIrohUrl } from "@t3tools/shared/irohUrl";
 import { setPairingTokenOnUrl } from "@t3tools/shared/remote";
 import { parseUrl } from "@t3tools/shared/url";
 import { sessionPermissionsUnavailableMessage } from "@t3tools/shared/authScopeOptions";
@@ -35,6 +36,7 @@ import type { ConnectionCatalogEntry } from "./connection/catalog.ts";
 import type { PreparedConnection } from "./connection/model.ts";
 import {
   addressLabelText,
+  connectionRouteId,
   connectionRoutes,
   directAddressKind,
   isLearned,
@@ -433,9 +435,13 @@ export function endpointDefaultPreferenceKey(endpoint: AdvertisedEndpoint): stri
   }
 
   let scheme = "unknown";
-  try {
-    scheme = new URL(endpoint.httpBaseUrl).protocol.replace(/:$/u, "");
-  } catch {}
+  if (parseIrohUrl(endpoint.httpBaseUrl) !== null) {
+    scheme = "iroh";
+  } else {
+    try {
+      scheme = new URL(endpoint.httpBaseUrl).protocol.replace(/:$/u, "");
+    } catch {}
+  }
 
   return `${endpoint.provider.id}:${endpoint.reachability}:${scheme}:${endpoint.label}`;
 }
@@ -455,6 +461,11 @@ export function selectPairingEndpoint(
   }
   return (
     availableEndpoints.find((endpoint) => endpoint.isDefault) ??
+    // Browsers cannot open an iroh link, so it is the default only when nothing else is.
+    availableEndpoints.find(
+      (endpoint) =>
+        endpoint.reachability !== "loopback" && parseIrohUrl(endpoint.httpBaseUrl) === null,
+    ) ??
     availableEndpoints.find((endpoint) => endpoint.reachability !== "loopback") ??
     availableEndpoints.find((endpoint) => endpoint.compatibility.hostedHttpsApp === "compatible") ??
     null
@@ -462,6 +473,13 @@ export function selectPairingEndpoint(
 }
 
 export function resolveDirectPairingUrl(endpointUrl: string, credential: string): string {
+  const iroh = parseIrohUrl(endpointUrl);
+  if (iroh !== null) {
+    const query =
+      iroh.relayUrl === undefined ? "" : `?${new URLSearchParams([["relay", iroh.relayUrl]])}`;
+    const hash = new URLSearchParams([["token", credential]]).toString();
+    return `${irohOrigin(iroh)}/pair${query}#${hash}`;
+  }
   const url = new URL(endpointUrl);
   url.pathname = "/pair";
   return setPairingTokenOnUrl(url, credential).toString();
@@ -473,7 +491,7 @@ export function resolveHostedPairingUrl(
   credential: string,
   hostedAppUrl: string,
 ): string | null {
-  if (new URL(endpointUrl).protocol !== "https:") {
+  if (parseIrohUrl(endpointUrl) !== null || new URL(endpointUrl).protocol !== "https:") {
     return null;
   }
   const url = new URL("/pair", hostedAppUrl);
@@ -531,6 +549,9 @@ export function isHostedAppPairingUrl(value: string): boolean {
 function endpointShareHint(endpoint: AdvertisedEndpoint, url: string, resolve: M): string {
   if (isHostedAppPairingUrl(url)) {
     return resolve(msg("Opens the hosted app, no install needed"));
+  }
+  if (parseIrohUrl(endpoint.httpBaseUrl) !== null) {
+    return resolve(msg("The T3 Code app, on any network"));
   }
   switch (endpoint.reachability) {
     case "lan":
@@ -618,18 +639,32 @@ export function connectedPairingEndpoints(
   const { prepared } = input;
   const hostOnlyOrigin = parseUrl(input.hostOnlyHttpBaseUrl ?? "")?.origin;
   const reported = input.directEndpoints ?? [];
+  const savedRoutes = connectionRoutes(input.entry);
+  const activeRoute =
+    prepared === null
+      ? undefined
+      : savedRoutes.find(
+          (route) => connectionRouteId(route.target) === connectionRouteId(prepared.target),
+        );
+  const activeRouteUrl = activeRoute === undefined ? null : routeHttpBaseUrl(activeRoute);
+  const preparedUrl =
+    prepared === null
+      ? null
+      : activeRouteUrl !== null && parseIrohUrl(activeRouteUrl) !== null
+        ? activeRouteUrl
+        : prepared.httpBaseUrl;
   const candidates = [
-    ...(prepared === null
+    ...(prepared === null || preparedUrl === null
       ? []
       : [
           {
-            httpBaseUrl: prepared.httpBaseUrl,
+            httpBaseUrl: preparedUrl,
             relay: prepared.target._tag === "RelayConnectionTarget",
           },
         ]),
     ...reported.map(({ httpBaseUrl }) => ({ httpBaseUrl, relay: false })),
     // Learned routes repeat what the server reported, possibly on a network it has since left.
-    ...connectionRoutes(input.entry).flatMap((route) => {
+    ...savedRoutes.flatMap((route) => {
       const httpBaseUrl = isLearned(route) ? null : routeHttpBaseUrl(route);
       return httpBaseUrl === null ? [] : [{ httpBaseUrl, relay: false }];
     }),
@@ -644,6 +679,27 @@ export function connectedPairingEndpoints(
   );
   const endpoints = new Map<string, AdvertisedEndpoint>();
   for (const { httpBaseUrl, relay } of candidates) {
+    const iroh = parseIrohUrl(httpBaseUrl);
+    if (iroh !== null) {
+      const origin = irohOrigin(iroh);
+      if (endpoints.has(origin)) continue;
+      const formatted = formatIrohUrl(iroh);
+      endpoints.set(origin, {
+        id: `connected:${origin}`,
+        label: "Iroh",
+        provider: { id: "connected", label: "connected", kind: "core", isAddon: false },
+        httpBaseUrl: formatted,
+        wsBaseUrl: formatted,
+        reachability: "public",
+        compatibility: {
+          hostedHttpsApp: "unknown",
+          desktopApp: "compatible",
+        },
+        source: "server",
+        status: "available",
+      });
+      continue;
+    }
     const url = parseUrl(httpBaseUrl);
     if (url === null || endpoints.has(url.origin) || !namesThisMachineElsewhere(url)) continue;
     if (url.origin === hostOnlyOrigin) continue;
@@ -655,7 +711,12 @@ export function connectedPairingEndpoints(
         label: relay ? T3_CONNECT_NAME : addressLabelText(kind, httpBaseUrl, resolve),
         provider: { id: "connected", label: "connected", kind: "core", isAddon: false },
         httpBaseUrl,
-        reachability: kind === "tailnet" || kind === "vpn" ? "private-network" : kind,
+        reachability:
+          kind === "tailnet" || kind === "vpn"
+            ? "private-network"
+            : kind === "iroh"
+              ? "public"
+              : kind,
         ...(url.protocol === "https:" ? { hostedHttpsCompatibility: "compatible" as const } : {}),
         source: "server",
       }),

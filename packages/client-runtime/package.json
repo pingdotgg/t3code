@@ -18,6 +18,7 @@
     "./cloud-link": "./src/cloudLink.ts",
     "./t3-connect-state": "./src/t3ConnectState.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
+    "./mobile-iroh-gateway": "./src/mobileIrohGateway.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./browser-address-edit": "./src/browserAddressEdit.ts",
     "./list-format": "./src/listFormat.ts",
