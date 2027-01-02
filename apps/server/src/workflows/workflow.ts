@@ -5,6 +5,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
@@ -80,6 +81,10 @@ export class RunContext extends Context.Service<
     readonly forStep: (name: string) => Context.Context<InStep>;
     /** The steps running now, which a cancelled run's cleanup waits for. */
     readonly inFlight: InFlight;
+    /** Opened once the wake of the wait with this token is stored, by that token. */
+    readonly listening: Map<string, Latch.Latch>;
+    /** The waits of this pass that are parked beside its steps, and whether it is suspending. */
+    readonly parked: { readonly waits: Set<object>; suspending: boolean };
     /** Have the engine see the agent turn behind the open wait `wait` through, and wake it. */
     readonly watchTurn: (wait: string) => Effect.Effect<void>;
     /** Queue the wait `name` for a place in `pool`, which wakes it once it has one. */
@@ -377,6 +382,110 @@ const stepAs = <A, I, X, E>(
     );
   });
 
+const QUIET_LOOK = Duration.millis(100);
+
+/**
+ * Awaits `deferred` without touching any step running beside it. Awaited in the body, its
+ * completion would interrupt the whole pass and replay it, and those steps would start again.
+ * Awaited in an activity, it only wakes the run once the run is suspended, so until then `told`
+ * lets this branch go on by itself. With nothing but such waits left, the run suspends.
+ */
+const awaitBeside = <S extends Schema.Top>(
+  run: RunContext["Service"],
+  deferred: DurableDeferred.DurableDeferred<S>,
+  told: (
+    stored: Effect.Effect<Option.Option<S["Type"]>, never, WorkflowEngine.WorkflowInstance>,
+  ) => Effect.Effect<S["Type"], never, WorkflowEngine.WorkflowInstance>,
+) =>
+  Effect.flatMap(WorkflowEngine.WorkflowInstance, (pass) => {
+    const { parked } = run;
+    const self = {};
+    let live = true;
+    const nothingRuns = () => live && pass.activityState.count <= parked.waits.size;
+    // Decided once for all the waits: one told after that suspends too, and goes on in the replay.
+    // Let on alone, it could start a long step while the waits beside it no longer listen.
+    const quiet = Effect.gen(function* () {
+      // A branch between two steps has nothing running for a moment.
+      if (nothingRuns()) yield* Effect.yieldNow;
+      if (nothingRuns()) parked.suspending = true;
+      return parked.suspending;
+    });
+    const untilQuiet = Effect.gen(function* () {
+      while (!(yield* quiet)) {
+        // A step says when it is over. Only what is short, as storing its result, is looked for.
+        if (run.inFlight.busy(run.runId)) yield* run.inFlight.settled(run.runId);
+        else yield* Effect.sleep(QUIET_LOOK);
+      }
+    });
+    const woken = Activity.make({
+      name: `${deferred.name}/woken`,
+      success: deferred.successSchema,
+      execute: Effect.gen(function* () {
+        const engine = yield* WorkflowEngine.WorkflowEngine;
+        const instance = yield* WorkflowEngine.WorkflowInstance;
+        const stored = Effect.flatMap(engine.deferredResult(deferred), (exit) =>
+          Option.isNone(exit) ? Effect.succeedNone : Effect.asSome(exit.value),
+        );
+        // Registered before the first read, as Effect's own await is: a completion from here on
+        // wakes the run if it suspends.
+        instance.awaitedDeferreds.set(deferred.name, 1);
+        const before = yield* stored;
+        if (Option.isSome(before)) return before.value;
+        if (live) parked.waits.add(self);
+        const value = yield* Effect.flatMap(quiet, (alone) =>
+          alone
+            ? Effect.succeed(Option.none<S["Type"]>())
+            : Effect.raceFirst(
+                Effect.asSome(told(stored)),
+                Effect.as(untilQuiet, Option.none<S["Type"]>()),
+              ),
+        );
+        // Still counted as parked when it suspends, so the waits beside it suspend with it.
+        if (Option.isNone(value) || parked.suspending) return yield* Workflow.suspend(instance);
+        parked.waits.delete(self);
+        return value.value;
+      }),
+    });
+    // A wait that lost a race stops counting with its branch, not when its activity hears of it.
+    return Effect.onInterrupt(woken, () =>
+      Effect.sync(() => {
+        live = false;
+        parked.waits.delete(self);
+      }),
+    );
+  });
+
+/** Awaits the wake of the open wait that `token` names. */
+export const awaitWake = (
+  run: RunContext["Service"],
+  wake: ReturnType<typeof wakeOf>,
+  token: DurableDeferred.Token,
+) =>
+  awaitBeside(run, wake, (stored) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => {
+        const latch = Latch.makeUnsafe(false);
+        run.listening.set(token, latch);
+        return latch;
+      }),
+      (latch) =>
+        Effect.gen(function* () {
+          // Read again now that it listens: the wake may have come since the last read.
+          let woke = yield* stored;
+          while (Option.isNone(woke)) {
+            yield* latch.await;
+            latch.closeUnsafe();
+            woke = yield* stored;
+          }
+          return woke.value;
+        }),
+      (latch) =>
+        Effect.sync(() => {
+          if (run.listening.get(token) === latch) run.listening.delete(token);
+        }),
+    ),
+  );
+
 /** A sleep that survives a restart. */
 export const sleep = Effect.fn("workflow.sleep")(function* (
   name: string,
@@ -399,12 +508,27 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
       yield* run.store.runStatus(run.runId, "waiting", `sleep ${name}`);
     }),
   });
-  // Effect keeps a short sleep in memory, where a restart would start it over.
-  yield* DurableClock.sleep({
-    name: `sleep/${name}`,
-    duration: length,
-    inMemoryThreshold: Duration.zero,
-  });
+  if (!Duration.isZero(length)) {
+    const clock = DurableClock.make({ name: `sleep/${name}`, duration: length });
+    const engine = yield* WorkflowEngine.WorkflowEngine;
+    const { workflow, executionId } = yield* WorkflowEngine.WorkflowInstance;
+    // The first schedule is the one that stays. It wakes the run once that is suspended.
+    // Counted as running: a wait beside it must not suspend the run before this sleep listens, or
+    // the clock could go off with nobody to wake.
+    yield* Workflow.wrapActivityResult(
+      engine.scheduleClock(workflow, { executionId, clock }),
+      () => false,
+    );
+    yield* awaitBeside(run, clock.deferred, () =>
+      Effect.gen(function* () {
+        const steps = yield* run.store.steps(run.runId);
+        const wakes = steps.find((step) => step.name === name)?.detail;
+        if (wakes === undefined || wakes === null) return yield* Effect.never;
+        const left = DateTime.distance(yield* DateTime.now, DateTime.makeUnsafe(wakes));
+        yield* Effect.sleep(Duration.max(left, Duration.zero));
+      }),
+    );
+  }
   yield* Activity.make({
     name: `sleep/${name}/close`,
     execute: Effect.andThen(
@@ -641,20 +765,22 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
   // A value that fit the wait's JSON Schema can still fail its codec. It was not for this wait,
   // so the wait opens again under a fresh wake instead of breaking the run on every replay.
   let wake = first;
+  let token = firstToken;
   for (let again = 1; ; again++) {
-    const woke = yield* DurableDeferred.await(wake);
+    const woke = yield* awaitWake(run, wake, token);
     const value = woke.expired ? undefined : yield* fits(woke.value);
     if (value !== undefined && Result.isFailure(value)) {
       const problem = `It was signalled with a value it cannot read, and waits again: ${text(value.failure)}`;
       wake = wakeOf(`${name}/again/${again}`);
-      const token = yield* DurableDeferred.token(wake);
+      token = yield* DurableDeferred.token(wake);
       const next = wake;
+      const nextToken = token;
       yield* Activity.make({
         name: `wait/${name}/again/${again}`,
         execute: Effect.gen(function* () {
-          yield* run.store.waitReopened(run.runId, name, token);
+          yield* run.store.waitReopened(run.runId, name, nextToken);
           yield* run.store.stepDetail(run.runId, name, WorkflowStore.detailCut(problem));
-          yield* deliverEarly(next, token);
+          yield* deliverEarly(next, nextToken);
         }),
       });
       continue;
@@ -1203,6 +1329,8 @@ export const layerDefinition = (definition: WorkflowDefinition, engine: EngineWo
             names: new Set(),
             forStep: (name) => forStep(store, keyValues, link, forge, runId, name),
             inFlight: link.inFlight,
+            listening: link.listening,
+            parked: { waits: new Set(), suspending: false },
             watchTurn: Effect.fn("RunContext.watchTurn")(function* (wait: string) {
               if (link.current !== undefined) yield* link.current.watchTurn(runId, wait);
             }),

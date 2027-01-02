@@ -187,6 +187,55 @@ const definitions = (
         ([bad, sib]) => `${bad} ${Option.getOrElse(sib, () => "none")}`,
       ),
     ),
+    /** Starts `bad` after its own wait and sleep, beside a wait that was open all along. */
+    workflow("late", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+      Effect.map(
+        Effect.all(
+          [
+            wait("sib", { returns: Schema.String }),
+            Effect.andThen(
+              wait("one", { returns: Schema.String }),
+              Effect.andThen(
+                sleep("nap", "2 seconds"),
+                step(
+                  "bad",
+                  { returns: Schema.Number, ...once },
+                  Deferred.succeed(latch.entered, undefined).pipe(
+                    Effect.andThen(Deferred.await(latch.bad)),
+                    Effect.andThen(count("bad")),
+                  ),
+                ),
+              ),
+            ),
+          ],
+          { concurrency: 2 },
+        ),
+        ([sib, bad]) => `${bad} ${Option.getOrElse(sib, () => "none")}`,
+      ),
+    ),
+    /** Holds `bad` beside a branch that sleeps, and then a step raced by a shorter sleep. */
+    workflow("napping", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
+      Effect.map(
+        Effect.all(
+          [
+            step(
+              "bad",
+              { returns: Schema.Number, ...once },
+              Effect.andThen(Deferred.await(latch.bad), count("bad")),
+            ),
+            Effect.andThen(
+              sleep("nap", "3 seconds"),
+              Effect.raceFirst(
+                Effect.as(step("slow", { returns: Schema.Void, ...once }, Effect.never), "slow"),
+                Effect.as(sleep("limit", "3 seconds"), "limit"),
+              ),
+            ),
+          ],
+          { concurrency: 2 },
+        ),
+        ([bad, first]) => `${bad} ${first}`,
+      ),
+    ),
     /** Fails `bad` beside an open question, as long as `failures` says. */
     workflow("doubting", { version: 1, payload: Schema.Struct({}), returns: Schema.String }, () =>
       Effect.map(
@@ -1320,6 +1369,80 @@ it.effect("a signal to a paused run is kept for the resume and does not run the 
       }),
     );
     assert.deepStrictEqual(yield* Ref.get(counts), { "bad tries": 3, bad: 1 });
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a signal to a run does not start its running step again", () =>
+  Effect.gen(function* () {
+    const { latch, boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("sibling", {}, { idempotencyKey: "beside" });
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === "sib");
+        const bad = Effect.map(workflows.get(runId), ({ steps }) =>
+          steps.find((step) => step.name === "bad"),
+        );
+        const before = yield* bad;
+        assert.deepStrictEqual([before?.status, before?.attempts], ["running", 1]);
+        yield* workflows.signal({ runId, wait: "sib" }, "x", { id: "beside-x" });
+        // The answered branch is over, and the step beside it still runs.
+        yield* workflows.waitFor(runId, status("running"));
+        const during = yield* bad;
+        assert.deepStrictEqual([during?.status, during?.attempts], ["running", 1]);
+        yield* Deferred.succeed(latch.bad, undefined);
+        const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "1 x"]);
+        assert.equal((yield* bad)?.attempts, 1);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a sleep that ends beside a running step goes on without starting it again", () =>
+  Effect.gen(function* () {
+    const { latch, boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("napping", {}, { idempotencyKey: "nap" });
+        const attempts = Effect.map(workflows.get(runId), ({ steps }) =>
+          Object.fromEntries(steps.map((step) => [step.name, [step.status, step.attempts]])),
+        );
+        yield* workflows.waitFor(runId, (run) => run.detail === "sleep limit");
+        // The second sleep's branch is over, and the step beside it still runs.
+        yield* workflows.waitFor(runId, status("running"));
+        assert.deepStrictEqual((yield* attempts)["bad"], ["running", 1]);
+        yield* Deferred.succeed(latch.bad, undefined);
+        const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "1 limit"]);
+        const after = yield* attempts;
+        assert.deepStrictEqual([after["bad"], after["slow"]?.[1]], [["completed", 1], 1]);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a wait open before a step starts neither holds it up nor starts it again", () =>
+  Effect.gen(function* () {
+    const { latch, boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("late", {}, { idempotencyKey: "late" });
+        yield* workflows.waitFor(runId, status("waiting"));
+        yield* workflows.signal({ runId, wait: "one" }, "go", { id: "late-one" });
+        // The sleep between ends while `sib` is still open.
+        yield* Deferred.await(latch.entered);
+        yield* workflows.signal({ runId, wait: "sib" }, "x", { id: "late-sib" });
+        yield* workflows.waitFor(runId, status("running"));
+        yield* Deferred.succeed(latch.bad, undefined);
+        const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "1 x"]);
+        const bad = (yield* workflows.get(runId)).steps.find((step) => step.name === "bad");
+        assert.equal(bad?.attempts, 1);
+      }),
+    );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
