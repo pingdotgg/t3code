@@ -85,8 +85,13 @@ export function setNotificationBadge(count: number) {
 let audioContext: AudioContext | undefined;
 let preloaded = false;
 const buffers = new Map<string, Promise<AudioBuffer>>();
-/** When each sound's current playback ends, on the audio context's clock. */
-const playingUntil = new Map<string, number>();
+const playing = new Set<string>();
+let suspending: Promise<void> | undefined;
+
+function suspendIfIdle(context: AudioContext) {
+  // Otherwise Chromium holds the Bluetooth output open for ~30s after the chime.
+  if (isElectron && playing.size === 0) suspending = context.suspend().catch(() => undefined);
+}
 
 function loadNotificationBuffer(url: string): Promise<AudioBuffer> {
   let buffer = buffers.get(url);
@@ -132,15 +137,28 @@ export async function playNotificationSound(
     const decoded = await loadNotificationBuffer(url);
     if (!shouldPlay()) return;
     const context = (audioContext ??= new AudioContext());
-    if (isElectron) await context.resume();
-    if (!shouldPlay() || context.state !== "running") return;
+    if (isElectron) {
+      // A suspend still in flight would freeze a chime started now, and its slot would never free.
+      await suspending;
+      if (context.state === "suspended") {
+        await context.resume();
+        if (!shouldPlay()) {
+          suspendIfIdle(context);
+          return;
+        }
+      }
+    }
     // Coalesce same-sound bursts after decode to avoid clipping; input and completion alerts keep separate slots.
-    if (context.currentTime < (playingUntil.get(url) ?? 0)) return;
+    if (context.state !== "running" || playing.has(url)) return;
     const source = context.createBufferSource();
     source.buffer = decoded;
     source.connect(context.destination);
+    source.onended = () => {
+      playing.delete(url);
+      suspendIfIdle(context);
+    };
     source.start();
-    playingUntil.set(url, context.currentTime + decoded.duration);
+    playing.add(url);
   } catch {
     // A failed load is retried on the next alert.
   }
