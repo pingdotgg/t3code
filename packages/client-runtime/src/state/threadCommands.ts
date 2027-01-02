@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { OrchestrationV2ShellSnapshot } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -12,10 +13,10 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
-import * as Stream from "effect/Stream";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { translatableMessage } from "../errors/translatable.ts";
@@ -90,6 +91,7 @@ import * as EnvironmentThreads from "./environmentThreads.ts";
 import * as ThreadCommandQueue from "./threadCommandQueue.ts";
 import * as ThreadShellUpdates from "./threadShellUpdates.ts";
 import { bumpMcpGatewayRevision } from "./mcpGatewayRevision.ts";
+import type { EnvironmentThreadState } from "./threadState.ts";
 
 export type LoadEarlierThreadHistoryInput = {
   readonly threadId: ThreadId;
@@ -581,5 +583,52 @@ export function createThreadEnvironmentAtoms<R, E>(
     setGroup: early(commands.setGroup, ThreadShellUpdates.setGroup),
     archive: early(commands.archive, () => ThreadShellUpdates.archive),
     delete: early(commands.delete, ThreadShellUpdates.remove),
+  };
+}
+
+type StartTurnTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly input: StartThreadTurnInput;
+};
+
+// The host can finish a message's run before its dispatch reply arrives. An ended run proves the
+// host took the message, so the send settles instead of holding the sender and the thread's queue.
+export function settleTurnOnRunEnd<A, E>(
+  startTurn: AtomCommand<StartTurnTarget, A, E>,
+  threadStateAtom: (ref: ScopedThreadRef) => Atom.Atom<EnvironmentThreadState>,
+): AtomCommand<StartTurnTarget, A | { readonly sequence: number }, E> {
+  return {
+    label: startTurn.label,
+    run: Effect.fn("ThreadCommands.settleTurnOnRunEnd")((registry, target) => {
+      const dispatch = startTurn.run(registry, target);
+      const { environmentId, input } = target;
+      if (input.bootstrap) return dispatch;
+      const { messageId } = input.message;
+      const runEnded = AtomRegistry.toStream(
+        registry,
+        threadStateAtom({ environmentId, threadId: input.threadId }),
+      ).pipe(
+        Stream.filter((state) =>
+          Option.exists(state.data, (thread) => {
+            // A steer joins an existing run without replacing its initiating user message.
+            const runId = thread.messages.findLast(
+              (message) => message.id === messageId && message.role === "user",
+            )?.runId;
+            return thread.runs.some(
+              (run) =>
+                run.completedAt !== null && (run.userMessageId === messageId || run.id === runId),
+            );
+          }),
+        ),
+        Stream.runHead,
+        Effect.flatMap(
+          Option.match({
+            onNone: () => Effect.never,
+            onSome: ({ sequence }) => Effect.succeed({ sequence }),
+          }),
+        ),
+      );
+      return Effect.raceFirst(dispatch, runEnded);
+    }),
   };
 }
