@@ -109,7 +109,7 @@ export function PullRequestGuideStopScreen({ route }: StaticScreenProps<GuideSto
   const position = Math.max(0, Math.min(route.params.position, (guide?.stops.length ?? 1) - 1));
   const stop = guide?.stops[Math.max(0, position)];
   const diff = usePullRequestDiff(
-    route.params,
+    { ...route.params, cacheHeadSha: route.params.guideHeadSha },
     sourceControlClients.get((detail.data ?? route.params.initialSummary)?.provider).changeRequest,
   );
   const excerptFiles = useMemo(() => guideDiffFiles(diff.pages), [diff.pages]);

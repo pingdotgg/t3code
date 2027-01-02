@@ -39,35 +39,39 @@ function setup() {
   const registry = AtomRegistry.make();
   const requests: {
     cursor: string | null;
+    head: string | undefined;
     resolve: (value: PullRequestDiffResult) => void;
     reject: (error: Error) => void;
   }[] = [];
   const session = Atom.make(0);
-  const queries = Atom.family((cursor: string | null) =>
+  const queries = Atom.family((key: string) =>
     Atom.make((get) => {
+      const { cursor = null, cacheHeadSha: head } = JSON.parse(key) as {
+        cursor?: string;
+        cacheHeadSha?: string;
+      };
       get(session);
       return Effect.tryPromise({
         try: () =>
           new Promise<PullRequestDiffResult>((resolve, reject) => {
-            requests.push({ cursor, resolve, reject });
+            requests.push({ cursor, head, resolve, reject });
           }),
         catch: (cause) =>
           new PullRequestOperationError({ operation: "diff", detail: "Connection lost", cause }),
       });
     }).pipe(Atom.keepAlive),
   );
-  mocks.diff.mockImplementation((target: { input: { cursor?: string } }) =>
-    queries(target.input.cursor ?? null),
-  );
+  mocks.diff.mockImplementation(({ input }: { input: object }) => queries(JSON.stringify(input)));
   const root = createRoot(document.createElement("div"));
   let current: ReturnType<typeof usePullRequestDiff>;
-  function Probe() {
+  function Probe({ cacheHeadSha }: { readonly cacheHeadSha?: string }) {
     const result = usePullRequestDiff(
       {
         environmentId: "environment",
         projectId: "project",
         repository: "repo",
         number: 1,
+        ...(cacheHeadSha === undefined ? {} : { cacheHeadSha }),
       },
       sourceControlClients.get("github").changeRequest,
     );
@@ -93,6 +97,15 @@ function setup() {
         root.render(
           <RegistryContext.Provider value={registry}>
             <Probe key="new-route" />
+          </RegistryContext.Provider>,
+        ),
+      );
+    },
+    openGuideStop(cacheHeadSha: string) {
+      act(() =>
+        root.render(
+          <RegistryContext.Provider value={registry}>
+            <Probe key="guide" cacheHeadSha={cacheHeadSha} />
           </RegistryContext.Provider>,
         ),
       );
@@ -261,6 +274,26 @@ it.each(["failed", "loaded"] as const)(
     expect(screen.current.parsed.files.map((file) => file.path)).toEqual(["first.ts", "second.ts"]);
   },
 );
+
+it("reads every page again for a guide written after a push", async () => {
+  using screen = setup();
+  await screen.succeed(0, patch("first.ts", "second", "before-push"));
+  act(() => screen.current.loadMore());
+  await screen.succeed(1, patch("second.ts", null, "before-push"));
+
+  screen.openGuideStop("pushed");
+  expect(screen.current.patch).not.toContain("+before-push");
+  await screen.succeed(2, patch("first.ts", "second", "after-push"));
+  act(() => screen.current.loadMore());
+  await screen.succeed(3, patch("second.ts", null, "after-push"));
+  expect(screen.requests.map(({ cursor, head }) => [cursor, head])).toEqual([
+    [null, undefined],
+    ["second", undefined],
+    [null, "pushed"],
+    ["second", "pushed"],
+  ]);
+  expect(screen.current.patch).not.toContain("+before-push");
+});
 
 it("keeps diff pages from mixing revisions when the connection returns", async () => {
   using screen = setup();

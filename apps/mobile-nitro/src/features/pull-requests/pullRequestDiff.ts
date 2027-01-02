@@ -44,11 +44,19 @@ const NO_LOADS = new Map();
 /**
  * The pull request's diff, page by page as `loadMore` asks, parsed into review files. Like
  * apps/mobile's usePullRequestDiff without commit diffs or loading withheld files one by one.
+ * `cacheHeadSha` is the head a review guide was written for, so its stops never reuse an older
+ * push's diff.
  */
-export function usePullRequestDiff(params: PullRequestParams) {
+export function usePullRequestDiff(params: PullRequestParams, cacheHeadSha?: string) {
   const m = useMessages();
   const locale = useLocale();
-  const target = useMemo(() => pullRequestTarget(params), [params]);
+  const target = useMemo(() => {
+    const reference = pullRequestTarget(params);
+    return {
+      ...reference,
+      input: { ...reference.input, ...(cacheHeadSha ? { cacheHeadSha } : {}) },
+    };
+  }, [cacheHeadSha, params]);
   const key = JSON.stringify(target);
   const [state, setState] = useState<{
     readonly key: string;
@@ -84,12 +92,12 @@ export function usePullRequestDiff(params: PullRequestParams) {
     setState({ key, cursor: null, pages: NO_PAGES });
     appAtomRegistry.refresh(pullRequests.diff(target));
     // The viewed marks shown beside these files may predate the change being reloaded.
-    appAtomRegistry.refresh(pullRequests.filesViewed(target));
+    appAtomRegistry.refresh(pullRequests.filesViewed(pullRequestTarget(params)));
     await executeAtomQuery(appAtomRegistry, pullRequests.diff(target), {
       reportFailure: false,
       reportDefect: false,
     });
-  }, [key, target]);
+  }, [key, params, target]);
   return useMemo(
     () => ({
       parsed,

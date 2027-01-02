@@ -53,7 +53,7 @@ export function PullRequestGuideStopScreen() {
   const stopCount = guide?.stops.length ?? 0;
   const position = Math.max(0, Math.min(params.position, stopCount - 1));
   const stop = guide?.stops[position];
-  const diff = usePullRequestDiff(params);
+  const diff = usePullRequestDiff(params, params.guideHeadSha);
   const files = useMemo(() => guideDiffFiles(diff.pages), [diff.pages]);
   const loadedPaths = new Set(
     diff.parsed.kind === "files" ? diff.parsed.files.map((file) => file.path) : [],

@@ -30,7 +30,11 @@ export type PullRequestParams = {
   readonly initialSummary?: PullRequestListEntry | PullRequestSummary;
 };
 
-export type PullRequestDiffParams = PullRequestParams & { readonly commit?: string };
+export type PullRequestDiffParams = PullRequestParams & {
+  readonly commit?: string;
+  /** The head a review guide was written for, so its stops never reuse an older push's diff. */
+  readonly cacheHeadSha?: string;
+};
 
 /** The pull request a route names, without whatever else arrived on that route. */
 export function pullRequestParams(params: PullRequestParams): PullRequestParams {
@@ -128,7 +132,11 @@ export function usePullRequestDiff(
   const reference = pullRequestTarget(params);
   const target = {
     ...reference,
-    input: { ...reference.input, ...(params.commit ? { commit: params.commit } : {}) },
+    input: {
+      ...reference.input,
+      ...(params.commit ? { commit: params.commit } : {}),
+      ...(params.cacheHeadSha ? { cacheHeadSha: params.cacheHeadSha } : {}),
+    },
   };
   const key = JSON.stringify(target);
   const messages = useMessages();
