@@ -150,7 +150,7 @@ const CJK_DELIMITER = (() => {
   const before = String.raw`(?:(?!\*)[\p{P}\p{S}]\*+|(?!~)[\p{P}\p{S}]~+)`;
   const after = String.raw`(?:\*+(?!\*)|~+(?!~))[\p{P}\p{S}]`;
   const punctuation = String.raw`(?![*~])[\p{P}\p{S}]`;
-  const letter = String.raw`[\p{L}\p{N}]`;
+  const letter = String.raw`[^\s\p{P}\p{S}]`;
   const wide = `(?=${CJK})${punctuation}`;
   return new RegExp(
     [
@@ -208,7 +208,7 @@ function markdownWithCjkDelimiters(markdown: string): string {
     if (source[start] === "`" || source[start] === "~") continue;
     const inner = source
       .slice(start, end)
-      .replaceAll(/[*~]|:\/\//g, (found) => "x".repeat(found.length));
+      .replaceAll(/[*~_]|:\/\//g, (found) => "x".repeat(found.length));
     text = text.slice(0, start) + inner + text.slice(end);
     fixed.add(start).add(end);
   }
