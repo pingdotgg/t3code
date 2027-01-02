@@ -559,7 +559,7 @@ function RightPanelEmptyState(props: {
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "scrollbar-gutter-both flex min-h-0 flex-1 items-center-safe justify-center overflow-y-auto px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >

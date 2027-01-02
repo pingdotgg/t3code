@@ -11,7 +11,7 @@ import { cn } from "../../lib/utils";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
 import { environmentSession, readEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 import type { EnvironmentUsageStatus } from "@t3tools/client-runtime/state/usage-selection";
 import { Button } from "../ui/button";
 import {
@@ -137,7 +137,6 @@ export function UsagePriceOverrides({
   const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const focusRowRef = useRef<string | null>(null);
   const nextRowId = useRef(0);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const customModels = [
     ...new Set(
       selected.flatMap((environment) => [
@@ -304,7 +303,7 @@ export function UsagePriceOverrides({
       changes: new Map([...changes].map(([id, plan]) => [id, plan.changes])),
       write: async (input) =>
         readEnvironmentScope(input.environmentId, AuthSettingsWriteScope)
-          ? updateSettings(input)
+          ? saveEnvironmentSettings(input.environmentId, input.input.patch, messages)
           : { _tag: "Failure" },
       onResult: (environmentId, result) => {
         if (result.status === "failed") failed = true;

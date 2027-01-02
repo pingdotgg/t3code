@@ -35,7 +35,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { projectOrderFamily } from "../keyboard/CommandPalette.tsx";
-import { type MissingWorkspaceState, useCanMoveThreadWorkspace } from "./useThreadWorkspace.ts";
+import { type MissingWorkspaceState, useScratchRecoverySupport } from "./useThreadWorkspace.ts";
 
 export function MissingWorkspaceCard(props: {
   readonly thread: EnvironmentThreadShell;
@@ -45,9 +45,10 @@ export function MissingWorkspaceCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
+  const support = useScratchRecoverySupport(thread.environmentId);
+  const canLeaveProject = support === "all" || thread.lineage.sideChat !== true;
   const canMove =
-    permitted &&
+    support !== "none" &&
     thread.archivedAt === null &&
     thread.lineage.relationshipToParent !== "subagent" &&
     threadCanStartHandoff(thread.handoff);
@@ -82,17 +83,19 @@ export function MissingWorkspaceCard(props: {
               })
             }
           />
-          <Button
-            label={m(msg("Continue without project"))}
-            fullWidth
-            onPress={() =>
-              navigation.push("ThreadWorkspace", {
-                environmentId: thread.environmentId,
-                threadId: thread.id,
-                mode: "scratch",
-              })
-            }
-          />
+          {canLeaveProject ? (
+            <Button
+              label={m(msg("Continue without project"))}
+              fullWidth
+              onPress={() =>
+                navigation.push("ThreadWorkspace", {
+                  environmentId: thread.environmentId,
+                  threadId: thread.id,
+                  mode: "scratch",
+                })
+              }
+            />
+          ) : null}
         </View>
       ) : null}
       <Button
