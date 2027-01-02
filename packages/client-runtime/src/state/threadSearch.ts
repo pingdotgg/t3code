@@ -1,4 +1,5 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedProjectRef } from "@t3tools/contracts/environment";
 import {
   isListedThreadLineage,
   type OrchestrationV2SearchThreadsInput,
@@ -178,6 +179,17 @@ export function threadTitleMatchesQuery(title: string, query: string): boolean {
   return words.every((word) => folded.includes(word));
 }
 
+export function isFoundUnderParent(thread: {
+  readonly [Key in "delegatedFrom" | "parentMoved" | "settledOverride"]?:
+    | EnvironmentThreadShell[Key]
+    | undefined;
+}): boolean {
+  return (
+    thread.delegatedFrom != null &&
+    (thread.parentMoved !== true || thread.settledOverride === "settled")
+  );
+}
+
 type MovableThread = Pick<EnvironmentThreadShell, "environmentId" | "id"> & {
   readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
   readonly movedFrom?: EnvironmentThreadShell["movedFrom"];
@@ -206,19 +218,22 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
  * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies.
+ * steps, and departed handoff copies. An unsettled delegate whose parent moved away
+ * has no other place, so search finds it.
  */
 export function filterSearchableThreads<
   T extends MovableThread &
     Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
       readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+      readonly parentMoved?: EnvironmentThreadShell["parentMoved"];
+      readonly settledOverride?: EnvironmentThreadShell["settledOverride"] | undefined;
     },
 >(threads: ReadonlyArray<T>): T[] {
   return filterWithoutMovedCopies(
     threads,
     (thread) =>
       thread.archivedAt === null &&
-      thread.delegatedFrom == null &&
+      !isFoundUnderParent(thread) &&
       isListedThreadLineage(thread.lineage),
   );
 }
@@ -239,7 +254,7 @@ export const ThreadSearchScope = Schema.Struct({
 export type ThreadSearchScope = typeof ThreadSearchScope.Type;
 
 export function groupProjectIdsByEnvironment(
-  refs: ReadonlyArray<{ readonly environmentId: EnvironmentId; readonly projectId: ProjectId }>,
+  refs: ReadonlyArray<ScopedProjectRef>,
 ): Readonly<Record<string, ReadonlyArray<ProjectId>>> {
   const grouped = new Map<string, ProjectId[]>();
   for (const ref of refs) {
@@ -257,6 +272,25 @@ export function groupProjectIdsByEnvironment(
     result[environmentId] = ids;
   }
   return result;
+}
+
+export function makeThreadListSearchScope(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+  environmentLabelById: ReadonlyMap<EnvironmentId, string> | undefined,
+  projectRefs: ReadonlyArray<ScopedProjectRef> | null,
+): ThreadSearchScope {
+  const projects =
+    projectRefs === null
+      ? {}
+      : { projectIdsByEnvironment: groupProjectIdsByEnvironment(projectRefs) };
+  if (environmentLabelById === undefined) return projects;
+
+  const labels: Array<[EnvironmentId, string]> = [];
+  for (const environmentId of environmentIds) {
+    const label = environmentLabelById.get(environmentId);
+    if (label !== undefined) labels.push([environmentId, label]);
+  }
+  return { ...projects, environmentLabels: Object.fromEntries(labels) };
 }
 
 const ThreadSearchKey = Schema.fromJsonString(

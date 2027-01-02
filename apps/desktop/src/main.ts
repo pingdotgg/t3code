@@ -207,13 +207,12 @@ const layerDesktopTray = DesktopTray.layer.pipe(
   Layer.provideMerge(layerDesktopFoundation),
 );
 
+const layerWindowsPathRegistry = Layer.succeed(
+  WindowsPathRegistry,
+  makeWindowsPathReader(() => import("koffi")),
+);
 const layerDesktopShellEnvironment = DesktopShellEnvironment.layer.pipe(
-  Layer.provide(
-    Layer.succeed(
-      WindowsPathRegistry,
-      makeWindowsPathReader(() => import("koffi")),
-    ),
-  ),
+  Layer.provide(layerWindowsPathRegistry),
 );
 
 const layerDesktopWslEnvironment = DesktopWslEnvironment.layer.pipe(
@@ -258,6 +257,7 @@ const layerDesktopApplication = Layer.mergeAll(
   DesktopApplicationMenu.layer,
   DesktopLinuxUrlHandler.layer,
   DesktopCliCommand.layer.pipe(
+    Layer.provide(layerWindowsPathRegistry),
     Layer.provide(
       Layer.succeed(
         DesktopCliCommand.WindowsUserPathStore,

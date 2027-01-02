@@ -15,15 +15,20 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { createServerEnvironmentAtoms } from "@t3tools/client-runtime/state/server";
 import { createOutdatedServerUpdateCommand } from "@t3tools/client-runtime/state/outdatedServerUpdate";
+import { supportsSharedSettingsSync } from "@t3tools/client-runtime/state/shared-settings";
 import { createEnvironmentServerConfigsAtom } from "@t3tools/client-runtime/state/shell";
 import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 
-import { isConnectedWithConfig } from "../components/settings/scopedSettings";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  brandProviderInstanceEntries,
+  deriveProviderInstanceEntries,
+  hasInstanceBadge,
+} from "../providerInstances";
 import { environmentAtomList } from "./environmentAtomList";
 import { primaryEnvironmentIdAtom, localEnvironmentIdAtom } from "./primaryEnvironment";
 import { environmentSession } from "./session";
@@ -171,9 +176,9 @@ export function createShortcutKeybindingsAtom(input: {
     const localEnvironmentId = get(input.localEnvironmentIdAtom);
     const local = localEnvironmentId === null ? undefined : environments.get(localEnvironmentId);
     const source =
-      local !== undefined && isConnectedWithConfig(local)
+      local !== undefined && supportsSharedSettingsSync(local)
         ? local
-        : [...environments.values()].find(isConnectedWithConfig);
+        : [...environments.values()].find(supportsSharedSettingsSync);
     return source?.serverConfig?.keybindings ?? null;
   });
   return Atom.make((get): ServerConfig["keybindings"] =>
@@ -330,6 +335,25 @@ export const providersByEnvironmentIgnoringCheckedAtAtom = Atom.make((get) => {
   );
   return previous !== null && sameProviderMaps(previous, next) ? previous : next;
 }).pipe(Atom.withLabel("web-providers-by-environment-ignoring-checked-at"));
+
+/** Environments with an instance that draws a badge, by the same branded entries the icons use. */
+export const environmentsWithInstanceBadgeAtom = Atom.make((get): ReadonlySet<EnvironmentId> => {
+  const badged = new Set<EnvironmentId>();
+  for (const [environmentId, providers] of get(providersByEnvironmentIgnoringCheckedAtAtom)) {
+    const entries = deriveProviderInstanceEntries(providers);
+    const settings = get(serverEnvironment.settingsValueAtom(environmentId));
+    if (hasInstanceBadge(settings ? brandProviderInstanceEntries(entries, settings) : entries)) {
+      badged.add(environmentId);
+    }
+  }
+  return badged;
+}).pipe(
+  Atom.withEquality(
+    (a: ReadonlySet<EnvironmentId>, b: ReadonlySet<EnvironmentId>) =>
+      a.size === b.size && [...a].every((environmentId) => b.has(environmentId)),
+  ),
+  Atom.withLabel("web-environments-with-instance-badge"),
+);
 
 export function latestProviderCheckedAt(
   providers: ReadonlyArray<Pick<ServerProvider, "checkedAt">>,
