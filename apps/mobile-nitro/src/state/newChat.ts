@@ -560,6 +560,9 @@ export async function startNewChat(input: {
     title,
     modelSelection,
     runtimeMode,
+    ...(settings.runtimeMode === runtimeMode && settings.runtimeModePickId !== undefined
+      ? { runtimeModePickId: settings.runtimeModePickId }
+      : {}),
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
     projectId: project.id,
     projectTitle: project.title,

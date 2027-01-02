@@ -50,6 +50,7 @@ vi.mock("../platform/native.ts", () => ({
             newChatPicks: {
               modelSelection: { instanceId: "claude", model: "haiku" },
               runtimeMode: "approval-required",
+              runtimeModePickId: "restored-permission-pick",
               attachments: [photo],
             },
           },
@@ -174,6 +175,7 @@ it("reopens only the unsent draft and leaves its content on its environment when
   expect(appAtomRegistry.get(unsentSettings)).toEqual({
     modelSelection: { instanceId: "claude", model: "haiku" },
     runtimeMode: "approval-required",
+    runtimeModePickId: "restored-permission-pick",
   });
   expect(restoreDraftAttachments).toHaveBeenCalledWith("env:unsent", "env", [photo]);
   expect(restoreDraftAttachments).toHaveBeenCalledTimes(1);
@@ -344,4 +346,17 @@ it("starts a new chat on the model and options the last one was sent with", asyn
   await send({ threadId: "unpicked" });
   expect(enqueueNewChat.mock.calls[0]?.[0].modelSelection).toEqual(lastUsed);
   expect(enqueueNewChat.mock.calls[1]?.[0].modelSelection).toEqual(lastUsed);
+});
+
+it("carries the queued permission pick's identity with the selected mode", async () => {
+  appAtomRegistry.set(unsentSettings, {
+    modelSelection: { instanceId: "codex", model: "gpt-5" },
+    runtimeMode: "approval-required",
+    runtimeModePickId: "queued-permission-pick",
+  });
+  await send({ threadId: "unsent" });
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    runtimeMode: "approval-required",
+    runtimeModePickId: "queued-permission-pick",
+  });
 });
