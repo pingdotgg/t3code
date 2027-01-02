@@ -13356,5 +13356,12 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Movida,", "other": [["count"], " movidas,"] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Removida,", "other": [["count"], " removidas,"] }]],
   "40bd74cc95beb06e": "Não foi possível remover a thread do capitão",
-  "5aabe752b834d77e": "Não foi possível mover a thread para o capitão"
+  "5aabe752b834d77e": "Não foi possível mover a thread para o capitão",
+  "57f922e2d9888513": "Desafixar thread?",
+  "3560278265d72352": "Arquivar thread?",
+  "09f903630758b13d": [["count", "plural", { "one": ["Arquivar ", ["count"], " thread?"], "other": ["Arquivar ", ["count"], " threads?"] }]],
+  "8f9738d294fca573": ["“", ["title"], "” irá para Configurações → Arquivados."],
+  "af806590f5752d2e": "Essas threads irão para Configurações → Arquivados.",
+  "806b472e3a8c9649": "Arquivar",
+  "024836ca0705c167": ["“", ["title"], "” sairá da seção de fixadas."]
 }

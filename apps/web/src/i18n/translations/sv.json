@@ -13128,5 +13128,12 @@
   "d5bca7e6f5971a0d": [["count", "plural", { "=1": "Flyttad,", "other": ["Flyttade ", ["count"], ","] }]],
   "7c25781fb54f6d63": [["count", "plural", { "=1": "Borttagen,", "other": ["Borttagna ", ["count"], ","] }]],
   "40bd74cc95beb06e": "Det gick inte att ta bort tråden från kaptenen",
-  "5aabe752b834d77e": "Det gick inte att flytta tråden till kaptenen"
+  "5aabe752b834d77e": "Det gick inte att flytta tråden till kaptenen",
+  "57f922e2d9888513": "Lossa tråden?",
+  "3560278265d72352": "Arkivera tråden?",
+  "09f903630758b13d": [["count", "plural", { "one": ["Arkivera ", ["count"], " tråd?"], "other": ["Arkivera ", ["count"], " trådar?"] }]],
+  "8f9738d294fca573": ["”", ["title"], "” flyttas till Inställningar → Arkiv."],
+  "af806590f5752d2e": "De här trådarna flyttas till Inställningar → Arkiv.",
+  "806b472e3a8c9649": "Arkivera",
+  "024836ca0705c167": ["”", ["title"], "” flyttas från dina fästa trådar."]
 }
