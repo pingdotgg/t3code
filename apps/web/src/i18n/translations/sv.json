@@ -12404,6 +12404,7 @@
   "22ff9f071eaa84b1": "Den här tråden väntar på ett godkännande eller svar på en fråga. Svara innan du markerar den som klar.",
   "5513b9b073717b6a": "Den här tråden körs fortfarande. Stoppa den innan du markerar den som klar.",
   "df01d5f7dda1f185": "Den här tråden har ett köat meddelande. Skicka det eller ta bort det från kön innan du markerar den som klar.",
+  "4b160503942b7613": "Den här tråden har en uppdatering av en pull request som agenten inte har läst än. Återuppta tråden så att agenten läser den, eller sluta bevaka pull requesten eller ta bort länken till den innan du markerar tråden som klar.",
   "82339f75928d3421": "Den här tråden kör fortfarande bakgrundsagenter eller kommandon, och att markera den som klar skulle avsluta dem. Vänta tills de är klara, öppna tråden för att stoppa dem eller snooza den i stället.",
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " session"], "other": [["count"], " sessioner"] }]],
   "346112031bda707f": "Ansluten nu",

@@ -12658,6 +12658,7 @@
   "22ff9f071eaa84b1": "Este hilo está esperando una aprobación o pregunta. Respóndela antes de resolverlo.",
   "5513b9b073717b6a": "Este hilo sigue ejecutándose. Detenlo antes de resolverlo.",
   "df01d5f7dda1f185": "Este hilo tiene un mensaje en cola. Envíalo o quítalo de la cola antes de resolverlo.",
+  "4b160503942b7613": "El agente de este hilo aún no ha leído una novedad de una pull request. Reanuda el hilo para que el agente la lea, o deja de seguir la pull request o desvincúlala antes de resolverlo.",
   "82339f75928d3421": "Este hilo sigue ejecutando agentes o comandos en segundo plano, y resolverlo los detendría. Espera a que terminen, abre el hilo para detenerlos o posponlo en su lugar.",
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " sesión"], "other": [["count"], " sesiones"] }]],
   "346112031bda707f": "Conectado ahora",

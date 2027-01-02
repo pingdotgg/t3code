@@ -11,16 +11,11 @@ export function threadPullRequestLinkMode(
   return capabilities ? ("multiple" as const) : ("unsupported" as const);
 }
 
-/** The server refuses new watches on settled, archived, and subagent threads. */
+/** The server refuses new watches on archived and subagent threads. */
 export function canStartThreadPullRequestWatch(
-  thread: Pick<EnvironmentThreadShell, "archivedAt" | "settledAt" | "settledOverride" | "lineage">,
+  thread: Pick<EnvironmentThreadShell, "archivedAt" | "lineage">,
 ): boolean {
-  return (
-    thread.archivedAt === null &&
-    thread.settledAt === null &&
-    thread.settledOverride !== "settled" &&
-    thread.lineage.relationshipToParent !== "subagent"
-  );
+  return thread.archivedAt === null && thread.lineage.relationshipToParent !== "subagent";
 }
 
 export function planThreadPullRequestMutation({

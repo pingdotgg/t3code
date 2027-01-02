@@ -2231,8 +2231,9 @@ const make = Effect.gen(function* () {
           Stream.runHead,
         );
       if (Option.isSome(unsettled)) return true;
-      // Both actions end every watch; one the agent started after asking must outlive it.
+      // Archiving ends every watch; one the agent started after asking must outlive it.
       if (
+        input.action === "archive" &&
         threadPullRequestsOf(records.thread).some(
           (link) =>
             link.watch !== undefined &&

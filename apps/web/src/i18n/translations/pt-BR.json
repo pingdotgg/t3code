@@ -12618,6 +12618,7 @@
   "22ff9f071eaa84b1": "Esta thread está aguardando uma aprovação ou resposta a uma pergunta. Responda antes de concluí-la.",
   "5513b9b073717b6a": "Esta thread ainda está em execução. Pare-a antes de concluí-la.",
   "df01d5f7dda1f185": "Esta thread tem uma mensagem na fila. Envie-a ou remova-a da fila antes de concluí-la.",
+  "4b160503942b7613": "Esta thread tem uma atualização de pull request que o agente ainda não leu. Retome a thread para que o agente a leia, ou pare de acompanhar o pull request ou desvincule-o antes de concluí-la.",
   "82339f75928d3421": "Esta thread ainda está executando agentes ou comandos em segundo plano, e concluí-la os encerraria. Aguarde a conclusão, abra a thread para pará-los ou adie-a.",
   "7a3fbaac3170fbda": [["count", "plural", { "one": [["count"], " sessão"], "other": [["count"], " sessões"] }]],
   "346112031bda707f": "Conectado agora",

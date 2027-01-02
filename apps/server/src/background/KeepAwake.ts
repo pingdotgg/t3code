@@ -40,6 +40,10 @@ const workEvents: ReadonlySet<OrchestrationV2DomainEvent["type"]> = new Set([
   "thread.archived",
   "thread.unarchived",
   "thread.settled",
+  "thread.unsettled",
+  // Pinning a settled thread or a guest message in it also ends Settled.
+  "thread.pinned",
+  "thread.guest-share-updated",
   "thread.deleted",
 ]);
 
@@ -194,10 +198,10 @@ const backgroundWork = (sql: SqlClient.SqlClient) => sql`
       )
 `;
 
-// An active run, background work, or a pull request watch with checks running (or unanswered
-// after a push). One waiting on a person must not hold: it can stay open for days. Payload filters
-// match their partial indexes; json_each throws on a payload that is not JSON, which would stop run
-// detection too.
+// An active run, background work, or an unsettled thread's pull request watch with checks running
+// (or unanswered after a push). One waiting on a person can stay open for days, so it must not hold.
+// Payload filters match their partial indexes; json_each throws on a payload that is not JSON,
+// which would stop run detection too.
 export const hasActiveWork = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<{ readonly active: number }>`
@@ -217,6 +221,9 @@ export const hasActiveWork = Effect.gen(function* () {
           AND (CASE WHEN json_valid(thread.payload_json)
                THEN json_type(thread.payload_json, '$.pullRequests[0]')
                END) IS NOT NULL
+          AND (CASE WHEN json_valid(thread.payload_json)
+               THEN json_extract(thread.payload_json, '$.settledOverride')
+               END) IS NOT 'settled'
           AND EXISTS (
             SELECT 1 FROM json_each(
               CASE WHEN json_valid(thread.payload_json) THEN thread.payload_json ELSE '{}' END,

@@ -293,6 +293,7 @@ export function derivePendingBackgroundWork(input: {
   /** Excludes rolled-back runs; optional only when the caller already filtered them, as SQL shell reads do. */
   readonly runs?: ReadonlyArray<PendingBackgroundWorkRun>;
   readonly pullRequests?: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined;
+  readonly settledOverride?: "settled" | "active" | null | undefined;
 }): ReadonlyArray<PendingBackgroundWorkTask> {
   const hasActiveRun =
     input.hasActiveRun ??
@@ -305,7 +306,7 @@ export function derivePendingBackgroundWork(input: {
   }
   // A rewind leaves the thread's pull request watches in place.
   if (input.latestRun == null || rollbackEndedBackgroundWork(input)) {
-    return pullRequestWatchTasks(input.pullRequests);
+    return pullRequestWatchTasks(input);
   }
   if (!SETTLED_FOR_BACKGROUND_WAIT_RUN_STATUSES.has(input.latestRun.status)) {
     return [];
@@ -377,7 +378,7 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
-  for (const task of pullRequestWatchTasks(input.pullRequests)) byTaskId.set(task.taskId, task);
+  for (const task of pullRequestWatchTasks(input)) byTaskId.set(task.taskId, task);
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
   const childKeys = new Set<string>();
@@ -481,15 +482,18 @@ export function pullRequestWatchTaskId(
   return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
-/** Whether a pull request watch still holds its thread. */
+/** Whether a pull request watch will still wake its thread, settled or not. */
 export const awaitsPullRequest = (
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
-): boolean => pullRequestWatchTasks(pullRequests).some((task) => task.awaited === true);
+): boolean => pullRequestWatchTasks({ pullRequests }).some((task) => task.awaited === true);
 
 function pullRequestWatchTasks(
-  pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
+  input: Pick<
+    Parameters<typeof derivePendingBackgroundWork>[0],
+    "pullRequests" | "settledOverride"
+  >,
 ): Array<PendingBackgroundWorkTask> {
-  return (pullRequests ?? []).flatMap((link) =>
+  return (input.pullRequests ?? []).flatMap((link) =>
     link.watch === undefined || link.source === "stack-dismissed"
       ? []
       : [
@@ -501,10 +505,12 @@ function pullRequestWatchTasks(
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds
             // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
-            // until its read wakes the agent, so settling on merge waits.
-            ...(link.watch.checksPending === false &&
-            link.watch.until !== "merged" &&
-            link.snapshot?.state !== "merged"
+            // until its read wakes the agent, so settling on merge waits. A settled thread is put
+            // away until news reopens it, so its watch holds nothing.
+            ...(input.settledOverride === "settled" ||
+            (link.watch.checksPending === false &&
+              link.watch.until !== "merged" &&
+              link.snapshot?.state !== "merged")
               ? {}
               : { awaited: true as const }),
           },

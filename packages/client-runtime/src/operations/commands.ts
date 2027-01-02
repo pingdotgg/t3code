@@ -762,6 +762,12 @@ const SETTLE_BLOCKER_MESSAGES: ReadonlyArray<readonly [string, string]> = [
     msg("This thread has a queued message. Send it or remove it from the queue before settling."),
   ],
   [
+    "has a pull request update its agent has not read yet.",
+    msg(
+      "This thread has a pull request update its agent has not read yet. Resume the thread so the agent reads it, or stop watching or unlink the pull request, before settling.",
+    ),
+  ],
+  [
     "is still running background agents or commands, and settling would end them.",
     msg(
       "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead.",

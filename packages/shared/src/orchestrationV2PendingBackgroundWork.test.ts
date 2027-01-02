@@ -411,12 +411,16 @@ describe("derivePendingBackgroundWork kinds", () => {
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
 
-    it("stops a watch whose checks all finished from holding the thread, while still listing it", () => {
+    it.each([
+      ["whose checks all finished", { ...watch, passed: true, checksPending: false }, null],
+      ["on a settled thread", { ...watch, until: "merged" as const }, "settled" as const],
+    ])("stops a watch %s from holding the thread, while still listing it", (_, held, settled) => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
         providerThreads: [],
         turnItems: [],
-        pullRequests: [{ ...link(1, {}), watch: { ...watch, passed: true, checksPending: false } }],
+        pullRequests: [{ ...link(1, {}), watch: held }],
+        settledOverride: settled,
       });
       expect(tasks).toEqual([
         {
