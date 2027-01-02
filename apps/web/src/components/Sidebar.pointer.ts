@@ -22,6 +22,14 @@ type Options = {
   commitReleasePosition?: boolean;
 };
 
+/** For a short list whose rows drag by a `touch-none` grip. */
+export const GRIP_SENSOR_OPTIONS: Options = {
+  distance: 4,
+  touchNone: true,
+  onAttach: () => {},
+  onFinish: () => {},
+};
+
 // A browser that scrolls with a finger takes it over after about 15px and cancels the pointer. Safari
 // can send two more moves before that, also when the page was busy, so a drag waits for a few more.
 const TOUCH_SLOP = 16;

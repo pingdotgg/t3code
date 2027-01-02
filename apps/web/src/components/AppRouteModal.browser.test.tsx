@@ -7,6 +7,7 @@ import "~/index.css";
 import { render } from "../../test/render";
 import { useCommitOnBlur } from "../hooks/useCommitOnBlur";
 import { AppRouteModal } from "./AppRouteModal";
+import { MicrophoneOrderList } from "./settings/MicrophoneOrderList";
 
 vi.mock("./chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
 
@@ -28,6 +29,31 @@ describe("AppRouteModal", () => {
     await userEvent.keyboard("{Escape}");
 
     expect(onCommit).toHaveBeenCalledWith("Keep titles short");
+  });
+
+  it("stays open when Esc cancels a microphone drag", async () => {
+    const order = ["yeti", "airpods"].map(
+      (deviceId) => ({ kind: "device", deviceId, label: deviceId }) as const,
+    );
+    await using _screen = await render(
+      <AppRouteModal label="Settings">
+        <MicrophoneOrderList order={order} devices={[]} />
+      </AppRouteModal>,
+      { router: "/settings/general" },
+    );
+    const row = page.getByRole("listitem").first();
+    const grip = row.element().querySelector(".cursor-grab")!;
+    const pointer = (type: string, clientY: number) =>
+      grip.dispatchEvent(
+        new PointerEvent(type, { bubbles: true, isPrimary: true, buttons: 1, clientY }),
+      );
+    pointer("pointerdown", 10);
+    pointer("pointermove", 20);
+    await expect.element(page.getByText(/moved over droppable area|Picked up/)).toBeInTheDocument();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(page.getByText(/Dragging was cancelled/)).toBeInTheDocument();
+    await expect.element(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   });
 
   // regression: #42075. Navigation: Back (mod+[) leaves the Settings route without closing the dialog.

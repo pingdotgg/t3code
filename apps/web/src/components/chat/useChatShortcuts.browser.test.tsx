@@ -22,6 +22,8 @@ import type { BranchToolbarHandle } from "../BranchToolbar";
 import { FindBar } from "../FindBar";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ThreadDetailsBlocks } from "./ThreadDetailsBlocks";
+import { THREAD_DETAILS_BLOCKS } from "./threadDetailsItems";
 import { ThreadFindBar } from "./ThreadFindBar";
 import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 import { useChatShortcuts } from "./useChatShortcuts";
@@ -197,6 +199,36 @@ it("reads no context for a key bound only to commands it does not run", async ()
   await userEvent.keyboard("{Control>}u{/Control}");
 
   expect(contextReads).toEqual([]);
+});
+
+it("cancels a thread details drag on Escape without stopping the turn", async () => {
+  const stops: string[] = [];
+  const order = THREAD_DETAILS_BLOCKS.map((block) => block.id);
+  const blocks = Object.fromEntries(order.map((id) => [id, <p key={id}>{id}</p>]));
+  await using screen = await render(
+    <>
+      <Chat composerKeys={[]} stops={stops} />
+      <ThreadDetailsBlocks order={order} blocks={blocks as never} />
+    </>,
+    options,
+  );
+  const grip = screen.getByRole("button", { name: /^Move / }).first();
+  const pointer = (type: string, clientY: number) =>
+    grip
+      .element()
+      .dispatchEvent(
+        new PointerEvent(type, { bubbles: true, isPrimary: true, buttons: 1, clientY }),
+      );
+  pointer("pointerdown", 10);
+  pointer("pointermove", 20);
+  await expect.element(grip).toHaveAttribute("data-dragging");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(grip).not.toHaveAttribute("data-dragging");
+  expect(stops).toEqual([]);
+
+  await userEvent.keyboard("{Escape}");
+  expect(stops).toEqual(["main"]);
 });
 
 const sideChatKeybindings: ResolvedKeybindingsConfig = [

@@ -4,7 +4,6 @@ import {
   DragOverlay,
   type DragEndEvent,
   KeyboardSensor,
-  PointerSensor,
   useSensor,
   useSensors,
 } from "@dnd-kit/core";
@@ -14,6 +13,7 @@ import { useGT, useMessages } from "gt-react";
 import { GripVerticalIcon } from "lucide-react";
 import { memo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { GRIP_SENSOR_OPTIONS, SidebarPointerSensor } from "../Sidebar.pointer";
 import { usePortalContainer } from "../ui/portal-container";
 
 import { updateClientSettings } from "../../hooks/useSettings";
@@ -49,7 +49,7 @@ export function ThreadDetailsBlocks(props: {
   const m = useMessages();
   const portalContainer = usePortalContainer();
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(SidebarPointerSensor, GRIP_SENSOR_OPTIONS),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   );
   const listRef = useRef<HTMLDivElement>(null);

@@ -9,7 +9,7 @@ import {
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Option from "effect/Option";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 vi.mock(import("~/state/session"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -107,7 +107,13 @@ it("does not drop LAN onto the route that replaces its target under a stationary
       .getBoundingClientRect().y;
     const pointer = (type: string, clientY: number) =>
       node.dispatchEvent(
-        new PointerEvent(type, { bubbles: true, isPrimary: true, clientX: x, clientY }),
+        new PointerEvent(type, {
+          bubbles: true,
+          isPrimary: true,
+          buttons: type === "pointerup" ? 0 : 1,
+          clientX: x,
+          clientY,
+        }),
       );
     pointer("pointerdown", y);
     pointer("pointermove", y + 6);
@@ -135,4 +141,25 @@ it("does not drop LAN onto the route that replaces its target under a stationary
     environmentId: ENVIRONMENT_ID,
     routeIds: ["other", "lan"],
   });
+});
+
+it("keeps Escape from the page while it cancels a route drag", async () => {
+  const onKeyDown = vi.fn();
+  window.addEventListener("keydown", onKeyDown);
+  using _listener = { [Symbol.dispose]: () => window.removeEventListener("keydown", onKeyDown) };
+  await using screen = await render(routesList([LAN, TAILNET]));
+  const handle = screen.getByRole("button", { name: "Reorder LAN, position 1" });
+  const pointer = (type: string, clientY: number) =>
+    handle
+      .element()
+      .dispatchEvent(
+        new PointerEvent(type, { bubbles: true, isPrimary: true, buttons: 1, clientY }),
+      );
+  pointer("pointerdown", 10);
+  pointer("pointermove", 20);
+  await expect.element(handle).toHaveAttribute("aria-pressed", "true");
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(handle).not.toHaveAttribute("aria-pressed", "true");
+  expect(onKeyDown).not.toHaveBeenCalled();
 });

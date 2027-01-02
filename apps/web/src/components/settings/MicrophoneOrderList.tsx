@@ -1,11 +1,4 @@
-import {
-  DndContext,
-  type DragEndEvent,
-  PointerSensor,
-  closestCenter,
-  useSensor,
-  useSensors,
-} from "@dnd-kit/core";
+import { DndContext, type DragEndEvent, closestCenter, useSensor, useSensors } from "@dnd-kit/core";
 import { restrictToParentElement, restrictToVerticalAxis } from "@dnd-kit/modifiers";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -21,6 +14,7 @@ import {
   moveMicrophone,
   preferredMicrophone,
 } from "../../speech/microphoneOrder";
+import { GRIP_SENSOR_OPTIONS, SidebarPointerSensor } from "../Sidebar.pointer";
 import { Button } from "../ui/button";
 
 /** The saved microphone order. Keyboard users reorder with the step buttons. */
@@ -34,7 +28,7 @@ export function MicrophoneOrderList(props: {
   const inUse = microphoneEntryKey(preferredMicrophone(order, devices));
   // Device ids stay hidden until microphone permission, so connection is unknown before it.
   const devicesKnown = devices.some((device) => device.deviceId);
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 4 } }));
+  const sensors = useSensors(useSensor(SidebarPointerSensor, GRIP_SENSOR_OPTIONS));
   const move = (key: string, steps: number) =>
     updateMicrophoneOrder((current) => moveMicrophone(current, key, steps));
   const handleDragEnd = (event: DragEndEvent) => {
