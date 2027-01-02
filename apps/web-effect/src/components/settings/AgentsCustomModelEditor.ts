@@ -35,13 +35,16 @@ export interface CopyFromModel {
   readonly capabilities?: ModelCapabilities | null | undefined;
 }
 
-/** Enter in a text field saves and Escape cancels, as apps/web's editor handles keys. */
-const editorKeys = ({ key, composing }: { readonly key: string; readonly composing: boolean }) =>
-  composing
+/**
+ * Enter in a text field saves and Escape cancels, as apps/web's editor handles keys. Only a fresh,
+ * unmodified Escape cancels: one held on after closing an option menu keeps the draft.
+ */
+const editorKeys = (press: Html.KeyPayload) =>
+  press.composing || press.repeat
     ? undefined
-    : key === "Enter"
+    : press.key === "Enter"
       ? Msg.PressedSaveCustomModelEdit()
-      : key === "Escape"
+      : press.key === "Escape" && !(press.alt || press.ctrl || press.meta || press.shift)
         ? Msg.PressedCancelCustomModelEdit()
         : undefined;
 
