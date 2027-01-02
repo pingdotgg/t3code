@@ -869,8 +869,14 @@ export interface AcpAdapterFlavor {
     sessionId: string,
     promptSentAt: number | undefined,
   ) => Effect.Effect<boolean>;
-  /** The model the agent ran the session's latest reply on, when ACP does not report it. */
-  readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
+  /**
+   * What the agent recorded since `since` and does not report over ACP, read once when a turn
+   * ends.
+   */
+  readonly readTurnRecord?: (
+    sessionId: string,
+    options: { readonly since: DateTime.Utc },
+  ) => Effect.Effect<AcpTurnRecord>;
   readonly assertComplete?: Effect.Effect<void, EffectAcpErrors.AcpError>;
   /**
    * Hold `session/cancel` until an update after `session/prompt` matches `isStart`,
@@ -1033,6 +1039,40 @@ export interface AcpAdapterSubagentUpdate {
   readonly parked?: boolean;
 }
 
+interface AcpCompactionCounts {
+  readonly summary?: string | undefined;
+  readonly beforeTokenCount?: number | undefined;
+  /** The context size of the first reply after the compaction. */
+  readonly afterTokenCount?: number | undefined;
+}
+
+/** A finished compaction the agent recorded instead of sending `compaction_update`. */
+export interface AcpRecordedCompaction extends AcpCompactionCounts {
+  /** Stable within the session. */
+  readonly compactionId: string;
+  readonly createdAt: DateTime.Utc;
+}
+
+export interface AcpTurnRecord {
+  /** The model the agent ran the session's latest reply on. */
+  readonly model?: string | undefined;
+  /** Oldest first. */
+  readonly compactions: ReadonlyArray<AcpRecordedCompaction>;
+}
+
+const tokenCount = (count: number | undefined) =>
+  count !== undefined && Number.isSafeInteger(count) && count >= 0 ? count : undefined;
+
+const compactionCounts = (compaction: AcpCompactionCounts) => {
+  const beforeTokenCount = tokenCount(compaction.beforeTokenCount);
+  const afterTokenCount = tokenCount(compaction.afterTokenCount);
+  return {
+    ...(compaction.summary ? { summary: compaction.summary } : {}),
+    ...(beforeTokenCount === undefined ? {} : { beforeTokenCount }),
+    ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
+  };
+};
+
 export type AcpSubagentTranscriptEntry = (
   | {
       readonly kind: "reasoning";
@@ -1067,6 +1107,11 @@ export type AcpSubagentTranscriptEntry = (
       readonly message: string;
       readonly createdAt?: DateTime.Utc | undefined;
     }
+  | ({
+      readonly kind: "compaction";
+      readonly itemId: string;
+      readonly createdAt?: DateTime.Utc | undefined;
+    } & AcpCompactionCounts)
 ) & {
   /** Names the transcript an entry came from when one subagent call runs several children. */
   readonly childKey?: string | undefined;
@@ -2269,6 +2314,10 @@ interface ActiveAcpTurn {
   unsettledReplyVerifyFiber: Fiber.Fiber<void> | undefined;
   /** `replyEndsWithUsageUpdate`: output arrived and its closing `usage_update` has not. */
   replyOpen: boolean;
+  /** `replyEndsWithUsageUpdate`: reply text or a thought arrived since the last `usage_update`. */
+  replyTextSinceUsage: boolean;
+  /** `replyEndsWithUsageUpdate`: the turn's latest `usage_update` closed a reply with text or a thought. */
+  usageClosedReply: boolean;
   /** The agent's own id for this turn's prompt, from `forkFromTurn.nativeTurnId`. */
   nativePromptId: string | undefined;
   /** Clock millis of the prompt's last progress. */
@@ -2469,6 +2518,9 @@ function acpSubagentTranscriptEntryFingerprint(entry: AcpSubagentTranscriptEntry
       return JSON.stringify([entry.kind, entry.text]);
     case "error":
       return JSON.stringify([entry.kind, entry.message]);
+    case "compaction":
+      // The summary and the count before belong to the recorded step and never change.
+      return JSON.stringify([entry.kind, entry.afterTokenCount ?? null]);
     case "tool":
       return JSON.stringify([
         entry.kind,
@@ -3443,6 +3495,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         const compactionMarkers = yield* Ref.make(new Map<string, symbol>());
         // ACP may patch a completed compaction again; each compaction id marks its session once.
         const completedCompactionIds = yield* Ref.make(new Set<string>());
+        // The newest compaction projected from each session's `readTurnRecord`.
+        const recordedCompactionIds = new Map<string, string>();
+        // A `/compact` row shown before `readTurnRecord` had the compaction, by session.
+        const unrecordedCompactions = new Map<
+          string,
+          {
+            readonly turnItem: Extract<OrchestrationV2TurnItem, { type: "compaction" }>;
+            readonly since: DateTime.Utc;
+          }
+        >();
         // The next prompt in a compacted session resends T3's instructions and runtime notes.
         // Only root sessions get prompts, so a marker on a child session is never read.
         const markSessionCompacted = Effect.fn("AcpAdapter.markSessionCompacted")(function* (
@@ -5493,6 +5555,32 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               });
               return true;
             }
+            case "compaction": {
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  id: providerTurnItemId(nativeItemId),
+                  threadId: subagent.childThreadId,
+                  runId: null,
+                  nodeId: subagent.childRootNodeId,
+                  providerThreadId: subagent.task.providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef,
+                  parentItemId: null,
+                  ordinal,
+                  status: "completed",
+                  title: "Context compacted",
+                  startedAt,
+                  completedAt: entry.createdAt ?? now,
+                  updatedAt: now,
+                  type: "compaction",
+                  driver,
+                  ...compactionCounts(entry),
+                },
+              });
+              return true;
+            }
             case "tool": {
               const toolCall = entry.toolCall;
               const status = entry.projectedStatus ?? toolStatus(toolCall.status);
@@ -5650,7 +5738,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   changed = true;
                   subagent.transcriptExecutionEntryIds.add(entry.itemId);
                 }
-                if (subagent.transcriptExecutionEntryIds.has(entry.itemId)) {
+                // A compaction after the closing reply leaves the child's transcript settled.
+                if (
+                  entry.kind !== "compaction" &&
+                  subagent.transcriptExecutionEntryIds.has(entry.itemId)
+                ) {
                   subagent.lastTranscriptEntryKinds.set(entry.childKey ?? "", entry.kind);
                 }
               }
@@ -8520,7 +8612,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 yield* Ref.update(wakeBuffer, (current) => [...current, notification]);
               }
             } else if (context.nativeThreadId === notification.sessionId) {
+              if (
+                update.sessionUpdate === "agent_message_chunk" ||
+                update.sessionUpdate === "agent_thought_chunk"
+              ) {
+                context.replyTextSinceUsage = true;
+              }
               if (update.sessionUpdate === "usage_update") {
+                // Tool updates also open a reply, and a compaction's own report can follow one.
+                context.usageClosedReply = context.replyTextSinceUsage;
+                context.replyTextSinceUsage = false;
                 context.replyOpen = false;
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
@@ -11591,8 +11692,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             yield* markSessionCompacted(context.nativeThreadId);
           }
           context.pendingAfterCompaction = undefined;
-          const now = yield* DateTime.now;
-          if (
+          const reportedCompaction = () =>
+            context.tools.keys().some((id) => id.startsWith("acp-compaction:"));
+          const ranCompactCommand =
             compactsContext &&
             isCompactionMessage(context.input.message) &&
             settledStatus === "completed" &&
@@ -11601,47 +11703,122 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               (yield* SubscriptionRef.get(advertisedCommandNames))
                 .get(context.nativeThreadId)
                 ?.has("compact") === true) &&
-            !context.tools.keys().some((id) => id.startsWith("acp-compaction:"))
-          ) {
-            const afterTokenCount = compactedTokenCount(
-              context.startTokenCount,
-              context.contextUsage,
-            );
-            if (afterTokenCount === undefined) {
-              context.contextUsage = null;
-              yield* Ref.update(contextUsageBySessionId, (current) => {
-                const updated = new Map(current);
-                updated.delete(context.nativeThreadId);
-                return updated;
+            !reportedCompaction();
+          const unrecordedCompaction = unrecordedCompactions.get(context.nativeThreadId);
+          const turnRecord =
+            flavor.readTurnRecord === undefined
+              ? undefined
+              : yield* flavor.readTurnRecord(context.nativeThreadId, {
+                  since: unrecordedCompaction?.since ?? context.startedAt,
+                });
+          // A turn that starts in the second the last one ended in reads that turn's record again.
+          const lastRecordedCompactionId = recordedCompactionIds.get(context.nativeThreadId);
+          let newlyRecorded = (turnRecord?.compactions ?? []).slice(
+            (turnRecord?.compactions ?? []).findIndex(
+              (compaction) => compaction.compactionId === lastRecordedCompactionId,
+            ) + 1,
+          );
+          const newestRecorded = newlyRecorded.at(-1);
+          if (newestRecorded !== undefined) {
+            recordedCompactionIds.set(context.nativeThreadId, newestRecorded.compactionId);
+          }
+          const now = yield* DateTime.now;
+          if (unrecordedCompaction !== undefined && turnRecord !== undefined) {
+            unrecordedCompactions.delete(context.nativeThreadId);
+            const late = newlyRecorded[0];
+            if (
+              late !== undefined &&
+              DateTime.toEpochMillis(late.createdAt) <= DateTime.toEpochMillis(context.startedAt)
+            ) {
+              newlyRecorded = newlyRecorded.slice(1);
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver,
+                turnItem: {
+                  ...unrecordedCompaction.turnItem,
+                  ...compactionCounts(late),
+                  updatedAt: now,
+                },
+                sessionScoped: true,
               });
             }
-            const nativeItemId = `${context.nativeTurnId}:compaction`;
-            yield* emitProviderEvent({
-              type: "turn_item.updated",
-              driver,
-              turnItem: {
-                id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
-                threadId: context.input.threadId,
-                runId: context.input.runId,
-                nodeId: context.input.rootNodeId,
-                providerThreadId: context.input.providerThread.id,
-                providerTurnId: context.providerTurnId,
-                nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
-                parentItemId: null,
-                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
-                type: "compaction",
-                driver,
-                status: "completed",
-                title: "Context compacted",
-                ...(context.startTokenCount === undefined
-                  ? {}
-                  : { beforeTokenCount: context.startTokenCount }),
-                ...(afterTokenCount === undefined ? {} : { afterTokenCount }),
-                startedAt: context.startedAt,
-                completedAt: now,
-                updatedAt: now,
-              },
+          }
+          // An agent that reports compactions over ACP has already shown the ones it also records.
+          const recordedCompactions =
+            newlyRecorded.length > 0 && reportedCompaction() ? [] : newlyRecorded;
+          const lastRecordedCompaction = recordedCompactions.at(-1);
+          const commandAfterTokenCount = ranCompactCommand
+            ? compactedTokenCount(context.startTokenCount, context.contextUsage)
+            : undefined;
+          const usedTokens = context.contextUsage?.usedTokens;
+          if (
+            ranCompactCommand
+              ? commandAfterTokenCount === undefined
+              : // The meter still shows the context the latest compaction replaced, unless a reply
+                // after it reported the new one. That reply's record can lag its report, so it is
+                // no proof.
+                lastRecordedCompaction !== undefined &&
+                !context.usageClosedReply &&
+                (usedTokens === undefined ||
+                  lastRecordedCompaction.beforeTokenCount === undefined ||
+                  usedTokens >= lastRecordedCompaction.beforeTokenCount)
+          ) {
+            context.contextUsage = null;
+            yield* Ref.update(contextUsageBySessionId, (current) => {
+              const updated = new Map(current);
+              updated.delete(context.nativeThreadId);
+              return updated;
             });
+          }
+          const compactionItem = Effect.fnUntraced(function* (
+            nativeItemId: string,
+            recorded: AcpRecordedCompaction | undefined,
+          ) {
+            const turnItem: Extract<OrchestrationV2TurnItem, { type: "compaction" }> = {
+              id: idAllocator.derive.turnItemFromProviderItem({ driver, nativeItemId }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: { driver, nativeId: nativeItemId, strength: "weak" },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              type: "compaction",
+              driver,
+              status: "completed",
+              title: "Context compacted",
+              // The command's own usage counts, unless the agent recorded the compaction's.
+              ...(!ranCompactCommand || context.startTokenCount === undefined
+                ? {}
+                : { beforeTokenCount: context.startTokenCount }),
+              ...(commandAfterTokenCount === undefined
+                ? {}
+                : { afterTokenCount: commandAfterTokenCount }),
+              startedAt: recorded?.createdAt ?? context.startedAt,
+              completedAt: recorded?.createdAt ?? now,
+              updatedAt: now,
+              ...(recorded === undefined ? {} : compactionCounts(recorded)),
+            };
+            yield* emitProviderEvent({ type: "turn_item.updated", driver, turnItem });
+            return turnItem;
+          });
+          for (const recorded of recordedCompactions) {
+            yield* markSessionCompacted(context.nativeThreadId, recorded.compactionId);
+            yield* compactionItem(
+              `${context.nativeThreadId}:compaction:${recorded.compactionId}`,
+              recorded,
+            );
+          }
+          if (ranCompactCommand && recordedCompactions.length === 0) {
+            const turnItem = yield* compactionItem(`${context.nativeTurnId}:compaction`, undefined);
+            // The agent may record the compaction after the prompt ends; the next read attaches it.
+            if (flavor.readTurnRecord !== undefined) {
+              unrecordedCompactions.set(context.nativeThreadId, {
+                turnItem,
+                since: context.startedAt,
+              });
+            }
           }
           yield* reportAgentSelectionChanges(context.input.threadId);
           if (
@@ -11660,10 +11837,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ),
             );
           }
-          const executedModel =
-            flavor.executedModel === undefined
-              ? undefined
-              : yield* flavor.executedModel(context.nativeThreadId);
+          const executedModel = turnRecord?.model;
           const settledTurn = providerTurnPayload(context, settledStatus, now);
           const turn: OrchestrationV2ProviderTurn =
             executedModel === undefined
@@ -13404,6 +13578,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               unsettledReplyVerifyGeneration: 0,
               unsettledReplyVerifyFiber: undefined,
               replyOpen: false,
+              replyTextSinceUsage: false,
+              usageClosedReply: false,
               nativePromptId: undefined,
               lastProgressAt: 0,
               lastBackgroundProgressTokens: undefined,

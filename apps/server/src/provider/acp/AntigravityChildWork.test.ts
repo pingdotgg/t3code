@@ -6,6 +6,7 @@ import * as NodeURL from "node:url";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -20,6 +21,7 @@ import {
   readAntigravityPendingReply,
   readAntigravityPromptBackgroundActivity,
   readAntigravitySubagentTranscript,
+  readAntigravityTurnRecord,
   transcriptToSubagentEntries,
 } from "./AntigravityChildWork.ts";
 import { sanitizeAntigravityToolPayload } from "./AntigravityProtocol.ts";
@@ -912,6 +914,65 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       }),
   );
 
+  it.effect("reads a turn's compaction and its next reply across two transcript chunks", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-turn-record-" });
+      const created_at = "2026-12-31T12:00:00Z";
+      const step = (step_index: number, type: string, extra: Record<string, unknown>) =>
+        JSON.stringify({ step_index, type, status: "DONE", created_at, ...extra });
+      const checkpoint = step(1, "CHECKPOINT", { content: "Earlier work.", input_tokens: 41_000 });
+      // The last 256 KiB start 50 bytes into the checkpoint, and its reply is in that tail.
+      const tailAfterCheckpoint = 256 * 1024 - (checkpoint.length - 50) - 1;
+      const later = [
+        step(2, "PLANNER_RESPONSE", { model: "m", content: "Going on.", input_tokens: 3_500 }),
+      ];
+      const size = () => later.reduce((total, line) => total + line.length + 1, 0);
+      while (size() < tailAfterCheckpoint - 10_000) {
+        later.push(
+          step(later.length + 2, "PLANNER_RESPONSE", { model: "m", input_tokens: 9_000 }),
+          step(later.length + 3, "VIEW_FILE", { content: "o".repeat(4_000) }),
+        );
+      }
+      const last = (content: string) => step(later.length + 2, "VIEW_FILE", { content });
+      later.push(last("o".repeat(tailAfterCheckpoint - size() - last("").length - 1)));
+      const file = path.join(
+        profile,
+        "antigravity-acp",
+        "brain",
+        ROOT,
+        ".system_generated",
+        "logs",
+        "transcript.jsonl",
+      );
+      yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+      yield* fs.writeFileString(
+        file,
+        `${[step(0, "USER_INPUT", { content: "Go." }), checkpoint, ...later].join("\n")}\n`,
+      );
+      expect(size()).toBe(tailAfterCheckpoint);
+
+      expect(
+        yield* readAntigravityTurnRecord({
+          profileDirectory: profile,
+          sessionId: ROOT,
+          since: DateTime.makeUnsafe(created_at),
+        }),
+      ).toMatchObject({
+        model: "m",
+        compactions: [
+          {
+            compactionId: "checkpoint:1",
+            summary: "Earlier work.",
+            beforeTokenCount: 41_000,
+            afterTokenCount: 3_500,
+          },
+        ],
+      });
+    }),
+  );
+
   it.effect(
     "detects unread high-priority inbox wakes and trailing waking SYSTEM_MESSAGE steps",
     () =>
@@ -1164,13 +1225,22 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         content:
           "The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T01:33:52Z sender=root priority=MESSAGE_PRIORITY_HIGH content=Also check CHANGELOG.md\n</SYSTEM_MESSAGE>",
       },
-      { step_index: 10, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+      {
+        step_index: 10,
+        source: "SYSTEM",
+        type: "CHECKPOINT",
+        status: "DONE",
+        content: "Fixing a typo in README.md.",
+        input_tokens: 500,
+        cache_read_tokens: 2_500,
+      },
       {
         step_index: 11,
         source: "MODEL",
         type: "PLANNER_RESPONSE",
         status: "DONE",
         created_at: "2026-11-26T01:33:55Z",
+        input_tokens: 1_200,
         content: "Fixed the typo in README.md and checked CHANGELOG.md.",
       },
       {
@@ -1197,9 +1267,16 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       "tool",
       "tool",
       "user_message",
+      "compaction",
       "assistant_message",
       "error",
     ]);
+    expect(live[8]).toMatchObject({
+      itemId: "step:10:compaction",
+      summary: "Fixing a typo in README.md.",
+      beforeTokenCount: 3_000,
+      afterTokenCount: 1_200,
+    });
 
     const reasoning = live[0];
     expect(reasoning?.kind === "reasoning" && reasoning.text).toBe(
@@ -1254,7 +1331,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(followUpUser?.kind === "user_message" && followUpUser.text).toBe(
       "Also check CHANGELOG.md",
     );
-    const assistant = live[8];
+    const assistant = live[9];
     expect(assistant?.kind === "assistant_message" && assistant.text).toBe(
       "Fixed the typo in README.md and checked CHANGELOG.md.",
     );
@@ -1290,7 +1367,8 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     const checkpointEntries = transcriptToSubagentEntries(checkpointMidToolTranscript, {
       prompt: "Read a.ts",
     });
-    expect(checkpointEntries).toHaveLength(1);
+    // A compaction between a tool call and its result follows the paired tool.
+    expect(checkpointEntries.map((entry) => entry.kind)).toEqual(["tool", "compaction"]);
     expect(checkpointEntries[0]?.kind === "tool" && checkpointEntries[0].toolCall).toMatchObject({
       kind: "read",
       status: "completed",
