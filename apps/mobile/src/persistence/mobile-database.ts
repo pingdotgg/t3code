@@ -235,8 +235,10 @@ export function readHomeRowsSync(
              '$.config.settings.threadGroupsEnabled',
              '$.config.settings.snoozePresets'
            ) AS listSettings,
-           CASE WHEN config.schema_version = ? THEN json_extract(config.payload, '$.digest') END
-             AS configDigest
+           CASE WHEN config.schema_version = ? THEN COALESCE(
+             json_extract(config.payload, '$.hostDigest.digest'),
+             json_extract(config.payload, '$.digest')
+           ) END AS configDigest
          FROM client_cache AS home
          CROSS JOIN client_cache AS shell INDEXED BY client_cache_environment_updated
            ON shell.environment_id = home.environment_id AND shell.updated_at = home.updated_at
