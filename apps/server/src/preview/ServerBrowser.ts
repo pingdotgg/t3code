@@ -187,9 +187,9 @@ const REVEAL_DESKTOP_SHOWN_WAIT_MS = 3000;
 const NOT_VISIBLE_REASON =
   "No client has this tab on screen: the user is not looking at this thread, or its browser panel shows something else. The tab stays in this thread's browser panel. If the user should see it, tell them to open it there; opening it again will not show it.";
 
-// Without an explicit `open`, preview_open requests the reveal but does not wait for the client.
+// An open without `open: true` is not awaited, and clients with automatic previews off ignore it.
 const REVEAL_UNCONFIRMED_REASON =
-  "T3 Code asked the user's app to show this tab and did not wait for it, so it may still be opening. Read preview_status before you tell the user it is not on screen. If it stays hidden, call preview_open with this tabId and open true.";
+  "T3 Code asked the user's app to show this tab but did not wait for it. It may still be opening, so read preview_status again to check. The user may also have automatic previews turned off. If it stays hidden and the user wants to see it, call preview_open with this tabId and open true.";
 
 const DESKTOP_MISSED_WARNING =
   "The desktop app did not take this tab, usually because no T3 Code window is open. It runs in T3's separate headless browser, which does not share the desktop app's sign-ins or cookies, and some sites refuse to sign in there. If the page needs the user's accounts, ask them to open the T3 Code window, then open the page again in a new tab (reuseExistingTab false).";
@@ -468,6 +468,8 @@ interface ServerTab {
   usedAt: number;
   readonly viewers: Set<ViewerState>;
   onViewerActive: (() => void) | null;
+  /** The last reveal was requested without `open: true`, and no client has shown the tab since. */
+  revealUnconfirmed: boolean;
   readonly consoleEntries: Array<PreviewAutomationConsoleEntry>;
   readonly networkEntries: Array<PreviewAutomationNetworkEntry>;
   /** Requests the page made before the server listened, as last read from the page. */
@@ -1419,6 +1421,7 @@ const make = Effect.gen(function* () {
       usedAt: Date.now(),
       viewers: new Set(),
       onViewerActive: null,
+      revealUnconfirmed: false,
       consoleEntries: [],
       networkEntries: [],
       earlierRequests: [],
@@ -2240,6 +2243,11 @@ const make = Effect.gen(function* () {
 
   const hasActiveViewer = (tab: ServerTab) => tab.viewers.values().some((viewer) => !viewer.paused);
 
+  const viewerActive = (tab: ServerTab) => {
+    tab.revealUnconfirmed = false;
+    tab.onViewerActive?.();
+  };
+
   const isVisible = (tab: ServerTab, explicitReveal = false) =>
     hasActiveViewer(tab) || (tab.desktop !== null && desktopChannel.isShown(tab, !explicitReveal));
 
@@ -2607,7 +2615,6 @@ const make = Effect.gen(function* () {
     tab: ServerTab | undefined,
     agentSessionId?: string,
     explicitReveal = false,
-    notVisibleReason = NOT_VISIBLE_REASON,
   ): Promise<PreviewAutomationStatus> => {
     if (!tab) {
       return {
@@ -2637,10 +2644,17 @@ const make = Effect.gen(function* () {
     tab.control.assertOpen();
     // Viewers and desktop reports can change during the title and viewport reads.
     const visible = isVisible(tab, explicitReveal);
+    if (visible) tab.revealUnconfirmed = false;
     return {
       available: true,
       visible,
-      ...(visible ? {} : { notVisibleReason }),
+      ...(visible
+        ? {}
+        : {
+            notVisibleReason: tab.revealUnconfirmed
+              ? REVEAL_UNCONFIRMED_REASON
+              : NOT_VISIBLE_REASON,
+          }),
       ...(tab.desktopMissed ? { profileWarning: DESKTOP_MISSED_WARNING } : {}),
       tabId: tab.tabId,
       url: statusUrl,
@@ -3355,6 +3369,7 @@ const make = Effect.gen(function* () {
             }
             const reveal = open.open ?? open.show;
             if (reveal !== false) {
+              tab.revealUnconfirmed = reveal === undefined;
               const { offscreen } = await runPromise(
                 manager.requestReveal({
                   threadId: tab.threadId,
@@ -3388,12 +3403,7 @@ const make = Effect.gen(function* () {
                 tab.onViewerActive = null;
               }
             }
-            return statusWithTitle(
-              tab,
-              request.agentSessionId,
-              reveal === true,
-              reveal === undefined ? REVEAL_UNCONFIRMED_REASON : undefined,
-            );
+            return statusWithTitle(tab, request.agentSessionId, reveal === true);
           },
           deadlineMs,
           Boolean(existing && url),
@@ -4385,7 +4395,7 @@ const make = Effect.gen(function* () {
         tab.viewers.add(viewer);
         if (tab.ended) viewer.push({ _tag: tab.ended });
         syncPainting(tab);
-        if (!viewer.paused) tab.onViewerActive?.();
+        if (!viewer.paused) viewerActive(tab);
         reportLiveTabs();
       }),
       () =>
@@ -4494,7 +4504,7 @@ const make = Effect.gen(function* () {
           streamPaused = paused;
           viewer.paused = paused;
           syncPainting(tab);
-          if (!paused) tab.onViewerActive?.();
+          if (!paused) viewerActive(tab);
           streamGeneration += 1;
           const currentStreamGeneration = streamGeneration;
           if (paused) {

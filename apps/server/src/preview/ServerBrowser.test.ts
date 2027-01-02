@@ -4317,6 +4317,8 @@ it.effect("preview_open returns when the desktop reports this reveal is off scre
         }),
         Effect.forkScoped({ startImmediately: true }),
       );
+      // An explicit open replaces the unconfirmed state this leaves.
+      yield* broker.invoke({ scope, tabId, operation: "open", input: {} });
       const opened = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         tabId,
@@ -4362,15 +4364,33 @@ it.effect.each([{ open: undefined }, { open: false }])(
   ({ open }) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const { broker } = yield* ready;
+        const { browser, broker } = yield* ready;
         const opened = yield* broker.invoke<PreviewAutomationStatus>({
           scope,
           operation: "open",
           input: { reuseExistingTab: false, ...(open === undefined ? {} : { open }) },
         });
-        expect(opened.visible).toBe(false);
-        expect(opened.notVisibleReason?.includes("may still be opening")).toBe(open === undefined);
-        expect(opened.notVisibleReason?.includes("will not show it")).toBe(open !== undefined);
+        const tabId = PreviewTabId.make(opened.tabId!);
+        const readStatus = broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        const status = yield* readStatus;
+        // The first reply sends the agent to preview_status, so both must agree.
+        for (const { visible, notVisibleReason } of [opened, status]) {
+          expect(visible).toBe(false);
+          expect(notVisibleReason?.includes("may still be opening")).toBe(open === undefined);
+          expect(notVisibleReason?.includes("will not show it")).toBe(open !== undefined);
+        }
+
+        // Once the user has seen the tab, hiding it does not mean it is still opening.
+        const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+        yield* viewer.setPaused(true);
+        const hidden = yield* readStatus;
+        expect(hidden.visible).toBe(false);
+        expect(hidden.notVisibleReason).toContain("will not show it");
       }),
     ).pipe(Effect.provide(layer)),
 );
