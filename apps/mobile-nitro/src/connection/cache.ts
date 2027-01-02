@@ -13,7 +13,7 @@ import {
   makeStoredThreadSnapshotEncoder,
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
-  yieldToHostTimer,
+  yieldToHost,
 } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -49,9 +49,9 @@ const waitForLaunchSettled = Effect.callback<void>((resume) => {
   return Effect.sync(stop);
 }).pipe(Effect.timeoutOption("3 seconds"), Effect.asVoid);
 
-const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
+const yieldToScrollIdle = yieldToHost.pipe(Effect.andThen(waitUntilScrollIdle));
 // Only saves wait until scrolling stops, not everything that yields.
-const encodeWhileIdle = Effect.provideService(HostYield, yieldToScrollIdle);
+const encodeWhileIdle = Effect.updateService(HostYield, Effect.andThen(waitUntilScrollIdle));
 
 type Operation = Persistence.ConnectionPersistenceError["operation"];
 

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 
 // Effect's own yield resumes through `setImmediate` where the host defines it, which can be a
 // microtask shim. Nothing from the host runs before the fiber resumes then.
-export const yieldToHostTimer = Effect.callback<void>((resume) => {
+const yieldToHostTimer = Effect.callback<void>((resume) => {
   setTimeout(() => resume(Effect.void), 0);
 });
 
@@ -17,5 +17,8 @@ export class HostYield extends Context.Reference<Effect.Effect<void>>(
   { defaultValue: () => yieldToHostTimer },
 ) {}
 
-/** Yields as the running client does. A `HostYield` must not be built from this: it would recurse. */
+/**
+ * Yields as the running client does. Extend it with `Effect.updateService`: a `HostYield` built
+ * from this would call itself.
+ */
 export const yieldToHost: Effect.Effect<void> = Effect.flatten(HostYield);

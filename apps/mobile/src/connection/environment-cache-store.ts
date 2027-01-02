@@ -16,6 +16,7 @@ import {
   makeThreadCacheWriteOrder,
   storedThreadIsOlderThan,
   writeHomeShell,
+  yieldToHost,
 } from "@t3tools/client-runtime/platform";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
 import { decodeStoredShellSnapshot } from "@t3tools/client-runtime/state/shell";
@@ -32,7 +33,6 @@ import * as Semaphore from "effect/Semaphore";
 
 import { compressText } from "../native/textCompression";
 import * as MobileDatabase from "../persistence/mobile-database";
-import { yieldToRenders } from "../lib/fiberScheduling";
 import { whenLaunchPainted } from "../lib/launchPaintGate";
 import { waitUntilScrollIdle } from "../lib/list-scroll-activity";
 import {
@@ -40,9 +40,9 @@ import {
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
 
-const yieldToScrollIdle = yieldToRenders.pipe(Effect.andThen(waitUntilScrollIdle));
+const yieldToScrollIdle = yieldToHost.pipe(Effect.andThen(waitUntilScrollIdle));
 // Only saves wait until scrolling stops, not everything that yields.
-const encodeWhileIdle = Effect.provideService(HostYield, yieldToScrollIdle);
+const encodeWhileIdle = Effect.updateService(HostYield, Effect.andThen(waitUntilScrollIdle));
 
 const SERVER_CONFIG_CACHE_SCHEMA_VERSION = 1;
 /** Shells stored without a home row, as by an older app version, get one once the launch is over. */
