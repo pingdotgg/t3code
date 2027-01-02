@@ -1,5 +1,7 @@
 import type { Root } from "mdast";
-import type { Transformer } from "unified";
+import remarkGfm from "remark-gfm";
+import remarkParse from "remark-parse";
+import { unified, type Transformer } from "unified";
 
 interface MarkdownListNode {
   readonly type: string;
@@ -39,6 +41,50 @@ export function keepOrderedListNumbers(node: MarkdownListNode, source: string): 
   }
   for (const child of node.children) keepOrderedListNumbers(child, source);
 }
+
+const sourceParser = unified().use(remarkParse).use(remarkGfm);
+const LINE_WITH_NUMBER = /^[ \t>]*(?:[-+*][ \t]+)*\d{1,9}[.)](?=\s|$)/gm;
+
+/**
+ * `keepOrderedListNumbers` for the phones' native renderers, which count up from a list's first
+ * number. Changing the delimiter (`3.` then `5)`) starts a new list there, and both draw as `5.`.
+ */
+export function markdownWithWrittenListNumbers(markdown: string): string {
+  if ((markdown.match(LINE_WITH_NUMBER)?.length ?? 0) < 2) return markdown;
+  // remark-parse leaves one leading BOM out of its offsets.
+  const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
+  const source = markdown.slice(bom.length);
+  const characters = source.split("");
+  const visit = (node: MarkdownListNode) => {
+    // Lists next to each other have different delimiters, or they would be one list.
+    let previous: string | undefined;
+    for (const child of node.children ?? []) {
+      if (child.type !== "list" || !child.ordered) {
+        previous = undefined;
+        visit(child);
+        continue;
+      }
+      let delimiter: string | undefined;
+      let expected = 0;
+      for (const item of child.children ?? []) {
+        visit(item);
+        WRITTEN_NUMBER.lastIndex = item.position?.start?.offset ?? source.length;
+        const number = WRITTEN_NUMBER.exec(source)?.[1];
+        if (number === undefined) continue;
+        const at = WRITTEN_NUMBER.lastIndex - 1;
+        delimiter ??= source[at] === previous ? other(source[at]!) : source[at]!;
+        if (expected > 0 && Number(number) !== expected) delimiter = other(delimiter);
+        characters[at] = delimiter;
+        expected = Number(number) + 1;
+      }
+      previous = delimiter;
+    }
+  };
+  visit(sourceParser.parse(source));
+  return bom + characters.join("");
+}
+
+const other = (delimiter: string) => (delimiter === "." ? ")" : ".");
 
 const enabledProcessors = new WeakSet<object>();
 

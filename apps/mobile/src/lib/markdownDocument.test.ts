@@ -1,5 +1,6 @@
 import { unified } from "unified";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { nativeUserMessageMarkdown } from "@t3tools/client-runtime/user-message";
 import { markdownWithInertLinkLabels } from "@t3tools/shared/markdownNativeAutolinks";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
@@ -38,6 +39,31 @@ it.each([
     { latexMath: true, permissiveAutolinks: true },
   );
   expect(tree.children).toMatchObject([{ type: "Paragraph", children }]);
+});
+
+it.each([
+  ["3. yes\n5. no", [3, 5]],
+  ["3. yes\n5. no\n6. later\n2. back", [3, 5, 6, 2]],
+  ["1. a\n2. b\n3. c", [1, 2, 3]],
+  // The second list's own `)` must not join the first one, whose last item now has it.
+  ["1. a\n4. b\n7) c", [1, 4, 7]],
+  ["> 3. yes\n>\n> 5. no", [3, 5]],
+  ["- x\n  1. a\n  1. b", [1, 1]],
+])("numbers a user message's list items as written: %j", async (text, written) => {
+  const tree = await parseEnrichedMarkdown(render(nativeUserMessageMarkdown(text, true)), {
+    hardSoftBreaks: true,
+  });
+  // The native renderers count up from each list's `start`.
+  const numbers: number[] = [];
+  const visit = (node: typeof tree) => {
+    if (node.type === "OrderedList")
+      node.children?.forEach((_, index) =>
+        numbers.push(Number(node.attributes?.start ?? 1) + index),
+      );
+    node.children?.forEach(visit);
+  };
+  visit(tree);
+  expect(numbers).toEqual(written);
 });
 
 describe("bare URLs", () => {
