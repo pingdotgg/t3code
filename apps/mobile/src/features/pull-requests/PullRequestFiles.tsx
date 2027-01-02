@@ -1,4 +1,5 @@
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
+import { changedFileTotals } from "@t3tools/client-runtime/diff-count";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
@@ -78,12 +79,20 @@ function loadingRowCount(files: ChangedFiles) {
   return Math.min(files.pr?.changedFiles ?? 4, 6);
 }
 
+function fileTotals(
+  parsed: Extract<ReviewParsedDiff, { readonly kind: "files" }>,
+  { filter, pr }: ChangedFiles,
+) {
+  return changedFileTotals(parsed, filter.hiddenCount || filter.hiddenViewedCount ? null : pr);
+}
+
 function describeFiles(
   parsed: Extract<ReviewParsedDiff, { readonly kind: "files" }>,
-  { filter, viewed }: ChangedFiles,
+  files: ChangedFiles,
   resolve: MessageResolver,
 ) {
-  const count = parsed.fileCount;
+  const { filter, viewed } = files;
+  const count = fileTotals(parsed, files).changedFiles;
   return [
     filter.hiddenCount || filter.hiddenViewedCount
       ? resolve(
@@ -427,11 +436,7 @@ export function usePullRequestFilesSection(params: PullRequestParams) {
               </Text>
               {breakdown ? <ChangeBreakdownLine breakdown={breakdown} /> : null}
             </View>
-            <PullRequestDiffStats
-              additions={parsed.additions}
-              deletions={parsed.deletions}
-              compact
-            />
+            <PullRequestDiffStats {...fileTotals(parsed, files)} compact />
             <FileFilterMenu filter={filter} />
           </View>
         ) : null}
@@ -584,11 +589,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
                   <Text textRole="caption" className="min-w-0 flex-1 text-foreground-muted">
                     {describeFiles(parsed, files, m)}
                   </Text>
-                  <PullRequestDiffStats
-                    additions={parsed.additions}
-                    deletions={parsed.deletions}
-                    compact
-                  />
+                  <PullRequestDiffStats {...fileTotals(parsed, files)} compact />
                 </View>
               ) : null}
               <NoVisibleFiles files={files} />

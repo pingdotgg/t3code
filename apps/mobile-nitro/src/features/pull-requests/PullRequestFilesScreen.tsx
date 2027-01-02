@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { changedFileTotals } from "@t3tools/client-runtime/diff-count";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { msg, plural, part } from "gt-i18n";
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
@@ -268,11 +269,12 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
       return;
     }
     const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
+    const totals = changedFileTotals(parsed, hideTests ? null : detail);
     const summary = [
       m(
-        msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} file`, other: part`${{ count: parsed.fileCount }} files` })}`,
+        msg`${plural({ count: totals.changedFiles }, { one: part`${{ count: totals.changedFiles }} file`, other: part`${{ count: totals.changedFiles }} files` })}`,
       ),
-      `+${parsed.additions} −${parsed.deletions}`,
+      `+${totals.additions} −${totals.deletions}`,
       viewed.supported
         ? m(
             msg`${plural({ count: viewedCount }, { one: part`${{ count: viewedCount }} viewed`, other: part`${{ count: viewedCount }} viewed` })}`,
@@ -310,6 +312,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     rows.replaceData(items);
   }, [
     parsed,
+    detail,
     diff.error,
     diff.pending,
     diff.nextCursor,

@@ -958,13 +958,15 @@ export function PullRequestScreen() {
       const parsed = diff.parsed;
       if (parsed.kind === "files") {
         const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
+        // A large diff arrives in pages, so the files loaded so far can be fewer than it changes.
+        const fileCount = Math.max(changedFilesCount ?? 0, parsed.fileCount);
         items.push({
           type: "filesHeading",
           key: "files-heading",
           data: {
             summary: [
               m(
-                msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} changed file`, other: part`${{ count: parsed.fileCount }} changed files` })}`,
+                msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} changed file`, other: part`${{ count: fileCount }} changed files` })}`,
               ),
               viewed.supported
                 ? m(
