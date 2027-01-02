@@ -3353,6 +3353,7 @@ export function threadRowItemNode(
             size={14}
             displayName={agents.instance.displayName}
             accentColor={agents.instance.accentColor}
+            badgeText={agents.instance.initials}
             showBadge={agents.instance.showBadge}
             surfaceColor={tone.providerSurfaceColor}
           />

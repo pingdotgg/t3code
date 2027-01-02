@@ -14,7 +14,12 @@ import {
   connectionRouteStatus,
   isReachedPastTunnel,
 } from "@t3tools/client-runtime/environment-page";
-import { dropIndex, gapShift, type RowPlace } from "@t3tools/client-runtime/grouped-row-drag";
+import {
+  dropIndex,
+  gapShift,
+  type RowPlace,
+  sameRowOrder,
+} from "@t3tools/client-runtime/grouped-row-drag";
 import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Haptics from "expo-haptics";
@@ -76,11 +81,17 @@ export function EnvironmentRoutesSection(props: {
   // Large text puts a route's state under its name.
   const lines = fontScale >= 1.5 ? 46 : 24;
   const rowHeight = Math.max(56, Math.ceil(lines * fontScale) + 32);
-  const [drag, setDrag] = useState<{ readonly place: Place; readonly translation: number } | null>(
-    null,
-  );
+  const [drag, setDrag] = useState<{
+    readonly place: Place;
+    readonly translation: number;
+    /** The order it started from, or null once that changed and the drop no longer counts. */
+    readonly order: ReadonlyArray<string> | null;
+  } | null>(null);
   // A route found by itself can go away while it is held, and its row can't report the end then.
   if (drag !== null && !order.includes(drag.place.row.id)) setDrag(null);
+  else if (drag !== null && drag.order !== null && !sameRowOrder(drag.order, order)) {
+    setDrag({ ...drag, order: null });
+  }
   const to = drag === null ? 0 : dropIndex(drag.place, drag.translation, rowHeight);
 
   const drop = (place: Place, translation: number, cancelled: boolean) => {
@@ -88,7 +99,7 @@ export function EnvironmentRoutesSection(props: {
     setDrag(null);
     props.onDragging(null);
     const target = dropIndex(place, translation, rowHeight);
-    if (cancelled || target === place.index) return;
+    if (cancelled || drag.order === null || target === place.index) return;
     const next = order.filter((id) => id !== place.row.id);
     next.splice(target, 0, place.row.id);
     setPending(next);
@@ -131,10 +142,12 @@ export function EnvironmentRoutesSection(props: {
             raised={lifted}
             onStart={(_view, translation) => {
               void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-              setDrag({ place, translation });
+              setDrag({ place, translation, order });
               props.onDragging(id);
             }}
-            onMove={(translation) => setDrag({ place, translation })}
+            onMove={(translation) =>
+              setDrag((current) => current && { ...current, place, translation })
+            }
             onEnd={(translation, cancelled) => drop(place, translation, cancelled)}
           >
             <View className={cn("flex-1 justify-center bg-grouped-card", lifted && "shadow-md")}>

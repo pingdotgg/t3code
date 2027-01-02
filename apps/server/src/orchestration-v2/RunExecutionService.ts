@@ -1749,7 +1749,7 @@ export const layer: Layer.Layer<
         >(new Set(inheritedBackgroundTurnItemsById.keys()));
         const openRunOwnedSubagents = yield* Ref.make(emptyOpenRunOwnedSubagentProjection());
         // Open tool calls on the root thread, to end from their stored rows if the runtime is lost.
-        const openRootToolCalls = new Set<TurnItemId>();
+        const openRootToolCalls = new Map<TurnItemId, NodeId | null>();
         // The last stored root snapshot still reports background work, by flag or task roster.
         let rootSnapshotPendingWork = false;
         // Owned child threads whose last snapshot reported pending work, such as a queued native
@@ -2126,15 +2126,8 @@ export const layer: Layer.Layer<
                 }
                 return next;
               });
-              if (
-                event.turnItem.threadId === input.run.threadId &&
-                processBoundToolCallTypes.has(event.turnItem.type)
-              ) {
-                if (isSettledTurnItemStatus(event.turnItem.status)) {
-                  openRootToolCalls.delete(event.turnItem.id);
-                } else {
-                  openRootToolCalls.add(event.turnItem.id);
-                }
+              if (isSettledTurnItemStatus(event.turnItem.status)) {
+                openRootToolCalls.delete(event.turnItem.id);
               }
             }
             if (
@@ -2775,6 +2768,15 @@ export const layer: Layer.Layer<
               });
             }
           } else if (deliveredEvent) {
+            // Before the write: a failed start can end this fiber right after it.
+            if (
+              event.type === "turn_item.updated" &&
+              event.turnItem.threadId === input.run.threadId &&
+              processBoundToolCallTypes.has(event.turnItem.type) &&
+              !isSettledTurnItemStatus(event.turnItem.status)
+            ) {
+              openRootToolCalls.set(event.turnItem.id, event.turnItem.nodeId);
+            }
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
             if (event.type === "turn_item.updated" && agentCallTypes.has(event.turnItem.type))
               storedCallIds.add(event.turnItem.id);
@@ -3145,7 +3147,10 @@ export const layer: Layer.Layer<
                             : toolCalls,
                         ),
                         Effect.catchCauseIf(
-                          (loadCause) => !Cause.hasInterruptsOnly(loadCause),
+                          // An unavailable database goes to the write retry: settling without these leaves
+                          // them running for good. An unreadable row would hold up the run forever.
+                          (loadCause) =>
+                            !Cause.hasInterruptsOnly(loadCause) && !isStorageUnavailable(loadCause),
                           (loadCause) => {
                             if (toolCallsReadFailureLogged) return Effect.succeed([]);
                             toolCallsReadFailureLogged = true;
@@ -3414,7 +3419,39 @@ export const layer: Layer.Layer<
                             ),
                     ),
                   );
+        // A failed start ends ingestion, but commands its agent began can still be running.
+        const toolCallEnds =
+          input.session.subscribeEvents === undefined
+            ? { events: Stream.empty, close: Effect.void }
+            : yield* input.session.subscribeEvents((event) =>
+                event.type === "node.updated"
+                  ? !isOpenExecutionNodeStatus(event.node.status)
+                  : event.type === "turn_item.updated" &&
+                    processBoundToolCallTypes.has(event.turnItem.type) &&
+                    isSettledTurnItemStatus(event.turnItem.status),
+              );
+        const storeToolCallEnds = Effect.suspend(() =>
+          openRootToolCalls.size === 0
+            ? Effect.void
+            : toolCallEnds.events.pipe(
+                // Adapters send an item's node before the item, whose end closes this listener.
+                Stream.filter((event) =>
+                  event.type === "node.updated"
+                    ? openRootToolCalls.values().some((nodeId) => nodeId === event.node.id)
+                    : event.type === "turn_item.updated" &&
+                      openRootToolCalls.delete(event.turnItem.id),
+                ),
+                Stream.mapEffect((event) => ingestDelivered(event, event)),
+                Stream.takeUntil(() => openRootToolCalls.size === 0),
+                Stream.runDrain,
+              ),
+        ).pipe(Effect.ensuring(toolCallEnds.close), Effect.ignoreCause({ log: true }));
         yield* Effect.andThen(shouldStart, startTurn).pipe(
+          Effect.onExit((exit) =>
+            Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)
+              ? toolCallEnds.close
+              : Effect.void,
+          ),
           // An interrupted send may have arrived, so only an error counts as a refusal.
           Effect.onExit((exit) =>
             Deferred.succeed(
@@ -3438,6 +3475,9 @@ export const layer: Layer.Layer<
             }).pipe(
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
+              // From here a refused write is skipped, so it cannot end the listener below.
+              Effect.andThen(Ref.set(rootRunFinalized, true)),
+              Effect.andThen(Effect.forkIn(storeToolCallEnds, scope)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
                 Ref.get(latestTurnItemOrdinal).pipe(

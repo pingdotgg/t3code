@@ -2177,7 +2177,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
       );
       assert.isDefined(yield* watchOf);
       const ends = [...(byThread.get(threadId)?.values() ?? [])];
-      assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, key.number)));
+      assert.isTrue(ends.some((end) => AgentPullRequestEnds.endsPullRequest(end, key)));
 
       yield* Deferred.succeed(hostAnswers, undefined);
       // Waits for the read in flight.

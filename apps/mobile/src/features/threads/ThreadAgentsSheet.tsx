@@ -417,10 +417,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
         overview.rows.map((row) =>
           captainThreadModel(
             row,
-            (remote) =>
-              remote === undefined
-                ? [...providerLookup.byInstanceId.values()].map(({ provider }) => provider)
-                : undefined,
+            (remote) => (remote === undefined ? [...providerLookup.values()] : undefined),
             messages,
           ),
         ),
