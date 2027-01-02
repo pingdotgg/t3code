@@ -32,7 +32,7 @@ function stableVersion(raw) {
     version,
     tag: `v${version}`,
     name: `T3 Code v${version}`,
-    cli_dist_tag: isPrerelease ? "" : "latest",
+    cli_dist_tag: isPrerelease ? "next" : "latest",
     is_prerelease: isPrerelease,
     make_latest: !isPrerelease,
   };
