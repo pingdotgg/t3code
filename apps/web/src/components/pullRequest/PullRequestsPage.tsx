@@ -2,6 +2,7 @@ import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pu
 import {
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
+  pullRequestInboxFilter,
   sortPullRequestsByRecency,
   rememberPullRequestHosts,
   resetPullRequestHosts,
@@ -789,12 +790,16 @@ export function PullRequestsPage() {
   );
 
   const viewers = baselineQuery.data?.viewers ?? listData?.viewers ?? EMPTY_VIEWERS;
-  const listErrors = baselineQuery.data?.errors ?? listData?.errors ?? [];
+  const includeProject = pullRequestInboxFilter(projects, scopedProjectId);
+  const errors = baselineQuery.data?.errors ?? listData?.errors ?? [];
+  const listErrors = includeProject ? errors.filter(includeProject) : errors;
+  const answeredErrors = answered?.errors ?? [];
+  const facetEntries = [
+    ...(facetQuery.data?.entries ?? []),
+    ...(baselineQuery.data?.entries ?? listData?.entries ?? []),
+  ];
   const facets = collectPullRequestListFacets(
-    [
-      ...(facetQuery.data?.entries ?? []),
-      ...(baselineQuery.data?.entries ?? listData?.entries ?? []),
-    ],
+    includeProject ? facetEntries.filter(includeProject) : facetEntries,
     search.state,
   );
 
@@ -819,6 +824,7 @@ export function PullRequestsPage() {
   const { listedPullRequestTabStatuses, groups, entriesByStatsKey, heldPullRequestsBySurface } =
     pullRequestGroups({
       known: shownEntries,
+      includeProject,
       // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
       baseline:
         typedParsed.filters.checks === undefined && baselineQuery.data !== null
@@ -1399,7 +1405,7 @@ export function PullRequestsPage() {
             search.host !== undefined
           }
           searching={typedQuery.length > 0 && (!querySettled || showingCarried)}
-          listErrors={answered?.errors ?? []}
+          listErrors={includeProject ? answeredErrors.filter(includeProject) : answeredErrors}
           canLoadMore={answered?.truncated === true && (canContinue || pageSize < MAX_PAGE_SIZE)}
           loadingMore={loadingMore}
           onClearQuery={() => updateListScope({ q: undefined })}

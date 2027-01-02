@@ -445,6 +445,10 @@ interface IndexedProjectRepo {
   readonly canonicalKey: string | null;
 }
 
+type WorkspaceProjectFilter = Pick<PullRequestListInput, "projectId" | "projectIds" | "host"> & {
+  readonly inbox?: true;
+};
+
 interface WorkspaceProjects {
   /** Every project read, with its repository identity resolved. */
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
@@ -1126,11 +1130,11 @@ const make = Effect.gen(function* () {
   });
 
   const listWorkspaceProjects = (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.Effect<WorkspaceProjects, PullRequestError> =>
     Effect.flatMap(sharedProjectReads, (shared) => {
       if (shared === null || !shared.open) return readWorkspaceProjects(filter);
-      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host]);
+      const key = JSON.stringify([filter.projectId, filter.projectIds, filter.host, filter.inbox]);
       const existing = shared.reads.get(key);
       if (existing !== undefined) return existing;
       return Effect.cached(
@@ -1163,6 +1167,7 @@ const make = Effect.gen(function* () {
   let fullWorkspaceRepoIndexObservedAt: number | null = null;
   let fullWorkspaceRepoIndexTopologyRevision: number | null = null;
   let fullWorkspaceProjectSignatures = new Map<ProjectId, string>();
+  let fullWorkspaceRepoIndexOmitsArchived = false;
   let lastObservedTopologyRevision: number | null = null;
   let indexedReposByProjectId = new Map<ProjectId, ReadonlyArray<IndexedProjectRepo>>();
 
@@ -1234,11 +1239,11 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map((credentialScope) => ({ ...project, credentialScope })));
 
   const readWorkspaceProjects = Effect.fn("PullRequestService.readWorkspaceProjects")(function* (
-    filter: Pick<PullRequestListInput, "projectId" | "projectIds" | "host">,
+    filter: WorkspaceProjectFilter,
   ): Effect.fn.Return<WorkspaceProjects, PullRequestError> {
     const topologyBefore = yield* projects.topologyRevision;
     syncTopologyRevision(topologyBefore);
-    const rawShells = yield* (
+    const shells = yield* (
       filter.projectId === undefined
         ? projects.listShells(
             filter.projectIds === undefined ? undefined : { projectIds: filter.projectIds },
@@ -1254,6 +1259,11 @@ const make = Effect.gen(function* () {
           }),
       ),
     );
+    const allProjects = filter.projectId === undefined && filter.projectIds === undefined;
+    // The index is checked against active projects only, so inbox and routing reads agree on it.
+    const indexedShells = shells.filter((project) => project.archivedAt == null);
+    // A host's only routing identity can still come from an archived checkout.
+    const rawShells = allProjects && filter.inbox ? indexedShells : shells;
     const withIdentities = yield* Effect.forEach(
       rawShells,
       (project) =>
@@ -1380,27 +1390,28 @@ const make = Effect.gen(function* () {
           : indexed.filter((repo) => repo.host.toLowerCase() === normalizedFilterHost);
       return sameIndexedRepos(expected, reposByProjectId.get(projectId) ?? []);
     };
-    if (filter.projectId === undefined && filter.projectIds === undefined) {
+    if (allProjects) {
       if (filter.host === undefined) {
         if (topologyStable) {
           const observedAt = yield* Clock.currentTimeMillis;
           indexedReposByProjectId = new Map(reposByProjectId);
           fullWorkspaceRepoIndexObservedAt = observedAt;
           fullWorkspaceRepoIndexTopologyRevision = topologyAfter;
+          fullWorkspaceRepoIndexOmitsArchived = rawShells.length !== shells.length;
           fullWorkspaceProjectSignatures = new Map(
-            rawShells.map((project) => [project.id, projectTopologySignature(project)]),
+            indexedShells.map((project) => [project.id, projectTopologySignature(project)]),
           );
         } else {
           clearFullWorkspaceRepoIndex();
         }
       } else if (fullWorkspaceRepoIndexObservedAt !== null) {
         const sameTopology =
-          rawShells.length === fullWorkspaceProjectSignatures.size &&
-          rawShells.every(
+          indexedShells.length === fullWorkspaceProjectSignatures.size &&
+          indexedShells.every(
             (project) =>
               fullWorkspaceProjectSignatures.get(project.id) === projectTopologySignature(project),
           );
-        const sameRepos = rawShells.every((project) => projectReposMatchIndex(project.id));
+        const sameRepos = indexedShells.every((project) => projectReposMatchIndex(project.id));
         if (!topologyStable || !sameTopology || !sameRepos) {
           clearFullWorkspaceRepoIndex();
         }
@@ -1411,7 +1422,7 @@ const make = Effect.gen(function* () {
       const returnedIds = new Set(rawShells.map((project) => project.id));
       const topologyChanged =
         !topologyStable ||
-        rawShells.some(
+        indexedShells.some(
           (project) =>
             fullWorkspaceProjectSignatures.get(project.id) !== projectTopologySignature(project),
         ) ||
@@ -1419,7 +1430,7 @@ const make = Effect.gen(function* () {
           (projectId) =>
             fullWorkspaceProjectSignatures.has(projectId) && !returnedIds.has(projectId),
         );
-      const reposChanged = rawShells.some((project) => !projectReposMatchIndex(project.id));
+      const reposChanged = indexedShells.some((project) => !projectReposMatchIndex(project.id));
       if (topologyChanged || reposChanged) {
         clearFullWorkspaceRepoIndex();
       }
@@ -1850,7 +1861,7 @@ const make = Effect.gen(function* () {
       unimplemented,
       viewerRoots,
       refinedProjectIdsByHost,
-    } = yield* listWorkspaceProjects(input);
+    } = yield* listWorkspaceProjects({ ...input, inbox: true });
     const projectCounts = new Map<string, number>();
     for (const { host } of projects) {
       projectCounts.set(host, (projectCounts.get(host) ?? 0) + 1);
@@ -3354,7 +3365,7 @@ const make = Effect.gen(function* () {
   const filterOptions: PullRequestService["Service"]["filterOptions"] = Effect.fn(
     "PullRequestService.filterOptions",
   )(function* (input) {
-    const { supported } = yield* listWorkspaceProjects(input);
+    const { supported } = yield* listWorkspaceProjects({ ...input, inbox: true });
     // Worktrees of one checkout are separate projects over the same repository.
     const repositories = [
       ...new Map(supported.map((project) => [project.cursorKey, project])).values(),
@@ -3988,6 +3999,7 @@ const make = Effect.gen(function* () {
     (key: string) => {
       const [
         ,
+        ,
         state,
         involvement,
         filters,
@@ -4000,6 +4012,7 @@ const make = Effect.gen(function* () {
         brief,
         cursorEntries,
       ] = JSON.parse(key) as [
+        number,
         number,
         string,
         string | null,
@@ -4039,9 +4052,10 @@ const make = Effect.gen(function* () {
           : Duration.zero,
     },
   );
-  const list: PullRequestService["Service"]["list"] = (input) => {
-    const key = JSON.stringify([
+  const listCacheKey = (input: Parameters<typeof listUncached>[0], topologyRevision: number) =>
+    JSON.stringify([
       listingsEpoch,
+      topologyRevision,
       input.state,
       input.involvement ?? null,
       input.filters === undefined
@@ -4066,14 +4080,16 @@ const make = Effect.gen(function* () {
         ? null
         : Object.entries(input.cursors).toSorted(([left], [right]) => left.localeCompare(right)),
     ]);
+  const list: PullRequestService["Service"]["list"] = Effect.fnUntraced(function* (input) {
+    const key = listCacheKey(input, yield* projects.topologyRevision);
     // A replacement reader can join a lookup still finishing its previous reader's cancellation.
-    return Cache.get(listCache, key).pipe(
+    return yield* Cache.get(listCache, key).pipe(
       Effect.catchCauseIf(
         (cause) => Cause.hasInterruptsOnly(cause),
         (_cause) => Cache.get(listCache, key),
       ),
     );
-  };
+  });
 
   /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
   type HeldChecks = PullRequestChecks & {
@@ -4744,6 +4760,11 @@ const make = Effect.gen(function* () {
     const repositoryKey = project?.repositoryKey ?? null;
     const canonicalRepo = repositoryKey === null ? null : splitRepositoryKey(repositoryKey);
     const siblingMatch = yield* lookupCachedSiblingProjectsForRef(ref, project);
+    // An archived checkout the index left out can share this repository, and its list is matched by
+    // project, so name the siblings only when all of them are known.
+    const siblingProjectIds = fullWorkspaceRepoIndexOmitsArchived
+      ? undefined
+      : siblingMatch?.projectIds;
     const repositories: Array<PullRequestRefreshRepository> = [];
     const seenRepos = new Set<string>();
     const addRepository = (host: string, repository: string) => {
@@ -4830,11 +4851,11 @@ const make = Effect.gen(function* () {
                 number: ref.number,
               });
       const scope: PullRequestRefreshScope | undefined =
-        notificationRef === undefined && siblingMatch === undefined
+        notificationRef === undefined && siblingProjectIds === undefined
           ? undefined
           : {
               projectId: ref.projectId,
-              ...(siblingMatch === undefined ? {} : { projectIds: siblingMatch.projectIds }),
+              ...(siblingProjectIds === undefined ? {} : { projectIds: siblingProjectIds }),
               ...(repositories.length === 0 ? {} : { repositories }),
               ...(notificationRef === undefined ? {} : { reference: notificationRef }),
             };
@@ -4920,7 +4941,17 @@ const make = Effect.gen(function* () {
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
-    const indexFresh = yield* isWorkspaceRepoIndexFresh();
+    let indexFresh =
+      (yield* isWorkspaceRepoIndexFresh()) && fullWorkspaceProjectSignatures.has(projectId);
+    let ownRepos = indexFresh ? (indexedReposByProjectId.get(projectId) ?? []) : [];
+    if (!indexFresh && options?.knownRepository === undefined) {
+      const single = yield* listWorkspaceProjects({ projectId }).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      ownRepos = single?.reposByProjectId.get(projectId) ?? [];
+      // An archived project is not indexed, but its repositories find their active checkouts there.
+      indexFresh = single !== null && (yield* isWorkspaceRepoIndexFresh());
+    }
     const affectedProjectIds = new Set<ProjectId>([projectId]);
     const repositories: Array<PullRequestRefreshRepository> = [];
     const seenRepoKeys = new Set<string>();
@@ -4950,9 +4981,12 @@ const make = Effect.gen(function* () {
       }
       recordRepository(repo.host, repo.repository);
     };
+    for (const repo of ownRepos) recordIndexedRepository(repo);
+    if (options?.knownRepository !== undefined) recordIndexedRepository(options.knownRepository);
+    // Without a confirmed full workspace index, avoid blocking on unrelated workspace discovery;
+    // invalidate the known project and repository scopes and emit a conservative unscoped refresh.
     if (indexFresh) {
-      for (const repo of indexedReposByProjectId.get(projectId) ?? []) {
-        recordIndexedRepository(repo);
+      for (const repo of ownRepos) {
         const matched = matchingProjectsForRepo(indexedReposByProjectId, repo, [projectId]);
         for (const siblingId of matched.projectIds) {
           affectedProjectIds.add(siblingId);
@@ -4962,25 +4996,11 @@ const make = Effect.gen(function* () {
         }
       }
       if (options?.knownRepository !== undefined) {
-        recordIndexedRepository(options.knownRepository);
         const matched = matchingProjectsForRepo(indexedReposByProjectId, options.knownRepository, [
           projectId,
         ]);
         for (const matchedId of matched.projectIds) {
           affectedProjectIds.add(matchedId);
-        }
-      }
-    } else {
-      // Without a confirmed full workspace index, avoid blocking on unrelated workspace discovery;
-      // invalidate the known project and repository scopes and emit a conservative unscoped refresh.
-      if (options?.knownRepository !== undefined) {
-        recordIndexedRepository(options.knownRepository);
-      } else {
-        const single = yield* listWorkspaceProjects({ projectId }).pipe(
-          Effect.orElseSucceed(() => null),
-        );
-        for (const repo of single?.reposByProjectId.get(projectId) ?? []) {
-          recordIndexedRepository(repo);
         }
       }
     }

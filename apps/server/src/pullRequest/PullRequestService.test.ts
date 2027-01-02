@@ -1,4 +1,4 @@
-import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
 import {
   type PullRequestListInput,
@@ -255,8 +255,9 @@ it.effect(
         "/ws/api": identityOf("acme/api"),
       };
       const detailCwds: Array<string> = [];
+      const listed: Array<string> = [];
       let projectReads = 0;
-      const service = yield* makeService({
+      const { service, projectService } = yield* makePullRequestServiceHarness({
         onProjectRead: () => {
           projectReads += 1;
         },
@@ -273,12 +274,14 @@ it.effect(
         ],
         providers: [
           fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-            listChangeRequests: ({ repository }) =>
-              Effect.succeed({
+            listChangeRequests: ({ repository }) => {
+              listed.push(repository);
+              return Effect.succeed({
                 items: [changeRequest(repository === "acme/web" ? 1 : 2, "2026-07-02T00:00:00Z")],
                 truncated: false,
                 continues: false,
-              }),
+              });
+            },
             getChangeRequest: ({ cwd }) =>
               Effect.sync(() => {
                 detailCwds.push(cwd);
@@ -330,6 +333,28 @@ it.effect(
       assert.deepStrictEqual(detailCwds, ["/ws/api"]);
       // A pull request named by number alone has no one repository to default to.
       assert.notExists((yield* service.addressedProject("p1" as ProjectId))?.repositoryIdentity);
+
+      const workspaceId = ProjectId.make("p1");
+      const setArchived = (archived: boolean) =>
+        projectService.update({
+          commandId: CommandId.make(`archive:${archived}`),
+          projectId: workspaceId,
+          archived,
+        });
+      const inbox = () => service.list({ state: "open" });
+      assert.lengthOf((yield* inbox()).entries, 2);
+      yield* setArchived(true);
+      listed.length = 0;
+      const active = yield* inbox();
+      assert.deepStrictEqual(
+        active.entries.map(({ projectId, repository }) => [projectId, repository]),
+        [["p2", "acme/api"]],
+      );
+      assert.deepStrictEqual(listed, ["acme/api"]);
+      const scoped = yield* service.list({ state: "open", projectId: workspaceId });
+      assert.lengthOf(scoped.entries, 2);
+      yield* setArchived(false);
+      assert.lengthOf((yield* inbox()).entries, 2);
     }),
 );
 
@@ -2340,7 +2365,7 @@ it.effect("isolates routed caches for two credentials belonging to the same acco
 it.effect("rejects mismatched routing credentials before use and preserves action errors", () =>
   Effect.gen(function* () {
     let operations = 0;
-    const service = yield* makeService({
+    const { service, projectService } = yield* makePullRequestServiceHarness({
       projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
@@ -2380,12 +2405,24 @@ it.effect("rejects mismatched routing credentials before use and preserves actio
       actionError,
     );
     assert.strictEqual(operations, 1);
-    assert.deepStrictEqual(yield* service.routingIdentity({ host: "github.com" }), {
+    const route = service.routingIdentity({ host: "github.com" });
+    const identity = yield* route;
+    assert.deepStrictEqual(identity, {
       accountId: "101",
       viewer: "octocat",
       host: "github.com",
       provider: "github",
     });
+    yield* projectService.update({
+      commandId: CommandId.make("archive-route"),
+      projectId: reference.projectId,
+      archived: true,
+    });
+    const [inbox, archivedRoute] = yield* service.withSharedProjectReads(
+      Effect.all([service.list({ state: "open", host: "github.com" }), route]),
+    );
+    assert.isEmpty(inbox.entries);
+    assert.deepStrictEqual(archivedRoute, identity);
   }),
 );
 
@@ -3563,7 +3600,7 @@ it.effect(
           }),
         updateChangeRequest: () => Effect.void,
       });
-      const service = yield* makeService({
+      const { service, projectService } = yield* makePullRequestServiceHarness({
         projects: [
           project({ id: "p1", title: "web-1", workspaceRoot: "/a", repository: "acme/web" }),
           project({ id: "p2", title: "web-2", workspaceRoot: "/b", repository: "acme/web" }),
@@ -3660,6 +3697,30 @@ it.effect(
           reason: "mutation",
         },
       ]);
+
+      // A turn started before p1 was archived can still change p2's repository.
+      yield* projectService.update({
+        commandId: CommandId.make("archive-shared-checkout"),
+        projectId: refP1.projectId,
+        archived: true,
+      });
+      yield* service.list({ state: "open" });
+      const scansAfterArchive = listShellsCalls;
+      const archivedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 3);
+      title = "After archived turn";
+      yield* service.refreshAfterTurn(refP1.projectId);
+      assert.strictEqual(listShellsCalls, scansAfterArchive);
+      assert.strictEqual((yield* service.summary(refP2))?.title, "After archived turn");
+
+      // Reading the archived checkout keeps the index, so an active turn still refreshes only its own.
+      yield* service.refreshAfterTurn(refP3.projectId);
+      // The index does not know the archived p1 holds this repository, so the edit names no
+      // projects and p1's own list refreshes too.
+      yield* service.update({ ...refP2, title: "After active edit" });
+      assert.deepStrictEqual(
+        Array.from(yield* Fiber.join(archivedFiber), ({ scope }) => scope?.projectIds),
+        [[refP1.projectId, refP2.projectId], [refP3.projectId], undefined],
+      );
     }),
 );
 

@@ -479,6 +479,7 @@ export const make = Effect.gen(function* () {
               committedCommand.committed &&
               (planned.success.type === "project.created" ||
                 planned.success.type === "project.deleted" ||
+                planned.success.payload.archivedAt !== undefined ||
                 planned.success.payload.workspaceRoot !== undefined ||
                 planned.success.payload.trackedFolders !== undefined)
             ) {

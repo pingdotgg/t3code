@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts/pullRequest";
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
+import { pullRequestListEntryRepositoryKey } from "./pullRequestList.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 import { toSortableTimestamp } from "./state/threadSort.ts";
 
@@ -144,10 +145,58 @@ export function mergePullRequestLists(
 export interface AssignableProject {
   readonly id: ProjectId;
   readonly environmentId: EnvironmentId;
+  readonly archivedAt?: string | null | undefined;
   readonly repositoryIdentity?:
     | Partial<Pick<RepositoryIdentity, "canonicalKey" | "provider" | "locator">>
     | null
     | undefined;
+}
+
+/** A held answer can outlive its query. A missing project, though, can just be offline. */
+export function pullRequestInboxFilter(
+  projects: ReadonlyArray<AssignableProject>,
+  projectId: string | undefined,
+) {
+  if (projectId !== undefined) return undefined;
+  const archived = new Set<string>();
+  for (const project of projects) {
+    if (project.archivedAt != null)
+      archived.add(pullRequestProjectRefKey(project.environmentId, project.id));
+  }
+  if (archived.size === 0) return undefined;
+
+  // Older servers list a shared repository under its first checkout, even if archived. Current ones
+  // send no such row, so the repositories are read only when one turns up.
+  let active: Map<EnvironmentId, Set<string>> | undefined;
+  const activeRepositories = () => {
+    if (active !== undefined) return active;
+    active = new Map();
+    for (const project of projects) {
+      if (project.archivedAt != null) continue;
+      const key = pullRequestRepositoryKey(project);
+      if (!key) continue;
+      const repositories = active.get(project.environmentId) ?? new Set<string>();
+      repositories.add(sourceControlClients.canonicalRepositoryKey(key));
+      active.set(project.environmentId, repositories);
+    }
+    return active;
+  };
+  return (
+    row:
+      | EnvironmentPullRequestEntry
+      | { readonly environmentId: EnvironmentId; readonly projectId?: ProjectId },
+  ) => {
+    if (
+      row.projectId === undefined ||
+      !archived.has(pullRequestProjectRefKey(row.environmentId, row.projectId))
+    )
+      return true;
+    if (!("repository" in row)) return false;
+    return (
+      activeRepositories().get(row.environmentId)?.has(pullRequestListEntryRepositoryKey(row)) ??
+      false
+    );
+  };
 }
 
 export interface PullRequestHostRead {
@@ -319,9 +368,10 @@ export function assignProjectsToEnvironments(
  * The reads a list across environments makes, each project
  * on its one environment. An environment that reads all its projects asks for all of them; one
  * that reads some names them, at most a hundred per read; one that reads none is not asked.
+ * Archived projects are left out, as the server does when it is asked for all of them.
  */
 export function pullRequestProjectQueries(
-  projects: ReadonlyArray<AssignableProject>,
+  allProjects: ReadonlyArray<AssignableProject>,
   environmentIds: ReadonlyArray<EnvironmentId>,
   hostAvailability?: PullRequestHostAvailability,
   unreachableEnvironmentIds?: ReadonlySet<EnvironmentId>,
@@ -329,6 +379,9 @@ export function pullRequestProjectQueries(
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
 }> {
+  const active = allProjects.filter((project) => project.archivedAt == null);
+  // Still asked with only archived ones left: the empty answer is what clears the rows on screen.
+  const projects = active.length > 0 ? active : allProjects;
   const assignment = assignProjectsToEnvironments(
     projects,
     environmentIds,
@@ -342,7 +395,8 @@ export function pullRequestProjectQueries(
   return environmentIds.flatMap((environmentId) => {
     const projectIds = assignment.get(environmentId);
     if (projectIds === undefined) return [];
-    if (projectIds.length === totals.get(environmentId)) return [{ environmentId }];
+    if (active.length === 0 || projectIds.length === totals.get(environmentId))
+      return [{ environmentId }];
     const queries: Array<{ environmentId: EnvironmentId; projectIds: ReadonlyArray<ProjectId> }> =
       [];
     for (let offset = 0; offset < projectIds.length; offset += PULL_REQUEST_LIST_PROJECT_LIMIT) {

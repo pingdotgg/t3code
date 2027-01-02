@@ -1,3 +1,4 @@
+import { pullRequestInboxFilter } from "@t3tools/client-runtime/pull-request-list-merge";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -175,6 +176,13 @@ export function PullRequestsScreen(
     [environments, environmentId, configs, controls, query],
   );
   const result = usePullRequestList(targets);
+  const listing = useMemo(() => {
+    const include = pullRequestInboxFilter(allProjects, controls.projectId);
+    const { entries, errors } = result.data;
+    return include
+      ? { ...result.data, entries: entries.filter(include), errors: errors.filter(include) }
+      : result.data;
+  }, [result.data, allProjects, controls.projectId]);
   const connectedTargets = targets.filter((target) =>
     environments.some(
       (environment) =>
@@ -186,7 +194,7 @@ export function PullRequestsScreen(
     useAtomValue(appReturningAtom) && targets.length > 0 && connectedTargets.length === 0;
   // The header names the projects that could not be read, so an empty list is not "no matches".
   const readFailed =
-    connectedTargets.length > 0 && result.error === null && result.data.errors.length > 0;
+    connectedTargets.length > 0 && result.error === null && listing.errors.length > 0;
   const { actions, select, busyKey } = usePullRequestListActions(
     connectedTargets.map((target) => target.environmentId),
     result.updateEntry,
@@ -211,17 +219,17 @@ export function PullRequestsScreen(
   const entries = useMemo(
     () =>
       filterPullRequestList(
-        result.entries,
+        listing.entries,
         controls,
-        result.data?.viewers ?? {},
+        listing.viewers,
         query,
-        result.data.localSearchHosts,
+        listing.localSearchHosts,
         connectedEnvironmentIds,
         coveredRepositories,
       ),
-    [result.entries, controls, query, result.data, connectedEnvironmentIds, coveredRepositories],
+    [listing, controls, query, connectedEnvironmentIds, coveredRepositories],
   );
-  const facets = pullRequestListFacets(result.entries);
+  const facets = pullRequestListFacets(listing.entries);
   const [knownFacets, setKnownFacets] = useState({ environmentId, source: facets, ...facets });
   if (knownFacets.environmentId !== environmentId || knownFacets.source !== facets) {
     setKnownFacets((previous) => ({
@@ -390,9 +398,9 @@ export function PullRequestsScreen(
               }
               filters={filters}
             />
-            {result.data?.errors.length ? (
+            {listing.errors.length ? (
               <View key={JSON.stringify(targets)}>
-                {result.data.errors.map((error) => (
+                {listing.errors.map((error) => (
                   <PullRequestListError
                     key={`${error.environmentId} ${error.projectTitle} ${error.message}`}
                     message={`${error.projectTitle || environments.find((environment) => environment.environmentId === error.environmentId)?.environmentLabel || gt({ context: "fallback name for a server" })`Environment`}: ${error.message}`}

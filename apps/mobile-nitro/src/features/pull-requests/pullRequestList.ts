@@ -261,7 +261,11 @@ export function mergeEnvironmentPullRequestPages(
   }>,
 ) {
   const entries: Array<EnvironmentPullRequestListEntry> = [];
-  const errors: Array<{ readonly environmentId: EnvironmentId; readonly message: string }> = [];
+  const errors: Array<{
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly message: string;
+  }> = [];
   const viewers: Record<string, string> = {};
   const localSearchHosts = new Set<string>();
   for (const { environmentId, pages } of sources) {
@@ -275,7 +279,11 @@ export function mergeEnvironmentPullRequestPages(
       if (!provider.searchesOnHost) localSearchHosts.add(`${environmentId} ${provider.host}`);
     }
     for (const error of pages.head.errors) {
-      errors.push({ environmentId, message: `${error.projectTitle}: ${error.message}` });
+      errors.push({
+        environmentId,
+        projectId: error.projectId,
+        message: `${error.projectTitle}: ${error.message}`,
+      });
     }
   }
   return {
