@@ -384,6 +384,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly throughRunOrdinal: number;
     /** Keeps the session when it succeeds with true, checked atomically with the removal. */
     readonly keepIf?: Effect.Effect<boolean>;
+    /** Keeps the session while work that ends with its process runs, such as a dev server. */
+    readonly keepProcessWork?: boolean;
     /** Also ends a process the provider would keep for its next session. */
     readonly retireProcess?: boolean;
     readonly reason: ProviderSessionReleaseReason;
@@ -2342,6 +2344,33 @@ export const layerWithOptions = (
           Effect.uninterruptible,
         );
 
+      const readProcessWork = Effect.fn("ProviderSessionManager.readProcessWork")(function* (
+        entry: LiveSessionEntry,
+      ) {
+        const { runtime } = entry;
+        const hasPendingRuntimeWork =
+          runtime.hasPendingBackgroundWork === undefined
+            ? false
+            : yield* runtime.hasPendingBackgroundWork.pipe(
+                Effect.catchCause(() => Effect.succeed(false)),
+              );
+        const runtimeProcessBound =
+          hasPendingRuntimeWork && runtime.backgroundTasksEndWithProcess === true;
+        // Closing a session stops its agent scope and descendant tracker, which would kill a
+        // dev server the agent started while its thread is still active.
+        const hasListeningAgentServer = runtimeProcessBound
+          ? false
+          : yield* hasListeningAgentServerFor(entry.attachedThreadIds, runtime.providerSessionId);
+        const holdsSkillHooks =
+          runtime.holdsSkillHooks !== undefined && (yield* runtime.holdsSkillHooks);
+        return {
+          hasPendingRuntimeWork,
+          hasListeningAgentServer,
+          holdsSkillHooks,
+          processBound: runtimeProcessBound || hasListeningAgentServer || holdsSkillHooks,
+        };
+      });
+
       const releaseIfStillIdle = Effect.fn("ProviderSessionManager.releaseIfStillIdle")(
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
@@ -2359,25 +2388,11 @@ export const layerWithOptions = (
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
-          const hasPendingRuntimeWork =
-            probedRuntime.hasPendingBackgroundWork === undefined
-              ? false
-              : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
-                );
-          const runtimeProcessBound =
-            hasPendingRuntimeWork && probedRuntime.backgroundTasksEndWithProcess === true;
-          // Closing a session stops its agent scope and descendant tracker, which would kill a
-          // dev server the agent started while its thread is still active.
-          const hasListeningAgentServer = runtimeProcessBound
-            ? false
-            : yield* hasListeningAgentServerFor(entry.attachedThreadIds, input.providerSessionId);
-          const holdsSkillHooks =
-            probedRuntime.holdsSkillHooks !== undefined && (yield* probedRuntime.holdsSkillHooks);
+          const { hasPendingRuntimeWork, hasListeningAgentServer, holdsSkillHooks, processBound } =
+            yield* readProcessWork(entry);
           const hasPendingWork =
             hasPendingRuntimeWork ||
-            hasListeningAgentServer ||
-            holdsSkillHooks ||
+            processBound ||
             // Releasing the session drops its background copies, while preparing and once ready.
             (yield* Ref.get(entry.preparingCompactions)) > 0 ||
             (yield* Ref.get(entry.readyCompactions)).size > 0 ||
@@ -2404,7 +2419,6 @@ export const layerWithOptions = (
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             // Closing the process would kill work that ends with it, so only cap pins it would survive.
-            const processBound = runtimeProcessBound || hasListeningAgentServer || holdsSkillHooks;
             if (processBound || now - pinnedSinceMs < maxIdlePinMs) {
               const shouldContinuePin = yield* Ref.modify(sessions, (latest) => {
                 const latestEntry = latest.get(key);
@@ -4740,6 +4754,14 @@ export const layerWithOptions = (
         releaseUnlessBusy: Effect.fn("ProviderSessionManager.releaseUnlessBusy")(function* (input) {
           const key = sessionKey(input.providerSessionId);
           const before = (yield* Ref.get(sessions)).get(key);
+          // Probed before the removal: a port scan under its permit would hold up the session.
+          if (
+            input.keepProcessWork === true &&
+            before !== undefined &&
+            (yield* readProcessWork(before)).processBound
+          ) {
+            return false;
+          }
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: input.reason,
