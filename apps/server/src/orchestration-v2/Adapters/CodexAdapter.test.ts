@@ -2474,6 +2474,39 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      code: -32600,
+      errorMessage:
+        "Invalid request: unknown variant `thread/sample`, expected one of `turn/start`",
+      expected: 1,
+    },
+    { code: -32601, errorMessage: "Method not found", expected: 1 },
+    { code: -32600, errorMessage: "Turn is no longer current", expected: 2 },
+  ])(
+    "makes $expected sampling requests across two turns after $errorMessage",
+    ({ code, errorMessage, expected }) =>
+      Effect.gen(function* () {
+        const { thread, controller } = yield* openCodexHarness({
+          scenario: "sample-error",
+          promptSuggestions: Effect.succeed(true),
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) =>
+              method === "thread/sample"
+                ? Effect.fail(new CodexError.CodexAppServerRequestError({ code, errorMessage }))
+                : fallback(),
+          },
+        });
+        yield* thread.turn("Add a subtract function.");
+        yield* TestClock.adjust(0);
+        yield* thread.turn("Add tests for subtract.");
+        yield* TestClock.adjust(0);
+        assert.lengthOf(
+          controller.requests().filter((request) => request.method === "thread/sample"),
+          expected,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
