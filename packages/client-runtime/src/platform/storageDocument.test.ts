@@ -136,6 +136,8 @@ describe("ConnectionCatalogDocument", () => {
         read: Effect.succeed([]),
         write: () => Effect.void,
       });
+      const origin = "https://relay.example.test";
+      const otherPort = "https://relay.example.test:8443";
       const relay = (relayUrl: string) => ({
         target: new RelayConnectionTarget({ ...RELAY_TARGET, relayUrl }),
         profile: Option.none(),
@@ -152,7 +154,7 @@ describe("ConnectionCatalogDocument", () => {
           profile: Option.none(),
           enabled: true,
         },
-        relay("https://relay.example.test"),
+        relay(origin),
         {
           enabled: true,
           target: new SshConnectionTarget({
@@ -176,7 +178,17 @@ describe("ConnectionCatalogDocument", () => {
         expect(yield* permissions.get(entry)).toBe("read");
         if (entry.target._tag === "RelayConnectionTarget") {
           expect(yield* permissions.get(relay("https://RELAY.example.test:443/"))).toBe("read");
-          expect(yield* permissions.get(relay("https://relay.example.test:8443"))).toBe("off");
+          expect(yield* permissions.get(relay(otherPort))).toBe("off");
+          const withoutIssuer = { ...entry, target: RELAY_TARGET };
+          const mismatched = { ...entry, relayOrigin: otherPort };
+          expect(yield* permissions.get(mismatched)).toBe("off");
+          for (const route of [mismatched, withoutIssuer]) {
+            expect(yield* Effect.result(permissions.set(route, "read-write"))).toMatchObject({
+              _tag: "Failure",
+              failure: { reason: "configuration" },
+            });
+          }
+          expect(yield* permissions.get({ ...withoutIssuer, relayOrigin: origin })).toBe("read");
         }
         yield* permissions.set(entry, "off");
         expect(yield* permissions.get(entry)).toBe("off");

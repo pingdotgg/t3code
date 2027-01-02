@@ -325,10 +325,16 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       );
     });
 
-  it.effect.each(["writable", "temporarily read-only", "replaced"] as const)(
-    "waits for the current relay to list a host migrated from another relay (%s catalog)",
+  it.effect.each([
+    "writable catalog",
+    "temporarily read-only catalog",
+    "replaced catalog",
+    "restart with a replaced catalog",
+  ] as const)(
+    "waits for the current relay to list a host migrated from another relay (%s)",
     (catalog) => {
-      const replaced = catalog === "replaced";
+      const restart = catalog === "restart with a replaced catalog";
+      const replaced = catalog === "replaced catalog" || restart;
       const local = Story.Host.define("here", {
         label: "Here",
         httpBaseUrl: "https://here.example.test",
@@ -376,7 +382,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           },
         ),
         ...(replaced ? [] : [saveConnectPairing(other.environmentId)]),
-        ...(catalog === "writable"
+        ...(catalog === "writable catalog"
           ? [
               Story.do("another window saves an old relay during cleanup", ({ storage }) => {
                 storage.beforeRegistrationRemove = () =>
@@ -411,49 +417,61 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         }),
         Auth.expectRegistryState({ absent: [other, late], removedTombstonesEmpty: true }),
         Story.Relay.linkHost(other),
-        Story.do("the current account can list both now", ({ storage, relay }) => {
-          if (replaced) {
-            // Another window changed the catalog while the grant store was read-only.
-            const { environmentId } = other;
-            storage.targetsByEnv.set(environmentId, [
-              new RelayConnectionTarget({ environmentId, label: "Current relay" }),
-            ]);
-          }
-          relay.listFails = false;
-        }),
-        Story.Relay.refreshDiscovery(),
         ...(replaced
           ? [
-              Story.settle(12),
-              Auth.expectRegistryState({ present: [local], absent: [other] }),
-              Story.do("restart with the old grant still on disk", ({ storage, relay }) => {
-                expect(
-                  storage.prRoutingPermissions.find((p) => p.environmentId === other.environmentId)
-                    ?.permission,
-                ).toBe("read-write");
-                relay.listFails = true;
-              }),
-              Story.Client.restart(),
-              Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
-              Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
-              Story.Connection.setPrRoutingPermission(other, "read"),
-            ]
-          : [
-              Story.Client.awaitConnected(other, { minGeneration: 1 }),
               Story.do(
-                "the new account does not inherit the old pairing or grant",
-                ({ storage }) => {
-                  expect(storage.credentials.has("via-connect")).toBe(false);
-                  expect(
-                    storage.prRoutingPermissions.some(
-                      (p) => p.environmentId === other.environmentId,
-                    ),
-                  ).toBe(false);
-                },
+                "a second window replaces and pins the machine while revocation is blocked",
+                (state) =>
+                  Effect.gen(function* () {
+                    const { storage } = state;
+                    const { environmentId } = other;
+                    storage.targetsByEnv.set(environmentId, [
+                      new RelayConnectionTarget({ environmentId, label: "Current relay" }),
+                    ]);
+                    storage.pinnedEnvs.add(environmentId);
+                    // Wait for a second refused write before recovery or restart.
+                    const retry = yield* Effect.result(
+                      Story.Client.registerRelay(other).run(state),
+                    );
+                    expect(retry).toMatchObject({
+                      _tag: "Failure",
+                      failure: { cause: expect.any(ConnectionPersistenceError) },
+                    });
+                    expect(
+                      storage.prRoutingPermissions.find((p) => p.environmentId === environmentId)
+                        ?.permission,
+                    ).toBe("read-write");
+                  }),
               ),
+              Auth.expectRegistryState({ present: [local], absent: [other] }),
+              ...(restart
+                ? [
+                    Story.Client.restart(),
+                    Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
+                  ]
+                : []),
+              Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
+            ]
+          : []),
+        ...(restart
+          ? [Story.Connection.setPrRoutingPermission(other, "read")]
+          : [
+              Story.do("the current account can list both now", ({ relay }) => {
+                relay.listFails = false;
+              }),
+              Story.Relay.refreshDiscovery(),
+              Story.Client.awaitConnected(other, { minGeneration: 1 }),
+              Story.do("the old pairing and grant are gone from storage", ({ storage }) => {
+                if (!replaced) expect(storage.credentials.has("via-connect")).toBe(false);
+                expect(
+                  storage.prRoutingPermissions.some((p) => p.environmentId === other.environmentId),
+                ).toBe(false);
+              }),
             ]),
-        // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
-        Story.Connection.setPinned(other, true),
+        // A replacement keeps its own pin. A fresh listing starts unpinned.
+        ...(replaced
+          ? [Story.Connection.expectEntry(other, { pinned: true })]
+          : [Story.Connection.setPinned(other, true)]),
         Story.do("restart before the next listing", (state) => {
           state.relay.listFails = true;
         }),
@@ -461,7 +479,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Auth.expectRegistryState({ present: [local, other] }),
         Story.Connection.expectEntry(other, {
           pinned: true,
-          prRoutingPermission: replaced ? "read" : "off",
+          prRoutingPermission: restart ? "read" : "off",
         }),
         Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
