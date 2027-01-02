@@ -18,6 +18,7 @@ import * as DesktopNetworkCost from "../app/DesktopNetworkCost.ts";
 import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as PreviewManager from "../preview/Manager.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
@@ -164,6 +165,12 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
   const layerSshEnvironment = Layer.mock(DesktopSshEnvironment.DesktopSshEnvironment, {
     closeAllTunnels: Effect.sync(() => {
       installSteps.push("closeSshTunnels");
+    }),
+  });
+  const layerPreviewManager = Layer.mock(PreviewManager.PreviewManager, {
+    isBrowserPartition: () => false,
+    discardRecordingSaves: Effect.sync(() => {
+      installSteps.push("discardRecordings");
     }),
   });
 
@@ -371,6 +378,7 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provideMerge(layerWindow),
     Layer.provideMerge(layerBackend),
     Layer.provideMerge(layerSshEnvironment),
+    Layer.provideMerge(layerPreviewManager),
     Layer.provideMerge(DesktopState.layer),
     Layer.provideMerge(layerSettings),
     Layer.provideMerge(

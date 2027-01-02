@@ -47,6 +47,7 @@ import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
+import * as PreviewManager from "../preview/Manager.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
@@ -462,6 +463,7 @@ export const make = Effect.gen(function* () {
   const config = yield* DesktopConfig.DesktopConfig;
   const pool = yield* DesktopBackendPool.DesktopBackendPool;
   const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+  const previewManager = yield* PreviewManager.PreviewManager;
   const desktopState = yield* DesktopState.DesktopState;
   const electronUpdater = yield* ElectronUpdater.ElectronUpdater;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
@@ -1231,6 +1233,8 @@ export const make = Effect.gen(function* () {
             return { accepted: true, completed: false, failed: true };
           }
           if (environment.platform === "darwin") yield* keepMacAppName;
+          // Last, so a failed preparation does not cost a recording that is still saving.
+          yield* previewManager.discardRecordingSaves;
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,

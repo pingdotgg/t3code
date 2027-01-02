@@ -906,6 +906,7 @@ describe("DesktopUpdates", () => {
         assert.isFalse(yield* Ref.get(desktopState.quitting));
         assert.deepEqual(harness.installSteps, [
           "closeSshTunnels",
+          "discardRecordings",
           "quitAndInstall",
           "startBackend",
         ]);
