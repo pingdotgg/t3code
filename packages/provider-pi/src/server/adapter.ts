@@ -409,7 +409,11 @@ interface PendingPiPrompt {
   readonly node: OrchestrationV2ExecutionNode;
   readonly turnItem: OrchestrationV2TurnItem;
   readonly customAnswerRoute: PiCustomAnswerRoute | undefined;
+  readonly encodeAnswer: PiAnswerEncoder | undefined;
 }
+
+/** Writes the checked option values and any other text as the one string a Pi dialog returns. */
+type PiAnswerEncoder = (entries: ReadonlyArray<string>) => string;
 
 /**
  * The ask_user_question extension misreads typed text sent as a select value, so a custom answer
@@ -2196,6 +2200,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method === "select" && turn !== null
             ? piAskUserSingleSelectQuestion(nativeRequestId, title, event, turn.toolArgs)
             : undefined;
+        const extensionQuestion =
+          askUser === undefined && turn !== null && (method === "select" || method === "input")
+            ? piExtensionQuestion(nativeRequestId, method, title, event, turn.toolArgs)
+            : undefined;
         const turnItem: OrchestrationV2TurnItem =
           method === "confirm"
             ? {
@@ -2209,7 +2217,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 ...itemBase,
                 type: "user_input_request",
                 requestId,
-                questions: [askUser?.question ?? piQuestion(nativeRequestId, method, title, event)],
+                questions: [
+                  askUser?.question ??
+                    extensionQuestion?.question ??
+                    piQuestion(nativeRequestId, method, title, event),
+                ],
               };
         const pending: PendingPiPrompt = {
           nativeRequestId,
@@ -2230,6 +2242,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           node,
           turnItem,
           customAnswerRoute: askUser?.customAnswerRoute,
+          encodeAnswer: extensionQuestion?.encodeAnswer,
         };
         pendingPrompts.set(String(requestId), pending);
         yield* emit({
@@ -5828,25 +5841,18 @@ function piQuestion(
             description: option || "Empty value",
             value: option,
           }))
-      : method === "editor"
-        ? []
-        : [
-            {
-              label: "Submit empty value",
-              description: "Send an empty string to the extension.",
-              value: "",
-            },
-          ];
-  // Pi's select and editor dialogs carry only a title, so show it once, as the question.
-  // Extensions may send a blank placeholder, which is not a valid question.
+      : [];
+  // Extensions may send a blank title or placeholder, which is not a valid question or header.
   const detail = [recordString(event, "message"), recordString(event, "placeholder")].find(
     (text) => text !== undefined && text.trim().length > 0,
   );
-  const questionTitle = title.trim() ? title : "Question";
+  const hasTitle = title.trim().length > 0;
   return {
     id: questionId,
-    header: detail === undefined ? "Question" : questionTitle,
-    question: detail ?? questionTitle,
+    header: (hasTitle ? detail : undefined) ?? "Question",
+    question: hasTitle ? title : (detail ?? "Question"),
+    // An empty input is a valid value in Pi, such as a skipped optional comment.
+    ...(method === "input" ? { required: false } : {}),
     ...(method === "editor" ? { initialAnswer: recordString(event, "prefill") ?? "" } : {}),
     options,
   };
@@ -5859,6 +5865,11 @@ const rpivField = (input: unknown, key: string) =>
 const rpivOptionLine = (option: unknown, index: number) =>
   // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the extension's option line format.
   `${index + 1}. ${rpivField(option, "label")} — ${rpivField(option, "description")}`;
+
+const rpivOption = (option: unknown, index: number, value: string) => {
+  const label = rpivField(option, "label")?.trim() || `Option ${index + 1}`;
+  return { label, description: rpivField(option, "description")?.trim() || label, value };
+};
 
 /** The extension folds option previews into the select title, the only place clients show them. */
 const rpivPreviewBlock = (options: ReadonlyArray<unknown>) => {
@@ -5940,14 +5951,9 @@ function piAskUserSingleSelectQuestion(
           id: questionId,
           header: header?.trim() || "Question",
           question: body.trim(),
-          options: options.map((option, index) => {
-            const label = rpivField(option, "label")?.trim() || `Option ${index + 1}`;
-            return {
-              label,
-              description: rpivField(option, "description")?.trim() || label,
-              value: rpivOptionLine(option, index),
-            };
-          }),
+          options: options.map((option, index) =>
+            rpivOption(option, index, rpivOptionLine(option, index)),
+          ),
         },
         // The follow-up repeats the option lines; only its trailing instruction is localized.
         customAnswerRoute: {
@@ -5961,6 +5967,161 @@ function piAskUserSingleSelectQuestion(
   return undefined;
 }
 
+/** pi-ask-user accepts an option as a plain value or under any of these keys. */
+const PI_ASK_USER_TITLE_KEYS = ["title", "label", "text", "value", "name", "option"];
+
+function piAskUserOption(option: unknown): { title: string; description?: string } | undefined {
+  if (typeof option === "string" || typeof option === "number" || typeof option === "boolean") {
+    const title = String(option).trim();
+    return title ? { title } : undefined;
+  }
+  const title = PI_ASK_USER_TITLE_KEYS.map((key) => recordString(option, key)?.trim()).find(
+    Boolean,
+  );
+  if (!title) return undefined;
+  const description = recordString(option, "description");
+  return description?.trim() ? { title, description } : { title };
+}
+
+/**
+ * Pi has no multi-select dialog, so extensions write the options into an input's title or number a
+ * select's lines. Rebuild the question from the tool call's arguments when they produce this exact
+ * dialog, and answer in the text form that extension parses.
+ */
+function piExtensionQuestion(
+  questionId: string,
+  method: "select" | "input",
+  title: string,
+  event: PiRpcRecord,
+  toolArgs: ReadonlyMap<string, unknown>,
+): { question: OrchestrationV2UserInputQuestion; encodeAnswer?: PiAnswerEncoder } | undefined {
+  for (const args of toolArgs.values()) {
+    const questions = rpivDecoded(recordField(args, "questions"), Array.isArray);
+    for (const entry of Array.isArray(questions) ? questions : [args]) {
+      const match =
+        piAskUserQuestion(questionId, method, title, event, entry) ??
+        (method === "input" ? rpivMultiSelectQuestion(questionId, title, entry) : undefined);
+      if (match !== undefined) return match;
+    }
+  }
+  return undefined;
+}
+
+/** pi-ask-user reads a blank answer as cancelling every question of the call, so require one. */
+function piAskUserQuestion(
+  questionId: string,
+  method: "select" | "input",
+  title: string,
+  event: PiRpcRecord,
+  entry: unknown,
+): { question: OrchestrationV2UserInputQuestion; encodeAnswer?: PiAnswerEncoder } | undefined {
+  const text = recordString(entry, "question")?.trim();
+  if (!text || !title.includes(text)) return undefined;
+  if (method === "input" && recordString(event, "placeholder") === "Type your answer...") {
+    return {
+      question: {
+        id: questionId,
+        header: "Question",
+        question: title,
+        options: [],
+        required: true,
+      },
+    };
+  }
+  const rawOptions = recordField(entry, "options");
+  if (recordField(entry, "allowMultiple") !== true || !Array.isArray(rawOptions)) return undefined;
+  const options = rawOptions.flatMap((option) => piAskUserOption(option) ?? []);
+  if (options.length === 0) return undefined;
+  const build = (suffixStart: number, values: ReadonlyArray<string>) => ({
+    id: questionId,
+    header: "Question",
+    question: title.slice(0, suffixStart).trim(),
+    options: options.map((option, index) => ({
+      label: option.title,
+      description: option.description?.trim() ?? option.title,
+      value: values[index]!,
+    })),
+    multiSelect: true,
+    required: true,
+  });
+
+  if (method === "input") {
+    const list = options.map(
+      ({ title: label, description }, index) =>
+        // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the extension's option line format.
+        `${index + 1}. ${label}${description ? ` — ${description}` : ""}`,
+    );
+    const suffix = `\n\nOptions (select one or more):\n${list.join("\n")}`;
+    if (!title.endsWith(suffix)) return undefined;
+    return {
+      question: build(
+        title.length - suffix.length,
+        options.map((option) => option.title),
+      ),
+      encodeAnswer: (entries) => entries.join(", "),
+    };
+  }
+
+  // Since 0.19 the extension numbers a select's lines for T3 and parses "1, 2 + custom text".
+  const lines = event["options"];
+  const suffixStart = title.lastIndexOf("\n\nPick one or type option numbers separated by commas");
+  if (suffixStart < 0 || !Array.isArray(lines) || lines.length !== options.length) return undefined;
+  if (!options.every((option, index) => lines[index] === piAskUserChoice(option, index))) {
+    return undefined;
+  }
+  const numbers = options.map((_, index) => String(index + 1));
+  return {
+    question: build(suffixStart, numbers),
+    encodeAnswer: (entries) => {
+      const { checked, text: custom } = splitAnswer(entries, numbers);
+      return [checked.join(", "), custom].filter(Boolean).join(" + ");
+    },
+  };
+}
+
+const piAskUserChoice = (option: { title: string; description?: string }, index: number) =>
+  `${index + 1}. ${option.title}${
+    // oxlint-disable-next-line t3code/no-em-dash-copy -- Matches the extension's option line format.
+    option.description ? ` — ${option.description.trim().replace(/\s+/g, " ")}` : ""
+  }`;
+
+const splitAnswer = (entries: ReadonlyArray<string>, values: ReadonlyArray<string>) => ({
+  checked: entries.filter((entry) => values.includes(entry)),
+  text: entries.filter((entry) => !values.includes(entry)).join("\n"),
+});
+
+/** @juicesharp/rpiv-ask-user-question reads "1,3; custom text", and blank as nothing selected. */
+function rpivMultiSelectQuestion(
+  questionId: string,
+  title: string,
+  entry: unknown,
+): { question: OrchestrationV2UserInputQuestion; encodeAnswer: PiAnswerEncoder } | undefined {
+  const question = rpivDecoded(entry, Predicate.isObject);
+  const text = rpivField(question, "question");
+  const header = rpivField(question, "header");
+  const encodedOptions = rpivDecoded(recordField(question, "options"), Array.isArray);
+  if (recordField(question, "multiSelect") !== true || !text?.trim()) return undefined;
+  if (!Array.isArray(encodedOptions) || encodedOptions.length === 0) return undefined;
+  const options = encodedOptions.map((option) => rpivDecoded(option, Predicate.isObject));
+  // Only the instruction after the option lines is localized.
+  const prefix = `${header ? `[${header}] ` : ""}${text}\n\n${options.map(rpivOptionLine).join("\n")}\n\n`;
+  if (!title.startsWith(prefix)) return undefined;
+  const numbers = options.map((_, index) => String(index + 1));
+  return {
+    question: {
+      id: questionId,
+      header: header?.trim() || "Question",
+      question: text.trim(),
+      options: options.map((option, index) => rpivOption(option, index, numbers[index]!)),
+      multiSelect: true,
+    },
+    encodeAnswer: (entries) => {
+      const { checked, text: custom } = splitAnswer(entries, numbers);
+      return `${checked.join(",")}${custom ? `; ${custom}` : ""}`;
+    },
+  };
+}
+
 function piUiResponse(
   pending: PendingPiPrompt,
   decision: ProviderApprovalDecision | undefined,
@@ -5972,6 +6133,14 @@ function piUiResponse(
     return { cancelled: true };
   }
   const answer = answers?.[pending.questionId];
+  if (pending.encodeAnswer !== undefined && (typeof answer === "string" || Array.isArray(answer))) {
+    const entries = Array.isArray(answer) ? answer : [answer];
+    return {
+      value: pending.encodeAnswer(
+        entries.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
+      ),
+    };
+  }
   // RPC distinguishes empty dialog values from cancellation (undefined).
   if (typeof answer === "string") return { value: answer };
   return { cancelled: true };

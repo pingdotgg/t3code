@@ -3205,6 +3205,130 @@ describe("PiAdapter", () => {
     }),
   );
 
+  const askUserOptions = [
+    { title: "Billing", description: "Invoices and receipts" },
+    { title: "Search" },
+    { title: "Export", description: "CSV files" },
+  ];
+  piEach(
+    [
+      {
+        name: "pi-ask-user input",
+        args: { question: "Which features?", allowMultiple: true, options: askUserOptions },
+        dialog: pi.input(
+          "ui-multi",
+          "Which features?\n\nOptions (select one or more):\n1. Billing — Invoices and receipts\n2. Search\n3. Export — CSV files",
+          "Type your selection(s)...",
+        ),
+        required: true,
+        replies: { checked: "Billing, Export", custom: "Something else" },
+      },
+      {
+        name: "pi-ask-user numbered select",
+        args: { question: "Which features?", allowMultiple: true, options: askUserOptions },
+        dialog: pi.select(
+          "ui-multi",
+          "Which features?\n\nPick one or type option numbers separated by commas (1, 2). Add custom text with + or type your own answer.",
+          ["1. Billing — Invoices and receipts", "2. Search", "3. Export — CSV files"],
+        ),
+        required: true,
+        replies: { checked: "1, 3", custom: "Something else" },
+      },
+      {
+        name: "ask_user_question input",
+        args: {
+          questions: [
+            {
+              question: "Which features?",
+              multiSelect: true,
+              options: [
+                { label: "Billing", description: "Invoices and receipts" },
+                { label: "Search", description: "Search" },
+                { label: "Export", description: "CSV files" },
+              ],
+            },
+          ],
+        },
+        dialog: pi.input(
+          "ui-multi",
+          "Which features?\n\n1. Billing — Invoices and receipts\n2. Search — Search\n3. Export — CSV files\n\nEnter the numbers of all that apply.",
+          "1,3; custom answer",
+        ),
+        required: undefined,
+        replies: { checked: "1,3", custom: "; Something else", none: "" },
+      },
+    ],
+    "asks a multi-select as checkable options and answers in the extension's format: $name",
+    ({ args, dialog, required, replies }) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi();
+        yield* thread.startTurn("Hello pi");
+        yield* fake.takeRequest("prompt");
+        yield* fake.emit(pi.toolStart("ask-call", "ask", args));
+        for (const [kind, reply] of Object.entries(replies)) {
+          const fresh = afterEvents(harness);
+          yield* fake.emit({ ...dialog, id: `ui-${kind}` });
+          const item = yield* awaitItem(
+            harness,
+            "user_input_request",
+            (i) => i.status === "waiting",
+            fresh,
+          );
+          const question = decodeQuestions(item.questions)[0]!;
+          assert.deepEqual(
+            {
+              question: question.question,
+              multiSelect: question.multiSelect,
+              required: question.required,
+              options: question.options.map(({ label, description }) => [label, description]),
+            },
+            {
+              question: "Which features?",
+              multiSelect: true,
+              required,
+              options: [
+                ["Billing", "Invoices and receipts"],
+                ["Search", "Search"],
+                ["Export", "CSV files"],
+              ],
+            },
+          );
+          const checked = [question.options[0]!.value, question.options[2]!.value];
+          const answer = { checked, custom: "Something else", none: [] }[kind];
+          yield* harness.session.respondToRuntimeRequest({
+            requestId: item.requestId,
+            answers: { [question.id]: answer },
+          });
+          const response = yield* fake.takeRequest("extension_ui_response");
+          assert.deepEqual(
+            { value: response["value"], cancelled: response["cancelled"] },
+            { value: reply, cancelled: undefined },
+          );
+        }
+      }),
+  );
+
+  piTest(
+    "requires text for a pi-ask-user question, whose blank answer cancels the whole batch",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      yield* fake.emitAll(
+        pi.toolStart("ask-call", "ask_user", {
+          questions: [{ question: "Which database?" }, { question: "Any notes?" }],
+        }),
+        pi.input("ui-notes", "(2/2) Any notes?", "Type your answer..."),
+      );
+      const item = yield* awaitItem(harness, "user_input_request");
+      assert.deepInclude(decodeQuestions(item.questions)[0]!, {
+        question: "(2/2) Any notes?",
+        options: [],
+        required: true,
+      });
+    }),
+  );
+
   piTest(
     "answers each ask_user_question custom text through its follow-up input and keeps blank-placeholder titles",
     Effect.gen(function* () {
