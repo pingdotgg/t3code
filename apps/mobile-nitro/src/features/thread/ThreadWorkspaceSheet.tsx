@@ -1,9 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import {
-  threadCanRecoverToScratch,
-  threadCanStartHandoff,
-} from "@t3tools/client-runtime/state/peerLinks";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
   isMoveThreadTarget,
   sortProjectsByGroupOrder,
@@ -24,7 +21,6 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import {
   environmentProjects,
   environmentThreadShells,
@@ -39,7 +35,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { projectOrderFamily } from "../keyboard/CommandPalette.tsx";
-import { type MissingWorkspaceState, useCanMoveThreadWorkspace } from "./useThreadWorkspace.ts";
+import { type MissingWorkspaceState, useScratchRecoverySupport } from "./useThreadWorkspace.ts";
 
 export function MissingWorkspaceCard(props: {
   readonly thread: EnvironmentThreadShell;
@@ -49,13 +45,10 @@ export function MissingWorkspaceCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const permitted = useCanMoveThreadWorkspace(thread.environmentId);
-  const canLeaveProject = useAtomValue(
-    serverEnvironment.configValueAtom(thread.environmentId),
-    (config) => threadCanRecoverToScratch(thread, config),
-  );
+  const support = useScratchRecoverySupport(thread.environmentId);
+  const canLeaveProject = support === "all" || thread.lineage.sideChat !== true;
   const canMove =
-    permitted &&
+    support !== "none" &&
     thread.archivedAt === null &&
     thread.lineage.relationshipToParent !== "subagent" &&
     threadCanStartHandoff(thread.handoff);

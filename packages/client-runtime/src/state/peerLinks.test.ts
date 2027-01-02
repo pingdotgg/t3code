@@ -31,7 +31,7 @@ import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFix
 import {
   createPeerLinkEnvironmentAtoms,
   linkThroughRoutes,
-  threadCanRecoverToScratch,
+  scratchRecoverySupport,
 } from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
@@ -209,15 +209,13 @@ describe("linkThroughRoutes", () => {
 });
 
 // regression: #71690 server 0.1.18 refuses the move for every side chat
-it("offers a side chat the move to No project only where the server accepts it", () => {
-  const config = (capabilities: ServerConfig["environment"]["capabilities"]) => ({
-    environment: { capabilities } as ServerConfig["environment"],
-  });
-  const older = config({ repositoryIdentity: true, threadWorkspaceMoves: true });
-  const current = config({ ...older.environment.capabilities, delegationClaims: true });
-  const thread = { lineage: v2Projection.thread.lineage };
-  const sideChat = { lineage: { ...thread.lineage, sideChat: true as const } };
-  expect(threadCanRecoverToScratch(sideChat, older)).toBe(false);
-  expect(threadCanRecoverToScratch(sideChat, current)).toBe(true);
-  expect(threadCanRecoverToScratch(thread, older)).toBe(true);
+it("offers side chats the move to No project unless the server is known to refuse it", () => {
+  const support = (capabilities: Partial<ServerConfig["environment"]["capabilities"]>) =>
+    scratchRecoverySupport({
+      environment: { capabilities } as ServerConfig["environment"],
+    });
+  expect(support({})).toBe("none");
+  expect(support({ threadWorkspaceMoves: true })).toBe("except-side-chats");
+  // A source build from just after the move shipped accepts it and has no newer capability.
+  expect(support({ threadWorkspaceMoves: true, scratchHandoffGzip: true })).toBe("all");
 });

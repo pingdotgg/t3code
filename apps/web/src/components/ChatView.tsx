@@ -133,7 +133,7 @@ import {
 } from "./chat/threadSelections";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import {
-  threadCanRecoverToScratch,
+  scratchRecoverySupport,
   threadCanStartHandoff,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
@@ -1458,11 +1458,8 @@ export default function ChatView(props: ChatViewProps) {
           path: workspacePath,
           changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
           canLeaveProject:
-            activeThreadShell != null &&
-            threadCanRecoverToScratch(
-              activeThreadShell,
-              environmentById.get(environmentId)?.serverConfig,
-            ),
+            activeThreadShell?.lineage.sideChat !== true ||
+            scratchRecoverySupport(environmentById.get(environmentId)?.serverConfig) === "all",
           canMove:
             canMoveWorkspace &&
             canOperateThread &&
