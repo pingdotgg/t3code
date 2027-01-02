@@ -2102,25 +2102,22 @@ export const make = Effect.gen(function* () {
         allowNonZeroExit: true,
       })
       .pipe(Effect.orElseSucceed(() => null));
-    if (!result || result.stdoutTruncated) return;
-    const noMatches = result.exitCode === 1 && result.stdout === "" && result.stderr === "";
-    if (!noMatches && (result.exitCode !== 0 || !result.stdout.endsWith("\0"))) return;
-    let remote = "";
-    const urls: string[] = [];
-    for (const entry of result.stdout.split("\0").slice(0, -1)) {
-      const [name, value = ""] = entry.split(/\n([^]*)/, 2);
-      if (name === key) remote = trimAsciiWhitespace(value);
-      else if (name === "remote.origin.url") urls.push(value);
-      else return;
-    }
+    // Exit 1 means no key matched; anything else falls back to the individual reads.
+    if (result === null || result.exitCode > 1 || result.stdoutTruncated) return;
+    const entries = result.stdout.split("\0").map((entry) => entry.split(/\n([^]*)/, 2));
+    const remote = trimAsciiWhitespace(entries.findLast(([name]) => name === key)?.[1] ?? "");
     // A branch can have changed remotes since for-each-ref. Read both sides of a fork together.
     if (remote && remote !== "." && remote !== "origin") return remote;
+    const urls = entries
+      .filter(([name]) => name === "remote.origin.url")
+      .map(([, value]) => value ?? "");
     const url = yield* fetchUrlFrom(shared.cwd, urls);
     if (isActivePrLookupGitReads(shared, shared.cwd)) {
       shared.remoteUrls.set("origin", { readAtMs, value: url });
     }
     return remote || null;
   });
+  // Untraced: cache hits would add empty spans, and the Git reads have their own.
   const readLookupConfigValue = Effect.fnUntraced(function* (cwd: string, key: string) {
     const shared = yield* prLookupGitReads;
     const active = isActivePrLookupGitReads(shared, cwd);

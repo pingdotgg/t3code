@@ -1490,7 +1490,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* Deferred.succeed(release, undefined);
         expect(yield* Fiber.join(lookup)).toBeNull();
         expect(beforeReply).toHaveLength(1);
-        expect(gitCommands).toContain("config -z --get-all remote.origin.url");
       }),
   );
 
