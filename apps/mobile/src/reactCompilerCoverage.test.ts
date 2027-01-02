@@ -197,6 +197,13 @@ describe("React Compiler coverage", () => {
     ).toEqual([true]);
   });
 
+  // Uncached, every keystroke in the issue search rebuilt the rows and rendered each visible one.
+  it("caches the issue rows", () => {
+    const file = "src/features/issues/IssuesScreen.tsx";
+    expect(compilerCachedCalls(file, "holdIssuePages")).toEqual([true]);
+    expect(compilerCachedCalls(file, "groupIssues")).toEqual([true]);
+  });
+
   // The compiler once silently dropped these caches, so the new-task context
   // value changed on every provider render and re-rendered every consumer.
   it("caches the new-task model options and host environments", () => {

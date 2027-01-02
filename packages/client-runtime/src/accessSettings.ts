@@ -42,6 +42,7 @@ import {
 import { managedRelaySessionAtom } from "./relay/index.ts";
 import type { SwitchTarget } from "./scopedSwitch.ts";
 import { type AtomCommand, type AtomCommandResult, runAtomCommand } from "./state/runtime.ts";
+import { REPORT_WAIT } from "./state/scopedSettingsWriter.ts";
 import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState.ts";
 
 export type AccessSettingId = "approval" | "tunnel" | "preview" | "activity" | "webhooks";
@@ -416,14 +417,10 @@ export function createAccessSettingWriter(app: {
     ReturnType<typeof createCloudLinkCommands>,
     "link" | "unlink" | "updatePreferences"
   >;
-  readonly updateSettings: AtomCommand<
-    {
-      readonly environmentId: EnvironmentId;
-      readonly input: { readonly patch: ServerSettingsPatch };
-    },
-    unknown,
-    unknown
-  >;
+  readonly saveSettings: (
+    environmentId: EnvironmentId,
+    patch: ServerSettingsPatch,
+  ) => Promise<AtomCommandResult<unknown, unknown>>;
   readonly refreshRelayEnvironments: AtomCommand<void, unknown, unknown>;
   readonly onTunnelsChanged: () => void;
 }) {
@@ -486,19 +483,9 @@ export function createAccessSettingWriter(app: {
     const blocked = on ? target?.blocked.on : target?.blocked.off;
     if (blocked != null) return { refused: blocked };
     if (id === "approval" || id === "preview") {
-      return runAtomCommand(
-        registry,
-        app.updateSettings,
-        {
-          environmentId,
-          input: {
-            patch:
-              id === "approval"
-                ? { requireConnectDeviceApproval: on }
-                : { enablePreviewTunnel: on },
-          },
-        },
-        quiet,
+      return app.saveSettings(
+        environmentId,
+        id === "approval" ? { requireConnectDeviceApproval: on } : { enablePreviewTunnel: on },
       );
     }
     const { link, relayProviderKind } = current;
@@ -582,6 +569,12 @@ export function createAccessSettingWriter(app: {
             : [{ ...change, settledOver: settingSource(id, entry) }];
         }),
       );
+      const forget = Effect.sync(() =>
+        registry.update(pendingAccessChangesAtom, (changes) =>
+          changes.filter((change) => change.save !== key),
+        ),
+      );
+      Effect.runFork(Effect.delay(forget, REPORT_WAIT));
     }
   };
   return { save, refreshLink, refreshLinks };
