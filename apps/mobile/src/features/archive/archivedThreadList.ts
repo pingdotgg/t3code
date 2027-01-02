@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText, withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import type { ArchivedSnapshotEntry } from "@t3tools/client-runtime/state/threads";
 import {
   scopeProject,
@@ -43,7 +43,7 @@ export function buildArchivedThreadGroups(input: {
   readonly searchQuery: string;
   readonly sortOrder: ArchivedThreadSortOrder;
 }): ReadonlyArray<ArchivedThreadGroup> {
-  const query = foldSearchText(input.searchQuery.trim());
+  const query = foldSearchText(withoutDictatedSentenceEnd(input.searchQuery));
   const foldedQuery = foldSearchQuery(input.searchQuery);
   const groups: ArchivedThreadGroup[] = [];
 

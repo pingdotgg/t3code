@@ -583,6 +583,7 @@ function rankPaletteItem(
   readonly pickedAt?: number;
   readonly pickedExactly?: boolean;
   readonly contextOnly?: boolean;
+  readonly relaxed?: boolean;
 } | null {
   const match = scorePaletteItem(item, normalizedQuery, now, options);
   // A row listed last in its group (a keybinding setting, the open thread)

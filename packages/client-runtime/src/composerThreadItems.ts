@@ -113,6 +113,7 @@ export function matchComposerThreadItems(
     scoreThreadSearch(query, input.threadOpens.subject(shell, null), input.now, {
       ...options,
       picks: false,
+      keepSentenceEnd: true,
     });
   return rankSearchItems(candidates, score)
     .slice(0, COMPOSER_THREAD_RESULT_LIMIT)

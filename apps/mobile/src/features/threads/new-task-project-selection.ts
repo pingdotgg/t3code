@@ -9,7 +9,11 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { repositoryGroupingKeyOf } from "@t3tools/contracts/environment";
 import type { ServerConfig } from "@t3tools/contracts/server";
-import { fileBasename, foldLatinDiacritics } from "@t3tools/shared/path";
+import {
+  fileBasename,
+  foldLatinDiacritics,
+  withoutDictatedSentenceEnd,
+} from "@t3tools/shared/path";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import type { HomeProjectScope } from "../home/homeThreadList";
@@ -73,7 +77,7 @@ export function filterProjectScopes(
     foldLatinDiacritics(text)
       .toLowerCase()
       .replace(/[\u2018\u2019]/g, "'");
-  const query = fold(searchText.trim());
+  const query = fold(withoutDictatedSentenceEnd(searchText));
   if (!query) return scopes;
   return scopes.filter(
     (scope) =>

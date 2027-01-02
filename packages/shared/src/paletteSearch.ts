@@ -3,6 +3,7 @@
 import type { OrchestrationV2ThreadOpens } from "@t3tools/contracts/orchestrationV2";
 
 import { WORKTREE_BRANCH_PREFIX } from "./git.ts";
+import { withoutDictatedSentenceEnd } from "./path.ts";
 import { graphemeCutIndex } from "./String.ts";
 
 const ALPHANUMERIC = /[\p{L}\p{N}]/u;
@@ -1009,6 +1010,8 @@ interface PreparedQueryTokens {
   readonly phraseCharMask: number;
   readonly phraseBigramMask: number;
   readonly shortKeyword: boolean;
+  /** Without the punctuation dictation ends it with; null for most queries, which have none. */
+  readonly relaxed: PreparedQueryTokens | null;
 }
 
 let lastQuery: PreparedQueryTokens | undefined;
@@ -1050,6 +1053,7 @@ function queryTokens(normalizedQuery: string): PreparedQueryTokens {
     }
     const shortKeyword =
       (meaningfulCount > 0 ? meaningfulLength : wordsSource.length) < KEYWORD_QUERY_MIN_LENGTH;
+    const relaxedQuery = withoutDictatedSentenceEnd(normalizedQuery);
     lastQuery = {
       query: normalizedQuery,
       tokens,
@@ -1062,6 +1066,7 @@ function queryTokens(normalizedQuery: string): PreparedQueryTokens {
       phraseCharMask,
       phraseBigramMask,
       shortKeyword,
+      relaxed: relaxedQuery === normalizedQuery ? null : queryTokens(relaxedQuery),
     };
   }
   return lastQuery;
@@ -2306,6 +2311,8 @@ export interface ThreadSearchMatch {
   readonly groupQuality: number;
   /** Linked to the pull request or issue the query names; see `rankSearchGroups`. */
   readonly linked?: boolean;
+  /** Matched only without the query's ending punctuation; see `rankSearchGroups`. */
+  readonly relaxed?: boolean;
   /**
    * Only the thread's project or environment name matched, and the thread was not picked for
    * this query. Such a name says nothing about one thread, so the best message match goes above.
@@ -2473,6 +2480,8 @@ interface PreparedThreadQuery {
   readonly canMatchReference: boolean;
   readonly referenceAnywhere: boolean;
   readonly picked: string;
+  /** As in `PreparedQueryTokens`. */
+  readonly relaxed: PreparedThreadQuery | null;
 }
 
 let lastThreadQuery: PreparedThreadQuery | undefined;
@@ -2489,6 +2498,7 @@ function prepareThreadQuery(normalizedQuery: string): PreparedThreadQuery {
   const fieldQuery = phrase === null || stripped.length === 0 ? stripped : `"${stripped}"`;
   const referenceQuery = phrase ?? normalizedQuery;
   const canMatchReference = referenceQuery.length >= REFERENCE_PREFIX_MIN;
+  const relaxedQuery = withoutDictatedSentenceEnd(normalizedQuery);
   lastThreadQuery = {
     query: normalizedQuery,
     fieldQuery,
@@ -2499,6 +2509,7 @@ function prepareThreadQuery(normalizedQuery: string): PreparedThreadQuery {
     canMatchReference,
     referenceAnywhere: canMatchReference && DIGIT.test(referenceQuery),
     picked: pickedQuery(normalizedQuery),
+    relaxed: relaxedQuery === normalizedQuery ? null : prepareThreadQuery(relaxedQuery),
   };
   return lastThreadQuery;
 }
@@ -2576,10 +2587,25 @@ export function scoreThreadSearch(
      * sidebar filter or an agent's search.
      */
     readonly picks?: boolean;
+    /** For text typed into a message: the period in "ask @acme." ends the mention. */
+    readonly keepSentenceEnd?: boolean;
   },
 ): ThreadSearchMatch | null {
-  const prepared = threadSearchFields(thread);
   const pq = prepareThreadQuery(normalizedQuery);
+  const match = scorePreparedThreadSearch(pq, thread, now, options);
+  if (match !== null || pq.relaxed === null || options?.keepSentenceEnd) return match;
+  const relaxed = scorePreparedThreadSearch(pq.relaxed, thread, now, options);
+  return relaxed && { ...relaxed, relaxed: true };
+}
+
+function scorePreparedThreadSearch(
+  pq: PreparedThreadQuery,
+  thread: ThreadSearchSubject,
+  now: number,
+  options: { readonly typos?: boolean; readonly picks?: boolean } | undefined,
+): ThreadSearchMatch | null {
+  const normalizedQuery = pq.query;
+  const prepared = threadSearchFields(thread);
   const typos = options?.typos ?? false;
   let fieldMatch: SearchFieldsMatch | null;
   if (prepared.maskReady && !threadMaskMayMatch(prepared, pq.fieldQueryTokens, typos)) {
@@ -2764,12 +2790,16 @@ type SearchGroupMatch = {
   readonly settled?: boolean;
   readonly use?: number;
   readonly linked?: boolean;
+  readonly relaxed?: boolean;
 };
 
+// What holds the query as typed leads: "node." lists node.js above node.
 // Linked threads lead; picks reorder word matches without passing whole-name matches.
 // Use reorders equal match classes without crossing classes or lifting prefixes over whole words.
 function compareSearchGroupMatches(left: SearchGroupMatch, right: SearchGroupMatch): number {
-  let delta = (right.linked ? 1 : 0) - (left.linked ? 1 : 0);
+  let delta = (left.relaxed ? 1 : 0) - (right.relaxed ? 1 : 0);
+  if (delta) return delta;
+  delta = (right.linked ? 1 : 0) - (left.linked ? 1 : 0);
   if (delta) return delta;
   const rightClass = matchClass(right.quality);
   const leftClass = matchClass(left.quality);
@@ -2925,6 +2955,8 @@ export interface SearchTermsMatch {
   readonly groupQuality?: number;
   readonly strong: boolean;
   readonly ranges: ReadonlyArray<SearchRange>;
+  /** As in `ThreadSearchMatch`. */
+  readonly relaxed?: boolean;
 }
 
 const KEYWORD_QUALITY = 0.65;
@@ -2942,6 +2974,17 @@ export function scoreSearchTerms(
   options?: { readonly typos?: boolean },
 ): SearchTermsMatch | null {
   const queryInfo = queryTokens(normalizedQuery);
+  const match = scorePreparedTerms(queryInfo, terms, options);
+  if (match !== null || queryInfo.relaxed === null) return match;
+  const relaxed = scorePreparedTerms(queryInfo.relaxed, terms, options);
+  return relaxed && { ...relaxed, relaxed: true };
+}
+
+function scorePreparedTerms(
+  queryInfo: PreparedQueryTokens,
+  terms: ReadonlyArray<string>,
+  options: { readonly typos?: boolean } | undefined,
+): SearchTermsMatch | null {
   const short = queryInfo.shortKeyword;
   const fields: WeightedSearchField[] = new Array(terms.length);
   for (let index = 0; index < terms.length; index++) {
@@ -2951,7 +2994,7 @@ export function scoreSearchTerms(
         : // An alias typed in full ("pr") is deliberate, above a mere name prefix.
           { value: terms[index]!, weight: short ? 0.8 : 0.6, wholeWords: short, keyword: true };
   }
-  const match = matchSearchFields(normalizedQuery, fields, options, queryInfo);
+  const match = matchSearchFields(queryInfo.query, fields, options, queryInfo);
   if (match === null) return null;
   if (match.primaryRanges.length > 0) {
     return {

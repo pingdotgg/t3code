@@ -1,5 +1,5 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText, withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
@@ -664,6 +664,7 @@ function ChatsContent() {
   const selectedThreadKey = useSidebarRowThreadKey(openSplitThreadKey);
   const [query, setQuery] = useState("");
   const searchQuery = query.trim();
+  const titleQuery = withoutDictatedSentenceEnd(searchQuery);
   const searching = searchQuery !== "";
   // Results read live rows, so the held list is off screen and catches up meanwhile.
   useThreadListOnScreen(focused && !searching);
@@ -1077,7 +1078,7 @@ function ChatsContent() {
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = foldSearchText(searchQuery);
+    const foldedQuery = foldSearchText(titleQuery);
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&
@@ -1085,7 +1086,7 @@ function ChatsContent() {
           scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
         (foldedQuery === "" || foldSearchText(task.title).includes(foldedQuery)),
     );
-  }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
+  }, [allPendingTasks, environmentFilter, projectRefs, titleQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;
   const items = useMemo(
     () =>
@@ -1326,7 +1327,7 @@ function ChatsContent() {
         // Only rows that show the query get it, so a new one does not render the others.
         searchQuery: searchMatch ? rowSearchQuery : "",
         threadSwipes: preferences.threadSwipes,
-        titleQuery: searchQuery,
+        titleQuery,
         rowLayout: threadRowLayout,
         selected: selectedThreadKey === `${environmentId}:${thread.id}`,
         selectionMode,
@@ -1354,7 +1355,7 @@ function ChatsContent() {
       layout.contentOnlyThreadKeys,
       searchMatches,
       rowSearchQuery,
-      searchQuery,
+      titleQuery,
       threadRowLayout,
       preferences.threadSwipes,
       selectedThreadKey,

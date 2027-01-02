@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText, withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
@@ -85,7 +85,7 @@ function archivedGroups(input: {
   readonly query: string;
   readonly sortOrder: SortOrder;
 }): ReadonlyArray<ArchivedGroup> {
-  const query = foldSearchText(input.query.trim());
+  const query = foldSearchText(withoutDictatedSentenceEnd(input.query));
   const foldedQuery = foldSearchQuery(input.query);
   const matches = (value: string | null | undefined) =>
     value != null && foldSearchText(value).includes(query);
