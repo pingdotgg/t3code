@@ -246,7 +246,12 @@ export function getUserQueuedThreadRuns(
   if (projection.thread.captain != null) {
     const userMessageIds = new Set(
       projection.messages
-        .filter((message) => message.createdBy === "user")
+        .filter(
+          (message) =>
+            message.createdBy === "user" &&
+            message.notification === undefined &&
+            message.delegatedCompletion === undefined,
+        )
         .map((message) => message.id),
     );
     return projection.runs.filter(

@@ -10328,12 +10328,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : command.deliveryIntent;
     // A worker can report in while the captain's provider is still starting. Ask for a
     // deferred steer then, keeping auto delivery's Stop and ordering checks below.
-    let startingCaptainRunId: RunId | undefined;
-    if (
+    const captainReport =
       projection.thread.captain != null &&
       deliveryIntent === "auto" &&
-      (command.senderThreadId !== undefined || command.linkedSender !== undefined)
-    ) {
+      (command.senderThreadId !== undefined || command.linkedSender !== undefined);
+    let deferCaptainReport = false;
+    if (captainReport) {
       const active = projection.runs.findLast(isActiveRun);
       if (
         active !== undefined &&
@@ -10348,10 +10348,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             Effect.flatMap((adapter) => adapter.getCapabilities()),
             mapDispatchError(command),
           )).turns;
-        if (turns.supportsActiveSteering) startingCaptainRunId = active.id;
+        deferCaptainReport = turns.supportsActiveSteering;
       }
     }
-    const dispatchIntent = startingCaptainRunId === undefined ? deliveryIntent : "steer";
+    const dispatchIntent = deferCaptainReport ? "steer" : deliveryIntent;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
     let dispatchMode =
       goalCommand === null
@@ -10431,12 +10431,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) => run.status === "queued" && run.queueHeld !== true,
       );
       const now = DateTime.toEpochMillis(yield* DateTime.now);
-      // Reports waiting for the same startup are delivered together in queue order.
-      const queuedRuns = pendingRuns.filter(
-        (run) =>
-          run.explicitQueue !== true &&
-          (startingCaptainRunId === undefined || run.steerWhenReadyRunId !== startingCaptainRunId),
-      );
+      const queuedRuns = pendingRuns.filter((run) => run.explicitQueue !== true);
       if (
         pendingRuns.some(
           (run) =>
@@ -10452,29 +10447,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             queuedRuns.map((run) => run.userMessageId),
           )
           .pipe(mapDispatchError(command));
-        if (
-          [...queuedMessages.values()].some((message) => {
-            if (
-              message.createdBy !== "agent" ||
-              // Automatic wakes and completions are not messages the agent sent.
-              message.notification !== undefined ||
-              message.delegatedCompletion !== undefined
-            ) {
-              return false;
-            }
-            if (command.linkedSender !== undefined) {
-              return (
-                message.linkedSender?.environmentId === command.linkedSender.environmentId &&
+        for (const run of queuedRuns) {
+          const message = queuedMessages.get(run.userMessageId);
+          if (
+            message?.createdBy !== "agent" ||
+            // Automatic wakes and completions are not messages the agent sent.
+            message.notification !== undefined ||
+            message.delegatedCompletion !== undefined
+          ) {
+            continue;
+          }
+          const sameSender =
+            command.linkedSender !== undefined
+              ? message.linkedSender?.environmentId === command.linkedSender.environmentId &&
                 message.linkedSender.threadId === command.linkedSender.threadId
-              );
-            }
-            return (
-              message.linkedSender === undefined &&
-              message.senderThreadId === command.senderThreadId
-            );
-          })
-        ) {
+              : message.linkedSender === undefined &&
+                message.senderThreadId === command.senderThreadId;
+          if (!sameSender) continue;
+          // The provider can be running before startup reports have drained. Join those
+          // in order, but any earlier message waiting for its own turn still blocks us.
+          if (
+            captainReport &&
+            dispatchMode.type === "steer_active" &&
+            run.steerWhenReadyRunId === dispatchMode.targetRunId
+          ) {
+            deferCaptainReport = true;
+            continue;
+          }
           dispatchMode = { type: "queue_after_active" };
+          break;
         }
       }
     }
@@ -10822,9 +10823,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (target?.status === "preparing" ||
           target?.status === "starting" ||
           (target?.status === "running" &&
-            !projection.providerTurns.some(
-              (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
-            ))) &&
+            (deferCaptainReport ||
+              !projection.providerTurns.some(
+                (turn) => turn.runAttemptId === target.activeAttemptId && turn.status === "running",
+              )))) &&
         (target.id === runWithoutStop ||
           !(yield* stopReachedRun(command, command.threadId, target.id)))
       ) {
