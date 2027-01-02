@@ -48,6 +48,23 @@ describe("selectGitHubBaseRepository", () => {
       { owner: "acme", name: "web" },
     );
   });
+
+  it.each([
+    ["a local path", "/tmp/mirror.git"],
+    ["an SSH remote on another host", "me@192.168.1.20:src/web"],
+  ])("keeps gh's marked default when the checkout also has %s", (_kind, url) => {
+    assert.deepStrictEqual(
+      select({
+        remotes: remotes(
+          ["mirror", url],
+          ["origin", "git@github.com:me/web.git"],
+          ["upstream", "https://github.com/acme/web.git"],
+        ),
+        resolved: "remote.origin.gh-resolved base",
+      }),
+      { owner: "me", name: "web" },
+    );
+  });
 });
 
 describe("parseGitHubRepositorySelector", () => {
