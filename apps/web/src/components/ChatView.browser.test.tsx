@@ -1122,6 +1122,41 @@ it("picks several suggestions in a thread pop-out while the main window draws no
   await vi.waitFor(() => expect(readComposerDraftPrompt(threadRef)).toContain("[b.ts](b.ts)"));
 });
 
+it("refocuses the pop-out composer on window focus while the main window draws no frames", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("popout-focus-raf", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(threadRef)!;
+  const popout = popoutWindow.document;
+  const popoutEditor = await vi.waitFor(() => {
+    const el = popout.querySelector<HTMLElement>('[contenteditable="true"]');
+    expect(el).not.toBeNull();
+    return el!;
+  });
+
+  await act(async () => {
+    popoutEditor.blur();
+  });
+  expect(popout.activeElement?.getAttribute("contenteditable")).not.toBe("true");
+
+  // A Wayland compositor sends no frames to a window on a hidden workspace.
+  using _frames = stubGlobal("requestAnimationFrame", () => 0);
+  const PopoutEvent = (popoutWindow as typeof window).Event;
+  await act(async () => {
+    popoutWindow.dispatchEvent(new PopoutEvent("blur"));
+    popoutWindow.dispatchEvent(new PopoutEvent("focus"));
+  });
+
+  await vi.waitFor(() =>
+    expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true"),
+  );
+});
+
 it("copies selected Markdown and user context chips in a thread pop-out", async () => {
   const baseThread = threadWithHistory("copy-popout", 1);
   const messageContext = buildMessageContext({
