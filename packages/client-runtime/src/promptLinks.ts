@@ -256,7 +256,7 @@ export function parseNewThreadLink(
 }
 
 /** Whether a `/new` prompt link opens a "No project" draft directly instead of matching a repo or PR. */
-export function newThreadLinkNeedsScratchProject(search: string): boolean {
+function newThreadLinkNeedsScratchProject(search: string): boolean {
   const params = new URLSearchParams(search);
   if (params.has("pr") || params.has("repo")) return false;
   const prompt = readPrompt(params);
@@ -264,80 +264,50 @@ export function newThreadLinkNeedsScratchProject(search: string): boolean {
 }
 
 /**
- * Holds a pending `/new` prompt link until its screen is focused and the state it needs has
- * settled. Links that open a "No project" draft also wait for disconnected environments' cached
- * server configs and shells to finish loading; repo and PR links keep waiting only for shells to settle.
+ * Holds a `/new` prompt link until its screen is focused and the state it needs has settled. One
+ * that opens a "No project" draft also waits for the caches of disconnected environments. A newer
+ * link replaces one still waiting.
  */
 export function createPendingNewTaskPromptLink(input: {
   readonly registry: AtomRegistry.AtomRegistry;
   readonly shellsSettledAtom: Atom.Atom<boolean>;
   readonly offlineScratchReadyAtom: Atom.Atom<boolean>;
-  readonly label?: string;
 }) {
-  const scratchReadyAtom = Atom.make((get) => {
-    // Read both so cached loads start while shells are still settling.
-    const shellsSettled = get(input.shellsSettledAtom);
-    const offlineScratchReady = get(input.offlineScratchReadyAtom);
-    return shellsSettled && offlineScratchReady;
-  }).pipe(Atom.withLabel(input.label ?? "prompt-link-scratch-ready"));
-
-  const readyAtomFor = (search: string) =>
-    newThreadLinkNeedsScratchProject(search) ? scratchReadyAtom : input.shellsSettledAtom;
-
-  let pending: string | null = null;
-  let waitingAtom: Atom.Atom<boolean> | null = null;
+  const pendingAtom = Atom.make<string | null>(null).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("prompt-link-pending"),
+  );
+  const readyAtom = Atom.make((get) => {
+    const search = get(pendingAtom);
+    return (
+      search !== null &&
+      get(input.shellsSettledAtom) &&
+      (!newThreadLinkNeedsScratchProject(search) || get(input.offlineScratchReadyAtom))
+    );
+  }).pipe(Atom.withLabel("prompt-link-ready"));
   let stopWaiting: (() => void) | null = null;
-  let onReadyCallback: (() => void) | null = null;
-
-  const clearWait = () => {
+  const drop = () => {
     stopWaiting?.();
     stopWaiting = null;
-    waitingAtom = null;
-    onReadyCallback = null;
-  };
-
-  const drop = () => {
-    pending = null;
-    clearWait();
-  };
-
-  const subscribe = (atom: Atom.Atom<boolean>, onReady: () => void) => {
-    onReadyCallback = onReady;
-    if (waitingAtom === atom && stopWaiting !== null) return;
-    stopWaiting?.();
-    waitingAtom = atom;
-    stopWaiting = input.registry.subscribe(atom, (ready) => {
-      if (ready) onReadyCallback?.();
-    });
+    input.registry.set(pendingAtom, null);
   };
 
   return {
-    scratchReadyAtom,
-    hasPending: () => pending !== null,
-    take: (search: string, options?: { readonly keepWaiting?: boolean }) => {
-      const wasWaiting = options?.keepWaiting === true && stopWaiting !== null;
-      const savedOnReady = wasWaiting ? onReadyCallback : null;
-      if (!wasWaiting) clearWait();
-      pending = search;
-      if (savedOnReady !== null) {
-        const atom = readyAtomFor(search);
-        subscribe(atom, savedOnReady);
-        if (input.registry.get(atom)) queueMicrotask(() => onReadyCallback?.());
-      }
-    },
-    step: (screenOnStack: boolean, onReady: () => void): string | null => {
-      if (pending === null) return null;
-      if (!screenOnStack) {
+    hasPending: () => input.registry.get(pendingAtom) !== null,
+    take: (search: string) => input.registry.set(pendingAtom, search),
+    /** The link to apply now, or null. Calls `onReady` once a waiting link can be stepped again. */
+    step: (screenFocused: boolean, onReady: () => void): string | null => {
+      const search = input.registry.get(pendingAtom);
+      if (search === null) return null;
+      const ready = input.registry.get(readyAtom);
+      if (!screenFocused || ready) {
         drop();
-        return null;
+        return screenFocused ? search : null;
       }
-      const atom = readyAtomFor(pending);
-      if (input.registry.get(atom)) {
-        const resolved = pending;
-        drop();
-        return resolved;
-      }
-      subscribe(atom, onReady);
+      // Deferred, because `take` can make a waiting link ready before its navigation is dispatched.
+      stopWaiting ??= input.registry.subscribe(readyAtom, (isReady) => {
+        if (isReady) queueMicrotask(onReady);
+      });
       return null;
     },
   };

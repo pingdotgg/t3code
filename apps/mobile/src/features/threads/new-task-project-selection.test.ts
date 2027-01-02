@@ -263,27 +263,4 @@ describe("resolveNewTaskScratchOption", () => {
       }),
     ).toEqual({ environmentId, ready: true });
   });
-
-  it("enables offline selection when the scratch project is already cached", () => {
-    const cachedScratch = {
-      ...makeProject("scratch", environmentId, { workspaceRoot: "/scratch" }),
-      isScratch: true as const,
-    };
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [{ environmentId, connectionState: "reconnecting" }],
-        serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
-        selectedEnvironmentId: environmentId,
-        offlineScratchProjects: new Map([[environmentId, cachedScratch]]),
-      }),
-    ).toEqual({ environmentId, ready: true });
-    expect(
-      resolveNewTaskScratchOption({
-        environments: [{ environmentId, connectionState: "reconnecting" }],
-        serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
-        selectedEnvironmentId: environmentId,
-        offlineScratchProjects: new Map(),
-      }),
-    ).toEqual({ environmentId, ready: false });
-  });
 });

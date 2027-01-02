@@ -93,7 +93,6 @@ const pendingNewTaskPromptLink = createPendingNewTaskPromptLink({
   registry: appAtomRegistry,
   shellsSettledAtom,
   offlineScratchReadyAtom: environmentProjects.offlineScratchProjectsReadyAtom,
-  label: "nitro:prompt-link-scratch-ready",
 });
 
 export function takeNewTaskPromptLink(search: string): void {

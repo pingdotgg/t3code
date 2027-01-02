@@ -161,7 +161,8 @@ export function DesktopWebLinkCoordinator() {
       activeEnvironmentId !== null && scratchWorkspaceRootFor(activeEnvironmentId) !== null
         ? activeEnvironmentId
         : scratchEnvironmentId(primaryEnvironment?.environmentId ?? null);
-    if (environmentId === null) {
+    // The browser opens through the machine, so a cached project of an offline one is no use here.
+    if (environmentId === null || scratchWorkspaceRootFor(environmentId) === null) {
       reportFailure(url);
       return null;
     }

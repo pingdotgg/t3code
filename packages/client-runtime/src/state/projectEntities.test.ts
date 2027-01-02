@@ -78,7 +78,6 @@ function makeHarness(withConfig = true) {
     connectionAtom,
     snapshotAtom,
     shellStateAtom,
-    catalogValueAtom,
   };
 }
 
@@ -149,66 +148,21 @@ describe("project scratch identity", () => {
     }
   });
 
-  it("holds offline scratch readiness until the cached shell is read, even with no saved shell", () => {
+  it("is ready for offline scratch links once each disconnected cache is read, even if empty", () => {
     const { registry, projects, configLoadedAtom, connectionAtom, shellStateAtom } = makeHarness();
+    const ready = () => registry.get(projects.offlineScratchProjectsReadyAtom);
     try {
+      // The connected environment's unread cache does not count.
       registry.set(
         connectionAtom(remoteEnvironmentId),
         AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
       );
-      // A connected environment's unread shell does not count.
-      registry.set(shellStateAtom(remoteEnvironmentId), EMPTY_SHELL_STATE);
       registry.set(shellStateAtom(environmentId), EMPTY_SHELL_STATE);
+      expect(ready()).toBe(false);
       registry.set(configLoadedAtom(environmentId), true);
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
-
+      expect(ready()).toBe(false);
       registry.set(shellStateAtom(environmentId), { ...EMPTY_SHELL_STATE });
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
-    } finally {
-      registry.dispose();
-    }
-  });
-
-  it("tracks cached config load completion for enabled disconnected environments only", () => {
-    const { registry, projects, configAtom, configLoadedAtom, connectionAtom, catalogValueAtom } =
-      makeHarness();
-    try {
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
-
-      // A connected environment does not hold offline scratch readiness.
-      registry.set(
-        connectionAtom(remoteEnvironmentId),
-        AsyncResult.success({ ...AVAILABLE_CONNECTION_STATE, phase: "connected" as const }),
-      );
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
-
-      // Finishing the disconnected environment's load with a cached scratch project makes it ready.
-      registry.set(configAtom(environmentId), { scratchWorkspaceRoot: v2Project.workspaceRoot });
-      registry.set(configLoadedAtom(environmentId), true);
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
-      expect(registry.get(projects.offlineScratchProjectsAtom).get(environmentId)).toMatchObject({
-        id: v2Project.id,
-        isScratch: true,
-      });
-
-      // Another disconnected environment holds readiness until its load finishes, even with no config.
-      registry.set(
-        connectionAtom(remoteEnvironmentId),
-        AsyncResult.success(AVAILABLE_CONNECTION_STATE),
-      );
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(false);
-      registry.set(configLoadedAtom(remoteEnvironmentId), true);
-      expect(registry.get(configAtom(remoteEnvironmentId))).toBeNull();
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
-
-      // A disabled disconnected environment whose load is still pending does not hold readiness.
-      registry.set(configLoadedAtom(remoteEnvironmentId), false);
-      const catalog = registry.get(catalogValueAtom);
-      const entries = new Map(catalog.entries);
-      const remoteEntry = entries.get(remoteEnvironmentId)!;
-      entries.set(remoteEnvironmentId, { ...remoteEntry, enabled: false });
-      registry.set(catalogValueAtom, { ...catalog, entries });
-      expect(registry.get(projects.offlineScratchProjectsReadyAtom)).toBe(true);
+      expect(ready()).toBe(true);
     } finally {
       registry.dispose();
     }

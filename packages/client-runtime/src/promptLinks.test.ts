@@ -3,9 +3,12 @@ import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/provi
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import { buildNewThreadLink } from "@t3tools/shared/promptLinks";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  createPendingNewTaskPromptLink,
   findPromptLinkProjects,
   findPromptLinkPullRequestThread,
   parseNewThreadLink,
@@ -581,5 +584,55 @@ describe("resolvePromptLinkModelSelection", () => {
     expect(
       resolvePromptLinkModelSelection(providers, { provider: "cursor", model: null }),
     ).toBeNull();
+  });
+});
+
+describe("createPendingNewTaskPromptLink", () => {
+  it("holds only No project links for offline caches, and keeps the newest link until ready", async () => {
+    const registry = AtomRegistry.make();
+    const shellsSettledAtom = Atom.make(false).pipe(Atom.keepAlive);
+    const offlineScratchReadyAtom = Atom.make(false).pipe(Atom.keepAlive);
+    const pending = createPendingNewTaskPromptLink({
+      registry,
+      shellsSettledAtom,
+      offlineScratchReadyAtom,
+    });
+    const resolved: string[] = [];
+    let focused = true;
+    const advance = () => {
+      const search = pending.step(focused, advance);
+      if (search !== null) resolved.push(search);
+    };
+    try {
+      pending.take("prompt=Older&repo=pingdotgg%2Ft3code");
+      advance();
+      pending.take("prompt=Scratch");
+      registry.set(shellsSettledAtom, true);
+      await Promise.resolve();
+      expect(resolved).toEqual([]);
+
+      // The native client takes a link that changes no navigation state, so nothing steps it again.
+      pending.take("prompt=Repo&repo=pingdotgg%2Ft3code");
+      await Promise.resolve();
+      expect(resolved).toEqual(["prompt=Repo&repo=pingdotgg%2Ft3code"]);
+
+      pending.take("prompt=Scratch");
+      advance();
+      registry.set(offlineScratchReadyAtom, true);
+      await Promise.resolve();
+      expect(resolved.slice(1)).toEqual(["prompt=Scratch"]);
+
+      registry.set(offlineScratchReadyAtom, false);
+      pending.take("prompt=Left");
+      advance();
+      focused = false;
+      advance();
+      focused = true;
+      registry.set(offlineScratchReadyAtom, true);
+      await Promise.resolve();
+      expect(resolved).toHaveLength(2);
+    } finally {
+      registry.dispose();
+    }
   });
 });
