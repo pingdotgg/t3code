@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   actions: [] as ActionProps[],
   ran: [] as object[],
   refreshedBranches: [] as { name: string }[],
+  createdRefName: null as string | null,
 }));
 
 vi.mock("react-native", () => ({
@@ -53,7 +54,7 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     refreshSelectedThreadBranches: () => Promise.resolve(state.refreshedBranches),
     onCreateSelectedThreadBranch: (refName: string) => {
       state.ran.push({ create: refName });
-      return Promise.resolve(refName);
+      return Promise.resolve({ refName: state.createdRefName ?? refName });
     },
   }),
 }));
@@ -74,6 +75,8 @@ function setup(refName: string | null, params: Record<string, string>) {
   state.intro = null;
   state.actions = [];
   state.ran = [];
+  state.refreshedBranches = [];
+  state.createdRefName = null;
   const root = createRoot(document.createElement("div"));
   act(() => {
     root.render(
@@ -113,3 +116,17 @@ it("describes the action it runs on the branch that is checked out", async () =>
     { action: "commit_push", featureBranch: true },
   ]);
 });
+
+it.each(["push", "create_pr"] as const)(
+  "passes the created branch refName as expectedBranch after creating a feature branch for %s",
+  async (action) => {
+    using screen = setup("main", { confirmAction: action });
+    state.refreshedBranches = [{ name: "main" }, { name: "feature/update" }];
+    state.createdRefName = "feature/server-ref";
+    await act(async () => screen.featureBranchButton.onPress());
+    expect(state.ran).toEqual([
+      { create: "feature/update-2" },
+      { action, expectedBranch: "feature/server-ref" },
+    ]);
+  },
+);
