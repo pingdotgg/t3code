@@ -46,6 +46,8 @@ import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+
 const PACE_LABEL = {
   ahead: msg("Ahead of pace"),
   on: msg("On pace"),
@@ -595,6 +597,27 @@ export function UsageLimitsSection({
   const externalLinks = collectExternalUsageLinks(selected, m);
   const colors = useProviderColors();
   const gt = useGT();
+  // Same order as web: a link without a provider card goes below the quota sources.
+  const hasPool = (link: ExternalUsageLink) => pools.some((pool) => pool.driver === link.driver);
+  const renderLink = (link: ExternalUsageLink) => (
+    <View
+      key={`${link.driver}:${link.url}`}
+      className="gap-3 rounded-xl border border-border-subtle p-4"
+    >
+      <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
+      <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
+      {link.message ? <Text className="text-sm text-foreground-muted">{link.message}</Text> : null}
+      <Pressable
+        accessibilityRole="link"
+        className="min-h-11 justify-center"
+        onPress={() => void tryOpenExternalUrl(link.url)}
+      >
+        <Text className="text-sm font-t3-medium text-primary-text">
+          <T>Manage usage</T>
+        </Text>
+      </Pressable>
+    </View>
+  );
   return (
     <View className="gap-4">
       {pools.length === 0 &&
@@ -608,31 +631,6 @@ export function UsageLimitsSection({
             : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
-      {quotaSources.map((source) => (
-        <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-1">
-              <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
-              {account.windows.map((window) => {
-                const remaining = remainingPercent(window);
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View key={window.id} className="flex-row justify-between gap-3">
-                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
-                    <Text className="text-sm text-foreground-muted">
-                      {showUsed
-                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
-                        : gt`${{ remaining }}% left`}
-                      {reset ? ` · ${reset.compact}` : ""}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
-        </View>
-      ))}
       {pools.map((pool) => {
         const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
         const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
@@ -722,27 +720,33 @@ export function UsageLimitsSection({
           </View>
         );
       })}
-      {externalLinks.map((link) => (
-        <View
-          key={`${link.driver}:${link.url}`}
-          className="gap-3 rounded-xl border border-border-subtle p-4"
-        >
-          <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
-          <Text className="text-xs text-foreground-muted">{link.accounts.join(", ")}</Text>
-          {link.message ? (
-            <Text className="text-sm text-foreground-muted">{link.message}</Text>
-          ) : null}
-          <Pressable
-            accessibilityRole="link"
-            className="min-h-11 justify-center"
-            onPress={() => void tryOpenExternalUrl(link.url)}
-          >
-            <Text className="text-sm font-t3-medium text-primary-text">
-              <T>Manage usage</T>
-            </Text>
-          </Pressable>
+      {externalLinks.filter(hasPool).map(renderLink)}
+      {quotaSources.map((source) => (
+        <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
+          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+          {source.quotaAccounts?.map((account) => (
+            <View key={account.id} className="gap-1">
+              <Text className="text-sm font-t3-medium text-foreground">{account.label}</Text>
+              {account.windows.map((window) => {
+                const remaining = remainingPercent(window);
+                const reset = resetLabels(window, now, m);
+                return (
+                  <View key={window.id} className="flex-row justify-between gap-3">
+                    <Text className="shrink text-sm text-foreground-muted">{window.label}</Text>
+                    <Text className="text-sm text-foreground-muted">
+                      {showUsed
+                        ? gt`${{ used: usageLimitDisplayPercent(remaining, true) }}% used`
+                        : gt`${{ remaining }}% left`}
+                      {reset ? ` · ${reset.compact}` : ""}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          ))}
         </View>
       ))}
+      {externalLinks.filter((link) => !hasPool(link)).map(renderLink)}
       {notices.length > 0 || failedLabels.length > 0 ? (
         <View
           accessible
