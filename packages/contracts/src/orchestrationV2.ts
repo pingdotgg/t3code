@@ -2430,6 +2430,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("assistant_message"),
+      /** Wire only. The server selected this reply before paging out later work. */
+      retainedBeforeDeferredWork: Schema.optionalKey(Schema.Literal(true)),
       phase: Schema.optional(AssistantMessagePhase),
       /** The provider sent this mid-turn, apart from the turn's answer. */
       delivery: Schema.optional(Schema.Literal("async")),

@@ -4159,6 +4159,56 @@ describe("createWorkRowCopyCoordinator", () => {
   });
 });
 
+it("keeps a detailed answer visible when paging left out the build before its status", () => {
+  const reply = (
+    id: string,
+    ordinal: number,
+    text: string,
+    selected = false,
+  ): OrchestrationV2TurnItem => ({
+    ...assistantMessage(),
+    id: TurnItemId.make(id),
+    messageId: MessageId.make(id),
+    ordinal,
+    text,
+    ...(selected ? { retainedBeforeDeferredWork: true as const } : {}),
+  });
+  // The rows threadHistoryPaging.test.ts expects for a reopened turn.
+  const shownReplies = (selected: boolean, includeAnchor = true) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(), 0),
+        ...(includeAnchor
+          ? [
+              projected(
+                {
+                  ...command(),
+                  ordinal: 2,
+                  deferredWork: { cursor: "work", itemCount: 161, lastOrdinal: 163 },
+                },
+                1,
+              ),
+            ]
+          : []),
+        projected(reply("answer", 162, "x".repeat(1024), selected), 2),
+        projected(reply("status", 164, "Build finished. ".padEnd(443, "x")), 3),
+      ]),
+      {
+        runId,
+        status: "completed",
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: "2026-06-20T00:00:10.000Z",
+      },
+      new Set(),
+    ).flatMap((row) =>
+      row.type === "message" && row.message.role === "assistant" ? [row.message.id] : [],
+    );
+  expect(shownReplies(true)).toEqual(["answer", "status"]);
+  // Filtering out a delegate anchor must not drop the decision.
+  expect(shownReplies(true, false)).toEqual(["answer", "status"]);
+  expect(shownReplies(false)).toEqual(["status"]);
+});
+
 it.each(["hideAll", "hideSuccessful"] as const)(
   "keeps a deferredTurn run-fold reachable under %s without leaking the hidden tool row",
   (toolCallVisibility) => {

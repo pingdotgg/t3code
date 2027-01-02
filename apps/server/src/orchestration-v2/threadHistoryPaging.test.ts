@@ -1580,6 +1580,63 @@ describe("threadHistoryPaging", () => {
     expect(attachmentIds.has("item-83")).toBe(true);
     expect(attachmentIds.has("item-164")).toBe(true);
 
+    // A final deliverable with an attachment is not a plain build status.
+    const beforeStatus = [
+      userRow(0),
+      ...Array.from({ length: 160 }, (_, i) => workItem(1 + i)),
+      assistantRow(161, "x".repeat(1024)),
+      workItem(162),
+    ];
+    const defer = (status: ReturnType<typeof assistantRow>) =>
+      deferWorkHistoryRows([...beforeStatus, status], undefined, undefined, "turn");
+    const idsOf = (rows: ReturnType<typeof defer>) => rows.map((row) => String(row.sourceItemId));
+    const statusText = "Build finished. ".padEnd(443, "x");
+    const reopened = defer(assistantRow(163, statusText));
+    expect(idsOf(reopened)).toEqual(["item-0", "item-1", "item-161", "item-163"]);
+    expect(idsOf(defer(assistantRow(163, statusText, { hasAttachments: true })))).not.toContain(
+      "item-161",
+    );
+    expect(reopened[2]!.item).toMatchObject({ retainedBeforeDeferredWork: true });
+    const fourTools = [
+      ...beforeStatus,
+      workItem(163),
+      workItem(164),
+      workItem(165),
+      assistantRow(166, statusText),
+    ];
+    for (const mode of ["work", "turn"] as const) {
+      const oneTool = deferWorkHistoryRows(
+        [...beforeStatus, assistantRow(163, statusText)],
+        undefined,
+        undefined,
+        mode,
+      );
+      expect(oneTool[2]!.item).toMatchObject({ retainedBeforeDeferredWork: true });
+      // Removing work before the answer makes it look adjacent to an earlier reply.
+      const prior = assistantRow(161, "x".repeat(1024));
+      const precedingContext = deferWorkHistoryRows(
+        [
+          ...beforeStatus.slice(0, 161),
+          { ...prior, item: { ...prior.item, phase: "final_answer" as const } },
+          workItem(162),
+          assistantRow(163, "x".repeat(1024)),
+          { ...workItem(164), item: { ...workItem(164).item, type: "proposed_plan" as const } },
+          assistantRow(165, statusText),
+        ],
+        undefined,
+        undefined,
+        mode,
+      );
+      expect(
+        precedingContext.find((row) => String(row.sourceItemId) === "item-163")?.item,
+      ).toMatchObject({ retainedBeforeDeferredWork: true });
+      const page = deferWorkHistoryRows(fourTools, undefined, "item-161", mode);
+      expect(idsOf(page)).toContain("item-161");
+      expect(page.find((row) => String(row.sourceItemId) === "item-161")!.item).not.toHaveProperty(
+        "retainedBeforeDeferredWork",
+      );
+    }
+
     // 2. Workflow subagents and latest-run subagents stay inline.
     const withSubagents = [
       userRow(0),

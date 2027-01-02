@@ -133,10 +133,29 @@ describe("turnFoldReplies", () => {
       const longAnswer = { ...answer, text: `## Findings\n\n- ${answer.text}\n- ${answer.text}` };
       const edit = { kind: "work" } as const;
       expect(retained(longAnswer, edit)).toEqual(["answer"]);
-      // Server paging sees a long reply as this placeholder and must agree.
       expect(retained({ ...answer, text: "x".repeat(400) }, edit)).toEqual(["answer"]);
       expect(retained(longAnswer, edit, edit)).toEqual([]);
       expect(retained(answer, edit)).toEqual([]);
+    });
+    it("keeps a detailed answer when a read, an edit and a build run before a status", () => {
+      const work = { kind: "work" } as const;
+      const detailed = { ...answer, text: "x".repeat(1024) };
+      const status = {
+        kind: "assistant",
+        id: "status",
+        text: "Build succeeded. ".padEnd(443, "x"),
+      } as const;
+      const keeps = (...entries: TurnFoldReplyEntry[]) =>
+        selectRetainedTurnFoldAssistantIds(entries).has("answer");
+      expect(keeps(detailed, work, work, work, status)).toBe(true);
+      expect(
+        keeps(detailed, work, work, work, status, { kind: "wake" }, { ...status, id: "final" }),
+      ).toBe(true);
+      expect(keeps(detailed, work, work, work, work, status)).toBe(false);
+      expect(keeps(detailed, work, { ...status, text: "Fixed.\n\nBuild succeeded." })).toBe(true);
+      expect(keeps(detailed, work, work, { ...status, text: "## Revised findings" })).toBe(false);
+      // The last of several long outputs is not a standalone answer.
+      expect(keeps({ ...detailed, id: "chunk" }, detailed, work, work, status)).toBe(false);
     });
     it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
       const asyncNote: TurnFoldReplyEntry = {

@@ -1610,15 +1610,16 @@ function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyE
         hasAttachments: entry.message.attachments.length > 0,
         phase: assistantItem?.phase,
         delivery: assistantItem?.delivery,
+        retainedBeforeDeferredWork: assistantItem?.retainedBeforeDeferredWork === true,
       },
     ];
   }
   if (entry.type === "activity-group") {
-    return entry.activities.map((activity) =>
-      activity.workEntry.questionAnswer !== undefined
+    return entry.activities.map((activity) => {
+      return activity.workEntry.questionAnswer !== undefined
         ? { kind: "question-answer" }
-        : turnItemFoldReplyEntry(activity.projectedItem.item),
-    );
+        : turnItemFoldReplyEntry(activity.projectedItem.item);
+    });
   }
   return [turnItemFoldReplyEntry(undefined)];
 }
@@ -1795,7 +1796,9 @@ function deriveFeedFoldRetainedAssistantIds(
         replies.push({ kind: foldBackgroundUpdates ? "background-wake" : "wake" });
       }
       const entry = group.entries[index];
-      if (entry !== undefined) replies.push(...feedEntryToTurnFoldReplyEntries(entry));
+      if (entry !== undefined) {
+        replies.push(...feedEntryToTurnFoldReplyEntries(entry));
+      }
     }
     const superseded = foldBackgroundUpdates
       ? selectSupersededTurnFoldUpdateIds(replies)

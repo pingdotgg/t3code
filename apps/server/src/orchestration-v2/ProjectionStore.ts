@@ -3564,6 +3564,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly attemptStatus?: string | null;
       readonly persistentOutput?: boolean;
       readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
+      readonly retainedBeforeDeferredWork?: true;
       /** Where the window read found the row, so later reads skip its key. Never sent. */
       readonly rowid?: number;
     };
@@ -5284,13 +5285,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const longTurn = tail?.long_turn === 1;
       const workStart = Math.max(boundary.ordinal, tail?.ordinal ?? 0);
       const turnOmittedItemIds: string[] = [];
+      const retainedReplyIds = new Set<string>();
       const turnDeferredWorkByAnchorId = new Map<
         string,
         NonNullable<OrchestrationV2TurnItem["deferredWork"]>
       >();
-      const planTurns = deferTurnEnabled && canFold && !longTurn && window.rowLimit !== 0;
+      const planReplies = deferWorkEnabled && canFold && !longTurn && window.rowLimit !== 0;
+      const planTurns = planReplies && deferTurnEnabled;
       let needsWorkFold = canFold;
-      if (planTurns) {
+      if (planReplies) {
         const candidateRuns = yield* sql<{ readonly run_id: string; readonly completed: number }>`
           ${eligible}, candidate_runs AS (
             SELECT counts.run_key AS run_id
@@ -5311,6 +5314,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT 1 FROM orchestration_v2_projection_run_attempts
               WHERE run_id = candidate.run_id AND status = 'superseded'
             ))
+            ${
+              planTurns
+                ? sql` `
+                : sql`AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items AS reply
+                      INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+                    WHERE reply.thread_id = ${threadId} AND reply.run_id = candidate.run_id
+                      AND reply.type = 'assistant_message'
+                    LIMIT 1 OFFSET 1
+                  )`
+            }
             AND EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items AS anchor
                 -- The type index scans other runs again for each candidate.
@@ -5322,11 +5336,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND anchor.type IN ${sql.in(DEFERRED_WORK_ITEM_TYPES)}
             )
         `;
-        // Only superseded attempts in unfinished runs still need SQL grouping.
+        // Work-only snapshots keep SQL grouping. They need reply metadata only
+        // when an earlier reply and a later status can occur in the same run.
         const completedRunIds = candidateRuns
           .filter((row) => row.completed === 1)
           .map((row) => row.run_id);
-        needsWorkFold = completedRunIds.length !== candidateRuns.length;
+        if (planTurns) needsWorkFold = completedRunIds.length !== candidateRuns.length;
         if (completedRunIds.length > 0) {
           const [latestStartedRunId, anchorCutoffRows, runMetaRows] = yield* Effect.all(
             [
@@ -5469,7 +5484,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               plannedByRunId.set(
                 runId,
                 planDeferredWorkGroups(toPlanRows(runId, runMetaByRunId.get(runId)!), {
-                  mode: "turn",
+                  mode: deferWorkMode,
                   latestStartedRunId,
                   onUnreadWorkRow: (row) => {
                     unreadItemIds.add(row.sourceItemId);
@@ -5496,6 +5511,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 continue;
               }
               const anchor = visibleRows[0]!;
+              for (const reply of group.retainedReplies) {
+                if (anchorCutoffOrdinal === undefined || reply.item.ordinal <= anchorCutoffOrdinal)
+                  retainedReplyIds.add(reply.sourceItemId);
+              }
+              if (!planTurns) continue;
               const last = visibleRows.at(-1)!;
               for (const deferredRow of visibleRows.slice(1)) {
                 turnOmittedItemIds.push(deferredRow.sourceItemId);
@@ -5639,7 +5659,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ORDER BY ordinal ASC, turn_item_id ASC
                 )
               `;
-      return { query, turnDeferredWorkByAnchorId };
+      return { query, turnDeferredWorkByAnchorId, retainedReplyIds };
     });
 
     const turnItemPredicates = (
@@ -6294,6 +6314,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )(boundedTurnItemRows);
         const storedTurnItems: ReadonlyArray<OrchestrationV2TurnItem> = decodedTurnItems.map(
           (item, index) => {
+            if (item.type === "assistant_message" && windowPlan?.retainedReplyIds.has(item.id)) {
+              return { ...item, retainedBeforeDeferredWork: true as const };
+            }
             const turnDeferredWork = windowPlan?.turnDeferredWorkByAnchorId.get(String(item.id));
             if (turnDeferredWork !== undefined) {
               return { ...item, deferredWork: turnDeferredWork };
@@ -12731,8 +12754,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? decodedCursor.success.ds !== false
               : undefined;
             const withWork = workMode !== undefined;
-            const withTurnFoldMeta =
-              (workMode === "deferred" && deferWorkMode === "turn") || isDeferredTurnWork;
+            const withTurnFoldMeta = workMode === "deferred" || isDeferredTurnWork;
             // A jump to a target entry selects from the whole index.
             const local =
               (workMode === "work") === (throughEntryId !== undefined)
@@ -12888,9 +12910,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     });
               const planningRows = yield* hydrateTurnFoldRuns(indexed, selectedRuns);
               const turnFoldRunKeys =
-                workMode === "deferred" && deferWorkMode === "turn"
-                  ? new Set(selectedRuns.map((run) => run.key))
-                  : undefined;
+                workMode === "deferred" ? new Set(selectedRuns.map((run) => run.key)) : undefined;
               return yield* Effect.try({
                 try: () => {
                   // A jump that cannot leave a gap loads every row between the window and its
@@ -13040,9 +13060,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       sourceThreadId: row.sourceThreadId,
                       sourceItemId: row.sourceItemId,
                       item: projectTurnItemForWire(
-                        row.item.deferredWork === undefined
-                          ? item
-                          : { ...item, deferredWork: row.item.deferredWork },
+                        item.type === "assistant_message" && row.item.retainedBeforeDeferredWork
+                          ? { ...item, retainedBeforeDeferredWork: true }
+                          : row.item.deferredWork === undefined
+                            ? item
+                            : { ...item, deferredWork: row.item.deferredWork },
                       ),
                     };
                   }),

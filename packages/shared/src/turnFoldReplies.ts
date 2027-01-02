@@ -20,6 +20,8 @@ export type TurnFoldReplyEntry =
       readonly hasAttachments?: boolean;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
+      /** The server selected this reply before paging out later work. */
+      readonly retainedBeforeDeferredWork?: boolean;
     }
   | { readonly kind: "steer" }
   /** A settled subagent wake run folded into this turn starts here. */
@@ -61,10 +63,14 @@ const MAX_HOUSEKEEPING_TOOLS = 4;
 // A long answer stays visible across one real tool call before the sign-off, e.g. a notes edit.
 const MAX_WORK_AFTER_LONG_ANSWER = 1;
 const MIN_ANSWER_LENGTH = 180;
-// Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
-// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390). Server paging bounds longer
-// replies to exactly this length, so it doubles as the long-answer bar both sides agree on.
-export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
+const LONG_REPLY_LENGTH = 400;
+// A read, edit and build can follow an answer before a one-paragraph status update.
+const MAX_WORK_AFTER_DETAILED_ANSWER = 3;
+const MAX_STATUS_LENGTH = 512;
+const DETAILED_ANSWER_LENGTH = 2 * MAX_STATUS_LENGTH;
+// Server paging replaces longer replies with a string of exactly this length, so it must be the
+// largest length any rule here compares against.
+export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = DETAILED_ANSWER_LENGTH;
 
 function isShortInterimNarration(text: string): boolean {
   return (
@@ -77,9 +83,9 @@ function isShortInterimNarration(text: string): boolean {
 }
 
 /** A short sign-off with no headings, code, tables, or real list. */
-function isThinReply(text: string): boolean {
+function isThinReply(text: string, maxLength = 260): boolean {
   return (
-    text.length <= 260 &&
+    text.length <= maxLength &&
     !RICH_STRUCTURE_RE.test(text) &&
     (text.match(LIST_ITEM_RE)?.length ?? 0) < 2
   );
@@ -194,11 +200,7 @@ export function isSubstantiveReply(reply: { readonly text: string }): boolean {
 
 function isBriefUpdate(reply: AssistantReply): boolean {
   const text = reply.text.trim();
-  return (
-    reply.hasAttachments !== true &&
-    text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS &&
-    !IMAGE_RE.test(text)
-  );
+  return reply.hasAttachments !== true && text.length < LONG_REPLY_LENGTH && !IMAGE_RE.test(text);
 }
 
 /**
@@ -295,6 +297,10 @@ export function selectRetainedTurnFoldAssistantIds(
       if (reply === null || reply.phase === "commentary") continue;
       if (crossedPause || isSubstantiveReply(reply)) retained.add(reply.id);
     }
+    if (entry.kind === "wake" || entry.kind === "background-wake") {
+      const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
+      if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
+    }
     if (entry.kind === "wake") {
       const reply = replyBefore(
         entries,
@@ -308,8 +314,6 @@ export function selectRetainedTurnFoldAssistantIds(
     }
     if (entry.kind === "background-wake") {
       const reply = entries[runReplyIndex];
-      const answer = answerBeforeSignOff(entries, runReplyIndex, onUnread);
-      if (answer !== null && !superseded?.has(answer.id)) retained.add(answer.id);
       if (
         reply?.kind === "assistant" &&
         !superseded?.has(reply.id) &&
@@ -332,6 +336,52 @@ export function selectRetainedTurnFoldAssistantIds(
   return retained;
 }
 
+/**
+ * The detailed answer that a one-line status followed after a few tool calls. Every tool counts,
+ * whatever its name, because paging would have to read the names from the database.
+ */
+function detailedAnswerBeforeStatus(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+  statusIndex: number,
+  status: AssistantReply,
+  statusText: string,
+): AssistantReply | null {
+  if (
+    status.hasAttachments === true ||
+    !isThinReply(statusText, MAX_STATUS_LENGTH) ||
+    statusText.includes("\n") ||
+    IMAGE_RE.test(statusText)
+  ) {
+    return null;
+  }
+  let tools = 0;
+  const answer = replyBefore(entries, statusIndex, (skipped) => {
+    if (skipped.kind === "wake" || skipped.kind === "background-wake") return true;
+    if (skipped.kind === "assistant") {
+      return isAsyncAssistantReply(skipped) || skipped.text.trim().length < MIN_ANSWER_LENGTH;
+    }
+    if (skipped.kind !== "work") return false;
+    tools += 1;
+    return tools <= MAX_WORK_AFTER_DETAILED_ANSWER;
+  });
+  if (
+    answer === null ||
+    answer.phase !== undefined ||
+    answer.text.trim().length < DETAILED_ANSWER_LENGTH
+  ) {
+    return null;
+  }
+  if (answer.retainedBeforeDeferredWork === true) return answer;
+  if (tools === 0) return null;
+  // The last of several long outputs in a row is not a standalone answer.
+  const previous = replyBefore(
+    entries,
+    entries.lastIndexOf(answer, statusIndex),
+    isAsyncAssistantReply,
+  );
+  return previous !== null && isSubstantiveReply(previous) ? null : answer;
+}
+
 /** The longer answer that the short reply at `signOffIndex` only signed off. */
 function answerBeforeSignOff(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
@@ -341,6 +391,8 @@ function answerBeforeSignOff(
   const signOff = entries[signOffIndex];
   if (signOff?.kind !== "assistant") return null;
   const signOffText = signOff.text.trim();
+  const detailedAnswer = detailedAnswerBeforeStatus(entries, signOffIndex, signOff, signOffText);
+  if (detailedAnswer !== null) return detailedAnswer;
   if (!isThinReply(signOffText)) return null;
   let housekeepingTools = 0;
   let workItems = 0;
@@ -359,6 +411,6 @@ function answerBeforeSignOff(
   });
   if (reply === null || reply.phase !== undefined) return null;
   const text = reply.text.trim();
-  if (workItems > 0 && text.length < TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS) return null;
+  if (workItems > 0 && text.length < LONG_REPLY_LENGTH) return null;
   return text.length >= signOffText.length * 1.5 && !isShortInterimNarration(text) ? reply : null;
 }
