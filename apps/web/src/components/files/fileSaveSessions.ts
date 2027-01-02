@@ -28,6 +28,8 @@ import {
   getProjectFileQueryAtom,
   getUnsavedProjectFile,
   hasUnsavedProjectFile,
+  restoreUnsavedProjectFiles,
+  storeUnsavedProjectFiles,
   updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
@@ -191,7 +193,13 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
     },
     /** Whether a running save sends text that the person has changed since. */
     isWritingOlderDraft(): boolean {
-      return [...sessions.values()].some((session) => session.coordinator.isWritingOlderDraft);
+      return [...sessions.values()].some(
+        (session) => session.coordinator.olderDraftBeingWritten !== null,
+      );
+    },
+    /** The text a running save sends for this file, when the person has changed it since. */
+    olderDraftBeingWritten(target: FileSaveTarget): string | null {
+      return sessions.get(fileSaveKey(target))?.coordinator.olderDraftBeingWritten ?? null;
     },
     /** Forgets the file's unsaved draft and its visible failure. */
     discard(target: FileSaveTarget): void {
@@ -329,8 +337,14 @@ export function dropFileDraft(target: FileSaveTarget): void {
 }
 
 // A reload drops every draft, so save now and ask while one is not saved. No question on desktop,
-// where a prevented unload keeps the window open without a word.
+// where a prevented unload keeps the window open without a word; its drafts are stored instead.
 if (typeof window !== "undefined") {
+  if (window.desktopBridge !== undefined) {
+    restoreUnsavedProjectFiles(window.localStorage);
+    window.addEventListener?.("pagehide", () =>
+      storeUnsavedProjectFiles(window.localStorage, fileSaveSessions.olderDraftBeingWritten),
+    );
+  }
   window.addEventListener?.("beforeunload", (event) => {
     fileSaveSessions.flushAll();
     if (window.desktopBridge !== undefined) return;

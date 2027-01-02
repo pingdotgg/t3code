@@ -44,10 +44,12 @@ export class FileSaveCoordinator<A = unknown, E = unknown> {
     return this.latestRevision === this.confirmedRevision ? null : this.latestContents;
   }
 
-  /** Whether the running write sends text that the newest draft has already replaced. */
-  get isWritingOlderDraft(): boolean {
+  /** The text a running write sends that the newest draft has already replaced. */
+  get olderDraftBeingWritten(): string | null {
     const newest = this.unconfirmedContents;
-    return this.saving && newest !== null && newest !== this.sentContents;
+    return this.saving && newest !== null && newest !== this.sentContents
+      ? this.sentContents
+      : null;
   }
 
   /** Writes the newest draft now instead of after the debounce, then any draft queued behind it. */

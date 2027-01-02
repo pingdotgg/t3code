@@ -18,13 +18,17 @@ vi.mock("~/rpc/atomRegistry", async () => {
     }),
   };
 });
+import { clearEnvironmentFileDrafts } from "./environmentFileDrafts";
 import {
   clearProjectFileQueryData,
   confirmProjectFileQueryData,
   getOptimisticProjectFileQueryData,
   getUnsavedProjectFile,
   resolveProjectFileQueryData,
+  restoreUnsavedProjectFiles,
   setProjectFileQueryData,
+  storeUnsavedProjectFiles,
+  updateUnsavedProjectFile,
 } from "./projectFilesQueryState";
 
 const environmentId = EnvironmentId.make("environment-project-files-query-test");
@@ -37,12 +41,83 @@ function drainRegistryTasks(): void {
   }
 }
 
+function memoryStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() {
+      return items.size;
+    },
+    key: (index) => [...items.keys()][index] ?? null,
+    getItem: (key) => items.get(key) ?? null,
+    setItem: (key, value) => void items.set(key, value),
+    removeItem: (key) => void items.delete(key),
+    clear: () => items.clear(),
+  };
+}
+
 describe("project files queries", () => {
   afterEach(() => {
     clearProjectFileQueryData(environmentId, "/repo", "convex.json");
     drainRegistryTasks();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("brings unsaved text back after the page closed, with its open question", () => {
+    vi.stubGlobal("window", {});
+    const storage = memoryStorage();
+    const draft = () => getUnsavedProjectFile(environmentId, "/repo", "convex.json");
+    setProjectFileQueryData(environmentId, "/repo", "convex.json", "mine", "read");
+    updateUnsavedProjectFile(environmentId, "/repo", "convex.json", { changedOnDisk: true });
+    storeUnsavedProjectFiles(storage, () => null);
+    clearProjectFileQueryData(environmentId, "/repo", "convex.json");
+    expect(draft()).toBeNull();
+
+    restoreUnsavedProjectFiles(storage);
+    expect(draft()).toMatchObject({
+      data: { contents: "mine" },
+      changedOnDisk: true,
+      // The closing page's last save may have arrived, so its own text is not a foreign change.
+      replaces: [fileContentRevision("read"), fileContentRevision("mine")],
+    });
+    // Saved text must not come back from an old copy.
+    expect(storage.length).toBe(0);
+
+    // A decision to overwrite is not asked for again unless its save turns out not to have landed.
+    updateUnsavedProjectFile(environmentId, "/repo", "convex.json", { replaces: null });
+    storeUnsavedProjectFiles(storage, () => null);
+    restoreUnsavedProjectFiles(storage);
+    expect(draft()).toMatchObject({
+      changedOnDisk: false,
+      replaces: [fileContentRevision("mine")],
+    });
+
+    storeUnsavedProjectFiles(storage, () => null);
+    clearEnvironmentFileDrafts(environmentId, storage);
+    expect(draft()).toBeNull();
+    expect(storage.length).toBe(0);
+  });
+
+  it.each([
+    { name: "newer text", latest: "newer" },
+    { name: "an edit taken back", latest: "read" },
+  ])("keeps $name typed while an older save is on its way", ({ latest }) => {
+    vi.stubGlobal("window", {});
+    const storage = memoryStorage();
+    const edit = (contents: string) =>
+      setProjectFileQueryData(environmentId, "/repo", "convex.json", contents, "read");
+    edit("older");
+    edit(latest);
+    storeUnsavedProjectFiles(storage, () => "older");
+    clearProjectFileQueryData(environmentId, "/repo", "convex.json");
+
+    restoreUnsavedProjectFiles(storage);
+    const draft = getUnsavedProjectFile(environmentId, "/repo", "convex.json");
+    expect(draft?.data.contents).toBe(latest);
+    // Whether or not the older save landed, the restored draft may replace what is on disk.
+    expect(draft?.replaces).toEqual(
+      expect.arrayContaining([fileContentRevision("read"), fileContentRevision("older")]),
+    );
   });
 
   it("keeps the latest optimistic draft when an older write finishes", () => {
