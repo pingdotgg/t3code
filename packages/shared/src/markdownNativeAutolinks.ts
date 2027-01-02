@@ -28,7 +28,9 @@ const autolinkParser = unified()
 
 /** Ending URLs at CJK punctuation rewrites the tree, and bold beside it needs spaces, so such text needs `markdownWithNativeAutolinks`' own parse. */
 export const needsOwnAutolinkParse = (markdown: string): boolean =>
-  SCRIPT_PUNCTUATION.test(markdown) || CJK_DELIMITER.test(markdown);
+  SCRIPT_PUNCTUATION.test(markdown) ||
+  CJK_DELIMITER.test(markdown) ||
+  (HTTP_SCHEME.test(markdown) && CJK_BESIDE_MARK.test(markdown));
 
 // md4c's `$` math rule: a run of one or two `$` opens after a line start, whitespace or punctuation
 // and closes, with the same run length, before a line end, whitespace or punctuation.
@@ -140,26 +142,30 @@ function withEdits(source: string, edits: readonly NativeAutolinkEdit[], end = s
   return parts.join("") + source.slice(cursor, end);
 }
 
+const CJK = String.raw`[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\u3000-\u303F\uFE10-\uFE19\uFE30-\uFE6B\uFF01-\uFFEF]`;
 // `*` or `~` between punctuation and a letter, one of them Chinese, Japanese or Korean.
 const CJK_DELIMITER = (() => {
-  const cjk = String.raw`[\p{scx=Han}\p{scx=Hiragana}\p{scx=Katakana}\p{scx=Hangul}\uFF01-\uFF65]`;
   const mark = String.raw`(?:\*+|~+)`;
   // Never more of the same mark, or a long row of them is scanned again from each one.
   const before = String.raw`(?:(?!\*)[\p{P}\p{S}]\*+|(?!~)[\p{P}\p{S}]~+)`;
   const after = String.raw`(?:\*+(?!\*)|~+(?!~))[\p{P}\p{S}]`;
   const punctuation = String.raw`(?![*~])[\p{P}\p{S}]`;
   const letter = String.raw`[\p{L}\p{N}]`;
-  const wide = `(?=${cjk})${punctuation}`;
+  const wide = `(?=${CJK})${punctuation}`;
   return new RegExp(
     [
-      `${before}(?=${cjk})`,
-      `${cjk}${after}`,
+      `${before}(?=${CJK})`,
+      `${CJK}${after}`,
       `${wide}${mark}(?=${letter})`,
       `${letter}${mark}(?=${wide})`,
     ].join("|"),
     "u",
   );
 })();
+// Wrapping a URL puts `<` or `>` beside the mark.
+const CJK_BESIDE_MARK = new RegExp(`${CJK}[*~]|[*~]${CJK}`, "u");
+// No one writes this many, and the parser takes seconds over thousands.
+const LONG_RUN = /\*{50}|~{50}/;
 const PUNCTUATION_BEFORE = /(?<=[\p{P}\p{S}])/uy;
 const PUNCTUATION_AFTER = /(?=[\p{P}\p{S}])/uy;
 const LETTER_BEFORE = /(?<=[^\s\p{P}\p{S}])/uy;
@@ -169,7 +175,8 @@ const cjkParser = unified()
   .use(remarkParse)
   .use(remarkGfm)
   .use(remarkCjkFriendly)
-  .use(remarkCjkFriendlyGfmStrikethrough);
+  .use(remarkCjkFriendlyGfmStrikethrough)
+  .use(remarkEndAutolinksAtScriptPunctuation);
 
 function isEscaped(source: string, index: number): boolean {
   let start = index;
@@ -182,49 +189,73 @@ function isEscaped(source: string, index: number): boolean {
  * md4c follows plain CommonMark and shows the `**`, so a zero-width space goes between the two.
  */
 function markdownWithCjkDelimiters(markdown: string): string {
-  if (!CJK_DELIMITER.test(markdown)) return markdown;
+  if (!CJK_DELIMITER.test(markdown) || LONG_RUN.test(markdown)) return markdown;
   const bom = markdown.startsWith("\uFEFF") ? "\uFEFF" : "";
   const source = markdown.slice(bom.length);
-  const offsets = new Set<number>();
-  // md4c also reads a formula's `$` by its neighbours.
-  const formulas = markdownMathRanges(source);
-  const add = (offset: number) => {
-    if (!formulas.some(({ start, end }) => offset >= start && offset <= end)) offsets.add(offset);
+  // GFM would link a URL inside a formula and pair up the marks in it.
+  let text = source;
+  // Where no space can go: md4c reads `_` and a formula's `$` by what is right beside them.
+  const fixed = new Set<number>();
+  for (const { start, end } of markdownMathRanges(source.replaceAll("://", ":__"))) {
+    const inner = source
+      .slice(start, end)
+      .replaceAll(/[*~]|:\/\//g, (found) => "x".repeat(found.length));
+    text = text.slice(0, start) + inner + text.slice(end);
+    fixed.add(start).add(end);
+  }
+  const tree = cjkParser.runSync(cjkParser.parse(text), text);
+  const findUnderscores = (node: Root | RootContent) => {
+    const { start, end } = node.position ?? {};
+    if (
+      (node.type === "strong" || node.type === "emphasis") &&
+      start?.offset !== undefined &&
+      end?.offset !== undefined &&
+      text[start.offset] === "_"
+    )
+      fixed.add(start.offset).add(end.offset);
+    if ("children" in node) node.children.forEach(findUnderscores);
   };
+  findUnderscores(tree);
+  const offsets = new Set<number>();
   const visit = (node: Root | RootContent) => {
     // `[text]` and `[text][]` find their address by that text.
     if (node.type === "linkReference" && node.referenceType !== "full") return;
     const from = node.position?.start.offset;
     const to = node.position?.end.offset;
     const marked = node.type === "strong" || node.type === "emphasis" || node.type === "delete";
-    if (marked && from !== undefined && to !== undefined && source[from] !== "_") {
+    if (marked && from !== undefined && to !== undefined && text[from] !== "_") {
       // md4c judges a whole run such as `***` at once.
-      const mark = source[from];
+      const mark = text[from];
       let opening = from;
       let opened = from;
       let closing = to;
       let closed = to;
-      while (source[opening - 1] === mark && !isEscaped(source, opening - 1)) opening--;
-      while (source[opened] === mark) opened++;
-      while (source[closing - 1] === mark && !isEscaped(source, closing - 1)) closing--;
-      while (source[closed] === mark) closed++;
-      // A space put in for the mark around this one counts as a letter. `_` cannot open or close beside one.
+      while (text[opening - 1] === mark && !isEscaped(text, opening - 1)) opening--;
+      while (text[opened] === mark) opened++;
+      while (text[closing - 1] === mark && !isEscaped(text, closing - 1)) closing--;
+      while (text[closed] === mark) closed++;
+      // Past the marks nested right inside, which a space out here would also need one behind.
+      let inside = opened;
+      while (text[inside] === "*" || text[inside] === "~") inside++;
+      let insideEnd = closing;
+      while (text[insideEnd - 1] === "*" || text[insideEnd - 1] === "~") insideEnd--;
+      // A space put in for the mark around this one counts as a letter.
       if (
-        (offsets.has(opening) || atBoundary(LETTER_BEFORE, source, opening)) &&
-        atBoundary(PUNCTUATION_AFTER, source, opened) &&
-        source[opened] !== "_"
+        !fixed.has(inside) &&
+        (offsets.has(opening) || atBoundary(LETTER_BEFORE, text, opening)) &&
+        atBoundary(PUNCTUATION_AFTER, text, opened)
       )
-        add(opened);
+        offsets.add(opened);
       if (
-        atBoundary(PUNCTUATION_BEFORE, source, closing) &&
-        (offsets.has(closed) || atBoundary(LETTER_AFTER, source, closed)) &&
-        source[closing - 1] !== "_"
+        !fixed.has(insideEnd) &&
+        atBoundary(PUNCTUATION_BEFORE, text, closing) &&
+        (offsets.has(closed) || atBoundary(LETTER_AFTER, text, closed))
       )
-        add(closing);
+        offsets.add(closing);
     }
     if ("children" in node) node.children.forEach(visit);
   };
-  visit(cjkParser.parse(source));
+  visit(tree);
   const edits = [...offsets]
     .sort((left, right) => left - right)
     .map((offset) => ({ start: offset, end: offset, content: "\u200B" }));

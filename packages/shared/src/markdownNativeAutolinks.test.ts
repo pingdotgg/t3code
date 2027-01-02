@@ -69,6 +69,7 @@ it.each([
   "**注意。**请看 `$x$`",
   "[**注意。**请][1]\n\n[1]: https://example.com",
   "$x$ **注意。**请看 $y$",
+  "**注意〜**OK",
   "\\(x\\) **注意。**请看",
   "这是~~**「重要」**~~内容",
 ])("lets a CommonMark parser find the emphasis web finds in %s", (markdown) => {
@@ -101,6 +102,9 @@ it.each([
   "[**注意。**请]\n\n[**注意。**请]: /a",
   "[注意](https://example.com/**注意。**请)",
   "**$x$**请",
+  "$x^{**}$。**请",
+  "$a https://x.com **重要。**请 b$",
+  `前${"*".repeat(3000)}「重点」${"*".repeat(3000)}后`,
   "**_重要_**请",
   "*".repeat(200_000),
 ])("leaves %s as written", (markdown) => {

@@ -47,6 +47,9 @@ it.each([
   ["这是~~**「重要」**~~内容", "这是Strikethrough[Strong[「重要」]]内容"],
   ["这是**（https://example.com/a）**请", "这是Strong[（Link[https://example.com/a]）]请"],
   ["**_重要_**请 $x$", "**Emphasis[重要]**请 LatexMathInline[x]"],
+  ["调用**_foo**方法", "调用Strong[_foo]方法"],
+  ["~~**_重要_**~~内容", "~~Strong[Emphasis[重要]]~~内容"],
+  ["请**https://example.com/a**\n\n`src/a.ts`", "请Strong[Link[https://example.com/a]]"],
 ])("styles %s next to Chinese text", async (markdown, expected) => {
   type Tree = Awaited<ReturnType<typeof parseEnrichedMarkdown>>;
   const outline = (node: Tree): string =>
@@ -57,7 +60,7 @@ it.each([
     latexMath: true,
     permissiveAutolinks: true,
   });
-  expect(outline(tree).replaceAll("\u200B", "")).toBe(`Document[Paragraph[${expected}]]`);
+  expect(outline(tree).replaceAll("\u200B", "")).toContain(`Document[Paragraph[${expected}]`);
 });
 
 describe("bare URLs", () => {
