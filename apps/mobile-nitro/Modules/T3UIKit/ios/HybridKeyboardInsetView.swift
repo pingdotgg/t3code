@@ -14,6 +14,12 @@ final class HybridKeyboardInsetView: HybridKeyboardInsetViewSpec {
     didSet { view.anchorsToEnd = anchorsToEnd }
   }
 
+  func setOwnMessages(
+    messages: [OwnMessageRow], labels: OwnMessageLabels, onSelect: (any Callback<(Double), Void>)?
+  ) throws {
+    view.setOwnMessages(messages, labels: labels) { onSelect?.callAndForget(Double($0)) }
+  }
+
   var contentRise: Double = 0 {
     didSet { view.contentRise = CGFloat(contentRise) }
   }
@@ -35,6 +41,19 @@ final class KeyboardInsetHostView: UIView {
   private let scrollToEnd = KeyboardInsetHostView.makeScrollToEndButton()
   private var offsetObservation: NSKeyValueObservation?
   private var scrollToEndShown = false
+  /// Takes `scrollToEnd`'s place once the list has messages of the user's own: previous, next, the
+  /// picker behind the count, and scroll to end.
+  private let dock = UIVisualEffectView()
+  private let previousButton = KeyboardInsetHostView.makeDockButton("arrow.up")
+  private let nextButton = KeyboardInsetHostView.makeDockButton("arrow.down")
+  private let positionButton = KeyboardInsetHostView.makeDockButton(nil)
+  private let latestButton = KeyboardInsetHostView.makeDockButton("arrow.down.to.line")
+  private var ownMessageRows: [Int] = []
+  private var selectOwnMessage: ((Int) -> Void)?
+  private var previousMessage: Int?
+  private var nextMessage: Int?
+  /// The message last jumped to, until that jump lands, so a rapid second tap advances from it.
+  private var pendingMessage: Int?
   /// The list painted with an ancestor's color so a theme change can repaint it.
   private weak var edgeFilledScrollView: UIScrollView?
 
@@ -65,6 +84,7 @@ final class KeyboardInsetHostView: UIView {
     scrollToEnd.addAction(
       UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
     addSubview(scrollToEnd)
+    setUpDock()
     keyboardLayoutGuide.usesBottomSafeArea = false
     NSLayoutConstraint.activate([
       tracker.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -112,7 +132,7 @@ final class KeyboardInsetHostView: UIView {
     lastBottomSafeArea = safeAreaInsets.bottom
     // The children already sit above the home indicator, so only the keyboard beyond it counts.
     let overlap = max(0, tracker.frame.height - safeAreaInsets.bottom)
-    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
+    let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd && $0 !== dock }
     let composer = children.last
     let targetTransform = CGAffineTransform(
       translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
@@ -139,8 +159,11 @@ final class KeyboardInsetHostView: UIView {
     if scrollToEnd.frame != scrollToEndFrame {
       scrollToEnd.frame = scrollToEndFrame
     }
-    if subviews.last !== scrollToEnd {
+    let dockCenter = CGPoint(x: scrollToEndFrame.midX, y: scrollToEndFrame.midY)
+    if dock.center != dockCenter { dock.center = dockCenter }
+    if subviews.last !== dock {
       bringSubviewToFront(scrollToEnd)
+      bringSubviewToFront(dock)
     }
     // Measure exact coverage from the composer's actual top edge (including its bottom margin,
     // any Duo railDrop, and keyboard overlap) above the scroll view's automatic bottom safe area.
@@ -158,6 +181,7 @@ final class KeyboardInsetHostView: UIView {
     // scroll indicator runs down behind the floating composer and only clears the keyboard. The
     // composer's own text view is a scroll view too, so only the other children are searched.
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
+    updateScrollToEnd()
   }
 
   /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
@@ -313,14 +337,175 @@ final class KeyboardInsetHostView: UIView {
   private func updateScrollToEnd() {
     guard anchorsToEnd, let scrollView = insetScrollView else { return }
     let end = scrollView.contentSize.height + scrollView.adjustedContentInset.bottom - scrollView.bounds.height
-    let show = end - scrollView.contentOffset.y > KeyboardInsetHostView.scrollToEndThreshold
+    let distance = end - scrollView.contentOffset.y
+    let show = distance > KeyboardInsetHostView.scrollToEndThreshold
+    if show {
+      updateDock(scrollView)
+    } else {
+      pendingMessage = nil
+    }
     guard show != scrollToEndShown else { return }
     scrollToEndShown = show
-    if show { scrollToEnd.isHidden = false }
+    if show { hideUnusedControls() }
     UIView.animate(withDuration: show ? 0.18 : 0.12) {
-      self.scrollToEnd.alpha = show ? 1 : 0
+      self.fadeControls()
     } completion: { _ in
-      if !self.scrollToEndShown { self.scrollToEnd.isHidden = true }
+      self.hideUnusedControls()
+    }
+  }
+
+  private var showsDock: Bool { scrollToEndShown && !ownMessageRows.isEmpty }
+  private var showsScrollToEnd: Bool { scrollToEndShown && ownMessageRows.isEmpty }
+
+  private func fadeControls() {
+    scrollToEnd.alpha = showsScrollToEnd ? 1 : 0
+    // Glass loses its material under a changing alpha, so the effect itself comes and goes.
+    dock.effect = showsDock ? KeyboardInsetHostView.dockEffect : nil
+    dock.contentView.alpha = showsDock ? 1 : 0
+  }
+
+  private func hideUnusedControls() {
+    scrollToEnd.isHidden = !showsScrollToEnd
+    dock.isHidden = !showsDock
+  }
+
+  // MARK: Message navigation
+
+  private static let dockHeight: CGFloat = 44
+  private static let dockFont = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+  private static let dockEffect: UIVisualEffect? = {
+    guard #available(iOS 26.0, *) else { return nil }
+    let glass = UIGlassEffect()
+    glass.isInteractive = true
+    return glass
+  }()
+
+  private static func makeDockButton(_ symbolName: String?) -> UIButton {
+    var configuration = UIButton.Configuration.plain()
+    configuration.image = symbolName.flatMap {
+      UIImage(
+        systemName: $0,
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold))
+    }
+    configuration.baseForegroundColor = .label
+    configuration.contentInsets = .zero
+    configuration.titleLineBreakMode = .byClipping
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer {
+      var attributes = $0
+      attributes.font = KeyboardInsetHostView.dockFont
+      return attributes
+    }
+    return UIButton(configuration: configuration)
+  }
+
+  private func setUpDock() {
+    if #available(iOS 26.0, *) {
+      dock.cornerConfiguration = .capsule()
+    } else {
+      dock.contentView.backgroundColor = .secondarySystemBackground
+      dock.contentView.layer.cornerRadius = KeyboardInsetHostView.dockHeight / 2
+    }
+    positionButton.showsMenuAsPrimaryAction = true
+    previousButton.addAction(
+      UIAction { [weak self] _ in
+        if let self, let previousMessage { selectOwnMessage?(previousMessage) }
+      }, for: .primaryActionTriggered)
+    nextButton.addAction(
+      UIAction { [weak self] _ in
+        if let self, let nextMessage { selectOwnMessage?(nextMessage) }
+      }, for: .primaryActionTriggered)
+    latestButton.addAction(
+      UIAction { [weak self] _ in self?.scrollToNewest() }, for: .primaryActionTriggered)
+    for button in [previousButton, nextButton, positionButton, latestButton] {
+      button.preferredMenuElementOrder = .fixed
+      dock.contentView.addSubview(button)
+    }
+    fadeControls()
+    hideUnusedControls()
+    addSubview(dock)
+  }
+
+  func setOwnMessages(
+    _ messages: [OwnMessageRow], labels: OwnMessageLabels, onSelect: @escaping (Int) -> Void
+  ) {
+    let rows = messages.map { Int($0.row) }
+    ownMessageRows = rows
+    pendingMessage = nil
+    let select: (Int) -> Void = { [weak self] index in
+      guard let self else { return }
+      // A menu left open across an update still selects from the messages it lists.
+      if ownMessageRows == rows { pendingMessage = index }
+      // A fling would carry the list on past the message.
+      if let list = insetScrollView { list.setContentOffset(list.contentOffset, animated: false) }
+      onSelect(index)
+      updateScrollToEnd()
+    }
+    selectOwnMessage = select
+    let menu = UIMenu(
+      title: labels.list,
+      children: messages.enumerated().map { index, message in
+        UIAction(title: message.title) { _ in select(index) }
+      })
+    for button in [previousButton, nextButton, positionButton] { button.menu = menu }
+    previousButton.accessibilityLabel = labels.previous
+    nextButton.accessibilityLabel = labels.next
+    positionButton.accessibilityLabel = labels.list
+    latestButton.accessibilityLabel = labels.end
+    // Holds the widest count, so the arrows stay under the finger while it changes.
+    let widest = "\(rows.count)/\(rows.count)" as NSString
+    let count = widest.size(withAttributes: [.font: KeyboardInsetHostView.dockFont]).width
+    let side = KeyboardInsetHostView.dockHeight
+    var x: CGFloat = 0
+    for button in [previousButton, nextButton, positionButton, latestButton] {
+      let width = button === positionButton ? max(side, ceil(count) + 16) : side
+      button.frame = CGRect(x: x, y: 0, width: width, height: side)
+      x += width
+    }
+    dock.bounds.size = CGSize(width: x, height: side)
+    fadeControls()
+    hideUnusedControls()
+    setNeedsLayout()
+  }
+
+  /// Finds where the reader is among their messages. Runs on every scroll frame, so it only writes
+  /// what changed.
+  private func updateDock(_ scrollView: UIScrollView) {
+    guard let list = scrollView as? UICollectionView, !ownMessageRows.isEmpty else { return }
+    func top(_ message: Int) -> CGFloat {
+      let indexPath = IndexPath(item: ownMessageRows[message], section: 0)
+      return list.layoutAttributesForItem(at: indexPath)?.frame.minY ?? .greatestFiniteMagnitude
+    }
+    // A jump lands a message just under the list's top padding, hence the wider lower bound.
+    let readingTop = list.contentOffset.y + list.adjustedContentInset.top
+    let landing = (readingTop - 8)...(readingTop + 20)
+    if let pending = pendingMessage, list.isDragging || landing.contains(top(pending)) {
+      pendingMessage = nil
+    }
+    let current: Int
+    if let pending = pendingMessage {
+      current = pending + 1
+      previousMessage = pending - 1
+      nextMessage = pending + 1
+    } else {
+      var reached = 0
+      var end = ownMessageRows.count
+      while reached < end {
+        let middle = (reached + end) / 2
+        if top(middle) <= landing.upperBound { reached = middle + 1 } else { end = middle }
+      }
+      let isAtTop = reached > 0 && landing.contains(top(reached - 1))
+      current = max(1, reached)
+      previousMessage = reached - (isAtTop ? 2 : 1)
+      nextMessage = reached
+    }
+    previousMessage = previousMessage.flatMap { $0 >= 0 ? $0 : nil }
+    nextMessage = nextMessage.flatMap { $0 < ownMessageRows.count ? $0 : nil }
+    if previousButton.isEnabled != (previousMessage != nil) { previousButton.isEnabled.toggle() }
+    if nextButton.isEnabled != (nextMessage != nil) { nextButton.isEnabled.toggle() }
+    let position = "\(current)/\(ownMessageRows.count)"
+    if positionButton.configuration?.title != position {
+      positionButton.configuration?.title = position
+      positionButton.accessibilityValue = position
     }
   }
 

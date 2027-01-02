@@ -4,6 +4,7 @@ import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
 import {
+  resolveOwnMessageTitle,
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
   resolveUserMessageGrouping,
@@ -148,5 +149,28 @@ describe("withLiteralBareMarkers", () => {
 
   it.each(["1. a\n2.", "# Title", "---"])("leaves %j as Markdown", (text) => {
     expect(withLiteralBareMarkers(text)).toBe(text);
+  });
+});
+
+describe("resolveOwnMessageTitle", () => {
+  it("keeps emoji intact at the title limit", () => {
+    const prefix = "a".repeat(139);
+    const own = { role: "user", createdBy: "user", text: prefix + "😀" } as const;
+    expect(resolveOwnMessageTitle(own)).toBe(prefix);
+  });
+
+  it("titles only messages the user wrote, with references as their labels", () => {
+    const own = { role: "user", createdBy: "user", text: "Fix it" } as const;
+    expect(
+      resolveOwnMessageTitle({ ...own, text: "Read\n[a.pdf](t3-context://v1/file/a) first" }),
+    ).toBe("Read a.pdf first");
+    for (const other of [
+      { ...own, role: "assistant" },
+      { ...own, createdBy: "system" as const },
+      { ...own, createdBy: "agent" as const },
+      { ...own, text: "/compact" },
+    ]) {
+      expect(resolveOwnMessageTitle(other)).toBeNull();
+    }
   });
 });
