@@ -4,6 +4,7 @@ import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { CursorSettings } from "../settings.ts";
 import type { SDKModel } from "@cursor/sdk";
 import * as Effect from "effect/Effect";
+import * as Digest from "effect/crypto/Digest";
 import * as Exit from "effect/Exit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as FileSystem from "effect/FileSystem";
@@ -59,6 +60,7 @@ const MAINTENANCE_CAPABILITIES = makeManualOnlyProviderMaintenanceCapabilities({
 
 export type CursorDriverEnv =
   | CursorAdapterDriverEnv
+  | Digest.Digest
   | SecureRandom.SecureRandom
   | FileSystem.FileSystem
   | Path.Path
@@ -106,6 +108,7 @@ export const CursorDriver: ProviderDriver<
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const httpClient = yield* HttpClient.HttpClient;
+    const digest = yield* Digest.Digest;
     const sdkRunner = yield* withInstanceEnvironment(
       yield* CursorAgentSdk.CursorAgentSdkRunner,
       environment,
@@ -203,6 +206,7 @@ export const CursorDriver: ProviderDriver<
         }),
       ),
       Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(Digest.Digest, digest),
     );
 
     let catalogModels: ReadonlyArray<ServerProviderModel> = [];
@@ -297,7 +301,10 @@ export const CursorDriver: ProviderDriver<
               readCursorUsageLimits(effectiveConfig, {
                 ...processEnv,
                 CURSOR_API_KEY: apiKey,
-              }).pipe(Effect.map((usageLimits) => ({ ...snapshot, usageLimits }))),
+              }).pipe(
+                Effect.map((usageLimits) => ({ ...snapshot, usageLimits })),
+                Effect.provideService(Digest.Digest, digest),
+              ),
           ),
         ),
       ),
