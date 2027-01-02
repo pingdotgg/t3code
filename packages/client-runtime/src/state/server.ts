@@ -1040,30 +1040,14 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
       : baseUsageSummaryPersistence.save(environmentId, key, value),
 };
 
-const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
-
-/**
- * Settings arrays are replaced whole and the settings stream lags a write, so each turn-off or
- * turn-on builds on this client's previous write until it settles. Another device can still race.
- */
-export async function writeAgentMcpServerOff<A>(
-  environmentId: EnvironmentId,
-  current: ReadonlyArray<string>,
-  change: { readonly server: string; readonly off: boolean },
-  write: (disabledAgentMcpServers: ReadonlyArray<string>) => Promise<A>,
-): Promise<A> {
-  const base = agentMcpServersOffWriting.get(environmentId) ?? current;
-  const others = base.filter((name) => name !== change.server);
-  const next = change.off ? [...others, change.server] : others;
-  agentMcpServersOffWriting.set(environmentId, next);
-  try {
-    return await write(next);
-  } finally {
-    if (agentMcpServersOffWriting.get(environmentId) === next) {
-      agentMcpServersOffWriting.delete(environmentId);
-    }
-  }
-}
+/** The whole list an older server takes. Build it on the newest settings, or it drops a change. */
+export const agentMcpServerOffPatch = (
+  { disabledAgentMcpServers }: Pick<ServerSettings, "disabledAgentMcpServers">,
+  { server, off }: { readonly server: string; readonly off: boolean },
+) => {
+  const others = disabledAgentMcpServers.filter((name) => name !== server);
+  return { disabledAgentMcpServers: off ? [...others, server] : others };
+};
 
 /** The settings that decide how thread lists show an environment's rows. */
 export type ThreadListSettings = Pick<
@@ -1970,11 +1954,13 @@ export function createServerEnvironmentAtoms<R, E>(
             spend?.byDay !== undefined &&
             spend.items.every(({ d }) => d !== undefined),
         );
-        return Option.isSome(complete) && complete.value.spend?.byQuarterHour !== undefined
+        return Option.isSome(complete) &&
+          complete.value.marksServerReplies === 1 &&
+          complete.value.spend?.byQuarterHour !== undefined
           ? Effect.succeed(complete.value)
           : request(WS_METHODS.serverGetWrappedHistory, input).pipe(
-              // A server that cannot load prices now answers without spend. A year that only lacks
-              // quarter hours has nothing else to gain from that answer.
+              // A server that cannot load prices now answers without spend. A saved year
+              // with spend is worth more than the quarter hours or reply marks it lacks.
               Effect.map((history) =>
                 history.spend === undefined ? Option.getOrElse(complete, () => history) : history,
               ),
