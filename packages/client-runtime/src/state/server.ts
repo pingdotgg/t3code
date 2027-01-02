@@ -1063,6 +1063,25 @@ function hiddenTagsOf(settings: ThreadListSettings): ReadonlyArray<string> | nul
   return tags.length > 0 ? tags : null;
 }
 
+const hasCompleteWrappedHistory = ({
+  fromThreads,
+  namesRetired,
+  countsPaths,
+  threadsRestored,
+  spend,
+}: WrappedHistory) =>
+  fromThreads !== 1 &&
+  namesRetired === 1 &&
+  countsPaths === 1 &&
+  threadsRestored === 1 &&
+  spend?.byDay !== undefined &&
+  spend.items.every(({ d }) => d !== undefined);
+
+const isFinalWrappedHistory = (history: WrappedHistory) =>
+  hasCompleteWrappedHistory(history) &&
+  history.marksServerReplies === 1 &&
+  history.spend?.byQuarterHour !== undefined;
+
 /**
  * The config subscription's options come from `EnvironmentServers.layer`, which takes the
  * session's own options so only one config subscription opens per environment.
@@ -1481,6 +1500,16 @@ export function createServerEnvironmentAtoms<R, E>(
     ).pipe(
       Atom.withEquality(Equal.equals),
       Atom.withLabel(`environment-data:server:legacy-thread-migration:${environmentId}`),
+    ),
+  );
+  const legacyThreadMigrationStatusFamily = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) =>
+      Option.match(AsyncResult.value(get(legacyThreadMigrationFamily(environmentId))), {
+        onNone: () => null,
+        onSome: (migration) => migration?.status ?? null,
+      }),
+    ).pipe(
+      Atom.withLabel(`environment-data:server:legacy-thread-migration-status:${environmentId}`),
     ),
   );
   const databaseStorage = createEnvironmentRpcSubscriptionAtomFamily(runtime, {
@@ -1944,16 +1973,11 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:wrapped-history",
       tag: WS_METHODS.serverGetWrappedHistory,
       persistence: persistQuery(WrappedHistory),
+      staleTimeMs: 0,
+      isFinal: isFinalWrappedHistory,
+      refreshTrigger: ({ environmentId }) => legacyThreadMigrationStatusFamily(environmentId),
       execute: (input, _emit, saved) => {
-        const complete = Option.filter(
-          saved,
-          ({ fromThreads, namesRetired, countsPaths, spend }) =>
-            fromThreads !== 1 &&
-            namesRetired === 1 &&
-            countsPaths === 1 &&
-            spend?.byDay !== undefined &&
-            spend.items.every(({ d }) => d !== undefined),
-        );
+        const complete = Option.filter(saved, hasCompleteWrappedHistory);
         return Option.isSome(complete) &&
           complete.value.marksServerReplies === 1 &&
           complete.value.spend?.byQuarterHour !== undefined

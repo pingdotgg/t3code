@@ -2,7 +2,9 @@ import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerConfig, ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import { UsageDay, type UsageSummary } from "@t3tools/contracts/usage";
+import type { WrappedHistory } from "@t3tools/contracts/wrapped";
 import { describe, expect, it } from "@effect/vitest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -48,6 +50,7 @@ import {
 import * as EnvironmentServers from "./environmentServers.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
 import type { ServerConfigProjection } from "./serverConfigProjection.ts";
+import { createWrappedViewAtom } from "./wrapped.ts";
 
 const CONFIG = {
   availableEditors: [],
@@ -750,4 +753,281 @@ describe("usage summary revision deduplication", () => {
       missingRevisionReply,
     );
   });
+});
+
+describe("wrappedHistory legacy migration completeness", () => {
+  const baseHistory = (overrides: Partial<WrappedHistory> = {}): WrappedHistory => ({
+    threads: ["thread:1"],
+    models: [{ name: "GPT-5.4", family: "codex" }],
+    prompts: [
+      {
+        t: 0,
+        at: Date.parse("2026-06-01T12:00:00.000Z"),
+        f: "codex",
+        m: 0,
+      },
+    ],
+    settled: [],
+    turns: [],
+    tasks: [],
+    spend: {
+      since: 0,
+      items: [],
+      byDay: [],
+      byQuarterHour: [],
+    },
+    namesRetired: 1,
+    countsPaths: 1,
+    marksServerReplies: 1,
+    ...overrides,
+  });
+
+  const makeWrappedHarness = (input: {
+    readonly saved?: WrappedHistory;
+    readonly respond: (attempt: number) => Effect.Effect<WrappedHistory>;
+  }) =>
+    Effect.gen(function* () {
+      const lifecycle =
+        yield* SubscriptionRef.make<EnvironmentServers.EnvironmentServerLifecycleState>({
+          ...EnvironmentServers.EMPTY_SERVER_LIFECYCLE_STATE,
+          legacyThreadMigration: Option.some({
+            status: "running",
+            totalThreadCount: 1,
+          }),
+        });
+      const projection = yield* SubscriptionRef.make(Option.none<ServerConfigProjection>());
+      const connectionState = yield* SubscriptionRef.make({
+        phase: "connected" as const,
+        attempt: 0,
+        lastFailure: null,
+        connectedAt: 0,
+        lastHeartbeatAt: 0,
+        confirmedResumes: 0,
+      });
+      const attempts = yield* Ref.make(0);
+      const savedPayloads = yield* Ref.make<ReadonlyArray<string>>([]);
+      const rpcSession = {
+        client: {
+          "server.getWrappedHistory": () =>
+            Ref.updateAndGet(attempts, (count) => count + 1).pipe(Effect.flatMap(input.respond)),
+        },
+        state: {
+          scopes: ["diagnostics:read", "orchestration:read"],
+        },
+      };
+      const sessionRef = yield* SubscriptionRef.make(Option.some(rpcSession));
+      const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+        target: { environmentId: ENVIRONMENT_ID, label: "Local" },
+        state: connectionState,
+        session: sessionRef,
+        prepared: yield* SubscriptionRef.make(Option.none()),
+        connect: Effect.void,
+        disconnect: Effect.void,
+        retryNow: Effect.void,
+      } as unknown as EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+      const entries = yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, unknown>>(
+        new Map([[ENVIRONMENT_ID, supervisor.target]]),
+      );
+      const run: EnvironmentRegistry.EnvironmentRegistry["Service"]["run"] = (_id, effect) =>
+        Effect.provideService(effect, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
+        _id,
+        stream,
+      ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+      const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+        entries,
+        run,
+        followStream,
+        stateChanges: () => SubscriptionRef.changes(connectionState),
+      } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+      const queryStore = {
+        load: () =>
+          Effect.succeed(input.saved ? Option.some(JSON.stringify(input.saved)) : Option.none()),
+        save: (_environmentId: EnvironmentId, _key: string, payload: string) =>
+          Ref.update(savedPayloads, (list) => [...list, payload]),
+      };
+      const runtime = Atom.runtime(
+        Layer.mergeAll(
+          Layer.succeed(EnvironmentServers.EnvironmentServers, {
+            projection: () => SubscriptionRef.changes(projection),
+            workspaceSnapshots: () => Stream.empty,
+            lifecycle: () => SubscriptionRef.changes(lifecycle),
+          } as unknown as EnvironmentServers.EnvironmentServers["Service"]),
+          Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+          Layer.succeed(EnvironmentQueryStore, queryStore),
+          cacheOf({}),
+        ),
+      );
+      const server = createServerEnvironmentAtoms(runtime, {
+        initialConfigValueAtom: () => Atom.make(null),
+      });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      return { server, lifecycle, attempts, savedPayloads, registry, sessionRef };
+    });
+
+  it.effect("re-reads saved partial history and refreshes when legacy migration completes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const partial = baseHistory();
+        const restored = baseHistory({
+          prompts: Array.from({ length: 24 }, (_, index) => ({
+            t: 0,
+            at: Date.parse(`2026-06-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`),
+            f: "codex" as const,
+            m: 0,
+          })),
+          threadsRestored: 1,
+        });
+        const { countsPaths: _countsPaths, ...pendingReply } = baseHistory();
+        const harness = yield* makeWrappedHarness({
+          saved: partial,
+          respond: (attempt) => Effect.succeed(attempt === 1 ? pendingReply : restored),
+        });
+        const atom = harness.server.wrappedHistory({ environmentId: ENVIRONMENT_ID, input: {} });
+        const values = yield* Queue.unbounded<AsyncResult.AsyncResult<WrappedHistory, Error>>();
+        harness.registry.subscribe(atom, (result) => Queue.offerUnsafe(values, result), {
+          immediate: true,
+        });
+
+        const waitForSettled = (predicate: (value: WrappedHistory) => boolean) =>
+          Effect.gen(function* () {
+            while (true) {
+              const current = yield* Queue.take(values);
+              if (AsyncResult.isFailure(current)) {
+                expect.unreachable(Cause.pretty(current.cause));
+              }
+              if (AsyncResult.isSuccess(current) && !current.waiting && predicate(current.value)) {
+                return current.value;
+              }
+            }
+          });
+
+        // First emission while connectionAtom initializes is the saved snapshot; wait for the RPC answer.
+        yield* waitForSettled((value) => value.countsPaths === undefined);
+        expect(yield* Ref.get(harness.attempts)).toBe(1);
+
+        yield* SubscriptionRef.update(harness.lifecycle, (state) => ({
+          ...state,
+          legacyThreadMigration: Option.some({
+            status: "complete" as const,
+            totalThreadCount: 1,
+          }),
+        }));
+
+        const second = yield* waitForSettled((value) => value.prompts.length === 24);
+        expect(second.threadsRestored).toBe(1);
+        expect(yield* Ref.get(harness.attempts)).toBe(2);
+
+        // Once threadsRestored is saved, unrelated migration updates must not re-read.
+        yield* SubscriptionRef.update(harness.lifecycle, (state) => ({
+          ...state,
+          legacyThreadMigration: Option.some({
+            status: "running" as const,
+            totalThreadCount: 1,
+          }),
+        }));
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(harness.attempts)).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect("marks a saved history without threadsRestored as loading while replacing", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const release = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        const harness = yield* makeWrappedHarness({
+          saved: baseHistory(),
+          respond: () =>
+            Deferred.succeed(started, undefined).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.as(baseHistory({ threadsRestored: 1 })),
+            ),
+        });
+        const presentationsAtom = Atom.make(
+          new Map([
+            [
+              ENVIRONMENT_ID,
+              {
+                connection: { phase: "connected" as const },
+                entry: { target: { environmentId: ENVIRONMENT_ID, label: "Local" } },
+                serverConfig: null,
+              },
+            ],
+          ]),
+        ) as unknown as Parameters<typeof createWrappedViewAtom>[0]["presentationsAtom"];
+        const sessionStateAtom = (() =>
+          Atom.make(
+            AsyncResult.success({
+              authenticated: true,
+              scopes: ["diagnostics:read", "orchestration:read"],
+            }),
+          )) as unknown as Parameters<typeof createWrappedViewAtom>[0]["sessionStateAtom"];
+        const viewAtom = createWrappedViewAtom({
+          presentationsAtom,
+          sessionStateAtom,
+          server: harness.server,
+        })("UTC");
+        const statuses = yield* Queue.unbounded<string | undefined>();
+        harness.registry.subscribe(
+          viewAtom,
+          (view) => Queue.offerUnsafe(statuses, view.environments[0]?.status),
+          { immediate: true },
+        );
+        yield* Deferred.await(started);
+        while ((yield* Queue.take(statuses)) !== "loading") {
+          // drain the initial offline snapshot emitted before connectionAtom initializes
+        }
+        expect(harness.registry.get(viewAtom).environments[0]?.status).toBe("loading");
+
+        yield* Deferred.succeed(release, undefined);
+        while ((yield* Queue.take(statuses)) !== "ready") {
+          // drain intermediate loading states
+        }
+        expect(harness.registry.get(viewAtom).environments[0]?.status).toBe("ready");
+      }),
+    ),
+  );
+
+  it.effect("does not prefer a saved partial history over a spend-less complete reply", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { spend: _spend, ...withoutSpend } = baseHistory({
+          prompts: Array.from({ length: 24 }, (_, index) => ({
+            t: 0,
+            at: Date.parse(`2026-06-${String(index + 1).padStart(2, "0")}T12:00:00.000Z`),
+            f: "codex" as const,
+            m: 0,
+          })),
+          threadsRestored: 1,
+        });
+        const completeWithoutSpend: WrappedHistory = withoutSpend;
+        const harness = yield* makeWrappedHarness({
+          saved: baseHistory(),
+          respond: () => Effect.succeed(completeWithoutSpend),
+        });
+        const atom = harness.server.wrappedHistory({ environmentId: ENVIRONMENT_ID, input: {} });
+        const values = yield* Queue.unbounded<AsyncResult.AsyncResult<WrappedHistory, Error>>();
+        harness.registry.subscribe(atom, (result) => Queue.offerUnsafe(values, result), {
+          immediate: true,
+        });
+        while (true) {
+          const current = yield* Queue.take(values);
+          if (AsyncResult.isFailure(current)) {
+            expect.unreachable(Cause.pretty(current.cause));
+          }
+          if (
+            AsyncResult.isSuccess(current) &&
+            !current.waiting &&
+            current.value.prompts.length === 24
+          ) {
+            expect(current.value.threadsRestored).toBe(1);
+            return;
+          }
+        }
+      }),
+    ),
+  );
 });

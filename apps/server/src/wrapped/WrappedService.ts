@@ -158,6 +158,13 @@ const make = Effect.gen(function* () {
       AND task.completed_at < ${WRAPPED_UNTIL}
   `;
 
+  const readPendingLegacyTranscript = sql<{ readonly pending: number }>`
+    SELECT 1 AS pending
+    FROM orchestration_v2_legacy_imports
+    WHERE transcript_imported_at IS NULL
+    LIMIT 1
+  `;
+
   let cached: {
     readonly key: string;
     readonly computedAtMs: number;
@@ -165,11 +172,13 @@ const make = Effect.gen(function* () {
   } | null = null;
   let inflight: {
     readonly key: string;
+    readonly hasPendingLegacyTranscripts: boolean;
     readonly deferred: Deferred.Deferred<WrappedHistory, WrappedReadError>;
   } | null = null;
 
   const compute = Effect.fn("WrappedService.compute")(function* (
     aliases: ReadonlyMap<string, string>,
+    hasPendingLegacyTranscripts: boolean,
   ) {
     const resolveModel = makeModelResolver(aliases, yield* providers.getProviders);
     const [promptRows, settledRows, turnRows, taskRows, rateTable] = yield* Effect.all([
@@ -341,7 +350,8 @@ const make = Effect.gen(function* () {
       threads: Array.from(threads.keys()),
       models,
       namesRetired: 1,
-      countsPaths: 1,
+      // Omit countsPaths too so older clients do not save a partial migration as final.
+      ...(hasPendingLegacyTranscripts ? {} : { countsPaths: 1, threadsRestored: 1 }),
       marksServerReplies: 1,
     } satisfies WrappedHistory;
   });
@@ -357,22 +367,33 @@ const make = Effect.gen(function* () {
       cached !== null &&
       cached.key === key &&
       cached.value.spend !== undefined &&
+      cached.value.threadsRestored === 1 &&
       (now >= WRAPPED_UNTIL_MS || now - cached.computedAtMs < LIVE_CACHE_TTL_MS)
     ) {
       return cached.value;
     }
 
+    // Check strictly before reading projections so completed transcripts are visible after a 0-row result.
+    const hasPendingLegacyTranscripts =
+      (yield* readPendingLegacyTranscript.pipe(readOnly, Effect.mapError(readFailed))).length > 0;
+
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
-        if (inflight !== null && inflight.key === key) return inflight.deferred;
+        if (
+          inflight !== null &&
+          inflight.key === key &&
+          (hasPendingLegacyTranscripts || !inflight.hasPendingLegacyTranscripts)
+        ) {
+          return inflight.deferred;
+        }
         const created = Deferred.makeUnsafe<WrappedHistory, WrappedReadError>();
-        const entry = { key, deferred: created };
+        const entry = { key, hasPendingLegacyTranscripts, deferred: created };
         inflight = entry;
         // Detach so caller interruption cannot stall other concurrent waiters.
-        yield* compute(aliases).pipe(
+        yield* compute(aliases, hasPendingLegacyTranscripts).pipe(
           Effect.tap((value) =>
             Effect.gen(function* () {
-              if (value.spend === undefined) return;
+              if (value.spend === undefined || value.threadsRestored !== 1) return;
               cached = { key, computedAtMs: yield* Clock.currentTimeMillis, value };
             }),
           ),

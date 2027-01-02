@@ -235,6 +235,9 @@ export function createWrappedViewAtom(options: WrappedAtomOptions) {
             session._tag !== "Failure" &&
             result.waiting &&
             (history.marksServerReplies !== 1 ||
+              history.threadsRestored !== 1 ||
+              history.countsPaths !== 1 ||
+              history.namesRetired !== 1 ||
               (history.spend !== undefined && history.spend.byQuarterHour === undefined));
           return isReplacing ? "loading" : "ready";
         }
