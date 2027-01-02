@@ -170,6 +170,27 @@ const makeHttpSubmodule = (
     return { bare, seed, url: `${baseUrl}/${name}.git` };
   });
 
+/** The handoff of a server started with `GIT_CONFIG` naming an empty file. */
+const handoffWithGitConfig = (root: string) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const processes = yield* VcsProcess.VcsProcess;
+    const file = path.join(root, "empty.gitconfig");
+    yield* fileSystem.writeFileString(file, "");
+    // Fresh: the suite's own HandoffGit is memoized and would be reused without the variable.
+    return Layer.fresh(HandoffGit.layer).pipe(
+      Layer.provide(
+        Layer.succeed(
+          VcsProcess.VcsProcess,
+          VcsProcess.VcsProcess.of({
+            run: (input) => processes.run({ ...input, env: { GIT_CONFIG: file, ...input.env } }),
+          }),
+        ),
+      ),
+    );
+  });
+
 it.layer(layer)("handing a thread's git work to another checkout", (it) => {
   it.effect("moves a sparse checkout containing orphaned gitlinks without .gitmodules", () =>
     Effect.scoped(
@@ -416,6 +437,57 @@ it.layer(layer)("handing a thread's git work to another checkout", (it) => {
           );
         }),
       ),
+  );
+
+  it.effect("moves a repository with a submodule when the server has GIT_CONFIG", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const { root, laptop, box, outDir } = yield* repos;
+        const sub = yield* makeHttpSubmodule(root, yield* serveGitRoot(root), "sub", {
+          "sub.ts": "export const sub = 1;\n",
+        });
+        yield* sh(laptop, ["checkout", "--quiet", "-b", "with-module"]);
+        yield* sh(laptop, ["submodule", "add", "--quiet", sub.url, "module"]);
+        yield* sh(laptop, ["commit", "--quiet", "-m", "Add submodule"]);
+
+        const worktree = path.join(root, "box-worktree");
+        yield* Effect.gen(function* () {
+          const handoff = yield* HandoffGit.HandoffGit;
+          const packed = yield* handoff.pack({ cwd: laptop, handoffId: "git-config", outDir });
+          yield* handoff.apply({
+            repoRoot: box,
+            worktreePath: worktree,
+            handoffId: "git-config",
+            bundlePath: packed.bundlePath,
+            branch: packed.branch,
+            tip: packed.tip,
+            snapshot: packed.snapshot,
+          });
+        }).pipe(Effect.provide(yield* handoffWithGitConfig(root)));
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktree, "module", "sub.ts")),
+          "export const sub = 1;\n",
+        );
+      }),
+    ),
+  );
+
+  it.effect("builds on the branch's own remote when the server has GIT_CONFIG", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { root, origin, laptop, outDir } = yield* repos;
+        yield* sh(laptop, ["remote", "rename", "origin", "fork"]);
+        const packed = yield* HandoffGit.HandoffGit.pipe(
+          Effect.flatMap((handoff) =>
+            handoff.pack({ cwd: laptop, handoffId: "git-config-remote", outDir }),
+          ),
+          Effect.provide(yield* handoffWithGitConfig(root)),
+        );
+        assert.equal(packed.baseRemoteUrl, origin);
+      }),
+    ),
   );
 
   it.effect(

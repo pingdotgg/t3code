@@ -421,7 +421,8 @@ const make = Effect.gen(function* () {
         cwd,
         args,
         timeoutMs: options.timeoutMs ?? 120_000,
-        ...(options.env === undefined ? {} : { env: options.env }),
+        // `git config` alone reads only the file `GIT_CONFIG` names; the rest of Git ignores it.
+        env: { GIT_CONFIG: undefined, ...options.env },
         ...(options.stdin === undefined ? {} : { stdin: options.stdin }),
         ...(options.onStdoutChunk === undefined ? {} : { onStdoutChunk: options.onStdoutChunk }),
         ...(options.outputMode === undefined ? {} : { outputMode: options.outputMode }),
@@ -716,7 +717,7 @@ const make = Effect.gen(function* () {
         "--get-regexp",
         "^hook\\..+\\.(command|event|enabled)$",
       ],
-      { env: { GIT_CONFIG: undefined }, allowNonZeroExit: true, outputMode: "error" },
+      { allowNonZeroExit: true, outputMode: "error" },
     );
     if (listed.exitCode === 1 && listed.stdout === "") {
       return [] as ReadonlyArray<readonly [string, string]>;
