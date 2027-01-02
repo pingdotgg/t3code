@@ -391,6 +391,9 @@ interface ExecuteGitOptions {
   raisesOomScore?: boolean | undefined;
   // Runs once more when it failed and printed only this. For a failure that changed nothing.
   runsAgainAfter?: RegExp | undefined;
+  // For a fetch that only needs refs: a submodule Git cannot fetch does not fail it. Submodules
+  // are not skipped up front because a checkout under `submodule.recurse` needs their commits.
+  toleratesSubmoduleFailure?: boolean | undefined;
 }
 
 function parseBranchAb(value: string): { ahead: number; behind: number } {
@@ -1131,6 +1134,9 @@ function pullFailureDetail(stderr: string): string {
   );
 }
 
+const SUBMODULE_FETCH_FAILURE =
+  /^(?:error: expected .+ in submodule path .+ not to be a symbolic link|Errors during submodule fetch:)/m;
+
 // Fetch stderr can carry credentials; persist only fixed diagnoses or generic failures.
 function fetchFailureDetail(stderr: string): string | undefined {
   const lines = stderr.split(/\r?\n/).map((line) => line.trim());
@@ -1160,6 +1166,9 @@ function fetchFailureDetail(stderr: string): string | undefined {
   }
   if (lines.some((line) => /^fatal: bad object refs\//i.test(line))) {
     return "Git found a broken local ref. Check the local repository on the server for a damaged or stray ref, then retry.";
+  }
+  if (SUBMODULE_FETCH_FAILURE.test(stderr)) {
+    return "Git failed while inspecting or fetching a submodule. Check the repository's submodule paths and configuration on the server, then retry.";
   }
   return undefined;
 }
@@ -2321,13 +2330,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> => {
     const prePush = options.pushes ? watchPrePushHook(options.progress) : null;
     const progress = prePush?.progress ?? options.progress;
-    const run = execute({
+    // The submodule failure is recognized by its English text.
+    const env = options.toleratesSubmoduleFailure ? { ...options.env, LANGUAGE: "C" } : options.env;
+    const request = {
       operation,
       cwd,
       args,
       ...(options.decodeStdout ? { decodeStdout: options.decodeStdout } : {}),
       ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
-      ...(options.env !== undefined ? { env: options.env } : {}),
+      ...(env !== undefined ? { env } : {}),
       allowNonZeroExit: true,
       ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
       ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
@@ -2342,8 +2353,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
       ...(options.pushes ? { pushes: true } : {}),
       ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
-    });
+    };
+    const run = execute(request);
     return run.pipe(
+      Effect.filterOrElse(
+        ({ exitCode, stderr }) =>
+          exitCode === 0 ||
+          !options.toleratesSubmoduleFailure ||
+          !SUBMODULE_FETCH_FAILURE.test(stderr),
+        () =>
+          execute({
+            ...request,
+            args: args.toSpliced(args.indexOf("fetch") + 1, 0, "--no-recurse-submodules"),
+          }),
+      ),
       Effect.filterOrElse(
         ({ exitCode, stdout, stderr }) =>
           exitCode === 0 || options.runsAgainAfter?.test(stdout + stderr) !== true,
@@ -3071,6 +3094,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const objectsPath = path.join(gitCommonDir, "objects");
     const fetchOptions = {
       fallbackErrorDetail: "Background Git fetch exited with a non-zero status.",
+      toleratesSubmoduleFailure: true,
       timeoutMs: Duration.toMillis(STATUS_UPSTREAM_FETCH_TIMEOUT),
     };
     // A failed or killed fetch leaves its partial `tmp_pack_*` behind, and nothing tells it apart
@@ -12399,6 +12423,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ],
       {
         fallbackErrorDetail: "git fetch ref into branch failed",
+        toleratesSubmoduleFailure: true,
       },
     );
   });
@@ -12443,6 +12468,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ],
         {
           fallbackErrorDetail: "git fetch ref failed",
+          toleratesSubmoduleFailure: true,
         },
       );
       return yield* resolveCommit({ cwd: input.cwd, revision: fetchedRef });
@@ -12627,6 +12653,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const options = {
       env: yield* upstreamRefreshEnvironment,
       fallbackErrorDetail: `git fetch ${input.remoteName} failed`,
+      toleratesSubmoduleFailure: true,
       timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
     };
     const hostEnv = yield* HostProcess.Environment;
@@ -13099,14 +13126,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "fetchRemoteBranch",
   )(function* (input) {
     const targetRef = `refs/remotes/${input.remoteName}/${input.remoteBranch}`;
-    yield* runGit("GitVcsDriver.fetchRemoteBranch.fetch", input.cwd, [
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "--",
-      input.remoteName,
-      `+refs/heads/${input.remoteBranch}:${targetRef}`,
-    ]);
+    yield* runGit(
+      "GitVcsDriver.fetchRemoteBranch.fetch",
+      input.cwd,
+      [
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--",
+        input.remoteName,
+        `+refs/heads/${input.remoteBranch}:${targetRef}`,
+      ],
+      { toleratesSubmoduleFailure: true },
+    );
 
     const localBranchAlreadyExists = yield* branchExists(input.cwd, input.localBranch);
     if (!localBranchAlreadyExists) {
@@ -13139,7 +13171,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         "GitVcsDriver.fetchRemoteTrackingBranch",
         input.cwd,
         args,
-        { timeoutMs: FETCH_REMOTE_TIMEOUT_MS, allowNonZeroExit: true },
+        {
+          timeoutMs: FETCH_REMOTE_TIMEOUT_MS,
+          allowNonZeroExit: true,
+          toleratesSubmoduleFailure: true,
+        },
       );
       if (result.exitCode === 0) return;
       const reason = classifyGitFailure(result.stderr);
