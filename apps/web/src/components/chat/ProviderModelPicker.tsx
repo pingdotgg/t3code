@@ -166,6 +166,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const gt = useGT();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const openedOnPress = useRef(false);
+  const hasOpened = useRef(false);
+  const enteredTriggerWhileClosing = useRef(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   // Touch opens on the popup itself so the on-screen keyboard stays down until the search is tapped.
@@ -174,7 +176,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
   const docked = props.effortColumn !== undefined;
   const [preparation, setPreparation] = useState<
     | "idle"
-    | "done"
+    | "active"
     | {
         instanceId: ProviderInstanceId;
         model: string;
@@ -184,8 +186,8 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }
   >("idle");
   const preparing = typeof preparation === "object";
-  if (docked && isMenuOpen && preparation !== "done") {
-    setPreparation("done");
+  if (docked && isMenuOpen && preparation !== "active") {
+    setPreparation("active");
   } else if (
     preparing &&
     (props.disabled ||
@@ -212,7 +214,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     );
   };
   const background = useContext(BackgroundThreadContext);
-  const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "done";
+  const canPrepare = docked && !props.disabled && !isMenuOpen && preparation !== "active";
   const prepareWhileIdle = useEffectEvent(() => {
     if (canPrepare && preparation === "idle") preparePicker();
   });
@@ -224,7 +226,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
     if (!canPrepare || !trigger || !form || !view?.requestIdleCallback) return;
     const doc = trigger.ownerDocument;
     let idle: number | undefined;
-    if (!background && !isCoarsePointer && !preparedDocuments.has(doc)) {
+    if (!hasOpened.current && !background && !isCoarsePointer && !preparedDocuments.has(doc)) {
       idle = view.requestIdleCallback(() => {
         if (preparedDocuments.has(doc) || !trigger.checkVisibility({ visibilityProperty: true }))
           return;
@@ -467,22 +469,28 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
       }}
       onOpenChangeComplete={(open) => {
         const target = takeOpenTarget(triggerRef.current);
+        const prepareAfterClose = enteredTriggerWhileClosing.current;
+        enteredTriggerWhileClosing.current = false;
+        // Let the closing popup unmount before another mouse approach can prepare a fresh one.
+        if (!open && preparation === "active") {
+          setPreparation("idle");
+          if (prepareAfterClose && docked && !props.disabled) preparePicker();
+        }
         if (open && docked && target) openTarget(target);
       }}
     >
       <PopoverTrigger
         onPointerEnter={(event) => {
-          if (
-            canPrepare &&
-            preparation === "idle" &&
-            event.buttons === 0 &&
-            event.pointerType === "mouse"
-          ) {
+          if (event.buttons !== 0 || event.pointerType !== "mouse") return;
+          if (canPrepare && preparation === "idle") {
             preparePicker();
+          } else if (!isMenuOpen && preparation === "active") {
+            enteredTriggerWhileClosing.current = true;
           }
         }}
         onPointerLeave={() => {
-          if (docked && preparation !== "done") setPreparation("idle");
+          enteredTriggerWhileClosing.current = false;
+          if (docked && preparation !== "active") setPreparation("idle");
         }}
         onPointerDown={(event) => {
           openedOnPress.current =
@@ -614,6 +622,10 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
         aria-label={gt`Choose model`}
         ref={(popup) => {
           popupRef.current = popup;
+          if (popup && docked && !preparing) {
+            hasOpened.current = true;
+            preparedDocuments.add(popup.ownerDocument);
+          }
           const unlock = preparing ? undefined : lockBackgroundScroll(popup);
           return () => {
             popupRef.current = null;

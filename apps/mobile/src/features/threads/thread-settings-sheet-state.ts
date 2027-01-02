@@ -1,4 +1,4 @@
-import { rankModelPickerSearch } from "@t3tools/client-runtime/model-search";
+import { createModelPickerSearch } from "@t3tools/client-runtime/model-search";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -11,23 +11,24 @@ export function isCatalogModelVisible(model: ModelOption): boolean {
   return !model.isRetired || model.isUnavailable === true;
 }
 
+const searchModels = createModelPickerSearch((option: ModelOption) => ({
+  driverKind: option.providerDriver,
+  providerDisplayName: option.providerLabel,
+  name: option.label,
+  slug: option.selection.model,
+  shortName: option.shortName ?? "",
+  subProvider: option.subtitle,
+}));
+
 export function searchCatalogModels(
   groups: ReadonlyArray<ProviderGroup>,
   query: string,
   favoriteKeys: ReadonlySet<string>,
 ) {
-  return rankModelPickerSearch(
+  return searchModels(
     groups.flatMap((group) => group.models),
     query,
-    (option) => ({
-      driverKind: option.providerDriver,
-      providerDisplayName: option.providerLabel,
-      name: option.label,
-      slug: option.selection.model,
-      shortName: option.shortName ?? "",
-      subProvider: option.subtitle,
-      isFavorite: favoriteKeys.has(option.key),
-    }),
+    (option) => favoriteKeys.has(option.key),
   ).filter(isCatalogModelVisible);
 }
 

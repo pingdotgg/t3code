@@ -2017,6 +2017,18 @@ it("opening the sidebar sheet with its shortcut closes the composer model picker
   }
   await expect.element(search).toHaveFocus();
 
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeInTheDocument();
+  await userEvent.hover(
+    page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true }),
+  );
+  await expect.element(search).toBeInTheDocument();
+  await expect.element(search).not.toBeVisible();
+  const preparedAgain = search.element();
+  await userEvent.click(trigger);
+  await expect.element(search).toHaveFocus();
+  expect(search.element()).toBe(preparedAgain);
+
   await userEvent.keyboard("{ControlOrMeta>}b{/ControlOrMeta}");
   await vi.waitFor(() =>
     expect(document.querySelector('[data-mobile="true"][data-open]')).not.toBeNull(),
