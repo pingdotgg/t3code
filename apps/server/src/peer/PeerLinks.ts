@@ -792,8 +792,10 @@ const make = Effect.gen(function* () {
             const landed = Option.filter(
               previous,
               ({ secret_name, e2ee_pin }) =>
-                (Option.isNone(row) || secret_name !== row.value.secret_name) &&
-                (sendsInClear(primary) || (e2ee_pin !== null && e2ee_pin !== pin)),
+                // `pinFor` matched the key read before the sign-in, so another one is newer.
+                (e2ee_pin !== null && e2ee_pin !== pin) ||
+                (sendsInClear(primary) &&
+                  (Option.isNone(row) || secret_name !== row.value.secret_name)),
             );
             if (Option.isNone(landed)) {
               yield* sql`
