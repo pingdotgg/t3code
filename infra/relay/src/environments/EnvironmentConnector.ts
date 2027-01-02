@@ -133,7 +133,8 @@ export type EnvironmentConnectorError =
   | EnvironmentMintResponseInvalid
   | EnvironmentLinks.EnvironmentLinkLookupPersistenceError;
 
-const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 10_000;
+// Leave time for the relay to report a host timeout before RELAY_REQUEST_DEADLINE_MS.
+const ENVIRONMENT_MINT_REQUEST_TIMEOUT_MS = 6_000;
 
 // Connect spends a proof only after the machine answers, so simultaneous uses of one proof can each
 // make the machine mint a credential, though only one is ever returned. This limit keeps that rare.

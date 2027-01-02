@@ -14,6 +14,7 @@ import * as CloudflareApiPause from "../src/environments/CloudflareApiPause.ts";
 import * as ManagedEndpointProvider from "../src/environments/ManagedEndpointProvider.ts";
 import * as ManagedEndpointReaper from "../src/environments/ManagedEndpointReaper.ts";
 import * as ManagedEndpointReleaseQueue from "../src/environments/ManagedEndpointReleaseQueue.ts";
+import { RELAY_REQUEST_DEADLINE_MS } from "../src/http/Api.ts";
 import * as RelaySchema from "../src/persistence/schema.ts";
 import * as PGliteRelayDb from "../testkit/PGliteRelayDb.ts";
 import type * as Boundaries from "../testkit/story/Boundaries.ts";
@@ -272,6 +273,45 @@ describe("Spec: Managed Tunnels, Connect, Limits, T3 Chat, and Reaper", () => {
             ),
           ),
       }),
+    );
+  });
+
+  it.effect("answers a hung host with a typed timeout before the relay request deadline", () => {
+    const alice = Story.User.ref("user_hung_host");
+    const box = Story.Host.ref("env-hung-1");
+    const dpop = Story.Dpop.ref("hung-mobile");
+
+    const whileHostHangs = (
+      label: string,
+      request: (state: Story.StoryState) => Effect.Effect<Story.StoryResponse>,
+    ) =>
+      Story.do(label, (state) =>
+        Effect.gen(function* () {
+          const called = yield* Deferred.make<void>();
+          state.ctx.http.hostResponders.set(state.getLinkedHost(box).hostname, () =>
+            Deferred.succeed(called, undefined).pipe(Effect.andThen(Effect.never)),
+          );
+          const response = yield* Effect.forkChild(request(state));
+          yield* Deferred.await(called);
+          // Stop short of the deadline: a host timeout at or above it surfaces as the deadline's 504.
+          yield* TestClock.adjust(RELAY_REQUEST_DEADLINE_MS - 2_000);
+          yield* Fiber.join(response);
+        }),
+      );
+
+    return story(
+      Story.User.link(alice, box),
+      whileHostHangs("status while the host hangs", (state) =>
+        state.dpopHttp(alice, dpop, "POST", `/v1/environments/${box.id}/status`),
+      ),
+      Story.ok({ status: "offline", endpointFailure: "timeout" }),
+
+      whileHostHangs("connect while the host hangs", (state) =>
+        state.dpopHttp(alice, dpop, "POST", `/v1/environments/${box.id}/connect`, {
+          body: { clientProofKeyThumbprint: state.ensureDpop(dpop).key.thumbprint },
+        }),
+      ),
+      Story.status(504, { code: "environment_endpoint_timed_out" }),
     );
   });
 
