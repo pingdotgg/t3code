@@ -1432,6 +1432,45 @@ it.layer(
       assert.deepStrictEqual(mergedEmptyCatalog.skills, previousProvider.skills);
     });
 
+    it("stops offering reasoning levels that OpenCode no longer lists for a model (#71766)", () => {
+      const model = { slug: "acme/acme-one", name: "Acme One", isCustom: false } as const;
+      const previousProvider = {
+        instanceId: ProviderInstanceId.make("opencode"),
+        driver: ProviderDriverKind.make("opencode"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated" },
+        checkedAt: "2027-01-01T00:00:00.000Z",
+        version: "2.7.0",
+        models: [
+          {
+            ...model,
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                selectDescriptor("variant", "Reasoning", [
+                  { id: "low", label: "Low" },
+                  { id: "high", label: "High" },
+                ]),
+              ],
+            }),
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      } as const satisfies ServerProvider;
+      const refreshedProvider = {
+        ...previousProvider,
+        checkedAt: "2027-01-01T00:01:00.000Z",
+        models: [{ ...model, capabilities: createModelCapabilities({ optionDescriptors: [] }) }],
+      } satisfies ServerProvider;
+
+      assert.deepStrictEqual(
+        ProviderRegistry.mergeProviderSnapshot(previousProvider, refreshedProvider).models,
+        refreshedProvider.models,
+      );
+    });
+
     describe("Pi model inventories", () => {
       const defaultModel = {
         slug: "default",
