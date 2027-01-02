@@ -261,7 +261,7 @@ export type ServerBrowserViewerOutput =
       readonly data: Uint8Array;
       readonly ack: Effect.Effect<void>;
       /** Called once the viewer has the frame, unlike `ack`, which a fast link runs early. */
-      readonly onReceived?: () => void;
+      readonly onReceived?: (slowLink: boolean) => void;
     }
   | { readonly _tag: "viewport"; readonly width: number; readonly height: number }
   | {
@@ -4174,6 +4174,8 @@ const make = Effect.gen(function* () {
     };
     let mayHaveDropped = false;
     let motion = false;
+    // Only a link that cannot carry full frames in time gets smaller ones while the page moves.
+    let slowLink = false;
     const recentFrames: Array<number> = [];
     let lastFrameData: Buffer | null = null;
     let lastFrame: SentFrame | null = null;
@@ -4216,8 +4218,9 @@ const make = Effect.gen(function* () {
         return "duplicate" as const;
       }
       const sent = { size, resized: sizesDiffer(size, lastFrame?.size) };
-      const onReceived = () => {
+      const onReceived = (slow: boolean) => {
         receivedFrame = sent;
+        slowLink = slow;
       };
       if (Queue.offerUnsafe(output, { _tag: "frame", data, ack, onReceived })) {
         if (data.byteLength > 0) lastFrameData = data;
@@ -4470,7 +4473,7 @@ const make = Effect.gen(function* () {
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
-      if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
+      if (!motion && slowLink && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
         void startScreencast(0.5);
       } else if (

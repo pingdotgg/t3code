@@ -12,6 +12,7 @@ export const makePreviewFrameWindow = () => {
   let latency = Number.POSITIVE_INFINITY;
   let fast = false;
   let contrary = 0;
+  let slowFrames = 0;
   const inFlight: Array<{ readonly sentAt: number; readonly probe: boolean }> = [];
 
   const forgetStale = (now: number) => {
@@ -19,12 +20,15 @@ export const makePreviewFrameWindow = () => {
     latency = Number.POSITIVE_INFINITY;
     fast = false;
     contrary = 0;
+    slowFrames = 0;
   };
 
   return {
     /** An idle link can be measured: send an empty message and report it before the frame. */
     idle: () => inFlight.length === 0,
     fast: () => fast,
+    /** Measured as slow; a link not measured yet is neither fast nor slow. */
+    slow: () => slowFrames >= FRAMES_TO_SWITCH,
     canSend: (now: number) => {
       forgetStale(now);
       if (inFlight.length === 0) return true;
@@ -47,7 +51,9 @@ export const makePreviewFrameWindow = () => {
       if (!Number.isFinite(latency)) return "frame" as const;
       // One frame does not decide: a late ack is not a slow link, and an empty message
       // whose ack was held up until its image arrived makes a slow link look fast.
-      if (roundTrip - latency <= FRAME_INTERVAL_MS === fast) {
+      const keepsUp = roundTrip - latency <= FRAME_INTERVAL_MS;
+      slowFrames = keepsUp ? 0 : slowFrames + 1;
+      if (keepsUp === fast) {
         contrary = 0;
       } else if (++contrary >= FRAMES_TO_SWITCH) {
         fast = !fast;
