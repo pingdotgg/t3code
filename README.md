@@ -1,131 +1,225 @@
-<div align="center">
+<h1 align="center">
+  <img src="./assets/prod/black-macos-1024.png" alt="AgentVela" width="56" valign="middle" /> AgentVela
+</h1>
 
-<img src="./assets/prod/black-macos-1024.png" width="96" height="96" alt="AgentVela" />
+<p align="center">
+  <a href="https://github.com/redwolf2019/AgentVela/stargazers"><img src="https://img.shields.io/github/stars/redwolf2019/AgentVela?style=flat&amp;label=%E2%98%85&amp;color=2563eb" alt="GitHub stars" /></a>
+  <a href="https://github.com/redwolf2019/AgentVela/releases/latest"><img src="https://img.shields.io/github/v/release/redwolf2019/AgentVela?style=flat&amp;label=release&amp;color=0891b2" alt="Latest release" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-2563eb?style=flat" alt="License: MIT" /></a>
+  <img src="https://img.shields.io/badge/macOS%20%7C%20Windows%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-334155?style=flat" alt="Supported platforms: macOS, Windows, Linux, Android, and iOS" />
+</p>
 
-# AgentVela
+<p align="center">
+  <sub><strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a></sub>
+</p>
 
-**An open-source, cross-platform command center for AI coding agents.**
+<h2 align="center">One command center for every AI coding agent</h2>
 
-Run, orchestrate, and control multiple coding agents across local and remote machines through one fast, unified interface.
+<p align="center">
+  Open-source, self-hosted-first workspace for Desktop, Web, and Mobile. Bring your own Claude Code, Codex, Cursor, DeepSeek Harness, or ACP agents—run them in isolated Git worktrees on your own machines with zero telemetry.
+</p>
 
-**English** · [简体中文](./README.zh-CN.md)
+<h3 align="center">
+  <a href="https://github.com/redwolf2019/AgentVela/releases/latest"><ins>Download Latest Release</ins></a>
+  &nbsp;·&nbsp;
+  <a href="./docs/user/README.md"><ins>User Guide</ins></a>
+  &nbsp;·&nbsp;
+  <a href="./docs/operations/02_connect-setup.md"><ins>Self-Hosted Relay →</ins></a>
+</h3>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Issues](https://img.shields.io/github/issues/redwolf2019/AgentVela)](https://github.com/redwolf2019/AgentVela/issues)
-
-<br />
-
-<img src="./assets/screenshots/app-desktop.webp" alt="AgentVela product overview: multiple coding agents, self-hosted and remote access, desktop, web, and mobile" width="100%" />
-
-</div>
-
-## Overview
-
-AgentVela runs local and remote coding agents behind a single Node WebSocket control plane and gives them a unified interface across desktop, web, and mobile. Start a task at your desk, switch models or agents mid-thread, review diffs in isolated Git worktrees, and keep working from another machine or phone.
-
-It supports **Claude Code**, **Codex**, **Cursor**, **OpenCode**, **Grok Build**, **Antigravity**, **Kiro**, **Pi**, **Muse Code**, **fx**, and any [ACP (Agent Client Protocol)](./docs/user/providers-acp.md) agent installed on your machine.
+<p align="center">
+  <img src="./assets/screenshots/hero.webp" alt="AgentVela desktop workspace showing multi-agent threads, syntax-highlighted Git diffs, portable model handoff, and the synced mobile client" width="960" />
+</p>
 
 ## Features
 
-- **Bring your own subscriptions.** AgentVela does not resell tokens—it drives the agent CLIs and accounts you are already signed in to.
-- **Multi-agent workspace.** Manage multiple coding agents in one place, switch models mid-thread, and hand off work between agents.
-- **Cross-platform architecture.** Built as a shared server powering Desktop (Electron), Web (React/Vite), and Mobile (React Native) clients over WebSockets.
-- **Self-hosted & remote ready.** Run agents on any machine and connect over your local network, SSH, Tailscale, or your own AgentVela Connect server.
-- **Git built in.** Run threads in isolated Git worktrees, inspect diffs, and handle commits, pushes, and pull requests directly from the UI.
-- **Extensible via ACP & MCP.** Plug in any ACP-compatible agent or connect external agents and tools over MCP.
-- **Performance focused.** Designed for low-latency streaming, bounded wire payloads, and smooth rendering even under heavy agent output.
+<table>
+<tr>
+<td width="46%" valign="middle">
 
-## Project Status & Roadmap
+### Multi-Agent Workspace &amp; Handoffs
 
-AgentVela is in early independent development. Right now, the repository builds and runs directly from source while we establish AgentVela's own direction and infrastructure.
+Run Claude Code, Codex, Cursor, DeepSeek Harness, Antigravity, OpenCode, and ACP agents side by side in one interface. Switch providers or models mid-thread with portable context handoffs, or delegate subtasks to parallel subagents.
 
-Near-term priorities:
+[Subagents &amp; delegation](./docs/user/subagents.md) · [Portable handoffs](./docs/user/portable-handoffs.md)
 
-- **Brand & documentation.** AgentVela's icons and visual assets are in place across Desktop, Web, Mobile, and the site, while reference documentation continues to be updated.
-- **Distribution & releases.** Prebuilt desktop installers (macOS, Windows, Linux) and standalone CLI releases via GitHub Releases.
-- **Self-hosted first.** Streamlined self-hosted remote workflows with zero proprietary cloud dependencies.
-- **Multi-agent orchestration.** Deeper workflow automation and cross-agent coordination tailored to AgentVela's roadmap.
+</td>
+<td width="54%">
+  <img src="./assets/screenshots/feature-multi-agent.webp" alt="AgentVela model picker with multi-provider rail, reasoning controls, and cross-provider context handoff" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="46%" valign="middle">
 
-## Getting Started (From Source)
+### Parallel Worktrees &amp; Diff Review
 
-Prebuilt releases are not published yet. You can run AgentVela locally from source today.
+Isolate every thread in its own Git branch and worktree so parallel agents never overwrite each other. Review syntax-highlighted turn diffs, comment on exact lines, and manage commits, PR stacks, and issues across GitHub, GitLab, Forgejo, Bitbucket, Azure DevOps, and Linear.
 
-### 1. Prerequisites
+[Diffs &amp; workspace files](./docs/user/diffs.md) · [Source control](./docs/user/source-control.md)
 
-Install [Vite+](https://viteplus.dev/guide/) (`vp` automatically manages the pinned Node.js toolchain from `package.json`):
+</td>
+<td width="54%">
+  <img src="./assets/screenshots/feature-worktrees-diff.webp" alt="Syntax-highlighted Git diff review inside an isolated AgentVela worktree" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="46%" valign="middle">
+
+### Built-in Preview Browser
+
+Open local dev servers right next to your agent. Pick DOM elements, attach annotated screenshots, import existing browser cookies, and let agents inspect and drive preview tabs directly over MCP.
+
+[Built-in browser](./docs/user/browser.md) · [Live devices](./docs/user/devices.md)
+
+</td>
+<td width="54%">
+  <img src="./assets/screenshots/feature-browser-preview.webp" alt="Built-in AgentVela preview browser inspecting a local checkout page beside the agent chat" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="46%" valign="middle">
+
+### Self-Hosted &amp; Multi-Machine
+
+Code and prompts stay on your hardware—no proprietary cloud and no built-in telemetry. Connect across machines over LAN, SSH, Tailscale, or your own self-hosted [AgentVela Connect](./apps/relay) server with multi-route failover and linked environments.
+
+[Remote access](./docs/user/remote-access.md) · [Relay setup](./docs/operations/02_connect-setup.md)
+
+</td>
+<td width="54%">
+  <img src="./assets/screenshots/feature-remote-selfhosted.webp" alt="AgentVela Sharing and access settings showing local version, AgentVela Connect, MCP endpoint, and preview tunnel" width="100%" />
+</td>
+</tr>
+<tr>
+<td width="46%" valign="middle">
+
+### Desktop, Web &amp; Mobile Sync
+
+One Node WebSocket control plane drives Electron Desktop, Web, and React Native mobile clients in real time. Pair your phone to track active runs, approve actions, and continue threads away from your desk.
+
+[Mobile app](./apps/mobile/README.md) · [Background service](./docs/user/background-service.md)
+
+</td>
+<td width="54%">
+  <img src="./assets/screenshots/feature-mobile.webp" alt="AgentVela mobile client synced with the active desktop thread" width="100%" />
+</td>
+</tr>
+</table>
+
+**Also in the box:**
+
+- **[Live iOS &amp; Android Devices](./docs/user/devices.md)**: Stream simulators, emulators, and physical Android devices beside your agent so it can tap, type, and verify native builds.
+- **[Integrated Host Terminal](./docs/user/terminal.md)**: Open persistent shells on local or remote environments alongside any thread.
+- **[Visual Replies &amp; MCP Apps](./docs/user/html-renders.md)**: Render sandboxed HTML charts, diagrams, mockups, and interactive MCP Apps inline in chat.
+- **[Workflows &amp; Scheduled Tasks](./docs/user/workflows.md)**: Automate multi-stage TypeScript workflows, recurring schedules, and webhook triggers.
+- **[Permission Modes &amp; Managed Policy](./docs/user/permission-modes.md)**: Choose Supervised, Auto-accept edits, Auto, or Full access per thread, or enforce machine-wide [managed policies](./docs/user/managed-policy.md).
+- **[1Password Secrets &amp; Guest Links](./docs/user/secrets.md)**: Inject secrets safely without exposing plaintext values, and share live threads via temporary [guest links](./docs/user/guest-links.md).
+- **[Voice Dictation &amp; SnapShots](./docs/user/voice-input.md)**: Dictate prompts locally or via cloud STT, and attach desktop window [SnapShots](./docs/user/snap-shot.md) with accessibility text.
+- **[Outside Agents via MCP &amp; CLI](./docs/user/outside-agents.md)**: Drive AgentVela threads, environments, browsers, and devices from external agents or scripts using MCP or the [`agentvela` CLI](./docs/user/cli.md).
+
+---
+
+## Supported Agents
+
+Bring your own subscriptions or API keys—AgentVela drives the agent CLIs installed on your host and never resells tokens. Includes **11 built-in providers** plus any agent from the **ACP Registry** or a local ACP command.
+
+<p>
+  <a href="./docs/user/providers-claude.md"><kbd><img src="./assets/icons/providers/claude.svg" alt="Claude Code" width="16" valign="middle" /> Claude Code</kbd></a> &nbsp;
+  <a href="./docs/user/providers-codex.md"><kbd><img src="./assets/icons/providers/codex.svg" alt="Codex" width="16" valign="middle" /> Codex</kbd></a> &nbsp;
+  <a href="./docs/user/cursor.md"><kbd><img src="./assets/icons/providers/cursor.svg" alt="Cursor" width="16" valign="middle" /> Cursor</kbd></a> &nbsp;
+  <a href="https://deepseek-harness.github.io/deepseek-harness/"><kbd><img src="./assets/icons/providers/deepseek-harness.svg" alt="DeepSeek Harness" width="16" valign="middle" /> DeepSeek Harness</kbd></a> &nbsp;
+  <a href="./docs/user/providers-grok.md"><kbd><img src="./assets/icons/providers/grok.svg" alt="Grok Build" width="16" valign="middle" /> Grok Build</kbd></a> &nbsp;
+  <a href="./docs/user/providers-antigravity.md"><kbd><img src="./assets/icons/providers/antigravity.png" alt="Antigravity" width="16" valign="middle" /> Antigravity</kbd></a> &nbsp;
+  <a href="./docs/user/providers-opencode.md"><kbd><img src="./assets/icons/providers/opencode.svg" alt="OpenCode" width="16" valign="middle" /> OpenCode</kbd></a> &nbsp;
+  <a href="./docs/user/providers-kiro.md"><kbd><img src="./assets/icons/providers/kiro.svg" alt="Kiro" width="16" valign="middle" /> Kiro</kbd></a> &nbsp;
+  <a href="./docs/user/providers-pi.md"><kbd><img src="./assets/icons/providers/pi.svg" alt="Pi" width="16" valign="middle" /> Pi</kbd></a> &nbsp;
+  <a href="./docs/user/providers-muse.md"><kbd><img src="./assets/icons/providers/muse.svg" alt="Muse Code" width="16" valign="middle" /> Muse Code</kbd></a> &nbsp;
+  <a href="./docs/user/providers-fx.md"><kbd><img src="./assets/icons/providers/fx.svg" alt="fx" width="16" valign="middle" /> fx</kbd></a> &nbsp;
+  <a href="./docs/user/providers-acp.md"><kbd><img src="./assets/icons/providers/acp.svg" alt="ACP Registry" width="16" valign="middle" /> ACP Registry &amp; Local ACP</kbd></a>
+</p>
+
+> Through [ACP Registry](./docs/user/providers-acp.md), you can also install GitHub Copilot, Devin, Goose, Cline, Kimi, Qwen Code, and any other ACP-compatible agent directly from **Settings → Providers**.
+
+---
+
+## Install
+
+### Desktop &amp; Mobile (Prebuilt Releases)
+
+Download prebuilt packages from [**GitHub Releases**](https://github.com/redwolf2019/AgentVela/releases/latest):
+
+| Surface          | Packages                                               | Notes                                                                 |
+| ---------------- | ------------------------------------------------------ | --------------------------------------------------------------------- |
+| **macOS**        | `AgentVela-<version>-arm64.dmg`                        | Apple Silicon desktop app (bundles the `agentvela` CLI)               |
+| **Windows**      | `AgentVela-<version>-x64.exe`                          | NSIS installer with built-in WSL environment support                  |
+| **Linux**        | `AgentVela-<version>-x86_64.AppImage`, `...-amd64.deb` | Run AppImage directly (`chmod +x`) or install `.deb` on Debian/Ubuntu |
+| **Android**      | `AgentVela-<version>-android-arm64-v8a.apk`            | Signed APK with in-app updates via **Settings → About → Updates**     |
+| **iOS / Mobile** | Build from source                                      | See [apps/mobile/README.md](./apps/mobile/README.md)                  |
+
+### CLI &amp; Background Service (`agentvela`)
+
+Install the standalone `agentvela` server and CLI (verifies `SHA256SUMS` against `release-manifest.json`):
+
+```bash
+# macOS & Linux
+curl -fsSL https://raw.githubusercontent.com/redwolf2019/AgentVela/main/scripts/install.sh | sh
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://raw.githubusercontent.com/redwolf2019/AgentVela/main/scripts/install.ps1 | iex
+```
+
+Common commands once installed (see [Install AgentVela](./docs/user/install.md) for full details):
+
+```bash
+agentvela                  # Start the server and open the web app
+agentvela up               # Enable remote access and background service
+agentvela service install  # Keep the host running in the background
+agentvela relay link       # Connect this host to your self-hosted AgentVela Connect server
+```
+
+### Build from Source
+
+Install [Vite+](https://viteplus.dev/guide/) (`vp` manages the pinned Node.js toolchain from `package.json`), then clone and run:
 
 ```bash
 curl -fsSL https://vite.plus | bash
-```
+# Windows (PowerShell): irm https://vite.plus/ps1 | iex
 
-On Windows (PowerShell):
-
-```powershell
-irm https://vite.plus/ps1 | iex
-```
-
-You also need at least one coding agent CLI installed and authenticated on your machine—for example, [Claude Code](https://claude.com/product/claude-code) (`claude auth login`) or [Codex CLI](https://developers.openai.com/codex/cli) (`codex login`).
-
-### 2. Clone and install dependencies
-
-```bash
 git clone https://github.com/redwolf2019/AgentVela.git
 cd AgentVela
 vp i
+vp run dev
 ```
 
 _(On Windows, clone with `git clone -c core.longpaths=true https://github.com/redwolf2019/AgentVela.git`.)_
 
-### 3. Run in development mode
-
-Start the local server and web app:
-
-```bash
-vp run dev
-```
-
-Open the pairing URL printed in the terminal to authenticate your browser session.
-
-Other launch targets:
+Open the pairing URL printed in the terminal to authenticate your browser session. Other development targets:
 
 - **Desktop (Electron):** `vp run dev:desktop`
 - **Share over Tailscale:** `vp run dev --share`
-- **AgentVela Connect:** run the self-hosted [`apps/relay`](./apps/relay) server on a public Linux machine (`agentvela relay link` connects local hosts; see [AgentVela Connect server setup](./docs/operations/02_connect-setup.md))
-- **Mobile (React Native):** see [apps/mobile/README.md](./apps/mobile/README.md)
+- **Local desktop installers:** `vp run dist:desktop:dmg`, `vp run dist:desktop:linux`, or `vp run dist:desktop:win` (see [development runbook](./docs/operations/00_development.md))
 
-### 4. Build local desktop packages (optional)
-
-Unsigned local installers are written to `release/`:
-
-```bash
-vp run dist:desktop:dmg    # macOS
-vp run dist:desktop:linux  # Linux AppImage
-vp run dist:desktop:win    # Windows NSIS
-```
-
-See the [development runbook](./docs/operations/00_development.md) for platform build prerequisites and advanced options.
+---
 
 ## Documentation
 
-> Some reference documents under `docs/` are being progressively updated for AgentVela.
-
-- [Development & local builds](./docs/operations/00_development.md)
-- [Architecture overview](./docs/internals/01_architecture.md)
-- [ACP providers](./docs/user/providers-acp.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control & worktrees](./docs/user/source-control.md)
-- [Remote access](./docs/user/remote-access.md)
-- [AgentVela Connect server setup](./docs/operations/02_connect-setup.md)
-- [Outside agents (MCP)](./docs/user/outside-agents.md)
-- [All docs](./docs/README.md)
+- [User Guide &amp; Feature Index](./docs/user/README.md)
+- [Install AgentVela](./docs/user/install.md)
+- [Remote Access](./docs/user/remote-access.md) · [AgentVela Connect Setup](./docs/operations/02_connect-setup.md)
+- [ACP Providers](./docs/user/providers-acp.md) · [Permission Modes](./docs/user/permission-modes.md)
+- [Source Control &amp; Worktrees](./docs/user/source-control.md) · [Outside Agents (MCP)](./docs/user/outside-agents.md)
+- [Architecture Overview](./docs/internals/01_architecture.md) · [Development Runbook](./docs/operations/00_development.md)
+- [Full Documentation Directory](./docs/README.md)
 
 ## Contributing
 
 Contributions, bug reports, and ideas are welcome:
 
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) for contribution guidelines, PR scope, and verification requirements.
-- Open a bug report or feature proposal in [GitHub Issues](https://github.com/redwolf2019/AgentVela/issues).
-- Follow the [development runbook](./docs/operations/00_development.md) to set up a local checkout and run checks (`vp run check:changed`) before submitting a pull request.
+- Read [CONTRIBUTING.md](./CONTRIBUTING.md) for scope, PR conventions, and verification steps.
+- Open bug reports or feature proposals in [GitHub Issues](https://github.com/redwolf2019/AgentVela/issues).
+- Run `vp run check:changed` from a local checkout before opening a pull request.
 
 ## License
 
@@ -133,4 +227,4 @@ The source code in this repository is licensed under the [MIT License](./LICENSE
 
 ## Acknowledgments
 
-AgentVela is independently maintained, occasionally syncing selected upstream improvements as needed. It originated from the MIT-licensed open-source code of [T3 Code](https://github.com/pingdotgg/t3code).
+AgentVela is independently maintained, occasionally syncing selected upstream improvements as needed. It originated from the MIT-licensed open-source codebase of [T3 Code](https://github.com/pingdotgg/t3code).
