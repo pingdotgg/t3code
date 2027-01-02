@@ -105,7 +105,17 @@ const make = Effect.gen(function* () {
     const project = Option.getOrUndefined(
       yield* projects.getShell(input.projectId).pipe(Effect.orElseSucceed(() => Option.none())),
     );
-    const key = pullRequestSyncKey(input, project?.repositoryIdentity ?? undefined);
+    const identity = project?.repositoryIdentity ?? undefined;
+    const named = pullRequestSyncKey(input, identity);
+    // Guides are kept under the host the checkout names, which links to a proxied PR do not.
+    const own = pullRequestSyncKey({ ...input, host: undefined }, identity);
+    const key =
+      named !== null &&
+      own !== null &&
+      named.host !== own.host &&
+      (yield* pullRequests.publicHost(input.projectId, own)) === named.host
+        ? own
+        : named;
     if (key === null || project === undefined) {
       return yield* new PullRequestOperationError({
         operation: "reviewGuide",

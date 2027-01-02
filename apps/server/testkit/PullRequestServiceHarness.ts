@@ -83,7 +83,13 @@ function defaultSourceControlRegistrations(
     const kind = SourceControlProviderKind.make(kindName);
     byKind.set(kind, {
       kind,
-      provider: fakeSourceControlProvider(kindName),
+      provider: fakeSourceControlProvider(kindName, {
+        // A server that is no proxy names itself.
+        getRepositoryCloneUrls: ({ host = "", repository }) => {
+          const url = `https://${host}/${repository}`;
+          return Effect.succeed({ nameWithOwner: repository, url, sshUrl: url });
+        },
+      }),
       discovery: fakeDiscovery(kindName),
     });
   }
