@@ -185,6 +185,7 @@ private struct ReviewDiffNativeStylePayload: Decodable {
   let fileHeaderStatusFontWeight: String?
   let codeFontFamily: String?
   let uiFontFamily: String?
+  let numberLocale: String?
 }
 
 private struct ReviewDiffNativeStyle: Equatable {
@@ -219,6 +220,7 @@ private struct ReviewDiffNativeStyle: Equatable {
   let fileHeaderStatusFontWeight: UIFont.Weight
   let codeFontFamily: String?
   let uiFontFamily: String?
+  let numberLocale: String?
 
   static func resolve(_ payload: ReviewDiffNativeStylePayload?) -> ReviewDiffNativeStyle {
     ReviewDiffNativeStyle(
@@ -252,7 +254,8 @@ private struct ReviewDiffNativeStyle: Equatable {
       fileHeaderStatusFontSize: metric(payload?.fileHeaderStatusFontSize, fallback: 10),
       fileHeaderStatusFontWeight: fontWeight(payload?.fileHeaderStatusFontWeight, fallback: .semibold),
       codeFontFamily: payload?.codeFontFamily,
-      uiFontFamily: payload?.uiFontFamily
+      uiFontFamily: payload?.uiFontFamily,
+      numberLocale: payload?.numberLocale
     )
   }
 
@@ -327,7 +330,8 @@ private struct ReviewDiffNativeStyle: Equatable {
       fileHeaderStatusFontSize: fileHeaderStatusFontSize,
       fileHeaderStatusFontWeight: fileHeaderStatusFontWeight,
       codeFontFamily: codeFontFamily,
-      uiFontFamily: uiFontFamily
+      uiFontFamily: uiFontFamily,
+      numberLocale: numberLocale
     )
   }
 }
@@ -1060,18 +1064,6 @@ private struct ReviewDiffFileHeaderCounts {
   let width: CGFloat
 }
 
-// Matches the JS `formatDiffCount` (Intl.NumberFormat in the device locale).
-private let reviewDiffCountFormatter: NumberFormatter = {
-  let formatter = NumberFormatter()
-  formatter.numberStyle = .decimal
-  formatter.maximumFractionDigits = 0
-  return formatter
-}()
-
-private func formatReviewDiffCount(_ count: Int) -> String {
-  reviewDiffCountFormatter.string(from: NSNumber(value: count)) ?? String(count)
-}
-
 private struct ReviewDiffStickyFileHeaderTarget {
   let rowIndex: Int
   let row: ReviewDiffNativeRow
@@ -1211,6 +1203,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     didSet {
       codeDecorationVersion += 1
       tokenAttributedStringsByRowId.removeAll()
+      fileHeaderCountFormatter.locale = style.numberLocale.map(Locale.init(identifier:)) ?? Locale.current
       fileHeaderCountsByRowId.removeAll()
       rebuildRowLayout()
       clampHorizontalOffsets()
@@ -1243,6 +1236,12 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   private var contentWidthsByFileId: [String: CGFloat] = [:]
   private var tokenColorsByHex: [String: UIColor] = [:]
   private var tokenAttributedStringsByRowId: [String: NSAttributedString] = [:]
+  private let fileHeaderCountFormatter: NumberFormatter = {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.maximumFractionDigits = 0
+    return formatter
+  }()
   private var fileHeaderCountsByRowId: [String: ReviewDiffFileHeaderCounts] = [:]
   private var codeCharacterWidth: CGFloat = 8
   private var codeWrapColumns: Int?
@@ -2342,13 +2341,17 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     min(style.fileHeaderCountGap, 4)
   }
 
+  private func formatFileHeaderCount(_ count: Int) -> String {
+    fileHeaderCountFormatter.string(from: NSNumber(value: count)) ?? String(count)
+  }
+
   /// Nonzero counts, additions first; drawing and path layout share it so the path ends where counts start.
   private func fileHeaderCounts(for row: ReviewDiffNativeRow) -> ReviewDiffFileHeaderCounts {
     if let cached = fileHeaderCountsByRowId[row.id] {
       return cached
     }
-    let additions = (row.additions ?? 0) > 0 ? "+\(formatReviewDiffCount(row.additions ?? 0))" : nil
-    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatReviewDiffCount(row.deletions ?? 0))" : nil
+    let additions = (row.additions ?? 0) > 0 ? "+\(formatFileHeaderCount(row.additions ?? 0))" : nil
+    let deletions = (row.deletions ?? 0) > 0 ? "\u{2212}\(formatFileHeaderCount(row.deletions ?? 0))" : nil
     let additionsWidth = additions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
     let deletionsWidth = deletions.map { textWidth($0, font: fileHeaderMetaFont) } ?? 0
     let gap = additions != nil && deletions != nil ? fileHeaderCountGap : 0

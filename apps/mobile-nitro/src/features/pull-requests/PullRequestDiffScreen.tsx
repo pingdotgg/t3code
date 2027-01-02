@@ -11,13 +11,14 @@ import {
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Platform } from "nitro-ui-core";
 import { View } from "nitro-ui-renderer";
 
-import { m as mNow, useLocale, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useLocale, useMessages } from "../../i18n/messages.ts";
 import { usePullRefresh } from "../../lib/usePullRefresh.ts";
 import {
   SplitInspector,
@@ -52,6 +53,7 @@ export function PullRequestDiffScreen() {
   const theme = useTheme();
   const m = useMessages();
   const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["PullRequestDiff"];
   const pullRequest = pullRequestTarget(params);
@@ -246,7 +248,7 @@ export function PullRequestDiffScreen() {
     void chooseOption(
       mNow(msg("Jump to file")),
       data.files.map((file) => ({
-        title: `${file.path}  +${file.additions} −${file.deletions}`,
+        title: `${file.path}  +${formatDiffCount(file.additions, formattingLocale)} −${formatDiffCount(file.deletions, formattingLocale)}`,
         selected: viewedIds.includes(file.id),
       })),
     ).then((index) => {

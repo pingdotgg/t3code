@@ -192,6 +192,7 @@ private struct ReviewDiffNativeStylePayload: Decodable {
   let emptyStateFontWeight: String?
   let codeFontFamily: String?
   let uiFontFamily: String?
+  let numberLocale: String?
 }
 
 private struct ReviewDiffNativeStyle: Equatable {
@@ -228,6 +229,7 @@ private struct ReviewDiffNativeStyle: Equatable {
   let emptyStateFontWeight: UIFont.Weight
   let codeFontFamily: String?
   let uiFontFamily: String?
+  let numberLocale: String?
 
   static func resolve(_ payload: ReviewDiffNativeStylePayload?) -> ReviewDiffNativeStyle {
     ReviewDiffNativeStyle(
@@ -263,7 +265,8 @@ private struct ReviewDiffNativeStyle: Equatable {
       emptyStateFontSize: metric(payload?.emptyStateFontSize, fallback: 13),
       emptyStateFontWeight: fontWeight(payload?.emptyStateFontWeight, fallback: .semibold),
       codeFontFamily: payload?.codeFontFamily,
-      uiFontFamily: payload?.uiFontFamily
+      uiFontFamily: payload?.uiFontFamily,
+      numberLocale: payload?.numberLocale
     )
   }
 
@@ -340,7 +343,8 @@ private struct ReviewDiffNativeStyle: Equatable {
       emptyStateFontSize: emptyStateFontSize,
       emptyStateFontWeight: emptyStateFontWeight,
       codeFontFamily: codeFontFamily,
-      uiFontFamily: uiFontFamily
+      uiFontFamily: uiFontFamily,
+      numberLocale: numberLocale
     )
   }
 }
@@ -1190,6 +1194,7 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   }
   var style = ReviewDiffNativeStyle.resolve(nil) {
     didSet {
+      fileHeaderCountFormatter.locale = style.numberLocale.map(Locale.init(identifier:)) ?? Locale.current
       codeDecorationVersion += 1
       tokenAttributedStringsByRowId.removeAll()
       rebuildRowLayout()
@@ -1222,6 +1227,12 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
   private var fileHeaderRowIndices: [Int] = []
   private var contentWidthsByFileId: [String: CGFloat] = [:]
   private var tokenColorsByHex: [String: UIColor] = [:]
+  private let fileHeaderCountFormatter: NumberFormatter = {
+    let formatter = NumberFormatter()
+    formatter.numberStyle = .decimal
+    formatter.maximumFractionDigits = 0
+    return formatter
+  }()
   private var tokenAttributedStringsByRowId: [String: NSAttributedString] = [:]
   private var codeCharacterWidth: CGFloat = 8
   private var codeWrapColumns: Int?
@@ -2203,8 +2214,8 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     let deletions = row.deletions ?? 0
     let additions = row.additions ?? 0
-    let deleteText = "-\(deletions)"
-    let addText = "+\(additions)"
+    let deleteText = "-\(formatFileHeaderCount(deletions))"
+    let addText = "+\(formatFileHeaderCount(additions))"
     let deleteWidth = textWidth(deleteText, font: fileHeaderMetaFont)
     let addWidth = textWidth(addText, font: fileHeaderMetaFont)
     let countsGap = min(style.fileHeaderCountGap, 4)
@@ -2324,6 +2335,10 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
     )
   }
 
+  private func formatFileHeaderCount(_ count: Int) -> String {
+    fileHeaderCountFormatter.string(from: NSNumber(value: count)) ?? String(count)
+  }
+
   private func fileHeaderPathLayout(
     for row: ReviewDiffNativeRow,
     cardRect: CGRect
@@ -2333,8 +2348,8 @@ private final class ReviewDiffContentView: UIView, UIGestureRecognizerDelegate {
 
     let deletions = row.deletions ?? 0
     let additions = row.additions ?? 0
-    let deleteWidth = textWidth("-\(deletions)", font: fileHeaderMetaFont)
-    let addWidth = textWidth("+\(additions)", font: fileHeaderMetaFont)
+    let deleteWidth = textWidth("-\(formatFileHeaderCount(deletions))", font: fileHeaderMetaFont)
+    let addWidth = textWidth("+\(formatFileHeaderCount(additions))", font: fileHeaderMetaFont)
     let countsGap = min(style.fileHeaderCountGap, 4)
     let countsWidth = deleteWidth + countsGap + addWidth
     let countsX = interactiveRects.checkbox.minX - 10 - countsWidth

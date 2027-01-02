@@ -1,3 +1,4 @@
+import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
 import type { PullRequestActor } from "@t3tools/contracts/pullRequest";
@@ -8,6 +9,7 @@ import { View } from "react-native";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import { useDiffColorOverrides } from "../diffs/useDiffColorOverrides";
@@ -86,6 +88,7 @@ export function PullRequestDiffStats(props: {
 }) {
   const textSize = props.compact ? "text-2xs" : "text-xs";
   const diffColors = useDiffColorOverrides();
+  const locale = useFormattingLocale();
   return (
     <View className="shrink-0 flex-row items-center gap-2">
       {!props.compact || props.additions > 0 ? (
@@ -93,7 +96,7 @@ export function PullRequestDiffStats(props: {
           className={cn(textSize, "font-t3-medium tabular-nums text-adaptive-emerald-600-400")}
           style={diffColors && { color: diffColors.addText }}
         >
-          +{props.additions.toLocaleString()}
+          +{formatDiffCount(props.additions, locale)}
         </Text>
       ) : null}
       {!props.compact || props.deletions > 0 ? (
@@ -101,7 +104,7 @@ export function PullRequestDiffStats(props: {
           className={cn(textSize, "font-t3-medium tabular-nums text-danger-foreground")}
           style={diffColors && { color: diffColors.deleteText }}
         >
-          −{props.deletions.toLocaleString()}
+          −{formatDiffCount(props.deletions, locale)}
         </Text>
       ) : null}
     </View>
