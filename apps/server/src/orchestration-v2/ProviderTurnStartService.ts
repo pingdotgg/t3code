@@ -1567,12 +1567,9 @@ export const layer: Layer.Layer<
                     deferringMessageIds.has(source.userMessageId)) ||
                   (source.status === "queued" && isUnsent(handoff))),
             )));
-      const isSideChatHandoff = (handoff: OrchestrationV2ContextHandoff) =>
-        projection.thread.lineage.sideChat === true &&
-        ContextHandoffService.isSideChatContextHandoff(handoff);
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
-          !isSideChatHandoff(handoff) &&
+          !ContextHandoffService.isSideChatContextHandoff(handoff) &&
           !isHeldByNativeSession(handoff) &&
           (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
           isPendingForRun(handoff),
@@ -1582,7 +1579,8 @@ export const layer: Layer.Layer<
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
       // run is a side conversation, so the thread's next turn still gets them.
       const activeSideChatHandoffs = projection.contextHandoffs.filter(
-        (handoff) => isSideChatHandoff(handoff) && handoff.status === "ready",
+        (handoff) =>
+          ContextHandoffService.isSideChatContextHandoff(handoff) && handoff.status === "ready",
       );
       const carriedSideChatHandoffs = activeSideChatHandoffs.filter(
         (handoff) => handoff.delivery === undefined && isPendingForRun(handoff, true),

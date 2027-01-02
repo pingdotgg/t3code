@@ -11963,8 +11963,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     // The first side-chat send takes a one-time digest of the parent's progress.
+    // Only a side chat can lack a source run, which tells one detached from a deleted parent.
     const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+      pendingForkTransfer !== undefined &&
+      (projection.thread.lineage.sideChat === true ||
+        pendingForkTransfer.sourcePoint.runId === undefined);
     if (sideChatFork)
       yield* eventSink
         .flushProviderEvents([pendingForkTransfer.sourceThreadId])

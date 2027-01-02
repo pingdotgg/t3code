@@ -6685,6 +6685,19 @@ it.layer(layerScratchPromotionTest)("turning a No project thread into a project"
       const stranded = yield* shellOf(threadId);
       assert.isDefined(stranded);
       assert.isTrue(isListedThreadLineage(stranded!.lineage));
+      // Without the parent's history, and still able to take its first message.
+      assert.isNull(stranded!.forkedFrom);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("side-recovery-send"),
+        threadId,
+        messageId: MessageId.make("side-recovery-send"),
+        text: "Continue",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "web",
+        dispatchMode: { type: "start_immediately" },
+      });
     }).pipe(Effect.scoped),
   );
 

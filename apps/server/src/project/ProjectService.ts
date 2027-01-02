@@ -941,6 +941,33 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // A side chat the user moved out of a lost folder outlives its parent, so it becomes a thread of
+  // its own. It drops the fork point too, which would show the parent's history in it, and keeps
+  // its root, by which its own subagents are found.
+  const detachSideChat = Effect.fn("ProjectService.detachSideChat")(function* (threadId: ThreadId) {
+    const thread = yield* threadProjections.getThread(threadId);
+    if (thread.deletedAt !== null || thread.lineage.sideChat !== true) return;
+    yield* eventSink.write({
+      events: [
+        {
+          id: yield* idAllocator.allocate.event({ threadId }),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            ...thread,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: thread.lineage.rootThreadId,
+            },
+            forkedFrom: null,
+          },
+        },
+      ],
+    });
+  });
+
   // Subagents in other projects, or started after removal listed this project's threads, go with
   // their parent as when it is deleted alone. They go first, so a retry finds the rest through
   // the parent. `claimed` starts as the listed threads, which have turns of their own. The caller
@@ -949,11 +976,18 @@ export const make = Effect.gen(function* () {
     input: ProjectDeleteInput,
     parentId: ThreadId,
     claimed: Set<ThreadId>,
-  ): Effect.fn.Return<void, Effect.Error<ReturnType<typeof deleteChildThread>>> {
+  ): Effect.fn.Return<
+    void,
+    Effect.Error<ReturnType<typeof deleteChildThread> | ReturnType<typeof detachSideChat>>
+  > {
     for (const child of yield* threadProjections.listLiveNestedThreads(parentId)) {
       if (child.parentThreadId !== parentId || claimed.has(child.threadId)) continue;
-      // A side chat the user moved out of a lost folder stays, with its own subagents.
-      if (child.sideChat) continue;
+      if (child.sideChat) {
+        if (child.projectId !== input.projectId) {
+          yield* threadCommands.withLock(child.threadId, detachSideChat(child.threadId));
+        }
+        continue;
+      }
       claimed.add(child.threadId);
       yield* threadCommands.withLock(
         child.threadId,
