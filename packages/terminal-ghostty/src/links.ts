@@ -36,7 +36,8 @@ const URL_PATTERN = new RegExp(
   String.raw`https?://(?:[${WORD}\-.~:/?#@!$&*+,;=%]|\([^\s()]*\)|\[[^\s[\]]*\])+(?<![.,:;!?*])`,
   "giu",
 );
-const FILE_URL_PATTERN = /file:\/\/(?:[^\s"'`<>()]|\([^\s"'`<>()]*\))+(?<![.,:;!?*])/giu;
+// Parentheses belong to a folder name such as `(app)`; the ones in `a.ts(3,7)` hold a position.
+const FILE_URL_PATTERN = /file:\/\/(?:[^\s"'`<>()]|\([^\s"'`<>()]*\)(?=\/))+(?<![.,:;!?*])/giu;
 
 const FIRST_CHAR = String.raw`[${WORD}.~@$+\-]`;
 const TOKEN_START = String.raw`(?<![${WORD}.~@$+\-/\\])`;
