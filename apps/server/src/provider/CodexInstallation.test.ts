@@ -329,15 +329,33 @@ it.effect("re-probes an npm bin symlink after a restart only when its payload ch
 
 it.effect("rechecks compatibility after the local executable is replaced", () =>
   Effect.gen(function* () {
-    const h = yield* makeHarness({ local: { version: "0.156.1" } });
+    const h = yield* makeHarness({
+      local: { version: "0.156.0" },
+      options: { deferDiscovery: true },
+    });
+    const listening = yield* Deferred.make<void>();
+    const passive = yield* h.installation.passiveChanges.pipe(
+      Stream.map((state) => state.installedVersion),
+      Stream.changes,
+      Stream.tap(() => Deferred.succeed(listening, undefined)),
+      Stream.take(2),
+      Stream.runCollect,
+      Effect.forkChild,
+    );
     expect((yield* h.installation.resolve()).source).toBe("local");
+    yield* Deferred.await(listening);
     yield* h.fs.remove(h.localBinaryPath);
     yield* h.fs.writeFileString(h.localBinaryPath, "#!/bin/sh\nprintf 'codex-cli 0.128.9\\n'\n", {
       mode: 0o755,
     });
     yield* h.installation.start;
     expect((yield* terminalState(h.installation)).phase).toBe("succeeded");
-    expect((yield* h.installation.resolve()).source).toBe("managed");
+    expect(yield* h.installation.resolve()).toMatchObject({
+      source: "managed",
+      version: "0.156.1",
+    });
+    // The server refreshes provider snapshots from this one subscription for as long as it runs.
+    expect(yield* Fiber.join(passive)).toEqual(["0.156.0", "0.156.1"]);
     expect(h.downloads()).toBe(1);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
@@ -416,6 +434,7 @@ it.effect(
 const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* (
   version: string,
   options?: Partial<CodexInstallation.CodexInstallationOptions>,
+  manifestCurrent?: Effect.Effect<ModelManifest.ModelManifestData>,
 ) {
   const { installation, fs, baseDir } = yield* makeHarness();
   yield* installation.start;
@@ -434,7 +453,11 @@ const restartOnOlderInstall = Effect.fn("test.restartOnOlderInstall")(function* 
     `${installation.managedDirectory}/active.json`,
     JSON.stringify({ version }),
   );
-  return yield* makeHarness({ baseDir, ...(options ? { options } : {}) });
+  return yield* makeHarness({
+    baseDir,
+    ...(options ? { options } : {}),
+    ...(manifestCurrent ? { manifestCurrent } : {}),
+  });
 });
 
 it.effect("requires an update before running an older activated managed installation", () =>
@@ -458,6 +481,33 @@ it.effect("updates an older supported managed installation to the pinned release
     expect(updated.phase).toBe("succeeded");
     expect(updated.operationId).not.toBeNull();
     expect((yield* restarted.installation.resolve()).version).toBe("0.156.1");
+    expect(restarted.downloads()).toBe(1);
+  }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
+
+it.effect("starts a session and the startup update when the session arrives mid-check", () =>
+  Effect.gen(function* () {
+    const checking = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const restarted = yield* restartOnOlderInstall(
+      "0.156.0",
+      { deferDiscovery: true },
+      // Discovery reads the manifest right before it starts the update.
+      Deferred.succeed(checking, undefined).pipe(
+        Effect.andThen(Deferred.await(release)),
+        Effect.as(ModelManifest.BUNDLED_MODEL_MANIFEST),
+      ),
+    );
+    yield* Deferred.await(checking);
+    const session = yield* restarted.installation
+      .acquire()
+      .pipe(Effect.forkChild({ startImmediately: true }));
+    yield* Deferred.succeed(release, undefined);
+    expect((yield* Fiber.join(session)).source).toBe("managed");
+    expect(yield* terminalState(restarted.installation)).toMatchObject({
+      phase: "succeeded",
+      installedVersion: "0.156.1",
+    });
     expect(restarted.downloads()).toBe(1);
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
