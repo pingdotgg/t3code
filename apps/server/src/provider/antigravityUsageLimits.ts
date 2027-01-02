@@ -267,6 +267,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
         extendEnv: false,
         shell: resolved.shell,
         stdin: "ignore",
+        // Escalate past SIGTERM so a hung agy cannot hold the read open past its timeout.
+        forceKillAfter: "1 second",
       }),
     );
     const [stdout, stderr, exitCode] = yield* Effect.all(

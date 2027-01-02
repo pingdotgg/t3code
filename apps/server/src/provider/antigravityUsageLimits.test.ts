@@ -2,9 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
@@ -168,6 +172,29 @@ describe("Antigravity usage limits", () => {
         expect(result.windows).toEqual([]);
         expect(result.unavailable?.message).toContain("Sign in");
       }).pipe(Effect.scoped),
+    );
+
+    it.effect("returns after the timeout when agy ignores SIGTERM", () =>
+      Effect.gen(function* () {
+        if (yield* HostProcess.isWindows) return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-usage-signal-" });
+        const ready = path.join(dir, "ready");
+        const outlived = path.join(dir, "outlived");
+        yield* spawner.exitCode(ChildProcess.make("mkfifo", [ready]));
+        const usage = yield* probeWith({
+          script: `trap '' TERM\necho > ${shellQuote(ready)}\nsleep 10\necho > ${shellQuote(outlived)}`,
+        });
+        const reading = yield* usage.probe.pipe(Effect.forkChild);
+        // Blocks until the fake agy has set its trap.
+        yield* fs.readFileString(ready);
+        yield* TestClock.adjust("1 minute");
+        expect((yield* Fiber.join(reading)).unavailable?.reason).toBe("probeFailed");
+        // Without a forced kill the read returns only once agy exits by itself.
+        expect(yield* fs.exists(outlived)).toBe(false);
+      }),
     );
 
     it.effect("requires sign-in without probing the user's home when no profile token exists", () =>
