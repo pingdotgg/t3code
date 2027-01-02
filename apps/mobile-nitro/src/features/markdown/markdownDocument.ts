@@ -25,7 +25,10 @@ import {
   markdownWithNativeAutolinks as wrapNativeAutolinks,
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
-import { markdownWithProseFileLinks } from "@t3tools/shared/markdownProseFileLinks";
+import {
+  linkProseFilePaths,
+  markdownWithProseFileLinks,
+} from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
 
 import { messageLinkTarget } from "../thread/messageLinks.ts";
@@ -254,15 +257,11 @@ function multilineFileLinks(
 let unchangedProse: string | undefined;
 
 function prepareProseFileLinks(text: string, windowsDrivePaths?: boolean): string {
-  const linked = markdownWithProseFileLinks(text, windowsDrivePaths);
-  // Link targets enable drive paths. Both C:\ and file:///C%3A/ need a colon before a slash.
+  const { markdown, mayHaveSkippedDrivePaths } = linkProseFilePaths(text, windowsDrivePaths);
+  // Link targets always enable drive paths, even on hosts that leave them as prose.
   unchangedProse =
-    text.length <= 64 * 1024 &&
-    linked === text &&
-    (windowsDrivePaths !== false || !/:[\\/]/.test(text))
-      ? text
-      : undefined;
-  return linked;
+    text.length <= 64 * 1024 && markdown === text && !mayHaveSkippedDrivePaths ? text : undefined;
+  return markdown;
 }
 
 /** Destinations and inline code spans the renderer links, as it will see their URLs. */

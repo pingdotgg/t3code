@@ -495,6 +495,7 @@ function DraftHeroProjectPicker({
                 <SharedTooltipTrigger
                   render={<span className="min-w-0 flex-1 text-sm" />}
                   label={label}
+                  clickThrough
                 >
                   <DraftProjectName value={label} />
                 </SharedTooltipTrigger>

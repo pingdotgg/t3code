@@ -53,8 +53,13 @@ function useSaveWrites() {
     reportFailure: true,
   });
   return (targets: readonly ScopedMobileSettingsTarget[], plan: SettingsPlan) =>
-    saveScopedWrites(targets, plan, queueSettingsSave, (environmentId, patch) =>
-      updateSettings({ environmentId, input: { patch } }),
+    saveScopedWrites(
+      targets,
+      plan,
+      queueSettingsSave,
+      appAtomRegistry,
+      serverEnvironment.settingsValueAtom,
+      (environmentId, patch) => updateSettings({ environmentId, input: { patch } }),
     );
 }
 

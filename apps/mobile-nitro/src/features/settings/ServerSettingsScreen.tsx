@@ -63,7 +63,7 @@ import {
   SettingsFilterBar,
   useSettingsScopeFilter,
 } from "./EnvironmentPicker.tsx";
-import { type KeepsSetting, ModelSettingRow } from "./ModelSettingRow.tsx";
+import { ModelSettingRow } from "./ModelSettingRow.tsx";
 import {
   clampAutoSettleDays,
   managedSettingReason,
@@ -328,7 +328,6 @@ export function ServerSettingsScreen() {
   const queuedPatch = useRef<{
     readonly key: string;
     readonly patch: ServerSettingsPatch;
-    readonly keeps?: KeepsSetting | undefined;
     readonly settle: (saved: boolean) => void;
   } | null>(null);
 
@@ -364,8 +363,7 @@ export function ServerSettingsScreen() {
     return failure === null;
   };
 
-  /** Saves to every target but the ones `keeps` picks out, and resolves whether all of it saved. */
-  const write = async (patch: ServerSettingsPatch, keeps?: KeepsSetting): Promise<boolean> => {
+  const write = async (patch: ServerSettingsPatch): Promise<boolean> => {
     if (writeInFlight.current) {
       const queued = queuedPatch.current;
       const joins = queued?.key === targetsKey;
@@ -374,7 +372,6 @@ export function ServerSettingsScreen() {
         queuedPatch.current = {
           key: targetsKey,
           patch: joins ? { ...queued.patch, ...patch } : patch,
-          keeps,
           settle: (saved) => {
             if (joins) queued.settle(saved);
             resolve(saved);
@@ -391,16 +388,12 @@ export function ServerSettingsScreen() {
       return false;
     }
     const plan = (current: typeof targets) =>
-      planServerSettingsWrites(
-        keeps === undefined ? current : current.filter((target) => !keeps(target)),
-        projectSelected,
-        patch,
-      );
+      planServerSettingsWrites(current, projectSelected, patch);
     return executeWrites(plan, () => {
       const queued = queuedPatch.current;
       queuedPatch.current = null;
       if (queued?.key === targetsKey) {
-        void write({ ...patch, ...queued.patch }, queued.keeps).then(queued.settle);
+        void write({ ...patch, ...queued.patch }).then(queued.settle);
       } else queued?.settle(false);
     });
   };
@@ -611,7 +604,15 @@ export function ServerSettingsScreen() {
       label={label}
       targets={displayTargets}
       disabled={disabledFor(setting)}
-      onChange={write}
+      onChange={(patch, keeps) => {
+        // Not through `write`: the row stays open to the next pick while this one saves, and
+        // each pick is shown from the moment it is made.
+        if (disabledFor(setting)) return;
+        void settingsPage.write(
+          patch,
+          targets.filter((target) => !keeps?.(target)),
+        );
+      }}
     />
   );
   const textRow = (setting: TextSettingKey, icon: string) => (
