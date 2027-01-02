@@ -1,4 +1,5 @@
 import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
+import type { SnoozeClockThread } from "@t3tools/client-runtime/state/thread-settled";
 import { useState } from "react";
 
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
@@ -9,9 +10,7 @@ import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
  * instead of on the next minute tick. Waking on every snoozed thread, not just
  * the ones the list shows as snoozed, only costs an extra render.
  */
-export function useThreadListNow(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
-): string {
+export function useThreadListNow(threads: ReadonlyArray<SnoozeClockThread>): string {
   const minuteMs = useNowMinuteMs();
   // The latest time returned. The next wake is searched after it, not after
   // the floored minute, so a second snooze expiring later in the same minute

@@ -268,6 +268,14 @@ function outlivedBeforeStart(
 
 const LIMIT_RESUME_GRACE_MS = 60_000;
 
+export function limitResumeDeadlineMs(
+  recovery: Pick<OrchestrationV2LimitRecovery, "resetAt" | "autoResume"> | null | undefined,
+): number | null {
+  if (recovery?.autoResume !== true) return null;
+  const resetMs = Date.parse(recovery.resetAt);
+  return Number.isFinite(resetMs) ? resetMs + LIMIT_RESUME_GRACE_MS : null;
+}
+
 export function limitResumePending(
   thread: {
     readonly lastErrorClass?: unknown;
@@ -279,11 +287,11 @@ export function limitResumePending(
   },
   nowMs: number,
 ): boolean {
-  const recovery = thread.limitRecovery;
+  const deadlineMs = limitResumeDeadlineMs(thread.limitRecovery);
   return (
     thread.lastErrorClass === "usage_limit" &&
-    recovery?.autoResume === true &&
-    recovery.runId === thread.latestRunId &&
-    nowMs < Date.parse(recovery.resetAt) + LIMIT_RESUME_GRACE_MS
+    deadlineMs !== null &&
+    thread.limitRecovery?.runId === thread.latestRunId &&
+    nowMs < deadlineMs
   );
 }

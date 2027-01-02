@@ -7,7 +7,10 @@ import {
   type SnoozePresetSetting,
   type TimestampFormat,
 } from "@t3tools/contracts/settings";
-import { limitResumePending } from "@t3tools/shared/orchestrationV2ThreadError";
+import {
+  limitResumeDeadlineMs,
+  limitResumePending,
+} from "@t3tools/shared/orchestrationV2ThreadError";
 
 import { toAsciiDecimal } from "../asciiDigits.ts";
 import { clockOptions, getClockFormat } from "../clockFormat.ts";
@@ -93,6 +96,17 @@ export interface ThreadSnoozeShell extends QueuedThreadShell {
   readonly pendingUserInputAt?: string | null;
   readonly pendingSubagentRequest?: PendingSubagentRequest | null;
   readonly pendingGuestMessageCount?: number;
+}
+
+export type SnoozeClockThread = Partial<Pick<ThreadSnoozeShell, "snoozedUntil" | "limitRecovery">>;
+
+export function snoozeDeadlinesMs(thread: SnoozeClockThread | null): number[] {
+  if (thread?.snoozedUntil == null) return [];
+  const resumeDeadlineMs = limitResumeDeadlineMs(thread.limitRecovery);
+  return [
+    Date.parse(thread.snoozedUntil),
+    ...(resumeDeadlineMs === null ? [] : [resumeDeadlineMs]),
+  ].filter(Number.isFinite);
 }
 
 function pendingQuestionAt(shell: ThreadSnoozeShell): string | null {

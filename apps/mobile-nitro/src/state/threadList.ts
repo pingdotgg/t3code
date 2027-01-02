@@ -9,6 +9,7 @@ import {
   createEnvironmentShellSummaryAtom,
 } from "@t3tools/client-runtime/state/shell";
 import { nextSnoozeWakeAfter } from "@t3tools/client-runtime/state/thread-list";
+import type { SnoozeClockThread } from "@t3tools/client-runtime/state/thread-settled";
 import { createThreadListEnvironmentsAtom } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   createThreadSearchResultsAtomFamily,
@@ -320,7 +321,7 @@ export function useNowAfter(deadlineMs: number | null): number {
  * the moment a snooze expires, so rows re-partition on time.
  */
 export function useThreadListNow(
-  threads: ReadonlyArray<{ readonly snoozedUntil?: string | null }>,
+  threads: ReadonlyArray<SnoozeClockThread>,
   /** A covered list keeps its minute and reads the current one when it shows again. */
   visible = true,
 ): string {

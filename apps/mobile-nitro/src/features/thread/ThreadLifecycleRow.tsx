@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-settled";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { limitResumeDeadlineMs } from "@t3tools/shared/orchestrationV2ThreadError";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -60,7 +61,13 @@ export function useThreadLifecycle(threadRef: ScopedThreadRef): ThreadLifecycle 
   const wakeMs = useAtomValue(shellAtom, (shell) =>
     shell?.snoozedUntil ? Date.parse(shell.snoozedUntil) : Number.NaN,
   );
-  const nowMs = useNowAfter(Number.isNaN(wakeMs) ? null : wakeMs);
+  const resumeDeadlineMs = useAtomValue(shellAtom, (shell) =>
+    limitResumeDeadlineMs(shell?.limitRecovery),
+  );
+  const nowMs = Math.max(
+    useNowAfter(Number.isNaN(wakeMs) ? null : wakeMs),
+    useNowAfter(resumeDeadlineMs),
+  );
   const configLoaded = useAtomValue(environmentServerConfigsAtom, (configs) =>
     configs.has(threadRef.environmentId),
   );
