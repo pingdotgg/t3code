@@ -440,12 +440,19 @@ const serveTunnelledPeer = Effect.gen(function* () {
     ),
   ).layer;
   const plain: Array<string> = [];
+  /** Runs while the peer holds back its answer to the next descriptor read. */
+  const meanwhile = { nextProbe: Effect.void };
   const recordPlain = HttpRouter.middleware(
     (httpEffect) =>
       Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const socket = NodeHttpServerRequest.toIncomingMessage(request).socket;
         if (tunnelOrigin(socket) === undefined) plain.push(request.url);
+        if (request.url.includes("/.well-known/t3/environment")) {
+          const during = meanwhile.nextProbe;
+          meanwhile.nextProbe = Effect.void;
+          yield* during;
+        }
         return yield* httpEffect;
       }),
     { global: true },
@@ -460,7 +467,17 @@ const serveTunnelledPeer = Effect.gen(function* () {
   const client = Context.get(context, PeerMcpClient.PeerMcpClient);
   const isPublic = (url: string) =>
     url.startsWith("/.well-known/t3/environment") || url.startsWith("/api/e2e/tunnel");
-  return { b, box, hostPin: identity.pin, otherPin, plain, links, client, isPublic };
+  return {
+    meanwhile,
+    b,
+    box,
+    hostPin: identity.pin,
+    otherPin,
+    plain,
+    links,
+    client,
+    isPublic,
+  };
 }).pipe(Effect.provide(NodeCrypto.layer));
 
 it.effect(
@@ -515,7 +532,8 @@ it.effect(
 it.effect("reaches a peer without a key directly until it offers one, and never again after", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { b, box, hostPin, plain, links, client, isPublic } = yield* serveTunnelledPeer;
+      const { b, box, hostPin, plain, links, client, isPublic, meanwhile } =
+        yield* serveTunnelledPeer;
       const offer = (e2eeTunnelPin?: string) =>
         Ref.update(b.descriptor, ({ e2eeTunnelPin: _, ...rest }) => ({
           ...rest,
@@ -535,6 +553,15 @@ it.effect("reaches a peer without a key directly until it offers one, and never 
       yield* probe;
       const before = sentInPlain();
       expect(before).toBeGreaterThan(0);
+
+      // A call that is not shown the key sends nothing once another call pinned it meanwhile.
+      meanwhile.nextProbe = offer(hostPin).pipe(
+        Effect.andThen(links.resolve(box.environmentId)),
+        Effect.andThen(offer()),
+        Effect.orDie,
+      );
+      const overtaken = yield* Effect.flip(links.resolve(box.environmentId));
+      expect(overtaken.message).toContain("just pinned for this link");
 
       // The peer updates. The same link moves into its tunnel.
       yield* offer(hostPin);

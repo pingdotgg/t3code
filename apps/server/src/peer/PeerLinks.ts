@@ -1070,18 +1070,22 @@ const make = Effect.gen(function* () {
       }
       const pin = yield* pinFor(row.value.e2ee_pin, peer);
       const dialUrl = yield* dialFor(url, pin);
-      // A link made before tunnels pins the first key that proves itself. Two first uses can
-      // race with different keys; only the one that was pinned may carry the token.
-      if (row.value.e2ee_pin === null && pin !== null) {
-        const [pinned] = yield* sql<{ readonly e2ee_pin: string | null }>`
-          UPDATE peer_environment_links SET e2ee_pin = COALESCE(e2ee_pin, ${pin})
-          WHERE environment_id = ${environmentId}
-          RETURNING e2ee_pin
-        `.pipe(Effect.catch(failStorage));
-        if (pinned?.e2ee_pin !== pin) {
+      // A link made before tunnels pins the first key that proves itself. Two first uses can race
+      // with different keys, or with the key hidden from one; only the pinned one may carry the token.
+      if (row.value.e2ee_pin === null) {
+        const pinned =
+          pin === null
+            ? Option.getOrUndefined(yield* readRow(environmentId))
+            : (yield* sql<{ readonly e2ee_pin: string | null }>`
+                UPDATE peer_environment_links SET e2ee_pin = COALESCE(e2ee_pin, ${pin})
+                WHERE environment_id = ${environmentId}
+                RETURNING e2ee_pin
+              `.pipe(Effect.catch(failStorage)))[0];
+        if (pinned === undefined) return yield* notLinked;
+        if (pinned.e2ee_pin !== pin) {
           return yield* new PeerLinkError({
             reason: "unreachable",
-            message: `${peer.label} answered with a different encryption key than the one just pinned for this link. Nothing was sent.`,
+            message: `${peer.label} did not answer with the encryption key just pinned for this link. Nothing was sent.`,
           });
         }
       }
