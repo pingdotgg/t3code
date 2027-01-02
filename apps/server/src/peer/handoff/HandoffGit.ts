@@ -1320,12 +1320,17 @@ const make = Effect.gen(function* () {
         ),
       );
       // `add --all` skips ignored paths that HEAD lacks, even when the user force-added them.
-      // A directory now at a force-added path would pull in every ignored file beneath it.
       const onDisk = yield* Effect.filter(forceAdded, (entry) =>
-        fileSystem.stat(path.join(topLevel, entry)).pipe(
-          Effect.map((info) => info.type !== "Directory"),
-          Effect.orElseSucceed(() => false),
-        ),
+        Effect.gen(function* () {
+          // Git accepts a symlink as the leaf but rejects paths through one.
+          let parent = topLevel;
+          for (const segment of entry.split("/").slice(0, -1)) {
+            parent = path.join(parent, segment);
+            if ((yield* fileSystem.lstat(parent)).type !== "Directory") return false;
+          }
+          // A directory now at a force-added path would pull in every ignored file beneath it.
+          return (yield* fileSystem.lstat(path.join(topLevel, entry))).type !== "Directory";
+        }).pipe(Effect.orElseSucceed(() => false)),
       );
       if (onDisk.length > 0) {
         yield* fileSystem
