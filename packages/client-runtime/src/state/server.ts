@@ -1850,10 +1850,14 @@ export function createServerEnvironmentAtoms<R, E>(
     scheduledTaskWebhookDeliveries: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:scheduled-task:webhook-deliveries",
       tag: WS_METHODS.scheduledTasksListWebhookDeliveries,
+      // Requests arrive while the dialog is closed, and nothing announces them.
+      staleTimeMs: 0,
     }),
     scheduledTaskWebhookDelivery: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:scheduled-task:webhook-delivery",
       tag: WS_METHODS.scheduledTasksGetWebhookDelivery,
+      // A request that waits for its window gets its outcome later.
+      staleTimeMs: 0,
     }),
     workflowsLive,
     workflowsLiveAcross,

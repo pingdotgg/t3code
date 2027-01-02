@@ -1,9 +1,10 @@
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { PreviewEvent } from "@t3tools/contracts/preview";
 import type { ReviewDiffPreviewInput, ReviewDiffPreviewResult } from "@t3tools/contracts/review";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import { ScheduledTaskWebhookDeliveryId } from "@t3tools/contracts/scheduledTask";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import {
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
@@ -44,6 +45,7 @@ import type * as RpcSession from "../rpc/session.ts";
 import { createReviewEnvironmentAtoms } from "./review.ts";
 import { createPreviewEnvironmentAtoms } from "./preview.ts";
 import type { QueryPersistence } from "./queryPersistence.ts";
+import { createServerEnvironmentAtoms } from "./server.ts";
 import { createTerminalEnvironmentAtoms } from "./terminal.ts";
 import {
   atomCommandFailureMessage,
@@ -2483,6 +2485,51 @@ describe("environment query lifecycle", () => {
       expect(yield* remount).toBe("after edit");
       expect(yield* readEnvironmentQuery(registry, sidebar)).toBe("after edit");
       expect(fetches).toBe(2);
+    }),
+  );
+
+  it.effect("reads webhook deliveries again each time they are opened", () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      let outcome = "coalesced";
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, {
+        rpcSession: {
+          client: {
+            [WS_METHODS.scheduledTasksListWebhookDeliveries]: () =>
+              Effect.sync(() => ({ deliveries: [{ outcome }] })),
+            [WS_METHODS.scheduledTasksGetWebhookDelivery]: () =>
+              Effect.sync(() => ({ delivery: { outcome } })),
+          },
+        } as unknown as RpcSession.RpcSession,
+      });
+      const server = createServerEnvironmentAtoms<never, never>(harness.runtime as never, {
+        initialConfigValueAtom: () => Atom.make(null),
+      });
+      const registry = AtomRegistry.make();
+      yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
+      const { environmentId } = QUERY_ENVIRONMENT;
+      const id = ScheduledTaskId.make("task");
+      const deliveryId = ScheduledTaskWebhookDeliveryId.make("delivery");
+      const list = server.scheduledTaskWebhookDeliveries({ environmentId, input: { id } });
+      const one = server.scheduledTaskWebhookDelivery({
+        environmentId,
+        input: { id, deliveryId },
+      });
+      const open = Effect.gen(function* () {
+        const unmounts = [registry.mount(list), registry.mount(one)];
+        yield* Effect.yieldNow;
+        const { deliveries } = yield* readEnvironmentQuery(registry, list);
+        const { delivery } = yield* readEnvironmentQuery(registry, one);
+        for (const unmount of unmounts) unmount();
+        yield* Effect.yieldNow;
+        return [deliveries[0]?.outcome, delivery.outcome];
+      });
+
+      expect(yield* open).toEqual(["coalesced", "coalesced"]);
+      outcome = "accepted";
+      now = 1_000;
+      expect(yield* open).toEqual(["accepted", "accepted"]);
     }),
   );
 });
