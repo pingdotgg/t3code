@@ -91,6 +91,7 @@ import {
   captainCounts,
   captainCountsText,
   captainRowLine,
+  captainRowNeeds,
   captainRowStatus,
   captainWork,
   type CaptainWorker,
@@ -1232,19 +1233,28 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const { status, workingSince } = isCaptain
     ? captainRowStatus(resolvedStatus.status, thread, work)
     : { status: resolvedStatus.status, workingSince: null };
+  const needs = isCaptain ? captainRowNeeds(thread, captainNeeds, status, messages) : null;
   const topStatus =
-    status === resolvedStatus.status
-      ? resolvedStatus.topStatus
-      : resolveThreadStatusPresentation(gt, {
-          status,
-          goal: false,
-          woke: false,
-          unread: false,
-        });
+    needs !== null
+      ? { label: needs.label, icon: "input" as const, className: "text-warning-foreground" }
+      : status === resolvedStatus.status
+        ? resolvedStatus.topStatus
+        : resolveThreadStatusPresentation(gt, {
+            status,
+            goal: false,
+            woke: false,
+            unread: false,
+          });
   // One-line rows have no room for it; their hover card has the status.
   const captainLine =
     isCaptainCard || (isCaptain && (variant === "folder-multiline" || variant === "outline"))
-      ? captainRowLine(thread, captainNeeds, messages)
+      ? captainRowLine(
+          thread,
+          captainNeeds,
+          // An outline row shows the status as an icon alone, and these show something else there.
+          needs !== null && variant !== "outline" && !pendingSync && variantAction !== "unsnooze",
+          messages,
+        )
       : null;
   const captainThreads = isCaptain ? captainCounts(thread, captainNeeds) : null;
   const captainCountsLabel = captainThreads ? captainCountsText(captainThreads, messages) : null;
@@ -1519,7 +1529,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel:
-      [pendingSync ? gt`Pending` : topStatus?.label, captainLine?.text]
+      (needs === null || pendingSync
+        ? [pendingSync ? gt`Pending` : topStatus?.label, captainLine?.text]
+        : [needs.spoken, thread.captain?.status]
+      )
         .filter(Boolean)
         .join(", ") || null,
     projectDisplayName: props.projectDisplayName,

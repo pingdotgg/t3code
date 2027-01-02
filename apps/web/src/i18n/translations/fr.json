@@ -13363,6 +13363,7 @@
   "12b67c94ee91927f": "Vérifie un fil",
   "1e62ea68cb8cf5e3": "Arrête un fil",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " fil en cours"], "other": [["count"], " fils en cours"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Vous attend", "other": [["count"], " vous attendent"] }]],
   "ff51aeec265dfb4d": ["Associer ", ["source"], " à ", ["target"], " ?"],
   "20faa5a7b9fb8c6b": [
     "Ce capitaine s’exécute sur ",

@@ -8617,6 +8617,7 @@
   "4f1819c14a3f6d80": "Te necesita",
   "665b9889b01ecdbf": "Quitar del capitán",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " hilo en curso"], "other": [["count"], " hilos en curso"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Te necesita", "other": [["count"], " te necesitan"] }]],
   "ff51aeec265dfb4d": ["¿Vincular ", ["source"], " con ", ["target"], "?"],
   "20faa5a7b9fb8c6b": [
     "Este capitán se ejecuta en ",

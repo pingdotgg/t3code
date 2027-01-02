@@ -974,17 +974,50 @@ export function captainRowStatus(
   return { status: own ? status : "working", workingSince };
 }
 
-/** The line under a captain's title on a phone: its own words, else what its threads are doing. */
+/**
+ * What a captain's row says while something waits for the user: how much, in place of what one of
+ * its threads happens to need. `spoken` is the whole sentence, for screen readers. Null when
+ * nothing waits.
+ */
+export function captainRowNeeds(
+  captain: Parameters<typeof captainCounts>[0],
+  needsYou: ReadonlyArray<EnvironmentThreadShell>,
+  status: ThreadListStatus,
+  resolve: M,
+): { readonly label: string; readonly spoken: string } | null {
+  if (status !== "approval" && status !== "input" && status !== "action") return null;
+  const counts = captainCounts(captain, needsYou);
+  const count = counts.needsYou + (counts.asks ? 1 : 0);
+  const spoken = captainCountsText(counts, resolve);
+  if (count === 0 || spoken === null) return null;
+  return {
+    label: resolve(
+      msg({
+        context: "thread status: things in a captain's threads that wait for the user",
+      })`${plural({ count }, { one: part`Needs you`, other: part`${{ count }} need you` })}`,
+    ),
+    spoken,
+  };
+}
+
+/**
+ * The line under a captain's title: its own words, else what its threads are doing. Beside a status
+ * that already says what needs the user, it leaves that out.
+ */
 export function captainRowLine(
   captain: Parameters<typeof captainCounts>[0] & Pick<EnvironmentThreadShell, "captain">,
   needsYou: ReadonlyArray<EnvironmentThreadShell>,
+  statusSaysNeeds: boolean,
   resolve: M,
 ): { readonly text: string; readonly working: number } | null {
   if (!captain.captain) return null;
   const counts = captainCounts(captain, needsYou);
   const { status } = captain.captain;
   if (status !== undefined) return { text: status, working: counts.working };
-  const text = captainCountsText(counts, resolve);
+  const text = captainCountsText(
+    statusSaysNeeds ? { asks: false, needsYou: 0, working: counts.working } : counts,
+    resolve,
+  );
   return text === null ? null : { text, working: 0 };
 }
 

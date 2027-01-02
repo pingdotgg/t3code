@@ -8633,6 +8633,7 @@
   "4f1819c14a3f6d80": "対応が必要",
   "665b9889b01ecdbf": "キャプテンから外す",
   "0a6db18e8078b3ff": [["count", "plural", { "other": [["count"], " 件のスレッドが作業中"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "対応待ち", "other": [["count"], "件が対応待ち"] }]],
   "ff51aeec265dfb4d": [["source"], " を ", ["target"], " にリンクしますか？"],
   "20faa5a7b9fb8c6b": [
     "このキャプテンは ",

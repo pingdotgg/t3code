@@ -150,6 +150,7 @@ import {
   captainMoveMenu,
   captainOfMenu,
   captainRowLine,
+  captainRowNeeds,
   captainRowStatus,
   captainsFor,
   linkedCaptainOf,
@@ -334,6 +335,13 @@ function ThreadListDuration(props: {
     </>
   );
 }
+
+/** The look of what a captain's threads need, as the panel and the request card show it. */
+const CAPTAIN_NEEDS_LABEL = {
+  icon: "questionmark.circle.fill",
+  className: "text-warning-foreground",
+  iconTintClassName: "accent-warning-foreground",
+} as const;
 
 /** The status a row with `status` shows, or undefined when it shows none. */
 export function threadRowStatusLabel(
@@ -1673,18 +1681,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   const { status, workingSince } = thread.captain
     ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
     : { status: ownStatus, workingSince: null };
-  const captainLine = captainRowLine(thread, captainNeeds, m);
+  const needs = thread.captain ? captainRowNeeds(thread, captainNeeds, status, m) : null;
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
     ids.has(thread.environmentId),
   );
   const syncing = !props.preview && liveSyncing;
-  const statusEntry = threadRowStatusLabel(status, {
-    goalActive: thread.goal?.status === "active",
-    // A completion read from rows that are still checking in can be old news.
-    unread: isUnread && !syncing,
-  });
+  const statusEntry =
+    needs !== null
+      ? { ...CAPTAIN_NEEDS_LABEL, label: needs.label }
+      : threadRowStatusLabel(status, {
+          goalActive: thread.goal?.status === "active",
+          // A completion read from rows that are still checking in can be old news.
+          unread: isUnread && !syncing,
+        });
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
@@ -1705,6 +1716,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (threads) => threads.has(thread.id),
   );
   const pendingSync = !props.preview && livePendingSync;
+  // Only a card shows its status in words.
+  const captainLine = captainRowLine(
+    thread,
+    captainNeeds,
+    needs !== null && variant === "card" && !pendingSync,
+    m,
+  );
   // Busy rows already fade, and rows that ask for something or wait to send stay clear.
   const syncDimmed = syncing && status === "ready" && !pendingSync;
   const isRegeneratingTitle = thread.titleRegeneration != null;
@@ -1732,7 +1750,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       title: thread.title,
       variant,
       woke: !pendingSync && showsWoke,
-      statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
+      statusLabel: pendingSync ? undefined : (needs?.spoken ?? statusLabel?.label ?? undefined),
       timeLabel,
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
       providerNameLabel,
@@ -1741,7 +1759,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     },
     m,
   );
-  const rowAccessibilityLabel = [baseAccessibilityLabel, captainLine?.text, hostPressure?.title]
+  const rowAccessibilityLabel = [
+    baseAccessibilityLabel,
+    needs === null || pendingSync ? captainLine?.text : thread.captain?.status,
+    hostPressure?.title,
+  ]
     .filter(Boolean)
     .join(", ");
 

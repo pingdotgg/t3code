@@ -14188,6 +14188,7 @@
   "12b67c94ee91927f": "Sprawdza wątek",
   "1e62ea68cb8cf5e3": "Zatrzymuje wątek",
   "0a6db18e8078b3ff": [["count", "plural", { "one": [["count"], " wątek w toku"], "few": [["count"], " wątki w toku"], "many": [["count"], " wątków w toku"], "other": [["count"], " wątku w toku"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "one": "Czeka na ciebie", "few": [["count"], " czekają na ciebie"], "many": [["count"], " czeka na ciebie"], "other": [["count"], " czekają na ciebie"] }]],
   "ff51aeec265dfb4d": ["Powiązać ", ["source"], " z ", ["target"], "?"],
   "20faa5a7b9fb8c6b": [
     "Ten kapitan działa na ",
