@@ -642,6 +642,17 @@ describe("ACP Registry probe", () => {
       expect(requests.filter((request) => request.method === "session/delete")).toEqual([
         expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
       ]);
+
+      // A picked provider the agent no longer offers must not hand the prompt to another one.
+      const refused = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Private text",
+          modelSelection: { instanceId, model, options: [{ id: "provider", value: "lmstudio" }] },
+        })
+        .pipe(Effect.flip);
+      expect(refused.detail).toContain('the provider "lmstudio"');
+      expect(yield* fs.readFileString(requestLogPath)).not.toContain("Private text");
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
