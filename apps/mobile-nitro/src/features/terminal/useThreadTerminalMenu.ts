@@ -1,6 +1,17 @@
 import { useAtomValue } from "@effect/atom-react";
-import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  runAtomCommand,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  AuthOrchestrationReadScope,
+  AuthTerminalOperateScope,
+  AuthTerminalReadScope,
+} from "@t3tools/contracts/auth";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { DiscoveredLocalServer } from "@t3tools/contracts/preview";
 import type { ProjectScript } from "@t3tools/contracts/project";
 import {
   projectScriptCwd,
@@ -9,11 +20,18 @@ import {
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { msg } from "gt-i18n";
 import type { StackNavigationProp } from "nitro-ui-navigation";
+import { useState } from "react";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
+import { environmentPresentations } from "../../state/environments.ts";
+import { previewEnvironment } from "../../state/preview.ts";
+import { appAtomRegistry } from "../../state/registry.ts";
 import {
   readEnvironmentScope,
   serverEnvironment,
@@ -26,7 +44,7 @@ import {
   projectAtomOrNone,
 } from "../../state/threads.ts";
 import type { MenuItem } from "../../ui/NavigationBar.tsx";
-import { msg } from "gt-i18n";
+import { showAlert } from "../../ui/uikit.ts";
 import {
   resolvePreferredThreadWorktreePath,
   stagePendingTerminalLaunch,
@@ -39,6 +57,8 @@ import {
   projectScriptMenuIcon,
   resolveProjectScriptTerminalId,
 } from "./terminalMenu.ts";
+
+const NO_SERVERS = Atom.make(AsyncResult.initial<never, never>(false));
 
 /**
  * apps/mobile's thread Terminal menu (threadTerminalMenu): the thread's live shells and a new one
@@ -61,10 +81,49 @@ export function useThreadTerminalMenu(input: {
   const project = useAtomValue(
     projectAtomOrNone(environmentId, shell?.projectId ?? thread?.projection.thread.projectId),
   );
-  const settings = useAtomValue(serverEnvironment.configValueAtom(environmentId))?.settings;
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const settings = config?.settings;
   const { sessions } = useKnownTerminalSessions({ environmentId, threadId });
   const workspaceRoot = project?.workspaceRoot ?? null;
-  if (workspaceRoot === null || project === null || (!canRead && !canOperate)) return [];
+  const visible = workspaceRoot !== null && project !== null && (canRead || canOperate);
+  const connected = useAtomValue(
+    environmentPresentations.presentationAtom(environmentId),
+    (presentation) => presentation?.connection.phase === "connected",
+  );
+  const canDiscover = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canStop = useAtomValue(previewEnvironment.stopLocalServer.permissionAtom(environmentId));
+  const available =
+    visible &&
+    connected &&
+    canDiscover &&
+    config?.environment.capabilities.localServerStop === true;
+  const discovered = useAtomValue(
+    available ? previewEnvironment.discoveredServers({ environmentId, input: {} }) : NO_SERVERS,
+  );
+  const [stopping, setStopping] = useState(false);
+  if (!visible) return [];
+
+  const servers = (AsyncResult.getOrElse(discovered, () => null)?.servers ?? []).filter(
+    (server) => server.terminal?.threadId === threadId || server.agent?.threadId === threadId,
+  );
+  const stop = async (server: DiscoveredLocalServer) => {
+    if (!available || !canStop || server.pid === null || stopping) return;
+    setStopping(true);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      previewEnvironment.stopLocalServer,
+      { environmentId, input: { pid: server.pid, port: server.port } },
+      { reportFailure: false },
+    );
+    setStopping(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      void showAlert(
+        mNow(msg("Could not stop server")),
+        errorDisplayMessage(error, mNow) ?? String(error),
+      );
+    }
+  };
 
   const menuSessions = buildTerminalMenuSessions(
     { knownSessions: sessions ?? [], workspaceRoot },
@@ -156,6 +215,15 @@ export function useThreadTerminalMenu(input: {
       subtitle: script.command,
       disabled: !canOperate,
       onPress: () => runScript(script),
+    })),
+    ...servers.map((server) => ({
+      id: `stop-server-${server.pid}:${server.port}`,
+      title: m(msg`Stop localhost:${{ port: server.port }}`),
+      icon: "stop.fill",
+      ...(server.processName ? { subtitle: server.processName } : {}),
+      destructive: true,
+      disabled: !canStop || server.pid === null || stopping,
+      onPress: () => void stop(server),
     })),
   ];
 }

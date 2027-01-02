@@ -109,8 +109,9 @@ const reviewDevices = (devices: ReadonlyArray<Pick<AuthConnectDevice, "proofKeyT
     if (device !== undefined && others.length === 0) {
       openSettings(rootNavigationRef, "SettingsAccessClient", {
         clientKey: deviceRowKey(device.proofKeyThumbprint),
+        everywhere: true,
       });
-    } else openSettings(rootNavigationRef, "SettingsAccess");
+    } else openSettings(rootNavigationRef, "SettingsAccess", { scope: "all" });
   });
 };
 
@@ -192,7 +193,7 @@ function NewConnectDeviceWatcher(props: {
   readonly announce: boolean;
 }) {
   const access = useEnvironmentQuery(
-    authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
+    authEnvironment.watchedAccessChanges({ environmentId: props.environmentId, input: null }),
   );
   // Older servers omit the list.
   const devices = access.data?.type === "snapshot" ? access.data.payload.connectDevices : undefined;
@@ -345,7 +346,7 @@ function EnvironmentApprovalWatcher(props: {
 }) {
   const m = useMessages();
   const access = useEnvironmentQuery(
-    authEnvironment.accessChanges({ environmentId: props.environmentId, input: null }),
+    authEnvironment.watchedAccessChanges({ environmentId: props.environmentId, input: null }),
   );
   const pairingLinks =
     access.data?.type === "snapshot" ? access.data.payload.pairingLinks : undefined;

@@ -10,6 +10,10 @@ import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/re
 import { useWorktreeSetup } from "./use-worktree-setup";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { AppBar, type AppBarMenu, type AppBarMenuItem } from "../../components/ui/AppBar";
+import {
+  backgroundWorkRefusedRunId,
+  isBackgroundWorkRefusal,
+} from "@t3tools/client-runtime/state/thread-execution";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import {
@@ -67,7 +71,6 @@ import { cn } from "../../lib/cn";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useDelayedStatus } from "../../lib/useDelayedStatus";
 import { useStableCallback } from "../../lib/useStableCallback";
-import { connectionRetryLabel } from "./floating-working-status";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useQuietThreadShell } from "../../state/entities";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
@@ -115,6 +118,7 @@ import { useSelectedThreadGitState } from "../../state/use-selected-thread-git-s
 import { useSelectedThreadRequests } from "../../state/use-selected-thread-requests";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { threadComposerErrorsAtom } from "../../state/thread-composer-error";
 import { useThreadComposerState } from "../../state/use-thread-composer-state";
 import type {
   ThreadStructure,
@@ -134,10 +138,11 @@ import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/t
 import { useProjects, useSideChats } from "../../state/entities";
 import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import {
+  connectionRetryLabel,
   projectThreadContentPresentation,
   THREAD_CONTENT_READY,
   threadSyncStatusLabel,
-} from "./threadContentPresentation";
+} from "@t3tools/client-runtime/thread-connection-status";
 import {
   Inspector,
   useAdaptiveWorkspaceLayout,
@@ -1162,6 +1167,9 @@ function ThreadRouteContent(
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
+        if (isBackgroundWorkRefusal(error)) {
+          setActivity({ thread: routeThreadIdentity, kind: "background" });
+        }
         Dialog.alert(gt`Could not resume thread`, errorDisplayMessage(error, m) ?? gt`Try again.`);
       }
       return;
@@ -1439,6 +1447,7 @@ function ThreadRouteContent(
           branch: null,
           worktreePath: null,
           startFromOrigin: false,
+          ...(selectedThread.captain ? { captain: true } : {}),
         },
         m,
       ),
@@ -1463,6 +1472,14 @@ function ThreadRouteContent(
         ? { kind: "preparing", preparingWorktree: true, serverOwned: true }
         : null;
     }
+    // The creation is held until its detail loads, so a failed load would read as preparing forever.
+    if (
+      selectedThreadCreation.outcome?.kind === "delivered" &&
+      selectedThreadDetail === null &&
+      props.detailError !== null
+    ) {
+      return null;
+    }
     if (selectedThreadCreation.outcome?.kind === "failed") {
       return {
         kind: "failed",
@@ -1486,7 +1503,6 @@ function ThreadRouteContent(
             detailError: props.detailError === null ? null : threadErrorText(props.detailError, m),
             detailDeleted: props.detailStatus === "deleted",
             connectionState: routeConnectionState,
-            resolve: m,
           },
           m,
         );
@@ -1556,6 +1572,18 @@ function ThreadRouteContent(
   ) {
     setActivity(null);
   }
+  // A refused message says to press Stop, which only the background line has.
+  const composerError = useAtomValue(threadComposerErrorsAtom)[routeThreadIdentity ?? ""];
+  const refusal = !canShowBackground
+    ? null
+    : composerError?.blockedByBackgroundWork
+      ? composerError.messageId
+      : backgroundWorkRefusedRunId(selectedThread);
+  const [seenRefusal, setSeenRefusal] = useState<string | null>(null);
+  if (refusal !== seenRefusal) {
+    setSeenRefusal(refusal);
+    if (refusal !== null) setActivity({ thread: routeThreadIdentity, kind: "background" });
+  }
   const hideActivity = () => setActivity(null);
   const toggleActivity = (kind: "side-chats" | "background") =>
     setActivity((current) =>
@@ -1568,7 +1596,7 @@ function ThreadRouteContent(
   if (hasSubagents && !props.inspectorPresentation) {
     activityItems.push({
       id: "thread-agents",
-      title: gt`Agents`,
+      title: selectedThread?.captain ? gt`Threads` : gt`Agents`,
       icon: "person.2",
       onPress: handleOpenAgentsInspector,
     });
@@ -1676,7 +1704,6 @@ function ThreadRouteContent(
         feedbackSubmissions={composer.feedbackSubmissions}
         onDismissFeedback={composer.dismissFeedback}
         pendingCreationMessage={selectedThreadCreation?.message ?? null}
-        pendingHandoff={composer.pendingHandoff}
         activityRun={composer.selectedThreadActivityRun}
         activeWorkStartedAt={
           creationState?.kind === "preparing" ||
@@ -1693,6 +1720,7 @@ function ThreadRouteContent(
         worktreeSetup={
           worktreeSetup
             ? {
+                environmentId: selectedThread.environmentId,
                 snapshot: worktreeSetup,
                 turnStarted: setupTurnStartedAt !== null,
                 onCancel: () => void handleCancelWorktreeSetup(),

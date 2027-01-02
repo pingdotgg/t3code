@@ -2,13 +2,15 @@ import { AuthProvidersManageScope } from "@t3tools/contracts/auth";
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { ServerSettings } from "@t3tools/contracts/settings";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   buildProviderInstanceOverridePatch,
   managedInstanceLocks,
   canWriteProviderOverride,
+  planProviderInstanceUpdate,
   resolveProviderInstanceEnablement,
   resolveRemoteOperateAccess,
 } from "./providerInstanceSettings.ts";
@@ -164,5 +166,64 @@ describe("managedInstanceLocks", () => {
     expect(locks && [...locks.configKeys]).toEqual(["binaryPath"]);
     expect(locks && [...locks.environmentNames]).toEqual(["OPENAI_BASE_URL", "HTTPS_PROXY"]);
     expect(locks?.reason).toBe("Managed by Example Corp.");
+  });
+});
+
+describe("planProviderInstanceUpdate", () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const providers = ["codex", "claudeAgent"].map((id) => ({
+    instanceId: ProviderInstanceId.make(id),
+    driver: ProviderDriverKind.make(id),
+    enabled: true,
+  })) as unknown as ServerProvider[];
+  const disable = {
+    providers,
+    instanceId,
+    previous: { driver: codex, enabled: true },
+    next: { driver: codex, enabled: false },
+    canWriteSettings: true,
+    managedPolicy: undefined,
+  };
+
+  it("turns off the selected provider without resetting a locked text generation model", () => {
+    const settings = {
+      textGenerators: {},
+      textGenerationModelSelection: { instanceId, model: "chosen" },
+    };
+    const locked = planProviderInstanceUpdate({
+      ...disable,
+      settings,
+      managedPolicy: {
+        organization: "Example Corp",
+        lockedSettings: ["textGenerationModelSelection"],
+      },
+    });
+
+    expect(locked.patch).toEqual({});
+    expect(locked.providerInstanceMutation.instance.enabled).toBe(false);
+    expect(planProviderInstanceUpdate({ ...disable, settings }).patch).toEqual({
+      textGenerationModelSelection: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection,
+    });
+  });
+
+  it("keeps a text generator selection when the first enabled provider is turned off", () => {
+    const settings = {
+      textGenerators: {
+        [ProviderInstanceId.make("my-title-generator")]: {
+          kind: "openaiCompatible",
+          baseUrl: "http://127.0.0.1:8080/v1",
+          apiKey: "",
+          enabled: true,
+        },
+      },
+      textGenerationModelSelection: {
+        instanceId: ProviderInstanceId.make("my-title-generator"),
+        model: "my-title-model",
+      },
+    } satisfies Pick<ServerSettings, "textGenerators" | "textGenerationModelSelection">;
+
+    const { patch } = planProviderInstanceUpdate({ ...disable, settings });
+
+    expect(patch).toEqual({});
   });
 });

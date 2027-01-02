@@ -1,3 +1,4 @@
+import { formatDateAndTime } from "@t3tools/client-runtime/clock-format";
 import { useAtomValue } from "@effect/atom-react";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -96,14 +97,14 @@ export function ResetCredits(props: {
     environmentSession.sessionStateAtom(props.environmentId),
     (result) => sessionHasScope(result, AuthProvidersManageScope),
   );
-  const [busy, setBusy] = useState(false);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const redeem = async (choice: ResetCreditChoice) => {
     if (!readEnvironmentScope(props.environmentId, AuthProvidersManageScope)) return;
     setConfirming(null);
-    setBusy(true);
+    setBusyKey(choice.key);
     setStatus(null);
     const result = await runAtomCommand(
       appAtomRegistry,
@@ -111,7 +112,7 @@ export function ResetCredits(props: {
       { environmentId: props.environmentId, input: choice.input },
       { reportFailure: false },
     );
-    setBusy(false);
+    setBusyKey(null);
     setStatus(
       result._tag === "Success"
         ? (result.value.warning ?? mNow(OUTCOME_TEXT[result.value.outcome]))
@@ -130,11 +131,11 @@ export function ResetCredits(props: {
             {choice.availableCount > 0 && confirming !== choice.key ? (
               <PillButton
                 label={
-                  busy
+                  busyKey === choice.key
                     ? m(msg({ context: "reset credit is being used" })`Using…`)
                     : choice.actionLabel
                 }
-                disabled={busy || !canManage}
+                disabled={busyKey !== null || !canManage}
                 onPress={() => setConfirming(choice.key)}
               />
             ) : null}
@@ -170,6 +171,7 @@ export function ResetCredits(props: {
 }
 
 export function UsageAccountScreen() {
+  const timeFormat = useAtomValue(preferencesAtom, (prefs) => prefs.timestampFormat);
   const showUsed = useAtomValue(preferencesAtom, (preferences) => preferences.usageLimitsShowUsed);
   const theme = useTheme();
   const m = useMessages();
@@ -240,10 +242,7 @@ export function UsageAccountScreen() {
               <Text fontSize={14} color={theme.secondary}>
                 {m(
                   msg`Resets ${{
-                    time: new Date(window.resetsAt).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
+                    time: formatDateAndTime(window.resetsAt, timeFormat),
                   }}`,
                 )}
               </Text>

@@ -27,7 +27,6 @@ import { useState } from "react";
 import { Keyboard } from "react-native";
 
 import { ListActionRow } from "../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListInputRow } from "../../components/ui/ListInputRow";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListToggleRow } from "../../components/ui/ListToggleRow";
@@ -35,6 +34,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { SheetFormScrollView } from "../../components/ui/SheetFormScrollView";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { SettingsSelectRow } from "./components/SettingsSelectRow";
 import type { SettingsTarget } from "./settings-environment-filter";
 import type { useProviderInstanceEditor } from "./useProviderInstanceEditor";
 
@@ -61,6 +61,9 @@ function useFormSave(save: Save, onClose: () => void) {
   };
 }
 
+/** No secret provider has this id: theirs have no colon. */
+const TYPED_SOURCE = ":typed";
+
 /** Where the value comes from: typed here, or a secret provider the environment has set up. */
 function SourceSection(props: {
   readonly draft: SecretSettingDraft;
@@ -71,26 +74,27 @@ function SourceSection(props: {
   const gt = useGT();
   const { draft, sources, disabled } = props;
   if (sources.length === 0) return null;
-  const pick = (sourceId: SecretSettingDraft["sourceId"]) => {
-    if (sourceId !== draft.sourceId) props.onChange({ sourceId, text: "" });
-  };
+  const typed = gt({ context: "secret source: a value typed in directly" })`Value`;
+  const options = [
+    { id: TYPED_SOURCE, title: typed },
+    ...sources.map((source) => ({ id: source.id as string, title: source.label })),
+  ];
+  const selected = draft.sourceId ?? TYPED_SOURCE;
   return (
-    <ListSection title={gt({ context: "where a secret value comes from" })`Source`} separated>
-      <ListChoiceRow
-        label={gt({ context: "secret source: a value typed in directly" })`Value`}
-        selected={draft.sourceId === null}
+    <ListSection>
+      <SettingsSelectRow
+        label={gt({ context: "where a secret value comes from" })`Source`}
+        value={options.find(({ id }) => id === selected)?.title ?? selected}
         disabled={disabled}
-        onPress={() => pick(null)}
+        actions={options.map((option) => ({
+          ...option,
+          state: option.id === selected ? "on" : "off",
+        }))}
+        onSelect={(id) => {
+          const sourceId = sources.find((source) => source.id === id)?.id ?? null;
+          if (sourceId !== draft.sourceId) props.onChange({ sourceId, text: "" });
+        }}
       />
-      {sources.map((source) => (
-        <ListChoiceRow
-          key={source.id}
-          label={source.label}
-          selected={source.id === draft.sourceId}
-          disabled={disabled}
-          onPress={() => pick(source.id)}
-        />
-      ))}
     </ListSection>
   );
 }
@@ -103,6 +107,7 @@ function ValueRow(props: {
   readonly stored: boolean;
   readonly placeholder?: string | undefined;
   readonly saving: boolean;
+  readonly disabled: boolean;
   readonly onChange: (draft: SecretSettingDraft) => void;
 }) {
   const gt = useGT();
@@ -125,7 +130,7 @@ function ValueRow(props: {
       placeholder={source ? source.referencePlaceholder : props.placeholder}
       value={draft.text}
       saving={props.saving}
-      disabled={props.saving}
+      disabled={props.disabled}
       onChangeText={(text) => props.onChange({ ...draft, text })}
     />
   );
@@ -191,17 +196,22 @@ export function SecretValueSections(props: {
     ProviderSecretSetting,
     "label" | "description" | "placeholder" | "secret" | "stored"
   >;
+  /** Names the value where the page around it doesn't. */
+  readonly title?: string;
   readonly draft: SecretSettingDraft;
   readonly sources: ReadonlyArray<SecretRequestSource>;
   readonly problem: string | undefined;
   readonly saving: boolean;
+  /** Follows `saving`, unless the form around it already takes no edits meanwhile. */
+  readonly disabled?: boolean;
   readonly onChange: (draft: SecretSettingDraft) => void;
 }) {
   const { setting, draft, sources, saving, onChange } = props;
+  const disabled = props.disabled ?? saving;
   return (
     <>
-      <SourceSection draft={draft} sources={sources} disabled={saving} onChange={onChange} />
-      <ListSection problem={props.problem} footer={setting.description}>
+      <SourceSection draft={draft} sources={sources} disabled={disabled} onChange={onChange} />
+      <ListSection title={props.title} problem={props.problem} footer={setting.description}>
         <ValueRow
           name={setting.label}
           draft={draft}
@@ -210,6 +220,7 @@ export function SecretValueSections(props: {
           stored={setting.stored}
           placeholder={setting.placeholder}
           saving={saving}
+          disabled={disabled}
           onChange={onChange}
         />
       </ListSection>
@@ -306,8 +317,8 @@ export function ProviderVariableSections(props: {
         problem={problem}
         footer={
           original?.valueRedacted
-            ? gt`Sensitive values are stored separately and never returned to the app. Enter a new value to rename a saved one or make it plain text.`
-            : gt`Sensitive values are stored separately and never returned to the app.`
+            ? gt`To rename a saved secret or make it plain text, enter its value again.`
+            : undefined
         }
       >
         <ListInputRow
@@ -326,6 +337,7 @@ export function ProviderVariableSections(props: {
           secret={form.sensitive}
           stored={keepsStored}
           saving={saving}
+          disabled={saving}
           onChange={(value) => onChange({ value })}
         />
         {form.value.sourceId === null ? (

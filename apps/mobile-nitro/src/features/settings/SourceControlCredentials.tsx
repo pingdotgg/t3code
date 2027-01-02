@@ -15,8 +15,6 @@ import {
   type SourceControlCredential,
   sourceControlCredentials,
 } from "@t3tools/client-runtime/source-control-credentials";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
@@ -29,11 +27,10 @@ import { openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { commandError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
-import { confirmAlert, dismissKeyboard } from "../../ui/uikit.ts";
+import { confirmAlert, dismissKeyboard, showAlert } from "../../ui/uikit.ts";
 import { ActionRow, FieldRow, Note, SettingsPage } from "./controls.tsx";
 import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
@@ -43,6 +40,7 @@ import {
   secretValueSections,
 } from "./ProviderSecretScreens.tsx";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
@@ -141,37 +139,40 @@ function CredentialForm(props: {
     hostTokenCredential(settings, definition, credentialId ?? host, m);
   // A token for another host never starts on the public host's reference.
   const [opened] = useState(() => (adding ? EMPTY_DRAFT : credentialDraft(credentialFor(""))));
+  const [busy, setBusy] = useState(false);
   const {
     draft: form,
     setDraft: setForm,
     leave,
+    restore,
   } = useGuardedDraft({
     key: `credential:${environmentId}:${kind}:${credentialId ?? ""}`,
     initial: { host: "", value: opened },
+    // Discarding would not stop a save that has started, so closing meanwhile does not offer it.
     changed: ({ host, value }) =>
-      host !== "" || value.text !== opened.text || value.sourceId !== opened.sourceId,
+      !busy && (host !== "" || value.text !== opened.text || value.sourceId !== opened.sourceId),
     reopen: () => navigation.push("SourceControlCredential", { environmentId, kind, credentialId }),
   });
   const target = form.host.trim().toLowerCase() || (definition.publicHost ?? "");
   const credential = credentialFor(target);
   const [problem, setProblem] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
   const sources = credential.acceptsReference
     ? settingSecretSources(serverConfig, credential.saved, m)
     : [];
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
-    const latest = appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId));
-    const result = await runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.updateSettings,
-      { environmentId, input: { patch: patchOf(latest ?? settings) } },
-      { reportFailure: false },
-    );
+    const result = await saveEnvironmentSettings(environmentId, patchOf);
     setBusy(false);
     if (result._tag !== "Success") {
-      setProblem(commandError(result) ?? m(msg("The settings could not be saved.")));
+      const failure = m(msg("The settings could not be saved."));
+      const detail = commandError(result);
+      setProblem(detail ?? failure);
+      if (!navigation.isFocused()) {
+        // Closed while it was saving, so the form can't say it.
+        await showAlert(failure, detail ?? "");
+        restore();
+      }
       return;
     }
     appAtomRegistry.refresh(sourceControlEnvironment.discovery({ environmentId, input: {} }));
@@ -207,7 +208,8 @@ function CredentialForm(props: {
       : credentials?.tokenAccess;
   const removable = !adding && isCredentialSet(credential);
   return (
-    <View layout={{ flex: 1 }}>
+    // Saving takes a moment: no edit gets in that the closing form would lose, and nothing dims.
+    <View layout={{ flex: 1 }} isUserInteractionEnabled={!busy}>
       <NavigationBar
         itemStyle="standard"
         title={{ text: adding ? m(msg("Add token")) : credential.label }}
@@ -225,7 +227,6 @@ function CredentialForm(props: {
               defaultValue={form.host}
               placeholder={definition.publicHost ?? "git.example.com"}
               verbatim
-              disabled={busy}
               onChange={(host) => setForm((now) => ({ ...now, host }))}
             />
           </GroupedSection>
@@ -239,7 +240,7 @@ function CredentialForm(props: {
           draft: form.value,
           sources,
           problem,
-          saving: busy,
+          saving: false,
           onChange: (value) => {
             setForm((now) => ({ ...now, value }));
             setProblem(undefined);
@@ -267,7 +268,6 @@ function CredentialForm(props: {
                 icon="trash"
                 destructive
                 title={m(msg({ context: "verb, removes a saved token" })`Remove`)}
-                disabled={busy}
                 onPress={() => void remove()}
               />
             ) : null}

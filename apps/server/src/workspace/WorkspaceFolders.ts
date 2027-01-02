@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts/workspaceFolders";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import * as Cache from "effect/Cache";
@@ -353,19 +354,50 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
   const isMixProject = entries.some(({ name }) => name === "mix.exs");
-  const eligible = folderNames(entries, true).filter((name) => !isMixProject || name !== "deps");
-  const linkCandidates = (
+  const realRoot = yield* realPath(root);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const candidatesIn = Effect.fnUntraced(function* (
     folder: string,
     listing: ReadonlyArray<FileSystem.DirectoryEntry>,
-    names: ReadonlyArray<string>,
-  ) => {
+  ) {
+    const names =
+      folder === root
+        ? folderNames(listing, true).filter((name) => !isMixProject || name !== "deps")
+        : folderNames(listing);
+    if (!discovery) return { names, links: [] };
+    const possibleLinks = listing.filter(
+      ({ type }) => type === "SymbolicLink" || type === "Unknown",
+    );
+    if (possibleLinks.length === 0) return { names, links: [] };
     const candidates = new Set(names);
-    return listing
-      .filter(
-        ({ name, type }) => (type === "SymbolicLink" || type === "Unknown") && candidates.has(name),
-      )
-      .map(({ name }) => path.join(folder, name));
-  };
+    const links = possibleLinks.filter(({ name }) => candidates.has(name));
+    // Even stat(link/.git) can wake an external drive. Only automatic discovery skips
+    // outward links, and the real-path check still decides which repositories are inside.
+    const parent = folder === root ? realRoot : yield* realPath(folder);
+    const external = yield* Effect.filter(
+      links,
+      ({ name }) =>
+        probe(fileSystem.readLink(path.join(folder, name))).pipe(
+          Effect.map((link) => {
+            const target = path.resolve(parent, link);
+            return !isWithinRoot(path, target, root) && !isWithinRoot(path, target, realRoot);
+          }),
+          Effect.orElseSucceed(() => false),
+        ),
+      { concurrency: DETECTION_CONCURRENCY },
+    );
+    for (const { name } of external) candidates.delete(name);
+    return {
+      names: [...candidates],
+      links:
+        ignored.length === 0
+          ? []
+          : links
+              .filter(({ name }) => candidates.has(name))
+              .map(({ name }) => path.join(folder, name)),
+    };
+  });
+  const eligible = yield* candidatesIn(root, entries);
   const isIgnored = (folder: string) => ignored.some((entry) => isWithinRoot(path, folder, entry));
   const nestedRepositories = (folders: ReadonlyArray<string>) =>
     Effect.filter(folders, (folder) => ownsHistory(folder), {
@@ -379,7 +411,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
       ),
     );
   const staged = yield* Effect.forEach(
-    eligible,
+    eligible.names,
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
@@ -388,10 +420,10 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
           return [{ path: folderPath, name: boundedName(name) }];
         if (entry !== undefined || name.startsWith(".")) return [];
         const listing = yield* readEntries(folderPath).pipe(Effect.orElseSucceed(() => []));
-        const names = folderNames(listing);
+        const { names, links } = yield* candidatesIn(folderPath, listing);
         const nested = names.map((nestedName) => path.join(folderPath, nestedName));
         if (ignored.length === 0) return yield* nestedRepositories(nested);
-        return { wrapper: folderPath, nested, links: linkCandidates(folderPath, listing, names) };
+        return { wrapper: folderPath, nested, links };
       });
     },
     { concurrency: DETECTION_CONCURRENCY },
@@ -408,7 +440,7 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
     );
   });
   const links = [
-    ...linkCandidates(root, entries, eligible),
+    ...eligible.links,
     ...staged.flatMap((child) => (Array.isArray(child) ? [] : child.links)),
   ];
   const prunable =
@@ -433,7 +465,6 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
       Effect.orElseSucceed((): ReadonlyArray<string> => []),
     ),
   );
-  const realRoot = yield* realPath(root);
   const resolved = yield* Effect.forEach(
     [
       ...(listed ?? []).map((folder) => ({ ...folder, source: "code-workspace" as const })),
@@ -534,11 +565,26 @@ export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
   trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
 ): ReadonlyArray<ProjectTrackedFolder> => {
-  const found = new Set(discovered.map((folder) => folder.path));
-  const added = trackedFolders
-    .filter((folder) => folder.discovered !== true && !found.has(folder.path))
-    .slice(0, PROJECT_TRACKED_FOLDERS_MAX);
-  return [...discovered.slice(0, PROJECT_TRACKED_FOLDERS_MAX - added.length), ...added];
+  // Both lists already use resolved paths. Trimming would merge distinct folder names.
+  const key = ({ path }: ProjectTrackedFolder) =>
+    isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
+  const added = new Map<string, ProjectTrackedFolder>();
+  for (const folder of trackedFolders) {
+    if (added.size === PROJECT_TRACKED_FOLDERS_MAX) break;
+    if (folder.discovered !== true && !added.has(key(folder))) added.set(key(folder), folder);
+  }
+
+  // Reserve each added folder's place until its discovered spelling actually fits.
+  const found: ProjectTrackedFolder[] = [];
+  let available = PROJECT_TRACKED_FOLDERS_MAX - added.size;
+  for (const folder of discovered) {
+    if (!added.delete(key(folder))) {
+      if (available === 0) break;
+      available--;
+    }
+    found.push(folder);
+  }
+  return [...found, ...added.values()];
 };
 
 /**

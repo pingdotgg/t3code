@@ -23,12 +23,12 @@ it("finds non-overlapping occurrences without invalidating Unicode offsets", () 
   const dottedILengths: number[] = [];
   expect(findThreadSearchOccurrences("I\u0307 İ", "İ", dottedILengths)).toEqual([0, 3]);
   expect(dottedILengths).toEqual([2, 1]);
-  // A plain "i" finds a capital İ stored as I and a combining dot, as it finds the single character.
-  const plainILengths: number[] = [];
-  expect(findThreadSearchOccurrences("I\u0307stanbul İstanbul", "istanbul", plainILengths)).toEqual(
-    [0, 10],
-  );
-  expect(plainILengths).toEqual([9, 8]);
+  // Both lowercase spellings find the one- and two-character forms of İ.
+  for (const query of ["istanbul", "İstanbul".toLowerCase()]) {
+    const sizes: number[] = [];
+    expect(findThreadSearchOccurrences("I\u0307stanbul İstanbul", query, sizes)).toEqual([0, 10]);
+    expect(sizes).toEqual([9, 8]);
+  }
   expect(findThreadSearchOccurrences("I\u0307zmir şehri", "izmir şehri")).toEqual([0]);
   expect(findThreadSearchOccurrences("I\u0307z iz", "iz")).toEqual([0, 4]);
   // A rejected hit must not swallow a valid match that overlaps it.
@@ -55,4 +55,21 @@ it("reuses a query across rows and recompiles when it changes", () => {
   expect(findThreadSearchOccurrences("use client", "use client")).toEqual([0]);
   expect(findThreadSearchOccurrences("use client", "client")).toEqual([4]);
   expect(findThreadSearchOccurrences("use server", "use client")).toEqual([]);
+});
+
+it("finds both spellings of Hindi nukta letters", () => {
+  const text = "\u095e\u093e\u0907\u0932 \u092b\u093c\u093e\u0907\u0932";
+  for (const query of text.split(" ")) {
+    const lengths: number[] = [];
+    expect(findThreadSearchOccurrences(text, query, lengths)).toEqual([0, 5]);
+    expect(lengths).toEqual([4, 5]);
+  }
+  // The letter alone still matches before a vowel sign, and its plain consonant matches neither spelling.
+  for (const query of ["\u095e", "\u092b\u093c"]) {
+    expect(findThreadSearchOccurrences(text, query)).toEqual([0, 5]);
+  }
+  expect(findThreadSearchOccurrences(`${text} \u092b\u093e`, "\u092b")).toEqual([11]);
+  // A long near miss must not backtrack through every combination of spellings.
+  const words = `${text} `.repeat(30);
+  expect(findThreadSearchOccurrences(`${words}11`, `${words}10`)).toEqual([]);
 });

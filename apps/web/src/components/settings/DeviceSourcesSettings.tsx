@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import { Fragment, useState, type ReactNode } from "react";
+import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { Fragment, useRef, useState, type ReactNode, type RefObject } from "react";
 import { type M, mSource, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import * as Cause from "effect/Cause";
@@ -17,13 +18,12 @@ import type {
   SshDeviceHostConfig,
 } from "@t3tools/contracts/device";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AndroidIcon, AppleIcon } from "../Icons";
@@ -50,6 +50,7 @@ import {
 import { useSettingsScope } from "./SettingsScopeContext";
 import { SettingsSection } from "./settingsLayout";
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
+import { useSettingsSubsection } from "./settingsSearch";
 import { SimlockDeviceHostEditor } from "./SimlockDeviceHostEditor";
 import {
   newSimlockDeviceHost,
@@ -59,6 +60,7 @@ import {
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
   deviceEnvironment.state({ environmentId, input: {} }),
@@ -100,6 +102,11 @@ interface SourceRow {
   readonly shared: boolean;
   readonly actions?: ReactNode;
 }
+
+type PopoverActionsRef = RefObject<PopoverPrimitive.Root.Actions | null>;
+
+/** The platform card open in the list, so opening another closes it. */
+type OpenPlatformCard = RefObject<PopoverActionsRef | null>;
 
 type Editing =
   | {
@@ -163,14 +170,15 @@ export function DeviceSourcesSettings(props: {
   readonly supportsEas: boolean;
   readonly supportsSimlock: boolean;
 }) {
+  const subsection = useSettingsSubsection();
   const gt = useGT();
   const m = useMessages();
   const { scope, environments, connectedEnvironments, environment: primary } = useSettingsScope();
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
-  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
+  const openCardRef: OpenPlatformCard = useRef(null);
   const label = (environment: (typeof environments)[number]) =>
     settingsScopeEnvironmentLabel(environment, environments);
   const targets = environments.map((environment) => ({
@@ -201,7 +209,10 @@ export function DeviceSourcesSettings(props: {
 
   /** Writes one settings patch per environment; reports the environments it could not change. */
   const write = async (
-    patches: ReadonlyArray<{ environmentId: EnvironmentId; patch: ServerSettingsPatch }>,
+    patches: ReadonlyArray<{
+      environmentId: EnvironmentId;
+      patch: (latest: ServerSettings) => ServerSettingsPatch;
+    }>,
     failedTitle: string,
   ) => {
     if (projectScope) return false;
@@ -220,9 +231,7 @@ export function DeviceSourcesSettings(props: {
     }
     setBusy(true);
     const outcomes = await Promise.all(
-      patches.map((patch) =>
-        update({ environmentId: patch.environmentId, input: { patch: patch.patch } }),
-      ),
+      patches.map((patch) => saveEnvironmentSettings(patch.environmentId, patch.patch, m)),
     );
     setBusy(false);
     const failed = patches.flatMap((patch, index) => {
@@ -243,20 +252,16 @@ export function DeviceSourcesSettings(props: {
     only?: ReadonlySet<EnvironmentId>,
   ) => {
     try {
+      const receivers = members.filter((member) => !only || only.has(member.environmentId));
+      const change = (hosts: ServerSettings["deviceHosts"]) =>
+        updateDeviceHosts(hosts ?? [], host, remove, original);
+      // Throws before anything is sent when one environment can't tell which host is meant.
+      for (const { settings } of receivers) change(settings?.deviceHosts ?? []);
       const saved = await write(
-        members
-          .filter((member) => !only || only.has(member.environmentId))
-          .map((member) => ({
-            environmentId: member.environmentId,
-            patch: {
-              deviceHosts: updateDeviceHosts(
-                member.settings?.deviceHosts ?? [],
-                host,
-                remove,
-                original,
-              ),
-            },
-          })),
+        receivers.map(({ environmentId }) => ({
+          environmentId,
+          patch: (latest) => ({ deviceHosts: change(latest.deviceHosts) }),
+        })),
         remove ? gt`Device host not removed everywhere` : gt`Device host not saved everywhere`,
       );
       if (saved) setEditing(null);
@@ -279,14 +284,14 @@ export function DeviceSourcesSettings(props: {
     const saved = await write(
       members.map((member) => ({
         environmentId: member.environmentId,
-        patch: {
+        patch: (latest) => ({
           easDeviceHosts: updateEasDeviceHosts(
-            member.settings?.easDeviceHosts ?? [],
+            latest.easDeviceHosts ?? [],
             host,
             remove,
             keepToken,
           ),
-        },
+        }),
       })),
       remove ? gt`Expo host not removed everywhere` : gt`Expo host not saved everywhere`,
     );
@@ -308,9 +313,16 @@ export function DeviceSourcesSettings(props: {
     const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens, m);
     if ("problem" in plan) return;
     const saved = await write(
-      plan.patches.map((patch) => ({
-        environmentId: patch.environmentId,
-        patch: { simlockDeviceHosts: patch.hosts },
+      plan.patches.map(({ environmentId, hosts }) => ({
+        environmentId,
+        patch: (latest) => ({
+          simlockDeviceHosts: hosts
+            .filter(({ id }) => id === host.id)
+            .reduce(
+              (saved, next) => updateSimlockDeviceHosts(saved, next, false),
+              latest.simlockDeviceHosts ?? [],
+            ),
+        }),
       })),
       gt`Simlock host not saved everywhere`,
     );
@@ -322,7 +334,13 @@ export function DeviceSourcesSettings(props: {
         .filter((environment) => environment.hosts.some((candidate) => candidate.id === host.id))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          patch: { simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true) },
+          patch: (latest) => ({
+            simlockDeviceHosts: updateSimlockDeviceHosts(
+              latest.simlockDeviceHosts ?? [],
+              host,
+              true,
+            ),
+          }),
         })),
       gt`Simlock host not removed everywhere`,
     );
@@ -622,14 +640,14 @@ export function DeviceSourcesSettings(props: {
   );
 
   return (
-    <SettingsSection id="device-sources" title={gt`Device sources`} headerAction={addMenu}>
+    <SettingsSection {...subsection("device-sources")} headerAction={addMenu}>
       {projectScope ? (
         <p className="px-3 py-2.5 text-xs text-muted-foreground sm:px-4">
           <T>Environment-wide setting. Select All projects to change it.</T>
         </p>
       ) : null}
       {rows.map((row) => (
-        <DeviceSourceRow key={row.key} row={row} />
+        <DeviceSourceRow key={row.key} row={row} openCardRef={openCardRef} />
       ))}
       {editing?.kind === "ssh" ? (
         <DeviceHostEditor
@@ -692,14 +710,22 @@ const PLATFORMS = [
 ] as const satisfies ReadonlyArray<{ platform: DevicePlatform; label: string; Icon: unknown }>;
 
 /** The platforms a source offers: one icon each, solid where available, muted where not. */
-function SourcePlatforms(props: { row: SourceRow }) {
+function SourcePlatforms(props: { row: SourceRow; openCardRef: OpenPlatformCard }) {
   const added = props.row.environments.filter((environment) => environment.added);
   const known = added.filter((environment) => environment.platforms !== undefined);
   return PLATFORMS.filter(({ platform }) =>
     known.some((environment) =>
       environment.platforms?.some((candidate) => candidate.platform === platform),
     ),
-  ).map((entry) => <PlatformIcon key={entry.platform} {...entry} row={props.row} known={known} />);
+  ).map((entry) => (
+    <PlatformIcon
+      key={entry.platform}
+      {...entry}
+      row={props.row}
+      known={known}
+      openCardRef={props.openCardRef}
+    />
+  ));
 }
 
 function PlatformIcon(props: {
@@ -708,8 +734,21 @@ function PlatformIcon(props: {
   Icon: (typeof PLATFORMS)[number]["Icon"];
   row: SourceRow;
   known: ReadonlyArray<SourceEnvironment>;
+  openCardRef: OpenPlatformCard;
 }) {
   const gt = useGT();
+  const { openCardRef } = props;
+  const actionsRef: PopoverActionsRef = useRef(null);
+  // Closed through its actions, not a controlled `open`: Base UI would still count the card as
+  // clicked open and ignore the next hover.
+  const handleOpenChange = (open: boolean) => {
+    if (open) {
+      if (openCardRef.current !== actionsRef) openCardRef.current?.current?.close();
+      openCardRef.current = actionsRef;
+    } else if (openCardRef.current === actionsRef) {
+      openCardRef.current = null;
+    }
+  };
   const headingLabels = {
     Connected: gt`Connected`,
     Available: gt({ context: "device platform status" })`Available`,
@@ -734,7 +773,7 @@ function PlatformIcon(props: {
   const connected = props.row.environments.filter((environment) => environment.added);
   const notAdded = props.row.environments.filter((environment) => !environment.added);
   return (
-    <Popover>
+    <Popover actionsRef={actionsRef} onOpenChange={handleOpenChange}>
       <PopoverTrigger
         openOnHover
         delay={150}
@@ -839,7 +878,7 @@ function PlatformIcon(props: {
   );
 }
 
-function DeviceSourceRow(props: { row: SourceRow }) {
+function DeviceSourceRow(props: { row: SourceRow; openCardRef: OpenPlatformCard }) {
   const { row } = props;
   const several = row.environments.length > 1;
   const issues = row.environments.filter(
@@ -905,7 +944,7 @@ function DeviceSourceRow(props: { row: SourceRow }) {
         </span>
       ) : (
         <div className="flex shrink-0 items-center gap-0.5">
-          <SourcePlatforms row={row} />
+          <SourcePlatforms row={row} openCardRef={props.openCardRef} />
         </div>
       )}
       {row.actions ? <div className="flex shrink-0 items-center gap-1">{row.actions}</div> : null}

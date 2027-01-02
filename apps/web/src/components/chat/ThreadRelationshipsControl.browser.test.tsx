@@ -71,7 +71,8 @@ vi.mock(import("../../state/entities"), () => ({
     select(
       ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null,
     )) as never,
-  useQuietThreadProjection: ((ref: unknown) =>
+  useQuietThreadProjection: () => null,
+  useThreadOutline: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
     state.projection === null
@@ -80,6 +81,7 @@ vi.mock(import("../../state/entities"), () => ({
   useProjects: (() => []) as never,
   useHiddenThreadKeys: (() => new Set()) as never,
   useAnyEnvironmentHiding: (() => false) as never,
+  useExcludedSubagentIds: () => null,
   useThreadHasSubagents: (() => false) as never,
 }));
 vi.mock(import("../../state/environments"), () => ({
@@ -91,6 +93,7 @@ vi.mock(import("../../state/environments"), () => ({
   useEnvironmentConnected: ((id: EnvironmentId | null) =>
     id !== null && id === state.connectedEnvironment) as never,
   useEnvironmentProvidersIgnoringCheckedAt: () => state.providers,
+  useEnvironmentsWithInstanceBadge: () => new Set(),
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,

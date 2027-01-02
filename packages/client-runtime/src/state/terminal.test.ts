@@ -598,6 +598,7 @@ effectIt.effect(
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       };
       const atom = harness.atoms.attach({ environmentId, input });
 
@@ -648,7 +649,7 @@ effectIt.effect(
             type: "output",
             threadId,
             terminalId: "term-1",
-            data: "world\r\n",
+            data: "\u001b]11;?\u001b\\\u001b[6nworld\r\n",
             sequence: 3,
           });
           return yield* waitForVersion(firstRegistry, 2);
@@ -701,7 +702,10 @@ effectIt.effect(
           return yield* waitForVersion(secondRegistry, 3);
         }),
       );
-      expect(terminalOutputText(afterIncremental.output)).toBe("hello\r\nworld\r\nmissed\r\n");
+      // Replaying a query the first view answered would type its reply into the shell.
+      expect(terminalOutputText(afterIncremental.output)).toBe(
+        `hello\r\n${"\u0018".repeat(12)}world\r\nmissed\r\n`,
+      );
       expect(afterIncremental.output.generation).toBe(afterSnapshot.output.generation);
       expect(afterIncremental.attachGeneration).toBe(afterSnapshot.attachGeneration + 1);
 
@@ -761,6 +765,7 @@ effectIt.effect(
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -799,6 +804,7 @@ effectIt.effect(
         sessionGeneration: "gen-obs",
         afterSequence: 5,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
       expect(AsyncResult.isInitial(secondRegistry.get(atom))).toBe(true);
 
@@ -846,6 +852,7 @@ effectIt.effect(
         afterSequence: 6,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -886,6 +893,7 @@ effectIt.effect(
         sessionGeneration: "gen-obs",
         afterSequence: 7,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -916,6 +924,7 @@ effectIt.effect(
         afterSequence: 8,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
     }),
 );
@@ -1015,6 +1024,7 @@ effectIt.effect(
         afterSequence: 2,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
 
       yield* Queue.offer(harness.events, {
@@ -1070,6 +1080,7 @@ effectIt.effect(
         ...baseInput,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
       yield* Queue.offer(harness.events, {
         type: "snapshot",
@@ -1100,6 +1111,7 @@ effectIt.effect(
         ...scriptInput,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       };
       const scriptAtom = harness.atoms.attach({ environmentId, input: scriptInput });
 
@@ -1177,6 +1189,7 @@ effectIt.effect(
         afterSequence: 3,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       });
     }),
 );
@@ -1197,6 +1210,7 @@ effectIt.effect(
         ...input,
         maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
         supportsSnapshotSequenceState: true,
+        supportsSnapshotParts: true,
       };
       const atom = harness.atoms.attach({ environmentId, input });
 
@@ -1543,4 +1557,56 @@ effectIt.effect(
       expect(terminalOutputText(cached.output)).toBe("hello\r\ndup\r\npartial\r\ntail\r\n");
       expect(cached.lastSequence).toBe(5);
     }),
+);
+
+effectIt.effect("keeps the terminal as it was until every part of a snapshot is here", () =>
+  Effect.gen(function* () {
+    const part = (history: string): TerminalAttachStreamEvent => ({
+      type: "snapshotPart",
+      history,
+    });
+    const whole = (history: string, sequence: number): TerminalAttachStreamEvent => ({
+      type: "snapshot",
+      snapshot: makeSnapshot({ history, sequence, sessionGeneration: "gen-1" }),
+    });
+    const partsRead = yield* Deferred.make<void>();
+    const prompt = "\u001b[?2004h$ ";
+    const harness = yield* makeTerminalAtomsHarness({
+      attachStream: (_input, attempt) =>
+        attempt === 1
+          ? Stream.make(whole(prompt, 1), part("lost with the connection ")).pipe(
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(partsRead, undefined)).pipe(Stream.drain),
+              ),
+              Stream.concat(Stream.never),
+            )
+          : Stream.make(part("one "), part("two "), whole("three", 2)).pipe(
+              Stream.concat(Stream.never),
+            ),
+    });
+    const registry = AtomRegistry.make();
+    const shown: string[] = [];
+    const done = yield* Deferred.make<void>();
+    const unmount = registry.subscribe(
+      harness.atoms.attach({ environmentId, input: { threadId, terminalId: "term-1" } }),
+      (result) => {
+        if (!AsyncResult.isSuccess(result)) return;
+        shown.push(result.value.output.chunks.map((chunk) => chunk.data).join(""));
+        if (result.value.lastSequence === 2) Deferred.doneUnsafe(done, Exit.void);
+      },
+      { immediate: true },
+    );
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        unmount();
+        registry.dispose();
+      }),
+    );
+
+    expect((yield* Queue.take(harness.attachInputs)).supportsSnapshotParts).toBe(true);
+    yield* Deferred.await(partsRead);
+    yield* harness.reconnectSession();
+    yield* Deferred.await(done);
+    expect(shown.filter((text) => text !== "")).toEqual([prompt, "one two three"]);
+  }),
 );

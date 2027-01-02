@@ -1,15 +1,17 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { SecretProviderId } from "@t3tools/contracts/secretReference";
+import * as Cause from "effect/Cause";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
-import { environmentFormChoice, settleFormSave, startFormSave } from "./environmentForm.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
-  sameSecretProviderDraft,
+  saveSecretProvider,
+  type SecretProviderForm,
   secretProviderForm,
-  type SecretProviderFormChoice,
   secretProviderFromDraft,
+  secretProviderRows,
+  secretProviderView,
 } from "./secretProviders.ts";
 
 describe("secretProviderFromDraft", () => {
@@ -50,44 +52,45 @@ const environment = (id: string, secretProviders: object) =>
     config: { secretProviderSettings: true, settings: { secretProviders } },
   }) as unknown as ProvidersEnvironment;
 
-describe("secretProviderForm", () => {
-  it("retries a partial save under the id it first used", () => {
+describe("secretProviderView", () => {
+  it("retries a partial save under the id it first used", async () => {
     const first = environment("first", { "one-password": { kind: "one_password", label: "A" } });
     const second = environment("second", {});
+    const environments = [first, second];
     // No Latin letters, so the id is a free generic one.
-    const draft = { name: "仕事", account: "work.1password.com" };
-    const opened: SecretProviderFormChoice = environmentFormChoice([
-      first.environmentId,
-      second.environmentId,
-    ]);
-    const { result } = secretProviderForm(null, [first, second], draft, opened, null);
-    const sentId = Result.getOrThrow(result).id;
-    expect(sentId).toBe("one-password-2");
-
-    const choice = settleFormSave(
-      startFormSave(opened, [first, second]),
-      draft,
-      new Set(),
-      { saved: [first], failed: [{ environment: second, reason: () => "" }] },
-      sameSecretProviderDraft,
-    );
-    const retry = secretProviderForm(null, [first, second], draft, choice, sentId);
+    let form: SecretProviderForm = {
+      ...secretProviderForm(environments, null),
+      draft: { name: "仕事", account: "work.1password.com" },
+    };
+    const { done } = await saveSecretProvider({
+      form,
+      environments,
+      update: (change) => {
+        form = change(form);
+      },
+      save: (environmentId) =>
+        Promise.resolve(
+          environmentId === first.environmentId
+            ? AsyncResult.success(undefined)
+            : AsyncResult.failure(Cause.fail(new Error("offline"))),
+        ),
+    });
+    expect(done).toBe(false);
+    expect(form.sentId).toBe("one-password-2");
+    const retry = secretProviderView(form, environments);
     expect(retry.targets.chosen).toEqual([second]);
-    expect(Result.getOrThrow(retry.result).id).toBe(sentId);
+    expect(Result.getOrThrow(retry.result).id).toBe(form.sentId);
   });
 
   it("never sends an edit to an environment whose entry it can't read", () => {
-    const id = SecretProviderId.make("work");
     const config = { account: "work.1password.com" };
     const known = environment("known", { work: { kind: "one_password", label: "Work", config } });
     const other = environment("other", { work: { kind: "vault", label: "Work", config: {} } });
-    const { targets } = secretProviderForm(
-      id,
-      [known, other],
-      { name: "Work", account: "new.1password.com" },
-      environmentFormChoice([known.environmentId, other.environmentId]),
-      null,
-    );
-    expect(targets.chosen).toEqual([known]);
+    const [row] = secretProviderRows([known, other]);
+    const form = {
+      ...secretProviderForm([known, other], row!),
+      draft: { name: "Work", account: "new.1password.com" },
+    };
+    expect(secretProviderView(form, [known, other]).targets.chosen).toEqual([known]);
   });
 });

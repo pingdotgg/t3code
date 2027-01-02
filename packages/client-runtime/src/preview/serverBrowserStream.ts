@@ -1,4 +1,5 @@
 // oxlint-disable effecttsgo/global-timers, effecttsgo/global-fetch -- This browser and WebView transport runs without an Effect runtime.
+import { resolveEventKeys, type ShortcutEventLike } from "@t3tools/shared/keybindingMatching";
 import { type DeviceHubAccess, withDeviceHubQuery } from "../device/hubAccess.ts";
 import {
   PREVIEW_STREAM_HOST_SETUP_CLOSE_CODE,
@@ -65,6 +66,8 @@ export type PreviewStreamInput =
   | { readonly type: "releaseControl" }
   | {
       readonly type: "dialog";
+      /** The dialog the person saw; another may have opened since. */
+      readonly dialogId?: string | undefined;
       readonly accept: boolean;
       readonly promptText?: string;
       readonly authChallengeId?: string | undefined;
@@ -210,6 +213,32 @@ export const previewStreamModifiers = (event: {
   (event.ctrlKey ? 2 : 0) |
   (event.metaKey ? 4 : 0) |
   (event.shiftKey ? 8 : 0);
+
+/**
+ * The key to send for an event. A layout without Latin letters types its own on Ctrl or Cmd
+ * shortcuts (Russian Ctrl+V is "м"), so select all, copy, paste, cut and undo use the letter of
+ * the key's position. Any other key is what the layout typed.
+ */
+export const previewStreamKey = (event: ShortcutEventLike): string =>
+  (event.ctrlKey !== event.metaKey &&
+  !event.altKey &&
+  /^[\p{L}\p{M}]+$/u.test(event.key) &&
+  !/\p{Script=Latin}/u.test(event.key)
+    ? event.code?.match(/^Key([ACVXZ])$/)?.[1]?.toLowerCase()
+    : undefined) ?? event.key;
+
+/**
+ * Whether a key held with Ctrl or Cmd would edit the hidden input that forwards keys to the page.
+ * That edit puts the input's sentinel in its undo history, and undo then types it into the page.
+ */
+export const previewStreamShortcutEditsInput = (event: ShortcutEventLike): boolean =>
+  (event.ctrlKey || event.metaKey) &&
+  (event.key === "Backspace" ||
+    event.key === "Delete" ||
+    (event.ctrlKey !== event.metaKey &&
+      !event.altKey &&
+      !event.shiftKey &&
+      resolveEventKeys(event).has("z")));
 
 export interface PreviewStreamTarget {
   readonly access: DeviceHubAccess;

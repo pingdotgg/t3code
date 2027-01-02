@@ -106,9 +106,9 @@ function patchChanges(metadata: unknown) {
   const files = (metadata as { readonly files?: unknown } | null | undefined)?.files;
   return (Array.isArray(files) ? files : []).flatMap((file: unknown) => {
     const operation = recordString(file, "type", "status")?.trim();
-    const path = recordString(file, "filePath", "file")?.trim();
+    const path = recordString(file, "filePath", "file");
     if (operation === undefined || path === undefined) return [];
-    const movePath = recordString(file, "movePath")?.trim();
+    const movePath = recordString(file, "movePath");
     return [movePath ? { operation, path: movePath, oldPath: path } : { operation, path }];
   });
 }
@@ -130,6 +130,19 @@ function openCodeFileOperation(status: string | undefined) {
     case "deleted":
       return "delete" as const;
   }
+}
+
+// For calls without a file status, as in OpenCode 1. There an `edit` without `oldString` may create
+// or overwrite the file, so it stays unknown.
+function statuslessFileOperation(
+  toolName: string,
+  input: Record<string, unknown>,
+  completedMetadata: unknown,
+) {
+  if (toolName === "edit") return recordText(input, "oldString") ? "edit" : undefined;
+  if (toolName !== "write") return undefined;
+  const exists = (completedMetadata as { readonly exists?: unknown } | null | undefined)?.exists;
+  return typeof exists === "boolean" ? (exists ? "edit" : "create") : undefined;
 }
 
 // OpenCode 2 reports each file's unified patch and line counts under metadata.files.
@@ -192,13 +205,13 @@ function nativeReadOutput(output: string): string {
   return envelope === null ? output : envelope[1] + body.slice(envelope[0].length);
 }
 
-/** OpenCode's shell tool succeeds when the command exits non-zero. */
+/** OpenCode's shell tool succeeds when the command exits non-zero, or when OpenCode 2 times it out. */
 export function openCodeCommandFailed(toolName: string, completedMetadata: unknown): boolean {
+  if (openCodeToolProjectionKind(toolName) !== "command_execution") return false;
   const exitCode = recordNumber(completedMetadata, "exit", "exitCode");
   return (
-    openCodeToolProjectionKind(toolName) === "command_execution" &&
-    exitCode !== undefined &&
-    exitCode !== 0
+    (exitCode !== undefined && exitCode !== 0) ||
+    (completedMetadata as { readonly timeout?: unknown } | null | undefined)?.timeout === true
   );
 }
 
@@ -382,7 +395,8 @@ export function openCodeToolTurnItem(
         ? files[0]?.operation === "add"
           ? "create"
           : "delete"
-        : filePatches.operation;
+        : (filePatches.operation ??
+          statuslessFileOperation(tool.name, input, tool.completedMetadata));
       return {
         ...base,
         type: "file_change",
@@ -407,7 +421,7 @@ export function openCodeToolTurnItem(
       const query = recordString(input, "pattern", "query");
       const path = recordString(input, "path", "filePath");
       const pattern = query ?? path;
-      const searchRoot = (path ?? pattern)?.trim();
+      const searchRoot = path ?? pattern;
       // Glob lists paths, and a filename like `rules:12:strict.ts` reads as a grep match.
       const isListing = tool.name.toLowerCase().includes("glob");
       return {

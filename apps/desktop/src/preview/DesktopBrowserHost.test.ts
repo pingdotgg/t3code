@@ -8,6 +8,9 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
+import { vi } from "vite-plus/test";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
@@ -119,6 +122,8 @@ const makeDebuggee = (
   });
   let destroyed = false;
   let nativeCaptures = 0;
+  let frameProds = 0;
+  let frameProd: (() => void) | null = null;
   let reloads = 0;
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     reload: () => {
@@ -129,6 +134,13 @@ const makeDebuggee = (
       if (options.capturesStall?.()) return new Promise(() => {});
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
       return Promise.resolve({});
+    },
+    beginFrameSubscription: (onFrame: () => void) => {
+      frameProds += 1;
+      frameProd = onFrame;
+    },
+    endFrameSubscription: () => {
+      frameProd = null;
     },
     getURL: () => "http://localhost/",
     getTitle: () => "Page",
@@ -174,6 +186,12 @@ const makeDebuggee = (
     focusEmulation,
     focusEmulationCalls,
     nativeCaptures: () => nativeCaptures,
+    /** Frame subscriptions begun, which ask for a frame without capturing. */
+    frameProds: () => frameProds,
+    /** Whether a frame subscription is still open. */
+    frameProdOpen: () => frameProd !== null,
+    /** The guest draws the frame an open subscription asked for. */
+    drawFrame: () => frameProd?.(),
     nextSend: () => new Promise<void>((resolve) => sendWaiters.push(resolve)),
     release: () => pending.splice(0).forEach((resolve) => resolve()),
     releaseFirst: () => pending.shift()?.(),
@@ -381,6 +399,100 @@ describe("DesktopBrowserHost", () => {
     }),
   );
 
+  it.effect("resets the debugger when the server drops a relay", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const raw = (message: Record<string, unknown>) =>
+        host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+
+      yield* raw({
+        id: 1,
+        method: "Browser.setDownloadBehavior",
+        params: { behavior: "allowAndName", downloadPath: "/srv/downloads" },
+      });
+      yield* raw({ id: 2, method: "Page.startScreencast", sessionId: "t3-preview-page" });
+      yield* raw({ id: 3, method: "Page.reload", params: {}, sessionId: "t3-preview-page" });
+      yield* settle;
+      debuggee.release();
+      yield* settle;
+      debuggee.emit("Page.downloadWillBegin", { guid: "guid-1" });
+      const before = debuggee.methods.length;
+
+      yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+
+      expect(debuggee.methods.slice(before)).toEqual([
+        "Target.setAutoAttach",
+        "Page.stopScreencast",
+        "Page.setDownloadBehavior",
+        "Fetch.disable",
+      ]);
+      const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
+      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+    }),
+  );
+
+  it.effect(
+    "does not restore a released relay's download directory after its command settles",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const raw = (message: Record<string, unknown>) =>
+          host.handleCommandLine(encodeJson({ type: "cdp", ...key, message: encodeJson(message) }));
+        const pending = debuggee.nextSend();
+
+        yield* raw({
+          id: 1,
+          method: "Browser.setDownloadBehavior",
+          params: { behavior: "allowAndName", downloadPath: "/srv/old-downloads" },
+        });
+        yield* Effect.promise(() => pending);
+        yield* host.handleCommandLine(encodeJson({ type: "release", ...key }));
+        debuggee.release();
+        yield* settle;
+
+        const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
+        debuggee.emit("Page.downloadWillBegin", { guid: "released-guid" });
+        expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+      }),
+  );
+
+  it.effect("resets the debugger when its backend ends, but not one a newer backend drives", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee({ answer: () => ({}) });
+      host.attach(key, debuggee.tab);
+      const first = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Effect.yieldNow;
+      const second = yield* host.events.pipe(Stream.runDrain, Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: encodeJson({
+            id: 1,
+            method: "Browser.setDownloadBehavior",
+            params: { behavior: "allowAndName", downloadPath: "/srv/downloads" },
+          }),
+        }),
+      );
+      yield* settle;
+      const item = { setSavePath: vi.fn() } as unknown as Electron.DownloadItem;
+
+      yield* Fiber.interrupt(first);
+      debuggee.emit("Page.downloadWillBegin", { guid: "guid-1" });
+      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(true);
+
+      yield* Fiber.interrupt(second);
+      debuggee.emit("Page.downloadWillBegin", { guid: "guid-2" });
+      expect(host.placeDownload(debuggee.tab.webContents, item)).toBe(false);
+    }),
+  );
+
   it.effect("flattens PNG screenshots onto white and leaves JPEG ones alone", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
@@ -557,6 +669,59 @@ describe("DesktopBrowserHost", () => {
       debuggee.releaseFirst();
       expect(yield* Queue.take(reattached)).toBe(7);
     }).pipe(Effect.scoped),
+  );
+
+  // regression: #71558 each prod's capture took and freed the desktop's screensaver inhibitor
+  it.effect(
+    "prods a Linux guest with a capture only where that frees the wake lock or keeps it",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+
+        // Emulated focus may hold the lock, whoever made it; the first prod's capture frees it.
+        yield* command(host, 1, "Runtime.evaluate");
+        yield* settle;
+        yield* TestClock.adjust("250 millis");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([1, 0]);
+        yield* TestClock.adjust("500 millis");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([1, 1]);
+        // One subscription serves the prods until its frame comes.
+        yield* TestClock.adjust("1 second");
+        expect(debuggee.frameProds()).toBe(1);
+        debuggee.drawFrame();
+        yield* settle;
+        expect(debuggee.frameProdOpen()).toBe(false);
+        yield* TestClock.adjust("2 seconds");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([1, 2]);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(debuggee.frameProdOpen()).toBe(false);
+
+        // Chromium holds the lock for a pending screenshot, so a capture changes nothing.
+        yield* command(host, 2, "Page.captureScreenshot");
+        yield* settle;
+        yield* TestClock.adjust("250 millis");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([2, 2]);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(2);
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.scoped),
+  );
+
+  it.effect("prods a guest with captures alone off Linux", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("750 millis");
+      expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([2, 0]);
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
   );
 
   // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days
@@ -1070,6 +1235,81 @@ describe("DesktopBrowserHost", () => {
         }),
       );
       expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+    }),
+  );
+
+  // regression: #47934 a page script the agent still awaits lost its download to the user
+  it.effect("keeps a download with the agent while its slow page script is still running", () =>
+    Effect.gen(function* () {
+      using now = vi.spyOn(performance, "now").mockReturnValue(10_000);
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+
+      const sent = debuggee.nextSend();
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* Effect.promise(() => sent);
+      now.mockReturnValue(16_000);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+
+      debuggee.release();
+      expect(yield* Queue.take(replies)).toBe(1);
+      expect(host.humanStartedDownload(debuggee.tab.webContents)).toBe(false);
+    }),
+  );
+
+  it.effect("keeps downloads with the agent after its script returned, until a person acts", () =>
+    Effect.gen(function* () {
+      let time = 10_000;
+      using _now = vi.spyOn(performance, "now").mockImplementation(() => time);
+      const host = yield* makeDrawnHost;
+      const { webContents } = makeDebuggee().tab;
+      const press = (type: string) => webContents.emit("before-mouse-event" as never, {}, { type });
+      const debuggee = makeDebuggee({
+        answer: (method) => (method === "Input.dispatchMouseEvent" ? undefined : {}),
+      });
+      const tab = { ...debuggee.tab, webContents };
+      host.attach(key, tab);
+      const replies = yield* watchReplies(host);
+      const run = (method: string, params: Record<string, unknown>) =>
+        Effect.gen(function* () {
+          const sent = method === "Input.dispatchMouseEvent" ? debuggee.nextSend() : null;
+          yield* host.handleCommandLine(
+            encodeJson({
+              type: "cdp",
+              ...key,
+              message: encodeJson({ id: 1, method, params, sessionId: "t3-preview-page" }),
+            }),
+          );
+          if (sent) {
+            yield* Effect.promise(() => sent);
+            // Over a rounded cross-site frame Electron reports the press only after the send returns.
+            press("mouseDown");
+            debuggee.release();
+          }
+          yield* Queue.take(replies);
+          time += 60_000;
+          return host.humanStartedDownload(webContents);
+        });
+      const script = { expression: "0", awaitPromise: true, returnByValue: true };
+      const read = { expression: "0", returnByValue: true };
+
+      expect(yield* run("Runtime.evaluate", read), "the server's own read").toBe(true);
+      expect(yield* run("Runtime.evaluate", { ...read, contextId: 7 })).toBe(true);
+      expect(yield* run("Runtime.evaluate", script)).toBe(false);
+      press("mouseMove");
+      expect(host.humanStartedDownload(webContents), "a pointer passing over").toBe(false);
+      press("mouseDown");
+      expect(host.humanStartedDownload(webContents), "a person's press").toBe(true);
+
+      const agentPress = { type: "mousePressed", x: 1, y: 1 };
+      expect(yield* run("Input.dispatchMouseEvent", agentPress)).toBe(false);
+      press("mouseDown");
+      expect(host.humanStartedDownload(webContents), "a press after the agent's").toBe(true);
+      expect(yield* run("Input.dispatchMouseEvent", agentPress)).toBe(false);
+      host.personTookPage(webContents);
+      expect(host.humanStartedDownload(webContents), "the window's own toolbar").toBe(true);
     }),
   );
 

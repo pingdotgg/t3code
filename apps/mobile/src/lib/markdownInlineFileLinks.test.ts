@@ -32,6 +32,11 @@ describe("absolute paths in prose", () => {
       expect(rewrite(decoded)).toBe(decoded);
   });
 
+  it("tells closing emphasis markers from a wildcard", () => {
+    expect(rewrite("**see /tmp/a.md**:12")).toBe("**see [/tmp/a.md](</tmp/a.md>)**:12");
+    expect(rewrite("see /tmp/*.log")).toBe("see /tmp/*.log");
+  });
+
   it("links drive paths as written, except on a host that cannot open them", () => {
     const markdown = String.raw`See C:\me\.t3\a.png and /home/a/b.ts.`;
     const rewriteFor = (windowsDrivePaths: boolean | undefined) =>
@@ -41,6 +46,10 @@ describe("absolute paths in prose", () => {
     );
     expect(rewriteFor(false)).toBe(
       String.raw`See C:\me\.t3\a.png and [/home/a/b.ts](</home/a/b.ts>).`,
+    );
+    // No `/` anywhere, so only the backslash says there is a path.
+    expect(rewrite(String.raw`See C:\me\a.ts.`)).toBe(
+      String.raw`See [C:\\me\\a.ts](<C:\\me\\a.ts>).`,
     );
   });
 });

@@ -70,4 +70,12 @@ it("activates the focused action with Space or Enter", async () => {
   const second = showContextMenuFallback(items);
   press("Enter");
   await expect(second).resolves.toBe("rename");
+  // Chromium sends mouseenter without a mousemove when a menu opens under a still pointer.
+  const third = showContextMenuFallback([...items, { id: "delete", label: "Delete" }]);
+  press("Home");
+  [...document.querySelectorAll("button")]
+    .find((button) => button.textContent === "Delete")!
+    .dispatchEvent(new MouseEvent("mouseenter"));
+  press("Enter");
+  await expect(third).resolves.toBe("rename");
 });

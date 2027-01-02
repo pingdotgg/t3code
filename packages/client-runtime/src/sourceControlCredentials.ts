@@ -30,6 +30,7 @@ export interface SourceControlCredential {
   /** Only a reference or plain text; of a stored secret the client knows just that it is there. */
   readonly saved: string | SecretReference | undefined;
   readonly stored: boolean;
+  /** Whether it can be read from a secret provider. */
   readonly acceptsReference: boolean;
   /** An empty value clears it. Built from the settings as they are when it is sent. */
   readonly patch: (value: string | SecretReference) => CredentialPatch;
