@@ -245,6 +245,9 @@ const make = Effect.gen(function* () {
           ...(watching && checksPendingAtStart !== undefined
             ? { checksPending: checksPendingAtStart }
             : {}),
+          ...(watching &&
+            !wasWatching &&
+            checksStateAtStart === undefined && { checksUnknown: true }),
         })
         .pipe(
           Effect.catchCause((cause) =>
