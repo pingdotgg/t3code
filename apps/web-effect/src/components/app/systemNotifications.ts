@@ -287,6 +287,11 @@ export function makeSystemNotifications(bridge: DesktopBridge | undefined = desk
     if (current?.nativeId === id) forgetNotification(tag, current);
     void bridge?.revealWindow().catch(() => undefined);
     activate(target);
+    // apps/web closes it once the thread is on screen: until then, the desktop opens the thread
+    // again if this renderer crashes. The thread opens from the activation, so two frames on.
+    window.requestAnimationFrame(() =>
+      window.requestAnimationFrame(() => void native?.close(id).catch(() => undefined)),
+    );
   });
   void native?.setReady(true).catch(() => undefined);
 
