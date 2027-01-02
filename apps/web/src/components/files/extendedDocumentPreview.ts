@@ -460,10 +460,10 @@ async function odfHtml(
     );
     // Writer counts an item whose first paragraph is hidden, but draws no number or bullet for it.
     if (
+      !html &&
       node.name === "text:list-item" &&
       /^text:[ph]$/.test(child.name) &&
-      !children.trim() &&
-      !html
+      !children.trim()
     )
       unmarked = true;
     children += html;
