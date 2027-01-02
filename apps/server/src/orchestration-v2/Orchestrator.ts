@@ -249,6 +249,7 @@ import {
 } from "./NotificationMailbox.ts";
 import {
   isAutomaticNotificationPrompt,
+  needsFullCooldownHistory,
   poolCooldownBackoffUntil,
   waitsOutPoolCooldown,
 } from "./PoolCooldown.ts";
@@ -3501,6 +3502,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  // Command projections trim older messages, so read full user-message/error history only when
+  // the latest executed run actually puts the thread in (or immediately after) a cooldown/buffer.
+  const resolvePoolCooldownBackoff = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+    providerInstanceId: ProviderInstanceId,
+    now: DateTime.Utc,
+  ) {
+    if (!needsFullCooldownHistory(projection)) return undefined;
+    const history = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems"],
+      { messageRoles: ["user"], turnItemTypes: ["error"] },
+    );
+    return poolCooldownBackoffUntil(history, providerInstanceId, now);
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -3675,7 +3693,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedMessage !== undefined &&
         isAutomaticNotificationPrompt(queuedMessage)
       ) {
-        const cooldownUntil = poolCooldownBackoffUntil(
+        const cooldownUntil = yield* resolvePoolCooldownBackoff(
+          threadId,
           projection,
           queuedRun.providerInstanceId,
           yield* DateTime.now,
@@ -11058,7 +11077,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
       pendingMergeBackTransfers.length === 0 &&
       isAutomaticNotificationPrompt(incomingMessage)
-        ? poolCooldownBackoffUntil(projection, modelSelection.instanceId, yield* DateTime.now)
+        ? yield* resolvePoolCooldownBackoff(
+            command.threadId,
+            projection,
+            modelSelection.instanceId,
+            yield* DateTime.now,
+          ).pipe(mapDispatchError(command))
         : undefined;
     const cooldownRun = cooldownUntil === undefined ? undefined : (latestRun ?? undefined);
     const queueBehindRun = priorQueueRun ?? cooldownRun;

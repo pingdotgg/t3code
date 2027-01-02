@@ -47,7 +47,12 @@ import {
   isDelegatedResultItem,
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
-import { isAutomaticNotificationPrompt, waitsOutPoolCooldown } from "./PoolCooldown.ts";
+import {
+  isAutomaticNotificationPrompt,
+  isNeutralBufferedCooldownRun,
+  latestCooldownRelevantRun,
+  waitsOutPoolCooldown,
+} from "./PoolCooldown.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isStepNodeItem, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import {
@@ -348,23 +353,38 @@ export const make = Effect.gen(function* () {
         (run) =>
           run.status === "queued" && run.queueHeld !== true && messages.has(run.userMessageId),
       );
-      if (
-        wakes.length === 0 ||
-        nonterminalRuns(projection).some((run) => run.status !== "queued")
-      ) {
+      if (wakes.length === 0 || nonterminalRuns(projection).length > 0) {
         return new Set<RunId>();
       }
       const { runs } = yield* projections.getThreadRecords(projection.thread.id, ["runs"], {
         runStatuses: [],
         includeLatestExecutedRun: true,
       });
-      const latest = latestExecutedRun(runs);
-      if (latest?.status !== "failed") return new Set<RunId>();
-      const { turnItems } = yield* projections.getThreadRecords(
-        projection.thread.id,
-        ["turnItems"],
-        { turnItemTypes: ["error"], turnItemRunIds: [latest.id] },
-      );
+      let latest = latestExecutedRun(runs);
+      if (latest === null) return new Set<RunId>();
+      let { turnItems } = yield* projections.getThreadRecords(projection.thread.id, ["turnItems"], {
+        turnItemTypes: ["error"],
+        turnItemRunIds: [latest.id],
+      });
+      if (latest.status !== "failed") {
+        // A neutral buffered continuation that completed during cooldown must not hide the 503.
+        const { messages: latestMessages } = yield* projections.getThreadRecords(
+          projection.thread.id,
+          ["messages"],
+          { messageIds: [latest.userMessageId], messageRoles: ["user"] },
+        );
+        if (!isNeutralBufferedCooldownRun(latest, latestMessages[0], turnItems)) {
+          return new Set<RunId>();
+        }
+        const history = yield* projections.getThreadRecords(
+          projection.thread.id,
+          ["runs", "messages", "turnItems"],
+          { messageRoles: ["user"], turnItemTypes: ["error"] },
+        );
+        latest = latestCooldownRelevantRun(history);
+        if (latest?.status !== "failed") return new Set<RunId>();
+        turnItems = history.turnItems;
+      }
       return new Set(
         wakes
           .filter((run) => {

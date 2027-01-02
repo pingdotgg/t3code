@@ -53,21 +53,84 @@ export function isAutomaticNotificationPrompt(
 }
 
 /**
+ * Whether an executed run is a buffered provider continuation that did not itself fail with an
+ * explicit pool cooldown. Such runs drain in-memory output and are neutral for cooldown backoff;
+ * a buffered continuation that itself failed with a 503 pool cooldown proves the pool is cooling
+ * down and counts toward backoff.
+ */
+export function isNeutralBufferedCooldownRun(
+  run: OrchestrationV2Run,
+  message:
+    | Pick<
+        OrchestrationV2ConversationMessage,
+        "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
+      >
+    | undefined,
+  turnItems: OrchestrationV2ThreadProjection["turnItems"],
+): boolean {
+  return (
+    message !== undefined &&
+    isBufferedProviderNotification(message) &&
+    !isExplicitPoolCooldownFailure(latestRootProviderFailure(run, turnItems))
+  );
+}
+
+/**
+ * Latest executed run that counts toward pool cooldown decisions, skipping neutral buffered
+ * provider continuations.
+ */
+export function latestCooldownRelevantRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+): OrchestrationV2Run | null {
+  const messagesById = new Map(
+    projection.messages.map((message) => [message.id, message] as const),
+  );
+  const relevantRuns = projection.runs.filter(
+    (run) =>
+      !isNeutralBufferedCooldownRun(run, messagesById.get(run.userMessageId), projection.turnItems),
+  );
+  return latestExecutedRun(relevantRuns);
+}
+
+/**
+ * Fast-path check on a possibly trimmed command projection: only threads whose latest executed run
+ * is a 503 pool cooldown, a neutral buffered continuation, or missing its user message need full
+ * user-message/error history to compute cooldown backoff accurately.
+ */
+export function needsFullCooldownHistory(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+): boolean {
+  const latest = latestExecutedRun(projection.runs);
+  if (latest === null) return false;
+  if (isExplicitPoolCooldownFailure(latestRootProviderFailure(latest, projection.turnItems))) {
+    return true;
+  }
+  const latestMessage = projection.messages.find((message) => message.id === latest.userMessageId);
+  return (
+    latestMessage === undefined ||
+    isNeutralBufferedCooldownRun(latest, latestMessage, projection.turnItems)
+  );
+}
+
+/**
  * Short, bounded backoff for automatic notifications when the thread's latest consecutive
- * prompt-sending runs failed on this provider with an explicit 503 pool cooldown and no reset
- * deadline. Buffered provider continuations are neutral because they drain in-memory output
- * without making a new gateway request.
+ * cooldown-relevant runs failed on this provider with an explicit 503 pool cooldown and no reset
+ * deadline. Neutral buffered provider continuations are skipped so they neither bypass nor reset
+ * backoff escalation.
  */
 export function poolCooldownBackoffUntil(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
   providerInstanceId: ProviderInstanceId,
   now: DateTime.Utc,
 ): DateTime.Utc | undefined {
-  const bufferedMessageIds = new Set(
-    projection.messages.filter(isBufferedProviderNotification).map((message) => message.id),
+  const messagesById = new Map(
+    projection.messages.map((message) => [message.id, message] as const),
   );
-  const promptRuns = projection.runs.filter((run) => !bufferedMessageIds.has(run.userMessageId));
-  const latest = latestExecutedRun(promptRuns);
+  const relevantRuns = projection.runs.filter(
+    (run) =>
+      !isNeutralBufferedCooldownRun(run, messagesById.get(run.userMessageId), projection.turnItems),
+  );
+  const latest = latestExecutedRun(relevantRuns);
   const cooledDown = (run: OrchestrationV2Run) =>
     run.providerInstanceId === providerInstanceId &&
     isExplicitPoolCooldownFailure(latestRootProviderFailure(run, projection.turnItems));
@@ -76,7 +139,7 @@ export function poolCooldownBackoffUntil(
   let oldest = latest;
   while (consecutive < POOL_COOLDOWN_BACKOFF_SECONDS.length) {
     const newer = oldest;
-    const previous = latestExecutedRun(promptRuns.filter((run) => runRanAfter(newer, run)));
+    const previous = latestExecutedRun(relevantRuns.filter((run) => runRanAfter(newer, run)));
     if (previous === null || !cooledDown(previous)) break;
     oldest = previous;
     consecutive += 1;

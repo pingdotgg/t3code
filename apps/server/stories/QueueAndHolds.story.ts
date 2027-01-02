@@ -762,22 +762,26 @@ describe("Spec: Queue and Holds", () => {
       );
 
       yield* edgeStory(
-        // Mixed queues: a buffered provider continuation neither waits behind a durable cooldown
-        // wake nor resets the remaining cooldown when it completes (tested in both queue orders).
+        // Mixed queues: buffered provider continuations start immediately without resetting
+        // backoff, even when two buffered runs complete during the same 15 s cooldown.
         Story.runningTurn(buffered, "active"),
         Story.when(Thread.queue(buffered, "durable-first", monitorWake)),
-        Story.when(Thread.queue(buffered, "buffered-second", bufferedProviderWake)),
+        Story.when(Thread.queue(buffered, "buffered-a", bufferedProviderWake)),
+        Story.when(Thread.queue(buffered, "buffered-b", bufferedProviderWake)),
         Story.emit(Provider.turnFailed(buffered, poolCooldown503)),
-        Story.turnStarts(buffered, "buffered-second"),
+        Story.turnStarts(buffered, "buffered-a"),
         Story.advance("1 second"),
         Story.emit(Provider.turnCompleted(buffered)),
-        Story.advance("13 seconds"),
-        Story.runs(buffered, ["failed", "queued", "completed"]),
+        Story.turnStarts(buffered, "buffered-b"),
+        Story.advance("1 second"),
+        Story.emit(Provider.turnCompleted(buffered)),
+        Story.advance("12 seconds"),
+        Story.runs(buffered, ["failed", "queued", "completed", "completed"]),
         Story.advance("1 second"),
         Story.turnStarts(buffered, "durable-first"),
         Story.emit(Provider.turnCompleted(buffered)),
 
-        // Reverse order: buffered continuation first, durable wake second.
+        // Reverse order + escalation: a neutral buffered run between two 503s still escalates to 30 s.
         Story.runningTurn(plain, "active-mixed"),
         Story.when(Thread.queue(plain, "buffered-first", bufferedProviderWake)),
         Story.when(Thread.queue(plain, "durable-second", monitorWake)),
@@ -789,7 +793,26 @@ describe("Spec: Queue and Holds", () => {
         Story.runs(plain, ["failed", "completed", "queued"]),
         Story.advance("1 second"),
         Story.turnStarts(plain, "durable-second"),
+        Story.emit(Provider.turnFailed(plain, poolCooldown503)),
+        Story.when(Thread.queue(plain, "durable-third", monitorWake)),
+        Story.advance("29 seconds"),
+        Story.runs(plain, ["failed", "completed", "failed", "queued"]),
+        Story.advance("1 second"),
+        Story.turnStarts(plain, "durable-third"),
         Story.emit(Provider.turnCompleted(plain)),
+
+        // A buffered continuation that itself fails with 503 pool cooldown still backs off durable wakes.
+        Story.runningTurn(bareAuth, "active-ok"),
+        Story.when(Thread.queue(bareAuth, "buffered-503", bufferedProviderWake)),
+        Story.when(Thread.queue(bareAuth, "durable-after-buffered-503", monitorWake)),
+        Story.emit(Provider.turnCompleted(bareAuth)),
+        Story.turnStarts(bareAuth, "buffered-503"),
+        Story.emit(Provider.turnFailed(bareAuth, poolCooldown503)),
+        Story.advance("14 seconds"),
+        Story.runs(bareAuth, ["completed", "failed", "queued"]),
+        Story.advance("1 second"),
+        Story.turnStarts(bareAuth, "durable-after-buffered-503"),
+        Story.emit(Provider.turnCompleted(bareAuth)),
 
         // Check notice arriving during cooldown must not merge into an already-held failure notice.
         Story.runningTurn(prHeld, "active"),
@@ -906,19 +929,23 @@ describe("Spec: Queue and Holds", () => {
         Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
         Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
 
-        // A durable wake queued before the 503 survives a restart, while an in-memory buffered
-        // provider wake queued on an active turn is still cancelled so it never completes empty.
+        // A durable wake queued before the 503 survives a restart even after a buffered provider
+        // continuation completed during the cooldown window.
         Story.runningTurn(preQueued, "active"),
         Story.when(Thread.queue(preQueued, "pre-wake", backgroundWake)),
+        Story.when(Thread.queue(preQueued, "buffered-during-cooldown", bufferedProviderWake)),
         Story.emit(Provider.turnFailed(preQueued, poolCooldown503)),
-        Story.advance("5 seconds"),
-        Story.runs(preQueued, ["failed", "queued"]),
+        Story.turnStarts(preQueued, "buffered-during-cooldown"),
+        Story.advance("1 second"),
+        Story.emit(Provider.turnCompleted(preQueued)),
+        Story.advance("4 seconds"),
+        Story.runs(preQueued, ["failed", "queued", "completed"]),
 
         Story.reconcile("shutdown"),
         Story.reconcile("startup"),
         Story.resumeQueuedRuns(),
         Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
-        Story.runs(preQueued, ["failed", "queued"]),
+        Story.runs(preQueued, ["failed", "queued", "completed"]),
         Story.advance("10 seconds"),
         Story.turnStarts(preQueued, "pre-wake"),
         Story.emit(Provider.turnCompleted(preQueued)),
