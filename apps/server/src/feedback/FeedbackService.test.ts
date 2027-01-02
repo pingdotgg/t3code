@@ -750,6 +750,21 @@ it.effect("names the failed call a report follows, and sends each problem once a
   ),
 );
 
+it.effect("delivered reports do not stay in the database forever", () =>
+  withHarness(() =>
+    Effect.gen(function* () {
+      const feedback = yield* Feedback.FeedbackService;
+      const old = yield* feedback.submit({ ...input, subject: "general" }, { source: "cli" });
+      expect(old).toMatchObject({ sent: true });
+      yield* TestClock.adjust("365 days");
+      yield* feedback.submit(input, { source: "cli" });
+      expect((yield* listFeedbackReports).map(({ subject }) => subject)).toEqual([
+        "t3_thread_read",
+      ]);
+    }),
+  ),
+);
+
 it.effect(
   "allows 3 unprompted reports and 3 cards per turn, and 10 reports an hour outside a turn",
   () =>
