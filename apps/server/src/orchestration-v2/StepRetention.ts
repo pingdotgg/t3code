@@ -157,11 +157,6 @@ export const makeStepRetention = (sql: SqlClient.SqlClient) => {
               `;
               if (rows.length === 0) return 0;
               yield* sql`
-                DELETE FROM orchestration_v2_turn_item_positions
-                WHERE thread_id = ${thread.thread_id}
-                  AND turn_item_id IN ${sql.in(rows.map((row) => row.id))}
-              `;
-              yield* sql`
                 DELETE FROM orchestration_v2_projection_nodes
                 WHERE node_id IN ${sql.in(rows.flatMap((row) => row.node_id ?? []))}
                   AND kind IN ('tool_call', 'reasoning')
