@@ -26,8 +26,9 @@ const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const ISSUE_PATH = /^\/([^/]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const RESERVED_TOP_LEVEL_PATH =
   /^\/(?:settings|api|docs|pricing|admin|new|orgs|users|auth|login|signup)\//iu;
+// The repository's own page matches too, so a README heading's link loses its fragment.
 const REPOSITORY_PAGE_PATH =
-  /^\/([^/]+\/[^/]+)\/(?:(?:tree|blob|pull)\/[^/]|(?:pulls|issues|commits|releases|branches|tags|ci|actions|stacks)(?:\/|$))/u;
+  /^\/([^/]+\/[^/]+)(?:\/?$|\/(?:tree|blob|pull)\/[^/]|\/(?:pulls|issues|commits|releases|branches|tags|ci|actions|stacks)(?:\/|$))/u;
 const CHECKOUT_COMMAND = /^cafe\s+pr\s+checkout\s+(\S.*)$/iu;
 
 function parseChangeRequestUrl(url: URL) {
@@ -130,6 +131,13 @@ export const definition = defineSourceControl({
     isChangeRequestInProjectRepository(projectChangeRequestHost(identity, KIND), identity, link),
   canReadChangeRequestOnHost: (identity, link) =>
     isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link),
+  // A private repository's attachments answer 404 to a request without the viewer's token.
+  mediaUrl: ({ protocol, host, pathname }) => {
+    const id = /^\/api\/attachments\/([\w-]+)$/u.exec(pathname)?.[1];
+    return id && protocol === "https:" && GITCAFE_HOSTS.has(host)
+      ? { fetchUrl: `https://${host}${pathname}`, fileName: id }
+      : null;
+  },
   settings,
 });
 

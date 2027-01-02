@@ -5,7 +5,7 @@ import {
   type FaviconColorScheme,
   resolveSvgColorScheme,
 } from "@t3tools/shared/projectFaviconColorScheme";
-import { projectMonogram } from "@t3tools/shared/projectMonogram";
+import { countProjectMonogramGraphemes, projectMonogram } from "@t3tools/shared/projectMonogram";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -276,6 +276,12 @@ export function ThreadGroupGlyph({
   return <ProjectGlyph title="" icon={icon} size={size} layout={sizeMetrics(size).glyphLayout} />;
 }
 
+function monogramFontSize(text: string, size: number) {
+  if ([...text].length === 1) return size * 0.6;
+  // Keep lone clusters such as श्री at their original size. Only pairs need room for two wide letters.
+  return size * (countProjectMonogramGraphemes(text) === 1 ? 0.515625 : 0.45);
+}
+
 function ProjectGlyph(props: {
   readonly title: string;
   readonly icon: ProjectIcon | null;
@@ -322,7 +328,7 @@ function ProjectGlyph(props: {
   return (
     <View layout={layout} style={monogramStyle(colors.background, size)}>
       <Text
-        fontSize={size * ([...text].length === 1 ? 0.6 : 0.515625)}
+        fontSize={monogramFontSize(text, size)}
         fontWeight="bold"
         color={colors.foreground}
         numberOfLines={1}

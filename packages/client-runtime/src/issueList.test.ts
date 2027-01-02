@@ -251,7 +251,8 @@ describe("groupIssues", () => {
     detail: null,
   } as IssueTrackerSummary;
 
-  it("lists an issue once when two environments hold the same repository", () => {
+  it("lists an issue once when two environments hold the same repository, whatever its URL casing", () => {
+    const other = "other" as ProjectId;
     const page = answer({
       trackers: [github],
       entries: [entry({ key: "1" }), entry({ key: "2" })],
@@ -263,14 +264,22 @@ describe("groupIssues", () => {
           "env-2" as EnvironmentId,
           answer({
             ...page,
-            entries: page.entries.map((row) => ({ ...row, projectId: "other" as ProjectId })),
+            entries: [
+              entry({ key: "1", projectId: other }),
+              entry({
+                key: "2",
+                projectId: other,
+                scope: "Acme/Api",
+                url: "https://GitHub.com/Acme/Api/issues/2",
+              }),
+            ],
           }),
         ],
       ],
       new Map(),
     );
     const [group] = groupIssues(held, "", []);
-    expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+    expect(group!.rows.map((row) => row.url)).toEqual(page.entries.map((row) => row.url));
   });
 
   it("takes from a saved list only what no other environment has answered", () => {

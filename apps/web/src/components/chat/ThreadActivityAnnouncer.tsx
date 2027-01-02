@@ -52,6 +52,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   detailBehind,
   level,
   entries,
+  step: shownStep,
   workspaceRoot,
   windowsHost = false,
 }: ThreadActivitySnapshot & {
@@ -62,6 +63,8 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
   readonly level: ScreenReaderAnnouncements;
   /** The thread's entries before any are hidden; unread at the "status" level. */
   readonly entries: ReadonlyArray<TimelineEntry>;
+  /** The step under way when `entries` leave the steps out; undefined reads it from them. */
+  readonly step?: string | null | undefined;
   readonly workspaceRoot: string | undefined;
   readonly windowsHost?: boolean;
 }) {
@@ -128,6 +131,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
         ...(level === "status"
           ? NO_TURN_DETAIL
           : turnDetail(entries, workspaceRoot, previousDetail?.tailId ?? null, windowsHost, m)),
+        ...(shownStep === undefined ? {} : { activity: shownStep }),
         level,
         status,
       },
@@ -170,6 +174,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     step.waiting = { label, timer };
     // The next run takes the label over; after an unmount nothing is left to speak it.
     return () => clearTimeout(timer);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a new language (m) or host platform is nothing to announce; the next change is spoken with it
   }, [
     threadKey,
     status,
@@ -179,6 +184,7 @@ export const ThreadActivityAnnouncer = memo(function ThreadActivityAnnouncer({
     detailBehind,
     level,
     entries,
+    shownStep,
     workspaceRoot,
     announce,
     clear,

@@ -100,6 +100,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
     state.readEnvironmentIds.push(environmentId);
     return state.settings;
   }) as never,
+  useShownServerSettings: (() => state.settings) as never,
   useUpdateEnvironmentSettings: ((environmentId: string) => {
     state.updateEnvironmentIds.push(environmentId);
     return state.updateSettings;
@@ -344,7 +345,7 @@ describe("EnvironmentProviderSettings routing", () => {
     expect(rows.elements()).toHaveLength(1);
   });
 
-  it("lets a signed-out managed Codex account switch to the existing CLI", async () => {
+  it("switches a ChatGPT connection to the Codex CLI in the folder it already uses", async () => {
     await setup();
     const codex = ProviderDriverKind.make("codex");
     state.settings = {
@@ -371,12 +372,15 @@ describe("EnvironmentProviderSettings routing", () => {
         ...provider(),
         auth: { status: "unauthenticated" },
         setup: { canAuthenticate: true, canInstall: true },
+        runtimePaths: { homePath: "/home/me/.codex", shadowHomePath: null },
       },
     ]);
     await using _screen = await render(panel({ openInstanceId: codexId }));
     await expect.element(page.getByRole("button", { name: "Reconnect account" })).toBeVisible();
-    await userEvent.click(page.getByRole("button", { name: "Use existing CLI" }).element());
+    state.confirm.mockResolvedValue(true);
+    await userEvent.click(page.getByRole("button", { name: "Switch", exact: true }).element());
 
+    await vi.waitFor(() => expect(state.mutateProviderInstance).toHaveBeenCalledOnce());
     expect(state.mutateProviderInstance).toHaveBeenCalledWith(
       {
         operation: "upsert",
@@ -384,7 +388,12 @@ describe("EnvironmentProviderSettings routing", () => {
         instance: {
           driver: codex,
           enabled: true,
-          config: { enabled: true, setupMode: "existing" },
+          config: {
+            enabled: true,
+            setupMode: "existing",
+            switchedFromChatGpt: true,
+            homePath: "/home/me/.codex",
+          },
         },
       },
       {},

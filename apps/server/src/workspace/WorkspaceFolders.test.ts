@@ -203,19 +203,34 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
     }),
   );
 
-  it.effect("skips Git probes under regular files at both discovery depths", () =>
+  it.effect("skips regular files and links outside the project at both discovery depths", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const root = yield* makeTempDir;
+      const tmp = yield* makeTempDir;
+      const root = path.join(tmp, "project");
       const repo = path.join(root, "src", "api");
       yield* fs.makeDirectory(path.join(repo, ".git"), { recursive: true });
       const files = [path.join(root, "README"), path.join(root, "src", "main.ts")];
       for (const file of files) yield* fs.writeFileString(file, "");
+      const drive = path.join(tmp, "drive");
+      yield* fs.makeDirectory(path.join(drive, "checkout", ".git"), { recursive: true });
+      const links = [path.join(root, "external"), path.join(root, "src", "checkout")] as const;
+      yield* fs.symlink(drive, links[0]);
+      yield* fs.symlink("../../drive/checkout", links[1]);
+      const internal = path.join(root, "src", "internal");
+      yield* fs.makeDirectory(path.join(root, "deep", "nested", "repo", ".git"), {
+        recursive: true,
+      });
+      yield* fs.symlink("../deep/nested/repo", internal);
       const probes = new Set<string>();
       const found = yield* WorkspaceFolders.discoverFolders(root).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
+          readDirectoryEntries: (directory) => {
+            probes.add(directory);
+            return fs.readDirectoryEntries(directory);
+          },
           stat: (target) => {
             probes.add(target);
             return fs.stat(target);
@@ -224,9 +239,12 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       );
       assert.deepEqual(
         found.map((folder) => folder.path),
-        [repo],
+        [repo, internal],
       );
-      for (const file of files) assert.isFalse(probes.has(path.join(file, ".git")));
+      for (const target of [...files, ...links]) {
+        assert.isFalse(probes.has(target), target);
+        assert.isFalse(probes.has(path.join(target, ".git")), target);
+      }
     }),
   );
 

@@ -4,14 +4,17 @@ import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.text.format.DateFormat
+import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
+import com.facebook.react.bridge.ReactContext
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.functions.Queues
@@ -24,11 +27,22 @@ import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
+  private var idleFrameSignals: IdleFrameSignals? = null
 
-  @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
+  // Expo keeps its fetch client private. Found by type, because release builds rename the field.
+  private fun fetchClient(): OkHttpClient? {
+    val fetch = appContext.registry.getModule("ExpoFetchModule")
+    return fetch?.javaClass?.declaredFields.orEmpty()
+      .filter { Lazy::class.java.isAssignableFrom(it.type) }
+      .map { it.apply { isAccessible = true }.get(fetch) as Lazy<*> }
+      .firstNotNullOfOrNull { if (it.isInitialized()) it.value as? OkHttpClient else null }
+  }
+
+  @Suppress("TooGenericExceptionCaught", "LongMethod") // Clears the promise, then rethrows.
   override fun definition() = ModuleDefinition {
     Name("T3NativeControls")
 
@@ -40,6 +54,22 @@ class T3NativeControlsModule : Module() {
       val context = appContext.reactContext ?: error("The app is not active.")
       DateFormat.is24HourFormat(context)
     }
+
+    // Best effort: a failure here must not fail the request that follows.
+    Function("dropIdleFetchConnections") {
+      runCatching { fetchClient()?.connectionPool?.evictAll() }
+      Unit
+    }
+
+    // Synchronous, so it runs on the JS thread it watches.
+    Function("enableIdleFrames") {
+      val context = appContext.reactContext as? ReactContext
+      if (idleFrameSignals == null && context != null) {
+        idleFrameSignals = IdleFrameSignals.attach(context)
+      }
+    }
+
+    OnDestroy { idleFrameSignals?.detach() }
 
     AsyncFunction("consumeLaunchIntent", ::consumeLaunchIntent).runOnQueue(Queues.MAIN)
 
@@ -84,6 +114,12 @@ class T3NativeControlsModule : Module() {
       } else {
         error("Saving to the gallery needs Android 10 or later.")
       }
+    }
+
+    // False when the content is longer than maxBytes; no copy is left then or after a failure.
+    AsyncFunction("copyContentWithinLimit").Coroutine { uri: String, to: String, maxBytes: Long ->
+      val context = appContext.reactContext ?: error("The app is not active.")
+      withContext(Dispatchers.IO) { copyContentWithinLimit(context, uri, to, maxBytes) }
     }
 
     OnActivityResult { _, (requestCode) ->
@@ -138,10 +174,23 @@ class T3NativeControlsModule : Module() {
   }
 
   // React Native sets this once, at launch, from the system theme rather than the app's.
-  private fun setNavigationBarStyle(light: Boolean) {
-    // Below Android 10, React Native paints the navigation bar color itself.
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+  @Suppress("DEPRECATION")
+  private fun setNavigationBarStyle(light: Boolean, backgroundColor: Int?) {
     val window = appContext.currentActivity?.window ?: return
+    WindowCompat.setDecorFitsSystemWindows(window, false)
+    if (backgroundColor != null) {
+      window.decorView.setBackgroundColor(backgroundColor)
+    }
+    window.clearFlags(WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION)
+    window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS)
+    window.navigationBarColor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Color.TRANSPARENT
+    } else {
+      Color.BLACK
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      window.isNavigationBarContrastEnforced = false
+    }
     val controller = WindowCompat.getInsetsController(window, window.decorView)
     controller.isAppearanceLightNavigationBars = light
   }
@@ -198,6 +247,33 @@ internal fun isConsumableLaunchIntent(
       action !in setOf(Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE)
   }
   else -> false
+}
+
+private fun copyContentWithinLimit(
+  context: Context,
+  source: String,
+  targetUri: String,
+  maxBytes: Long
+): Boolean {
+  val target = File(URI(targetUri))
+  var remaining = maxBytes
+  runCatching {
+    val input = context.contentResolver.openInputStream(Uri.parse(source))
+      ?: error("The file is no longer available.")
+    input.use { from ->
+      target.outputStream().use { to ->
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        while (remaining >= 0) {
+          val read = from.read(buffer, 0, minOf(buffer.size.toLong(), remaining + 1).toInt())
+          if (read < 0) break
+          remaining -= read
+          if (remaining >= 0) to.write(buffer, 0, read)
+        }
+      }
+    }
+  }.onFailure { target.delete() }.getOrThrow()
+  if (remaining < 0) target.delete()
+  return remaining >= 0
 }
 
 // Android 10+ lets apps add their own media without a storage permission.

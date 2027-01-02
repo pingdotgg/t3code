@@ -93,6 +93,7 @@ function candidate(
       providerSessionId,
       title: "Imported thread",
       model: modelSelection.model,
+      contextTokens: null as number | null,
       createdAt: timestamp,
       updatedAt: timestamp,
       omittedMessageCount: 0,
@@ -120,6 +121,7 @@ function importId(source: ReturnType<typeof candidate>) {
 const seedOwner = Effect.fn(function* (
   source: ReturnType<typeof candidate>,
   lifecycle: "active" | "archived" | "deleted" = "active",
+  ownerProjectId = projectId,
 ) {
   const sink = yield* EventSink.EventSinkV2;
   const ids = yield* IdAllocator.IdAllocatorV2;
@@ -148,7 +150,7 @@ const seedOwner = Effect.fn(function* (
     createdBy: "user",
     creationSource: "web",
     id: threadId,
-    projectId,
+    projectId: ownerProjectId,
     title: "Native thread",
     providerInstanceId,
     modelSelection: { instanceId: providerInstanceId, model: source.thread.model },
@@ -605,9 +607,12 @@ it.effect("re-import brings a continued transcript into an import thread with no
       "7a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
       "claudeAgent",
     );
+    first.thread.contextTokens = 100_000;
     const threadId = importId(first);
     yield* (yield* makeImporter([first])).run;
-    expect((yield* projections.getThreadRecords(threadId, ["runs"])).runs).toEqual([]);
+    const imported = yield* projections.getThreadRecords(threadId, ["runs", "providerThreads"]);
+    expect(imported.runs).toEqual([]);
+    expect(imported.providerThreads[0]?.contextUsage?.usedTokens).toBe(100_000);
 
     const continued = candidate(
       CLAUDE_MODEL_SELECTION,
@@ -616,17 +621,24 @@ it.effect("re-import brings a continued transcript into an import thread with no
     );
     continued.source.size = 200;
     continued.source.mtimeMs = 3;
+    continued.thread.contextTokens = 300_000;
     continued.thread.messages.push(
       { role: "user", text: "Continue in the terminal", createdAt: timestamp },
       { role: "assistant", text: "Continued in the terminal", createdAt: timestamp },
     );
 
     expect(yield* (yield* makeImporter([continued])).run).toMatchObject({ skippedCount: 0 });
-    expect(
-      (yield* projections.getThreadRecords(threadId, ["messages"])).messages.map(
-        (message) => message.text,
-      ),
-    ).toEqual(["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"]);
+    // The window a client opens the thread with.
+    const { projection: reimported } = yield* projections.getThreadSnapshotWindow(threadId, {
+      rowLimit: 10,
+    });
+    expect(reimported.messages.map((message) => message.text)).toEqual([
+      "Fix it",
+      "Fixed",
+      "Continue in the terminal",
+      "Continued in the terminal",
+    ]);
+    expect(reimported.providerThreads[0]?.contextUsage?.usedTokens).toBe(300_000);
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
@@ -675,6 +687,35 @@ it.effect("re-import brings back a deleted import thread with its continued tran
       deletedAt: null,
       messages: ["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"],
     });
+  }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect("re-imports a T3-created session after removing its project and finishing teardown", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const source = candidate(
+      CLAUDE_MODEL_SELECTION,
+      "020e7f00-dce6-406b-8ec6-ed90498945d6",
+      "claudeAgent",
+    );
+    const owner = yield* seedOwner(source, "deleted", ProjectId.make("removed"));
+    const importer = yield* makeImporter([source]);
+    yield* sql`INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at, deleted_at)
+      VALUES ('removed', 'Old project', '/workspace/project', '[]', ${timestamp}, ${timestamp}, ${timestamp})`;
+    yield* sql`INSERT INTO orchestration_v2_effect_outbox
+      (effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count, available_at, created_at, updated_at)
+      VALUES ('detach', 'remove', ${owner}, 'provider-session.detach', '{}', 'pending', 0, ${timestamp}, ${timestamp}, ${timestamp})`;
+    expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+    yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id = 'detach'`;
+    expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+    expect(yield* importer.run).toEqual({ importedCount: 0, skippedCount: 0 });
+    const restored = yield* projections.getThreadRecords(importId(source), [
+      "messages",
+      "providerThreads",
+    ]);
+    expect(restored.messages.map((message) => message.text)).toEqual(["Fix it", "Fixed"]);
+    expect(restored.providerThreads[0]?.nativeThreadRef?.nativeId).toBe(nativeId(source));
   }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 

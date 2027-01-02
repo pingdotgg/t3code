@@ -11,6 +11,7 @@ import { msg, T, useGT, useMessages } from "gt-react";
 
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import {
   Select,
   SelectGroup,
@@ -88,6 +89,8 @@ export function BrowserDeviceToolbar({
     typedHeight >= PREVIEW_VIEWPORT_MIN_DIMENSION &&
     typedHeight <= PREVIEW_VIEWPORT_MAX_DIMENSION &&
     customWidth * customHeight <= PREVIEW_VIEWPORT_MAX_AREA;
+  const hasCustomSize =
+    customValid && (customWidth !== setting.width || customHeight !== setting.height);
 
   const apply = (next: PreviewViewportSetting, nextAspectRatio = aspectRatio) => {
     setPending(true);
@@ -103,7 +106,7 @@ export function BrowserDeviceToolbar({
   const applyCustomSize = () => {
     // Disabling the focused input mid-commit blurs it; a second commit would undo the first's lock.
     if (pending) return;
-    if (!customValid || (customWidth === setting.width && customHeight === setting.height)) {
+    if (!hasCustomSize) {
       setCustomSize(null);
       return;
     }
@@ -146,8 +149,12 @@ export function BrowserDeviceToolbar({
   const selectViewport = (value: string | null) => {
     if (!value) return;
     if (value === RESPONSIVE_VALUE) {
-      if (setting._tag === "freeform") return;
-      apply({ _tag: "freeform", width: setting.width, height: setting.height });
+      if (setting._tag === "freeform" && !hasCustomSize) return;
+      apply({
+        _tag: "freeform",
+        width: hasCustomSize ? customWidth : setting.width,
+        height: hasCustomSize ? customHeight : setting.height,
+      });
       return;
     }
     const preset = PREVIEW_VIEWPORT_PRESETS.find((candidate) => candidate.id === value);
@@ -157,9 +164,6 @@ export function BrowserDeviceToolbar({
       aspectRatio === null ? null : preset.width / preset.height,
     );
   };
-
-  const hasCustomSize =
-    customValid && (customWidth !== setting.width || customHeight !== setting.height);
 
   const rotate = () => {
     const source = hasCustomSize
@@ -262,6 +266,7 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.width}
           disabled={pending}
+          onBeforeInput={insertLocalizedDigits}
           onChange={(event) => updateCustomDimension("width", event.target.value)}
           aria-label={gt`Viewport width`}
           aria-invalid={!customValid}
@@ -278,6 +283,7 @@ export function BrowserDeviceToolbar({
           max={PREVIEW_VIEWPORT_MAX_DIMENSION}
           value={presentedSize.height}
           disabled={pending}
+          onBeforeInput={insertLocalizedDigits}
           onChange={(event) => updateCustomDimension("height", event.target.value)}
           aria-label={gt`Viewport height`}
           aria-invalid={!customValid}

@@ -432,7 +432,14 @@ export const ProviderEvents = {
 
   userInputRequest: (
     threadId: ThreadId,
-    input: { readonly id: string; readonly responseMode?: "live" | "message" },
+    input: {
+      readonly id: string;
+      readonly responseMode?: "live" | "message";
+      readonly questions?: Extract<
+        OrchestrationV2TurnItem,
+        { type: "user_input_request" }
+      >["questions"];
+    },
   ) =>
     builder(
       threadId,
@@ -468,7 +475,7 @@ export const ProviderEvents = {
                 status: "waiting",
                 title: null,
                 requestId,
-                questions: [],
+                questions: input.questions ?? [],
                 responseMode: "message",
                 startedAt: now,
                 completedAt: null,
@@ -565,6 +572,8 @@ export const ProviderEvents = {
       readonly id: string;
       readonly command: string;
       readonly status?: "running" | "completed" | "failed" | "interrupted";
+      /** The provider's own id for a command it runs as a native background task. */
+      readonly nativeId?: string;
     },
   ) =>
     builder(
@@ -586,7 +595,10 @@ export const ProviderEvents = {
                 nodeId: turn.rootNodeId,
                 providerThreadId: turn.providerThreadId,
                 providerTurnId: turn.providerTurnId,
-                nativeItemRef: null,
+                nativeItemRef:
+                  input.nativeId === undefined
+                    ? null
+                    : { driver: turn.driver, nativeId: input.nativeId, strength: "strong" },
                 parentItemId: null,
                 ordinal: 1,
                 type: "command_execution",
@@ -1187,6 +1199,7 @@ export const ProviderEvents = {
       readonly from: string;
       readonly to: string;
       readonly instanceId?: ProviderInstanceId;
+      readonly onlyForModel?: string;
     },
   ) =>
     builder(threadId, `option ${input.id}: ${input.from} → ${input.to}`, (turn) =>
@@ -1197,6 +1210,7 @@ export const ProviderEvents = {
             driver: turn.driver,
             threadId: turn.threadId,
             instanceId: input.instanceId ?? turn.instanceId,
+            ...(input.onlyForModel === undefined ? {} : { onlyForModel: input.onlyForModel }),
             changes: [{ id: input.id, from: input.from, to: input.to }],
           },
         ],

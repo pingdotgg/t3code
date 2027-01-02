@@ -22,8 +22,7 @@ import type { StackNavigationProp } from "nitro-ui-navigation";
 import { m } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { openUrl } from "../../platform/native.ts";
-import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -31,6 +30,7 @@ import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { workspaceConnections } from "../../state/threadList.ts";
 import { environmentProjects } from "../../state/threads.ts";
 import { alert, showAlert } from "../../ui/uikit.ts";
+import { queueComposerDraft } from "../thread/Composer.tsx";
 
 /** Add project's screens sit in the Chats and Settings stacks, so they navigate by name. */
 export type AnyStack = StackNavigationProp<Record<string, object | undefined>>;
@@ -75,7 +75,7 @@ export const addProjectEnvironmentsAtom = Atom.make((get) => {
           label: environment.environmentLabel,
           platform: platformFromOs(config?.environment.platform.os),
           baseDirectory: config?.settings.addProjectBaseDirectory ?? null,
-          newProjectsRoot: config?.newProjectsRoot ?? null,
+          newProjectsRoot: config?.newProjectDestination ?? config?.newProjectsRoot ?? null,
           connectionState: environment.connectionState,
           status: canCreateProjectInEnvironment(environment.connectionState)
             ? null
@@ -130,15 +130,19 @@ export function openNewChatOnProject(
     readonly prompt?: string;
   },
 ): void {
+  // Every caller waited for the server, and the user may have opened another screen since.
+  if (!navigation.isFocused()) return;
   const applyPrompt = () => {
     if (!ref.prompt) return;
     const draft = appAtomRegistry.get(newChatDraftAtom);
     if (draft !== null) {
-      setComposerDraftText(`${ref.environmentId}:${draft.threadId}`, ref.prompt);
+      queueComposerDraft({ ...ref, threadId: draft.threadId }, ref.prompt);
     }
   };
   const routes = navigation.getState().routes;
   if (routes.some((route) => route.name === "NewChat")) {
+    // The open draft can hold unsent text, so the prompt gets its own, as on apps/mobile.
+    if (ref.prompt) beginNewChat();
     selectNewChatProject(ref.environmentId, ref.projectId);
     applyPrompt();
     navigation.popTo("NewChat");
@@ -161,6 +165,7 @@ export async function openExistingProject(
   environmentId: EnvironmentId,
   path: string,
   cloneRemoteUrl?: string,
+  prompt?: string,
 ): Promise<boolean> {
   const existing = findExistingAddProject({
     projects: appAtomRegistry.get(environmentProjects.projectsAtom),
@@ -197,6 +202,7 @@ export async function openExistingProject(
   openNewChatOnProject(navigation, {
     environmentId: existing.environmentId,
     projectId: existing.id,
+    ...(prompt ? { prompt } : {}),
   });
   return true;
 }

@@ -7,6 +7,7 @@ import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import { type ThreadListSection } from "@t3tools/client-runtime/state/thread-list";
 import {
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
@@ -14,7 +15,7 @@ import {
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { threadPullRequestSearchTerms } from "@t3tools/shared/threadPullRequests";
 import * as React from "react";
-import { type M, mSource, msg } from "gt-react";
+import { type M, type Msg, mSource, msg } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
   isAtomCommandInterrupted,
@@ -30,7 +31,6 @@ import type * as AsyncResult from "effect/reactivity/AsyncResult";
 import {
   effectiveSnoozed,
   hasUnseenPermissionDenial,
-  hasUnseenRunFailure,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
 import {
@@ -50,6 +50,7 @@ import { deadlineAfter, deadlineStore, type ClockStore } from "@t3tools/client-r
 import { useDeadlinePassed } from "../hooks/useDeadline";
 import { legacyProjectCwdPreferenceKey } from "../uiStateStore";
 import { isElectron } from "../env";
+import { onDragEndInAnyWindow } from "../threadPopoutStore";
 import { shouldShowThreadJumpHintsForModifiers } from "../keybindings";
 import { isTerminalFocused, subscribeToTerminalFocusChanges } from "../lib/terminalFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
@@ -118,7 +119,9 @@ export function useSidebarRowSubscriptionLease(isActive: boolean): {
 }
 
 const fileDragClears = new Set<(active: false) => void>();
+let stopFileDragEnd: (() => void) | undefined;
 function clearFileDrags() {
+  stopFileDragEnd?.();
   const clears = [...fileDragClears];
   fileDragClears.clear();
   for (const clear of clears) clear(false);
@@ -126,18 +129,18 @@ function clearFileDrags() {
 
 /**
  * A file drag that ends outside every drop target (Escape, or a drop elsewhere)
- * sends no dragleave to the row it last entered, so the window's dragend clears it.
+ * sends no dragleave to the row it last entered, so dragend clears it.
  */
 export function setFileDragActive(setActive: (active: boolean) => void, active: boolean) {
   setActive(active);
   if (typeof window === "undefined") return;
   if (!active) {
     if (fileDragClears.delete(setActive) && fileDragClears.size === 0) {
-      window.removeEventListener("dragend", clearFileDrags);
+      stopFileDragEnd?.();
     }
     return;
   }
-  if (fileDragClears.size === 0) window.addEventListener("dragend", clearFileDrags, { once: true });
+  if (fileDragClears.size === 0) stopFileDragEnd = onDragEndInAnyWindow(clearFileDrags);
   fileDragClears.add(setActive);
 }
 
@@ -230,6 +233,7 @@ export type SidebarListItem =
       readonly group?: string;
       /** A member of a collapsed group. It keeps its place in the order and draws no row. */
       readonly hidden?: true;
+      readonly captain?: true;
     }
   | {
       /** A thread group's heading. Its members follow it. */
@@ -268,8 +272,8 @@ type SidebarDropTarget = {
   readonly group: string | null;
   /**
    * The threads whose order keys bound the dropped rows. Set when the target section lists a
-   * group: a group takes the place of its first member, so the rows next to the drop are not
-   * always the bounds.
+   * group or a captain: a group takes the place of its first member, and captains list first
+   * whatever their keys, so the rows next to the drop are not always the bounds.
    */
   readonly bounds?: { readonly before: string | null; readonly after: string | null };
   /** The member that becomes first in the dragged thread's group once the thread moves. */
@@ -332,7 +336,8 @@ export function resolveSidebarDropTarget(
   const activeOrder: string[] = [];
   const pinnedRows: string[] = [];
   const activeRows: string[] = [];
-  let listsGroup = active.kind === "group" || active.group !== undefined;
+  const captainGroups = new Set<string>();
+  let needsBounds = active.kind === "group" || active.group !== undefined;
   let currentSection: SidebarSection = "pinned";
   for (const item of moved) {
     if (item.kind === "marker") {
@@ -346,9 +351,13 @@ export function resolveSidebarDropTarget(
       continue;
     }
     (currentSection === "pinned" ? pinnedRows : activeRows).push(item.key);
-    if (item.kind === "thread")
+    if (item.kind === "thread") {
       (currentSection === "pinned" ? pinnedOrder : activeOrder).push(item.key);
-    else if (currentSection === section) listsGroup = true;
+      if (item.captain && currentSection === "active") {
+        if (section === "active") needsBounds = true;
+        if (item.group !== undefined) captainGroups.add(item.group);
+      }
+    } else if (currentSection === section) needsBounds = true;
   }
   const before = moved[at - 1];
   const after = moved[at + block.length];
@@ -378,6 +387,12 @@ export function resolveSidebarDropTarget(
       ? below?.kind === "group" || (below?.kind === "thread" && !loose(below))
       : loose(before);
   if (section === "active" && crosses) return null;
+  const leads = (item: Exclude<SidebarListItem, { kind: "marker" }>) =>
+    item.group === undefined
+      ? item.kind === "thread" && item.captain === true
+      : captainGroups.has(item.group);
+  const dropLeads =
+    group === null ? active.kind === "thread" && active.captain === true : captainGroups.has(group);
   // The first member of a row's unit: the row itself, or the first member of its group.
   const lead = (index: number, step: 1 | -1): string | null => {
     const item = moved[index];
@@ -390,7 +405,8 @@ export function resolveSidebarDropTarget(
         : null;
     }
     // In Active, a unit is bounded only by units of its own kind.
-    if (section === "active" && loose(item) === (group !== null)) return lead(index + step, step);
+    if (section === "active" && (loose(item) === (group !== null) || leads(item) !== dropLeads))
+      return lead(index + step, step);
     if (loose(item)) return item.key;
     let first = index;
     while (inGroup(moved[first - 1], item.group!)) first -= 1;
@@ -420,7 +436,7 @@ export function resolveSidebarDropTarget(
     activeOrder,
     rows: section === "pinned" ? pinnedRows : section === "active" ? activeRows : [],
     group,
-    ...(listsGroup && section !== "settled"
+    ...(needsBounds && section !== "settled"
       ? {
           bounds: {
             before:
@@ -871,8 +887,8 @@ export function buildBulkUnpinContextMenuItem(
 }
 
 export interface ThreadStatusPill {
-  /** A `msg()` string; render it through `useMessages()`. */
-  label: string;
+  /** A `msg()` message; render it through `useMessages()`. */
+  label: string | Msg;
   colorClass: string;
   dotClass: string;
   pulse: boolean;
@@ -888,6 +904,7 @@ type ThreadStatusInput = Pick<
   | "interactionMode"
   | "latestRun"
   | "runtime"
+  | "blockedOnThreadWait"
   | "connectionPhase"
   | "remoteWorking"
 > & {
@@ -899,7 +916,6 @@ type ThreadStatusInput = Pick<
         "pendingRuntimeRequest" | "latestRunQuiet" | "lastResultAt" | "latestRunPermissionDenied"
       >
     | undefined;
-  blockedOnThreadWait?: boolean | undefined;
 };
 
 // Read at event time: subscribing Sidebar to terminal or modifier state re-renders every row.
@@ -1144,6 +1160,7 @@ export function resolveWindowTitleThreadStatus(
     case "approval":
       return resolve(THREAD_STATUS_TEXT.approval);
     case "input":
+    case "action":
       return resolve(THREAD_STATUS_TEXT.input);
     case "preparing":
     case "working":
@@ -1259,15 +1276,16 @@ export function reduceSidebarProjectScopeMenuState(
 }
 
 export function resolveWorkingStartedAt(
-  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
+  thread: Pick<SidebarThreadSummary, "goal" | "latestRun" | "runtime">,
 ): string | null {
   return resolveThreadWorkingStartedAt(thread);
 }
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
+  goal?: boolean | undefined;
 }): ThreadStatusPill | null {
-  const { thread } = input;
+  const { thread, goal } = input;
 
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return {
@@ -1312,29 +1330,27 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (
-    thread.remoteWorking ||
-    (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
-    thread.runtime?.status === "waiting"
-  ) {
+  const status = resolveThreadListRowStatus(thread);
+  if (status === "preparing" || status === "working") {
     return {
-      label: msg("Working"),
+      label:
+        status === "preparing"
+          ? msg("Setting up")
+          : goal === true
+            ? msg({ context: "thread status: working on a goal" })`Goal`
+            : msg("Working"),
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,
     };
   }
 
-  if (
-    thread.runtime?.status === "preparing" ||
-    thread.runtime?.status === "starting" ||
-    thread.runtime?.status === "queued"
-  ) {
+  if (status === "limited") {
     return {
-      label: msg("Connecting"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
-      pulse: true,
+      label: msg({ context: "thread status: usage limited" })`Limited`,
+      colorClass: "text-warning-foreground",
+      dotClass: "bg-warning",
+      pulse: false,
     };
   }
 
@@ -1344,10 +1360,9 @@ export function resolveThreadStatusPill(input: {
     dotClass: "bg-sidebar-muted-foreground",
     pulse: false,
   };
-  if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
+  if (status === "waiting") return waiting;
 
-  // A failed run goes to the inbox even while background work holds the thread.
-  if (hasUnseenRunFailure(thread)) {
+  if (status === "failed") {
     return {
       label: msg("Failed"),
       colorClass: "text-red-600 dark:text-red-300/90",

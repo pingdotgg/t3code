@@ -21,6 +21,7 @@ import type * as SourceControlHost from "@t3tools/source-control-core/server/Sou
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as BitbucketApi from "./BitbucketApi.ts";
+import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
 
 type HostGit = SourceControlHost.SourceControlHost["Service"]["git"];
 
@@ -434,14 +435,28 @@ it.effect("prefers an explicit repository and uses context when the repository i
       remoteName: "origin",
       remoteUrl: "alice+ci@bitbucket.org:another/context.git",
     };
-    for (const repository of ["pingdotgg/t3code", "https://bitbucket.org/pingdotgg/t3code.git"]) {
+    for (const repository of [
+      "pingdotgg/t3code",
+      "https://bitbucket.org/pingdotgg/t3code.git",
+      "git@bitbucket.org:pingdotgg/t3code.git",
+    ]) {
       yield* bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository });
+    }
+    for (const repository of [
+      "git@gitlab.com:pingdotgg/t3code.git",
+      "git@bitbucket.org:pingdotgg/t3code/src",
+    ]) {
+      const refused = yield* Effect.flip(
+        bitbucket.getRepositoryCloneUrls({ cwd: "/repo", context, repository }),
+      );
+      assert.strictEqual(refused._tag, "BitbucketRepositoryLocatorError", repository);
     }
     yield* bitbucket.getDefaultBranch({ cwd: "/repo", context });
 
     assert.deepStrictEqual(
       execute.mock.calls.map(([request]) => request.url).toSorted(),
       [
+        "https://api.test.local/2.0/repositories/pingdotgg/t3code",
         "https://api.test.local/2.0/repositories/pingdotgg/t3code",
         "https://api.test.local/2.0/repositories/pingdotgg/t3code",
         "https://api.test.local/2.0/repositories/another/context",
@@ -708,6 +723,12 @@ it.effect("prefers credentials saved in settings over the environment, without a
       bitbucket.listPullRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
     );
     assert.strictEqual(error._tag, "SettingsSecretUnresolvedError");
+    const provider = yield* BitbucketSourceControlProvider.make;
+    const wrapped = yield* Effect.flip(
+      provider.listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
+    );
+    assert.strictEqual(wrapped.reason, "unauthenticated");
+    assert.include(wrapped.detail, '"vault"');
     assert.strictEqual(execute.mock.calls.length, requests);
   }).pipe(Effect.provide(layer));
 });
@@ -1109,3 +1130,41 @@ it.effect("pauses background reads after an authenticated 429 until retry-after 
     yield* lookup;
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each(["listChangeRequests", "createChangeRequest"] as const)(
+  "%s errors tell a rejected token, a refused permission, a rate limit and a server error apart",
+  (operation) =>
+    Effect.gen(function* () {
+      const statuses = [401, 403, 429, 500];
+      const errors = yield* Effect.forEach(statuses, (status) =>
+        Effect.gen(function* () {
+          const provider = yield* BitbucketSourceControlProvider.make;
+          if (operation === "listChangeRequests") {
+            return yield* Effect.flip(
+              provider.listChangeRequests({ cwd: "/repo", headSelector: "feature", state: "open" }),
+            );
+          }
+          const fileSystem = yield* FileSystem.FileSystem;
+          const bodyFile = yield* fileSystem.makeTempFileScoped({ prefix: "bitbucket-pr-body-" });
+          return yield* Effect.flip(
+            provider.createChangeRequest({
+              cwd: "/repo",
+              baseRefName: "main",
+              headSelector: "feature",
+              title: "Title",
+              bodyFile,
+            }),
+          );
+        }).pipe(
+          Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer),
+        ),
+      );
+
+      const messages = errors.map((error) => error.message);
+      assert.strictEqual(new Set(messages).size, statuses.length, messages.join("\n"));
+      assert.deepStrictEqual(
+        errors.map((error) => error.reason),
+        ["unauthenticated", "forbidden", "rate-limited", undefined],
+      );
+    }),
+);

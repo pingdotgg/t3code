@@ -25,8 +25,9 @@ const ISSUE_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/issues\/(\d+)(?:\/|$)/u;
 const COMMIT_PATH = /^\/(?:@|%40)?([^/@%]+\/[^/]+)\/commit\/([0-9a-f]+)\/?$/iu;
 const RESERVED_TOP_LEVEL_PATH =
   /^\/(?:settings|api|docs|pricing|explore|login|signup|admin|new|notifications|marketplace|skills|orgs|users|auth)\//iu;
+// The repository's own page matches too, so a README heading's link loses its fragment.
 const REPOSITORY_PAGE_PATH =
-  /^\/(@?[^/@%]+\/[^/]+)\/(?:(?:blob|commit|raw|blame)\/[^/]|(?:tree|pulls?|issues|commits|releases|branches|tags|ci|actions|compare)(?:\/|$))/u;
+  /^\/(@?[^/@%]+\/[^/]+)(?:\/?$|\/(?:blob|commit|raw|blame)\/[^/]|\/(?:tree|pulls?|issues|commits|releases|branches|tags|ci|actions|compare)(?:\/|$))/u;
 /** `https://<host>/<owner>/<repo>/assets/<path>`; the web also spells the owner `@owner`. */
 const ASSET_PATH = /^\/(?:@|%40)?([\w.-]+)\/([\w.-]+)\/assets\/([^?#]*[^/])$/u;
 const PINNED_VERSION = /^\d+$/u;
@@ -141,6 +142,7 @@ export const definition = defineSourceControl({
   },
   repositoryPathHint: "owner/repo",
   publicHost: TANSTACK_SOURCE_HOST,
+  readsPublicHostWithoutCheckout: true,
   publishDescription: TANSTACK_SOURCE_HOST,
   publishHost: () => TANSTACK_SOURCE_HOST,
   newRepositoryOwner: (account) => ({ owner: account }),

@@ -81,7 +81,7 @@ function literalUnderscoreRuns(text: string): Set<number> {
   return literal;
 }
 
-// A backtick in an HTML tag's quoted attribute is text, as in CommonMark, and opens no code span.
+// Markdown delimiters inside HTML attributes are literal, as in CommonMark.
 const HTML_OPEN_TAG =
   /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/y;
 
@@ -110,7 +110,7 @@ function parseInlineMarkdownPieces(text: string, underscores = true): SourcePiec
     if (char === "<") {
       HTML_OPEN_TAG.lastIndex = index;
       const tag = HTML_OPEN_TAG.exec(text)?.[0];
-      if (tag?.includes("`")) {
+      if (tag) {
         push(index, index + tag.length);
         index += tag.length;
         continue;
@@ -259,11 +259,14 @@ export const MARKDOWN_SOURCE_MARK = "markdownSource";
 
 /**
  * Marks for each UTF-16 unit of composer `text`, or null for a delimiter that parsing drops.
- * The composer writes emphasis with `*`, so `_` stays text.
+ * The composer writes emphasis with `*`, so `_` stays text by default.
  */
-export function inlineMarkdownUnitMarks(text: string): Array<RichTextMark[] | null> {
+export function inlineMarkdownUnitMarks(
+  text: string,
+  underscores = false,
+): Array<RichTextMark[] | null> {
   const result: Array<RichTextMark[] | null> = Array.from({ length: text.length }, () => null);
-  for (const { start, end, marks } of parseInlineMarkdownPieces(text, false)) {
+  for (const { start, end, marks } of parseInlineMarkdownPieces(text, underscores)) {
     result.fill(marks, start, end);
   }
   return result;
