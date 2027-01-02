@@ -1017,6 +1017,26 @@ function captainThreadGroup(
   return row.status === "completed" ? "done" : "stopped";
 }
 
+/**
+ * Whether a captain's flat list has this row: its own threads, and of the threads those run only
+ * the ones at work or asking for the user. What a thread's subagents did before stays with it.
+ */
+export function isCaptainRowListed(
+  row: Pick<
+    ThreadSubagentOverviewRow,
+    "depth" | "active" | "childThreadId" | "subagent" | "rawSubagent"
+  >,
+  requestThreads: ReadonlyArray<Pick<EnvironmentThreadShell, "environmentId" | "id">>,
+  environmentId: EnvironmentId,
+): boolean {
+  if (row.depth === 0 || row.active) return true;
+  const key = captainRowThreadKey(row, environmentId);
+  return (
+    key !== null &&
+    requestThreads.some((thread) => threadKey({ ...thread, threadId: thread.id }) === key)
+  );
+}
+
 /** Sorts a captain's threads by what the user should know about them first. */
 export function groupCaptainThreads(
   rows: ReadonlyArray<ThreadSubagentOverviewRow>,

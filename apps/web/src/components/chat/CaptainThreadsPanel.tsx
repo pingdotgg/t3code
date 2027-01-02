@@ -8,6 +8,7 @@ import {
   captainThreadModel,
   captainRowRemoval,
   groupCaptainThreads,
+  isCaptainRowListed,
   pickCaptainRequest,
   sharedCaptainModel,
   type CaptainRequest,
@@ -271,7 +272,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const requestThreads = useAtomValue(captainRequestThreadsAtom(threadRef));
   const requestByThread = captainRequestsByThread(requests);
 
-  const { rows } = deriveThreadSubagentsOverview({
+  const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
     shells,
@@ -280,12 +281,16 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
     excludedChildIds: useAtomValue(environmentThreadShells.excludedSubagentIdsAtom(threadRef)),
     resolve: m,
   });
-  const models = new Map(
-    rows.map((row) => [
+  const rows: ThreadSubagentOverviewRow[] = [];
+  const models = new Map<string, CaptainThreadModel | null>();
+  for (const row of overview.rows) {
+    if (!isCaptainRowListed(row, requestThreads, environmentId)) continue;
+    rows.push(row);
+    models.set(
       row.key,
       captainThreadModel(row, (remote) => providersByEnvironment.get(remote ?? environmentId), m),
-    ]),
-  );
+    );
+  }
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
   const groups = groupCaptainThreads(
