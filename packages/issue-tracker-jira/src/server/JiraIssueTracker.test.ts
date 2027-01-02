@@ -212,6 +212,13 @@ describe("JiraIssueTracker", () => {
 
   it.effect("reads an issue with the moves its workflow offers and what the account may do", () =>
     Effect.gen(function* () {
+      const changes = ["older-0", "older-1", "h1", "since"].map((id, index) => ({
+        id,
+        author: JULIUS,
+        created: `2026-07-01T1${index}:00:00.000+0000`,
+        items: [{ field: "status", toString: id }],
+      }));
+      let firstPage: Response | undefined;
       const { tracker } = fakeJira({
         "GET /rest/api/3/myself": () => JULIUS,
         "GET /rest/api/3/issue/ENG-7": ({ query }) => {
@@ -230,6 +237,7 @@ describe("JiraIssueTracker", () => {
                 { id: "11", name: "Back", to: TODO },
               ],
               changelog: {
+                total: 3,
                 histories: [
                   {
                     id: "h1",
@@ -248,6 +256,12 @@ describe("JiraIssueTracker", () => {
               },
             },
           );
+        },
+        // The second page repeats the first change. Stop at the change the issue carries.
+        "GET /rest/api/3/issue/ENG-7/changelog": ({ query }) => {
+          const startAt = Number(query.get("startAt"));
+          if (startAt === 0 && firstPage) return firstPage;
+          return { values: changes.slice(Math.max(0, startAt - 1), startAt + 1) };
         },
         "GET /rest/api/3/issue/ENG-7/comment": ({ query }) => {
           expect(query.get("orderBy")).toBe("-created");
@@ -315,7 +329,21 @@ describe("JiraIssueTracker", () => {
         ["unassigned", "Julius"],
         ["assigned", "Theo"],
         ["renamed", "Issue ENG-7"],
+        ["state-changed", "older-1"],
+        ["state-changed", "older-0"],
       ]);
+      expect(detail.eventsIncomplete).toBeUndefined();
+
+      for (const response of [
+        Response.json({ errorMessages: ["Forbidden"] }, { status: 403 }),
+        Response.json({ startAt: 1, values: changes.slice(1) }),
+        Response.json({ isLast: true, values: changes.slice(0, 1) }),
+      ]) {
+        firstPage = response;
+        const partial = yield* api.getIssue({ ...target, key: "eng-7" });
+        expect(partial.eventsIncomplete).toBe(true);
+        expect(partial.events).toEqual(detail.events.slice(0, -2));
+      }
     }),
   );
 

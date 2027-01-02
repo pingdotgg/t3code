@@ -285,6 +285,8 @@ export const IssueDetail = Schema.Struct({
   commentsCursor: Schema.NullOr(TrimmedNonEmptyString),
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
   commentsUnavailable: Schema.optionalKey(Schema.Boolean),
+  /** Older activity could not be loaded. The issue still includes the recent events. */
+  eventsIncomplete: Schema.optionalKey(Schema.Boolean),
   events: Schema.Array(IssueEvent),
   linkedPullRequests: Schema.Array(IssueLinkedPullRequest),
 });

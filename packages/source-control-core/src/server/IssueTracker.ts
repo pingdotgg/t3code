@@ -95,6 +95,8 @@ export interface TrackerIssueDetail extends TrackerIssueSummary {
   readonly commentsCursor: string | null;
   /** The issue was read but its comments were not, so `comments` is not the conversation. */
   readonly commentsUnavailable?: boolean;
+  /** Older activity could not be loaded. The issue still includes the recent events. */
+  readonly eventsIncomplete?: boolean;
   readonly events: ReadonlyArray<IssueEvent>;
   readonly linkedPullRequests: ReadonlyArray<IssueLinkedPullRequest>;
 }
