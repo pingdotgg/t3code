@@ -1105,6 +1105,7 @@ private constructor(
         quoteDepth,
         style.codeBlockFontSize * context.density,
         style.codeBlockColor,
+        proseLines = langHint.lowercase() in setOf("md", "markdown", "mdx"),
       )
     }
 

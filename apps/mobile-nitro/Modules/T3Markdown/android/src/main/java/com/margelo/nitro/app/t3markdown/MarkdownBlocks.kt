@@ -167,6 +167,8 @@ internal class CodeSegment(
   override val quoteDepth: Int,
   private val fontSizePx: Float,
   private val color: Int,
+  /** A Markdown fence holds sentences, so each line takes its own words' direction, as on web. */
+  private val proseLines: Boolean,
 ) : MarkdownSegment() {
   val layout: StaticLayout by lazy {
     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG)
@@ -178,7 +180,7 @@ internal class CodeSegment(
       .setIncludePad(false)
       .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
       .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
-      .setTextDirection(TextDirectionHeuristics.LTR)
+      .setTextDirection(if (proseLines) TextDirectionHeuristics.FIRSTSTRONG_LTR else TextDirectionHeuristics.LTR)
       .build()
   }
 
