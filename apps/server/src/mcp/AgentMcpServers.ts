@@ -339,12 +339,23 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
     const layout = yield* resolveCodexHomeLayout(settings);
     codexFiles.add(path.join(layout.sharedHomePath, "config.toml"), instance.id);
   }
-  const copilotHome = path.join(home, ".copilot");
+  // `os.homedir()` in an agent started with the instance's environment.
+  const instanceHome = (instance: ProviderInstanceConfig) =>
+    variable(instance, platform === "win32" ? "USERPROFILE" : "HOME") || home;
+  // CURSOR_CONFIG_DIR moves only Cursor's cli-config.json; it loads MCP servers from here.
+  const cursorFiles = new InstanceFiles();
+  cursorFiles.add(path.join(home, ".cursor", "mcp.json"));
+  for (const instance of enabledInstances(providerInstances, "cursor")) {
+    cursorFiles.add(path.join(instanceHome(instance), ".cursor", "mcp.json"), instance.id);
+  }
   const copilotFiles = new InstanceFiles();
   copilotFiles.add(path.join(dir("COPILOT_HOME", ".copilot"), "mcp-config.json"));
   for (const instance of enabledInstances(providerInstances, "githubCopilot")) {
     copilotFiles.add(
-      path.join(variable(instance, "COPILOT_HOME") || copilotHome, "mcp-config.json"),
+      path.join(
+        variable(instance, "COPILOT_HOME") || path.join(instanceHome(instance), ".copilot"),
+        "mcp-config.json",
+      ),
       instance.id,
     );
   }
@@ -404,14 +415,11 @@ const configFiles = Effect.fn("AgentMcpServers.configFiles")(function* (
       driver: ProviderDriverKind.make("codex"),
       parse: parseCodexToml,
     }),
-    {
+    ...cursorFiles.files({
       agent: "Grok Build",
       driver: ProviderDriverKind.make("cursor"),
-      // CURSOR_CONFIG_DIR moves only Cursor's cli-config.json; it loads MCP servers from here.
-      path: path.join(home, ".cursor", "mcp.json"),
       parse: parseMcpServersJson,
-      instanceIds: instanceIds("cursor"),
-    },
+    }),
     ...copilotFiles.files({
       agent: "GitHub Copilot",
       driver: ProviderDriverKind.make("githubCopilot"),
