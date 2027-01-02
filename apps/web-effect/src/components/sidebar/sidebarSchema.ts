@@ -264,8 +264,11 @@ export const SidebarModel = Schema.Struct({
   leasedRows: Schema.Array(Schema.String),
   /** The search result a file drag is over, by `threadKey`. */
   searchFileDrop: Schema.NullOr(Schema.String),
-  /** The search field has focus: with no query, it lists the recent searches in place of threads. */
-  searchFocused: Schema.Boolean,
+  /**
+   * The recent searches list in place of the threads, which they cover, so only a click or
+   * ArrowDown opens them, as apps/web: focus alone, as when tabbing by or clearing the field, doesn't.
+   */
+  recentSearchesOpen: Schema.Boolean,
   /** The recent search Enter fills the field with, by its query. */
   recentHighlight: Schema.NullOr(Schema.String),
   /** The links this device hides from the footer, from its device preferences. */
@@ -497,7 +500,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   LeftSearchResultFileDrop: { thread: ScopedThreadRef },
   /** The settle window passed, or the pointer touched the results, while a machine was still answering `query`. */
   SettledMessageOrder: { query: Schema.String },
-  FocusedSearch: {},
+  ClickedSearch: {},
   BlurredSearch: {},
   PickedRecentSearch: { query: Schema.String },
   HighlightedRecentSearch: { query: Schema.String },

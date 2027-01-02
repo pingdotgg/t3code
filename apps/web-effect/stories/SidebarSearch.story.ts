@@ -185,7 +185,7 @@ it.effect(
 );
 
 it.effect(
-  "a held Escape clears the search once and keeps it focused; another press leaves it, as apps/web (#69234)",
+  "a held Escape clears the search once and keeps it focused; another press is left to the page, as apps/web (#69234, #71161)",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -194,12 +194,15 @@ it.effect(
       yield* play.expect(option(/^Tune the cache/)).toExist();
       yield* play.keydown(search, "Escape");
       yield* play.expect(search).toHaveValue("");
-      // The cleared query now lists as a recent search; the held key's repeats leave it alone.
+      // The held key's repeats leave the cleared field alone.
       yield* play.keydown(search, "Escape", { repeat: true });
       yield* play.keydown(search, "Escape", { repeat: true });
       yield* play.expect(search).toBeFocused();
+      // The threads are back, so the field leaves a new press to the sheet or page behind it.
+      yield* play.expect(HtmlLocator.role("listbox", { name: "Recent searches" })).toBeAbsent();
       yield* play.keydown(search, "Escape");
-      yield* play.expect(search).toBeFocused(false);
+      yield* play.expectIgnored();
+      yield* play.expect(search).toBeFocused();
     }).pipe(Effect.provide(searchApp)),
 );
 

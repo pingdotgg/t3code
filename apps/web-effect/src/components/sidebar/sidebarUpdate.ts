@@ -2038,11 +2038,19 @@ export const clearSearch = SidebarDef.update(($) =>
   }),
 );
 
-/** apps/web: a focused, empty search field lists the recent searches in place of the threads. */
+/** apps/web: an opened, empty search field lists the recent searches in place of the threads. */
 export const showsRecentSearches = (
-  model: { readonly searchFocused: boolean; readonly search: string },
+  model: { readonly recentSearchesOpen: boolean; readonly search: string },
   queries: ReadonlyArray<string>,
-) => model.searchFocused && model.search.trim().length === 0 && queries.length > 0;
+) => model.recentSearchesOpen && model.search.trim().length === 0 && queries.length > 0;
+
+export const clickedSearch = SidebarDef.update(($) =>
+  $.model.recentSearchesOpen ||
+  $.model.search.trim().length > 0 ||
+  searchQueriesOf($.reads.searchHistory).length === 0
+    ? $.model
+    : $.evolve({ recentSearchesOpen: true }),
+);
 
 export const pickedRecentSearch = (query: string) =>
   SidebarDef.update(($) =>
@@ -2051,6 +2059,7 @@ export const pickedRecentSearch = (query: string) =>
       searchHighlight: null,
       searchKeyboardHighlight: false,
       recentHighlight: null,
+      recentSearchesOpen: false,
     }).run(HtmlCommand.focus(SearchInputRef, silent)),
   );
 
@@ -2125,6 +2134,14 @@ export const pressedSearchKey = (key: string, held: boolean) =>
     const queries = searchQueriesOf($.reads.searchHistory);
     if (showsRecentSearches($.model, queries))
       return $.combine(pressedRecentSearchKey(key, queries));
+    const firstRecent = queries[0];
+    if (key === "ArrowDown" && $.model.search.trim().length === 0 && firstRecent !== undefined) {
+      return $.evolve({
+        recentSearchesOpen: true,
+        recentHighlight: firstRecent,
+        searchKeyboardHighlight: true,
+      });
+    }
     const visible = ctxFor($).derived.visibleThreads;
     const count = visible.length;
     const at = searchHighlightIndex(visible, $.model.searchHighlight);

@@ -390,43 +390,50 @@ it.effect("archiving the open thread opens a draft in its own project, and Undo 
   }).pipe(Effect.provide(twoProjects(recorded.history)));
 });
 
-it.effect("the search box lists recent searches while focused, and they fill it (#58774)", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const search = HtmlLocator.label("Search threads");
-    const recent = HtmlLocator.role("listbox", { name: "Recent searches" });
-    const clear = HtmlLocator.role("button", { name: "Clear thread search" });
+it.effect(
+  "the search box lists recent searches once clicked or ArrowDown, they fill it, and clearing it brings the threads back (#58774, #71161)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.label("Search threads");
+      const recent = HtmlLocator.role("listbox", { name: "Recent searches" });
+      const clear = HtmlLocator.role("button", { name: "Clear thread search" });
 
-    // A search that finds nothing is kept once it is left, as is one that is used.
-    yield* play.type(search, "no matching thread");
-    yield* play.keydown(search, "Escape");
-    yield* play.expect(search).toHaveValue("");
-    yield* play.type(search, "keybind");
-    yield* play.keydown(search, "Enter");
-    yield* play.click(clear);
+      // A search that finds nothing is kept once it is left, as is one that is used.
+      yield* play.type(search, "no matching thread");
+      yield* play.keydown(search, "Escape");
+      yield* play.expect(search).toHaveValue("");
+      yield* play.expect(row("Try Effect UI")).toExist();
+      yield* play.type(search, "keybind");
+      yield* play.keydown(search, "Enter");
+      yield* play.click(clear);
+      yield* play.expect(recent).toBeAbsent();
+      yield* play.expect(row("Try Effect UI")).toExist();
 
-    yield* play.fire(search, "focus");
-    yield* play.expect(recent).toExist();
-    yield* play.expect(row("Try Effect UI")).toBeAbsent();
-    yield* play.keydown(search, "ArrowDown");
-    yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
-    yield* play.keydown(search, "Enter");
-    yield* play.expect(search).toHaveValue("keybind");
-    yield* play.expect(recent).toBeAbsent();
-    yield* play.click(clear);
+      yield* play.click(search);
+      yield* play.expect(recent).toExist();
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.keydown(search, "ArrowDown");
+      yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
+      yield* play.keydown(search, "Enter");
+      yield* play.expect(search).toHaveValue("keybind");
+      yield* play.expect(recent).toBeAbsent();
+      yield* play.click(clear);
+      yield* play.expect(row("Try Effect UI")).toExist();
 
-    yield* play.fire(search, "focus");
-    yield* play.click(option("no matching thread"));
-    yield* play.expect(search).toHaveValue("no matching thread");
-    yield* play.click(clear);
-    yield* play.fire(search, "blur");
-    yield* play.expect(row("Try Effect UI")).toExist();
+      // ArrowDown over the threads opens the recent searches on the newest.
+      yield* play.keydown(search, "ArrowDown");
+      yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
+      yield* play.click(option("no matching thread"));
+      yield* play.expect(search).toHaveValue("no matching thread");
+      yield* play.click(clear);
+      yield* play.expect(row("Try Effect UI")).toExist();
 
-    yield* play.fire(search, "focus");
-    yield* play.click(HtmlLocator.role("button", { name: "Clear search history" }));
-    yield* play.expect(recent).toBeAbsent();
-    yield* play.expect(row("Try Effect UI")).toExist();
-  }).pipe(Effect.provide(sidebarApp)),
+      yield* play.click(search);
+      yield* play.click(HtmlLocator.role("button", { name: "Clear search history" }));
+      yield* play.expect(recent).toBeAbsent();
+      yield* play.expect(row("Try Effect UI")).toExist();
+    }).pipe(Effect.provide(sidebarApp)),
 );
 
 it.effect("a woken thread's snooze menu dismisses its Woke notification first", () =>
