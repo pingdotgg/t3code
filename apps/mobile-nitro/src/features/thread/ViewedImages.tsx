@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
+import type { turnItemOutputImages } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   resolveViewedImageAsset,
   type ViewedImage as ViewedImageEntry,
 } from "@t3tools/client-runtime/work-log/presentation";
+import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { fileBasename } from "@t3tools/shared/path";
@@ -77,16 +79,17 @@ export function displaySize(width: number, source: ImageDimensions | undefined) 
 
 export function ViewedImage(props: {
   readonly environmentId: EnvironmentId;
-  readonly asset: NonNullable<ReturnType<typeof resolveViewedImageAsset>>;
+  readonly asset: { readonly resource: AssetResource; readonly srcFragment: string };
   readonly width: number;
   readonly storedSize?: ImageDimensions | undefined;
 }) {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const svg = /\.svg$/i.test(props.asset.resource.path);
+  const path = "path" in props.asset.resource ? props.asset.resource.path : undefined;
+  const svg = path !== undefined && /\.svg$/i.test(path);
   const bitmap = useAssetImageLoader(props.environmentId, props.asset.resource, svg ? null : state);
-  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
+  const cacheKey = `${props.environmentId}:${path ?? JSON.stringify(props.asset.resource)}`;
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -120,6 +123,38 @@ export function ViewedImage(props: {
       style={frame.style}
     />
   );
+}
+
+/** The images a tool returned, in its open row; a tap opens them together. */
+export function ToolOutputImages(props: {
+  readonly environmentId: EnvironmentId;
+  readonly resources: ReturnType<typeof turnItemOutputImages>;
+  readonly width: number;
+}) {
+  const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
+  const { environmentId, resources } = props;
+  const title = m(msg("Image"));
+  return resources.map((resource, index) => (
+    <Pressable
+      key={resource.index}
+      accessibilityTitle={title}
+      onPress={() =>
+        openImagePreview(navigation, {
+          environmentId,
+          title,
+          items: resources.map((item) => ({ title, resource: item })),
+          initialIndex: index,
+        })
+      }
+    >
+      <ViewedImage
+        environmentId={environmentId}
+        asset={{ resource, srcFragment: "" }}
+        width={props.width}
+      />
+    </Pressable>
+  ));
 }
 
 /** apps/mobile's viewed-images row: images a tool read, two to a row. */

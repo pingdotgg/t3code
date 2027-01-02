@@ -30,6 +30,7 @@ import {
   threadReadTarget,
   toolCallLines,
   turnItemDetailRevision,
+  turnItemOutputImages,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
@@ -150,7 +151,7 @@ import {
   ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
-import { ViewedImages } from "./ViewedImages.tsx";
+import { ToolOutputImages, ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
@@ -1457,6 +1458,7 @@ function WorkRowDetail(props: {
   const m = useMessages();
   const { threadRef, workspaceRoot } = useActions();
   const theme = useTheme();
+  const embedWidth = useTimelineEmbedWidth();
   const answer = row.workEntry.questionAnswer;
   if (answer) {
     const questions = userInputRequestQuestions(row.projectedItem.item);
@@ -1536,6 +1538,7 @@ function WorkRowDetail(props: {
         ? formatItemFullDetail(row.projectedItem, fetchedItem)
         : row.getFullDetail()
       : null;
+  const outputImages = fetchedItem ? turnItemOutputImages(fetchedItem) : [];
   const output =
     shown.type === "file_search" || shown.type === "web_search"
       ? turnItemOutputText(shown)
@@ -1543,7 +1546,7 @@ function WorkRowDetail(props: {
         ? (turnItemOutputText(fetchedItem) ??
           (fetchedItem.type === "notification"
             ? fetchedItem.summary
-            : fullDetail
+            : fullDetail || outputImages.length > 0
               ? null
               : m(msg("No output."))))
         : AsyncResult.isFailure(fetched)
@@ -1566,6 +1569,11 @@ function WorkRowDetail(props: {
     : [];
   return (
     <View layout={{ paddingLeft: 28, paddingTop: 2, paddingBottom: 4, gap: 6 }}>
+      <ToolOutputImages
+        environmentId={threadRef.environmentId}
+        resources={outputImages}
+        width={embedWidth - 28}
+      />
       {lines.map((line) => (
         <DetailText key={line} text={line} tone="foreground" />
       ))}
