@@ -83,9 +83,8 @@ import {
 } from "./sdkModel.ts";
 import {
   appendCursorInvokedSkills,
-  cursorSlashSkillNames,
+  cursorInvokedSkillNames,
   discoverCursorSkills,
-  hasCursorSkillMention,
   rewriteCursorSkillMentions,
 } from "./skills.ts";
 import { CursorGeneratedImages, cursorGeneratedImagePath } from "./generatedImages.ts";
@@ -3531,15 +3530,15 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         ) {
           // Mentions in inline handoff history are history, not this turn's skill.
           const ownText = rawText.slice(inlineContextLength);
-          if (!hasCursorSkillMention(ownText) && cursorSlashSkillNames(ownText).size === 0)
-            return rawText;
+          const skillNames = cursorInvokedSkillNames(ownText);
+          if (skillNames.size === 0) return rawText;
           const known = yield* Cache.get(cursorSkills, cwd);
           const skillsByName =
             disabledSkills.length === 0
               ? known
               : new Map([...known].filter(([name]) => !isSkillDisabled(disabledSkills, name)));
           const text = rewriteCursorSkillMentions(ownText, new Set(skillsByName.keys()));
-          const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
+          const invoked = yield* Effect.forEach(skillNames, (name) => {
             const skill = skillsByName.get(name);
             return skill?.userInvocationOnly === true
               ? fileSystem.readFileString(skill.path).pipe(

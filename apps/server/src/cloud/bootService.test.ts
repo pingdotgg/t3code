@@ -865,6 +865,31 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
     }),
   );
 
+  it.effect.each(["symlink", "directory"] as const)(
+    "recognizes the same Linux service after installing through the %s",
+    (installedThrough) =>
+      Effect.gen(function* () {
+        const { service, fs, home, baseDir, makeService } = yield* makeHarness();
+        const path = yield* Path.Path;
+        const link = path.join(home, "T3 Home");
+        yield* fs.symlink(baseDir, link);
+        const linked = yield* makeService(undefined, "1.2.3", link);
+        const [installer, reader] =
+          installedThrough === "symlink" ? [linked, service] : [service, linked];
+        const plan = yield* installer.install();
+
+        expect(yield* reader.status).toMatchObject({
+          current: true,
+          installedBaseDir: plan.baseDir,
+          problems: [],
+        });
+
+        const unit = yield* fs.readFileString(plan.unitPath);
+        yield* fs.writeFileString(plan.unitPath, unit.replace("Restart=always", "Restart=no"));
+        expect((yield* reader.status).current).toBe(false);
+      }),
+  );
+
   it.effect("restart and install leave a service that serves another T3 home alone", () =>
     Effect.gen(function* () {
       const { service, fs, baseDir, commands, makeService } = yield* makeHarness();

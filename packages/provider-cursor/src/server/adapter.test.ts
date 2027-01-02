@@ -3959,7 +3959,7 @@ describe("CursorAdapter", () => {
           `---\nname: ${name}\ndisable-model-invocation: true\n---\nInstructions for ${name}.`,
         );
       }
-      const userText = "$review this";
+      const userText = "**$review** this";
       const text = `Earlier conversation:\nUser: $deploy the release\n\nUser message:\n${userText}`;
       yield* thread.turn(text, { inlineContextLength: text.length - userText.length });
       assert.include(sent[0], "Instructions for review.");
