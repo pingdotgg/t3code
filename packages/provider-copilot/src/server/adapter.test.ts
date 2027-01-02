@@ -109,6 +109,7 @@ const startBackgroundShell = (session: FakeCopilotSession, message: CopilotMessa
       status: "running",
       executionMode: "background",
       command: "make test",
+      startedAt: "2026-11-09T00:00:00.000Z",
       description: "Run tests",
     } as never,
   ];
@@ -410,7 +411,8 @@ describe("CopilotAdapter", () => {
           yield* harness.awaitEventOf(
             "provider_thread.updated",
             ({ providerThread }) =>
-              providerThread.pendingBackgroundTasks?.[0]?.nativeItemId === itemId,
+              providerThread.pendingBackgroundTasks?.[0]?.nativeItemId === itemId &&
+              providerThread.pendingBackgroundTasks[0].startedAt === "2026-11-09T00:00:00.000Z",
           );
 
           const { session } = copilot;

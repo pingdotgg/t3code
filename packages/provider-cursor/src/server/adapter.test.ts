@@ -30,6 +30,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -2326,6 +2327,7 @@ describe("CursorAdapter", () => {
         let report: (
           event: CursorAgentSdk.CursorBackgroundShellEvent,
         ) => Effect.Effect<void> = () => Effect.void;
+        let launchedAt: string | undefined;
         const shell = (id: string) => ({ id, pid: Number(id) * 10, command: `sleep ${id}` });
         const endShell = (
           id: string,
@@ -2357,6 +2359,22 @@ describe("CursorAdapter", () => {
               runId: "native-cursor-run",
               // Shell 6 exits after the agent's turn ended, before the run settles.
               wait: Effect.gen(function* () {
+                // Shell 5 ran in the foreground for a minute before it moved to the background.
+                yield* emitDelta({
+                  type: "tool-call-started",
+                  callId: "call-5",
+                  modelCallId: "model-5",
+                  toolCall: { type: "shell", args: { command: "sleep 5" } },
+                });
+                launchedAt = DateTime.formatIso(yield* DateTime.now);
+                yield* TestClock.adjust("1 minute");
+                yield* report({
+                  ...shell("5"),
+                  type: "started",
+                  toolCallId: "call-5",
+                  stop: () => stopped.push("5"),
+                });
+                yield* endShell("5", { stopped: true });
                 yield* emitDelta({ type: "turn-ended" });
                 yield* endShell("6", { stopped: false, exitCode: 0 });
                 return cursorRunResult("finished");
@@ -2371,6 +2389,14 @@ describe("CursorAdapter", () => {
             .eventsOf("provider_session.updated")
             .map((event) => event.providerSession.startupPhase ?? null),
           ["launch", "plugins", null],
+        );
+        assert.isDefined(launchedAt);
+        assert.equal(
+          harness
+            .eventsOf("provider_thread.updated")
+            .flatMap((event) => event.providerThread.pendingBackgroundTasks ?? [])
+            .find((task) => task.taskId === "5")?.startedAt,
+          launchedAt,
         );
 
         const formatUpdate = (
@@ -2428,7 +2454,10 @@ describe("CursorAdapter", () => {
         yield* endShell("7", { stopped: true });
         assert.deepStrictEqual(yield* nextThreadUpdate(), { tasks: [], sessionScoped: true });
         // The server can still list the shells when the live session is resumed.
-        assert.lengthOf(providerThread.pendingBackgroundTasks ?? [], 2);
+        assert.lengthOf(
+          (providerThread.pendingBackgroundTasks ?? []).filter((task) => task.startedAt),
+          2,
+        );
         const resumed = yield* harness.session.resumeThread({ providerThread });
         assert.deepStrictEqual(resumed.pendingBackgroundTasks, []);
 
@@ -2530,6 +2559,7 @@ describe("CursorAdapter", () => {
           kind: "command",
           command: "sleep 1",
           description: "sleep 1",
+          startedAt: DateTime.formatIso(yield* DateTime.now),
           runId: turn.runId,
         },
         {
@@ -2537,6 +2567,7 @@ describe("CursorAdapter", () => {
           kind: "command",
           command: "sleep 2",
           description: "sleep 2",
+          startedAt: DateTime.formatIso(yield* DateTime.now),
           awaited: true,
           runId: turn.runId,
         },

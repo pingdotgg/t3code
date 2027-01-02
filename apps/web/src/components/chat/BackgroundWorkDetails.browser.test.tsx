@@ -236,3 +236,71 @@ it("keeps the ticking timer out of the alert that says a task waits on you", asy
   // Every tick inside an alert is announced again.
   expect(timer.element().closest("[aria-live], [role]")?.getAttribute("role")).not.toBe("alert");
 });
+
+it("shows how long a Claude background command has been running", async () => {
+  const startedAt = DateTime.subtract(DateTime.nowUnsafe(), { minutes: 26 });
+  const view = (own: boolean) => (
+    <ThreadNow
+      attention={null}
+      goal={null}
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("test"),
+          threadId: ThreadId.make("thread"),
+          locale: "en",
+          tasks: [
+            {
+              taskId: "shell-task",
+              itemId: TurnItemId.make("shell-item"),
+              nativeItemId: "toolu-shell",
+              kind: "command",
+              description: "Search the logs",
+              command: "rg error",
+              ...(own ? {} : { startedAt: DateTime.formatIso(startedAt) }),
+            },
+          ],
+          // Claude completes the item at launch. A subagent's item is in the subagent's thread.
+          turnItems: own
+            ? [
+                {
+                  id: TurnItemId.make("shell-item"),
+                  threadId: ThreadId.make("thread"),
+                  runId: null,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: {
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    nativeId: "toolu-shell",
+                    strength: "strong",
+                  },
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "completed",
+                  title: null,
+                  startedAt,
+                  completedAt: startedAt,
+                  updatedAt: startedAt,
+                  type: "command_execution",
+                  input: "rg error",
+                },
+              ]
+            : [],
+          stopDisabled: false,
+          stopping: false,
+          onStop: async () => undefined,
+          onOpenThread: () => undefined,
+        }).background
+      }
+    />
+  );
+  await using screen = await render(view(true));
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  for (const own of [true, false]) {
+    await screen.rerender(view(own));
+    await expect.element(details.getByText(/^26m/)).toBeVisible();
+    // Once in the line and once in Details.
+    await expect.poll(() => page.getByText(/^26m/).elements().length).toBe(2);
+  }
+});

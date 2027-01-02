@@ -27,6 +27,7 @@ export type SerializedBackgroundShellEvent =
       readonly id: string;
       readonly pid: number | undefined;
       readonly command: string;
+      readonly toolCallId?: string | undefined;
     }
   | {
       readonly type: "ended";

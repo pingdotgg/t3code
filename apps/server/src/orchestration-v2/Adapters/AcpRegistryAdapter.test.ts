@@ -32,6 +32,7 @@ import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeI
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -1828,34 +1829,42 @@ describe("AcpRegistryAdapter", () => {
   it.effect("keeps a terminal the agent lists as background work pending after idle", () =>
     Effect.gen(function* () {
       const listed = [{ type: "terminal", terminalId: "term-1" }];
+      const launch = emitPrompt(
+        ...claudeAccept(1),
+        u.state("running", { background: [] }),
+        u.bash("call-1", "sleep 60", {
+          title: "Run sleep 60",
+          rawInput: { command: "sleep 60", run_in_background: true },
+        }),
+        u.term("term-1", { command: "sleep 60" }),
+      );
+      const settle = emitPrompt(
+        u.tool("call-1", {
+          status: "completed",
+          content: [{ type: "terminal", terminalId: "term-1" }],
+        }),
+        u.state("running", { background: listed }),
+        u.chunk("Launched.", "reply-1"),
+        u.idle("end_turn", { background: listed }),
+      );
       const reg = yield* openRegistryHarness({
         settings: { source: "local", commandPath: "/opt/bin/local-acp" },
         runtime: {
-          onPrompt: emitPrompt(
-            ...claudeAccept(1),
-            u.state("running", { background: [] }),
-            u.bash("call-1", "sleep 60", {
-              title: "Run sleep 60",
-              rawInput: { command: "sleep 60", run_in_background: true },
-            }),
-            u.term("term-1", { command: "sleep 60" }),
-            u.tool("call-1", {
-              status: "completed",
-              content: [{ type: "terminal", terminalId: "term-1" }],
-            }),
-            u.state("running", { background: listed }),
-            u.chunk("Launched.", "reply-1"),
-            u.idle("end_turn", { background: listed }),
-          ),
+          onPrompt: (prompt, options, controller) =>
+            launch(prompt, options, controller).pipe(
+              Effect.andThen(TestClock.adjust("1 minute")),
+              Effect.andThen(settle(prompt, options, controller)),
+            ),
         },
       });
+      const launchedAt = DateTime.formatIso(yield* DateTime.now);
       assert.equal((yield* reg.thread.turn("test prompt")).terminal.status, "completed");
-      assert.isTrue(
-        (reg.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread
-          .pendingBackgroundTasks?.length ?? 0) > 0,
+      const stored = reg.thread.currentProviderThread();
+      assert.deepEqual(
+        stored.pendingBackgroundTasks?.map(({ taskId, startedAt }) => ({ taskId, startedAt })),
+        [{ taskId: "term-1", startedAt: launchedAt }],
       );
       assert.isTrue(yield* reg.harness.session.hasPendingBackgroundWork!);
-      const stored = reg.thread.currentProviderThread();
       yield* emit(
         reg.controller(),
         u.term("term-1", { exitStatus: { exitCode: 0 } }),
@@ -1935,7 +1944,14 @@ describe("AcpRegistryAdapter", () => {
         closing?.type === "provider_thread.updated"
           ? closing.providerThread.pendingBackgroundTasks
           : [],
-        [{ taskId: "term-1", kind: "command", description: "sleep 60" }],
+        [
+          {
+            taskId: "term-1",
+            kind: "command",
+            description: "sleep 60",
+            startedAt: DateTime.formatIso(yield* DateTime.now),
+          },
+        ],
       );
       assert.equal(terminal?.type, "turn.terminal");
       assert.equal(cleared?.type, "provider_thread.updated");

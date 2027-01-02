@@ -3886,15 +3886,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             if (work.type !== "terminal" || typeof work.terminalId !== "string") return [];
             const taskId = work.terminalId.trim();
             if (taskId === "") return [];
-            const description =
-              agentTerminalsById
-                .get(sessionScopedId(sessionId, work.terminalId))
-                ?.command?.trim() || undefined;
+            const terminal = agentTerminalsById.get(sessionScopedId(sessionId, work.terminalId));
+            const description = terminal?.command?.trim() || undefined;
             return [
               {
                 taskId,
                 kind: "command" as const,
                 ...(description === undefined ? {} : { description }),
+                ...(terminal?.startedAt === undefined
+                  ? {}
+                  : { startedAt: DateTime.formatIso(terminal.startedAt) }),
               },
             ];
           });
@@ -8205,7 +8206,12 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           }
           const terminalKey = sessionScopedId(notification.sessionId, update.terminalId);
           const before = agentTerminalsById.get(terminalKey);
-          const next = applyAcpAgentTerminalUpdate(before, update);
+          const applied = applyAcpAgentTerminalUpdate(before, update);
+          const restarted = before?.exitStatus !== undefined && applied.exitStatus === undefined;
+          const next =
+            before === undefined || restarted
+              ? { ...applied, startedAt: yield* DateTime.now }
+              : applied;
           agentTerminalsById.set(terminalKey, next);
           if (next.exitStatus !== undefined && agentBackgroundWork !== null) {
             yield* refreshSettledBackgroundRoster(notification.sessionId);

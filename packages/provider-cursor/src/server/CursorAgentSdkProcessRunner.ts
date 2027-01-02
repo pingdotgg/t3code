@@ -468,7 +468,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
               if (sessionState === undefined || sessionState.closed) return Effect.void;
               const key = `${parsed.sessionId}:${parsed.event.id}`;
               if (parsed.event.type === "started") {
-                const { id, pid, command } = parsed.event;
+                const { id, pid, command, toolCallId } = parsed.event;
                 activeBackgroundShells.set(key, {
                   sessionId: parsed.sessionId,
                   id,
@@ -499,6 +499,7 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                   id,
                   pid,
                   command,
+                  ...(toolCallId === undefined ? {} : { toolCallId }),
                   stop,
                 });
                 return Effect.void;

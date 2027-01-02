@@ -13,6 +13,7 @@ import { subagentCardDetail } from "@t3tools/client-runtime/state/subagent-displ
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   makeBackgroundWorkTurnItemsSelector,
+  pendingBackgroundTaskStartedAt,
   type PendingBackgroundWorkItem,
   presentPendingBackgroundWork,
   splitPendingBackgroundWork,
@@ -334,8 +335,12 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed = execution ? (
-    <Elapsed environmentId={props.environmentId} timing={execution} />
+  const startedAt = pendingBackgroundTaskStartedAt(pending, turnItem);
+  const elapsed = startedAt ? (
+    <LiveElapsed
+      environmentId={props.environmentId}
+      startedAtMs={DateTime.toEpochMillis(startedAt)}
+    />
   ) : null;
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;
