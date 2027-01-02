@@ -3336,7 +3336,10 @@ const make = Effect.gen(function* () {
         const reveal = open.open ?? open.show;
         // Only the user can answer a sign-in prompt, so a hidden tab must still be revealable.
         const revealsPendingAuth = () =>
-          !tab.revealed && tab.dialog?.type === "auth" && !url && reveal !== false;
+          (!tab.revealed || (tab.revealUnconfirmed && reveal === true)) &&
+          tab.dialog?.type === "auth" &&
+          !url &&
+          reveal !== false;
         if (existing?.dialog && !revealsPendingAuth())
           throw new BrowserControlInterrupted({
             message:

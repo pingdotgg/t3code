@@ -3171,7 +3171,12 @@ it.effect("an HTTP Basic challenge asks for credentials and sends them to Chromi
         broker.invoke<PreviewAutomationStatus>({ scope, tabId, operation: "open", input });
       const navigate = yield* reopen({ url: "http://localhost:5173/other" }).pipe(Effect.flip);
       expect(navigate).toMatchObject({ reason: "dialogPending" });
+      expect((yield* reopen({})).notVisibleReason).toContain("may still be opening");
+      const events = yield* (yield* Manager.PreviewManager).subscribeEvents;
       const reveal = yield* reopen({ open: true }).pipe(Effect.forkScoped);
+      let event;
+      do event = yield* PubSub.take(events);
+      while (event.type !== "navigated" || !event.snapshot.revealRequest?.force);
       const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
       expect((yield* Fiber.join(reveal)).dialog).toEqual(pending.dialog);
       yield* viewer.input({ type: "takeControl" });
