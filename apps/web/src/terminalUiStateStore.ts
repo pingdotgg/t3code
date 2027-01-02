@@ -30,17 +30,27 @@ interface ThreadTerminalUiState {
 
 const TERMINAL_UI_STATE_STORAGE_KEY = "t3code:terminal-state:v1";
 
+interface PersistedTerminalServerObservation {
+  ids: string[];
+  // Only string snapshotIds are persisted; symbols are dropped on serialization.
+  snapshotId?: string | undefined;
+}
+
 interface PersistedTerminalUiStateStoreState {
   terminalUiStateByThreadKey?: Record<string, ThreadTerminalUiState>;
   terminalStateByThreadKey?: Record<string, ThreadTerminalUiState>;
+  serverObservationsByThreadKey?: Record<string, PersistedTerminalServerObservation>;
 }
 
 function migratePersistedTerminalUiStateStoreState(
   persistedState: unknown,
   _version: number,
-): { terminalUiStateByThreadKey: Record<string, ThreadTerminalUiState> } {
+): {
+  terminalUiStateByThreadKey: Record<string, ThreadTerminalUiState>;
+  serverObservationsByThreadKey: Record<string, TerminalServerObservation>;
+} {
   if (!persistedState || typeof persistedState !== "object") {
-    return { terminalUiStateByThreadKey: {} };
+    return { terminalUiStateByThreadKey: {}, serverObservationsByThreadKey: {} };
   }
 
   const candidate = persistedState as PersistedTerminalUiStateStoreState;
@@ -52,8 +62,22 @@ function migratePersistedTerminalUiStateStoreState(
       .filter(([threadKey]) => parseScopedThreadKey(threadKey))
       .map(([threadKey, state]) => [threadKey, normalizeThreadTerminalUiState(state)]),
   );
+  // Keep prior observations so reconcileTerminalIds can tell offline-closed terminals apart.
+  const serverObservationsByThreadKey = Object.fromEntries(
+    Object.entries(candidate.serverObservationsByThreadKey ?? {})
+      .filter(
+        ([threadKey, observation]) =>
+          parseScopedThreadKey(threadKey) &&
+          typeof observation?.snapshotId === "string" &&
+          Array.isArray(observation.ids),
+      )
+      .map(([threadKey, observation]) => [
+        threadKey,
+        { ids: observation.ids, snapshotId: observation.snapshotId },
+      ]),
+  );
 
-  return { terminalUiStateByThreadKey };
+  return { terminalUiStateByThreadKey, serverObservationsByThreadKey };
 }
 
 const terminalUiStateStorage = createTabMergedStorage({
