@@ -560,7 +560,7 @@ const REPOSITORY_ID_FAILURE_TTL = Duration.seconds(30);
 const HEAD_LOOKUPS_PER_DOCUMENT = 50;
 /** Git reads stagger background lookups by ~300ms; gather batches before spending quota. */
 const HEAD_LOOKUP_BATCH_WINDOW = "50 millis";
-const BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW = "500 millis";
+const BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW_MS = 500;
 /** For heads matching 100 PRs each, 50 lookups approached GitHub's ~10s limit; 25 took ~7s. */
 const BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT = 25;
 const HEAD_LOOKUP_MAX_RESPONSE_BYTES = 16_000_000;
@@ -731,7 +731,20 @@ export const make = Effect.gen(function* () {
   );
   const backgroundHeadResolver = headResolver.pipe(
     RequestResolver.batchN(BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT),
-    RequestResolver.setDelay(BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW),
+    RequestResolver.setDelayEffect(
+      Effect.gen(function* () {
+        const sweep = yield* SourceControlRateLimit.BranchSweep;
+        const window = BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW_MS;
+        if (!sweep || sweep.arrivals <= BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT) {
+          return yield* Effect.sleep(window);
+        }
+        // Only extend a large sweep if more lookups arrived in the second half of the window.
+        yield* Effect.sleep(window / 2);
+        const seen = sweep.arrivals;
+        yield* Effect.sleep(window / 2);
+        if (sweep.arrivals > seen && !sweep.queued()) yield* Effect.sleep(window);
+      }),
+    ),
   );
 
   const listByHead = Effect.fn("GitHubSourceControlProvider.listByHead")(function* (input: {
@@ -785,6 +798,8 @@ export const make = Effect.gen(function* () {
         .filter((row) => input.state === "all" || row.state === input.state)
         .slice(0, limit);
     }
+    const sweep = yield* SourceControlRateLimit.BranchSweep;
+    if (sweep && !input.allowReserve) sweep.arrivals++;
     const result = yield* asAccountOf(
       locator,
       graphqlRead(

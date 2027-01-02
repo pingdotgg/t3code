@@ -21,6 +21,7 @@ import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -318,6 +319,77 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       Path.layer,
     );
   };
+
+  it.effect("shares arrivals per project and stops extending batches when a turn queues", () =>
+    Effect.gen(function* () {
+      const project = defaultProject();
+      const other = defaultProject({ id: ProjectId.make("other"), workspaceRoot: "/other" });
+      const linked = (branch: string, projectId = project.id) =>
+        makeThread(branch, {
+          projectId,
+          branch,
+          branchPullRequest: {
+            projectId,
+            repository: "acme/project",
+            number: 42,
+            url: "https://github.com/acme/project/pull/42",
+          },
+        });
+      const first = linked("one");
+      const turn = yield* Deferred.make<void>();
+      const handled = yield* Deferred.make<void>();
+      const sizes = new Map<string, number>();
+      const queued: boolean[] = [];
+      let turnSize: number | undefined;
+      const sweeps = yield* Queue.unbounded<void>();
+      const dependencies = makeHarnessLayer({
+        projects: [project, other],
+        threads: [first, linked("two"), linked("three", other.id)],
+        domainEvents: Stream.fromEffect(
+          Effect.as(Deferred.await(turn), runCompletedEvent(first)),
+        ).pipe(
+          Stream.concat(Stream.fromEffectDrain(Deferred.succeed(handled, undefined))),
+          Stream.concat(Stream.never),
+        ),
+        forwardDispatch: false,
+        onPullRequestSnapshot: () => Queue.offer(sweeps, undefined).pipe(Effect.asVoid),
+        gitManager: {
+          branchPullRequest: ({ branch }, options) =>
+            Effect.gen(function* () {
+              const sweep = yield* SourceControlRateLimit.BranchSweep;
+              const size = sweep ? ++sweep.arrivals : 0;
+              if (options?.refresh) turnSize = size;
+              else sizes.set(branch, size);
+              if (sweep && branch === first.branch) {
+                queued.push(sweep.queued());
+                yield* Deferred.succeed(turn, undefined);
+                yield* Deferred.await(handled);
+                queued.push(sweep.queued());
+              }
+              return null;
+            }),
+        },
+        resolveRepositoryIdentity: () => Effect.succeed(acmeIdentity),
+        backgroundPolicy: { shouldRunOpportunisticWork: Effect.succeed(true) },
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadPullRequestService.make;
+        yield* service.start();
+        yield* Queue.take(sweeps);
+        yield* service.drain;
+        expect(Object.fromEntries(sizes)).toEqual({ one: 0, two: 0, three: 0 });
+        for (let pass = 0; pass < 2; pass++) {
+          sizes.clear();
+          yield* TestClock.adjust("1 minute");
+          yield* service.drain;
+          expect([sizes.get("one"), sizes.get("two")].sort()).toEqual([1, 2]);
+          expect(sizes.get("three")).toBe(1);
+        }
+        expect(queued).toEqual([false, true, false, false]);
+        expect(turnSize).toBe(0);
+      }).pipe(Effect.provide(dependencies));
+    }),
+  );
 
   it.effect("does not sweep branch pull requests while no client is connected", () =>
     Effect.gen(function* () {

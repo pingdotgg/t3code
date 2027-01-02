@@ -390,6 +390,60 @@ const restNode = (number: number, mergedAt: string | null) => ({
 describe("GitHubSourceControlProvider change request lookups by head", () => {
   const remotes = remotesOutput(["origin", "git@github.com:acme/web.git"]);
 
+  it.effect.each([
+    { arrivals: 24, second: 350, queued: false, documents: 2 },
+    { arrivals: 25, second: 350, queued: false, documents: 1 },
+    { arrivals: 25, second: 0, queued: false, documents: 2 },
+    { arrivals: 25, second: 350, queued: true, documents: 2 },
+  ])(
+    "extends only a growing sweep batch ($arrivals prior, $second ms, queued=$queued)",
+    ({ arrivals, second, queued, documents }) => {
+      const { layer, graphqlCalls } = harness({
+        remotes,
+        graphql: ({ head }) => ({ pullRequests: { nodes: [node(1, String(head))] } }),
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubSourceControlProvider.make;
+        const lookup = (headSelector: string) =>
+          gh.listChangeRequests({ cwd: "/repo", headSelector, state: "all", limit: 100 });
+        const reads = yield* Effect.all(
+          [
+            lookup("first"),
+            lookup("second").pipe(Effect.delay(second)),
+            lookup("interactive").pipe(
+              Effect.provideService(SourceControlRateLimit.Interactive, true),
+              Effect.delay(300),
+            ),
+            lookup("other").pipe(
+              Effect.provideService(SourceControlRateLimit.BranchSweep, null),
+              Effect.delay(400),
+            ),
+            lookup("last").pipe(Effect.delay(700)),
+          ],
+          { concurrency: "unbounded" },
+        ).pipe(Effect.forkChild);
+        yield* TestClock.adjust(375);
+        assert.deepStrictEqual(
+          graphqlCalls.map((call) => call.lookups.map((item) => item.head)),
+          [["interactive"]],
+        );
+        yield* TestClock.adjust("2 seconds");
+        const results = yield* Fiber.join(reads);
+        assert.deepStrictEqual(
+          results.map(([pr]) => pr?.headRefName),
+          ["first", "second", "interactive", "other", "last"],
+        );
+        assert.lengthOf(graphqlCalls, documents + 1);
+      }).pipe(
+        Effect.provideService(SourceControlRateLimit.BranchSweep, {
+          arrivals,
+          queued: () => queued,
+        }),
+        Effect.provide(layer),
+      );
+    },
+  );
+
   it.effect("reuses a branch lookup's remotes for its first listing only", () => {
     const { layer, gitProcesses } = harness({
       remotes,

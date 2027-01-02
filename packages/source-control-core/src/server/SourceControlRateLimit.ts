@@ -28,6 +28,14 @@ export const Interactive = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
+/** Shared only by lookups for one project during one periodic sweep. */
+export const BranchSweep = Context.Reference<{
+  arrivals: number;
+  readonly queued: () => boolean;
+} | null>("@t3tools/source-control-core/server/SourceControlRateLimit/BranchSweep", {
+  defaultValue: () => null,
+});
+
 interface RateLimitKey {
   readonly provider: SourceControlProviderKind;
   readonly host: string;
