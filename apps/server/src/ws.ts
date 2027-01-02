@@ -118,6 +118,7 @@ import {
   serverProviderDeltas,
   usageLimitSourceCheckStamps,
 } from "@t3tools/contracts/server";
+import type { TailscaleServeProblem } from "@t3tools/contracts/tailscaleServe";
 import {
   CLIENT_LABS_SETTING_KEYS,
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -443,6 +444,7 @@ const withLateConfigDiscovery = <E, R>(
   environmentLabel: Effect.Effect<string>,
   scratchRoot: Effect.Effect<Option.Option<string>>,
   refusedUpdatesChanges: Stream.Stream<ReadonlyArray<ServerUpdateRefusal>>,
+  tailscaleServeProblemChanges: Stream.Stream<TailscaleServeProblem | undefined>,
   options?: {
     readonly discoveryDeltas?: boolean;
     readonly newProjectDestination?: (settings: ContractServerSettings) => string;
@@ -516,8 +518,12 @@ const withLateConfigDiscovery = <E, R>(
     Stream.map((refusals) => ({ type: "refusedUpdatesChanged" as const, refusals })),
   );
 
+  const tailscaleServeProblems = tailscaleServeProblemChanges.pipe(
+    Stream.map((problem) => ({ type: "tailscaleServeProblemChanged" as const, problem })),
+  );
+
   return Stream.merge(
-    Stream.merge(labelledUpdates, refusedUpdates),
+    Stream.merge(labelledUpdates, Stream.merge(refusedUpdates, tailscaleServeProblems)),
     Stream.merge(
       lateEditorConfig,
       Stream.merge(lateRemoteOpenTargets, Stream.merge(lateDirectEndpoints, lateScratchRoot)),
@@ -593,6 +599,24 @@ const withLateConfigDiscovery = <E, R>(
               [
                 discoveryDeltas
                   ? { version: 1, type: "discoveryUpdated", payload: { refusedUpdates } }
+                  : { version: 1, type: "snapshot", config: next },
+              ],
+            ];
+          }
+          case "tailscaleServeProblemChanged": {
+            const { tailscaleServeProblem, ...rest } = current;
+            const { problem } = event;
+            if (problem === tailscaleServeProblem) return [current, []];
+            const next = problem === undefined ? rest : { ...rest, tailscaleServeProblem: problem };
+            return [
+              next,
+              [
+                discoveryDeltas
+                  ? {
+                      version: 1,
+                      type: "discoveryUpdated",
+                      payload: { tailscaleServeProblem: problem ?? null },
+                    }
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
@@ -2361,6 +2385,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const refusedUpdatesRef = yield* ServerSelfUpdate.RefusedUpdates;
+      const tailscaleServeStatus = yield* DirectEndpoints.TailscaleServeStatus;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
       const deviceHostContext =
@@ -2399,6 +2424,7 @@ export const layerServerConfigWsRpc = (options: {
           scratchWorkspaceRoot,
           lastEventLoopStall,
           refusedUpdates,
+          tailscaleServeProblem,
         } = yield* Effect.all(
           {
             keybindingsConfig: loadOptions.omitKeybindings
@@ -2417,6 +2443,7 @@ export const layerServerConfigWsRpc = (options: {
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
             refusedUpdates: SubscriptionRef.get(refusedUpdatesRef),
+            tailscaleServeProblem: SubscriptionRef.get(tailscaleServeStatus),
           },
           { concurrency: "unbounded" },
         );
@@ -2508,6 +2535,7 @@ export const layerServerConfigWsRpc = (options: {
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),
           ...(refusedUpdates.length === 0 ? {} : { refusedUpdates }),
+          ...(tailscaleServeProblem === undefined ? {} : { tailscaleServeProblem }),
           shellResumeCompletionMarker: true,
           shellThreadFamilies: true,
           threadLinkMetadata: true,
@@ -2927,6 +2955,7 @@ export const layerServerConfigWsRpc = (options: {
                 serverConfig.environment.capabilities.serverUpdateStaging === true
                   ? SubscriptionRef.changes(refusedUpdatesRef)
                   : Stream.empty,
+                SubscriptionRef.changes(tailscaleServeStatus),
                 { discoveryDeltas: input.discoveryDeltas === true, newProjectDestination },
               );
               // A client that missed, or has other settings defaults, gets this server's digest
@@ -5356,6 +5385,7 @@ export const layer = Layer.unwrap(
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const serverSelfUpdate = yield* ServerSelfUpdate.ServerSelfUpdate;
     const refusedUpdates = yield* ServerSelfUpdate.RefusedUpdates;
+    const tailscaleServeStatus = yield* DirectEndpoints.TailscaleServeStatus;
     const providerMaintenanceRunner = yield* ProviderMaintenanceRunner.ProviderMaintenanceRunner;
     const npmRelease = yield* NpmRelease.NpmRelease;
     const pullRequests = yield* PullRequestService.PullRequestService;
@@ -5400,7 +5430,10 @@ export const layer = Layer.unwrap(
               ),
               Layer.provide(Layer.succeed(NpmRelease.NpmRelease, npmRelease)),
               Layer.provide(Layer.succeed(ServerSelfUpdate.ServerSelfUpdate, serverSelfUpdate)),
-              Layer.provide(Layer.succeed(ServerSelfUpdate.RefusedUpdates, refusedUpdates)),
+              Layer.provide([
+                Layer.succeed(ServerSelfUpdate.RefusedUpdates, refusedUpdates),
+                Layer.succeed(DirectEndpoints.TailscaleServeStatus, tailscaleServeStatus),
+              ]),
               // Share server-lifetime PR caches so WS mutations invalidate every client's HTTP diffs.
               Layer.provide(Layer.succeed(PullRequestService.PullRequestService, pullRequests)),
               Layer.provide(Layer.succeed(IssueService.IssueService, issues)),

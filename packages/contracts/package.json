@@ -80,6 +80,7 @@
     "./sourceControl": "./src/sourceControl.ts",
     "./speech": "./src/speech.ts",
     "./t3ProjectFile": "./src/t3ProjectFile.ts",
+    "./tailscaleServe": "./src/tailscaleServe.ts",
     "./terminal": "./src/terminal.ts",
     "./threadMetadataMcp": "./src/threadMetadataMcp.ts",
     "./threadPullRequest": "./src/threadPullRequest.ts",

@@ -392,6 +392,22 @@ describe("applyServerConfigProjection discoveryUpdated", () => {
       payload: { refusedUpdates },
     });
     expect(Option.getOrThrow(withRefusal).config).toEqual({ ...afterEndpoints, refusedUpdates });
+
+    const withProblem = applyServerConfigProjection(withEndpoints, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { tailscaleServeProblem: "operator-required" },
+    });
+    expect(Option.getOrThrow(withProblem).config).toEqual({
+      ...afterEndpoints,
+      tailscaleServeProblem: "operator-required",
+    });
+    const withoutProblem = applyServerConfigProjection(withProblem, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: { tailscaleServeProblem: null },
+    });
+    expect(Option.getOrThrow(withoutProblem).config).toStrictEqual(afterEndpoints);
   });
 });
 

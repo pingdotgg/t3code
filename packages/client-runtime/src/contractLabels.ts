@@ -16,6 +16,7 @@ import {
 import type { ProjectCloneSnapshot, ProjectCloneStage } from "@t3tools/contracts/projectClone";
 import { isRuntimeModeAbove, type RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { ProviderRuntimeModeLimit } from "@t3tools/contracts/server";
+import type { TailscaleServeProblem } from "@t3tools/contracts/tailscaleServe";
 import {
   type WorktreeSetupStageId,
   worktreeSetupStageLabel as contractsWorktreeSetupStageLabel,
@@ -257,6 +258,28 @@ export function browserImportFailureMessage(
   resolve: M = mSource,
 ): string {
   return resolve(BROWSER_IMPORT_FAILURE_MESSAGES[reason]);
+}
+
+const TAILSCALE_SERVE_PROBLEM_MESSAGES: Readonly<
+  Record<Exclude<TailscaleServeProblem, "unknown">, string | Msg>
+> = {
+  "not-running": msg("T3 Code can't reach Tailscale. Check that it's installed and running."),
+  "signed-out": msg("Sign in to Tailscale first."),
+  "https-disabled": msg`HTTPS certificates are off for your tailnet. Turn them on at ${{ url: "https://login.tailscale.com/admin/dns" }}.`,
+  "operator-required": msg`Tailscale needs you to be its operator. Run ${{ command: "`sudo tailscale set --operator=$USER`" }} once.`,
+  "port-in-use": msg(
+    "Another server or app already uses this port on your tailnet. Choose a different port.",
+  ),
+};
+
+/** `TAILSCALE_SERVE_PROBLEM_COPY[problem]`, translated; null when there is nothing to tell. */
+export function tailscaleServeProblemMessage(
+  problem: TailscaleServeProblem | undefined,
+  resolve: M = mSource,
+): string | null {
+  return problem === undefined || problem === "unknown"
+    ? null
+    : resolve(TAILSCALE_SERVE_PROBLEM_MESSAGES[problem]);
 }
 
 // The server's source-control discovery hints, in the same English; commands and URLs stay as is.
