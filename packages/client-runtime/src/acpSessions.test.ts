@@ -50,6 +50,16 @@ it("lists a session once when the agent repeats it on a later page", async () =>
   expect(list.getState().sessions.map(({ sessionId }) => sessionId)).toEqual(["a", "b", "c"]);
 });
 
+it("keeps a list empty that was cleared while it loaded", async () => {
+  const list = makeList();
+  const pending = Promise.withResolvers<AcpRegistryListSessionsResult>();
+  const loading = list.load(async () => AsyncResult.success(await pending.promise));
+  list.clear();
+  pending.resolve(page(["of the signed-out account"], "next"));
+  await loading;
+  expect(list.getState()).toMatchObject({ sessions: [], nextCursor: null, loading: false });
+});
+
 it.each([
   { canLoad: true, needsImport: true },
   { canLoad: false, needsImport: false },

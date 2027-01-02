@@ -130,6 +130,7 @@ export function createAcpSessionList(scope: {
   let duringLoad: {
     readonly deleted: Set<string>;
     readonly owned: Map<string, SessionOwnership>;
+    cleared: boolean;
   } | null = null;
   const recordOwnership = (sessionId: string, ownership: SessionOwnership) => {
     duringLoad?.owned.set(sessionId, ownership);
@@ -145,14 +146,21 @@ export function createAcpSessionList(scope: {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    clear: () => set({ sessions: [], nextCursor: null }),
+    clear: () => {
+      if (duringLoad !== null) duringLoad.cleared = true;
+      set({ sessions: [], nextCursor: null });
+    },
     /** Null when a list already runs. Without a cursor it starts over. */
     load: async (
       list: Command<AcpRegistryListSessionsInput, AcpRegistryListSessionsResult>,
       cursor?: string,
     ) => {
       if (state.loading) return null;
-      const changes = { deleted: new Set<string>(), owned: new Map<string, SessionOwnership>() };
+      const changes = {
+        deleted: new Set<string>(),
+        owned: new Map<string, SessionOwnership>(),
+        cleared: false,
+      };
       duringLoad = changes;
       set({ loading: true, failure: null });
       const result = await list({
@@ -162,6 +170,10 @@ export function createAcpSessionList(scope: {
       duringLoad = null;
       if (result._tag === "Failure") {
         set({ loading: false, failure: result });
+        return result;
+      }
+      if (changes.cleared) {
+        set({ loading: false });
         return result;
       }
       const listed = result.value.sessions
