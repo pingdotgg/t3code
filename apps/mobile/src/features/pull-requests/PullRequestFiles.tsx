@@ -79,11 +79,16 @@ function loadingRowCount(files: ChangedFiles) {
   return Math.min(files.pr?.changedFiles ?? 4, 6);
 }
 
+/** Files on pages not loaded yet can be tests too, so hiding tests counts only what is shown. */
+function countsVisibleFiles({ filter }: ChangedFiles) {
+  return filter.hideTestFiles || filter.hiddenViewedCount > 0;
+}
+
 function fileTotals(
   parsed: Extract<ReviewParsedDiff, { readonly kind: "files" }>,
-  { filter, pr }: ChangedFiles,
+  files: ChangedFiles,
 ) {
-  return changedFileTotals(parsed, filter.hiddenCount || filter.hiddenViewedCount ? null : pr);
+  return changedFileTotals(parsed, countsVisibleFiles(files) ? null : files.pr);
 }
 
 function describeFiles(
@@ -94,7 +99,7 @@ function describeFiles(
   const { filter, viewed } = files;
   const count = fileTotals(parsed, files).changedFiles;
   return [
-    filter.hiddenCount || filter.hiddenViewedCount
+    countsVisibleFiles(files)
       ? resolve(
           msg`${plural(
             { count },
