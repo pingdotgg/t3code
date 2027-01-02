@@ -248,9 +248,11 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveThreadListStatus(blocked)).toBe("waiting");
     expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({ label: "Waiting" });
-    // Opening the thread clears a failure, but a usage limit still holds, as its sidebar row says.
+    // Opening the thread clears a failure, unless background work or a usage limit still holds.
     const opened = { ...failed, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
     expect(resolveThreadStatusPill({ thread: opened })).toBeNull();
+    const openedWatching = { ...watching, lastVisitedAt: "2026-03-09T10:06:00.000Z" };
+    expect(resolveThreadStatusPill({ thread: openedWatching })).toMatchObject({ label: "Waiting" });
     const limited = {
       ...opened,
       runtime: { ...failed.runtime, lastErrorClass: "usage_limit" as const },
