@@ -307,6 +307,7 @@ const IssueGroupRows = memo(function IssueGroupRows({
   onIntent,
 }: {
   rows: ReadonlyArray<EnvironmentIssueEntry>;
+  /** Null when another group holds it, so selecting there leaves this group alone. */
   selectedRow: EnvironmentIssueEntry | null;
   showTracker: boolean;
   /** Only when the list reads more than one server. */
@@ -426,7 +427,7 @@ export function IssuesPage() {
     return () => {
       activeList.current = null;
     };
-  });
+  }, [keys, list.readAnswers]);
   const loadPage = useAtomCommand(issueEnvironment.listPage, { reportFailure: false });
   const readPage = async (environmentId: EnvironmentId, cursors: IssueListCursors) => {
     const input = targets.find((target) => target.environmentId === environmentId)?.input;
@@ -444,7 +445,7 @@ export function IssuesPage() {
     rereadPages(held, readPage, (environmentId, next) =>
       setPages((current) => new Map(current).set(environmentId, next)),
     );
-  });
+  }, [held, readPage, rereadPages, setPages]);
   const [loadingMore, setLoadingMore] = useState<string | null>(null);
   // One tracker group's button carries on that tracker's scopes only.
   const loadMore = async (environmentId: EnvironmentId, host: string) => {
@@ -789,7 +790,7 @@ export function IssuesPage() {
             ) : null}
             <IssueGroupRows
               rows={group.rows}
-              selectedRow={panelListEntry}
+              selectedRow={group.rows.find((row) => row === panelListEntry) ?? null}
               showTracker={showTracker}
               environmentLabels={capableEnvironments.length > 1 ? environmentLabels : null}
               onSelect={selectEntryStable}
