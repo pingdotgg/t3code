@@ -316,6 +316,7 @@ export interface AcpAdapterRuntimeInput {
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly httpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   readonly processEnvironment?: NodeJS.ProcessEnv;
+  readonly captain?: boolean;
   readonly resumeSessionId?: string;
   readonly interruptPromptOnCancel?: boolean;
   readonly sessionMeta?: NonNullable<AcpSessionRuntime.AcpSessionRuntimeOptions["sessionMeta"]>;
@@ -696,7 +697,10 @@ export interface AcpAdapterFlavor {
   readonly onSessionEvent?: (
     event: AcpSessionRuntime.AcpSessionRuntimeEvent,
     cwd: string,
+    session?: { readonly captain: boolean },
   ) => Effect.Effect<void>;
+  /** Set when captain tool limits are fixed at runtime launch (e.g. a CLI `--agent` flag). */
+  readonly captainNeedsOwnRuntime?: boolean;
   readonly subagentsIdleOnTurnCompletion?: boolean;
   /**
    * Subagents that outlive the prompt with no end update; asked when a prompt or reply ends. `atWork`
@@ -1219,6 +1223,7 @@ interface AcpMcpContext {
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly endpoint?: string;
   readonly authorization?: string;
+  readonly captain?: boolean;
   /** Only proxy mode reaches the stdio and MCP-over-ACP bridges; Copilot lists every tool there. */
   readonly bridgeToolExposure?: McpProviderSession.McpToolExposureMode;
 }
@@ -1394,6 +1399,7 @@ export function acpMcpContext(
         : [],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
+    ...(McpProviderSession.isCaptainSession(session) ? { captain: true } : {}),
     ...(bridgeToolExposure === undefined ? {} : { bridgeToolExposure }),
     processEnvironment: acpMcpProcessEnvironment(session, self, callLauncher),
   };
@@ -4422,6 +4428,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     [LISTENER_OWNER_ENV]: listenerOwner(input.providerSessionId),
                   },
                 }),
+            ...(mcpContext.captain === true ? { captain: true } : {}),
             ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
             interruptPromptOnCancel: false,
             clientCapabilities: {
@@ -4490,6 +4497,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
         // The process environment carries this thread's identity and MCP access.
         let runtimeThreadId: ThreadId | null = null;
+        let runtimeCaptain = false;
+        const initialReplacedSession = yield* Ref.make<{
+          readonly from: string;
+          readonly to: string;
+        } | null>(null);
         const runtimeClosed = yield* Deferred.make<void>();
         yield* Effect.addFinalizer(() =>
           (runtimeScope === undefined
@@ -9922,6 +9934,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           handlerGeneration: number,
           /** Set for a replacement, which wires MCP, terminals and session updates on its own. */
           replacementScope?: Scope.Scope,
+          captain = runtimeCaptain,
         ) {
           yield* targetRuntime.getEvents().pipe(
             Stream.runForEach((event) => {
@@ -9934,8 +9947,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   event._tag === "ConfigOptionsUpdated"
                     ? refreshModelSwitchCapability
                     : Effect.void,
-                  flavor.onSessionEvent?.(event, input.runtimePolicy.cwd ?? process.cwd()) ??
-                    Effect.void,
+                  flavor.onSessionEvent?.(event, input.runtimePolicy.cwd ?? process.cwd(), {
+                    captain,
+                  }) ?? Effect.void,
                 ),
               ).pipe(Effect.asVoid);
             }),
@@ -10358,6 +10372,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           runtimeStartedAt = yield* Clock.currentTimeMillis;
           runtimeThreadId = threadId;
           const mcpContext = yield* readSessionMcpContext(threadId);
+          runtimeCaptain = mcpContext.captain === true;
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           openAgentRequests = new Set();
@@ -10431,8 +10446,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               stagedSessionUpdates.push(notification);
             });
           let replacementMcpBridge: AcpMcpOverAcpBridge | undefined;
+          let replacementCaptain = false;
           const startup = Effect.gen(function* () {
             const mcpContext = yield* readSessionMcpContext(threadId);
+            replacementCaptain = mcpContext.captain === true;
             replacementMcpBridge = yield* makeRuntimeMcpBridge(mcpContext, replacementScope);
             const replacementRuntime = yield* flavor
               .makeRuntime(
@@ -10481,6 +10498,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     replacementExit.value.replacementRuntime,
                     replacementGeneration,
                     replacementScope,
+                    replacementCaptain,
                   );
                   const lifecycle = yield* Ref.modify(
                     candidateLifecycle,
@@ -10497,6 +10515,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   runtimeScope = replacementScope;
                   runtimeStartedAt = replacementStartedAt;
                   runtimeThreadId = threadId;
+                  runtimeCaptain = replacementCaptain;
                   runtimeMcpBridge = replacementMcpBridge;
                   openAgentRequests = replacementAgentRequests;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
@@ -10608,12 +10627,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         // A new process is only needed when this one is gone or belongs to another thread:
         // replacing it ends the agent's terminals, and with them any dev server it started.
         const startFreshSession = Effect.fnUntraced(function* (threadId: ThreadId | null) {
-          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
+          const mcpContext = yield* readSessionMcpContext(threadId);
+          if (
+            threadId !== runtimeThreadId ||
+            (flavor.captainNeedsOwnRuntime === true &&
+              (mcpContext.captain === true) !== runtimeCaptain) ||
+            (yield* Ref.get(runtimeRestartRequired))
+          ) {
             return yield* startReplacementAcpRuntime(threadId);
           }
-          const started = yield* runtime.newSession(
-            acpMcpActivation(yield* readSessionMcpContext(threadId)),
-          );
+          const started = yield* runtime.newSession(acpMcpActivation(mcpContext));
           yield* cancelPendingRuntimeRequests();
           yield* commitReplacementSession(threadId, started);
           return started;
@@ -10708,13 +10731,24 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         let started;
         if (Result.isSuccess(initialStart)) {
           started = initialStart.success;
+          if (
+            input.initialNativeThreadId !== undefined &&
+            started.sessionId !== input.initialNativeThreadId
+          ) {
+            yield* Ref.set(initialReplacedSession, {
+              from: input.initialNativeThreadId,
+              to: started.sessionId,
+            });
+          }
         } else {
           const failedMethod =
             "method" in initialStart.failure ? initialStart.failure.method : undefined;
           if (
             input.initialNativeThreadId === undefined ||
             input.requireExistingSession === true ||
-            (failedMethod !== "session/load" && failedMethod !== "session/resume")
+            (failedMethod !== "session/load" &&
+              failedMethod !== "session/resume" &&
+              failedMethod !== "session/fork")
           ) {
             return yield* initialStart.failure;
           }
@@ -12644,6 +12678,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             Effect.onError(() => reportStartupPhase(undefined)),
           );
           yield* Ref.set(runtimeRestartRequired, false);
+          yield* Ref.set(initialReplacedSession, null);
           yield* Ref.set(activeSessionId, null);
           yield* Ref.set(resumedSessionAwaitingFirstPrompt, null);
           yield* Ref.set(activeSessionSetup, null);
@@ -13096,6 +13131,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           );
         };
 
+        const ensureCaptainRuntimeForThread = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+        ) {
+          if (flavor.captainNeedsOwnRuntime !== true || threadId === null) return false;
+          const captain = McpProviderSession.isCaptainSession(yield* mcpSessions.read(threadId));
+          if (captain === runtimeCaptain) return false;
+          yield* Ref.set(runtimeRestartRequired, true);
+          return yield* restartRuntimeAfterTeardownIfRequired(threadId);
+        });
+
         const startTurnUnlocked = Effect.fn("AcpAdapter.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterTurnInput) {
             const existing = yield* Ref.get(activeTurn);
@@ -13126,14 +13171,23 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               yield* Ref.set(prewarmedSession, null);
               requestedSessionId = yield* nativeThreadId(driver, turnInput.providerThread);
             }
-            const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
-              turnInput.threadId,
-            );
+            const restartAfterInterrupt =
+              (yield* restartRuntimeAfterTeardownIfRequired(turnInput.threadId)) ||
+              (yield* ensureCaptainRuntimeForThread(turnInput.threadId));
+            if (turnInput.providerThread.nativeThreadRef !== null && !restartAfterInterrupt) {
+              const replaced = yield* Ref.modify(initialReplacedSession, (current) =>
+                current?.from === requestedSessionId ? [current.to, null] : [undefined, current],
+              );
+              if (replaced !== undefined && (yield* Ref.get(activeSessionId)) === replaced) {
+                requestedSessionId = replaced;
+              }
+            }
             const needsSessionActivation =
               (yield* Ref.get(activeSessionId)) !== requestedSessionId || restartAfterInterrupt;
             if (needsSessionActivation) {
               const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
-              yield* Ref.set(activeSessionId, activated.sessionId);
+              requestedSessionId = activated.sessionId;
+              yield* Ref.set(activeSessionId, requestedSessionId);
               yield* Ref.set(loadingSessionId, null);
               yield* setActiveSessionSetup(activated);
               // An activation reply can lack a usable model list. After a failed configure, the
@@ -13313,7 +13367,8 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               );
             }
             const resolvedProviderThread: OrchestrationV2ProviderThread =
-              turnInput.providerThread.nativeThreadRef === null
+              turnInput.providerThread.nativeThreadRef === null ||
+              turnInput.providerThread.nativeThreadRef.nativeId !== requestedSessionId
                 ? {
                     ...turnInput.providerThread,
                     nativeThreadRef: {
@@ -13321,6 +13376,9 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                       nativeId: requestedSessionId,
                       strength: "strong" as const,
                     },
+                    ...(turnInput.providerThread.nativeThreadRef === null
+                      ? {}
+                      : { nativeConversationHeadRef: null }),
                   }
                 : turnInput.providerThread;
             const resolvedTurnInput =
@@ -14289,16 +14347,44 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   const restorePreviousItemIdentity = Effect.sync(() => {
                     itemIdentityVersion = previousItemIdentityVersion;
                   });
-                  const restartAfterInterrupt = yield* restartRuntimeAfterTeardownIfRequired(
-                    threadInput.providerThread.appThreadId,
-                  ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
-                  if ((yield* Ref.get(activeSessionId)) !== sessionId || restartAfterInterrupt) {
+                  const restartAfterInterrupt =
+                    (yield* restartRuntimeAfterTeardownIfRequired(
+                      threadInput.providerThread.appThreadId,
+                    ).pipe(Effect.tapError(() => restorePreviousItemIdentity))) ||
+                    (yield* ensureCaptainRuntimeForThread(
+                      threadInput.providerThread.appThreadId,
+                    ).pipe(Effect.tapError(() => restorePreviousItemIdentity)));
+                  const replaced = yield* Ref.modify(initialReplacedSession, (current) =>
+                    current?.from === sessionId ? [current.to, null] : [undefined, current],
+                  );
+                  let resolvedSessionId = sessionId;
+                  if (
+                    !restartAfterInterrupt &&
+                    replaced !== undefined &&
+                    (yield* Ref.get(activeSessionId)) === replaced
+                  ) {
+                    resolvedSessionId = replaced;
+                    const currentSetup = yield* Ref.get(activeSessionSetup);
+                    if (currentSetup !== null) {
+                      const nextSelection = threadInput.modelSelection ?? input.modelSelection;
+                      const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
+                      yield* configureSession(currentSetup, nextSelection, nextRuntimePolicy).pipe(
+                        Effect.onError(() => Ref.set(activeSessionId, null)),
+                      );
+                      yield* Ref.set(activeSelection, nextSelection);
+                      yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
+                    }
+                  } else if (
+                    (yield* Ref.get(activeSessionId)) !== sessionId ||
+                    restartAfterInterrupt
+                  ) {
                     yield* Ref.set(snapshot, emptySnapshotState());
                     const activated = yield* activateSession(
                       sessionId,
                       threadInput.providerThread.appThreadId,
                     ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
-                    yield* Ref.set(activeSessionId, activated.sessionId);
+                    resolvedSessionId = activated.sessionId;
+                    yield* Ref.set(activeSessionId, resolvedSessionId);
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated);
                     const nextSelection = threadInput.modelSelection ?? input.modelSelection;
@@ -14309,15 +14395,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);
                   }
-                  yield* restoreDeliveredInstructions(sessionId, threadInput.providerThread);
+                  yield* restoreDeliveredInstructions(
+                    resolvedSessionId,
+                    threadInput.providerThread,
+                  );
                   const now = yield* DateTime.now;
                   const pendingBackgroundTasks = yield* knownBackgroundTasks(
-                    sessionId,
+                    resolvedSessionId,
                     threadInput.providerThread,
                   );
                   // The load itself can report a compaction, so the record may already be lost.
                   resumedProviderThread = withDeliveredInstructions({
                     ...threadInput.providerThread,
+                    ...(resolvedSessionId === sessionId
+                      ? {}
+                      : {
+                          nativeThreadRef: {
+                            driver,
+                            nativeId: resolvedSessionId,
+                            strength: "strong" as const,
+                          },
+                          nativeConversationHeadRef: null,
+                        }),
                     ...(pendingBackgroundTasks === undefined ? {} : { pendingBackgroundTasks }),
                     providerSessionId: input.providerSessionId,
                     status: "idle" as const,
@@ -15137,6 +15236,15 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     sessionCwd,
                     workspaceEnvironment,
                   );
+                  if (
+                    flavor.captainNeedsOwnRuntime === true &&
+                    (mcpContext.captain === true) !== runtimeCaptain
+                  ) {
+                    return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                      driver,
+                      detail: "Cannot natively fork across captain and normal sessions",
+                    });
+                  }
                   prepareTerminalEnvironment(mcpContext.processEnvironment);
                   const forked = yield* runtime.forkSession(
                     sourceSessionId,

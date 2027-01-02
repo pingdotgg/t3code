@@ -207,7 +207,7 @@ function promptTextOf(payload: Omit<EffectAcpSchema.PromptRequest, "sessionId">)
 
 export interface FakeAcpRuntimeAttachment extends Partial<AcpAdapterRuntimeInput> {
   readonly additionalDirectories?: ReadonlyArray<string> | undefined;
-  readonly resumeMethod?: "load" | "resume" | undefined;
+  readonly resumeMethod?: "load" | "resume" | "fork" | undefined;
 }
 
 /**

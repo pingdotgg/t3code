@@ -1687,4 +1687,101 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "launches captains with the restricted custom agent and isolates shared processes from normal threads",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-captain-home-" });
+        const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ag-captain-ws-" });
+        const h = yield* makeHarness({
+          environment: [
+            { name: "HOME", value: userHome },
+            { name: "T3CODE_ANTIGRAVITY_SHARED_PROCESS", value: "1" },
+          ],
+        });
+        h.controls.selected = yield* h.makeExecutable("1.6.7", { agentVersion: "1.6.7" });
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const seedThread = (id: string, captain: boolean) => {
+          const threadId = ThreadId.make(id);
+          return mcpSessions
+            .set({
+              environmentId: EnvironmentId.make("environment-antigravity-captain"),
+              threadId,
+              providerSessionId: `mcp-${id}`,
+              providerInstanceId: h.instance.instanceId,
+              endpoint: "http://127.0.0.1:43210/mcp",
+              authorizationHeader: `Bearer ${id}`,
+              browserToolsAvailable: false,
+              ...(captain ? { capabilities: new Set(["captain" as const]) } : {}),
+            })
+            .pipe(Effect.as(threadId));
+        };
+
+        const captain1 = yield* seedThread("thread-agy-captain-1", true);
+        const captain2 = yield* seedThread("thread-agy-captain-2", true);
+        const normal1 = yield* seedThread("thread-agy-normal-1", false);
+        const normal2 = yield* seedThread("thread-agy-normal-2", false);
+
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            for (const [label, threadId] of [
+              ["captain-1", captain1],
+              ["captain-2", captain2],
+            ] as const) {
+              const session = yield* h.instance.orchestrationAdapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(`provider-session-${label}`),
+                modelSelection,
+                runtimePolicy,
+              });
+              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            }
+            // Captain sessions advertise a restricted command list and must not overwrite provider-wide commands.
+            expect((yield* h.instance.snapshot.getSnapshot).slashCommands).toEqual([]);
+
+            for (const [label, threadId] of [
+              ["normal-1", normal1],
+              ["normal-2", normal2],
+            ] as const) {
+              const session = yield* h.instance.orchestrationAdapter.openSession({
+                threadId,
+                providerSessionId: ProviderSessionId.make(`provider-session-${label}`),
+                modelSelection,
+                runtimePolicy,
+              });
+              yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+            }
+          }),
+        );
+
+        const acpLaunches = h.launches.filter((launch) => launch.agent && launch.args[0] === "acp");
+        const normalLaunches = acpLaunches.filter((launch) => !launch.args.includes("--agent"));
+        const captainLaunches = acpLaunches.filter((launch) => launch.args.includes("--agent"));
+        expect(normalLaunches).toHaveLength(1);
+        expect(captainLaunches).toHaveLength(1);
+        const agentIndex = captainLaunches[0]!.args.indexOf("--agent");
+        const agentName = captainLaunches[0]!.args[agentIndex + 1];
+        expect(agentName).toBe("t3-code-captain");
+
+        const agentConfig = yield* fs.readFileString(
+          path.join(h.profileDirectory, "config", "agents", `${agentName}.md`),
+        );
+        expect(agentConfig).toContain("tools: []");
+        expect(agentConfig).toContain("inheritMcp: false");
+        expect(agentConfig).toContain("subagent: false");
+        for (const launch of h.launches) {
+          yield* launch.handle.exitCode.pipe(Effect.ignore);
+          expect(yield* launch.handle.isRunning).toBe(false);
+        }
+      }),
+  );
 });

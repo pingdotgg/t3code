@@ -74,7 +74,6 @@ export interface AntigravityAcpRuntimeInput extends Omit<
   | "clientCapabilities"
   | "clientInfo"
   | "onStderr"
-  | "resumeMethod"
   | "sessionMeta"
   | "transformSessionUpdate"
   | "transformStdout"
@@ -185,7 +184,7 @@ export const makeAntigravityAcpRuntime = Effect.fn("makeAntigravityAcpRuntime")(
       authMethodId: (initializeResult) =>
         antigravityAuthMethodId(input.authMethod ?? "oauth-personal", initializeResult),
       authenticateEagerly: true,
-      resumeMethod: "resume",
+      resumeMethod: input.resumeMethod ?? "resume",
       cancelBehavior: "wait-for-prompt",
       // agy 1.5.22 advertises no mcpCapabilities but accepts the user's HTTP MCP servers.
       acceptsUnadvertisedHttpMcp: true,

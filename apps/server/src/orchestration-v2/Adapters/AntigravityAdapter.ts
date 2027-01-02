@@ -46,7 +46,10 @@ import {
   readAntigravitySubagentTranscript,
 } from "../../provider/acp/AntigravityChildWork.ts";
 import { readAntigravityClientTextFile } from "../../provider/acp/AntigravityClientFiles.ts";
-import { antigravitySessionBelongsToOtherWorkspace } from "../../provider/acp/AntigravitySessionFiles.ts";
+import {
+  antigravitySessionBelongsToOtherWorkspace,
+  readAntigravitySessionAgent,
+} from "../../provider/acp/AntigravitySessionFiles.ts";
 import {
   antigravitySteerWasRead,
   readAntigravityTurnUsage,
@@ -76,7 +79,10 @@ import {
   antigravityPromptFailure,
   diagnoseAntigravityExit,
 } from "../../provider/acp/AntigravityPromptFailure.ts";
-import { isAntigravitySignInRequiredError } from "../../provider/antigravityAuthSupport.ts";
+import {
+  ANTIGRAVITY_CAPTAIN_AGENT_NAME,
+  isAntigravitySignInRequiredError,
+} from "../../provider/antigravityAuthSupport.ts";
 import {
   makeAcpAdapter,
   type AcpAdapterFlavor,
@@ -119,6 +125,7 @@ export type AntigravityAdapterRuntimeInput = Omit<
   readonly processEnvironment?: NodeJS.ProcessEnv;
   readonly profileMcpLogFile?: string;
   readonly profileMcpCsrfToken?: string;
+  readonly captain?: boolean;
 };
 
 // A child transcript can still encode the thinking level in the model ID.
@@ -222,6 +229,7 @@ export function makeAntigravityAcpAdapterFlavor(
   ];
   const makeRuntime = Effect.fn("AntigravityAdapter.makeRuntime")(
     function* (input: AcpAdapterRuntimeInput) {
+      const captain = input.captain === true;
       const scope = yield* Scope.fork(yield* Effect.scope);
       const newLogFile =
         profileDirectory === undefined
@@ -234,8 +242,35 @@ export function makeAntigravityAcpAdapterFlavor(
             );
       const newCsrfToken =
         profileDirectory === undefined ? undefined : yield* options.random.uuidV4();
-      let profileMcpChecked = false;
+      // Captain agents disable profile MCP inheritance (`inheritMcp: false`), so skip waiting for them.
+      let profileMcpChecked = captain;
       let stopProfileMcpWait: Deferred.Deferred<void> | undefined;
+      // agy's session/resume ignores --agent: promoting needs session/fork, and demoting needs a
+      // fresh normal session because session/fork without --agent inherits the parent's custom agent.
+      const classifySessionRole = (sessionId: string) =>
+        profileDirectory === undefined
+          ? Effect.succeed("match" as const)
+          : readAntigravitySessionAgent({ profileDirectory, sessionId }).pipe(
+              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              Effect.provideService(Path.Path, options.path),
+              Effect.map((recorded): "match" | "fork" | "reject" => {
+                if (recorded.status === "missing") return "match";
+                if (captain) {
+                  return recorded.status === "found" &&
+                    recorded.agentName === ANTIGRAVITY_CAPTAIN_AGENT_NAME
+                    ? "match"
+                    : "fork";
+                }
+                return recorded.status === "unreadable" ||
+                  recorded.agentName === ANTIGRAVITY_CAPTAIN_AGENT_NAME
+                  ? "reject"
+                  : "match";
+              }),
+            );
+      const initialRole =
+        input.resumeSessionId === undefined
+          ? ("match" as const)
+          : yield* classifySessionRole(input.resumeSessionId);
       const runtime = yield* options
         .withProcess(
           Scope.close(scope, Exit.void),
@@ -243,9 +278,10 @@ export function makeAntigravityAcpAdapterFlavor(
             ...input,
             ...(newLogFile === undefined ? {} : { profileMcpLogFile: newLogFile }),
             ...(newCsrfToken === undefined ? {} : { profileMcpCsrfToken: newCsrfToken }),
-            clientFileReads: true,
-            sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS,
+            clientFileReads: !captain,
+            ...(captain ? {} : { sessionSystemPromptAppend: PULL_REQUEST_LINKING_INSTRUCTIONS }),
             eagerMcpServers: ["t3-code"],
+            ...(initialRole === "fork" ? { resumeMethod: "fork" as const } : {}),
           }),
         )
         .pipe(Effect.provideService(Scope.Scope, scope));
@@ -385,6 +421,64 @@ export function makeAntigravityAcpAdapterFlavor(
             );
           });
         },
+        resumeSession: Effect.fn("AntigravityAdapter.resumeSession")(function* (
+          sessionId: string,
+          activationOptions?: AcpSessionRuntime.AcpSessionActivationOptions,
+        ) {
+          if (
+            profileDirectory !== undefined &&
+            (yield* antigravitySessionBelongsToOtherWorkspace({
+              profileDirectory,
+              sessionId,
+              cwd: input.cwd,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, options.fileSystem),
+              Effect.provideService(Path.Path, options.path),
+            ))
+          ) {
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32602,
+              method: "session/resume",
+              errorMessage: "The Antigravity session belongs to another workspace.",
+            });
+          }
+          const role = yield* classifySessionRole(sessionId);
+          if (role === "reject") {
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32602,
+              method: "session/resume",
+              errorMessage:
+                "The Antigravity session cannot be confirmed as a normal thread and cannot resume without captain restrictions.",
+            });
+          }
+          if (role === "fork") {
+            const initialized = yield* runtime.initialize();
+            if (initialized.agentCapabilities?.sessionCapabilities?.fork == null) {
+              return yield* new EffectAcpErrors.AcpRequestError({
+                code: -32601,
+                method: "session/fork",
+                errorMessage: "ACP agent does not advertise session/fork support",
+              });
+            }
+            return yield* runtime.forkSession(sessionId, activationOptions);
+          }
+          return yield* runtime.resumeSession(sessionId, activationOptions);
+        }),
+        forkSession: Effect.fn("AntigravityAdapter.forkSession")(function* (
+          sessionId: string,
+          activationOptions?: AcpSessionRuntime.AcpSessionActivationOptions,
+          meta?: Parameters<typeof runtime.forkSession>[2],
+        ) {
+          if (!captain && (yield* classifySessionRole(sessionId)) === "reject") {
+            return yield* new EffectAcpErrors.AcpRequestError({
+              code: -32602,
+              method: "session/fork",
+              errorMessage:
+                "Cannot natively fork an Antigravity captain session into a normal thread.",
+            });
+          }
+          return yield* runtime.forkSession(sessionId, activationOptions, meta);
+        }),
         start: Effect.fn("AntigravityAdapter.start")(
           function* () {
             const { resumeSessionId } = input;
@@ -405,6 +499,14 @@ export function makeAntigravityAcpAdapterFlavor(
                 code: -32602,
                 method: "session/resume",
                 errorMessage: "The Antigravity session belongs to another workspace.",
+              });
+            }
+            if (initialRole === "reject") {
+              return yield* new EffectAcpErrors.AcpRequestError({
+                code: -32602,
+                method: "session/resume",
+                errorMessage:
+                  "The Antigravity session cannot be confirmed as a normal thread and cannot resume without captain restrictions.",
               });
             }
             return yield* runtime.start();
@@ -473,6 +575,7 @@ export function makeAntigravityAcpAdapterFlavor(
       ),
     // Loading history replays tool calls; resume avoids replay.
     preferResumeSession: true,
+    captainNeedsOwnRuntime: true,
     idleTimeoutMs: ANTIGRAVITY_IDLE_TIMEOUT_MS,
     // agy auto-resumes interrupted sessions during startup before session/resume attaches T3 MCP;
     // cancelling before the restart continuation keeps MCP tools bound to the resumed turn.
