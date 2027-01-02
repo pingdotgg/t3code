@@ -487,7 +487,8 @@ it("keeps recording across a reconnect and sends the take on the new connection"
   await act(() => mocks.voice.stop());
   expect(mocks.voice.available).toBe(true);
   expect(mocks.platforms).toEqual(["env-a"]);
-  expect(mocks.sentOn).toEqual([mocks.prepared.get("env-a")]);
+  expect(mocks.sentOn).toHaveLength(1);
+  expect(mocks.sentOn[0]).toBe(mocks.prepared.get("env-a"));
   expect(mocks.committed).toHaveBeenCalledExactlyOnceWith("dictated", expect.anything());
 });
 

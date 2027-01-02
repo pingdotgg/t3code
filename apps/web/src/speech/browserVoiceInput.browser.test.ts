@@ -300,9 +300,12 @@ it.each([
   { native: true, enabled: false, buffered: true, live: false },
   { native: false, enabled: false, buffered: true, live: true },
   { native: false, enabled: false, buffered: false, live: false },
+  // A stream for a replaced connection would outlive the cancel that the change already ran.
+  { native: true, enabled: true, buffered: true, live: false, replaced: true },
 ])(
   "selects the destination model's processing path and streams only once audio flows: %j",
-  async ({ native, enabled, buffered, live }) => {
+  async ({ native, enabled, buffered, live, replaced }) => {
+    let connection = prepared;
     using microphone = capture();
     const prompt = Promise.withResolvers<MediaStream>();
     microphone.getUserMedia.mockReturnValueOnce(prompt.promise);
@@ -326,13 +329,15 @@ it.each([
           supportsStreaming: native,
           supportsBufferedStreaming: buffered,
         });
-      if (request.url.includes("/api/auth/websocket-ticket/"))
+      if (request.url.includes("/api/auth/websocket-ticket/")) {
+        if (replaced) connection = { ...prepared };
         return Response.json({ ticket: "stream-ticket", expiresAt: "2030-01-01T00:00:00.000Z" });
+      }
       throw new Error(`Unexpected request: ${request.url}`);
     });
     const abort = new AbortController();
     const platform = createBrowserVoiceInputPlatform({
-      getPrepared: () => prepared,
+      getPrepared: () => connection,
       hasAudioConsent: () => true,
       getStatusListener: () => onStatus,
       getStreamingEnabled: () => enabled,
@@ -360,7 +365,7 @@ it.each([
     prompt.resolve(microphone.media);
     await preparing;
     platform.recorder.record();
-    await vi.waitFor(() => expect(transcription.locale).toBe(native && enabled ? "fr" : "en"));
+    await vi.waitFor(() => expect(transcription.locale).toBe(native && live ? "fr" : "en"));
     expect(Boolean(transcription.streaming)).toBe(live);
     expect(sockets).toEqual(
       live ? ["wss://transcription.example.test/ws/voice?wsTicket=stream-ticket"] : [],

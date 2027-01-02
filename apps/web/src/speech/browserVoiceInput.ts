@@ -154,8 +154,18 @@ export function createBrowserVoiceInputPlatform(input: {
     // browser's microphone prompt can stay open longer than that.
     await recording;
     if (!canStream()) return batch;
-    const url = await ask(getEnvironmentSpeechStreamUrl);
+    let streamConnection: PreparedConnection | undefined;
+    const url = await ask((prepared) => {
+      streamConnection = prepared;
+      return getEnvironmentSpeechStreamUrl(prepared);
+    });
     if (!url || !canStream()) return batch;
+    // A connection change cancels only a stream that is already open.
+    try {
+      if (input.getPrepared() !== streamConnection) return batch;
+    } catch {
+      return batch;
+    }
     return {
       locale: nativeStreaming ? language : batchLocale,
       transcribe: transcribeRecording,
