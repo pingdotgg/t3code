@@ -1796,6 +1796,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           host: issue.host,
           scope: issue.scope,
           issueKey: issue.key,
+          url: issue.url,
         }),
       );
     if (issues.length === 1) return openIssue(firstIssue);

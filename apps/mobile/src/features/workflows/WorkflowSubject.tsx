@@ -35,6 +35,7 @@ export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
             ...(issue.host === undefined ? {} : { host: issue.host }),
             scope: issue.scope,
             issueKey: issue.key,
+            ...(subject.url ? { url: subject.url } : {}),
           }),
         );
     }
