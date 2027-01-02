@@ -14,10 +14,13 @@ export function PullRequestOverviewLoading({
   summary,
   params,
   stack,
+  failed,
 }: {
   readonly summary: PullRequestListEntry | PullRequestSummary;
   readonly params: PullRequestParams;
   readonly stack: PullRequestStackState;
+  /** The detail read failed: show what the summary knows, without loading placeholders. */
+  readonly failed: boolean;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -33,8 +36,12 @@ export function PullRequestOverviewLoading({
   return (
     <View
       className="gap-5"
-      accessibilityLabel={gt`Loading pull request details`}
-      accessibilityState={{ busy: true }}
+      {...(failed
+        ? {}
+        : {
+            accessibilityLabel: gt`Loading pull request details`,
+            accessibilityState: { busy: true },
+          })}
     >
       <PullRequestStackCard params={params} state={stack} />
       <PullRequestCardGroup>
@@ -64,7 +71,7 @@ export function PullRequestOverviewLoading({
                 : "accent-icon-muted"
           }
         >
-          <View className="h-3 w-16 rounded bg-subtle-strong" />
+          {failed ? null : <View className="h-3 w-16 rounded bg-subtle-strong" />}
         </PullRequestCardRow>
         <PullRequestCardRow
           compact
@@ -72,7 +79,7 @@ export function PullRequestOverviewLoading({
           icon={review?.icon ?? "bubble.left"}
           tint={review?.tint}
         >
-          <View className="h-3 w-20 rounded bg-subtle-strong" />
+          {failed ? null : <View className="h-3 w-20 rounded bg-subtle-strong" />}
         </PullRequestCardRow>
         <PullRequestCardRow
           compact
@@ -94,9 +101,11 @@ export function PullRequestOverviewLoading({
                 : undefined
           }
         />
-        <View className="border-t border-border-subtle p-3">
-          <View className="h-11 rounded-xl bg-subtle-strong" />
-        </View>
+        {failed ? null : (
+          <View className="border-t border-border-subtle p-3">
+            <View className="h-11 rounded-xl bg-subtle-strong" />
+          </View>
+        )}
       </PullRequestCardGroup>
       {"labels" in summary && summary.labels.length ? (
         <View className="flex-row flex-wrap gap-2">
@@ -105,16 +114,18 @@ export function PullRequestOverviewLoading({
           ))}
         </View>
       ) : null}
-      <View className="gap-3">
-        <PullRequestSectionHeading>
-          <T>Description</T>
-        </PullRequestSectionHeading>
-        <View className="gap-3 py-1">
-          <View className="h-4 w-full rounded bg-subtle-strong" />
-          <View className="h-4 w-full rounded bg-subtle-strong" />
-          <View className="h-4 w-3/4 rounded bg-subtle-strong" />
+      {failed ? null : (
+        <View className="gap-3">
+          <PullRequestSectionHeading>
+            <T>Description</T>
+          </PullRequestSectionHeading>
+          <View className="gap-3 py-1">
+            <View className="h-4 w-full rounded bg-subtle-strong" />
+            <View className="h-4 w-full rounded bg-subtle-strong" />
+            <View className="h-4 w-3/4 rounded bg-subtle-strong" />
+          </View>
         </View>
-      </View>
+      )}
     </View>
   );
 }

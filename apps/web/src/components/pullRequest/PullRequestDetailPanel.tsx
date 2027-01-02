@@ -1773,7 +1773,8 @@ export function PullRequestDetailPanel({
   const selectCodeCommitStable = useStableCallback(selectCodeCommit);
   const addSelectionToAgentStable = useStableCallback(addSelectionToAgent);
 
-  if (detailQuery.isPending && !detail) {
+  // A failed read keeps its error through a refetch; only a read with nothing to show gets the ghost.
+  if (detailQuery.isPending && !detail && detailQuery.error === null) {
     return (
       <PullRequestDetailGhost
         seed={matchingListEntry}
@@ -2510,16 +2511,17 @@ export function PullRequestDetailPanel({
             ) : null}
             {mountedTabs.has("timeline") ? (
               <div className={cn("absolute inset-0", tab !== "timeline" && "invisible")}>
-                {activityPending ? (
-                  <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
-                    <PullRequestTimelineGhost />
-                  </div>
-                ) : activityError ? (
+                {activityError ? (
                   <PullRequestActivityUnavailableState
                     error={activityError}
                     term={changeRequestTermKind(terminology)}
+                    refreshing={activityPending}
                     onRetry={activityQuery.refresh}
                   />
+                ) : activityPending ? (
+                  <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
+                    <PullRequestTimelineGhost />
+                  </div>
                 ) : (
                   <PullRequestTimelineTab
                     scrollerRef={scrollerRefs.timeline}

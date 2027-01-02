@@ -82,6 +82,8 @@ export function IssueCandidatesScreen(props: {
   readonly notice: string | null;
   readonly pending: boolean;
   readonly loadError: string | null;
+  /** The failed read is running again; `pending` stays false so the error stays up. */
+  readonly retrying: boolean;
   readonly onRetry: () => void;
   readonly truncated: boolean;
   readonly onToggle: (key: string) => void;
@@ -110,7 +112,7 @@ export function IssueCandidatesScreen(props: {
               {props.notice}
             </Text>
             {props.loadError && count > 0 ? (
-              <TextButton label={m(msg("Retry"))} onPress={props.onRetry} />
+              <TextButton label={m(msg("Retry"))} busy={props.retrying} onPress={props.onRetry} />
             ) : null}
           </View>
         ) : null}
@@ -152,7 +154,7 @@ export function IssueCandidatesScreen(props: {
                     : m(msg("Add them on the tracker to use them here.")))}
               </Text>
               {props.loadError ? (
-                <TextButton label={m(msg("Retry"))} onPress={props.onRetry} />
+                <TextButton label={m(msg("Retry"))} busy={props.retrying} onPress={props.onRetry} />
               ) : null}
             </View>
           )

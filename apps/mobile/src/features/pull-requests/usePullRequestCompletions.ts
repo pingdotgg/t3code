@@ -69,7 +69,7 @@ export function usePullRequestCompletions(input: {
   return {
     kind: trigger?.kind ?? null,
     candidates,
-    isLoading: hosted.isPending || sentKey !== key,
+    isLoading: (hosted.isPending && hosted.error === null) || sentKey !== key,
     failed: hosted.error !== null,
     selection: placed ?? undefined,
     onSelectionChange: (event: TextInputSelectionChangeEvent) => {

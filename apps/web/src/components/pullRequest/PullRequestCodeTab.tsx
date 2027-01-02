@@ -2062,10 +2062,6 @@ function PullRequestCodeTab({
       )} diff...`}
     />
   );
-  if (diffQuery.isPending && loadedSlices.length === 0) {
-    return withToolbar(diffLoading);
-  }
-
   if (diffQuery.error && loadedSlices.length === 0) {
     return withToolbar(
       <PullRequestDiffUnavailableState
@@ -2073,9 +2069,14 @@ function PullRequestCodeTab({
         provider={detail.provider}
         url={detail.url}
         threadRef={threadRef}
+        refreshing={diffQuery.isPending}
         onRetry={() => diffQuery.refresh()}
       />,
     );
+  }
+
+  if (diffQuery.isPending && loadedSlices.length === 0) {
+    return withToolbar(diffLoading);
   }
 
   if (rawSlicesView !== null) {

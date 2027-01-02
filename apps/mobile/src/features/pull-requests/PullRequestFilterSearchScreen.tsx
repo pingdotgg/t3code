@@ -55,7 +55,9 @@ const optionsFamily = Atom.family((key: string) => {
     const results = targets.map((target) => get(composerPullRequests.filterOptions(target)));
     return {
       values: results.flatMap((result) => Option.toArray(AsyncResult.value(result))),
-      waiting: results.some((result) => result.waiting),
+      awaitingFirstAnswer: results.some(
+        (result) => result.waiting && !AsyncResult.isFailure(result),
+      ),
       failed: results.some(AsyncResult.isFailure),
     };
   });
@@ -180,7 +182,7 @@ export function PullRequestFilterSearchScreen({
             />
           )}
           ListEmptyComponent={
-            hosted.waiting || !settled ? (
+            hosted.awaitingFirstAnswer || !settled ? (
               <AppActivityIndicator className="my-8" />
             ) : (
               <EmptyState

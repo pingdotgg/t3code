@@ -814,7 +814,7 @@ function IssueRoute(props: {
                 data: { issue: initialSummary, access: null, busy: false },
               },
             ]),
-        detailError && !detailResult.waiting
+        detailError
           ? {
               type: "message",
               key: "message",
@@ -888,7 +888,6 @@ function IssueRoute(props: {
     comments,
     detail,
     detailError,
-    detailResult.waiting,
     initialSummary,
     loadingOlder,
     m,

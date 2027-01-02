@@ -94,8 +94,9 @@ export function IssueLabelsScreen({ route }: StaticScreenProps<IssueParams>) {
           ? (access?.blocked ?? gt`Changing labels needs triage access on this tracker.`)
           : null
       }
-      pending={result.isPending && !result.data}
+      pending={result.isPending && !result.data && !result.error}
       loadError={result.data ? null : result.error}
+      retrying={result.isPending}
       onRetry={result.refresh}
       truncated={result.data?.truncated === true}
       onToggle={(name) => {

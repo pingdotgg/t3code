@@ -30,6 +30,8 @@ export function IssueCandidatesSheet(props: {
   readonly notice: string | null;
   readonly pending: boolean;
   readonly loadError: string | null;
+  /** The failed read is running again; `pending` stays false so the error stays up. */
+  readonly retrying: boolean;
   readonly onRetry: () => void;
   readonly truncated: boolean;
   readonly onToggle: (key: string) => void;
@@ -66,7 +68,12 @@ export function IssueCandidatesSheet(props: {
               <View className="items-start gap-2 pb-3">
                 <Text className="text-xs text-foreground-muted">{props.notice}</Text>
                 {props.loadError && props.candidates.length > 0 ? (
-                  <Button label={gt`Retry`} size="compact" onPress={props.onRetry} />
+                  <Button
+                    label={gt`Retry`}
+                    size="compact"
+                    loading={props.retrying}
+                    onPress={props.onRetry}
+                  />
                 ) : null}
               </View>
             ) : undefined
@@ -111,7 +118,9 @@ export function IssueCandidatesSheet(props: {
                   }
                   variant="plain"
                 />
-                {props.loadError ? <Button label={gt`Retry`} onPress={props.onRetry} /> : null}
+                {props.loadError ? (
+                  <Button label={gt`Retry`} loading={props.retrying} onPress={props.onRetry} />
+                ) : null}
               </View>
             )
           }
