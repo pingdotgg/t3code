@@ -431,6 +431,8 @@ export function markdownHtmlContent(
     let replacement = htmlTagMarkdown(rawTag, anchors, ruby, options);
     if (replacement === ")" && RUBY_TAG.test(rawTag))
       replacement = readingEnd(content, end, options.following);
+    if (!options.inline && /\S/.test(content[end] ?? ""))
+      replacement ||= compactSeparator(rawTag, anchors.open > 0, /\S$/.test(result.at(-1) ?? ""));
     if (replacement === "[" && partsEndInBang(result))
       result[result.length - 1] = `${result.at(-1)!.slice(0, -1)}\\!`;
     append(
@@ -465,6 +467,14 @@ function partsEndInBang(parts: readonly string[]): boolean {
     if (position >= 0) break;
   }
   return backslashes % 2 === 0;
+}
+
+/** What keeps table cells, rows and list items apart when the HTML has no space between them. */
+function compactSeparator(tag: string, inLink: boolean, afterText: boolean): string {
+  if (/^<\/t[dh][\s>]/i.test(tag)) return " ";
+  if (/^<\/(?:tr|li|dt|dd|caption)[\s>]/i.test(tag) || (afterText && /^<[uo]l[\s>]/i.test(tag)))
+    return inLink ? " " : "  \n";
+  return "";
 }
 
 function htmlTagMarkdown(

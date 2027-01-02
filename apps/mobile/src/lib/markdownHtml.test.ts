@@ -44,6 +44,30 @@ describe("HTML in native Markdown", () => {
     }
   });
 
+  it.each([
+    [
+      "<table><tr><th>Name</th><th>Size</th></tr><tr><td>api</td><td>12</td></tr></table>",
+      ["Name Size", "api 12"],
+    ],
+    ["<ul><li>one</li><li>two<ul><li>inner</li></ul></li></ul>", ["one", "two", "inner"]],
+    ["<dl><dt>A</dt><dd>one</dd><dt>B</dt><dd>two</dd></dl>", ["A", "one", "B", "two"]],
+  ])("keeps cells and items written without spaces apart: %s", async (html, lines) => {
+    const tree = await parseMarkdown(markdownForNativeRendering(html, undefined));
+    const text = (node: EnrichedMarkdownAstNode): string =>
+      node.type === "LineBreak" ? "\n" : (node.content ?? (node.children ?? []).map(text).join(""));
+    expect(
+      text(tree)
+        .trim()
+        .split("\n")
+        .map((line) => line.trim()),
+    ).toEqual(lines);
+  });
+
+  it("leaves a list written over several lines as it was", () => {
+    const html = "<ul>\n  <li>one</li>\n  <li>two</li>\n</ul>";
+    expect(markdownForNativeRendering(html, undefined)).toBe("\n  one\n  two\n");
+  });
+
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
     expect(
       markdownHtmlContent(
