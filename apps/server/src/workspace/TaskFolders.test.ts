@@ -441,13 +441,18 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       assert.equal(yield* worktreeCount(web), 1);
 
       // Storage cleanup inspects each checkout; the teardown runs once all of them may go.
+      const headSaved: Array<boolean> = [];
       yield* (yield* TaskFolders.TaskFolders).remove({
         root: taskFolder.root,
         force: true,
         forget: true,
+        resumeBranch: "feature",
         projectCommands: "permitted",
-        inspect: () => Effect.succeed({ keep: null, force: true }),
+        inspect: (_checkout, _phase, savesHead) =>
+          Effect.sync(() => headSaved.push(savesHead)).pipe(Effect.as({ keep: null, force: true })),
       });
+      // A layout rebuilds on the thread's branch, so cleanup may not count on a saved commit.
+      assert.deepEqual(new Set(headSaved), new Set([false]));
       assert.isTrue(yield* fileSystem.exists(path.join(shop, "torn-down")));
       // What the teardown left is removed as usual.
       assert.equal(yield* worktreeCount(api), 1);

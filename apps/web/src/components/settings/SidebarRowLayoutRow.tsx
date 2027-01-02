@@ -79,6 +79,7 @@ import {
   resolveSidebarRowLayout,
   setSidebarRowLineKept,
   setSidebarRowTokenForm,
+  sidebarRowDropIndex,
   sidebarRowItemForms,
   storedSidebarRowLayout,
 } from "../sidebar/sidebarRowLayout";
@@ -1005,12 +1006,6 @@ function dropTargetAt(
   );
   if (!lane) return null;
   if (lane.line === "hidden" && tokenId === "title") return null;
-  const index = geometry.items.filter(
-    (item) =>
-      item.line === lane.line &&
-      item.key !== key &&
-      (item.rect.bottom < point.y ||
-        (item.rect.top <= point.y && item.rect.left + item.rect.width / 2 < point.x)),
-  ).length;
-  return { line: lane.line, index };
+  const chips = geometry.items.filter((item) => item.line === lane.line);
+  return { line: lane.line, index: sidebarRowDropIndex(chips, key, point) };
 }

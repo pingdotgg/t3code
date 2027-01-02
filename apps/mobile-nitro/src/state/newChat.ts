@@ -63,8 +63,11 @@ import {
 } from "./reviewComments.ts";
 import {
   enqueueNewChat,
+  holdQueuedChat,
   pendingTasksAtom as queuedTasksAtom,
+  type QueuedNewChat,
   readEnvironmentReady,
+  returnChatToDraft,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
@@ -113,7 +116,9 @@ const freshDraft = (previous?: NewChatDraft): NewChatDraft => ({
 
 /** Points the draft at another project; its branch and repository picks belonged to the old one. */
 export function selectNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
-  if (appAtomRegistry.get(newChatDraftAtom) === null) beginNewChat();
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft?.environmentId === environmentId && draft.projectId === projectId) return;
+  if (draft === null) beginNewChat();
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
@@ -477,6 +482,7 @@ export const defaultWorkspaceModeAtom = Atom.family(
       );
       const modeWhen = (projectHasThreads: boolean) =>
         resolveNewThreadEnvMode({
+          projectId,
           projectSettings,
           workspaceRoot: project?.workspaceRoot ?? null,
           newProjectsRoot: config?.newProjectsRoot,
@@ -638,6 +644,20 @@ export async function startNewChat(input: {
     }
   }
   return { failure: null, queued: outcome.queued };
+}
+
+/** Opens a chat the outbox has not sent as the new-chat draft; resolves what became of the chat. */
+export async function editQueuedChat(chat: QueuedNewChat) {
+  const release = chat.attempted ? null : holdQueuedChat(chat.messageId);
+  if (release === null) return "sending";
+  try {
+    const outcome = await returnChatToDraft(chat, ThreadId.make(randomUUID()));
+    if (typeof outcome === "string") return outcome;
+    appAtomRegistry.set(newChatDraftAtom, outcome);
+    return "unsent";
+  } finally {
+    release();
+  }
 }
 
 /** Starts the next draft once the sent one has left the screen, so it never shows blank. */

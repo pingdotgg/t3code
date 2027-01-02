@@ -47,7 +47,7 @@
     "sync:pierre-icons": "node scripts/sync-pierre-file-icons.mjs",
     "generate": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/generate-uniwind-themes.mts",
     "generate:highlights": "node scripts/generate-highlights.mts",
-    "generate:nitro": "cd modules/t3-highlights && nitrogen",
+    "generate:nitro": "(cd modules/t3-highlights && nitrogen) && (cd modules/t3-zstd && nitrogen)",
     "eas-build-on-success": "node scripts/upload-sourcemaps.mts build"
   },
   "dependencies": {
@@ -76,6 +76,7 @@
     "@t3tools/mobile-review-diff-native": "file:./modules/t3-review-diff",
     "@t3tools/mobile-source-text": "file:./modules/t3-source-text",
     "@t3tools/mobile-terminal-native": "file:./modules/t3-terminal",
+    "@t3tools/mobile-zstd-native": "file:./modules/t3-zstd",
     "@t3tools/shared": "workspace:*",
     "@tabler/icons-react-native": "^3.44.0",
     "clsx": "^2.1.1",

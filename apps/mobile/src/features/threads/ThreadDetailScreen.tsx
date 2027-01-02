@@ -285,7 +285,7 @@ import { useThreadQueuedCount } from "./ThreadQueueControl";
 import { ThreadGuestShareBar } from "./ThreadGuestShareBar";
 import { ThreadSideChatsRow } from "./ThreadSideChatsRow";
 import { ReadAloudBar } from "../read-aloud/ReadAloudBar";
-import type { ThreadContentPresentation } from "./threadContentPresentation";
+import type { ThreadContentPresentation } from "@t3tools/client-runtime/thread-connection-status";
 import { resolveThreadFeedSubmissionAnchor } from "./thread-feed-scroll-position";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
 import { useGlobalVoiceInput } from "../voice-input/VoiceInputProvider";
@@ -2462,7 +2462,12 @@ function ThreadDetailBody(
                                 ? () =>
                                     void moveThreadToCaptain(
                                       props.selectedThread,
-                                      { from: runningCaptain.id },
+                                      {
+                                        from: {
+                                          environmentId: runningCaptain.environmentId,
+                                          threadId: runningCaptain.id,
+                                        },
+                                      },
                                       messages,
                                     )
                                 : undefined
@@ -2517,9 +2522,10 @@ function ThreadDetailBody(
                         serverConfig={props.serverConfig}
                         queueCount={props.selectedThreadQueueCount}
                         activeThreadBusy={props.activeThreadBusy}
-                        redirectsApproval={
-                          props.activePendingApprovals.length > 0 &&
+                        approvalsToDecline={
                           props.activePendingUserInput === null
+                            ? props.activePendingApprovals
+                            : undefined
                         }
                         canStopThread={props.canStopThread}
                         environmentId={props.environmentId}

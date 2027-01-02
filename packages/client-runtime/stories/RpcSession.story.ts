@@ -131,6 +131,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
           (socket, { splitPartCount }) => {
             expect(socket.url).toContain("frameParts=1");
             expect(socket.url).toContain("ackWindow=");
+            expect(socket.url).not.toContain("frameCodecs");
             expect(splitPartCount).toBeGreaterThan(4);
             const configReq = socket.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
             expect(socket.sentAcks(configReq.id)).toHaveLength(0);
@@ -142,6 +143,50 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
       );
     },
   );
+
+  it.effect("decodes zstd frames a server accepted, and drops zstd once a frame fails", () => {
+    const wireHost = Rpc.box("rpc-zstd-host", {
+      capabilities: { repositoryIdentity: true, wsAckWindow: 4 },
+    });
+    // Stands in for the platform's decoder: a frame's bytes are its text, and a leading zero byte
+    // is a corrupt stream.
+    const zstdDecoder = async () => ({
+      decode: (frame: Uint8Array) => {
+        if (frame[0] === 0) throw new Error("corrupt");
+        return new TextDecoder().decode(frame);
+      },
+      close: () => undefined,
+    });
+    const offered = (url: string) => new URL(url).searchParams.get("frameCodecs");
+
+    const cwd = `/workspace/${"🚀".repeat(8_000)}`;
+
+    return Story.make({ name: "rpc-zstd-frames", hosts: [wireHost] })(
+      Rpc.serveSplitConfig(wireHost, {
+        cwd,
+        partBytes: 4_000,
+        interval: 0,
+        zstdFrame: (part) => new TextEncoder().encode(part),
+      }),
+      Rpc.openDirect(wireHost, { zstdDecoder }),
+      Rpc.expectSocket(wireHost, "offers zstd", (socket, info) => {
+        expect(offered(socket.url)).toBe("zstd");
+        expect(info.splitPartCount).toBeGreaterThan(4);
+      }),
+      Rpc.expectSession(wireHost, "joins the decoded parts", ({ initialConfig }) => {
+        expect(initialConfig.cwd).toBe(cwd);
+      }),
+      Rpc.sendFrame(wireHost, new Uint8Array([0])),
+      Rpc.expectDirectClosed(wireHost, { tag: "ConnectionTransientError", reason: "transport" }),
+      Rpc.openDirect(wireHost, { reuseFactory: true }),
+      Rpc.expectSocket(wireHost, "stops offering zstd", (socket) => {
+        expect(offered(socket.url)).toBeNull();
+      }),
+      Rpc.expectSession(wireHost, "reads text", ({ initialConfig }) => {
+        expect(initialConfig.cwd).toBe(cwd);
+      }),
+    );
+  });
 
   it.effect("tracks inbound frame telemetry and traced probe awaitingReply state", () => {
     const wireHost = Rpc.box("rpc-telemetry-host");
@@ -1157,6 +1202,76 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
         }),
         ...reconnect(3),
         digests("a cleared one is forgotten", ["undefined"]),
+      );
+    });
+
+    it.effect("goes by the digest of a host of another version", () => {
+      const { host, configured } = setup("rpc-host-digest");
+      const answers: Array<string> = [];
+      let hostDigest: string | undefined;
+      const reconnect = [
+        Story.Host.dropSockets(host, { code: 1006 }),
+        Story.Client.awaitPhase(host, "backoff"),
+        Rpc.advanceUntilConnected(host, { maxSeconds: 60 }),
+      ];
+      return Story.make({
+        name: "rpc-host-digest",
+        hosts: [host],
+        connection: DELTA_OPTS,
+        seedStorage: (storage) => {
+          const configs = makeSharedServerConfigs(
+            () => 0,
+            () => 0,
+          );
+          storage.serverConfigs = {
+            knownServerConfig: (id) => Effect.sync(() => configs.known(id)),
+            keepServerConfigs: configs.keep,
+          };
+        },
+      })(
+        configured({ defaultAutoPull: true }),
+        Rpc.serveConfig(host, ({ config, input }) => {
+          const encoded = Rpc.encodeConfig(config);
+          // An older host lacks one setting and has one that was removed since.
+          const { defaultAutoPull: _newer, ...older } = encoded.settings;
+          const settings = { ...older, removedSetting: true };
+          const expected = hostDigest ?? serverConfigSnapshotDigest(config, settings);
+          if (input.knownConfigDigest === expected) {
+            answers.push("unchanged");
+            return serverConfigSnapshotUnchangedEvent(config);
+          }
+          answers.push("full");
+          return hostDigest === undefined
+            ? { version: 1, type: "snapshot", config: { ...encoded, settings } }
+            : { ...Rpc.snapshot(config), configDigest: hostDigest };
+        }),
+        Story.Client.registerBearer(host, { bearerToken: "token" }),
+        Story.Client.awaitConnected(host, { minGeneration: 1 }),
+        ...reconnect,
+        ...reconnect,
+        Story.Host.configure(host, "matched the older host's digest twice", () => {
+          expect(answers).toEqual(["full", "unchanged", "unchanged"]);
+          hostDigest = "digest-of-a-newer-host";
+        }),
+        ...reconnect,
+        ...reconnect,
+        Story.Host.configure(host, "echoed the newer host's digest", () => {
+          expect(answers.slice(3)).toEqual(["full", "unchanged"]);
+        }),
+        Rpc.sendConfig(host, {
+          chunks: [
+            {
+              version: 1,
+              type: "settingsUpdated",
+              payload: { settings: { ...DEFAULT_SERVER_SETTINGS, threadTitleInstructions: "x" } },
+            },
+          ],
+        }),
+        Story.advance("1 second"),
+        ...reconnect,
+        Story.Host.configure(host, "dropped that digest after a live update", () => {
+          expect(answers.slice(5)).toEqual(["full"]);
+        }),
       );
     });
   });

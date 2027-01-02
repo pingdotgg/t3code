@@ -89,6 +89,7 @@ describe("scheduleFromDraft", () => {
   it.each([
     ["1.5", 90_000],
     ["2,5", 150_000],
+    ["۲٫۵", 150_000],
   ])("preserves a valid %s minute interval when saving", (intervalMinutes, everyMs) => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes })).toEqual({
       type: "interval",

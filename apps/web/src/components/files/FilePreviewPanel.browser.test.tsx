@@ -1,4 +1,4 @@
-import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
+import { DEFAULT_THEMES, preloadHighlighter, VirtualizedFile } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -432,6 +432,59 @@ describe("source file focus", () => {
     await vi.waitFor(() => expect(content.matches(":focus")).toBe(true));
     await userEvent.keyboard("xy");
     await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xy"));
+
+    // A hidden main window gets no frames, and typing in the pop-out must still show.
+    const held: FrameRequestCallback[] = [];
+    const frames = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation((callback) => held.push(callback));
+    using _frames = {
+      [Symbol.dispose]: () => {
+        frames.mockRestore();
+        for (const callback of held) callback(0);
+      },
+    };
+    // A frame requested before the window was hidden can still draw the first key.
+    await userEvent.keyboard("z");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xyz"));
+    await userEvent.keyboard("w");
+    await vi.waitFor(() => expect(content.textContent).toContain("const bravo = 2;xyzw"));
+  });
+
+  it("types without setting up the file viewer again on every key", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    state.file = { relativePath: "server.ts", contents: "", byteLength: 0, truncated: false };
+    using copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+    await using screen = await render(filePreview("server.ts"));
+    const editor = await vi.waitFor(() => {
+      const content = screen.container
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector<HTMLElement>('[data-content][contenteditable="true"]');
+      expect(content).toBeTruthy();
+      return content!;
+    });
+    await userEvent.click(editor);
+    await vi.waitFor(() => expect(deepActiveElement()).toBe(editor));
+    // The first key turns the loaded file into an edited one.
+    await userEvent.keyboard("a");
+    await vi.waitFor(() => expect(editor.textContent).toContain("a"));
+
+    using setOptions = vi.spyOn(VirtualizedFile.prototype, "setOptions");
+    await userEvent.keyboard("b");
+    await vi.waitFor(() => expect(editor.textContent).toContain("ab"));
+    expect(setOptions, "typing set up the file viewer again").not.toHaveBeenCalled();
+
+    await screen.getByRole("button", { name: "Copy contents" }).click();
+    expect(copy).toHaveBeenCalledExactlyOnceWith("ab");
+    // Closing the file flushes its save session.
+    await screen.rerender(<div />);
+    await vi.waitFor(() =>
+      expect(state.writeFile).toHaveBeenLastCalledWith({
+        environmentId,
+        input: { cwd: "/workspace", relativePath: "server.ts", contents: "ab", ifRevisions: [] },
+      }),
+    );
   });
 
   it("does not undo a reload from disk back over the reloaded file", async () => {

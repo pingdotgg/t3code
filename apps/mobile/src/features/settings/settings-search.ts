@@ -194,7 +194,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`fallback model`,
     msg({ context: "settings search keyword" })`thread titles`,
     msg({ context: "settings search keyword" })`new projects`,
-    msg("Base folder"),
+    msg("Projects folder"),
     msg({ context: "settings search keyword" })`default workspace`,
     msg({ context: "settings search keyword" })`default permissions`,
     msg({ context: "settings search keyword" })`access`,

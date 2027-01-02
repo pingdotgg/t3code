@@ -1,3 +1,4 @@
+import { RecentEvents } from "./orchestration-v2/RecentEvents.ts";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import { WebSocket } from "@effect/platform-node/NodeWS";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Bind an isolated WebSocket negotiation fixture.
@@ -110,11 +111,24 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as Context from "effect/Context";
 import * as Ws from "./ws.ts";
-import type * as Rpc from "effect/rpc/Rpc";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMessage from "effect/rpc/RpcMessage";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as RpcServer from "effect/rpc/RpcServer";
+import * as Socket from "effect/socket/Socket";
+import {
+  decodeSocketFrames,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+  SOCKET_ZSTD_ACCEPTED,
+} from "@t3tools/shared/socketFrameCodec";
+import {
+  joinSocketFrameParts,
+  SOCKET_FRAME_PART_BYTES,
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+} from "@t3tools/shared/socketFrameParts";
+import { openNodeZstdDecoder } from "../testkit/SocketFrameDecoders.ts";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
@@ -122,7 +136,6 @@ import {
   applyShellStreamEvents,
   mergeShellSnapshotProjects,
 } from "../../../packages/client-runtime/src/state/shellReducer.ts";
-import * as Statement from "effect/sql/Statement";
 
 import { layerTestAnalytics, makeTestAnalytics } from "../testkit/AnalyticsFixtures.ts";
 import { AnalyticsService } from "./telemetry/AnalyticsService.ts";
@@ -539,6 +552,20 @@ const ReplayTestLayer = Layer.mergeAll(
   CommandOutputHub.layer,
 ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-replay-" })));
 
+// These fixtures insert directly, bypassing the sink that normally publishes committed rows.
+const seedReplay = (
+  store: OrchestrationEventStore.OrchestrationEventStore["Service"],
+  afterSequence: number,
+  throughSequence: number,
+) =>
+  store.readApplicationEvents({ afterSequence, throughSequence, skipUnknownEventTypes: true }).pipe(
+    Stream.runCollect,
+    Effect.map((events) => {
+      store.recent.publish(events);
+      store.recent.head = throughSequence;
+    }),
+  );
+
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
   Effect.gen(function* () {
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -572,6 +599,8 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
     yield* insert(1, true);
     const [after] = yield* insert(2);
     const [highWater] = yield* insert(3, true);
+    yield* seedReplay(store, 0, highWater!.sequence);
+    if (scope === "thread") store.recent.heads.set(threadId, highWater!.sequence);
     const updates = yield* PubSub.unbounded<ProjectEnrichment.ProjectEnrichmentChange>();
     let liveSequence = 0;
     const consume = <A extends { readonly kind: string; readonly sequence?: number }, E, R>(
@@ -688,6 +717,7 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
     yield* insert(1, "He", true);
     const [latest] = yield* insert(2, "Hello", true);
     const [completed] = yield* insert(3, "Hello!", false);
+    yield* seedReplay(store, 0, completed!.sequence);
     const items = yield* subscribeOrchestrationV2Thread({
       threadId,
       afterSequence: 0,
@@ -724,6 +754,7 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
 
 it.effect("shell groups read distinct threads once and keep each event's own sequence", () =>
   Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
     const sql = yield* SqlClient.SqlClient;
     const now = "2026-10-27T00:00:00.000Z";
     const insert = (aggregateKind: "thread" | "project", streamId: string, version: number) =>
@@ -752,6 +783,7 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     const projectUpdated = yield* insert("project", project.id, 0);
     const active = yield* insert("thread", "thread:active", 1);
     const missing = yield* insert("thread", "thread:missing", 0);
+    yield* seedReplay(store, 0, missing);
 
     const shellReads: Array<ReadonlyArray<string> | undefined> = [];
     let batchFails = false;
@@ -853,7 +885,6 @@ it.effect("shell groups read distinct threads once and keep each event's own seq
     for (let version = 2; version < 1_200; version++) {
       longGapHead = yield* insert("thread", "thread:active", version);
     }
-    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
     yield* store.publishCommitted(
       yield* store
         .readApplicationEvents({ afterSequence: 0, throughSequence: longGapHead })
@@ -959,6 +990,7 @@ it.effect(
       assert.equal(baseline, 10_000);
       const afterFiltered = yield* insertFilteredSubagentMessages(900);
       assert.equal(afterFiltered, 10_900);
+      yield* seedReplay(store, baseline, afterFiltered);
 
       const runShell = (
         input: Parameters<typeof subscribeOrchestrationV2Shell>[0],
@@ -1048,6 +1080,7 @@ it.effect(
       const visible = yield* insertProject();
       const afterSecondGap = yield* insertFilteredSubagentMessages(100);
       assert.equal(afterSecondGap, 11_001);
+      yield* seedReplay(store, afterFiltered, afterSecondGap);
 
       // Resuming from the certified 10,900 delivers the visible delta strictly before synchronized(11,001).
       const secondResume = Array.from(
@@ -1177,16 +1210,29 @@ it.effect(
         { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
 
-      // Oversize event replay falls back to verified changed-key replay when covered, or refuses when not.
+      // The same 900-message gap fits in the ring but exceeds the 8 MiB replay budget.
+      const oversizeAfter = afterLongFiltered - 900;
+      const recent = new RecentEvents(oversizeAfter);
+      const text = "x".repeat(10 * 1024);
+      recent.publish(
+        store.recent
+          .all(oversizeAfter, afterLongFiltered)!
+          .map((entry) =>
+            "event" in entry && entry.event.type === "message.updated"
+              ? { ...entry, event: { ...entry.event, payload: { ...entry.event.payload, text } } }
+              : entry,
+          ),
+      );
+      assert.lengthOf(recent.all(oversizeAfter, afterLongFiltered)!, 900);
       const oversizeStore: OrchestrationEventStore.OrchestrationEventStore["Service"] = {
         ...store,
         streamProjectedApplicationEvents: () => Stream.empty,
-        getReplayStats: () => Effect.succeed({ eventCount: 1, rawPayloadBytes: 9 * 1024 * 1024 }),
+        recent,
       };
       const oversizeCovered = Array.from(
         yield* runShell(
           {
-            afterSequence: afterSecondGap,
+            afterSequence: oversizeAfter,
             httpSnapshotFallback: true,
             requestCompletionMarker: true,
           },
@@ -1196,6 +1242,11 @@ it.effect(
       assert.deepEqual(oversizeCovered, [
         { kind: "synchronized", throughSequence: afterLongFiltered, eventLogId: store.eventLogId },
       ]);
+      const oversizeRefused = yield* runShell(
+        { afterSequence: oversizeAfter, httpSnapshotFallback: true, requestCompletionMarker: true },
+        { ...oversizeStore, shellChangesAfter: () => Effect.undefined },
+      );
+      assert.deepEqual(Array.from(oversizeRefused), [{ kind: "snapshot-required" }]);
 
       // Evicting the cursor from ShellChangeLog (> 50 distinct keys) forces snapshot-required or an
       // authoritative snapshot without throughSequence.
@@ -1239,17 +1290,30 @@ it.effect(
         evictedSnapshot.map((item) => (item.kind === "synchronized" ? item : { kind: item.kind })),
         [{ kind: "snapshot" }, { kind: "synchronized", eventLogId: store.eventLogId }],
       );
-      const oversizeEvicted = Array.from(
-        yield* runShell(
-          {
-            afterSequence: afterLongFiltered,
+      // The client has already seen the last event, but its save was refused.
+      const cursor = yield* store.latestApplicationSequence;
+      const live = yield* runShell(
+        { afterSequence: cursor, httpSnapshotFallback: true, requestCompletionMarker: true },
+        {
+          ...store,
+          streamProjectedApplicationEvents: () =>
+            Stream.suspend(() => {
+              store.recent.invalidate(subagentId);
+              return Stream.never;
+            }),
+        },
+      );
+      assert.equal(live.at(-1)?.kind, "snapshot-required");
+      assert.deepEqual(
+        Array.from(
+          yield* runShell({
+            afterSequence: cursor,
             httpSnapshotFallback: true,
             requestCompletionMarker: true,
-          },
-          oversizeStore,
+          }),
         ),
+        [{ kind: "snapshot-required" }],
       );
-      assert.deepEqual(oversizeEvicted, [{ kind: "snapshot-required" }]);
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
@@ -1287,13 +1351,18 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
           ) RETURNING sequence
         `.pipe(Effect.map(([row]) => row!.sequence));
       };
+      const latest = sql<{
+        sequence: number;
+      }>`SELECT MAX(sequence) AS sequence FROM orchestration_events`.pipe(
+        Effect.map(([row]) => row!.sequence),
+      );
       const publish = (afterSequence: number) =>
         Effect.gen(function* () {
           yield* store.publishCommitted(
             yield* store
               .readApplicationEvents({
                 afterSequence,
-                throughSequence: yield* store.latestApplicationSequence,
+                throughSequence: yield* latest,
               })
               .pipe(Stream.runCollect),
           );
@@ -1333,9 +1402,9 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
       const filtered = mode === "changes" ? 1_100 : 10;
       for (let index = 0; index < filtered; index++) yield* insert(child.id, true);
       let wake = isLiveWake ? 0 : yield* work("Working");
-      const highWater = yield* store.latestApplicationSequence;
-      // Leave the log cold in the stored-event case, as after a server restart.
-      if (mode !== "events") yield* publish(0);
+      const highWater = yield* latest;
+      if (mode === "events") yield* seedReplay(store, 0, highWater);
+      else yield* publish(0);
 
       let again = 0;
       const items = yield* subscribeOrchestrationV2Shell({
@@ -1358,7 +1427,7 @@ it.live.each(["events", "changes", "live", "live-compact-deltas"] as const)(
                   (item.kind === "snapshot" || ("sequence" in item && item.sequence >= wake))
                 ) {
                   // The child works on, so the chain the client now holds is enough.
-                  const before = yield* store.latestApplicationSequence;
+                  const before = yield* latest;
                   again = yield* work("Still working");
                   yield* publish(before);
                 }
@@ -1662,7 +1731,8 @@ it.effect("shell enrichment loads only projects at refreshed workspace roots", (
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-const serveWebSocketRoute = (subject: string) =>
+/** A real `ws` server on the socket route, with authentication answering as `subject`. */
+const serveWsRoute = <A, E, R>(subject: string, route: Layer.Layer<A, E, R>) =>
   Effect.gen(function* () {
     const services = Layer.mergeAll(
       overrideService(EnvironmentAuth.EnvironmentAuth, {
@@ -1681,7 +1751,6 @@ const serveWebSocketRoute = (subject: string) =>
       }),
       layerTestAnalytics,
     ).pipe(Layer.provide(Layer.fresh(layerConfigSources)));
-    const route = Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS));
     const context = yield* Layer.build(
       HttpRouter.serve(route, { disableListenLog: true }).pipe(
         Layer.provideMerge(
@@ -1698,6 +1767,12 @@ const serveWebSocketRoute = (subject: string) =>
     const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
     return `${origin}/ws?${ORCHESTRATION_PROTOCOL_QUERY_PARAM}=${ORCHESTRATION_PROTOCOL_VERSION}`;
   });
+
+const serveWebSocketRoute = (subject: string) =>
+  serveWsRoute(
+    subject,
+    Ws.makeWsRoute(() => RpcServer.make(RpcGroup.make(), WS_RPC_SERVER_OPTIONS)),
+  );
 
 it.live.each([
   { subject: "desktop-bootstrap", extensions: "" },
@@ -1733,17 +1808,21 @@ it.live.each([
   }).pipe(Effect.scoped),
 );
 
-// Pings over one plain and one compressed socket each time it reads a line.
+// Pings over a plain, a deflated and a zstd socket each time it reads a line.
 const PING_CLIENT = `
 import { WebSocket } from "@effect/platform-node/NodeWS";
-const open = (perMessageDeflate) => new Promise((resolve, reject) => {
-  const socket = new WebSocket(process.argv[1], { perMessageDeflate });
+const open = (perMessageDeflate, query = "") => new Promise((resolve, reject) => {
+  const socket = new WebSocket(process.argv[1] + query, { perMessageDeflate });
   socket.once("open", () => resolve(socket));
   socket.once("error", reject);
 });
-Promise.all([open(false), open(true)]).then((sockets) => {
+Promise.all([open(false), open(true), open(false, "&frameCodecs=zstd")]).then((sockets) => {
   const ping = () => sockets.forEach((socket) => {
-    socket.once("message", () => console.log(socket.extensions || "plain"));
+    const onMessage = (data, binary) => {
+      if (String(data).startsWith("\\u001f")) return socket.once("message", onMessage);
+      console.log(socket.extensions || (binary ? "zstd" : "plain"));
+    };
+    socket.once("message", onMessage);
     socket.send('{"_tag":"Ping"}');
   });
   process.stdin.on("data", ping);
@@ -1773,8 +1852,8 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       client.stdout.on("data", (chunk) =>
         Queue.offerAllUnsafe(pongs, String(chunk).trim().split("\n")),
       );
-      const takePongs = Queue.takeN(pongs, 2).pipe(Effect.map((names) => names.toSorted()));
-      assert.deepEqual(yield* takePongs, ["permessage-deflate", "plain"]);
+      const takePongs = Queue.takeN(pongs, 3).pipe(Effect.map((names) => names.toSorted()));
+      assert.deepEqual(yield* takePongs, ["permessage-deflate", "plain", "zstd"]);
 
       yield* Effect.acquireRelease(
         Effect.sync(() => {
@@ -1793,8 +1872,103 @@ it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
       );
       client.stdin.write("\n");
       const blocked = yield* takePongs.pipe(Effect.timeoutOption("2 seconds"));
-      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain"]);
+      assert.deepEqual(Option.getOrUndefined(blocked), ["permessage-deflate", "plain", "zstd"]);
     }).pipe(Effect.scoped),
+);
+
+const ZstdFrameRpcs = RpcGroup.make(Rpc.make("zstdFrameText", { success: Schema.String }));
+// Several frame parts of text that barely compresses.
+const zstdFrameText = Array.from({ length: 40_000 }, (_, index) =>
+  (Math.imul(index + 1, 2654435761) >>> 0).toString(36),
+).join("é");
+
+it.live.each([
+  { client: "an old client", extension: true, zstd: false },
+  { client: "a client that offers zstd", offer: "zstd", extension: true, zstd: true },
+  { client: "zstd behind a tunnel", offer: "br,zstd", extension: false, zstd: true },
+  { client: "desktop's own backend", offer: "zstd", extension: true, desktop: true, zstd: false },
+] satisfies ReadonlyArray<{
+  readonly client: string;
+  readonly offer?: string;
+  /** False stands for a tunnel whose edge removes the extension offer. */
+  readonly extension: boolean;
+  readonly desktop?: boolean;
+  readonly zstd: boolean;
+}>)("zstd frames for $client: $zstd", ({ offer, extension, desktop = false, zstd }) =>
+  Effect.gen(function* () {
+    const url = new URL(
+      yield* serveWsRoute(
+        desktop ? "desktop-bootstrap" : "one-time-token",
+        Ws.makeWsRoute(() =>
+          RpcServer.make(ZstdFrameRpcs, WS_RPC_SERVER_OPTIONS).pipe(
+            Effect.provide(
+              ZstdFrameRpcs.toLayer({ zstdFrameText: () => Effect.succeed(zstdFrameText) }),
+            ),
+          ),
+        ),
+      ),
+    );
+    url.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    if (offer !== undefined) url.searchParams.set(SOCKET_FRAME_CODECS_QUERY_PARAM, offer);
+    const frames: Array<{
+      readonly binary: boolean;
+      readonly bytes: number;
+      readonly deflated: boolean;
+    }> = [];
+    let negotiated: string | undefined;
+    let accepted: string | undefined;
+    const layerSocket = Layer.effect(
+      Socket.Socket,
+      Effect.map(Effect.service(Socket.Socket), (socket) =>
+        joinSocketFrameParts(decodeSocketFrames(socket, openNodeZstdDecoder, () => undefined)),
+      ),
+    ).pipe(
+      Layer.provide(Socket.layerWebSocket(url.toString())),
+      Layer.provide(
+        Layer.succeed(Socket.WebSocketConstructor, (socketUrl) => {
+          const socket = new WebSocket(socketUrl, {
+            origin: "t3code://app",
+            perMessageDeflate: extension,
+          });
+          socket.once("open", () => {
+            negotiated = socket.extensions;
+          });
+          socket.on("message", (data: Buffer, binary: boolean) => {
+            if (frames.length === 0 && !binary) accepted = data.toString();
+            // ws keeps the RSV1 bit of the message it is delivering on its receiver.
+            const receiver = (socket as unknown as { _receiver: { _compressed: boolean } })
+              ._receiver;
+            frames.push({ binary, bytes: data.byteLength, deflated: receiver._compressed });
+          });
+          return socket as unknown as globalThis.WebSocket;
+        }),
+      ),
+    );
+    const protocol = yield* Layer.build(
+      RpcClient.layerProtocolSocket().pipe(
+        Layer.provide(layerSocket),
+        Layer.provide(RpcSerialization.layerJson),
+      ),
+    );
+    const client = yield* RpcClient.make(ZstdFrameRpcs).pipe(Effect.provide(protocol));
+
+    assert.strictEqual(yield* client.zstdFrameText(), zstdFrameText);
+    // The extension stays for the frames the client sends.
+    const extensionNegotiated = extension && !desktop;
+    assert.strictEqual(negotiated, extensionNegotiated ? "permessage-deflate" : "");
+    const parts = Math.ceil(Buffer.byteLength(zstdFrameText) / SOCKET_FRAME_PART_BYTES);
+    assert.isAtLeast(frames.length, parts);
+    if (!zstd) {
+      assert.isTrue(frames.every((frame) => !frame.binary));
+      assert.isTrue(frames.every((frame) => frame.deflated === extensionNegotiated));
+      return;
+    }
+    assert.strictEqual(accepted, SOCKET_ZSTD_ACCEPTED);
+    assert.isTrue(frames.slice(1).every((frame) => frame.binary));
+    // zstd frames are never compressed a second time.
+    assert.isTrue(frames.slice(1).every((frame) => !frame.deflated));
+    assert.isAtMost(Math.max(...frames.map((frame) => frame.bytes)), SOCKET_FRAME_PART_BYTES + 32);
+  }).pipe(Effect.scoped),
 );
 
 it.effect.each([
@@ -3118,6 +3292,7 @@ it.effect("thread resume replays a deleted thread's deletion and nothing recorde
       }),
     );
 
+    yield* seedReplay(yield* OrchestrationEventStore.OrchestrationEventStore, 0, 3);
     const items = yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 0 }).pipe(
       Effect.flatMap(Stream.runCollect),
       provideServiceOverride(ThreadManagement.ThreadManagementService, {
@@ -3347,6 +3522,7 @@ it.effect(
       `;
         lastSequence = row!.sequence;
       }
+      yield* seedReplay(yield* OrchestrationEventStore.OrchestrationEventStore, 0, lastSequence);
       const replayItems = yield* subscribe([]);
       assert.deepEqual(replayItems.at(-1), finalDelta(lastSequence));
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
@@ -3432,6 +3608,11 @@ it.effect(
         occurredAt: t0,
         payload: makeToolItem("item:resume-tool-1", 2, t0),
       });
+      yield* seedReplay(
+        yield* OrchestrationEventStore.OrchestrationEventStore,
+        0,
+        initialHighWater,
+      );
       const preDropLive: ReadonlyArray<OrchestrationV2StoredEvent> = [
         {
           sequence: initialHighWater + 1,
@@ -3537,6 +3718,11 @@ it.effect(
         },
       ];
 
+      yield* seedReplay(
+        yield* OrchestrationEventStore.OrchestrationEventStore,
+        initialHighWater,
+        replayEndSequence,
+      );
       let resumedTailAfterSequence: number | undefined;
       const resumedItems = yield* subscribeOrchestrationV2Thread({
         threadId,
@@ -3611,54 +3797,30 @@ it.effect(
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
 
-// A prune pass can delete replayed rows after the boundary check; the read must not be trusted.
 it.effect.each(["thread", "shell"] as const)(
-  "%s resume loads a snapshot when pruning advances during the replay read",
+  "%s resume takes a snapshot when a restart left no in-memory coverage",
   (scope) =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      const now = "2026-10-13T00:00:00.000Z";
-      const threadId = ThreadId.make("thread:prune-race");
-      const insert = (version: number) => sql<{ sequence: number }>`
-        INSERT INTO orchestration_events (
-          event_id, aggregate_kind, stream_id, stream_version, event_type,
-          occurred_at, actor_kind, payload_json, metadata_json, application_event_version
-        ) VALUES (
-          ${`prune-race:${version}`}, 'thread', ${threadId}, ${version}, 'provider-session.detached',
-          ${now}, 'server', ${JSON.stringify({ providerSessionId: "session:race", detachedAt: now })},
-          '{}', 2
-        ) RETURNING sequence
-      `;
-      const [first] = yield* insert(0);
-      const [second] = yield* insert(1);
-      yield* insert(2);
-
-      const readStarted = yield* Deferred.make<void>();
-      const releaseRead = yield* Deferred.make<void>();
-      let gated = false;
-      const gateReplayRead: Statement.Transformer = (statement) => {
-        const [query] = statement.compile();
-        // The paged replay read (readApplicationRows), not the stats or high-water queries.
-        if (!gated && /^\s*SELECT\s+sequence,\s+event_id,/.test(query)) {
-          gated = true;
-          return Deferred.succeed(readStarted, undefined).pipe(
-            Effect.andThen(Deferred.await(releaseRead)),
-            Effect.as(statement),
-          );
-        }
-        return Effect.succeed(statement);
+      const threadId = ThreadId.make("thread:restart");
+      const old = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const recent = new RecentEvents(3);
+      const store = {
+        ...old,
+        recent,
+        latestApplicationSequence: Effect.succeed(3),
+        latestAgentSequence: () => Effect.succeed(3),
       };
       const subscription = Effect.gen(function* () {
         const stream =
           scope === "thread"
-            ? yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: first!.sequence })
+            ? yield* subscribeOrchestrationV2Thread({ threadId, afterSequence: 1 })
             : yield* subscribeOrchestrationV2Shell({
-                afterSequence: first!.sequence,
+                afterSequence: 1,
                 requestCompletionMarker: true,
               });
         return stream;
       }).pipe(
-        Effect.provideService(Statement.CurrentTransformer, gateReplayRead),
+        Effect.provideService(OrchestrationEventStore.OrchestrationEventStore, store),
         provideServiceOverride(ThreadManagement.ThreadManagementService, {
           ensureLegacyTranscript: () => Effect.void,
           getThreadSnapshot: () => Effect.die("snapshot"),
@@ -3680,19 +3842,8 @@ it.effect.each(["thread", "shell"] as const)(
             ),
           ),
         Effect.exit,
-        Effect.forkChild,
       );
-      const fiber = yield* subscription;
-      yield* Deferred.await(readStarted);
-      // A pass publishes its boundary, then deletes the rows it covers.
-      yield* sql`
-        INSERT INTO orchestration_v2_projection_metadata (
-          projection_name, schema_version, last_sequence, updated_at
-        ) VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 2, ${second!.sequence}, ${now})
-      `;
-      yield* sql`DELETE FROM orchestration_events WHERE sequence = ${second!.sequence}`;
-      yield* Deferred.succeed(releaseRead, undefined);
-      const exit = yield* Fiber.join(fiber);
+      const exit = yield* subscription;
       assert.deepEqual(Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit, "snapshot");
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
@@ -3738,6 +3889,7 @@ it.effect.each([
           projection_name, schema_version, last_sequence, updated_at
         ) VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 2, ${last!.sequence + 10}, ${now})
       `;
+      yield* seedReplay(yield* OrchestrationEventStore.OrchestrationEventStore, 0, last!.sequence);
       const identity = isRepository
         ? ({
             canonicalKey: "github.com/t3/idle",
@@ -4781,7 +4933,16 @@ it.effect(
       const changedBootstrap = yield* Queue.take(changedEvents);
       assert.equal(changedBootstrap.type, "compactSnapshot");
       if (changedBootstrap.type !== "compactSnapshot") return;
-      assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
+      const changedConfig = expandCompactServerConfig(changedBootstrap.config);
+      assert.isTrue(changedConfig.settings.defaultAutoPull);
+      // A client of another version cannot compute this digest, so the server sends its own.
+      assert.equal(
+        changedBootstrap.configDigest,
+        serverConfigSnapshotDigest({
+          ...changedConfig,
+          keybindings: mergeWithDefaultKeybindings(changedBootstrap.config.keybindings),
+        }),
+      );
       yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );

@@ -2,7 +2,6 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { trimAsciiWhitespace } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -11,7 +10,7 @@ import { m as mNow, useMessages } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { clearDraftAttachments } from "../../state/composerAttachments.ts";
 import { clearComposerDraft, forgetNewChatTarget } from "../../state/composerDrafts.ts";
-import { newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
+import { editQueuedChat, newChatDraftAtom, type PendingTask } from "../../state/newChat.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { clearReviewComments } from "../../state/reviewComments.ts";
 import {
@@ -26,7 +25,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { SwipeActions } from "../../ui/SwipeActions.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { alert, confirmAlert, prompt, showAlert } from "../../ui/uikit.ts";
+import { alert, confirmAlert, showAlert } from "../../ui/uikit.ts";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { globalVoiceSession } from "../voice/voiceSession.ts";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge.tsx";
@@ -88,6 +87,24 @@ async function confirmDelete(task: PendingTask): Promise<boolean> {
   }
 }
 
+type QueuedTask = Exclude<PendingTask, { readonly draft: unknown }>;
+
+async function editTask(task: QueuedTask): Promise<void> {
+  try {
+    const delivery = await editQueuedChat(task);
+    if (delivery === "unsent") openNewChatWithDraft();
+    else if (delivery === "sent") alert(task.title, mNow(msg("The task had already been sent.")));
+    else if (delivery === "sending") alert(task.title, mNow(msg("The task is being sent.")));
+  } catch (error) {
+    alert(
+      mNow(msg("Could not save task")),
+      error instanceof Error
+        ? (errorDisplayMessage(error, mNow) ?? error.message)
+        : mNow(msg("An error occurred.")),
+    );
+  }
+}
+
 export async function openPendingTask(task: PendingTask, environmentLabel: string | null) {
   if ("draft" in task) {
     appAtomRegistry.set(newChatDraftAtom, task.draft);
@@ -95,30 +112,18 @@ export async function openPendingTask(task: PendingTask, environmentLabel: strin
     return;
   }
   if (task.failure !== undefined) {
-    const editableBase =
-      task.workspaceMode === "worktree" && !task.pullRequestReference && task.branch !== null;
     const index = await showAlert(mNow(msg("Could not start thread")), task.failure, [
       { title: mNow(msg("Cancel")), style: "cancel" },
-      editableBase
-        ? { title: mNow(msg("Choose branch")) }
-        : {
-            title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
-            style: "destructive",
-          },
+      {
+        title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
+        style: "destructive",
+      },
+      { title: mNow(msg({ context: "verb, edits a pending task" })`Edit`) },
       { title: mNow(msg("Retry")) },
     ]);
-    if (index === 2) await retryQueuedChat(task.messageId);
-    if (index === 1 && !editableBase) await confirmDelete(task);
-    if (index === 1 && editableBase) {
-      const base = await prompt({
-        title: mNow(msg("Base branch")),
-        message: task.failure,
-        initialValue: task.branch,
-        confirmText: mNow(msg("Retry")),
-      });
-      const branch = trimAsciiWhitespace(base ?? "");
-      if (branch) await retryQueuedChat(task.messageId, branch);
-    }
+    if (index === 1) await confirmDelete(task);
+    if (index === 2) await editTask(task);
+    if (index === 3) await retryQueuedChat(task.messageId);
     return;
   }
   const index = await showAlert(
@@ -132,9 +137,14 @@ export async function openPendingTask(task: PendingTask, environmentLabel: strin
         title: mNow(msg({ context: "verb, deletes a pending task" })`Delete`),
         style: "destructive",
       },
+      // After a send that may have arrived, an edited copy could start a second thread.
+      ...(task.attempted
+        ? []
+        : [{ title: mNow(msg({ context: "verb, edits a pending task" })`Edit`) }]),
     ],
   );
   if (index === 1) await confirmDelete(task);
+  if (index === 2) await editTask(task);
 }
 
 /** apps/mobile's "Unsent" divider above the first pending task. */
@@ -170,7 +180,7 @@ function UnsentDivider(props: { readonly sidebarPane: boolean }) {
 
 /**
  * apps/mobile's ThreadListPendingRow: a new thread still in the outbox, which sends when its
- * environment reconnects, or one the server refused, which waits for Retry or Delete.
+ * environment reconnects, or one the server refused, which waits for Retry, Edit or Delete.
  */
 export function PendingTaskRow(props: {
   readonly task: PendingTask;
@@ -203,6 +213,15 @@ export function PendingTaskRow(props: {
     : m(msg({ context: "verb, thread action" })`Delete`);
   const menu: MenuEntry[] = [
     ...(failed ? [{ id: "retry", title: m(msg("Retry")), systemImage: "arrow.clockwise" }] : []),
+    ...(isDraft || task.attempted
+      ? []
+      : [
+          {
+            id: "edit",
+            title: m(msg({ context: "verb, edits a pending task" })`Edit`),
+            systemImage: "square.and.pencil",
+          },
+        ]),
     {
       id: "delete",
       title: deleteLabel,
@@ -210,8 +229,13 @@ export function PendingTaskRow(props: {
       destructive: true,
     },
   ];
-  const handleAction = (id: string): Promise<boolean> =>
-    id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
+  const handleAction = async (id: string): Promise<boolean> => {
+    if (id === "edit" && !isDraft) {
+      await editTask(task);
+      return true;
+    }
+    return id === "retry" && failed ? retryQueuedChat(task.messageId) : confirmDelete(task);
+  };
 
   const titleInset = project === null ? 0 : PROJECT_ICON_SIZE + 8;
   const row = (
