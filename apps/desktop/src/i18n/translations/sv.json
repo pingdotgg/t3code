@@ -187,6 +187,8 @@
   "b98a6454af6f04d4": "Med okrypterad HTTP kan andra se din kod och trafiken vid direktuppdateringar. Använd HTTPS eller Tailscale i delade nätverk.",
   "4a406815f8830c75": "Jämför fingeravtrycket med det som visas i serverns terminal. Fortsätt bara om de stämmer överens och du litar på nätverket.",
   "45e4a6de6b15817b": "Inga förslag",
+  "6b2c16fbd26e0fd9": "Öppna länk i ny flik",
+  "c9cf522c6b0f0241": "Öppna länk i systemets webbläsare",
   "65f3b974446a77d7": "Kopiera länk",
   "699e785bd8e7ccee": "Kopiera e-postadress",
   "7b82ecc522028dbb": "Kopiera bild",
