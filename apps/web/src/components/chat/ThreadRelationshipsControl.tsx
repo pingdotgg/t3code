@@ -86,7 +86,7 @@ import {
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
-  brandProviderInstanceEntries,
+  deriveProviderEntriesByEnvironment,
   deriveProviderInstanceEntries,
   hasInstanceBadge,
 } from "../../providerInstances";
@@ -349,10 +349,12 @@ function RemoteSubagentRow(props: {
   const provider = props.providers?.find(
     (entry) => entry.instanceId === props.agent.providerInstanceId,
   );
-  const derivedProviderEntries = deriveProviderInstanceEntries(props.providers ?? []);
-  const providerEntries = settings
-    ? brandProviderInstanceEntries(derivedProviderEntries, settings)
-    : derivedProviderEntries;
+  const environmentId = remoteChild.environmentId;
+  const providers = props.providers ?? [];
+  const entriesByInstanceId = deriveProviderEntriesByEnvironment([
+    settings ? [environmentId, providers, settings] : [environmentId, providers],
+  ]).get(environmentId);
+  const providerEntries = [...(entriesByInstanceId?.values() ?? [])];
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const childTitle = useQuietThreadShellSelector(childRef, selectShellTitle);
   const connected = useEnvironmentConnected(remoteChild.environmentId);
