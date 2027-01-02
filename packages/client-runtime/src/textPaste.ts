@@ -1,3 +1,5 @@
+import { padMultilinePasteInText } from "@t3tools/shared/composerCodeFence";
+
 export const PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES = 32 * 1024;
 
 const textEncoder = new TextEncoder();
@@ -64,9 +66,16 @@ export function replaceTextSelection(input: {
 }): { readonly value: string; readonly cursor: number } {
   const start = Math.max(0, Math.min(input.value.length, input.selection.start));
   const end = Math.max(start, Math.min(input.value.length, input.selection.end));
+  const padded = padMultilinePasteInText({
+    value: input.value,
+    start,
+    end,
+    text: input.text,
+  });
+  const text = padded?.text ?? input.text;
   return {
-    value: `${input.value.slice(0, start)}${input.text}${input.value.slice(end)}`,
-    cursor: start + input.text.length,
+    value: `${input.value.slice(0, start)}${text}${input.value.slice(end)}`,
+    cursor: start + (padded?.cursorOffset ?? input.text.length),
   };
 }
 

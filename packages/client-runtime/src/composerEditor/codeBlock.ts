@@ -1,9 +1,13 @@
-import type { ContentMatch, NodeType, Schema } from "@tiptap/pm/model";
+import type { ContentMatch, Node as ProseMirrorNode, NodeType, Schema } from "@tiptap/pm/model";
 import type { EditorState, Transaction } from "@tiptap/pm/state";
 import { Selection, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
 
-import { isClosingFence, parseOpeningFence } from "@t3tools/shared/composerCodeFence";
+import {
+  isClosingFence,
+  parseInteractiveOpeningFence,
+  parseOpeningFence,
+} from "@t3tools/shared/composerCodeFence";
 import { serializeSelection } from "./richTextDoc.ts";
 
 const CODE_BLOCK_INDENT = "  ";
@@ -193,6 +197,76 @@ export function indentCodeBlock(
   return true;
 }
 
+function plainUnmarkedParagraph(node: ProseMirrorNode): boolean {
+  if (node.type.name !== "paragraph") return false;
+  let plain = true;
+  node.forEach((child) => {
+    if (!child.isText || child.marks.length > 0) plain = false;
+  });
+  return plain;
+}
+
+function openingCodeFenceAtRange(
+  doc: ProseMirrorNode,
+  range: { readonly from: number; readonly to: number },
+): {
+  readonly blockStart: number;
+  readonly nodeSize: number;
+  readonly fence: string;
+  readonly language: string;
+  readonly closeFence: string;
+} | null {
+  const $from = doc.resolve(range.from);
+  const $to = doc.resolve(range.to);
+  if ($from.depth !== 1 || !$from.sameParent($to) || !plainUnmarkedParagraph($from.parent)) {
+    return null;
+  }
+  const lineBefore = $from.parent.textBetween(0, $from.parentOffset);
+  const lineAfter = $from.parent.textBetween($to.parentOffset, $from.parent.content.size);
+  const opening = parseInteractiveOpeningFence(lineBefore);
+  if (!opening) return null;
+  const afterEmpty = /^\r?$/.test(lineAfter);
+  if (!afterEmpty && !isClosingFence(lineAfter, opening.fence)) return null;
+  return {
+    blockStart: $from.before(),
+    nodeSize: $from.parent.nodeSize,
+    fence: opening.fence,
+    language: opening.language,
+    closeFence: afterEmpty ? opening.fence : lineAfter.replace(/\r$/, ""),
+  };
+}
+
+export function isSelectionAtOpeningCodeFence(
+  state: Pick<EditorState, "doc" | "selection">,
+): boolean {
+  return openingCodeFenceAtRange(state.doc, state.selection) !== null;
+}
+
+export function pasteIntoOpeningCodeFence(
+  state: EditorState,
+  plainText: string,
+  range: { readonly from: number; readonly to: number } = state.selection,
+): Transaction | null {
+  const codeBlock = state.schema.nodes.codeBlock;
+  if (!codeBlock || !/[\r\n]/.test(plainText)) return null;
+  const target = openingCodeFenceAtRange(state.doc, range);
+  if (!target) return null;
+  const body = plainText.replace(/\r\n?/g, "\n");
+  const node = codeBlock.create(
+    { fence: target.fence, language: target.language, close: `\n${target.closeFence}` },
+    state.schema.text(body),
+  );
+  const transaction = state.tr.replaceWith(
+    target.blockStart,
+    target.blockStart + target.nodeSize,
+    node,
+  );
+  transaction.setSelection(
+    TextSelection.create(transaction.doc, target.blockStart + 1 + body.length),
+  );
+  return transaction;
+}
+
 /** Tiptap's input rules only fire on a space, leaving a fence followed by Enter literal. */
 export function convertCodeFenceOnEnter(
   state: EditorState,
@@ -202,19 +276,26 @@ export function convertCodeFenceOnEnter(
   // List and quote serializers cannot write fences, so allow only top-level paragraphs.
   if (!empty || $from.parent.type.name !== "paragraph" || $from.depth !== 1) return false;
   if ($from.parentOffset !== $from.parent.content.size) return false;
-  const opening = parseOpeningFence(serializeSelection(state.doc, $from.start(), $from.end()));
+  const line = serializeSelection(state.doc, $from.start(), $from.end());
+  const opening = parseOpeningFence(line);
   const codeBlock = state.schema.nodes.codeBlock;
   if (!opening || !codeBlock) return false;
 
   if (dispatch) {
     const blockStart = $from.before();
-    const { fence, language } = opening;
+    const interactive = parseInteractiveOpeningFence(line);
+    const { fence } = opening;
+    const language = interactive ? interactive.language : "";
+    const body = interactive ? "" : `${opening.language.replace(/\r$/, "")}\n`;
     const transaction = state.tr.replaceWith(
       blockStart,
       blockStart + $from.parent.nodeSize,
-      codeBlock.create({ language, fence, close: `\n${fence}` }),
+      codeBlock.create(
+        { language, fence, close: `\n${fence}` },
+        body ? state.schema.text(body) : null,
+      ),
     );
-    transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1));
+    transaction.setSelection(TextSelection.create(transaction.doc, blockStart + 1 + body.length));
     dispatch(transaction.scrollIntoView());
   }
   return true;

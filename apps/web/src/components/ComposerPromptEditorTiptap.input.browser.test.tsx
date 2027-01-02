@@ -1514,3 +1514,65 @@ it.each([
 
   await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
 });
+
+it.each([
+  {
+    richText: true,
+    marked: "```|",
+    pasted: "First paragraph with prose.\n\n12:53 PM\n### 1. Follow-up heading",
+    expected: "```\nFirst paragraph with prose.\n\n12:53 PM\n### 1. Follow-up heading|\n```",
+  },
+  {
+    richText: true,
+    marked: "```ts|",
+    pasted: "export function add(a: number, b: number) {\n  return a + b;\n}",
+    expected: "```ts\nexport function add(a: number, b: number) {\n  return a + b;\n}|\n```",
+  },
+  {
+    richText: true,
+    marked: "```|```",
+    pasted: "first line\nsecond line",
+    expected: "```\nfirst line\nsecond line|\n```",
+  },
+  {
+    richText: false,
+    marked: "```|",
+    pasted: "First paragraph with prose.\n\n12:53 PM\n### 1. Follow-up heading",
+    expected: "```\nFirst paragraph with prose.\n\n12:53 PM\n### 1. Follow-up heading|",
+  },
+  {
+    richText: false,
+    marked: "```|```",
+    pasted: "first line\nsecond line",
+    expected: "```\nfirst line\nsecond line|\n```",
+  },
+])(
+  "keeps line 1 of a multiline paste inside $marked out of the fence info string (richText: $richText)",
+  async ({ richText, marked, pasted, expected }) => {
+    const initial = marked.replace("|", "");
+    await using screen = await mountEditor("", richText);
+    const { editor } = screen;
+    await focusAt(editor, 1);
+    await userEvent.keyboard(initial);
+    await act(async () => {
+      const map = serializeEditorDoc(editor.state.doc);
+      editor.commands.setTextSelection(flatToPm(map, markdownToFlat(map, marked.indexOf("|"))));
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", pasted);
+      editor.view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    const map = serializeEditorDoc(editor.state.doc);
+    const caret = flatToMarkdown(map, pmToFlat(map, editor.state.selection.from));
+    expect(`${map.value.slice(0, caret)}|${map.value.slice(caret)}`).toBe(expected);
+    if (richText) {
+      const rebuilt = editor.schema.nodeFromJSON(buildDocJson(map.value, () => null));
+      expect(editor.state.doc.toString()).toBe(rebuilt.toString());
+    }
+    await act(async () => {
+      editor.commands.undo();
+    });
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(initial);
+  },
+);
