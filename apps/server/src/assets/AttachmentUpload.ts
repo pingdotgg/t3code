@@ -28,7 +28,11 @@ import {
   resolveAttachmentPathById,
   sweepStalePendingAttachments,
 } from "../attachmentStore.ts";
-import { attachmentStoragePaths, resolveAttachmentRelativePath } from "../attachmentPaths.ts";
+import {
+  ATTACHMENT_FILE_MODE,
+  attachmentStoragePaths,
+  resolveAttachmentRelativePath,
+} from "../attachmentPaths.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 import * as AssetSigner from "./AssetSigner.ts";
 import * as ServerConfig from "../config.ts";
@@ -261,7 +265,7 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
           return receivedBytes <= claims.sizeBytes;
         }),
       ),
-      fileSystem.sink(partPath),
+      fileSystem.sink(partPath, { mode: ATTACHMENT_FILE_MODE }),
     );
     if (receivedBytes !== claims.sizeBytes) {
       return {
@@ -345,6 +349,33 @@ export const storeAttachmentUpload = Effect.fn("AttachmentUpload.store")(functio
     ),
   );
 });
+
+/**
+ * Saves an image sent inside a message. Its id is a hash of the message and the bytes, so a resend
+ * finds its own read-only file and keeps it.
+ */
+export const storeInlineAttachment = Effect.fn("AttachmentUpload.storeInline")(
+  function* (filePath: string, bytes: Uint8Array) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const write = fileSystem.writeFile(filePath, bytes, { mode: ATTACHMENT_FILE_MODE });
+    yield* write.pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "PermissionDenied",
+        Effect.fnUntraced(function* () {
+          if (Number((yield* fileSystem.stat(filePath)).size) === bytes.byteLength) return;
+          // An earlier write was cut short, or an overlapping one is still running.
+          yield* Effect.acquireUseRelease(
+            fileSystem.chmod(filePath, 0o644),
+            () => write,
+            () => fileSystem.chmod(filePath, ATTACHMENT_FILE_MODE).pipe(Effect.ignore),
+          );
+        }),
+      ),
+    );
+  },
+  // An overlapping repair can restore the mode between this one's chmod and write.
+  Effect.retry({ times: 2, while: (error) => error.reason._tag === "PermissionDenied" }),
+);
 
 export const deletePendingAttachment = Effect.fn("AttachmentUpload.deletePending")(function* (
   attachmentId: string,

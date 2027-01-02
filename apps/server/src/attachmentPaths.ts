@@ -18,6 +18,12 @@ const RETIRED_TEXT_VERSIONS = new Map([
   [".rtf", 21],
 ]);
 
+/**
+ * Agents can reach every thread's files in the shared folder, so a stray command must not be able
+ * to overwrite one. Links and copies of a file keep this mode.
+ */
+export const ATTACHMENT_FILE_MODE = 0o444;
+
 export function hasVersionedText(extension: string) {
   return TEXT_VERSIONS.has(extension);
 }

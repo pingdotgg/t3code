@@ -303,7 +303,11 @@ import {
   createDeterministicAttachmentId,
 } from "./attachmentStore.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
-import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
+import {
+  deletePendingAttachment,
+  issueAttachmentUploadUrl,
+  storeInlineAttachment,
+} from "./assets/AttachmentUpload.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
@@ -1112,7 +1116,6 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
   }>;
 }) {
   const config = yield* ServerConfig.ServerConfig;
-  const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   return yield* Effect.forEach(
     input.attachments.map((attachment, index) => ({ attachment, index })),
@@ -1153,17 +1156,18 @@ const persistChatAttachments = Effect.fn("ws.assets.persistChatAttachments")(fun
         mimeType: attachment.mimeType,
         sizeBytes: attachment.sizeBytes,
       };
-      yield* fileSystem
-        .writeFile(path.join(config.attachmentsDir, attachmentRelativePath(persisted)!), bytes)
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new PersistChatAttachmentsError({
-                message: `Could not persist attachment ${attachment.name}.`,
-                cause,
-              }),
-          ),
-        );
+      yield* storeInlineAttachment(
+        path.join(config.attachmentsDir, attachmentRelativePath(persisted)!),
+        bytes,
+      ).pipe(
+        Effect.mapError(
+          (cause) =>
+            new PersistChatAttachmentsError({
+              message: `Could not persist attachment ${attachment.name}.`,
+              cause,
+            }),
+        ),
+      );
       return persisted;
     }),
     { concurrency: 2 },
