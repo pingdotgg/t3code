@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -171,6 +172,109 @@ it.layer(NodeServices.layer)("HealthTelemetry", (it) => {
         { name: WS_METHODS.serverGetConfig, count: 1, ...timing },
       ]);
     }),
+  );
+
+  it.effect("keeps saved crash counts and update id when a state write fails mid-write", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const statePath = path.join(stateDir, "telemetry-health.json");
+      const initial = {
+        running: { full: true },
+        uncleanExits: 2,
+        crashReportedAtMs: Number.MAX_SAFE_INTEGER,
+        reportedUpdateId: "update-1",
+      };
+      yield* fs.makeDirectory(stateDir, { recursive: true });
+      yield* fs.writeFileString(statePath, JSON.stringify(initial));
+
+      let toreWrite = false;
+      const diskFull = (method: string, target: string) =>
+        PlatformError.systemError({
+          _tag: "Unknown",
+          module: "FileSystem",
+          method,
+          pathOrDescriptor: target,
+          cause: Object.assign(new Error("ENOSPC"), { code: "ENOSPC" }),
+        });
+      const tornFirstWrite = FileSystem.make({
+        ...fs,
+        writeFile: (target, data, options) => {
+          if (target === statePath && !toreWrite) {
+            toreWrite = true;
+            return fs
+              .writeFile(target, data.slice(0, 12), options)
+              .pipe(Effect.andThen(Effect.fail(diskFull("writeFile", target))));
+          }
+          return fs.writeFile(target, data, options);
+        },
+        open: (openedPath, options) =>
+          fs.open(openedPath, options).pipe(
+            Effect.map((file): FileSystem.File => {
+              if (options?.flag !== "w" || toreWrite) return file;
+              toreWrite = true;
+              return Object.create(file, {
+                writeAll: {
+                  value: (chunk: Uint8Array) =>
+                    file
+                      .writeAll(chunk.slice(0, 12))
+                      .pipe(Effect.andThen(Effect.fail(diskFull("writeAll", openedPath)))),
+                },
+              });
+            }),
+          ),
+      });
+
+      const events: Array<Recorded> = [];
+      const duringRun = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(
+            HealthTelemetry.layer.pipe(
+              Layer.provide(
+                Layer.succeed(AnalyticsService.AnalyticsService, {
+                  ...makeTestAnalytics((event, properties) =>
+                    Effect.sync(() => {
+                      events.push([event, properties]);
+                      return true;
+                    }),
+                  ),
+                  status: Effect.succeed({
+                    effectiveTier: "full" as const,
+                    configuredTier: "full" as const,
+                  }),
+                }),
+              ),
+              Layer.provide(Layer.succeed(FileSystem.FileSystem, tornFirstWrite)),
+            ),
+          );
+          const health = yield* Effect.provide(HealthTelemetry.HealthTelemetry, context);
+          yield* health.updateSettled({
+            id: "update-1",
+            fromVersion: "1.0.0",
+            targetVersion: "1.1.0",
+            status: "committed",
+          });
+          return yield* fs.readFileString(statePath);
+        }),
+      );
+
+      assert.isTrue(toreWrite);
+      assert.deepEqual(JSON.parse(duringRun), initial);
+      assert.deepEqual(
+        events.filter(([event]) => event === "server.update.settled"),
+        [],
+      );
+      assert.deepEqual(
+        (yield* fs.readDirectory(stateDir)).filter((entry) => entry.startsWith("t3-write-")),
+        [],
+      );
+      assert.deepEqual(JSON.parse(yield* fs.readFileString(statePath)), {
+        uncleanExits: 2,
+        crashReportedAtMs: Number.MAX_SAFE_INTEGER,
+        reportedUpdateId: "update-1",
+      });
+    }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-health-torn-" }))),
   );
 });
 

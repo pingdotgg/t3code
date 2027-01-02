@@ -2,6 +2,7 @@
 // summary of slow operations. None is sent per request: each one is a single event or a count.
 
 import { sendingTelemetryTier, type ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -119,6 +120,7 @@ const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
   const desktop = yield* Effect.serviceOption(DesktopTelemetryReceiver.DesktopTelemetryReceiver);
   const statePath = path.join(config.stateDir, "telemetry-health.json");
   const stateLock = yield* Semaphore.make(1);
@@ -133,7 +135,13 @@ const make = Effect.gen(function* () {
       readState.pipe(
         Effect.map(change),
         Effect.flatMap(encodeState),
-        Effect.flatMap((text) => fileSystem.writeFileString(statePath, text)),
+        Effect.flatMap((text) =>
+          writeFileStringAtomically({ filePath: statePath, contents: text }).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(HostProcess.Platform, platform),
+          ),
+        ),
         Effect.ignore,
       ),
     );
@@ -150,7 +158,7 @@ const make = Effect.gen(function* () {
   const previous = yield* readState;
   // The Windows desktop app ends its server with a forced kill, so that server never stops
   // cleanly and leaves no mark: its exits are not counted.
-  const marksRun = !(config.mode === "desktop" && (yield* HostProcess.Platform) === "win32");
+  const marksRun = !(config.mode === "desktop" && platform === "win32");
   const waiting =
     full && marksRun ? (previous.uncleanExits ?? 0) + (previous.running?.full === true ? 1 : 0) : 0;
   const due =
