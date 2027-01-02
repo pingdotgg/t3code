@@ -289,6 +289,50 @@ it("opens an idle child beside the thread, and in its place with the modifier", 
   expect(panel().surfaces).toHaveLength(1);
 });
 
+it("leaves out a captain only while the bar on the composer names it", async () => {
+  setup();
+  const run = (forkedFrom: unknown) => {
+    const projection = state.projection as { thread: { lineage: object } };
+    state.projection = {
+      ...projection,
+      thread: {
+        ...projection.thread,
+        forkedFrom,
+        lineage: { parentThreadId: ThreadId.make("captain"), relationshipToParent: "subagent" },
+      },
+    };
+  };
+  const captain = {
+    id: ThreadId.make("captain"),
+    title: "Captain",
+    captain: {},
+    lineage: { parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+  };
+  const panel = (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats
+    />
+  );
+
+  run(null);
+  state.archivedThreads = [captain];
+  const archived = await render(panel);
+  await expect.element(archived.getByText("Captain", { exact: true })).toBeVisible();
+  await archived[Symbol.asyncDispose]();
+
+  // Forked from another thread first, moved to the captain later.
+  run({ type: "run", threadId: ThreadId.make("source"), runId: "run" });
+  state.archivedThreads = [];
+  state.relatedShells = [captain, { ...captain, id: "source", title: "Source", captain: null }];
+  await using moved = await render(panel);
+  await expect.element(moved.getByText("Source", { exact: true })).toBeVisible();
+  expect(moved.container.textContent).not.toContain("Captain");
+});
+
 it("lays a right-to-left parent thread title out right to left", async () => {
   setup();
   const parentTitle = "مراجعة صفحة الإعدادات قبل إطلاق النسخة الجديدة";
