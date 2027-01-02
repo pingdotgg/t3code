@@ -47,6 +47,7 @@ export const EDITORS = [
     launchStyle: "goto",
     remoteScheme: "vscodium",
   },
+  { id: "rscode", label: "RSCode", commands: ["rscode"], launchStyle: "goto" },
   {
     id: "zed",
     label: "Zed",
