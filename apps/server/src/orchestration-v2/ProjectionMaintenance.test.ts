@@ -272,6 +272,26 @@ const insertRunningRunUpdate = (threadId: ThreadId) =>
     });
   });
 
+const insertRunningRunEvent = (
+  threadId: ThreadId,
+  eventId: string,
+  run: { readonly id: string; readonly activeAttemptId: string },
+) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql<{ readonly sequence: number }>`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        ${eventId}, 'thread', ${threadId},
+        (SELECT MAX(stream_version) + 1 FROM orchestration_events WHERE stream_id = ${threadId}),
+        'run.updated', '2026-11-01T00:00:00.000Z', 'server',
+        ${JSON.stringify({ ...run, status: "running" })}, '{}', 2
+      ) RETURNING sequence
+    `,
+  );
+
 const remainingEventIds = (threadId: ThreadId) =>
   Effect.flatMap(
     SqlClient.SqlClient,
@@ -337,6 +357,81 @@ it.effect.each([false, true])(
         ),
         ["Review prompt A. ".repeat(40)],
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([false, true])(
+  "pruning keeps each attempt's first running run.updated and the stream head (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:prune-run-updated");
+      yield* sink.write({ events: [threadCreated(makeThread(threadId, now), now)] });
+      for (const [id, activeAttemptId] of [
+        ["run-1", "attempt-1"],
+        ["run-1", "attempt-2"],
+        ["run-2", "attempt-3"],
+      ] as const) {
+        for (const copy of [1, 2, 3]) {
+          yield* insertRunningRunEvent(threadId, `${activeAttemptId}:${copy}`, {
+            id,
+            activeAttemptId,
+          });
+        }
+      }
+
+      yield* prune();
+      yield* TestClock.adjust("1 day");
+      assert.equal((yield* prune()).deletedEventCount, 5);
+      assert.deepEqual(yield* remainingEventIds(threadId), [
+        "event:turn-item-compaction:thread",
+        "attempt-1:1",
+        "attempt-2:1",
+        "attempt-3:1",
+        "attempt-3:3",
+      ]);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([false, true])(
+  "a sweep removes repeated running run.updated rows an older purge kept (offline=%s)",
+  (offline) =>
+    Effect.gen(function* () {
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+      const sql = yield* SqlClient.SqlClient;
+      const prune = () => maintenance.pruneEventStore(Effect.void, { offline });
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:purge-dup-running");
+      const thread = makeThread(threadId, now);
+      yield* writeThread(thread, now);
+      yield* deleteThread(thread, now);
+      yield* prune();
+      assert.equal((yield* prune()).purgedRowCount, 0);
+
+      // More than one purge batch, so the online purge has to page.
+      const copies = 55;
+      for (let copy = 1; copy <= copies; copy++) {
+        yield* insertRunningRunEvent(threadId, `running:${copy}`, {
+          id: "run-1",
+          activeAttemptId: "attempt-1",
+        });
+      }
+      assert.equal((yield* prune()).purgedRowCount, copies - 2);
+      const remaining = yield* sql<{ readonly event_id: string; readonly event_type: string }>`
+        SELECT event_id, event_type FROM orchestration_events
+        WHERE stream_id = ${threadId}
+        ORDER BY sequence
+      `;
+      assert.deepEqual(remaining, [
+        { event_id: `event:purge:${threadId}`, event_type: "thread.created" },
+        { event_id: `event:purge:${threadId}:deleted`, event_type: "thread.deleted" },
+        { event_id: "running:1", event_type: "run.updated" },
+        { event_id: `running:${copies}`, event_type: "thread.deleted" },
+      ]);
+      assert.equal((yield* prune()).purgedRowCount, 0);
     }).pipe(Effect.provide(layerTest)),
 );
 
