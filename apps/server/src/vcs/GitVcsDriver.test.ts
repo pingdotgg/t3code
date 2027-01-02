@@ -1914,7 +1914,7 @@ it.effect.each([{ snapshot: "before the switch" }, { snapshot: "after the switch
           cwd,
           checkpointRef: first,
           head,
-          seenAt: 1_700_001_000,
+          seenAt: 1_700_001_000_000,
         });
       }
       yield* fileSystem.writeFileString(path.join(cwd, "b.txt"), "b\n");
@@ -2275,6 +2275,53 @@ it.effect.each([
       assert.isFalse(yield* fs.exists(path.join(cwd, "app", "added.txt")));
       assert.isFalse(yield* fs.exists(deleted));
       assert.equal((yield* git(["diff", "--cached", "--name-only", "--", cwd])).stdout, "");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect.each([
+  { started: "after", snapshot: "full", capturedAt: 0, parents: 1 },
+  // Later than any file written here.
+  { started: "before", snapshot: "full", capturedAt: 2_000_000_000_000, parents: 2 },
+  { started: "just after", snapshot: "clean", capturedAt: 1_700_000_000_100, parents: 1 },
+  { started: "just after", snapshot: "late clean", capturedAt: 1_700_000_000_100, parents: 1 },
+])(
+  "a commit after a rewind has $parents parent(s) when its merge started $started a $snapshot checkpoint",
+  ({ snapshot, capturedAt, parents }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      yield* git(["commit", "-qam", "mine"]);
+      const theirs = yield* git(["commit-tree", "HEAD~^{tree}", "-p", "HEAD~", "-m", "theirs"]);
+      const merge = git(["merge", "-q", "--no-commit", "--no-ff", theirs.stdout.trim()]);
+      if (parents === 2) yield* merge;
+      yield* TestClock.setTime(capturedAt);
+      if (snapshot !== "full") {
+        const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+        if (snapshot === "late clean") yield* TestClock.setTime(capturedAt + 60_000);
+        yield* driver.checkpoints.captureHeadCheckpoint({
+          cwd,
+          checkpointRef,
+          head,
+          ...(snapshot === "late clean" ? { seenAt: capturedAt } : {}),
+        });
+      } else {
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+      }
+      if (parents === 1) yield* merge;
+      if (snapshot !== "full") {
+        // Within the checkpoint's second.
+        const mergedAt = (capturedAt + 200) / 1000;
+        yield* fs.utimes(`${cwd}/.git/MERGE_HEAD`, mergedAt, mergedAt);
+      }
+
+      assert.isTrue(yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef }));
+      yield* driver.checkpoints.endNewerMerge({ cwd, checkpointRef });
+
+      yield* git(["commit", "-q", "--allow-empty", "-m", "next"]);
+      const commit = (yield* git(["log", "-1", "--format=%P"])).stdout.trim();
+      assert.lengthOf(commit.split(" "), parents);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

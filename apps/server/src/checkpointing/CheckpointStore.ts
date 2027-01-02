@@ -27,7 +27,7 @@ export interface CaptureHeadCheckpointInput {
   /** A commit `resolveCleanHead` returned for this folder. */
   readonly head: string;
   /**
-   * When the folder was seen clean, in epoch seconds, if that was earlier than now. Commits made
+   * When the folder was seen clean, in epoch milliseconds, if that was earlier than now. Commits made
    * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
    */
   readonly seenAt?: number;
@@ -123,6 +123,10 @@ export class CheckpointStore extends Context.Service<
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
     readonly saveIndex: VcsCheckpointOps["saveIndex"];
+
+    readonly endNewerMerge: (
+      input: Omit<RestoreCheckpointInput, "fallbackToHead">,
+    ) => Effect.Effect<void, CheckpointStoreError>;
 
     readonly diffCheckpoints: (
       input: DiffCheckpointsInput,
@@ -265,6 +269,13 @@ export const make = Effect.gen(function* () {
     Effect.orElseSucceed(() => Effect.void),
   );
 
+  const endNewerMerge: CheckpointStore["Service"]["endNewerMerge"] = Effect.fn(
+    "CheckpointStore.endNewerMerge",
+  )(function* (input) {
+    const checkpoints = yield* resolveCheckpoints(input.cwd);
+    yield* checkpoints.endNewerMerge(input);
+  });
+
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
     "diffCheckpoints",
   )(function* (input) {
@@ -308,6 +319,7 @@ export const make = Effect.gen(function* () {
     isIndexLocked,
     restoreCheckpoint,
     saveIndex,
+    endNewerMerge,
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,

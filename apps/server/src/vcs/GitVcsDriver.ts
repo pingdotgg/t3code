@@ -1416,6 +1416,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const longPaths = hostPlatform === "win32" ? ["-c", "core.longpaths=true"] : [];
   // Folders where staging has failed on a file named NUL; only they pay for its exclusion.
   const nulFileFolders = new Set<string>();
+  // Submodules whose files a parent's restore wrote last, so its checkpoint decides on their merge.
+  const restoredWithParent = new Set<string>();
   // As an ignore rule, clean also passes over the file inside a folder it would otherwise remove.
   const keepDeviceFiles = hostPlatform === "win32" ? ["-e", "[nN][uU][lL]"] : [];
 
@@ -2206,6 +2208,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     readonly tree: string;
     readonly head: string;
     readonly checkedAt: number;
+    readonly mergedSince: boolean;
   }
 
   /**
@@ -2234,12 +2237,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           `${from}^{commit}`,
           `${from}^{tree}`,
           `${from}^1`,
+          "MERGE_HEAD",
         ],
         allowNonZeroExit: true,
       });
+      // Outside a merge Git prints the name MERGE_HEAD back and fails; every line before it is
+      // there only when the rest resolved.
       // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
       const lines = resolved.stdout.split("\n");
-      if (resolved.exitCode !== 0 || lines.length !== 8) return null;
+      if (lines.length !== 9) return null;
       const [
         gitCommonDir = "",
         userIndexPath = "",
@@ -2248,6 +2254,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         commit = "",
         tree = "",
         head = "",
+        mergeHead = "",
       ] = lines;
       // A capture keeps no index for an ignored folder; one left from before must not be read.
       if (yield* isWorkspaceIgnored(input.cwd, prefix)) return null;
@@ -2293,7 +2300,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           found.push(...nested);
         }
       }
-      found.push({ cwd: input.cwd, commit, tree, head, checkedAt });
+      const mergedSince =
+        mergeHead !== "MERGE_HEAD" &&
+        (yield* mergeStartedAfter(
+          operation,
+          input.cwd,
+          from,
+          path.join(path.dirname(userIndexPath), "MERGE_HEAD"),
+        ));
+      found.push({ cwd: input.cwd, commit, tree, head, checkedAt, mergedSince });
       return found;
     },
   );
@@ -3720,7 +3735,12 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
 
   // Without the exact time, the start of the second, so that a later change always counts as newer.
-  const readCapturedAt = (operation: string, cwd: string, checkpointRef: string) =>
+  const readCapturedAt = (
+    operation: string,
+    cwd: string,
+    checkpointRef: string,
+    inexactMillis = "000",
+  ) =>
     execute({
       operation,
       cwd,
@@ -3734,9 +3754,27 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
     }).pipe(
       Effect.map(({ stdout }) =>
-        Number(CAPTURED_AT_TRAILER_PATTERN.exec(stdout)?.[1] ?? `${stdout.split("\n", 1)[0]}000`),
+        Number(
+          CAPTURED_AT_TRAILER_PATTERN.exec(stdout)?.[1] ??
+            `${stdout.split("\n", 1)[0]}${inexactMillis}`,
+        ),
       ),
     );
+
+  const mergeStartedAfter = Effect.fnUntraced(function* (
+    operation: string,
+    cwd: string,
+    checkpointRef: string,
+    mergeHeadPath: string,
+  ) {
+    const startedAt = yield* fileSystem.stat(mergeHeadPath).pipe(
+      Effect.map(({ mtime }) => Option.getOrUndefined(mtime)?.getTime()),
+      Effect.orElseSucceed(() => undefined),
+    );
+    if (startedAt === undefined) return false;
+    // Without the exact time, a merge from the checkpoint's second may be older, so it is kept.
+    return startedAt > (yield* readCapturedAt(operation, cwd, checkpointRef, "999"));
+  });
 
   /**
    * Git converts line endings when it writes, so a restore would change files nobody touched. With
@@ -3995,9 +4033,10 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     captureHeadCheckpoint: Effect.fn("GitVcsDriver.checkpoints.captureHeadCheckpoint")(
       function* (input) {
         const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+        const capturedAt = input.seenAt ?? (yield* Clock.currentTimeMillis);
         // Where HEAD's reflog stood when the folder was seen: the next capture needs the mark to
         // tell a branch switch. Later moves in that same second count only if they end on `head`.
-        const seenAt = input.seenAt;
+        const seenAt = input.seenAt === undefined ? undefined : Math.floor(input.seenAt / 1000);
         const headMoves = (yield* readHeadMoves(input.cwd)).filter(
           (move) => seenAt === undefined || Number(move.at) <= seenAt,
         );
@@ -4016,14 +4055,16 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             "-p",
             input.head,
             "-m",
-            `t3 checkpoint ref=${input.checkpointRef}${
-              headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-            }`,
+            [
+              `t3 checkpoint ref=${input.checkpointRef}\n`,
+              `${CAPTURED_AT_TRAILER}: ${capturedAt}`,
+              ...(headMark === undefined ? [] : [`${HEAD_MARK_TRAILER}: ${headMark}`]),
+            ].join("\n"),
           ],
           env:
-            input.seenAt === undefined
+            seenAt === undefined
               ? checkpointIdentity
-              : { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${input.seenAt} +0000` },
+              : { ...checkpointIdentity, GIT_COMMITTER_DATE: `@${seenAt} +0000` },
         });
         yield* execute({
           operation,
@@ -4096,7 +4137,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
     )(function* (input) {
       const unchanged = yield* findUnchangedCheckpoints(input);
-      if (unchanged === null) return false;
+      // A copy would carry a time from before the merge, and endNewerMerge would end it.
+      if (unchanged === null || unchanged.some(({ mergedSince }) => mergedSince)) return false;
       for (const { cwd, commit } of unchanged) {
         yield* execute({
           operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
@@ -4248,6 +4290,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
+      restoredWithParent.delete(input.cwd);
       const excludeKey = (input.excludePaths ?? []).join("\0");
       const rawPrepared =
         input.prepared === undefined ? undefined : preparedRestores.get(input.prepared);
@@ -4354,6 +4397,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                     fallbackToHead: false,
                   })
                   .pipe(
+                    Effect.tap((restored) =>
+                      Effect.sync(() => {
+                        if (restored) restoredWithParent.add(cwd);
+                      }),
+                    ),
                     Effect.catch((cause) =>
                       Effect.logWarning("submodule checkpoint restore failed", { cwd, cause }),
                     ),
@@ -4857,6 +4905,48 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         ),
     ),
+
+    endNewerMerge: Effect.fn("GitVcsDriver.checkpoints.endNewerMerge")(function* (input) {
+      const operation = "GitVcsDriver.checkpoints.endNewerMerge";
+      const mergeHead = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: ["rev-parse", "--git-path", "MERGE_HEAD"],
+      });
+      const mergeHeadPath = path.resolve(
+        yield* realPathOrSelf(input.cwd),
+        mergeHead.stdout.replace(/\r?\n$/, ""),
+      );
+      if (yield* mergeStartedAfter(operation, input.cwd, input.checkpointRef, mergeHeadPath)) {
+        // Unlike `--abort`, leaves the files alone and keeps an autostash in the stash list.
+        yield* execute({ operation, cwd: input.cwd, args: ["merge", "--quit"] });
+      }
+      if (!(yield* hasGitlinks(input.cwd))) return;
+      // Others failed to restore, have no such ref, or were restored after from their own checkpoint.
+      yield* listSubmodules(input.cwd).pipe(
+        Effect.flatMap((submodules) =>
+          Effect.forEach(
+            submodules.filter((cwd) => restoredWithParent.delete(cwd)),
+            (cwd) =>
+              checkpoints.endNewerMerge({ cwd, checkpointRef: input.checkpointRef }).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not end a submodule's merge after a rewind", {
+                    cwd,
+                    cause,
+                  }),
+                ),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not end submodule merges after a rewind", {
+            cwd: input.cwd,
+            cause,
+          }),
+        ),
+      );
+    }),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";

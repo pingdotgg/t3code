@@ -51,7 +51,7 @@ export interface VcsCaptureHeadCheckpointInput {
   /** A commit `resolveCleanHead` returned for this folder. */
   readonly head: string;
   /**
-   * When the folder was seen clean, in epoch seconds, if that was earlier than now. Commits made
+   * When the folder was seen clean, in epoch milliseconds, if that was earlier than now. Commits made
    * after a checkpoint count as the turn's own work, so a late snapshot must not postdate them.
    */
   readonly seenAt?: number;
@@ -180,6 +180,13 @@ export interface VcsCheckpointOps {
    * The returned effect puts the copies back; an index it cannot copy or put back is left alone.
    */
   readonly saveIndex: (cwd: string) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
+  /**
+   * Ends a merge started after the checkpoint, in the folder's repository or a populated submodule.
+   * Restored files lack what it brought in, so the next commit would record that as merged.
+   */
+  readonly endNewerMerge: (
+    input: Pick<VcsRestoreCheckpointInput, "cwd" | "checkpointRef">,
+  ) => Effect.Effect<void, VcsError>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (
     input: VcsListAuthoredPathsInput,

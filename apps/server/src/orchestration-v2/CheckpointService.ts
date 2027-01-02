@@ -605,7 +605,7 @@ export const layer: Layer.Layer<
       {
         readonly ordinal: number;
         readonly cleanHead: string | null;
-        /** Epoch seconds. */
+        /** Epoch milliseconds. */
         readonly seenAt: number;
       }
     >();
@@ -613,7 +613,7 @@ export const layer: Layer.Layer<
       scopeId: CheckpointScopeId,
       state: { readonly ordinal: number; readonly cleanHead: string | null },
     ) {
-      const seenAt = Math.floor((yield* Clock.currentTimeMillis) / 1000);
+      const seenAt = yield* Clock.currentTimeMillis;
       repositoryStates.set(scopeId, { ...state, seenAt });
     });
 
@@ -1320,6 +1320,21 @@ export const layer: Layer.Layer<
             ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
           { concurrency: restoreConcurrency, discard: true },
         ).pipe(
+          // Only once every folder is restored: a failed rewind cannot start a merge again.
+          Effect.tap(() =>
+            Effect.forEach(
+              input.targets,
+              (target) =>
+                withWorkspaceLock(
+                  target.scope.cwd,
+                  checkpointStore.endNewerMerge({
+                    cwd: target.scope.cwd,
+                    checkpointRef: target.checkpoint.ref,
+                  }),
+                ).pipe(Effect.catch((cause) => Effect.flip(restoreTargetFailed(target, cause)))),
+              { discard: true },
+            ).pipe(Effect.uninterruptible),
+          ),
           Effect.tap(() => Effect.sync(() => preRewindRefs.push(...olderRefs))),
           Effect.onError(() =>
             Effect.forEach(

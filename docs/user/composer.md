@@ -31,7 +31,7 @@ On web and desktop, `Cmd/Ctrl+S` stashes a draft after uploads finish. Press it 
 
 ## Edit an earlier prompt
 
-Choose **Edit from here** on web or desktop. **Revert and keep changes** rewinds the conversation and preserves files. **Revert files too** restores the checkpoint, **discarding your own later edits**. It requires an unshared worktree. Rewind needs provider support and can't undo external actions.
+Choose **Edit from here** on web or desktop. **Revert and keep changes** rewinds the conversation and preserves files. **Revert files too** restores the checkpoint, **discarding your own later edits**, and ends a merge started since then. It requires an unshared worktree. Rewind needs provider support and can't undo external actions.
 
 ## Commands and skills
 
