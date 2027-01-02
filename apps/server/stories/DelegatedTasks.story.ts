@@ -555,6 +555,30 @@ describe("Regressions: Delegated Completion & Restart Recovery", () => {
     providers: { codex: { driver: "codex", reportsSteerAcceptance: true } },
   });
 
+  it.effect(
+    "[#71799] a cancelled task's unread notice is sent again after its thread is deleted",
+    () => {
+      const parent = Thread.ref("unread-deleted-parent");
+      const child = Thread.ref("unread-deleted-child");
+      return receiptStory(
+        Story.runningTurn(parent, "delegate a review"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.when(Thread.delete(child)),
+        Story.call(Provider.interruptTurn, { threadId: child }),
+        Story.succeed(Provider.interruptTurn),
+        Story.call(Provider.unloadThread, { threadId: child }),
+        Story.succeed(Provider.unloadThread),
+        Story.call(Provider.steerTurn, { threadId: parent, text: /cancelled/ }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.turnStarts(parent, /cancelled/),
+        Story.emit(Provider.turnCompleted(parent)),
+        Story.runs(parent, ["completed", "completed"]),
+      );
+    },
+  );
+
   it.effect.each([
     { before: "nothing else" },
     { before: "the provider dropping it" },
