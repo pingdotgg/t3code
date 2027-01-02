@@ -759,8 +759,11 @@ const NO_FAMILY_MOUNT_ATOM = Atom.make(null);
 
 const threadNeedsFamilyAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
-  return Atom.make((get) =>
-    hasSettledDelegatedChild(get(environmentThreadDetails.threadOutlineAtom(ref))?.projection),
+  return Atom.make(
+    (get) =>
+      hasSettledDelegatedChild(get(environmentThreadDetails.threadOutlineAtom(ref))?.projection) ||
+      // The subagents of turns that are not loaded are known only from their shells.
+      get(environmentThreadDetails.historyAtom(ref)).hasMoreHistory,
   ).pipe(Atom.withLabel(`web-thread-subagents-needs-family:${key}`));
 });
 
