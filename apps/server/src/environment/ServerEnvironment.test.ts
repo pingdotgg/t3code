@@ -257,6 +257,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
         expect(notKept._tag).toBe("Failure");
         expect(yield* fileSystem.readFileString(serverConfig.environmentIdPath)).toBe(damaged);
         expect(yield* fileSystem.exists(`${serverConfig.environmentIdPath}.damaged`)).toBe(false);
+
+        yield* fileSystem.writeFileString(
+          `${serverConfig.environmentIdPath}.damaged`,
+          "kept earlier",
+        );
+        expect(yield* start(fileSystem)).toMatch(/^[0-9a-f-]{36}$/);
+        expect(yield* fileSystem.readFileString(`${serverConfig.environmentIdPath}.damaged`)).toBe(
+          "kept earlier",
+        );
       }),
   );
   it.effect.each([
@@ -332,6 +341,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       expect(first).toMatch(/^[0-9a-f-]{36}$/);
       expect(first).toBe(second);
       expect(persisted.trim()).toBe(first);
+      expect(yield* fileSystem.exists(`${serverConfig.environmentIdPath}.damaged`)).toBe(
+        content !== undefined,
+      );
       if (content !== undefined) {
         expect(yield* fileSystem.readFileString(`${serverConfig.environmentIdPath}.damaged`)).toBe(
           content,

@@ -42,6 +42,7 @@ export const getHostEnvironmentId = makeIpcMethod({
     const contents = yield* fileSystem
       .readFileString(environment.path.join(environment.stateDir, "environment-id"))
       .pipe(Effect.orElseSucceed(() => ""));
-    return contents.trim() || null;
+    // The server replaces a file that lost its ID to a power cut, so NULs are not one.
+    return contents.replaceAll("\0", "").trim() === "" ? null : contents.trim();
   }),
 });
