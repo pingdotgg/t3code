@@ -250,7 +250,11 @@ const make = Effect.gen(function* () {
         }
       }
     }
-    const outcomes = scanner.recentThreads(project.workspaceRoot, completedSources);
+    const outcomes = scanner.recentThreads(
+      project.workspaceRoot,
+      completedSources,
+      input.providerInstanceIds,
+    );
     const importedThreadIds = new Set<ThreadId>();
     let importedCount = 0;
     let skippedCount = 0;
@@ -518,10 +522,14 @@ const make = Effect.gen(function* () {
             ),
             providerThreadEvent(threadId, providerThread),
           ];
+          const unlessNativeThreadOwned = {
+            ...providerThread,
+            sharedInstanceIds: outcome.sharedInstanceIds,
+          };
           // A deleted thread comes back as its transcript alone. Finish its purge, then create
           // it again in the tombstone: clients reload a thread whose replay holds a creation.
           const committed = Option.isNone(existing)
-            ? yield* eventSink.write({ unlessNativeThreadOwned: providerThread, events })
+            ? yield* eventSink.write({ unlessNativeThreadOwned, events })
             : yield* threadCommands.withLock(
                 threadId,
                 Effect.gen(function* () {
@@ -538,7 +546,7 @@ const make = Effect.gen(function* () {
                   }
                   // The tombstone keeps the first import's creation event, and its id with it.
                   return yield* eventSink.write({
-                    unlessNativeThreadOwned: providerThread,
+                    unlessNativeThreadOwned,
                     events: yield* Effect.forEach(events, (event) =>
                       Effect.map(idAllocator.allocate.event({ threadId }), (id) => ({
                         ...event,

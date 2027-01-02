@@ -1434,6 +1434,86 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect(
+      "gives shared history to the picked instance and keeps earlier imports in place",
+      () =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+          yield* TestClock.setTime(nowMs);
+          const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+          const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+          const workspace = yield* makeTempDir("t3code-workspace-");
+          const overlay = ProviderInstanceId.make("codex");
+          const subscription = ProviderInstanceId.make("codex-subscription");
+          const filePath = path.join(codexHomePath, "sessions/2026/08/24/rollout-shared.jsonl");
+          yield* writeTranscript({
+            filePath,
+            contents: [
+              encodeTranscriptRecord({
+                type: "session_meta",
+                payload: { id: "shared-session", cwd: workspace },
+              }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: "Use my subscription" },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs,
+          });
+
+          yield* Effect.gen(function* () {
+            const scanner = yield* AgentSessionScanner.AgentSessionScanner;
+            expect((yield* scanner.scan).sharedHistories).toEqual([
+              { provider: "codex", providerInstanceIds: [subscription, overlay] },
+            ]);
+            const importWith = (
+              completed: ReadonlyArray<AgentSessionImportSource>,
+              picked: ReadonlyArray<ProviderInstanceId>,
+            ) =>
+              scanner.recentThreads(workspace, completed, picked).pipe(
+                Stream.runCollect,
+                Effect.map((outcomes) => Array.from(outcomes)),
+              );
+
+            const [picked] = yield* importWith([], [overlay]);
+            if (picked?._tag !== "Importable") throw new Error("Expected an importable thread");
+            expect(picked.thread.providerInstanceId).toBe(overlay);
+            expect(picked.source.providerInstanceId).toBe(overlay);
+
+            expect(yield* importWith([picked.source], [subscription])).toEqual([
+              { _tag: "AlreadyImported", source: picked.source },
+            ]);
+            // The transcript grew since that import.
+            const [changed] = yield* importWith([{ ...picked.source, size: 1 }], [subscription]);
+            expect(changed).toMatchObject({
+              _tag: "Importable",
+              source: { providerInstanceId: overlay },
+            });
+          }).pipe(
+            Effect.provide(
+              layerScannerTest({
+                claudeHomePath,
+                codexHomePath,
+                providerInstances: {
+                  [overlay]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: {
+                      homePath: codexHomePath,
+                      shadowHomePath: yield* makeTempDir("t3code-codex-api-key-"),
+                    },
+                  },
+                  [subscription]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: codexHomePath },
+                  },
+                },
+              }),
+            ),
+          );
+        }),
+    );
+
     it.effect("imports Codex chats moved from a scratch folder into a Codex project", () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;

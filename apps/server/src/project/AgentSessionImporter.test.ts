@@ -102,6 +102,7 @@ function candidate(
         { role: "assistant" as const, text: "Fixed", createdAt: timestamp },
       ],
     },
+    sharedInstanceIds: [providerInstanceId],
     worktree: null as { path: string; branch: string | null } | null,
   } satisfies AgentSessionScanner.AgentSessionRecentThread;
 }
@@ -688,6 +689,52 @@ it.effect("re-import brings back a deleted import thread with its continued tran
       messages: ["Fix it", "Fixed", "Continue in the terminal", "Continued in the terminal"],
     });
   }).pipe(Effect.scoped, Effect.provide(persistence)),
+);
+
+it.effect(
+  "shared history is not imported over a sibling's thread unless its import was deleted",
+  () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const sibling = {
+        ...CODEX_MODEL_SELECTION,
+        instanceId: ProviderInstanceId.make("codex-work"),
+      };
+      const underSibling = (session: string) => ({
+        ...candidate(sibling, session),
+        sharedInstanceIds: [sibling.instanceId, CODEX_MODEL_SELECTION.instanceId],
+      });
+      const deletedImport = candidate(CODEX_MODEL_SELECTION, "shared-deleted-import");
+      yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "shared-native"));
+      yield* seedOwner(candidate(CODEX_MODEL_SELECTION, "shared-native-deleted"), "deleted");
+      yield* (yield* makeImporter([deletedImport])).run;
+      const { thread } = yield* projections.getThreadRecords(importId(deletedImport), []);
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`${thread.id}:deleted`),
+            type: "thread.deleted",
+            threadId: thread.id,
+            providerInstanceId: thread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...thread, deletedAt: now, updatedAt: now },
+          },
+        ],
+      });
+
+      const importer = yield* makeImporter([
+        underSibling("shared-native"),
+        underSibling("shared-native-deleted"),
+        underSibling("shared-deleted-import"),
+      ]);
+      expect(yield* importer.run).toEqual({ importedCount: 1, skippedCount: 0 });
+      const restored = yield* projections.getThreadRecords(
+        importId(underSibling("shared-deleted-import")),
+        [],
+      );
+      expect(restored.thread.modelSelection.instanceId).toBe(sibling.instanceId);
+    }).pipe(Effect.scoped, Effect.provide(persistence)),
 );
 
 it.effect("re-imports a T3-created session after removing its project and finishing teardown", () =>

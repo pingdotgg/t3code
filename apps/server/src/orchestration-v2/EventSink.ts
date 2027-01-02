@@ -121,6 +121,14 @@ type RunField = "delegatedCompletion" | "delegatedTaskId";
 /** Commands change these fields of runs whose provider can write the rest at the same time. */
 export type RunFieldUpdates = ReadonlyMap<RunId, RunField>;
 
+type NativeThreadClaim = Pick<
+  OrchestrationV2ProviderThread,
+  "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
+> & {
+  /** Every instance that reads the same native sessions. Defaults to the claiming instance. */
+  readonly sharedInstanceIds?: ReadonlyArray<OrchestrationV2ProviderThread["providerInstanceId"]>;
+};
+
 export interface EventSinkV2Shape {
   readonly flushProviderEvents: (
     threadIds: ReadonlyArray<ThreadId>,
@@ -143,10 +151,7 @@ export interface EventSinkV2Shape {
     /** Every event was just decoded with the domain schema, so the store may skip encoding it again. */
     readonly decoded?: boolean;
     /** Return no events if another thread owns this native session at commit time. */
-    readonly unlessNativeThreadOwned?: Pick<
-      OrchestrationV2ProviderThread,
-      "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
-    >;
+    readonly unlessNativeThreadOwned?: NativeThreadClaim;
     /** Return no events unless this holds at commit time. */
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingRequestCancellations?: boolean;
@@ -164,10 +169,7 @@ export interface EventSinkV2Shape {
     readonly updateDelegatedCompletionOnly?: boolean;
     /** Each provider-thread.updated keeps the stored row's contextUsage. */
     readonly keepStoredContextUsage?: boolean;
-    readonly unlessNativeThreadOwned?: Pick<
-      OrchestrationV2ProviderThread,
-      "driver" | "providerInstanceId" | "appThreadId" | "nativeThreadRef"
-    >;
+    readonly unlessNativeThreadOwned?: NativeThreadClaim;
     readonly onlyIf?: Effect.Effect<boolean>;
     readonly guardPendingRequestCancellations?: boolean;
     readonly commandId?: CommandId;
@@ -1311,7 +1313,7 @@ const layerBase: Layer.Layer<
               SELECT 1
               FROM orchestration_v2_projection_provider_threads AS owner
               WHERE driver = ${imported.driver}
-                AND provider_instance_id = ${imported.providerInstanceId}
+                AND provider_instance_id IN ${sql.in(imported.sharedInstanceIds ?? [imported.providerInstanceId])}
                 AND thread_id IS NOT ${imported.appThreadId}
                 AND (
                   CASE
@@ -1320,11 +1322,19 @@ const layerBase: Layer.Layer<
                 ) = ${imported.nativeThreadRef.nativeId}
                 -- An individually deleted thread still owns its session. After project removal
                 -- a new import can claim it once the old provider has finished detaching.
+                -- So can an import under another instance that shares the history of a deleted import.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads AS thread
                   JOIN projection_projects AS project ON project.project_id = thread.project_id
                   WHERE thread.thread_id = owner.thread_id
-                    AND thread.deleted_at IS NOT NULL AND project.deleted_at IS NOT NULL
+                    AND thread.deleted_at IS NOT NULL
+                    AND (
+                      project.deleted_at IS NOT NULL
+                      OR (
+                        thread.thread_id GLOB 'import:*'
+                        AND owner.provider_instance_id <> ${imported.providerInstanceId}
+                      )
+                    )
                     AND NOT EXISTS (
                       SELECT 1 FROM orchestration_v2_effect_outbox AS job
                       WHERE job.thread_id = thread.thread_id

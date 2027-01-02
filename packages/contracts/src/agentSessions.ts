@@ -41,8 +41,17 @@ export const AgentSessionProjectCandidate = Schema.Struct({
 });
 export type AgentSessionProjectCandidate = typeof AgentSessionProjectCandidate.Type;
 
+/** A history folder that several enabled instances use, so its conversations could go to any of them. */
+export const AgentSessionSharedHistory = Schema.Struct({
+  provider: AgentSessionSource,
+  // The first one gets the conversations unless the import names another.
+  providerInstanceIds: Schema.Array(ProviderInstanceId),
+});
+export type AgentSessionSharedHistory = typeof AgentSessionSharedHistory.Type;
+
 export const AgentSessionScanResult = Schema.Struct({
   candidates: Schema.Array(AgentSessionProjectCandidate),
+  sharedHistories: Schema.optional(Schema.Array(AgentSessionSharedHistory)),
   scannedAt: IsoDateTime,
   truncated: Schema.optional(Schema.Boolean),
 });
@@ -51,6 +60,8 @@ export type AgentSessionScanResult = typeof AgentSessionScanResult.Type;
 export const AgentSessionImportInput = Schema.Struct({
   projectId: ProjectId,
   expectedWorkspaceRoot: Schema.optional(TrimmedNonEmptyString),
+  // The instances picked for shared history folders, at most one per folder.
+  providerInstanceIds: Schema.optional(Schema.Array(ProviderInstanceId)),
 });
 export type AgentSessionImportInput = typeof AgentSessionImportInput.Type;
 

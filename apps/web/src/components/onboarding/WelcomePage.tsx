@@ -2,6 +2,7 @@ import { useAuth } from "@clerk/react";
 import { useAtomValue } from "@effect/atom-react";
 import {
   type AgentSessionProjectCandidate,
+  type AgentSessionSharedHistory,
   AgentSessionSource,
 } from "@t3tools/contracts/agentSessions";
 import {
@@ -34,6 +35,10 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import {
+  pickSharedHistoryOwner,
+  resolveSharedHistoryOwners,
+} from "@t3tools/client-runtime/shared-history-owners";
 import { Link, useBlocker } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -124,6 +129,7 @@ import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { QRCodeSvg } from "../ui/qr-code";
 import { ScrollArea } from "../ui/scroll-area";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -1083,6 +1089,8 @@ function ProjectsSection({
     selected,
     selectedKeys,
     setSelectedKeys,
+    sharedHistories,
+    setHistoryOwner,
     visibleImportError,
   } = projectImport;
   if (scan === undefined) return null;
@@ -1188,6 +1196,21 @@ function ProjectsSection({
           </Button>
         ) : null}
       </div>
+      {canWrite
+        ? sharedHistories
+            .filter(({ provider }) =>
+              selected.some((candidate) => candidate.sources.includes(provider)),
+            )
+            .map((history) => (
+              <SharedHistoryOwner
+                key={history.providerInstanceIds.join()}
+                environmentId={environmentId}
+                history={history}
+                disabled={isImporting}
+                onOwnerChange={(instanceId) => setHistoryOwner(history, instanceId)}
+              />
+            ))
+        : null}
       {reviewing && canWrite ? (
         // The negative margin lines the list's checkboxes up with the one above it.
         <fieldset className="-mx-1.5 mt-1 min-w-0" disabled={isImporting}>
@@ -1249,6 +1272,53 @@ function ProjectsSection({
         <p className="pt-1 pl-8 text-sm text-destructive">{m(visibleImportError)}</p>
       ) : null}
     </WelcomeSection>
+  );
+}
+
+/** Picks which of the instances that share a history folder gets its threads. */
+function SharedHistoryOwner({
+  environmentId,
+  history,
+  disabled,
+  onOwnerChange,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly history: AgentSessionSharedHistory & { readonly owner: ProviderInstanceId };
+  readonly disabled: boolean;
+  readonly onOwnerChange: (instanceId: ProviderInstanceId) => void;
+}) {
+  const gt = useGT();
+  const providers = useAtomValue(environmentProvidersIgnoringCheckedAtAtom(environmentId));
+  const nameOf = (instanceId: ProviderInstanceId) =>
+    agentName(
+      providers?.find((provider) => provider.instanceId === instanceId) ?? {
+        instanceId,
+        driver: ProviderDriverKind.make(history.provider),
+      },
+    );
+  const label = gt`Import ${{ agent: IMPORT_SOURCE_NAMES[history.provider] }} threads into`;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1 pl-8">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <Select
+        value={history.owner}
+        disabled={disabled}
+        onValueChange={(instanceId) => {
+          if (instanceId !== null) onOwnerChange(instanceId);
+        }}
+      >
+        <SelectTrigger size="xs" className="w-48" aria-label={label}>
+          <SelectValue>{nameOf(history.owner)}</SelectValue>
+        </SelectTrigger>
+        <SelectPopup align="end" alignItemWithTrigger={false}>
+          {history.providerInstanceIds.map((instanceId) => (
+            <SelectItem key={instanceId} value={instanceId}>
+              {nameOf(instanceId)}
+            </SelectItem>
+          ))}
+        </SelectPopup>
+      </Select>
+    </div>
   );
 }
 
@@ -1729,6 +1799,19 @@ function useProjectImport({
       knownKeys: candidates.map((candidate) => candidate.key),
       keys: [...keys],
       optedOut,
+      providerInstanceIds: importSelection?.providerInstanceIds,
+    });
+  const pickedOwners = importSelection?.providerInstanceIds ?? [];
+  const sharedHistories = resolveSharedHistoryOwners(
+    scans.flatMap((scan) => scan.data?.sharedHistories ?? []),
+    pickedOwners,
+  );
+  const setHistoryOwner = (history: AgentSessionSharedHistory, owner: ProviderInstanceId) =>
+    onImportSelectionChange({
+      knownKeys: candidates.map((candidate) => candidate.key),
+      keys: [...selectedKeys],
+      optedOut: importSelection?.optedOut ?? false,
+      providerInstanceIds: pickSharedHistoryOwner(pickedOwners, history, owner),
     });
 
   const canWrite = scans.every((scan) => writableEnvironments.has(scan.environmentId));
@@ -1850,7 +1933,13 @@ function useProjectImport({
         }
         const threadImportResult = await importThreads({
           environmentId,
-          input: { projectId, expectedWorkspaceRoot: candidate.path },
+          input: {
+            projectId,
+            expectedWorkspaceRoot: candidate.path,
+            ...(sharedHistories.length > 0
+              ? { providerInstanceIds: sharedHistories.map(({ owner }) => owner) }
+              : {}),
+          },
         });
         if (importGeneration !== importGenerationRef.current) return false;
         if (threadImportResult._tag === "Success") {
@@ -1932,6 +2021,8 @@ function useProjectImport({
     selected,
     selectedKeys,
     setSelectedKeys,
+    sharedHistories,
+    setHistoryOwner,
     visibleImportError,
     runImport,
     finishAfterImport,

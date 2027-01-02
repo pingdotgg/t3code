@@ -45,6 +45,7 @@
     "./thread-row-layout": "./src/threadRowLayout.ts",
     "./thread-row-preview-threads": "./src/threadRowPreviewThreads.ts",
     "./saved-views": "./src/savedViews.ts",
+    "./shared-history-owners": "./src/sharedHistoryOwners.ts",
     "./composerThreadItems": "./src/composerThreadItems.ts",
     "./keybinding-issues": "./src/keybindingIssues.ts",
     "./keybinding-when": "./src/keybindingWhen.ts",

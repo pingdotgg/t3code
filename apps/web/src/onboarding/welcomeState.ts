@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 
 /**
@@ -11,6 +12,8 @@ export const WelcomeImportSelection = Schema.Struct({
   keys: Schema.Array(Schema.String),
   // Unchecking the main box also leaves out projects found later, until it is checked again.
   optedOut: Schema.Boolean,
+  // The instances picked to get the threads of history folders that several instances share.
+  providerInstanceIds: Schema.optional(Schema.Array(ProviderInstanceId)),
 });
 export type WelcomeImportSelection = typeof WelcomeImportSelection.Type;
 

@@ -319,6 +319,8 @@ export type AgentSessionRecentThread =
       readonly _tag: "Importable";
       readonly thread: AgentSessionThread;
       readonly source: AgentSessionImportSource;
+      /** Every enabled instance that uses the history folder, and so may already own the session. */
+      readonly sharedInstanceIds: ReadonlyArray<ProviderInstanceId>;
       /** The root's linked worktree the session ran in, or null when it ran in the root. */
       readonly worktree: { readonly path: string; readonly branch: string | null } | null;
     }
@@ -340,11 +342,18 @@ export class AgentSessionScanner extends Context.Service<
     readonly recentThreads: (
       workspaceRoot: string,
       completedSources?: ReadonlyArray<AgentSessionImportSource>,
+      preferredInstanceIds?: ReadonlyArray<ProviderInstanceId>,
     ) => Stream.Stream<AgentSessionRecentThread, AgentSessionScanError>;
   }
 >()("t3/project/AgentSessionScanner") {}
 
 type AgentSessionSource = AgentSessionProjectCandidate["sources"][number];
+
+interface HistoryHome {
+  readonly homePath: string;
+  /** Enabled instances that use this folder, the default owner of its conversations first. */
+  readonly instanceIds: readonly [ProviderInstanceId, ...Array<ProviderInstanceId>];
+}
 
 interface RawCandidate {
   readonly cwd: string;
@@ -2262,10 +2271,7 @@ export const make = Effect.gen(function* () {
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
-        (source === "codex"
-          ? undefined
-          : importedByFile.get(`${candidate.providerInstanceId}\0${candidate.filePath}`)
-        )?.find(
+        (source === "codex" ? undefined : importedByFile.get(candidate.filePath))?.find(
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, candidate.identity),
@@ -2309,10 +2315,7 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new AgentSessionScanError({ operation: "read-settings", cause })),
     );
 
-    const bySource = new Map<
-      AgentSessionSource,
-      Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
-    >();
+    const bySource = new Map<AgentSessionSource, ReadonlyArray<HistoryHome>>();
     for (const source of ["claudeAgent", "codex", "pi"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
@@ -2340,8 +2343,10 @@ export const make = Effect.gen(function* () {
         const rightDefault = right.instanceId === source ? 0 : 1;
         return leftDefault - rightDefault;
       });
-      const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
-      const seenHomes = new Set<string>();
+      const homes = new Map<
+        string,
+        { homePath: string; own: Array<ProviderInstanceId>; overlays: Array<ProviderInstanceId> }
+      >();
       for (const { instanceId, config: instance } of instances) {
         const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
           const configured = instance.environment?.findLast(
@@ -2351,6 +2356,7 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
+        let isOverlay = false;
         if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
@@ -2384,21 +2390,30 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Path.Path, path),
           );
           homePath = layout.sharedHomePath;
+          isOverlay = layout.mode === "authOverlay";
         }
 
         const homeKey = `${source}\0${yield* directoryIdentity(homePath)}`;
-        if (seenHomes.has(homeKey)) continue;
-        seenHomes.add(homeKey);
-        homes.push({ homePath, providerInstanceId: instanceId });
+        const home = homes.get(homeKey) ?? { homePath, own: [], overlays: [] };
+        homes.set(homeKey, home);
+        (isOverlay ? home.overlays : home.own).push(instanceId);
       }
 
-      bySource.set(source, homes);
+      // An overlay signs in from another folder, so an instance on the folder's own login goes first.
+      bySource.set(
+        source,
+        Array.from(homes.values()).flatMap(({ homePath, own, overlays }) => {
+          const instanceIds = [...own, ...overlays];
+          return Arr.isArrayNonEmpty(instanceIds) ? [{ homePath, instanceIds }] : [];
+        }),
+      );
     }
     return bySource;
   });
 
-  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* () {
-    const homesBySource = yield* resolveHomes();
+  const collectCandidates = Effect.fn("AgentSessionScanner.collectCandidates")(function* (
+    homesBySource: ReadonlyMap<AgentSessionSource, ReadonlyArray<HistoryHome>>,
+  ) {
     const runtimeRows = yield* runtimes
       .list()
       .pipe(
@@ -2413,12 +2428,12 @@ export const make = Effect.gen(function* () {
         const cwd = payload.value.cwd;
         return (payload.value.importedTranscripts ?? []).map((source) => ({ cwd, source }));
       }),
-      ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
+      ({ source }) => source.filePath,
     );
     // Sources share no budget or state, so their file I/O overlaps; results keep source order.
     const collectSource = Effect.fnUntraced(function* (
       source: AgentSessionSource,
-      homes: ReadonlyArray<{ homePath: string; providerInstanceId: ProviderInstanceId }>,
+      homes: ReadonlyArray<HistoryHome>,
     ) {
       let truncated = false;
       const transcriptCandidates: Array<TranscriptCandidate> = [];
@@ -2439,7 +2454,7 @@ export const make = Effect.gen(function* () {
         discovered.push(
           operationBudget === 0
             ? { transcripts: [], truncated: true, operationsUsed: 0 }
-            : yield* discover(home.homePath, home.providerInstanceId, operationBudget),
+            : yield* discover(home.homePath, home.instanceIds[0], operationBudget),
         );
       }
       // Budget that small homes left unused goes to the homes that ran out, which rescan with it.
@@ -2455,7 +2470,7 @@ export const make = Effect.gen(function* () {
           const home = homes[index]!;
           const before = discovered[index]!.operationsUsed;
           const extra = Math.ceil(unused / (starved.length - position));
-          const result = yield* discover(home.homePath, home.providerInstanceId, before + extra);
+          const result = yield* discover(home.homePath, home.instanceIds[0], before + extra);
           discovered[index] = result;
           unused -= result.operationsUsed - before;
         }
@@ -2501,8 +2516,17 @@ export const make = Effect.gen(function* () {
 
   const scan: AgentSessionScanner["Service"]["scan"] = Effect.gen(function* () {
     const { projects: importedProjects, roots: explicitRoots } = yield* listProjects();
-    cachedCandidates = yield* collectCandidates();
+    const homesBySource = yield* resolveHomes();
+    cachedCandidates = yield* collectCandidates(homesBySource);
     const { candidates: raw, truncated } = cachedCandidates;
+    const sharedHistories = Array.from(homesBySource).flatMap(([provider, homes]) =>
+      homes.flatMap(({ homePath, instanceIds }) =>
+        instanceIds.length > 1 &&
+        raw.some((candidate) => candidate.source === provider && candidate.homePath === homePath)
+          ? [{ provider, providerInstanceIds: instanceIds }]
+          : [],
+      ),
+    );
 
     const merged = new Map<
       string,
@@ -2593,6 +2617,7 @@ export const make = Effect.gen(function* () {
 
     return {
       candidates,
+      ...(sharedHistories.length > 0 ? { sharedHistories } : {}),
       scannedAt: DateTime.formatIso(yield* DateTime.now),
       ...(truncated ? { truncated: true } : {}),
     };
@@ -2601,6 +2626,7 @@ export const make = Effect.gen(function* () {
   const prepareRecentThreads = Effect.fn("AgentSessionScanner.prepareRecentThreads")(function* (
     workspaceRoot: string,
     completedSources: ReadonlyArray<AgentSessionImportSource>,
+    preferredInstanceIds: ReadonlyArray<ProviderInstanceId>,
   ) {
     const { roots: explicitRoots } = yield* listProjects();
     const root = path.resolve(expandHomePath(workspaceRoot, homeDir));
@@ -2616,23 +2642,16 @@ export const make = Effect.gen(function* () {
     const cutoffMs = nowMs - RECENT_THREAD_WINDOW_MS;
 
     // Imports recorded since a budget-truncated collection can free budget for transcripts it cut off.
-    const cached = cachedCandidates;
-    let candidates: RawCandidate[];
-    if (cached === null || cached.metadataTruncated) {
-      cachedCandidates = yield* collectCandidates();
-      candidates = cachedCandidates.candidates;
-    } else {
-      const homes = yield* resolveHomes();
-      candidates = cached.candidates.filter((candidate) =>
-        homes
-          .get(candidate.source)
-          ?.some(
-            (home) =>
-              home.providerInstanceId === candidate.providerInstanceId &&
-              home.homePath === candidate.homePath,
-          ),
-      );
+    const homesBySource = yield* resolveHomes();
+    if (cachedCandidates === null || cachedCandidates.metadataTruncated) {
+      cachedCandidates = yield* collectCandidates(homesBySource);
     }
+    const instanceIdsOf = (candidate: RawCandidate) =>
+      homesBySource.get(candidate.source)?.find((home) => home.homePath === candidate.homePath)
+        ?.instanceIds;
+    const candidates = cachedCandidates.candidates.filter(
+      (candidate) => instanceIdsOf(candidate) !== undefined,
+    );
 
     // The scan counts a linked worktree's sessions toward its main checkout, so import them with it.
     const candidateDirectories = candidates.flatMap((candidate) => {
@@ -2691,6 +2710,7 @@ export const make = Effect.gen(function* () {
 
     const eligibleTranscripts: Array<{
       readonly candidate: RawCandidate;
+      readonly instanceIds: HistoryHome["instanceIds"];
       readonly transcript: RawCandidate["transcripts"][number] & { readonly mtimeMs: number };
     }> = [];
     for (const candidate of candidates) {
@@ -2698,6 +2718,8 @@ export const make = Effect.gen(function* () {
       if (!path.isAbsolute(expanded)) continue;
       const resolved = path.resolve(expanded);
       if (!(yield* belongsToRoot(resolved))) continue;
+      const instanceIds = instanceIdsOf(candidate);
+      if (instanceIds === undefined) continue;
 
       for (const transcript of candidate.transcripts) {
         if (
@@ -2709,6 +2731,7 @@ export const make = Effect.gen(function* () {
         }
         eligibleTranscripts.push({
           candidate,
+          instanceIds,
           transcript: { ...transcript, mtimeMs: transcript.mtimeMs },
         });
       }
@@ -2718,10 +2741,7 @@ export const make = Effect.gen(function* () {
       compareTranscriptsNewestFirst(left.transcript, right.transcript),
     );
 
-    const completedByFile = Map.groupBy(
-      completedSources,
-      (source) => `${source.providerInstanceId}\0${source.filePath}`,
-    );
+    const completedByFile = Map.groupBy(completedSources, (source) => source.filePath);
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
     let bytesRemaining = MAX_IMPORT_BYTES;
@@ -2809,7 +2829,7 @@ export const make = Effect.gen(function* () {
       return prefixes.flat();
     });
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
-      Stream.mapEffect(({ candidate, transcript }) =>
+      Stream.mapEffect(({ candidate, instanceIds, transcript }) =>
         Effect.gen(function* () {
           // A rewind leaves the older rollouts on disk. Keep them for history_base,
           // but don't spend another import slot on a thread we've already read.
@@ -2819,10 +2839,10 @@ export const make = Effect.gen(function* () {
               return Option.none<AgentSessionRecentThread>();
             }
           }
-          const completed = completedByFile.get(
-            `${candidate.providerInstanceId}\0${transcript.filePath}`,
-          );
-          if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
+          const isCompletedHere = (source: AgentSessionImportSource) =>
+            source.provider === candidate.source && instanceIds.includes(source.providerInstanceId);
+          const completed = completedByFile.get(transcript.filePath)?.filter(isCompletedHere) ?? [];
+          if (completed.length === 0 && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
           const stats = yield* statOption(transcript.filePath);
@@ -2830,12 +2850,11 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "unreadable" });
           }
           const identity = transcriptIdentity(transcript.filePath, stats.value);
-          const completedSource = completed?.find(
-            (source) =>
-              source.provider === candidate.source && sameTranscriptIdentity(source, identity),
+          const completedSource = completed.find((source) =>
+            sameTranscriptIdentity(source, identity),
           );
           if (completedSource !== undefined) {
-            const sessionKey = `${completedSource.providerInstanceId}\0${completedSource.providerSessionId}`;
+            const sessionKey = `${candidate.providerInstanceId}\0${completedSource.providerSessionId}`;
             if (importedSessions.has(sessionKey)) return Option.none<AgentSessionRecentThread>();
             importedSessions.add(sessionKey);
             return Option.some<AgentSessionRecentThread>({
@@ -2937,22 +2956,35 @@ export const make = Effect.gen(function* () {
             savedTitle = names.get(parsedThread.providerSessionId);
           }
 
+          // A conversation imported before stays with its instance, or it would be imported twice.
+          const providerInstanceId =
+            completedSources.find(
+              (source) =>
+                source.providerSessionId === parsedThread.providerSessionId &&
+                isCompletedHere(source),
+            )?.providerInstanceId ??
+            instanceIds.find((instanceId) => preferredInstanceIds.includes(instanceId)) ??
+            instanceIds[0];
           const source: AgentSessionImportSource = {
             ...identity,
             provider: parsedThread.source,
-            providerInstanceId: parsedThread.providerInstanceId,
+            providerInstanceId,
             providerSessionId: parsedThread.providerSessionId,
           };
-          const sessionKey = `${parsedThread.providerInstanceId}\0${parsedThread.providerSessionId}`;
+          const sessionKey = `${candidate.providerInstanceId}\0${parsedThread.providerSessionId}`;
           if (importedSessions.has(sessionKey)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Duplicate", source });
           }
           importedSessions.add(sessionKey);
           return Option.some<AgentSessionRecentThread>({
             _tag: "Importable",
-            thread:
-              savedTitle === undefined ? parsedThread : { ...parsedThread, title: savedTitle },
+            thread: {
+              ...parsedThread,
+              providerInstanceId,
+              ...(savedTitle === undefined ? {} : { title: savedTitle }),
+            },
             source,
+            sharedInstanceIds: instanceIds,
             worktree,
           });
         }).pipe(importReadLock.withPermits(1)),
@@ -2965,7 +2997,8 @@ export const make = Effect.gen(function* () {
   const recentThreads: AgentSessionScanner["Service"]["recentThreads"] = (
     workspaceRoot,
     completedSources = [],
-  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources));
+    preferredInstanceIds = [],
+  ) => Stream.unwrap(prepareRecentThreads(workspaceRoot, completedSources, preferredInstanceIds));
 
   return AgentSessionScanner.of({ scan, recentThreads });
 });
