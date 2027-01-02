@@ -790,6 +790,7 @@ const make = Effect.gen(function* () {
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
     now: DateTime.Utc,
+    waitBriefly: boolean,
   ): Effect.fn.Return<PeerLinkSummary> {
     const expired = DateTime.isLessThanOrEqualTo(link.expiresAt, now);
     if (disabled !== undefined) {
@@ -805,8 +806,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
-    const wasSilent = silent.has(link.environmentId);
-    const answered = wasSilent
+    const brief = waitBriefly && silent.has(link.environmentId);
+    const answered = brief
       ? yield* Effect.forkIn(probing, probes).pipe(
           Effect.flatMap(Fiber.join),
           Effect.timeoutOption(SILENT_PROBE_WAIT),
@@ -814,7 +815,7 @@ const make = Effect.gen(function* () {
         )
       : yield* probing;
     if (Option.isNone(answered)) {
-      if (!wasSilent) silent.add(link.environmentId);
+      if (!brief) silent.add(link.environmentId);
       return { ...link, status: "unreachable" };
     }
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
@@ -823,7 +824,7 @@ const make = Effect.gen(function* () {
   const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
+    return yield* Effect.forEach(links, (link) => statusOf(link, now, true), {
       concurrency: "unbounded",
     });
   });
@@ -852,7 +853,8 @@ const make = Effect.gen(function* () {
     function* (environmentId) {
       const link = yield* get(environmentId);
       if (Option.isNone(link)) return Option.none();
-      return Option.some(yield* statusOf(link.value, yield* DateTime.now));
+      // A move keeps the label this returns, so a waking peer gets the full wait to answer.
+      return Option.some(yield* statusOf(link.value, yield* DateTime.now, false));
     },
   );
 

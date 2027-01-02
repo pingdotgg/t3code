@@ -401,9 +401,12 @@ it.effect("waits briefly on a peer that did not answer the last listing, until i
       yield* TestClock.adjust(Duration.millis(300));
       expect(yield* Fiber.join(repeated)).toEqual(["unreachable"]);
 
-      const recovered = yield* Effect.forkScoped(statuses);
-      yield* Deferred.succeed(yield* Queue.take(asked), undefined);
-      expect(yield* Fiber.join(recovered)).toEqual(["reachable"]);
+      // A move reads the link by itself and keeps its label, so it still gives the peer the full wait.
+      const moving = yield* Effect.forkScoped(a.links.summary(box.environmentId));
+      const woken = yield* Queue.take(asked);
+      yield* TestClock.adjust(Duration.seconds(2));
+      yield* Deferred.succeed(woken, undefined);
+      expect(Option.getOrThrow(yield* Fiber.join(moving)).status).toBe("reachable");
 
       // Once it has answered, a slow answer gets the full wait again.
       const slow = yield* Effect.forkScoped(statuses);
