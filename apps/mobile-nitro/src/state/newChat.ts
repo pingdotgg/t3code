@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import {
   CommandId,
   EnvironmentId,
@@ -281,7 +282,14 @@ export async function moveUnsentNewChats(
   const sameMachine = to.environmentId === from.environmentId;
   const config = appAtomRegistry.get(serverEnvironment.configValueAtom(to.environmentId));
   const models = buildModelOptions(config, null, to.projectId);
-  const unsent = readUnsent();
+  // A saved secret's reference names a file only its machine has, so as in apps/mobile that
+  // draft stays where it is.
+  const unsent = readUnsent().filter(
+    ({ key }) =>
+      sameMachine ||
+      pastedSecretReferenceFiles(appAtomRegistry.get(composerDraftsAtom)[key]?.text ?? "")
+        .length === 0,
+  );
   Atom.batch(() => {
     for (const { key, newChat, picks } of unsent) {
       const moved = {
