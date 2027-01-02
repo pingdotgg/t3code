@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -410,5 +411,170 @@ it.effect("checks the old host before a replacement only while the network is th
     yield* TestClock.adjust("1 second");
     expect(yield* Queue.take(dialed)).toBe(3);
     expect(hostChecks).toBe(3);
+  }),
+);
+
+it.effect("adopts a connected better route when an earlier replacement already failed", () =>
+  Effect.gen(function* () {
+    const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
+    const probed = yield* Deferred.make<void>();
+    const failProbe = yield* Deferred.make<void, ConnectionTransientError>();
+    const replacementDialing = yield* Deferred.make<void>();
+    const replacementFailed = yield* Deferred.make<void>();
+    const failReplacement = yield* Deferred.make<void, ConnectionTransientError>();
+    const silentCheckStarted = yield* Deferred.make<void>();
+    const silentCheckInterrupting = yield* Deferred.make<void>();
+    const releaseSilentCheckInterrupt = yield* Deferred.make<void>();
+    const allowPreflight = yield* Deferred.make<void>();
+    const learnedClosed = yield* Deferred.make<void>();
+    let learnedDials = 0;
+    let relayDials = 0;
+    let replacementStarted = false;
+
+    const makeSession = () => ({
+      client: {} as WsRpcProtocolClient,
+      initialConfig: Effect.succeed({} as ServerConfig),
+      subscribeServerConfig: () => Stream.never,
+      ready: Effect.void,
+      probe: Deferred.succeed(probed, undefined).pipe(Effect.andThen(Deferred.await(failProbe))),
+      socketOpened: Effect.void,
+      inboundFrames: Effect.succeed(0),
+      awaitingReply: Effect.succeed(false),
+      closed: Effect.never,
+    });
+
+    const dependencies = Layer.mergeAll(
+      Layer.succeed(
+        Connectivity.Connectivity,
+        Connectivity.Connectivity.of({ status: Effect.succeed("online"), changes: Stream.never }),
+      ),
+      Layer.succeed(
+        ConnectionWakeups.ConnectionWakeups,
+        ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+      ),
+      Layer.succeed(
+        ConnectionDriver.ConnectionDriver,
+        ConnectionDriver.ConnectionDriver.of({
+          connect: (_entry, _progress, options) =>
+            Effect.gen(function* () {
+              if (options?.onlyRouteId === connectionRouteId(LEARNED)) {
+                learnedDials += 1;
+                yield* Effect.addFinalizer(() => Deferred.succeed(learnedClosed, undefined));
+                return {
+                  prepared: {
+                    environmentId,
+                    label: "Host",
+                    httpBaseUrl: "https://old.example.test",
+                    socketUrl: "wss://old.example.test/ws",
+                    httpAuthorization: null,
+                    target: LEARNED,
+                  },
+                  session: makeSession(),
+                  refusedRouteIds: [],
+                };
+              }
+              relayDials += 1;
+              if (relayDials === 2) {
+                replacementStarted = true;
+                yield* Deferred.succeed(replacementDialing, undefined);
+                yield* Deferred.await(failReplacement).pipe(
+                  Effect.onExit(() => Deferred.succeed(replacementFailed, undefined)),
+                );
+              }
+              return {
+                prepared: {
+                  environmentId,
+                  label: "Host",
+                  httpBaseUrl: "https://host.example.test",
+                  socketUrl: "wss://host.example.test/ws",
+                  httpAuthorization: null,
+                  target: RELAY,
+                },
+                session: makeSession(),
+                refusedRouteIds: [],
+              };
+            }),
+          preflight: (_entry, route) =>
+            connectionRouteId(route.target) === connectionRouteId(LEARNED)
+              ? Deferred.await(allowPreflight).pipe(Effect.as("ready" as const))
+              : Effect.succeed("silent" as const),
+          checkHost: () =>
+            Effect.suspend(() =>
+              replacementStarted
+                ? Deferred.succeed(silentCheckStarted, undefined).pipe(
+                    Effect.andThen(Effect.never),
+                    // Hold silent-socket host check teardown (as an in-flight abort does) so
+                    // monitorConnectedLease has not cleared `replacement` yet when the upgrade runs.
+                    Effect.onInterrupt(() =>
+                      Deferred.succeed(silentCheckInterrupting, undefined).pipe(
+                        Effect.andThen(Deferred.await(releaseSilentCheckInterrupt)),
+                      ),
+                    ),
+                  )
+                : Effect.succeed("unchecked" as const),
+            ),
+        }),
+      ),
+    );
+
+    const supervisor = yield* EnvironmentSupervisor.make(LEARNED_THEN_RELAY_ENTRY, {
+      initiallyDesired: true,
+      initialPreferredRouteId: Option.some(connectionRouteId(RELAY)),
+    }).pipe(Effect.provide(dependencies));
+    const connected = (generation: number) =>
+      SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.filter((state) => state.phase === "connected" && state.generation === generation),
+        Stream.runHead,
+      );
+
+    yield* connected(1);
+    yield* Queue.offer(wakeups, "application-active-probe");
+    yield* Deferred.await(probed);
+    yield* TestClock.adjust("150 millis");
+    yield* Deferred.await(replacementDialing);
+    yield* TestClock.adjust("350 millis");
+    yield* Deferred.await(silentCheckStarted);
+
+    yield* Deferred.fail(
+      failProbe,
+      new ConnectionTransientError({
+        reason: "network",
+        detail: "Probe failed.",
+      }),
+    );
+    yield* Deferred.await(silentCheckInterrupting);
+
+    yield* Deferred.fail(
+      failReplacement,
+      new ConnectionTransientError({
+        reason: "network",
+        detail: "Replacement failed.",
+      }),
+    );
+    yield* Deferred.await(replacementFailed);
+    yield* Deferred.succeed(allowPreflight, undefined);
+
+    // Let upgradeTo run while monitorConnectedLease is blocked interrupting the host check,
+    // then release it so the next attempt adopts the better route.
+    const upgradeOutcome = yield* Deferred.await(learnedClosed).pipe(
+      Effect.as("discarded" as const),
+      Effect.raceFirst(
+        Effect.gen(function* () {
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+          yield* Deferred.succeed(releaseSilentCheckInterrupt, undefined);
+          yield* connected(2);
+          return "adopted" as const;
+        }),
+      ),
+      Effect.ensuring(Deferred.succeed(releaseSilentCheckInterrupt, undefined)),
+    );
+    expect(upgradeOutcome).toBe("adopted");
+    expect(yield* Deferred.isDone(learnedClosed)).toBe(false);
+    expect(learnedDials).toBe(1);
+    const active = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared));
+    expect(connectionRouteId(active.target)).toBe(connectionRouteId(LEARNED));
   }),
 );
