@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { makeCursorAdapter } from "./adapter.ts";
+import { type CursorAdapterOptions, makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 
 export const CURSOR_PLATFORM_LAYER = Layer.mergeAll(
@@ -135,6 +135,7 @@ export const openCursorHarness = Effect.fn("CursorTest.openHarness")(function* (
     readonly model?: string;
     readonly modelSelection?: ModelSelection;
     readonly cwd?: string;
+    readonly readUsageLimits?: CursorAdapterOptions["readUsageLimits"];
     readonly environment?: Record<string, string>;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly continuationRequests?: ReturnType<
@@ -161,6 +162,7 @@ export const openCursorHarness = Effect.fn("CursorTest.openHarness")(function* (
   let adapterEffect = makeCursorAdapter({
     instanceId,
     environment: { HOME: workspace, ...options.environment },
+    ...(options.readUsageLimits ? { readUsageLimits: options.readUsageLimits } : {}),
   }).pipe(
     Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, runner),
     Effect.provide(TestProviderHost.layer({ cwd: workspace })),

@@ -23,6 +23,7 @@ on:
       - apps/mobile/src/features/devices/device-stream.browser.ts
       - apps/mobile/modules/t3-highlights/**
       - apps/mobile/modules/t3-terminal/**
+      - apps/mobile/modules/t3-zstd/**
       - apps/mobile/modules/t3-preview-tunnel/ios/T3SocksListener.swift
       - apps/mobile/modules/t3-native-controls/android/src/main/java/com/t3tools/media/**
       - native/libghostty-vt/**

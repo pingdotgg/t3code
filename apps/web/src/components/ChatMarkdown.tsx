@@ -1713,7 +1713,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const endsBlock = () => after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
       return (
-        <AssistantCitationEmbed citation={citation} leading={leadsBlock()} trailing={endsBlock()} />
+        <AssistantCitationEmbed
+          citation={citation}
+          threadRef={threadRef ?? null}
+          leading={leadsBlock()}
+          trailing={endsBlock()}
+        />
       );
     }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
@@ -1838,6 +1843,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
+      if (!href) return <span id={props.id}>{linkChildren}</span>;
       const link = (
         <a
           {...props}

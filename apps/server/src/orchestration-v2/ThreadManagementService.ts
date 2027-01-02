@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import {
   CommandId,
   MessageId,
@@ -86,7 +87,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
-import { isRunBy } from "./captain.ts";
+import { holdsClaim, isRunBy } from "./captain.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import { isDirectUserMessage, providerTurnCapabilities } from "./CommandPolicy.ts";
@@ -2209,7 +2210,6 @@ const make = Effect.gen(function* () {
       )
     )
       return;
-    const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const tryAction = Effect.gen(function* () {
       const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
       const records = yield* getProjectThreadRecords(input, ["runs"]);
@@ -2305,30 +2305,42 @@ const make = Effect.gen(function* () {
     // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
     // Stop drops those, so only after it does an ended item leave nothing to wait for.
     let stopRequested = false;
-    yield* Stream.fromEffect(tryAction).pipe(
-      Stream.concat(
-        Stream.mergeAll(
-          // Background work can end without another run, and nothing else archives the thread later.
-          (input.action === "archive"
-            ? (["run.updated", "provider-thread.updated", "turn-item.updated"] as const)
-            : (["run.updated"] as const)
-          ).map((eventType) =>
-            orchestrator.streamStoredEventsFrom({
-              threadId: input.threadId,
-              afterSequence,
-              eventType,
-            }),
-          ),
-          { concurrency: "unbounded" },
-        ).pipe(
-          Stream.filter(({ event }) => {
-            if (event.type !== "turn-item.updated") return true;
-            if (event.payload.type === "run_interrupt_request") stopRequested = true;
-            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
-          }),
-          Stream.mapEffect(() => tryAction),
-        ),
-      ),
+    const ready = yield* Deferred.make<void>();
+    // A busy thread may evict every event from the ring during the initial state read.
+    const changes = orchestrator
+      .streamStoredEventsFrom({
+        threadId: input.threadId,
+        liveOnly: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+      })
+      .pipe(
+        Stream.filter(({ event }) => {
+          if (event.type === "run.updated") return true;
+          if (event.type === "provider-thread.updated")
+            return input.action === "archive" || stopRequested;
+          if (event.type !== "turn-item.updated") return false;
+          if (event.payload.type === "run_interrupt_request") return (stopRequested = true);
+          return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+        }),
+        Stream.map(() => tryAction),
+      );
+    const firstTry = Effect.gen(function* () {
+      if (yield* tryAction) return true;
+      // The subscription misses a Stop sent before it.
+      const { turnItems: stops } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
+      });
+      if (stops.length === 0) return false;
+      stopRequested = true;
+      // Work that ended before the line above was not watched for.
+      return yield* tryAction;
+    });
+    yield* Stream.merge(
+      Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(firstTry))),
+      changes,
+    ).pipe(
+      Stream.mapEffect((attempt) => attempt),
       Stream.filter((done) => done),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),
@@ -2919,7 +2931,9 @@ const make = Effect.gen(function* () {
   )(function* (input, walk) {
     const { failures } = walk;
     const requestedAt = input.requestedAt ?? DateTime.formatIso(yield* DateTime.now);
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const { subagents, thread } = yield* orchestrator.getThreadRecords(input.threadId, [
+      "subagents",
+    ]);
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
@@ -3018,6 +3032,8 @@ const make = Effect.gen(function* () {
       // A task in a linked environment ends here; its follower then stops it there.
       // One with its result keeps it, but its thread there may run follow-up work.
       if (task.remoteChild === undefined) continue;
+      const { claimId } = task.remoteChild;
+      if (claimId !== undefined && !holdsClaim(thread, claimId)) continue;
       if (task.result !== null) {
         walk.finishedRemoteTasks.push({ ...input, taskId: task.id });
         continue;

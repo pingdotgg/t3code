@@ -206,7 +206,7 @@ export function resolveModelAliases(
 /** Matches original IDs, so an alias cannot pull excluded usage into a kept model. */
 export function keepsUsageRecord(
   filter: UsageModelFilter | undefined,
-  record: UsageRecord,
+  record: Pick<UsageRecord, "provider" | "model">,
 ): boolean {
   if (filter === undefined) return true;
   const model = record.model.trim();
