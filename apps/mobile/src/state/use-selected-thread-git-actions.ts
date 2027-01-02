@@ -49,7 +49,7 @@ function refreshFailureMessage(cause: Cause.Cause<unknown>, m: M): string {
 // Selecting a thread or reconnecting its environment refreshes the checkout's
 // status once, shared by every sheet that shows it.
 const selectedThreadStatusRevalidation = createVcsStatusRevalidationAtomFamily({
-  refreshStatus: vcsEnvironment.refreshStatus,
+  refreshStatus: vcsEnvironment.refreshStatusInBackground,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   connected: environmentConnectedAtom,
   onRefreshed: (result) =>

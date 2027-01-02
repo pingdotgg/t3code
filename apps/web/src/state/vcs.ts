@@ -45,7 +45,7 @@ export const NO_CHAT_GIT_STATUS_ATOM: ReturnType<typeof chatGitStatusAtom> = Ato
  * edits made in another app or terminal may be waiting.
  */
 export const vcsStatusRevalidation = createVcsStatusRevalidationAtomFamily({
-  refreshStatus: vcsEnvironment.refreshStatus,
+  refreshStatus: vcsEnvironment.refreshStatusInBackground,
   makeInput: (cwd) => ({ cwd, omitResult: true }),
   subscribeWake: subscribeDocumentReturn,
   wakeDebounceMs: 250,
