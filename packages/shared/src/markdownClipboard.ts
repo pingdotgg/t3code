@@ -137,12 +137,22 @@ function outsideCode(markdown: string, tidy: (prose: string) => string): string 
     .join("");
 }
 
+// textContent and Range.toString() skip <br>. Only in a <pre> does a newline after one show as a second break.
+function preformattedText(node: Node): string {
+  if (isTextNode(node)) return node.textContent ?? "";
+  if (!isElementNode(node)) return "";
+  if (node.tagName === "BR") return "\n";
+  if (!node.querySelector("br")) return node.textContent ?? "";
+  return Array.from(node.childNodes, preformattedText).join("");
+}
+
 function serializeCodeBlock(pre: Element): string {
+  const text = preformattedText(pre);
   if (pre.closest("[data-footnotes]")) {
     const language = pre.closest("[data-language]")?.getAttribute("data-language") ?? null;
-    return protectVerbatim(serializeCodeBlockToMarkdown(pre.textContent ?? "", language));
+    return protectVerbatim(serializeCodeBlockToMarkdown(text, language));
   }
-  return verbatimBlock((pre.textContent ?? "").replace(/\n$/, ""));
+  return verbatimBlock(text.replace(/\n$/, ""));
 }
 
 function serializeTableCell(cell: Element): string {
@@ -956,8 +966,8 @@ export function serializeRenderedMarkdownFragment(container: Node): string {
   const scan: SoleCodeScan = { code: null, other: false };
   scanForSoleCode(container, scan, true);
   if (!scan.other && scan.code) {
-    const text = scan.code.textContent ?? "";
-    return scan.code.tagName === "PRE" ? text.replace(/\n$/, "") : text;
+    if (scan.code.tagName === "PRE") return preformattedText(scan.code).replace(/\n$/, "");
+    return scan.code.textContent ?? "";
   }
   return tidyMarkdown(serializeChildren(container));
 }
@@ -1700,7 +1710,7 @@ export function chatMarkdownClipboardPayload(
     }
     // A range inside one code element clones only its text, which would otherwise be escaped as prose.
     if (ancestorElement?.closest("pre, code")) {
-      const text = range.toString();
+      const text = ancestorElement.closest("pre") ? preformattedText(container) : range.toString();
       if (text) {
         texts.push(text);
         htmls.push(sanitizedHtmlFrom(container));

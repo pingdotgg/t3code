@@ -934,7 +934,27 @@ describe("Regressions: Run Execution", () => {
           (item.type === "command_execution" || item.type === "dynamic_tool") &&
           item.status === "running",
       );
-    return story(
+    let busyReads = 0;
+    return Story.make({
+      name: "failed-write-tools",
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getThreadRecords: (threadId, fields, filter) =>
+          Effect.suspend(() => {
+            // Only the lookup of the work a lost run leaves open asks for these three.
+            if (busyReads === 0 || fields.join() !== "subagents,nodes,turnItems") {
+              return store.getThreadRecords(threadId, fields, filter);
+            }
+            busyReads -= 1;
+            return Effect.fail(
+              new ProjectionStore.ProjectionStoreReadError({
+                threadId,
+                cause: Object.assign(new Error("database is locked"), { errcode: 5 }),
+              }),
+            );
+          }),
+      }),
+    })(
       Story.runningTurn(t1, "build and read"),
       Story.emit(Provider.commandItem(t1, { id: "build", command: "sleep 900" })),
       Story.emit(
@@ -948,6 +968,7 @@ describe("Regressions: Run Execution", () => {
       ),
       Story.projection(t1, (p) => {
         assert.lengthOf(openTools(p), 2);
+        busyReads = 1;
       }),
       Story.failWrites(true),
       Story.emit(Provider.noWait(Provider.assistantMessage(t1, "Reading"))),
@@ -955,6 +976,7 @@ describe("Regressions: Run Execution", () => {
       Story.advance("30 seconds"),
       Story.runs(t1, ["failed"]),
       Story.projection(t1, (p) => {
+        assert.equal(busyReads, 0);
         assert.deepEqual(
           openTools(p).map((item) => item.id),
           [],
@@ -974,6 +996,34 @@ describe("Regressions: Run Execution", () => {
       Story.shell(t1, (shell) => assert.deepEqual(shell.pendingBackgroundTasks, [])),
     );
   });
+
+  it.effect("a rolled-back tool completion stays visible to run failure recovery", () =>
+    Effect.gen(function* () {
+      const thread = Thread.ref("rolled-back-tool");
+      const command = { id: "build", command: "vp build" };
+      using finish = vi.spyOn(ProjectionStore, "finishProviderBatch");
+      yield* story(
+        Story.runningTurn(thread, "build"),
+        Story.emit(Provider.commandItem(thread, command)),
+        Story.projection(thread, () => {
+          // Fail the outer transaction after the completion has run inside its savepoint.
+          finish.mockImplementationOnce((sql) =>
+            sql`SELECT * FROM deliberately_missing_table`.pipe(Effect.asVoid),
+          );
+        }),
+        Story.emit(
+          Provider.noWait(Provider.commandItem(thread, { ...command, status: "completed" })),
+        ),
+        Story.call(Provider.interruptTurn, { threadId: thread }),
+        Story.succeed(Provider.interruptTurn),
+        Story.advance("30 seconds"),
+        Story.runs(thread, ["failed"]),
+        Story.projection(thread, (p) => {
+          assert.equal(p.turnItems.find((item) => item.id === command.id)?.status, "interrupted");
+        }),
+      );
+    }),
+  );
 
   it.effect("[#69048] a stopped turn whose write failed leaves nothing to wait for", () => {
     const t1 = Thread.ref("failed-write-stopped");
