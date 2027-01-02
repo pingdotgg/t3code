@@ -5,6 +5,7 @@
   "exports": {
     "./thread-message-jump": "./src/threadMessageJump.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
+    "./citation-source": "./src/citationSource.ts",
     "./access-matrix": "./src/accessMatrix.ts",
     "./shared-threads": "./src/sharedThreads.ts",
     "./access-settings": "./src/accessSettings.ts",
@@ -51,6 +52,7 @@
     "./composer-model-mentions": "./src/composerModelMentions.ts",
     "./contract-labels": "./src/contractLabels.ts",
     "./mcp-server-form": "./src/mcpServerForm.ts",
+    "./ascii-digits": "./src/asciiDigits.ts",
     "./typed-text": "./src/typedText.ts",
     "./argument-rows": "./src/argumentRows.ts",
     "./color-picker": "./src/colorPicker.ts",

@@ -5688,48 +5688,23 @@ export const McpElicitationStringType = Schema.suspend(() =>
   Schema.Literal("string").annotate({ identifier: "McpElicitationStringType" }),
 );
 
-export type McpElicitationUntitledSingleSelectEnumSchema = {
+export type McpElicitationLegacyTitledEnumSchema = {
   readonly default?: string | null;
   readonly description?: string | null;
   readonly enum: globalThis.ReadonlyArray<string>;
+  readonly enumNames?: globalThis.ReadonlyArray<string> | null;
   readonly title?: string | null;
   readonly type: McpElicitationStringType;
 };
-export const McpElicitationUntitledSingleSelectEnumSchema = Schema.suspend(() =>
+export const McpElicitationLegacyTitledEnumSchema = Schema.suspend(() =>
   Schema.Struct({
     default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     description: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     enum: Schema.Array(Schema.String),
+    enumNames: Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])),
     title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     type: McpElicitationStringType,
-  }).annotate({ identifier: "McpElicitationUntitledSingleSelectEnumSchema" }),
-);
-
-export type McpElicitationTitledSingleSelectEnumSchema = {
-  readonly default?: string | null;
-  readonly description?: string | null;
-  readonly oneOf: globalThis.ReadonlyArray<McpElicitationConstOption>;
-  readonly title?: string | null;
-  readonly type: McpElicitationStringType;
-};
-export const McpElicitationTitledSingleSelectEnumSchema = Schema.suspend(() =>
-  Schema.Struct({
-    default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    description: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    oneOf: Schema.Array(McpElicitationConstOption),
-    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
-    type: McpElicitationStringType,
-  }).annotate({ identifier: "McpElicitationTitledSingleSelectEnumSchema" }),
-);
-
-export type McpElicitationSingleSelectEnumSchema =
-  | McpElicitationUntitledSingleSelectEnumSchema
-  | McpElicitationTitledSingleSelectEnumSchema;
-export const McpElicitationSingleSelectEnumSchema = Schema.suspend(() =>
-  Schema.Union([
-    McpElicitationUntitledSingleSelectEnumSchema,
-    McpElicitationTitledSingleSelectEnumSchema,
-  ]).annotate({ identifier: "McpElicitationSingleSelectEnumSchema" }),
+  }).annotate({ identifier: "McpElicitationLegacyTitledEnumSchema" }),
 );
 
 export type McpElicitationUntitledEnumItems = {
@@ -5847,34 +5822,59 @@ export const McpElicitationMultiSelectEnumSchema = Schema.suspend(() =>
   ]).annotate({ identifier: "McpElicitationMultiSelectEnumSchema" }),
 );
 
-export type McpElicitationLegacyTitledEnumSchema = {
+export type McpElicitationUntitledSingleSelectEnumSchema = {
   readonly default?: string | null;
   readonly description?: string | null;
   readonly enum: globalThis.ReadonlyArray<string>;
-  readonly enumNames?: globalThis.ReadonlyArray<string> | null;
   readonly title?: string | null;
   readonly type: McpElicitationStringType;
 };
-export const McpElicitationLegacyTitledEnumSchema = Schema.suspend(() =>
+export const McpElicitationUntitledSingleSelectEnumSchema = Schema.suspend(() =>
   Schema.Struct({
     default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     description: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     enum: Schema.Array(Schema.String),
-    enumNames: Schema.optionalKey(Schema.Union([Schema.Array(Schema.String), Schema.Null])),
     title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
     type: McpElicitationStringType,
-  }).annotate({ identifier: "McpElicitationLegacyTitledEnumSchema" }),
+  }).annotate({ identifier: "McpElicitationUntitledSingleSelectEnumSchema" }),
+);
+
+export type McpElicitationTitledSingleSelectEnumSchema = {
+  readonly default?: string | null;
+  readonly description?: string | null;
+  readonly oneOf: globalThis.ReadonlyArray<McpElicitationConstOption>;
+  readonly title?: string | null;
+  readonly type: McpElicitationStringType;
+};
+export const McpElicitationTitledSingleSelectEnumSchema = Schema.suspend(() =>
+  Schema.Struct({
+    default: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    description: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    oneOf: Schema.Array(McpElicitationConstOption),
+    title: Schema.optionalKey(Schema.Union([Schema.String, Schema.Null])),
+    type: McpElicitationStringType,
+  }).annotate({ identifier: "McpElicitationTitledSingleSelectEnumSchema" }),
+);
+
+export type McpElicitationSingleSelectEnumSchema =
+  | McpElicitationUntitledSingleSelectEnumSchema
+  | McpElicitationTitledSingleSelectEnumSchema;
+export const McpElicitationSingleSelectEnumSchema = Schema.suspend(() =>
+  Schema.Union([
+    McpElicitationUntitledSingleSelectEnumSchema,
+    McpElicitationTitledSingleSelectEnumSchema,
+  ]).annotate({ identifier: "McpElicitationSingleSelectEnumSchema" }),
 );
 
 export type McpElicitationEnumSchema =
-  | McpElicitationSingleSelectEnumSchema
+  | McpElicitationLegacyTitledEnumSchema
   | McpElicitationMultiSelectEnumSchema
-  | McpElicitationLegacyTitledEnumSchema;
+  | McpElicitationSingleSelectEnumSchema;
 export const McpElicitationEnumSchema = Schema.suspend(() =>
   Schema.Union([
-    McpElicitationSingleSelectEnumSchema,
-    McpElicitationMultiSelectEnumSchema,
     McpElicitationLegacyTitledEnumSchema,
+    McpElicitationMultiSelectEnumSchema,
+    McpElicitationSingleSelectEnumSchema,
   ]).annotate({ identifier: "McpElicitationEnumSchema" }),
 );
 
