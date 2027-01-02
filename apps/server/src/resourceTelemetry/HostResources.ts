@@ -748,7 +748,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     return path === undefined ? null : `${yield* cgroupRoot}${path.replace(/\/$/, "")}`;
   });
 
-  const readServerCpu = Effect.fnUntraced(function* (cgroup: string | null) {
+  /** With `agentsPath`, limits above the server's cgroup count only if they hold the agents too. */
+  const readServerCpu = Effect.fnUntraced(function* (cgroup: string | null, agentsPath?: string) {
     // Affinity (cpuset) pins the server to some CPUs; idle CPUs outside it are of no use.
     const allowedCpus =
       platform === "linux"
@@ -764,6 +765,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       yield* Effect.forEach(
         cgroupPaths(cgroup, yield* cgroupRoot),
         Effect.fnUntraced(function* (path) {
+          if (path !== cgroup && agentsPath && !agentsPath.startsWith(`${path}/`)) return;
           const max = /^(\d+) (\d+)$/.exec((yield* readFile(`${path}/cpu.max`)).trim());
           if (!max) return;
           limits.set(path, {
@@ -1311,8 +1313,11 @@ const make = Effect.fn("makeHostResources")(function* () {
 
   const sample = Effect.fn("HostResources.sample")(function* () {
     const cgroup = yield* serverCgroup;
+    const root = yield* cgroupRoot;
+    const agents = cgroup === null ? undefined : yield* agentScope.controlGroups;
+    const agentsPath = agents && `${root}${agents.slice}/`;
     const lastCpu = yield* Ref.get(lastSnapshotCpu);
-    let cpu = yield* readServerCpu(cgroup);
+    let cpu = yield* readServerCpu(cgroup, agentsPath);
     let previousCpu = lastCpu ?? cpu;
     // Averaging since the last snapshot counts the bursts a 200 ms look would miss.
     if (
@@ -1323,7 +1328,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     ) {
       previousCpu = cpu;
       yield* Effect.sleep("200 millis");
-      cpu = yield* readServerCpu(cgroup);
+      cpu = yield* readServerCpu(cgroup, agentsPath);
     }
     const elapsedMicros = (cpu.at - previousCpu.at) * 1000;
     const totalDelta = cpu.total - previousCpu.total;
@@ -1364,13 +1369,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       availableMemoryBytes = darwinAvailableMemory(output) ?? availableMemoryBytes;
     }
     if (cgroup !== null) {
-      const root = yield* cgroupRoot;
-      const agents = yield* agentScope.controlGroups;
       yield* Effect.forEach(
         cgroupPaths(cgroup, root),
         Effect.fnUntraced(function* (path) {
           // A separate agents slice shares only the limits above both groups.
-          if (agents && !`${root}${agents.slice}/`.startsWith(`${path}/`)) return;
+          if (agentsPath && !agentsPath.startsWith(`${path}/`)) return;
           const limit = parseCgroupMemoryLimit(yield* readFile(`${path}/memory.max`));
           if (!Number.isFinite(limit)) return;
           const available = yield* cgroupMemoryAvailable(path, limit);

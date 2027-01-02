@@ -309,7 +309,7 @@ describe("HostResources.layer", () => {
   );
 
   it.effect(
-    "applies only shared memory limits when agents run in a slice outside the server's cgroup",
+    "applies only shared parent limits when agents run in a slice outside the server's cgroup",
     () =>
       Effect.gen(function* () {
         const snapshot = yield* read;
@@ -317,6 +317,9 @@ describe("HostResources.layer", () => {
         // The server's own 1 GiB cap does not hold the agents; the 3 GiB above both groups does.
         assert.strictEqual(snapshot.totalMemoryBytes, 3 * GiB);
         assert.strictEqual(snapshot.availableMemoryBytes, GiB);
+        // Nor does the used-up CPU of the server's parent; 1.5 of the 6 CPUs above both are used.
+        assert.strictEqual(snapshot.cpuCount, 6);
+        assert.strictEqual(snapshot.cpuUtilization, 0.25);
       }).pipe(
         Effect.provide(
           linuxHost({
@@ -324,6 +327,10 @@ describe("HostResources.layer", () => {
             [`${cgroup}/memory.max`]: [`${GiB}\n`],
             "/sys/fs/cgroup/memory.max": [`${3 * GiB}\n`],
             "/sys/fs/cgroup/memory.current": [`${2 * GiB}\n`],
+            "/sys/fs/cgroup/t3.slice/cpu.max": ["100000 100000\n"],
+            "/sys/fs/cgroup/t3.slice/cpu.stat": ["usage_usec 0\n", "usage_usec 200000\n"],
+            "/sys/fs/cgroup/cpu.max": ["600000 100000\n"],
+            "/sys/fs/cgroup/cpu.stat": ["usage_usec 0\n", "usage_usec 300000\n"],
           }).pipe(
             Layer.provide(
               Layer.succeed(AgentScope.AgentScope, {
