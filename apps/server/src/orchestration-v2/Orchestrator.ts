@@ -11919,6 +11919,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       return;
     }
+    // The first side-chat send takes a one-time digest of the parent's progress.
+    const sideChatFork =
+      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
+    if (sideChatFork) yield* eventSink.flushProviderEvents([pendingForkTransfer.sourceThreadId]);
     const sourceProjection =
       pendingForkTransfer === undefined
         ? null
@@ -11962,8 +11966,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           sourceProjection.attempts.find((candidate) => candidate.id === sourceRun.activeAttemptId)
             ?.providerTurnId ??
           undefined);
-    const sideChatFork =
-      pendingForkTransfer !== undefined && projection.thread.lineage.sideChat === true;
     // Opened during the parent's first turn: the digest is the whole context.
     const sideChatWithoutSource =
       sideChatFork && pendingForkTransfer.sourcePoint.runId === undefined;
@@ -22823,6 +22825,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     pendingRestartStop?: PendingRestartStop,
     launcher?: OrchestrationV2AppThread,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    // Work may have arrived while this command waited for its thread locks.
+    yield* eventSink.flushProviderEvents([...commandReadThreadIds(command), ...cascadeIds]);
     // Invalidate before planning: a turn may start while this command holds the lock.
     if (
       command.type === "message.dispatch" ||
@@ -23465,8 +23469,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const commandReadThreadIds = (command: DispatchCommand) =>
+    command.type === "thread.fork" || command.type === "thread.merge_back"
+      ? [commandThreadId(command), command.sourceThreadId]
+      : [commandThreadId(command)];
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    yield* eventSink.flushProviderEvents(commandReadThreadIds(command));
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (

@@ -37,6 +37,7 @@ import {
   databaseMigrationProgress,
   isRunningDatabaseMigrations,
 } from "@t3tools/shared/databaseMigrationLog";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { manageTailscaleServe, type TailscaleServeTailnetStore } from "@t3tools/tailscale";
@@ -565,11 +566,16 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
       additionalFds[`fd${options.bootstrap.desktopBrowserControlFd}`] = { type: "output" };
     }
   }
+  // On Windows kill("SIGTERM") terminates the process immediately. Native desktop
+  // backends have a private stdin pipe available (WSL already uses it for bootstrap).
+  const shutdownPipe =
+    options.bootstrapDelivery === "fd3" && (yield* HostProcess.Platform) === "win32";
   const command = ChildProcess.make(options.executablePath, options.args, {
     cwd: options.cwd,
     env: options.env,
     extendEnv: options.extendEnv,
-    stdin: options.bootstrapDelivery === "stdin" ? bootstrapStream : "ignore",
+    stdin:
+      options.bootstrapDelivery === "stdin" ? bootstrapStream : shutdownPipe ? "pipe" : "ignore",
     stdout: options.captureOutput ? "pipe" : "inherit",
     stderr: options.captureOutput ? "pipe" : "inherit",
     killSignal: "SIGTERM",
@@ -590,6 +596,20 @@ export const runBackendProcess = Effect.fn("runBackendProcess")(function* (
         }),
     ),
   );
+  if (shutdownPipe) {
+    // Registered after spawn, so the normal kill fallback runs only after this grace period.
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        if (!(yield* handle.isRunning)) return;
+        yield* Stream.run(Stream.encodeText(Stream.make("shutdown\n")), handle.stdin);
+        yield* handle.exitCode;
+      }).pipe(
+        Effect.interruptible,
+        Effect.timeoutOption(DEFAULT_BACKEND_TERMINATE_GRACE),
+        Effect.ignore,
+      ),
+    );
+  }
   // The child has a deadline for reading fd 3. Keep recovery bookkeeping off its startup path.
   const tracking = options.trackProcess
     ? yield* options.trackProcess(handle.pid).pipe(Effect.forkScoped)
