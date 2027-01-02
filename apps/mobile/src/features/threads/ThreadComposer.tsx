@@ -656,8 +656,14 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   // The spoken message is the content, so Send takes the slot an empty draft gives to Stop or Resume.
   const dictationOwnsSend = isRecordingDictation || voiceInput.sendPending;
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
+  const compactBeforeSend =
+    props.compactBeforeSend && !showResumeAction && queuedEdit === null
+      ? props.compactBeforeSend
+      : null;
   const showAttachmentStrip =
     isExpanded ||
+    // Thumbnails beside the compaction count leave the input too narrow to see or tap.
+    compactBeforeSend !== null ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const [replacedSuggestion, setReplacedSuggestion] = useState<{
@@ -978,10 +984,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </View>
   );
 
-  const compactBeforeSend =
-    props.compactBeforeSend && !showResumeAction && queuedEdit === null
-      ? props.compactBeforeSend
-      : null;
   const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
   const compactControl =
     compactBeforeSend && compactTokens !== null ? (
