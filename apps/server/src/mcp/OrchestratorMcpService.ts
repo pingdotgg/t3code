@@ -151,11 +151,7 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import type {
-  ActiveThreadListEntry,
-  ProjectionRecordField,
-  ProjectionRecordFilter,
-} from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
   delegatedTaskAwaitsWork,
   delegatedTaskResultRun,
@@ -1583,6 +1579,7 @@ function threadRun(
     requestedAt: DateTime.formatIso(run.requestedAt),
     startedAt: run.startedAt === null ? null : DateTime.formatIso(run.startedAt),
     completedAt: run.completedAt === null ? null : DateTime.formatIso(run.completedAt),
+    userMessageId: run.userMessageId,
   };
 }
 
@@ -1931,6 +1928,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -1987,10 +1985,10 @@ const make = Effect.gen(function* () {
           ),
         );
 
-  const loadThreadRecords = <K extends ProjectionRecordField>(
+  const loadThreadRecords = <K extends ProjectionStore.ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
-    filter?: ProjectionRecordFilter,
+    filter?: ProjectionStore.ProjectionRecordFilter,
   ) =>
     threadManagement
       .getThreadRecords(threadId, fields, filter)
@@ -4658,7 +4656,7 @@ const make = Effect.gen(function* () {
         const titleContains =
           input.titleContains === undefined ? undefined : foldSearchText(input.titleContains);
         // Only a snooze that ends later can hold.
-        const maySnooze = ({ snoozedUntil }: ActiveThreadListEntry) =>
+        const maySnooze = ({ snoozedUntil }: ProjectionStore.ActiveThreadListEntry) =>
           snoozedUntil != null && DateTime.toEpochMillis(snoozedUntil) > nowMs;
         const candidates = listing
           .filter(
@@ -5120,6 +5118,27 @@ const make = Effect.gen(function* () {
             .recoveredQuestionPending(input.threadId, taskResultRun, childRequests)
             .pipe(Effect.mapError(threadManagementFailure)));
       }
+      // `limitRecovery.autoResume` can outlive the failure it was armed for, so ask for the
+      // resumes that the recovery worker will really send.
+      const queueHeld =
+        result.run?.status === "queued" &&
+        result.run.queueHeld === true &&
+        (yield* projectionStore
+          .getLimitRecoveryCandidates({
+            threadId: input.threadId,
+            now: yield* DateTime.now,
+            autoResume: false,
+            snooze: false,
+            includePendingResumes: true,
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to read usage-limit recovery for thread ${input.threadId}: ${errorMessage(error)}`,
+              ),
+            ),
+          )).length === 0;
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
@@ -5128,6 +5147,7 @@ const make = Effect.gen(function* () {
           ? {}
           : { pendingQuestionRequestIds: result.pendingQuestionRequestIds }),
         timedOut: result.timedOut,
+        ...(queueHeld ? { queueHeld } : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
           ? {}
@@ -5308,6 +5328,7 @@ export const layer: Layer.Layer<
   | SecureRandom.SecureRandom
   | Digest.Digest
   | ThreadManagementService.ThreadManagementService
+  | ProjectionStore.ProjectionStoreV2
   | ThreadLaunchService.ThreadLaunchService
   | GitVcsDriver.GitVcsDriver
   | ProviderRegistry.ProviderRegistry
