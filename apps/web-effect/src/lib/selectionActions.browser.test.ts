@@ -101,3 +101,79 @@ it.live(
       }),
     ),
 );
+
+it.live(
+  "follows an iOS Safari long press and handle drag, then a mouse drag, as apps/web (#69832)",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const element = yield* Effect.acquireRelease(
+          Effect.sync(() => document.body.appendChild(document.createElement("p"))),
+          (element) =>
+            Effect.sync(() => {
+              window.getSelection()?.removeAllRanges();
+              element.remove();
+            }),
+        );
+        element.textContent = "Selected reply text";
+        const text = element.firstChild!;
+        const selection = window.getSelection()!;
+        let shown: string | null = null;
+        let placement: { releaseX: number | null; touchClearance: number } | null = null;
+        const actions = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const observed = observeSelectionActions({
+              element,
+              canHandleTouchSelection: () => true,
+              onSelection: (releaseX, touchClearance) => {
+                shown = selection.toString();
+                placement = { releaseX, touchClearance };
+              },
+              onDismiss: () => {
+                shown = null;
+              },
+            });
+            document.addEventListener("selectionchange", observed.selectionChanged);
+            return observed;
+          }),
+          (observed) =>
+            Effect.sync(() => {
+              document.removeEventListener("selectionchange", observed.selectionChanged);
+              observed.dispose();
+            }),
+        );
+        const select = (end: number) =>
+          Effect.promise(() => {
+            const changed = new Promise((resolve) =>
+              document.addEventListener("selectionchange", resolve, { once: true }),
+            );
+            selection.setBaseAndExtent(text, 0, text, end);
+            return changed;
+          });
+        const touch = { pointerType: "touch", isPrimary: true, bubbles: true };
+
+        // Safari sends no contextmenu, pointercancel or mouseup for the long press.
+        element.dispatchEvent(new PointerEvent("pointerdown", touch));
+        yield* select(8);
+        element.dispatchEvent(new PointerEvent("pointerup", touch));
+        yield* Effect.promise(() => expectElement.poll(() => shown).toBe("Selected"));
+
+        // It never reports the end of a press on a handle.
+        element.dispatchEvent(new PointerEvent("pointerdown", touch));
+        yield* select(14);
+        yield* Effect.promise(() => expectElement.poll(() => shown).toBe("Selected reply"));
+
+        // A mouse drag that follows still waits for its release and opens there.
+        const mouse = { pointerType: "mouse", isPrimary: true, bubbles: true };
+        element.dispatchEvent(new PointerEvent("pointerdown", mouse));
+        yield* select(19);
+        expect(actions.pending).toBe(false);
+        element.dispatchEvent(new PointerEvent("pointerup", mouse));
+        element.dispatchEvent(
+          new MouseEvent("mouseup", { bubbles: true, detail: 1, clientX: 120 }),
+        );
+        yield* Effect.promise(() => expectElement.poll(() => shown).toBe("Selected reply text"));
+        expect(placement).toEqual({ releaseX: 120, touchClearance: 0 });
+      }),
+    ),
+);
