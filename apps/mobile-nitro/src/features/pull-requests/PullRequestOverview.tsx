@@ -31,6 +31,7 @@ import { SegmentedControl } from "../../ui/SegmentedControl.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { confirmAction, copyText, showAlert } from "../../ui/uikit.ts";
 import { singlePullRequestMergeAllowed } from "@t3tools/client-runtime/pull-request-stack";
+import { keyPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { labelColor, TextButton } from "../forge/ForgeUI.tsx";
 import { updatedAgo } from "@t3tools/client-runtime/relative-time";
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
@@ -325,24 +326,24 @@ function ChecksRow(props: { readonly pr: PullRequestDetail }) {
               }
             />
           ) : null}
-          {[...shown]
-            .sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status])
-            .map((check) => {
-              const status = checkStatus(check, m);
-              const url = check.url;
-              return (
-                <CardRow
-                  key={`${check.name}:${url}`}
-                  indent
-                  title={check.name}
-                  icon={status.icon}
-                  tint={toneColor(theme, status.tone)}
-                  value={status.label}
-                  {...(check.description ? { detail: check.description } : {})}
-                  {...(url ? { onPress: () => openUrl(url) } : {})}
-                />
-              );
-            })}
+          {keyPullRequestChecks(
+            [...shown].sort((a, b) => CHECK_PRIORITY[a.status] - CHECK_PRIORITY[b.status]),
+          ).map(({ check, key }) => {
+            const status = checkStatus(check, m);
+            const url = check.url;
+            return (
+              <CardRow
+                key={key}
+                indent
+                title={check.name}
+                icon={status.icon}
+                tint={toneColor(theme, status.tone)}
+                value={status.label}
+                {...(check.description ? { detail: check.description } : {})}
+                {...(url ? { onPress: () => openUrl(url) } : {})}
+              />
+            );
+          })}
           {shown.length === 0 ? (
             <Text
               fontSize={12}

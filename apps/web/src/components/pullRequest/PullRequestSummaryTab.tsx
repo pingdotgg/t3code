@@ -3,6 +3,7 @@ import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { keyPullRequestChecks } from "@t3tools/client-runtime/pull-request-checks";
 import { workflowRunsAboutPullRequest } from "@t3tools/client-runtime/workflows";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -1233,51 +1234,46 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
             <T>No checks reported.</T>
           </p>
         ) : (
-          detail.checks.map(
-            (
-              check,
-              index,
-            ) => /* oxlint-disable react/no-array-index-key -- Check names and URLs can repeat; these status rows have no local state. */ {
-                const finding = { kind: "check", check } as const;
-                const failing = check.status === "failure" || check.status === "cancelled";
-                return (
-                  <div
-                    key={`${index}:${check.name}:${check.url ?? ""}`}
-                    className="group flex items-center gap-2 rounded-md pr-1 hover:bg-accent/60"
+          keyPullRequestChecks(detail.checks).map(({ check, key }) => {
+            const finding = { kind: "check", check, key } as const;
+            const failing = check.status === "failure" || check.status === "cancelled";
+            return (
+              <div
+                key={key}
+                className="group flex items-center gap-2 rounded-md pr-1 hover:bg-accent/60"
+              >
+                <button
+                  type="button"
+                  disabled={!check.url}
+                  onClick={() => check.url && openCheck(check.url)}
+                  className={cn(
+                    "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
+                    check.url ? "cursor-pointer" : "cursor-default",
+                  )}
+                >
+                  <PullRequestCheckStatusIcon status={check.status} />
+                  <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {pullRequestCheckStatusLabel(check, resolve)}
+                  </span>
+                </button>
+                {onFixFinding && failing ? (
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    className="shrink-0"
+                    disabled={pendingFinding !== null && pendingFinding !== undefined}
+                    onClick={() => onFixFinding(finding)}
                   >
-                    <button
-                      type="button"
-                      disabled={!check.url}
-                      onClick={() => check.url && openCheck(check.url)}
-                      className={cn(
-                        "flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-2 text-left text-xs leading-5 [&>svg]:mt-0.5",
-                        check.url ? "cursor-pointer" : "cursor-default",
-                      )}
-                    >
-                      <PullRequestCheckStatusIcon status={check.status} />
-                      <span className="min-w-0 flex-1 wrap-anywhere">{check.name}</span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {pullRequestCheckStatusLabel(check, resolve)}
-                      </span>
-                    </button>
-                    {onFixFinding && failing ? (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        className="shrink-0"
-                        disabled={pendingFinding !== null && pendingFinding !== undefined}
-                        onClick={() => onFixFinding(finding)}
-                      >
-                        <HammerIcon className="size-3" />
-                        {pendingFinding === pullRequestFindingKey(finding)
-                          ? gt`Preparing...`
-                          : fixCheckLabel}
-                      </Button>
-                    ) : null}
-                  </div>
-                );
-              } /* oxlint-enable react/no-array-index-key */,
-          )
+                    <HammerIcon className="size-3" />
+                    {pendingFinding === pullRequestFindingKey(finding)
+                      ? gt`Preparing...`
+                      : fixCheckLabel}
+                  </Button>
+                ) : null}
+              </div>
+            );
+          })
         )}
       </PullRequestSection>
 

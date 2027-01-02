@@ -82,6 +82,7 @@ export function dedupeChecks<Check extends PullRequestCheck>(
   entries: ReadonlyArray<{
     readonly check: Check;
     readonly workflowName: string | null;
+    readonly group?: string;
     readonly at: string | null;
     // Hosts with one-second timestamps can date a final and an earlier status alike.
     readonly sequence?: number;
@@ -90,7 +91,7 @@ export function dedupeChecks<Check extends PullRequestCheck>(
   const newestByCheck = new Map<string, (typeof entries)[number]>();
   const timestampCache = new Map<string, TimestampParts>();
   for (const entry of entries) {
-    const key = JSON.stringify([entry.workflowName ?? "", entry.check.name]);
+    const key = JSON.stringify([entry.group ?? entry.workflowName ?? "", entry.check.name]);
     const kept = newestByCheck.get(key);
     if (kept !== undefined) {
       if (!isAtLeastAsNew(timestampCache, entry.at, kept.at)) continue;
@@ -105,14 +106,15 @@ export function dedupeChecks<Check extends PullRequestCheck>(
     newestByCheck.set(key, entry);
   }
   const survivors = [...newestByCheck.values()];
-  const countsByName = new Map<string, number>();
+  const workflowsByName = new Map<string, Set<string>>();
   for (const entry of survivors) {
-    countsByName.set(entry.check.name, (countsByName.get(entry.check.name) ?? 0) + 1);
+    const workflows = workflowsByName.get(entry.check.name) ?? new Set<string>();
+    workflowsByName.set(entry.check.name, workflows.add(entry.workflowName ?? ""));
   }
   return sortChecks(
     survivors.map((entry) => {
       const workflowName = entry.workflowName ?? "";
-      return workflowName.length > 0 && (countsByName.get(entry.check.name) ?? 0) > 1
+      return workflowName.length > 0 && (workflowsByName.get(entry.check.name)?.size ?? 0) > 1
         ? { ...entry.check, name: `${workflowName} / ${entry.check.name}` }
         : entry.check;
     }),

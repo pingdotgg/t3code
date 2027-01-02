@@ -39,3 +39,16 @@ export function pullRequestChecksRefreshIntervalMs(
     ? 45_000
     : 60_000;
 }
+
+/** Assigns a unique row key to each check even when names and URLs repeat. */
+export function keyPullRequestChecks<Check extends PullRequestCheck>(
+  checks: ReadonlyArray<Check>,
+): ReadonlyArray<{ readonly check: Check; readonly key: string }> {
+  const seen = new Map<string, number>();
+  return checks.map((check) => {
+    const base = JSON.stringify([check.name, check.url ?? ""]);
+    const occurrence = seen.get(base) ?? 0;
+    seen.set(base, occurrence + 1);
+    return { check, key: `${occurrence}:${base}` };
+  });
+}

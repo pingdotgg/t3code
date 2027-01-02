@@ -1230,7 +1230,7 @@ export function buildFixFindingsHandoff(input: {
 
 export type PullRequestFinding =
   | { readonly kind: "thread"; readonly thread: PullRequestReviewThread }
-  | { readonly kind: "check"; readonly check: PullRequestCheck }
+  | { readonly kind: "check"; readonly check: PullRequestCheck; readonly key?: string }
   | { readonly kind: "comment"; readonly comment: PullRequestComment };
 
 export function pullRequestFindingKey(finding: PullRequestFinding): string {
@@ -1240,7 +1240,7 @@ export function pullRequestFindingKey(finding: PullRequestFinding): string {
     case "comment":
       return `finding:comment:${finding.comment.id}`;
     case "check":
-      return `finding:check:${finding.check.name}:${finding.check.url ?? ""}`;
+      return `finding:check:${finding.key ?? `${finding.check.name}:${finding.check.url ?? ""}`}`;
   }
 }
 
