@@ -9,6 +9,7 @@ import {
   signInChoices,
 } from "@t3tools/client-runtime/chatgpt-accounts";
 import {
+  canProviderAuthenticate,
   isDiscoveringSignInMethods,
   isProviderSignedIn,
   isProviderSignInActive,
@@ -200,7 +201,7 @@ export function ProviderAccount({
   const canSignIn =
     !active &&
     !needsExternalSetup &&
-    provider.setup?.canAuthenticate !== false &&
+    canProviderAuthenticate(provider, state) &&
     provider.enabled &&
     provider.installed;
   const signInDisabled = disabled || state === null;

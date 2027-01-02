@@ -10,6 +10,7 @@ import {
 import { canSignOutOfAcpAgent } from "@t3tools/client-runtime/acp-sessions";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
+  canProviderAuthenticate,
   isDiscoveringSignInMethods,
   isProviderSignedIn,
   isProviderSignInActive,
@@ -302,7 +303,7 @@ export function ProviderAccount(props: {
   const canSignIn =
     !active &&
     !needsExternalSetup &&
-    provider.setup?.canAuthenticate !== false &&
+    canProviderAuthenticate(provider, state) &&
     provider.enabled &&
     provider.installed;
   const signOutOfAgent = canSignOutOfAcpAgent(provider);

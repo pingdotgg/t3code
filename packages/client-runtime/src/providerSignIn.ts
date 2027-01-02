@@ -41,6 +41,14 @@ export const isDiscoveringSignInMethods = (
   !isProviderSignInActive(auth) &&
   !isProviderSignedIn(provider, auth);
 
+/** A local ACP agent reports canAuthenticate false while it is checked again, so known methods count. */
+export const canProviderAuthenticate = (
+  provider: Pick<ServerProvider, "driver" | "setup">,
+  auth: Pick<ProviderAuthState, "methods"> | null,
+): boolean =>
+  provider.setup?.canAuthenticate !== false ||
+  (provider.driver === "acpRegistry" && (auth?.methods?.length ?? 0) > 0);
+
 /** Whether T3 Code has no way to sign this provider in, so that takes the provider's own tools. */
 export const signsInOutsideApp = (
   provider: Pick<ServerProvider, "driver" | "auth" | "setup">,
@@ -48,7 +56,7 @@ export const signsInOutsideApp = (
 ): boolean =>
   !isProviderSignInActive(auth) &&
   !isProviderSignedIn(provider, auth) &&
-  (provider.setup?.canAuthenticate === false ||
+  (!canProviderAuthenticate(provider, auth) ||
     (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
 
 /**
