@@ -1,4 +1,6 @@
 import {
+  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
+  ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListSessionsResult,
   AcpRegistryOperationError,
   type ServerProviderAuth,
@@ -389,6 +391,13 @@ const boundedString = (value: string | null | undefined, maxLength: number): str
   return trimmed.length > 0 ? trimmed.slice(0, maxLength) : undefined;
 };
 
+const nextPageCursor = (cursor: string | null | undefined) => {
+  if (!cursor) return { nextCursor: null };
+  return cursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH
+    ? { nextCursor: null, longNextCursor: cursor }
+    : { nextCursor: cursor };
+};
+
 export const listDshSessions = Effect.fn("DshStatus.listSessions")(
   function* (input: {
     readonly settings: Pick<DshSettings, "binaryPath" | "launchArgs">;
@@ -418,6 +427,13 @@ export const listDshSessions = Effect.fn("DshStatus.listSessions")(
     );
     const initialized = yield* runtime.initialize();
     const listed = yield* runtime.listSessions(input.cursor);
+    // Cursors are opaque, so one that does not fit is rejected rather than altered or dropped.
+    if ((listed.nextCursor?.length ?? 0) > ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH) {
+      return yield* new AcpRegistryOperationError({
+        reason: "probe_failed",
+        message: "DeepSeek Harness returned a session page cursor that is too long.",
+      });
+    }
     const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
       const sessionId = boundedString(session.sessionId, 1_024);
       const cwd = boundedString(session.cwd, 4_096);
@@ -435,7 +451,7 @@ export const listDshSessions = Effect.fn("DshStatus.listSessions")(
     });
     return AcpRegistryListSessionsResult.make({
       sessions,
-      nextCursor: boundedString(listed.nextCursor, 2_048) ?? null,
+      ...nextPageCursor(listed.nextCursor),
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
