@@ -1,4 +1,12 @@
-import { GuestShareId, MessageId, RunId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentId,
+  GuestShareId,
+  MessageId,
+  RunId,
+  ScheduledTaskId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 import {
   GUEST_COMMAND_OUTPUT_ROUTE,
   GUEST_HISTORY_ROUTE,
@@ -11,6 +19,8 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts/orchestrationV2";
 import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -21,6 +31,7 @@ import "~/index.css";
 import { act, render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { GuestPage } from "./GuestPage";
+import { guestAttachmentUrl } from "./guestStream.logic";
 
 const SHARE_ID = "share-1";
 const encodeEvent = Schema.encodeSync(Schema.fromJsonString(Schema.toCodecJson(GuestStreamEvent)));
@@ -250,6 +261,77 @@ describe("GuestPage", () => {
     expect(socket).not.toHaveBeenCalled();
     // The composer names the thread's model, as the owner's does, with nothing to pick.
     await expect.element(screen.getByLabelText("Model: GPT-5.4")).toBeVisible();
+  });
+
+  it("keeps links into the app as text", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const environmentId = EnvironmentId.make("environment-1");
+    const quote = serializeAssistantCitation({
+      version: 1,
+      environmentId,
+      threadId,
+      messageId: MessageId.make("reply"),
+      text: "All checks pass.",
+      start: 0,
+      end: 16,
+      prefix: "",
+      suffix: "",
+    });
+    // A guest's own files are served to them, so links there stay links.
+    const photo = guestAttachmentUrl(SHARE_ID, "photo-1");
+    const links = [
+      quote,
+      "[the run](/workflows?env=environment-1&run=run-1)",
+      "[the file](src/index.ts)",
+      `[the photo](${photo})`,
+      `[the same photo](${window.location.origin}${photo})`,
+      "[the docs](https://example.com/docs)",
+    ];
+    const message = (id: string, ordinal: number, text: string) => ({
+      ...itemBase(id, ordinal),
+      type: "user_message" as const,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      messageId: MessageId.make(id),
+      inputIntent: "turn_start" as const,
+      text,
+      attachments: [],
+    });
+    const mention = {
+      kind: "thread" as const,
+      contextId: ComposerContextId.make("mention"),
+      label: "Other work",
+    };
+    const turnItems: ReadonlyArray<OrchestrationV2TurnItem> = [
+      reply("reply", 0, links.join("\n\n")),
+      {
+        ...message("mention", 1, `Like ${formatComposerContextReference(mention)}`),
+        context: {
+          version: 1,
+          records: [{ ...mention, version: 1, environmentId, threadId, title: mention.label }],
+        },
+      },
+      {
+        ...message("automation", 2, "Nightly triage"),
+        scheduledTaskId: ScheduledTaskId.make("task-1"),
+      },
+    ];
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(opening([run("run-1", 1, "completed")], turnItems)) as never,
+      );
+    const container = document.createElement("div");
+    container.style.cssText = "height: 900px; width: 900px; display: flex; flex-direction: column;";
+    await using screen = await render(<GuestPage />, { container });
+
+    await userEvent.click(screen.getByRole("button", { name: /^Automation/ }));
+    for (const text of ["All checks pass.", "the run", "the file", "Other work"])
+      await expect.element(screen.getByText(text)).toBeVisible();
+    // A guest has no session, so any page of the app would only ask them to pair.
+    expect(
+      [...screen.container.querySelectorAll("a")].map((link) => link.getAttribute("href")),
+    ).toEqual([photo, `${window.location.origin}${photo}`, "https://example.com/docs"]);
   });
 
   it("sends attached files with the message, as form data", async () => {
