@@ -513,20 +513,36 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const isScratchRoot = (projectId: ProjectId, root: string) =>
-    projects.getById(projectId).pipe(
-      Effect.map(
-        Option.exists((project) => path.resolve(project.workspaceRoot) === path.resolve(root)),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
+  // A previous release could create a second No project while the old name was
+  // still a symlink. Each project's threads must stay under its own spelling
+  // of the root so handoff can check that it is moving a direct child.
+  const scratchRootForProject = Effect.fn("ManagedProjectFolders.scratchRootForProject")(
+    function* (projectId: ProjectId, root: string) {
+      const project = yield* projectStore.get(projectId);
+      if (Option.isNone(project)) return Option.none<string>();
+      const folder = project.value.workspaceRoot;
+      if (path.resolve(folder) === path.resolve(root)) return Option.some(root);
+      if (path.basename(folder) !== "scratch") return Option.none<string>();
+      const receipt = yield* receipts.getProjectByCommandId(scratchProjectCommandId(projectId));
+      if (
+        !Option.exists(receipt, (row) => row.projectId === projectId && row.status === "accepted")
+      ) {
+        return Option.none<string>();
+      }
+      const current = yield* fileSystem.realPath(root);
+      return (yield* fileSystem.realPath(folder)) === current
+        ? Option.some(folder)
+        : Option.none<string>();
+    },
+    Effect.orElseSucceed(() => Option.none<string>()),
+  );
 
   const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = (projectId) =>
     scratchRoot.pipe(
       Effect.flatMap(
         Option.match({
           onNone: () => Effect.succeed(false),
-          onSome: (root) => isScratchRoot(projectId, root),
+          onSome: (root) => scratchRootForProject(projectId, root).pipe(Effect.map(Option.isSome)),
         }),
       ),
     );
@@ -534,9 +550,10 @@ const make = Effect.gen(function* () {
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(
     "ManagedProjectFolders.folderForThread",
   )(function* (input) {
-    const root = yield* scratchRoot;
+    const current = yield* scratchRoot;
+    if (Option.isNone(current)) return Option.none();
+    const root = yield* scratchRootForProject(input.projectId, current.value);
     if (Option.isNone(root)) return Option.none();
-    if (!(yield* isScratchRoot(input.projectId, root.value))) return Option.none();
     const date = DateTime.formatIso(yield* DateTime.now).slice(0, 10);
     const words = folderWords(input.text);
     const id = input.threadId.toLowerCase().replace(/[^a-z0-9]/g, "");

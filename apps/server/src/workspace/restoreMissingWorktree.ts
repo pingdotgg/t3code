@@ -210,9 +210,11 @@ export const makeRestoreMissingWorktree = Effect.fn("makeRestoreMissingWorktree"
       const project = Option.getOrUndefined(yield* projects.getById(thread.projectId));
       if (project === undefined || path.dirname(folder) !== path.resolve(project.workspaceRoot))
         return;
+      // An older No project can still use a symlinked name of the root, as storage cleanup allows.
+      const realPath = (target: string) =>
+        fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
       const root = scratchFolderRoot(serverConfig.baseDir, path);
-      const realRoot = yield* fileSystem.realPath(root).pipe(Effect.orElseSucceed(() => root));
-      if (path.dirname(folder) !== root && path.dirname(folder) !== realRoot) return;
+      if ((yield* realPath(path.dirname(folder))) !== (yield* realPath(root))) return;
       yield* Effect.logWarning("recreating missing scratch folder", {
         threadId: thread.id,
         folder,

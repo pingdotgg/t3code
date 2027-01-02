@@ -337,6 +337,47 @@ it.effect("keeps the same Scratch project and thread folders after the data fold
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
+it.effect("keeps older Scratch threads movable when both home paths are registered", () =>
+  withScratch(({ baseDir }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const projects = yield* ProjectService.ProjectService;
+      const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+      yield* scratch.ensureScratchProject;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const otherBaseDir = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(otherBaseDir, "scratch"));
+      for (const [id, command, target, isScratch] of [
+        ["old", "scratch-project:old", baseDir, true],
+        ["manual", "project:manual", baseDir, false],
+        ["other", "scratch-project:other", otherBaseDir, false],
+      ] as const) {
+        const alias = path.join(home, id);
+        yield* fs.symlink(target, alias);
+        const workspaceRoot = path.join(alias, "scratch");
+        const projectId = ProjectId.make(id);
+        yield* projects.create({
+          commandId: CommandId.make(command),
+          projectId,
+          title: "No project",
+          workspaceRoot,
+        });
+        assert.equal(yield* scratch.isScratchProject(projectId), isScratch);
+        const folder = yield* scratch.folderForThread({
+          projectId,
+          threadId: ThreadId.make(`thread:${id}`),
+          text: "Notes",
+        });
+        assert.deepEqual(
+          Option.map(folder, path.dirname),
+          isScratch ? Option.some(workspaceRoot) : Option.none(),
+        );
+      }
+    }),
+  ),
+);
+
 it.effect("leaves the Scratch project alone when the data folder moves into a Git checkout", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
