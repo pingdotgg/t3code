@@ -647,6 +647,15 @@ const make = Effect.gen(function* () {
     item.text.trim() !== "" &&
     !isCompactionCommandMessage({ role: "user", text: item.text.slice(0, 200_000) });
 
+  const isAutomatedPrompt = (item: OrchestrationV2TurnItem, promotedAtMs: number): boolean =>
+    item.type === "user_message" &&
+    item.text.trim() !== "" &&
+    (item.createdBy !== "user" || item.scheduledTaskId !== undefined) &&
+    !(
+      DateTime.toEpochMillis(item.startedAt ?? item.updatedAt) >= promotedAtMs &&
+      item.createdBy !== "user"
+    );
+
   const toTypedMessage = (item: TypedUserMessage): OrchestratorMcpImportedMessage => {
     const context = importableContext(item.context);
     return {
@@ -685,6 +694,8 @@ const make = Effect.gen(function* () {
             if (isUserTyped(item)) {
               if (!hasTypedInWindow && newestTypedItem === undefined) newestTypedItem = item;
               oldestTypedItem = item;
+            } else if (!hasAutomated && isAutomatedPrompt(item, promotedAtMs)) {
+              hasAutomated = true;
             }
             continue;
           }
@@ -776,7 +787,7 @@ const make = Effect.gen(function* () {
     if (oldestTypedItem !== undefined && oldestTypedItem !== newestTypedItem) {
       newestFirst.push(toTypedMessage(oldestTypedItem));
     }
-    return newestFirst;
+    return { items: newestFirst, hasAutomated };
   });
 
   /** Picks the messages a move carries. Without context, its room goes to older messages. */
@@ -786,7 +797,7 @@ const make = Effect.gen(function* () {
     reports: ReadonlyArray<string>,
   ) =>
     shownMessages(thread, destination).pipe(
-      Effect.zipWith(DateTime.now, (items, now) => (withContext: boolean) => {
+      Effect.zipWith(DateTime.now, ({ items, hasAutomated }, now) => (withContext: boolean) => {
         const chunks: Array<OrchestratorMcpImportedMessage> = reports.map((text) => ({
           role: "assistant",
           text,
@@ -798,7 +809,7 @@ const make = Effect.gen(function* () {
         // Automated prompts can fill a move by themselves. Hold room for the instructions the
         // agent's history protects there: the first and the last the user typed.
         const held = new Set<OrchestratorMcpImportedMessage>();
-        if (items.some((item) => item.sender !== undefined)) {
+        if (hasAutomated) {
           const typed = (item: OrchestratorMcpImportedMessage) =>
             item.role === "user" && item.sender === undefined && !isCompactionCommandMessage(item);
           for (const item of [items.find(typed), items.findLast(typed)]) {

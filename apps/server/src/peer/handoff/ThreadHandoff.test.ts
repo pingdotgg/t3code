@@ -1206,6 +1206,102 @@ it.live.each([
     ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live(
+  "a moved thread keeps the brief when a proposed plan pushes automated prompts into the overflow page",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const a = yield* makeLaptop(laptopRepo, laptopTurns);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedThread(a, laptopRepo);
+        const seeded = yield* a.orchestrator.getThreadProjection(threadId);
+        const asked = seeded.turnItems.find((item) => item.type === "user_message")!;
+        const replied = seeded.turnItems.find((item) => item.type === "assistant_message")!;
+        const lastOrdinal = Math.max(...seeded.turnItems.map((item) => item.ordinal));
+        const now = yield* DateTime.now;
+        const scheduled = { scheduledTaskId: ScheduledTaskId.make("scheduled-task:nightly") };
+        const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+          {
+            ...asked,
+            ...scheduled,
+            id: TurnItemId.make("turn-item:overflow:scheduled"),
+            messageId: MessageId.make("message:overflow:scheduled"),
+            text: "OVERFLOW_SCHEDULED",
+            ordinal: lastOrdinal + 1,
+          },
+          {
+            ...replied,
+            id: TurnItemId.make("turn-item:overflow:scheduled-reply"),
+            messageId: MessageId.make("message:overflow:scheduled-reply"),
+            text: "OVERFLOW_SCHEDULED_REPLY",
+            ordinal: lastOrdinal + 2,
+          },
+          ...Array.from({ length: 1_000 }, (_, index) => {
+            const pairOrdinal = lastOrdinal + 3 + index * 2;
+            return [
+              {
+                ...asked,
+                id: TurnItemId.make(`turn-item:overflow:user:${index}`),
+                messageId: MessageId.make(`message:overflow:user:${index}`),
+                text: `ORDINARY_USER_${index}`,
+                ordinal: pairOrdinal,
+              },
+              {
+                ...replied,
+                id: TurnItemId.make(`turn-item:overflow:reply:${index}`),
+                messageId: MessageId.make(`message:overflow:reply:${index}`),
+                text: `ORDINARY_REPLY_${index}`,
+                ordinal: pairOrdinal + 1,
+              },
+            ];
+          }).flat(),
+          {
+            ...replied,
+            id: TurnItemId.make("turn-item:overflow:plan"),
+            nativeItemRef: null,
+            ordinal: lastOrdinal + 2_003,
+            type: "proposed_plan" as const,
+            planId: PlanId.make("plan:overflow"),
+            markdown: "A plan in the newest page that is not imported as a message.",
+            streaming: false,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        ];
+        yield* a.sink.write({
+          events: items.map((payload, index) => ({
+            type: "turn-item.updated" as const,
+            id: EventId.make(`event:overflow:${index}`),
+            threadId,
+            occurredAt: now,
+            payload,
+          })),
+        });
+
+        const moved = yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+        if (moved.state !== "departed") return yield* Effect.die("the thread did not move");
+        yield* idle(b.orchestrator, moved.threadId);
+        const imported = yield* b.orchestrator.getThreadProjection(moved.threadId);
+        const importedHistory = imported.messages.filter((message) => message.runId === null);
+        const texts = importedHistory.map((message) => message.text);
+        expect(importedHistory).toHaveLength(2_000);
+        expect(texts.some((text) => text.includes("OVERFLOW_SCHEDULED"))).toBe(false);
+        expect(texts.filter((text) => text.includes("LAPTOP_QUESTION"))).toHaveLength(1);
+        expect(texts[0]).toContain("LAPTOP_QUESTION");
+        expect(texts).toContain("ORDINARY_USER_999");
+        const [firstTurn] = yield* Ref.get(boxTurns);
+        expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
+        expect(firstTurn?.text).toContain("ORDINARY_USER_999");
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
 it.live("a user move checks for unfinished work without reading finished runs", () =>
   Effect.scoped(
     Effect.gen(function* () {
