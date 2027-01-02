@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { yieldToHostTimer } from "../platform/hostYield.ts";
+import { yieldToHost } from "../platform/hostYield.ts";
 import { decodeStoredShellRows } from "../platform/shellCacheDecoding.ts";
 
 export interface DeferredShellSnapshot extends OrchestrationV2ShellSnapshot {
@@ -56,7 +56,7 @@ function deferPullRequests<S extends OrchestrationV2ShellSnapshot>(
       const size = Array.isArray(raw) ? raw.length : 1;
       if (batchSize + size > LINKS_PER_BATCH || (yield* Clock.monotonicTimeNanos) >= deadline) {
         // Not a sleep: Android stops timers in an app that was left, which still has to save its shell.
-        yield* yieldToHostTimer;
+        yield* yieldToHost;
         batchSize = 0;
         deadline = (yield* Clock.monotonicTimeNanos) + DECODE_SLICE_NS;
       }
