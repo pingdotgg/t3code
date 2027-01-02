@@ -2726,10 +2726,10 @@ export default function ChatView(props: ChatViewProps) {
       focusedOnBlur = doc.activeElement;
     };
     const onWindowFocus = () => {
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
       // Wait an extra frame after window focus so the composer treats focus as an expansion request.
-      frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
+        frame = view.requestAnimationFrame(() => {
           frame = null;
           if (doc.fullscreenElement) return;
           if (doc.querySelector("[data-mcp-app-fullscreen]") !== null) return;
@@ -2751,7 +2751,7 @@ export default function ChatView(props: ChatViewProps) {
     return () => {
       view.removeEventListener("blur", onWindowBlur);
       view.removeEventListener("focus", onWindowFocus);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (frame !== null) view.cancelAnimationFrame(frame);
     };
   }, [
     activeThread?.id,
@@ -4198,12 +4198,12 @@ export default function ChatView(props: ChatViewProps) {
     }
     if (!activeThread) return;
     if (!composerRef.current) {
-      const raf = window.requestAnimationFrame(() => {
+      const raf = view.requestAnimationFrame(() => {
         if (!composerRef.current) return;
         const files = consumePendingFileDrop(composerDraftTarget);
         if (files !== null) composerRef.current?.addDroppedFiles(files);
       });
-      return () => window.cancelAnimationFrame(raf);
+      return () => view.cancelAnimationFrame(raf);
     }
     const files = consumePendingFileDrop(composerDraftTarget);
     if (files !== null) composerRef.current.addDroppedFiles(files);
@@ -4213,6 +4213,7 @@ export default function ChatView(props: ChatViewProps) {
     composerRef,
     consumePendingFileDrop,
     pendingSidebarFileDrops,
+    view,
   ]);
 
   const addDroppedFilesToComposer = useStableCallback(
