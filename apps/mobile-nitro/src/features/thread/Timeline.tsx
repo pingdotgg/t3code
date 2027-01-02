@@ -1,6 +1,7 @@
 import type { CaptainStatus } from "@t3tools/client-runtime/state/captain";
 import { useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
   isAtomCommandInterrupted,
@@ -12,6 +13,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
 import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
+import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import {
   type SubagentThreadTarget,
   subagentThreadTarget,
@@ -51,13 +53,17 @@ import {
   toolGroupAction,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { type EnvironmentId, type RunId, MessageId } from "@t3tools/contracts/baseSchemas";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import type { ReviewCommentContextRecord } from "@t3tools/contracts/composerContext";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadGuestMessage } from "@t3tools/contracts/guestShare";
-import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
+import {
+  ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { isThreadMoveMessage } from "@t3tools/contracts/orchestratorMcp";
 import {
   assistantCitationLabel,
@@ -97,8 +103,12 @@ import { environmentPresentations } from "../../state/environments.ts";
 import { orchestrationEnvironment } from "../../state/orchestration.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useScheduledTaskTitle } from "../../state/server.ts";
-import { environmentThreadDetails, environmentThreadShells } from "../../state/threads.ts";
+import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadEnvironment,
+} from "../../state/threads.ts";
 import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -1590,6 +1600,72 @@ export function CommandOutputNotice({ path }: { path: string | null }) {
   );
 }
 
+// A row unmounts when its thread is closed, so a sent retry is kept here until its outcome shows.
+const sentSetupRetriesAtom = Atom.make<ReadonlySet<string>>(new Set<string>()).pipe(Atom.keepAlive);
+
+/** apps/mobile's Retry under a worktree setup that failed or was stopped, while it can still run. */
+function WorkspacePreparationRetry({ runId }: { readonly runId: RunId }) {
+  const m = useMessages();
+  const { threadRef } = useActions();
+  const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+  // Each failure or stop has its own completedAt, so it names the attempt this button retries.
+  const stoppedAtAtom = useMemo(
+    () =>
+      Atom.make((get) => {
+        const thread = get(environmentThreadDetails.quietThreadAtom(threadRef));
+        const run = thread?.projection.runs.find((candidate) => candidate.id === runId);
+        return thread &&
+          run &&
+          workspacePreparationRetryRunIds([run], thread.projection.turnItems).size
+          ? (run.completedAt?.epochMilliseconds ?? null)
+          : null;
+      }),
+    [threadRef, runId],
+  );
+  const stoppedAt = useAtomValue(stoppedAtAtom);
+  const stop = `${scopedThreadKey(threadRef)}:${runId}:${stoppedAt}`;
+  const sent = useAtomValue(sentSetupRetriesAtom, (stops) => stops.has(stop));
+  if (!canOperate || stoppedAt === null) return null;
+  const retry = async () => {
+    const stops = appAtomRegistry.get(sentSetupRetriesAtom);
+    if (stops.has(stop)) return;
+    appAtomRegistry.set(sentSetupRetriesAtom, new Set([...stops, stop]));
+    const unlock = () => {
+      unsubscribe();
+      appAtomRegistry.update(
+        sentSetupRetriesAtom,
+        (current) => new Set([...current].filter((sentStop) => sentStop !== stop)),
+      );
+    };
+    // The thread can show the outcome after the reply, so a sent retry stays locked until then.
+    const unsubscribe = appAtomRegistry.subscribe(stoppedAtAtom, unlock);
+    const result = await runAtomCommand(
+      appAtomRegistry,
+      threadEnvironment.retryWorkspacePreparation,
+      { environmentId: threadRef.environmentId, input: { threadId: threadRef.threadId, runId } },
+      { reportFailure: false },
+    );
+    if (result._tag !== "Failure") return;
+    unlock();
+    if (isAtomCommandInterrupted(result)) return;
+    alert(
+      mNow(msg("Could not resume thread")),
+      errorDisplayMessage(squashAtomCommandFailure(result), mNow) ?? mNow(msg("Try again.")),
+    );
+  };
+  return (
+    <View layout={{ flexDirection: "row", marginLeft: 26, paddingTop: 6, paddingBottom: 4 }}>
+      <Button
+        label={m(msg("Retry"))}
+        icon="arrow.clockwise"
+        compact
+        disabled={sent}
+        onPress={() => void retry()}
+      />
+    </View>
+  );
+}
+
 function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
   const theme = useTheme();
   const m = useMessages();
@@ -1632,6 +1708,17 @@ function ErrorRow(props: { readonly row: ThreadFeedActivity }) {
       )}
     </Pressable>
   );
+  if (
+    item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE &&
+    item.runId !== null
+  ) {
+    return (
+      <View>
+        {errorRow}
+        <WorkspacePreparationRetry runId={item.runId} />
+      </View>
+    );
+  }
   return verificationUrl === undefined ? (
     errorRow
   ) : (
@@ -1920,6 +2007,9 @@ const WorkRow = memo(function WorkRow(props: {
       ) : (
         <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
       )}
+      {item.type === "run_interrupt_result" && item.runId !== null ? (
+        <WorkspacePreparationRetry runId={item.runId} />
+      ) : null}
     </View>
   );
 });
@@ -2069,7 +2159,7 @@ function Subagents({
             }}
             layout={{ minHeight: 44, flexDirection: "row", alignItems: "center", gap: 6 }}
           >
-            <View layout={ICON_SLOT}>
+            <View layout={{ minWidth: 20 }}>
               <AgentMark item={agent} />
             </View>
             <Text

@@ -196,6 +196,7 @@ export type SidebarProviderEntry = Pick<
   | "driverKind"
   | "enabled"
   | "displayName"
+  | "initials"
   | "accentColor"
   | "acpRegistryAgentId"
   | "acpRegistryIconUrl"
@@ -301,6 +302,7 @@ export function SidebarProviderStack(props: {
       acpRegistryAgentId={currentEntry.acpRegistryAgentId}
       acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
       showBadge={showInstanceBadge}
+      badgeText={currentEntry.initials}
       size="compact"
       iconClassName="opacity-60"
     />
@@ -1021,19 +1023,28 @@ function ThreadRenameInput(props: {
   onCancel: () => void;
   className?: string | undefined;
 }) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
+  // Enter and Escape blur the input before or as it unmounts; that blur must not commit again.
   const settledRef = useRef(false);
   const gt = useGT();
+  // The narrow sidebar's sheet takes focus when a focused input is removed, so move it to the row
+  // first. The row's details card stays off until the rename closes; there it would cover the next
+  // row. In the wide sidebar, sidebarTree restores focus.
+  const settle = (input: HTMLInputElement) => {
+    settledRef.current = true;
+    input
+      .closest<HTMLElement>('[data-mobile="true"] [data-sidebar-row]')
+      ?.focus({ preventScroll: true });
+  };
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
-      settledRef.current = true;
+      settle(event.currentTarget);
       props.onCommit();
     } else if (event.key === "Escape") {
       event.preventDefault();
-      settledRef.current = true;
+      settle(event.currentTarget);
       props.onCancel();
     }
   };
@@ -1325,7 +1336,8 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     }
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
-    onThreadActivate(threadRef);
+    // Enter held to save a rename keeps repeating on the row, which takes focus back.
+    if (!event.repeat) onThreadActivate(threadRef);
   };
   const handleDoubleClick = (event: ReactMouseEvent) => {
     if (

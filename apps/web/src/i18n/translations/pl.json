@@ -374,6 +374,7 @@
   "068936885f990c0e": "Odrzucono przegląd",
   "0694e0e11af3b700": "Zapisz skrót",
   "06982c843603cbbf": "Nakładka ramek elementów",
+  "069f333e182f9f6c": ["Wstrzymano. Włączy się ponownie, gdy Tailscale połączy się z ", ["tailnet"], "."],
   "06a651fec1e45057": ["Nie udało się sprawdzić T3 Connect: ", ["detail"]],
   "06a6837ef2355d03": "Sprawdzanie zapisanych środowisk na tym urządzeniu.",
   "06a8cac168bb5f7d": ["Brak aktywnych wątków na ", { "i": 1, "v": "v" }, ". Wątków z innych środowisk nie można tu powiązać."],
@@ -2704,6 +2705,7 @@
   "331f996f662b518c": "Oczekujące na przegląd",
   "3326a14ee3ac5341": "Dodaj do czatu",
   "3328b44c964ef58d": "ghq klon cel host właściciel repozytorium root układ",
+  "3329d8fa70ab9e51": "Przekaż wątki",
   "333f3ccf5decfe2b": "Przywróć domyślny układ wierszy wątków na pasku bocznym",
   "3340b7dfee1a3a28": "Musi to być agent kodujący: czyta pull request wieloma krokami. Opcja Wył. używa modelu zapisu albo Codex, Claude lub Grok Build, jeśli ten model jest generatorem tekstu.",
   "33422392a6f2d4e3": "Poziomo w lewo",
@@ -8444,6 +8446,7 @@
   "98192642bb3e48bc": "Źródła",
   "981bf38a0194ba8d": "Otwarte zgłoszenie",
   "981cff7e9d5799b3": "Wyszukanie repozytorium nie powiodło się",
+  "981fc1b6dd95178e": "Tylko ten wątek",
   "98221e86b713e652": "Sprawdzanie…",
   "982a73f38a37a67d": ["Każdy host ", { "i": 1, "v": "v" }, " jest wyłączony."],
   "982b7558f3bba684": "Najstarsze",
@@ -9406,6 +9409,18 @@
   "a7ed9f047a895afc": "Pomijaj bloki kodu podczas czytania",
   "a7f525695195f5b3": "Zmień nazwę…",
   "a7f7db481296601d": "Zainstalowane",
+  "a7f86f22c967250b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ten wątek zostaje kapitanem. Możesz przekazać mu drugi wątek z grupy „", ["group"], "”."],
+        "few": ["Ten wątek zostaje kapitanem. Możesz przekazać mu pozostałe ", ["count"], " wątki z grupy „", ["group"], "”."],
+        "many": ["Ten wątek zostaje kapitanem. Możesz przekazać mu pozostałe ", ["count"], " wątków z grupy „", ["group"], "”."],
+        "other": ["Ten wątek zostaje kapitanem. Możesz przekazać mu pozostałe ", ["count"], " wątku z grupy „", ["group"], "”."]
+      }
+    ]
+  ],
   "a7fa3bb3284419c4": "Nieprzypisany",
   "a807787449ddd55c": "Nie udało się zdekodować tego obrazu.",
   "a80be162a9d3b484": "Filtrowanie ciszy",
@@ -10681,6 +10696,7 @@
   "bee6095ec0820dd2": "Nie połączono. Dodaj swój osobisty klucz API, aby wyświetlić jego zgłoszenia.",
   "beec6937fad7528a": "Pokaż pełną wiadomość",
   "befbccd4c77e201f": "Prześlij przegląd",
+  "bf072049369a6a96": [["provider"], " będzie dostępne po skonfigurowaniu worktree wątku."],
   "bf07f3070ea72578": ["Dostępność: ", ["label"]],
   "bf19826f81484328": "Dołącz rozmowę",
   "bf25ea7a59cfa33d": "Potrzebuje Ciebie",
@@ -12327,6 +12343,7 @@
   "db949852ac5b4c41": "To naprawdę pomaga T3 Code rosnąć.",
   "db97f5806fa2df30": "Zgłoszona nazwa",
   "db9a5b6f1dab6330": "gotowe",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " nie jest połączone."],
   "dbb01ccd9c779164": [["count", "plural", { "few": ["Próbowano wysłać załączniki ", ["count"], " razy"], "many": ["Próbowano wysłać załączniki ", ["count"], " razy"], "one": ["Próbowano wysłać załączniki ", ["count"], " raz"], "other": ["Próbowano wysłać załączniki ", ["count"], " razy"] }]],
   "dbb08d8033f0a1a8": "Dodaj na innym komputerze",
   "dbbca9164c6ebe4b": "Użyj julius/, po którym następuje identyfikator zgłoszenia i krótki opis.",
@@ -14108,6 +14125,7 @@
   "fd16edb8e14be650": "Żądanie powiązania T3 Chat w relay przekroczyło limit czasu.",
   "fd17ae88c25015b1": ["Audio jest niedostępne. Ponów próbę: ", ["name"]],
   "fd18f75aef440ee9": "Podgląd ograniczony do 2000 stron. Zapisz ten plik PDF, aby przeczytać go w całości.",
+  "fd1be0992d7f6424": "Przekazać też resztę grupy?",
   "fd3ad10da61be23e": "Przeczytaj wątek T3",
   "fd4641ee78daf931": "Znajdź komputer na mapie",
   "fd4eb211c6821a97": "Najczęstsze nazwy spanów",
