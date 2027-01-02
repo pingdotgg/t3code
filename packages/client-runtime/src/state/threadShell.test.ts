@@ -801,10 +801,15 @@ describe("v2 thread shell lists", () => {
         lineage: v2ThreadShell.lineage,
         delegatedFrom: { environmentId, threadId: captain.id, title: captain.title },
       });
-      show([captain], [{ ...home, repositoryIdentity: demo }]);
+      const folder = (workspaceRoot: string, rootPath: string) => ({
+        workspaceRoot,
+        repositoryIdentity: { ...demo, rootPath },
+      });
+      show([captain], [{ ...home, ...folder("/repo/apps/Web", "/repo") }]);
+      // Windows spells the same folder in any letter case.
       show(
         [onOtherMachine],
-        [{ ...other, repositoryIdentity: { ...demo, rootPath: other.workspaceRoot } }],
+        [{ ...other, ...folder("C:\\repo\\apps\\web", "C:\\repo") }],
         remoteEnvironmentId,
       );
       expect(showsRole()).toBe(false);
