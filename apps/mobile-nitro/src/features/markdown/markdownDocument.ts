@@ -614,7 +614,7 @@ function refLinkDefinitions(scan: string): ReadonlyArray<RefLinkDefinition> {
       afterRefDef = false;
       return;
     }
-    if (skipUntil >= start + line.length) return;
+    if (skipUntil >= start + line.trimEnd().length) return;
     if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
       const def = refLinkDefinitionAt(scan, start, line);
       if (def !== null) {
@@ -1068,7 +1068,7 @@ export const markdownParts = cached((markdown: string) =>
  */
 export function markdownReferenceDefinitions(markdown: string): string[] {
   if (!markdown.includes("]:")) return [];
-  return refLinkDefinitions(maskMultilineCodeSpans(markdown, true)).map(
+  return refLinkDefinitions(markdown).map(
     ({ label, destination }) => `[${label.replace(/\s+/g, " ")}]: ${destination}`,
   );
 }

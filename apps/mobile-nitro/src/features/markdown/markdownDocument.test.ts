@@ -358,12 +358,20 @@ describe("markdownParts", () => {
       "  https://example.com/a",
       String.raw`[b]: https://example.com/b "Read \"this\""`,
       "[c]: <https://example.com/unclosed",
+      "",
+      "[d]: https://example.com/d 'A ` mark'",
+      "[`e`]: https://example.com/e",
     ].join("\n");
-    expect(markdownReferenceDefinitions(markdown)).toEqual([
+    const definitions = [
       "[g]: https://example.com/real",
       "[a]: https://example.com/a",
       "[b]: https://example.com/b",
-    ]);
+      "[d]: https://example.com/d",
+      "[`e`]: https://example.com/e",
+    ];
+    expect(markdownReferenceDefinitions(markdown)).toEqual(definitions);
+    // GitHub sends pull request text with CRLF line ends.
+    expect(markdownReferenceDefinitions(markdown.replaceAll("\n", "\r\n"))).toEqual(definitions);
   });
 
   it("splits consecutive absolute-path images directly under a heading/caption line", () => {
