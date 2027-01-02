@@ -35,6 +35,7 @@ const makePresentation = (options?: {
 
 const mocks = vi.hoisted(() => ({
   shell: { openExternal: vi.fn(async (_url: string) => undefined) },
+  serverCount: 10,
   presentationAtom: null as Atom.Writable<ReturnType<typeof makePresentation> | null> | null,
 }));
 
@@ -109,14 +110,15 @@ vi.mock(import("../../localApi"), async (importOriginal) => ({
 }));
 vi.mock(import("../../portDiscoveryState"), async (importOriginal) => ({
   ...(await importOriginal()),
-  useThreadDiscoveredPorts: () => servers,
+  useThreadDiscoveredPorts: () => servers.slice(0, mocks.serverCount),
 }));
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 
-function setup() {
+function setup(serverCount = 10) {
+  mocks.serverCount = serverCount;
   appAtomRegistry.set(mocks.presentationAtom!, makePresentation());
   mocks.shell.openExternal.mockClear();
 }
@@ -126,6 +128,26 @@ const panel = (threadId: string) => (
     <ThreadServersPanel environmentId={ENV_ID} threadId={ThreadId.make(threadId)} />
   </RegistryContext.Provider>
 );
+
+it('shows a lone fifth server instead of a "Show 1 more" row', async () => {
+  setup(5);
+  await using screen = await render(panel("a"));
+  await vi.waitFor(() => expect(screen.container.querySelectorAll("li").length).toBe(5));
+  expect(screen.container.querySelectorAll("[data-thread-details-server-overflow]").length).toBe(0);
+  expect(screen.container.textContent).not.toContain("Show");
+});
+
+it("labels a page by the rows it reveals, folding in a last lone server", async () => {
+  setup(9);
+  await using screen = await render(panel("a"));
+  const count = (selector: string) => screen.container.querySelectorAll(selector).length;
+  await vi.waitFor(() => expect(count("li")).toBe(4));
+  await page.getByRole("button", { name: "Show 5 more" }).click();
+  await vi.waitFor(() => expect(count("li")).toBe(9));
+  expect(count("[data-thread-details-server-overflow]")).toBe(5);
+  await page.getByRole("button", { name: "Show less" }).click();
+  await vi.waitFor(() => expect(count("li")).toBe(4));
+});
 
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
   setup();
