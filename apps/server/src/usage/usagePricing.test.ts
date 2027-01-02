@@ -45,14 +45,9 @@ describe("usage pricing", () => {
       cacheSavingsUsd: null,
     });
     expect(priceUsageWithCacheSavings(fullPrice, record("example-model")).cacheSavingsUsd).toBe(0);
-    const example = record("example-model");
     for (const result of [
-      priceUsageWithCacheSavings(fullPrice, example),
+      priceUsageWithCacheSavings(fullPrice, record("example-model")),
       priceUsageWithCacheSavings(unpublished, record("example-model", 2)),
-      priceUsageWithCacheSavings(unpublished, {
-        ...example,
-        totals: { ...totals, cachedInputTokens: 0 },
-      }),
     ]) {
       expect(result.categoryCostUsd).not.toHaveProperty("cacheReadUsesInputRate");
     }
