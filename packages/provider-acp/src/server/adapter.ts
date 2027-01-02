@@ -3524,14 +3524,13 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               : null,
           );
         });
-        /** The option values each session runs with, which clients show for options the thread never set. */
         const reportedSelections = new Map<string, ModelSelection>();
         const recordReportedSelection = Effect.fnUntraced(function* (
           sessionId: string,
           selection: ModelSelection,
         ) {
-          // Without it, the shown options are not the session's own and can use other ids or values.
-          if (flavor.onSessionConfigurationUpdate === undefined) return false;
+          const clientsShowSessionOptions = flavor.onSessionConfigurationUpdate !== undefined;
+          if (!clientsShowSessionOptions) return false;
           const configOptions = yield* runtime.getConfigOptions;
           const modelOption = findModelConfigOption(configOptions);
           const reported: ModelSelection = {
@@ -9856,12 +9855,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               ) {
                 yield* publishSessionConfiguration(runtime);
                 const sessionId = notification.sessionId;
-                // Null while the session is being configured; configureSession records the result.
-                const selection = yield* Ref.get(activeSelection);
+                const configuredSelection = yield* Ref.get(activeSelection);
                 if (
-                  selection !== null &&
+                  configuredSelection !== null &&
                   sessionId === (yield* Ref.get(activeSessionId)) &&
-                  (yield* recordReportedSelection(sessionId, selection))
+                  (yield* recordReportedSelection(sessionId, configuredSelection))
                 ) {
                   const currentTurn = yield* Ref.get(activeTurn);
                   yield* publishProviderThreadState(

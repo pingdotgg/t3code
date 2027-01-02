@@ -875,7 +875,6 @@ describe("AcpRegistryAdapter", () => {
           assert.deepEqual(shown(), { autonomy: "high", effort: "medium" });
           assert.deepEqual(shown(a), { autonomy: "high", effort: "medium" });
 
-          // The agent changes its own autonomy while idle; only that thread follows.
           yield* a.controller().emitSessionUpdate({
             sessionUpdate: "config_option_update",
             configOptions: agentOptions("medium"),

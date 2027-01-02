@@ -64,9 +64,9 @@ import * as AcpRegistryAuthenticationState from "./authenticationState.ts";
 import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
+  fillMissingOptionValues,
   makeAcpRegistryLearnedModelOptionsStore,
   withAcpRegistryLearnedModelOptions,
-  withKnownOptionValues,
 } from "./learnedModelOptions.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -196,7 +196,7 @@ function modelsFromDiscovery(
   // Model-specific options describe only the session's current model; other
   // models keep the shared ones plus what an earlier session reported for them.
   const modelOptionIds = new Set(discovery?.modelOptionIds ?? []);
-  const configOptions = withKnownOptionValues(discovery?.configOptions ?? [], (id) =>
+  const configOptions = fillMissingOptionValues(discovery?.configOptions ?? [], (id) =>
     [
       ...previousOptions(discovery?.currentModelId),
       ...(modelOptionIds.has(id) ? [] : previousOptions(previousModels[0]?.slug)),

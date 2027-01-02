@@ -23,11 +23,7 @@ export type AcpRegistryLearnedModelOptions = ReadonlyMap<
   ReadonlyArray<ProviderOptionDescriptor>
 >;
 
-/**
- * Live sessions publish options without the value their own thread picked, so an option
- * keeps the value last known for it while the agent still offers that value.
- */
-export function withKnownOptionValues(
+export function fillMissingOptionValues(
   options: ReadonlyArray<ProviderOptionDescriptor>,
   knownOption: (id: string) => ProviderOptionDescriptor | undefined,
 ): ReadonlyArray<ProviderOptionDescriptor> {
@@ -95,8 +91,7 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     commandPath: input.settings.commandPath,
     commandArgs: input.settings.commandArgs,
     distribution: input.settings.distribution,
-    // Files without this also hold values that threads picked.
-    values: "agent",
+    valuesExcludeThreadPicks: true,
   });
   const saved = yield* fs.readFileString(filePath).pipe(
     Effect.flatMap(decodeStored),
@@ -153,7 +148,7 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     ) =>
       update((current) => {
         const existing = current.models.get(modelId);
-        const learned = withKnownOptionValues(options, (id) =>
+        const learned = fillMissingOptionValues(options, (id) =>
           existing?.find((option) => option.id === id),
         );
         if (

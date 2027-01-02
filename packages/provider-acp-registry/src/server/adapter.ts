@@ -22,6 +22,7 @@ import {
   defaultInstanceIdForDriver,
   ProviderDriverKind,
 } from "@t3tools/contracts/providerInstance";
+import type { ProviderOptionDescriptor } from "@t3tools/contracts/model";
 import { readCustomModelEntries } from "@t3tools/shared/model";
 import type { AcpRegistrySettings } from "../settings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -203,6 +204,11 @@ function makeAcpRegistryRuntime(
 const isHermes = (
   initializeResult: AcpSessionRuntime.AcpSessionRuntimeStartResult["initializeResult"],
 ) => initializeResult.agentInfo?.name === "hermes-agent";
+
+const withoutThreadValue = ({
+  currentValue: _threadValue,
+  ...sharedOption
+}: ProviderOptionDescriptor): ProviderOptionDescriptor => sharedOption;
 
 export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(function* (
   options: AcpRegistryAdapterOptions,
@@ -398,10 +404,7 @@ export const makeAcpRegistryAdapter = Effect.fn("makeAcpRegistryAdapter")(functi
             return runtimeCoordinator
               .publishLiveConfiguration(options.instanceId, {
                 ...normalized,
-                // These values are one thread's picks, while every thread shows the published ones.
-                configOptions: normalized.configOptions.map(
-                  ({ currentValue: _threadValue, ...option }) => option,
-                ),
+                configOptions: normalized.configOptions.map(withoutThreadValue),
                 ...(includeCatalog ? {} : { models: [], modelsFromModelSelect: false }),
                 supportsAudioInput: updateOptions?.supportsAudioInput === true,
               })
