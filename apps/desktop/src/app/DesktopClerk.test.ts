@@ -251,9 +251,32 @@ describe("DesktopClerk", () => {
       assert.deepEqual(storageMock.mock.calls, [
         [{ path: NodePath.posix.resolve(clerkStateDir, "clerk") }],
       ]);
-      assert.strictEqual(createClerkBridgeMock.mock.calls[0]?.[0]?.storage, storageAdapter);
+      assert.strictEqual(
+        createClerkBridgeMock.mock.calls[0]?.[0]?.storage.setItem,
+        storageAdapter.setItem,
+      );
     },
   );
+
+  it.effect("reads a stored token that cannot be an HTTP header value as missing", () => {
+    storageMock.mockReturnValue({
+      ...storageAdapter,
+      getItem: vi
+        .fn()
+        .mockResolvedValueOnce("damaged\u0100token")
+        .mockResolvedValue("header.pay-load_1.signature"),
+    });
+    createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+
+    return Effect.gen(function* () {
+      yield* DesktopClerk.DesktopClerk;
+      const bridgeStorage = createClerkBridgeMock.mock.calls[0]?.[0]?.storage;
+      const token = yield* Effect.promise(() => bridgeStorage.getItem("__clerk_client_jwt"));
+      assert.isNull(token);
+      const replacement = yield* Effect.promise(() => bridgeStorage.getItem("__clerk_client_jwt"));
+      assert.strictEqual(replacement, "header.pay-load_1.signature");
+    }).pipe(Effect.scoped, Effect.provide(layerDesktopClerk()));
+  });
 
   it.effect.each(["before configure", "after configure"] as const)(
     "reveals the running window when a second instance launches %s",

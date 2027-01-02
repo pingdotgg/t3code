@@ -109,8 +109,17 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
 );
 
 function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
+  const tokenStorage = storage({ path: tokenDirectory });
   return createClerkBridge({
-    storage: storage({ path: tokenDirectory }),
+    storage: {
+      ...tokenStorage,
+      // safeStorage can decrypt a damaged token to garbage without an error, and Clerk fails to
+      // load when it can't send the token as a header. Clerk replaces a missing token itself.
+      getItem: async (key) => {
+        const token = await tokenStorage.getItem(key);
+        return token !== null && /[^\x21-\x7e]/.test(token) ? null : token;
+      },
+    },
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
