@@ -8439,6 +8439,46 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(Effect.map(splitNullSeparatedGitStdoutPaths));
   };
 
+  // Bound pathspec matching work and stay below Windows' command-line limit.
+  const untrackedRootPathspecs = (roots: ReadonlyArray<string>) =>
+    roots.length <= 128 && roots.reduce((length, root) => length + root.length + 16, 0) < 8_000
+      ? roots.map((root) => `:(top,literal)${root}`)
+      : [];
+
+  const readWorkingTreeContentDigest: GitVcsDriver.GitVcsDriver["Service"]["readWorkingTreeContentDigest"] =
+    Effect.fn("GitVcsDriver.readWorkingTreeContentDigest")(function* (rootPath, paths) {
+      // Git status lists an untracked folder as one path, and editing a file in it leaves the
+      // folder's own stamp alone.
+      const folders = paths.filter((file) => file.endsWith("/"));
+      const failedTotals = untrackedTotalsFailures.get(rootPath);
+      const skipListing =
+        folders.length === 0 ||
+        (failedTotals !== undefined && (yield* Clock.currentTimeMillis) < failedTotals.retryAt);
+      const listed = skipListing
+        ? []
+        : yield* listUntrackedReviewPaths(
+            rootPath,
+            untrackedRootPathspecs(folders),
+            false,
+            WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          ).pipe(Effect.orElseSucceed(() => []));
+      // Diffs leave untracked files out above this cap.
+      const nested = listed.length > REVIEW_UNTRACKED_MAX_FILES ? [] : listed;
+      const stamps = yield* Effect.forEach(
+        [...paths, ...nested],
+        (file) =>
+          // `lstat`, because Git diffs a symlink itself and not the file it points to.
+          fileSystem.lstat(path.join(rootPath, file)).pipe(
+            Effect.map(
+              ({ size, mtime }) => `${file}\0${size}\0${Option.getOrUndefined(mtime)?.getTime()}`,
+            ),
+            Effect.orElseSucceed(() => file),
+          ),
+        { concurrency: 16 },
+      );
+      return yield* sha256Hex(stamps.join("\n"));
+    });
+
   const prepareUntrackedReviewIndexOrReason = Effect.fn("prepareUntrackedReviewIndex")(function* (
     cwd: string,
     pathArgs: ReadonlyArray<string>,
@@ -8605,11 +8645,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
     }
     const roots = options?.untrackedRoots ?? [];
-    // Bound pathspec matching work and stay below Windows' command-line limit.
-    const pathspecs =
-      roots.length <= 128 && roots.reduce((length, root) => length + root.length + 16, 0) < 8_000
-        ? roots.map((root) => `:(top,literal)${root}`)
-        : [];
+    const pathspecs = untrackedRootPathspecs(roots);
     // A failed scan keeps its backoff while every root it scanned is still untracked.
     const rootsKey = roots.join("\0");
     const remembered = untrackedTotalsFailures.get(cwd);
@@ -13866,6 +13902,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetailsLocal,
     statusDetailsRemote,
     readStatusPoll,
+    readWorkingTreeContentDigest,
     readStatusRefreshRefs: Effect.fnUntraced(function* (cwd) {
       const refs = yield* readBranchPickerRefs(cwd);
       // A full refresh skips readRefSnapshot on failure, but the client still reloads the list.

@@ -7889,6 +7889,25 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("moves the content digest when a file in a new folder is edited in place", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "new/a.ts", "first\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const readDigest = Effect.gen(function* () {
+          const { workingTree } = yield* driver.statusDetails(cwd);
+          assert.deepEqual(workingTree.files, [{ path: "new/", insertions: 0, deletions: 0 }]);
+          return yield* driver.readWorkingTreeContentDigest(workingTree.rootPath!, ["new/"]);
+        });
+
+        const first = yield* readDigest;
+        assert.equal(yield* readDigest, first);
+        yield* writeTextFile(cwd, "new/a.ts", "second\n");
+        assert.notEqual(yield* readDigest, first);
+      }),
+    );
+
     it.effect("reports default-branch delta separately from upstream delta", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

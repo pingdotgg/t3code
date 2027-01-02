@@ -492,6 +492,11 @@ export class GitVcsDriver extends Context.Service<
       cwd: string,
       options?: GitRemoteStatusOptions,
     ) => Effect.Effect<GitRemoteStatusDetails, GitCommandError>;
+    /** Moves when a listed path, or a file inside a listed untracked folder, is edited. */
+    readonly readWorkingTreeContentDigest: (
+      rootPath: string,
+      paths: ReadonlyArray<string>,
+    ) => Effect.Effect<string>;
     /** Refs used by an explicit refresh and its branch-picker digest. */
     readonly readStatusRefreshRefs: (cwd: string) => Effect.Effect<string | null>;
     readonly readStatusPoll: (

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
+import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -333,6 +334,14 @@ function workingTreeFilesDigest(
     .slice(0, 32);
 }
 
+const withContentDigest = (
+  local: VcsStatusLocalResult,
+  contentDigest: string | undefined,
+): VcsStatusLocalResult =>
+  contentDigest === undefined
+    ? local
+    : { ...local, workingTree: { ...local.workingTree, contentDigest } };
+
 // Local snapshots are immutable and shared by every subscriber, so the compact form is
 // built once per snapshot. Weak keys keep this cache from retaining old snapshots.
 const compactLocalStatuses = new WeakMap<VcsStatusLocalResult, VcsStatusLocalResult>();
@@ -536,6 +545,17 @@ export const make = Effect.gen(function* () {
     }
   >();
 
+  const contentChecks = yield* FiberMap.make<string>();
+  // The last file stamps, the status they were read for, and the digest clients were sent, if any.
+  const contentDigests = new Map<
+    string,
+    {
+      readonly key: string;
+      readonly digest: string;
+      readonly published: string | undefined;
+    }
+  >();
+
   // Keep watched snapshots and remote operations coherent until their consumers finish.
   const evictExcessStatuses = (cache: Map<string, CachedVcsStatus>, retainedCwd?: string) => {
     for (const candidate of cache.keys()) {
@@ -552,6 +572,7 @@ export const make = Effect.gen(function* () {
       localRefreshResults.delete(candidate);
       upstreamReads.delete(candidate);
       polledRefsRevisions.delete(candidate);
+      contentDigests.delete(candidate);
     }
     return cache;
   };
@@ -593,19 +614,62 @@ export const make = Effect.gen(function* () {
         }),
     );
 
+  // Line counts alone miss an edit that replaces a changed line, which leaves open diffs stale.
+  // Nothing waits for the file stamps that catch it: they are read after the status, and only a
+  // move at the same counts is published, because other changes already refresh the diffs.
+  const publishContentChange = Effect.fn("VcsStatusBroadcaster.publishContentChange")(function* (
+    cwd: string,
+    local: VcsStatusLocalResult,
+  ) {
+    const { rootPath, files, insertions, deletions } = local.workingTree;
+    if (rootPath === undefined) return;
+    const digest = yield* workflow.readWorkingTreeContentDigest(
+      rootPath,
+      files.map((file) => file.path),
+    );
+    const key = fingerprintStatusPart([local.refName, local.headSha, insertions, deletions, files]);
+    yield* localRefreshLocks.withLock(
+      cwd,
+      Effect.gen(function* () {
+        const previous = contentDigests.get(cwd);
+        const moved = previous?.key === key && previous.digest !== digest;
+        const published = moved ? digest : previous?.published;
+        contentDigests.set(cwd, { key, digest, published });
+        if (!moved) return;
+        const updated = yield* Ref.modify(cacheRef, (cache) => {
+          const cached = cache.get(cwd);
+          if (!cached?.local) return [null, cache] as const;
+          const value = withContentDigest(cached.local.value, published);
+          const next = { ...cached.local, value, fingerprint: fingerprintStatusPart(value) };
+          return [value, retainCachedStatus(cache, cwd, { ...cached, local: next })] as const;
+        });
+        if (updated) yield* publishChange(cwd, { _tag: "localUpdated", local: updated });
+      }),
+    );
+  });
+
   const readLocalStatus = Effect.fn("VcsStatusBroadcaster.readLocalStatus")(function* (
     cwd: string,
   ) {
-    const includeBranchChanges = wantsBranchChanges(cwd);
-    const local = yield* workflow.localStatus({ cwd }, { includeBranchChanges });
+    let includesBranchChanges = wantsBranchChanges(cwd);
+    let local = yield* workflow.localStatus(
+      { cwd },
+      { includeBranchChanges: includesBranchChanges },
+    );
     // A subscriber that shows totals arrived during the read and must not receive it without them.
-    if (!includeBranchChanges && wantsBranchChanges(cwd)) {
-      return {
-        local: yield* workflow.localStatus({ cwd }, { includeBranchChanges: true }),
-        includesBranchChanges: true,
-      };
+    if (!includesBranchChanges && wantsBranchChanges(cwd)) {
+      includesBranchChanges = true;
+      local = yield* workflow.localStatus({ cwd }, { includeBranchChanges: true });
     }
-    return { local, includesBranchChanges: includeBranchChanges };
+    // Replaces a check still running for an older read. The caller holds the refresh lock, so this
+    // one cannot publish before the status it belongs to.
+    if (detailedSubscribers.has(cwd) && local.workingTree.files.length > 0) {
+      yield* FiberMap.run(contentChecks, cwd, publishContentChange(cwd, local));
+    }
+    return {
+      local: withContentDigest(local, contentDigests.get(cwd)?.published),
+      includesBranchChanges,
+    };
   });
 
   const updateCachedLocalStatus = Effect.fn("VcsStatusBroadcaster.updateCachedLocalStatus")(

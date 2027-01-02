@@ -92,6 +92,7 @@ function makeTestWorkflowService(
     remoteStatus: () => Effect.succeed(null),
     invalidateLocalStatus: () => Effect.void,
     invalidateRemoteStatus: () => Effect.void,
+    readWorkingTreeContentDigest: () => Effect.succeed("digest"),
     readStatusRefreshRefs: () => Effect.succeed(null),
     readStatusPoll: () => Effect.succeed(null),
     readRefSnapshot: () => Effect.succeed(null),
@@ -182,6 +183,7 @@ function layerTestFor(state: {
   beforeLocalStatus?: Effect.Effect<void>;
   branchRead?: () => Effect.Effect<string | null, GitCommandError>;
   fileSystem?: FileSystem.FileSystem;
+  contentDigest?: string;
   headPath?: string;
   headPathCalls?: number;
   beforeHeadPath?: Effect.Effect<void>;
@@ -235,6 +237,7 @@ function layerTestFor(state: {
             state.branchRead
               ? state.branchRead()
               : Effect.sync(() => state.currentLocalStatus.refName),
+          readWorkingTreeContentDigest: () => Effect.sync(() => state.contentDigest ?? "digest"),
           readStatusRefreshRefs: () =>
             Effect.sync(() => (state.refSnapshot === undefined ? "refs" : state.refSnapshot)),
           readStatusPoll: (_cwd, branch) =>
@@ -2232,6 +2235,49 @@ it.effect("publishes overlapping branch reads in checkout order", () => {
       { refName: "old", isRepo: true },
       { refName: "new", isRepo: true },
     ]);
+  }).pipe(Effect.provide(layerTestFor(state)));
+});
+it.effect("publishes an edit at the same line counts once, after the status it follows", () => {
+  const state = newState();
+  const edit = (insertions: number, contentDigest: string) => {
+    state.contentDigest = contentDigest;
+    state.currentLocalStatus = {
+      ...baseLocalStatus,
+      hasWorkingTreeChanges: true,
+      workingTree: {
+        rootPath: "/repo",
+        files: [{ path: "a.ts", insertions, deletions: 0 }],
+        insertions,
+        deletions: 0,
+      },
+    };
+  };
+  edit(1, "first");
+  return Effect.gen(function* () {
+    const b = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+    const events = yield* Queue.unbounded<VcsStatusStreamEvent>();
+    yield* b.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+      Stream.runForEach((event) => Queue.offer(events, event)),
+      Effect.forkScoped,
+    );
+    const snapshot = yield* Queue.take(events);
+    assert.equal(snapshot._tag, "snapshot");
+    yield* TestClock.adjust(0);
+
+    edit(1, "second");
+    yield* b.refreshLocalStatus("/repo");
+    const sameCounts = yield* Queue.take(events);
+    assert.equal(sameCounts._tag, "localUpdated");
+    if (sameCounts._tag !== "localUpdated") return;
+    assert.equal(sameCounts.local.workingTree.contentDigest, "second");
+
+    // New line counts already refresh open diffs; a second update would read them twice.
+    edit(2, "third");
+    yield* b.refreshLocalStatus("/repo");
+    const newCounts = yield* Queue.take(events);
+    assert.equal(newCounts._tag === "localUpdated" && newCounts.local.workingTree.insertions, 2);
+    yield* TestClock.adjust(0);
+    assert.equal(yield* Queue.size(events), 0);
   }).pipe(Effect.provide(layerTestFor(state)));
 });
 it.effect(
