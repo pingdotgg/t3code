@@ -1167,6 +1167,23 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  // regression: #71581 only a server command that runs a T3 tool is that tool's call.
+  it.each(["mcp-t3_code message_user --help", "mcp-t3_code --help", "mcp-other message_user hi"])(
+    "leaves %s a command",
+    (command) => {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "toolu_omp_server_command",
+        kind: "execute",
+        title: "Terminal",
+        status: "pending",
+        rawInput: { command },
+      });
+
+      expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+    },
+  );
+
   it("unwraps fx tool_call proxy calls to the T3 tool they run", () => {
     // Captured from fx 0.0.20 when it loads T3's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({

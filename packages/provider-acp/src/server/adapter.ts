@@ -1547,6 +1547,31 @@ function withinRecoveredImageBudget(
   return output;
 }
 
+// A shell that runs an MCP tool as a command prints the result through its own output limits,
+// which can cut the JSON. Its report may carry the first command's whole MCP result beside the text.
+function shellCommandMcpResult(
+  rawOutput: Record<string, unknown> | undefined,
+  t3Tool: string,
+): unknown {
+  const commands = unknownRecord(rawOutput?.details)?.toolCommands;
+  const result = unknownRecord(
+    unknownRecord(Array.isArray(commands) ? commands[0] : undefined)?.inner,
+  );
+  if (
+    result === undefined ||
+    typeof result.serverName !== "string" ||
+    !/^t3[-_ ]?code$/i.test(result.serverName) ||
+    typeof result.mcpToolName !== "string" ||
+    resolveT3McpToolId(result.mcpToolName) !== t3Tool
+  ) {
+    return undefined;
+  }
+  return mcpToolResultOutput({
+    content: result.rawContent,
+    structuredContent: result.structuredContent,
+  });
+}
+
 function acpMcpToolCallOutput(rawOutput: unknown): unknown {
   const record = unknownRecord(rawOutput);
   if (record === undefined) return rawOutput;
@@ -7441,7 +7466,16 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               callInputKey !== undefined &&
               !isError
             ) {
-              const reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output);
+              let reportedOutput = compactT3McpToolOutput(resolvedT3Tool, output);
+              if (reportedOutput === undefined) {
+                const whole = shellCommandMcpResult(rawOutputRecord, resolvedT3Tool);
+                const wholeOutput =
+                  whole === undefined ? undefined : compactT3McpToolOutput(resolvedT3Tool, whole);
+                if (wholeOutput !== undefined && wholeOutput.isError !== true) {
+                  output = whole;
+                  reportedOutput = wholeOutput;
+                }
+              }
               // ACP runtimes may omit or summarize MCP results, including across repeated or
               // interleaved in_progress updates. Claims are keyed by (callId, tool, inputHash).
               const claimedOutput = context.claimedToolResults.get(callInputKey);

@@ -966,6 +966,10 @@ const T3_MCP_TITLE_CALL =
 
 const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
 
+// One command per server with the tool as its first argument: `mcp-t3_code <tool> --flag value`.
+const T3_MCP_SERVER_COMMAND_CALL =
+  /^\s*mcp[-_]{1,2}t3[-_]?code\s+(?<tool>[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/i;
+
 // The deferred proxy as a shell command: `<tool_call program> <tool> --arguments '<json>'`.
 const T3_MCP_COMMAND_PROXY_ARGS =
   /^\s+(?<name>[A-Za-z0-9_.-]+)(?:\s+--arguments(?:=|\s+)(?<arguments>[\s\S]*))?$/;
@@ -1122,6 +1126,14 @@ export function extractMcpToolCallIdentity(
     if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
       return { server: "t3-code", tool: commandTool };
     }
+  }
+  const serverCommandCall = T3_MCP_SERVER_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  if (
+    serverCommandCall?.tool !== undefined &&
+    T3_MCP_TOOL_NAMES.has(serverCommandCall.tool) &&
+    !/^\s*(?:--help|-h)\s*$/.test(serverCommandCall.args ?? "")
+  ) {
+    return { server: "t3-code", tool: serverCommandCall.tool };
   }
   const candidates = [
     toolCall.data.name,
