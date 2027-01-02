@@ -366,6 +366,63 @@ it.effect("lists a peer asleep at every address as unreachable within one probe 
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect(
+  "a repeated listing waits only briefly on a peer that just failed a full probe, and fully again a minute later",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const b = yield* serveB(box);
+        // B's address, answering each descriptor request only once the test lets it.
+        const held = yield* Queue.unbounded<Deferred.Deferred<void>>();
+        const closing = yield* Deferred.make<void>();
+        const front = yield* serveRaw((request) =>
+          Effect.gen(function* () {
+            const answer = yield* Deferred.make<void>();
+            yield* Queue.offer(held, answer);
+            yield* Effect.raceFirst(Deferred.await(answer), Deferred.await(closing));
+            const response = yield* HttpClient.get(`${b.url}${request.url}`);
+            return HttpServerResponse.text(yield* response.text, {
+              contentType: "application/json",
+            });
+          }).pipe(Effect.provide(FetchHttpClient.layer), Effect.orDie),
+        );
+        yield* Effect.addFinalizer(() => Deferred.succeed(closing, undefined));
+        const a = yield* makeA(laptop);
+        const pairing = yield* b.auth.issuePairingCredential();
+        yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+        yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([front])}`;
+        const statuses = <E>(listing: Fiber.Fiber<ReadonlyArray<{ readonly status: string }>, E>) =>
+          Fiber.join(listing).pipe(Effect.map((links) => links.map((link) => link.status)));
+
+        const first = yield* a.links.listBriefly.pipe(Effect.forkScoped);
+        yield* Queue.take(held);
+        yield* TestClock.adjust(Duration.seconds(3));
+        expect(yield* statuses(first)).toEqual(["unreachable"]);
+
+        const second = yield* a.links.listBriefly.pipe(Effect.forkScoped);
+        yield* Queue.take(held);
+        yield* TestClock.adjust(Duration.millis(300));
+        expect(yield* statuses(second)).toEqual(["unreachable"]);
+
+        // The second listing's probe ran its full 3 s in the background and failed as well.
+        // Back on a minute after that, over a route that takes longer than the brief wait.
+        yield* TestClock.adjust(Duration.seconds(63));
+        const later = yield* a.links.listBriefly.pipe(Effect.forkScoped);
+        const slow = yield* Queue.take(held);
+        yield* TestClock.adjust(Duration.millis(400));
+        yield* Deferred.succeed(slow, undefined);
+        expect(yield* statuses(later)).toEqual(["reachable"]);
+
+        // It answered, so the very next listing gives it the full wait too.
+        const next = yield* a.links.listBriefly.pipe(Effect.forkScoped);
+        const slowAgain = yield* Queue.take(held);
+        yield* TestClock.adjust(Duration.millis(400));
+        yield* Deferred.succeed(slowAgain, undefined);
+        expect(yield* statuses(next)).toEqual(["reachable"]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** The served peer's address under a host name that is not this machine's own `localhost`. */
 const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
 

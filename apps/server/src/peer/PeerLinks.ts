@@ -25,6 +25,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
@@ -68,6 +69,13 @@ const LIST_PROBE_TIMEOUT = Duration.seconds(3);
  * It must still outlast a network drop of up to 0.4 s, or a live peer lists as unreachable.
  */
 const LIST_PROBE_RETRY_DELAY = Duration.millis(500);
+/**
+ * How long `listBriefly` trusts a full listing probe that no address answered. Within it the peer
+ * gets `SILENT_LIST_WAIT`; after it the full wait again, so a peer that came back is not
+ * listed by an old failure.
+ */
+const SILENT_PEER_MEMORY = Duration.minutes(1);
+const SILENT_LIST_WAIT = Duration.millis(300);
 
 /** Node's TLS verification code in a failed request's cause chain, if any. */
 const certificateErrorCode = (error: unknown) => {
@@ -119,6 +127,12 @@ export class PeerLinks extends Context.Service<
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    /**
+     * `list` for a caller that lists again and again: a peer that just went a full probe
+     * without answering holds the next listings up only briefly, and is listed as unreachable
+     * until a probe of it, which carries on in the background, is answered.
+     */
+    readonly listBriefly: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
     /** One link as `list` shows it, asking only that peer. */
     readonly summary: (
       environmentId: EnvironmentId,
@@ -324,6 +338,10 @@ const make = Effect.gen(function* () {
   // Their connections look names up through the peer gate, so names the resolver does not
   // answer cannot hold up other outbound requests.
   const clock = yield* Clock.clockWith(Effect.succeed);
+  const scope = yield* Effect.scope;
+  /** When each peer last went a full `listBriefly` probe without answering, in clock millis. */
+  const silentSince = new Map<EnvironmentId, number>();
+  const memoryMillis = Duration.toMillis(SILENT_PEER_MEMORY);
   const peerNameResolver =
     (yield* PeerNameLookup.Resolver) ??
     (yield* Effect.acquireRelease(
@@ -779,9 +797,50 @@ const make = Effect.gen(function* () {
           WHERE environment_id = ${link.environmentId}
         `.pipe(Effect.ignoreCause({ log: true }), Effect.as({ ...link, label }));
 
+  const listProbe = (link: PeerLink) =>
+    Effect.raceAll(
+      link.urls.map((url) =>
+        answersAs(url, link.environmentId, LIST_PROBE_RETRY_DELAY).pipe(
+          Effect.flatMap(Effect.fromOption),
+        ),
+      ),
+    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
+
+  /** `listProbe`, remembering whether it was answered. */
+  const listProbeNoted = (link: PeerLink) =>
+    listProbe(link).pipe(
+      Effect.tap((answered) =>
+        Effect.sync(() => {
+          if (Option.isSome(answered)) {
+            silentSince.delete(link.environmentId);
+            return;
+          }
+          const now = clock.currentTimeMillisUnsafe();
+          // Dropped here, where a probe has just failed, so unlinked peers do not pile up.
+          for (const [environmentId, since] of silentSince) {
+            if (now - since >= memoryMillis) silentSince.delete(environmentId);
+          }
+          silentSince.set(link.environmentId, now);
+        }),
+      ),
+    );
+
+  const listProbeBriefly = Effect.fn("PeerLinks.listProbeBriefly")(function* (link: PeerLink) {
+    const since = silentSince.get(link.environmentId);
+    if (since === undefined || clock.currentTimeMillisUnsafe() - since >= memoryMillis) {
+      return yield* listProbeNoted(link);
+    }
+    const probing = yield* Effect.forkIn(listProbeNoted(link), scope);
+    return yield* Fiber.join(probing).pipe(
+      Effect.timeoutOption(SILENT_LIST_WAIT),
+      Effect.map(Option.flatten),
+    );
+  });
+
   const statusOf = Effect.fn("PeerLinks.statusOf")(function* (
     link: PeerLink,
     now: DateTime.Utc,
+    probeLink: typeof listProbe = listProbe,
   ): Effect.fn.Return<PeerLinkSummary> {
     const expired = DateTime.isLessThanOrEqualTo(link.expiresAt, now);
     if (disabled !== undefined) {
@@ -790,24 +849,20 @@ const make = Effect.gen(function* () {
     if (expired) return { ...link, status: "expired" };
     // A race over no addresses never settles.
     if (link.urls.length === 0) return { ...link, status: "unreachable" };
-    const answered = yield* Effect.raceAll(
-      link.urls.map((url) =>
-        answersAs(url, link.environmentId, LIST_PROBE_RETRY_DELAY).pipe(
-          Effect.flatMap(Effect.fromOption),
-        ),
-      ),
-    ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
+    const answered = yield* probeLink(link);
     if (Option.isNone(answered)) return { ...link, status: "unreachable" };
     return { ...(yield* withLabel(link, answered.value.label)), status: "reachable" };
   });
 
-  const list: PeerLinks["Service"]["list"] = Effect.gen(function* () {
+  const listWith = Effect.fn("PeerLinks.list")(function* (probeLink: typeof listProbe) {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
-    return yield* Effect.forEach(links, (link) => statusOf(link, now), {
+    return yield* Effect.forEach(links, (link) => statusOf(link, now, probeLink), {
       concurrency: "unbounded",
     });
   });
+  const list: PeerLinks["Service"]["list"] = listWith(listProbe);
+  const listBriefly: PeerLinks["Service"]["listBriefly"] = listWith(listProbeBriefly);
 
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, toLink);
@@ -976,6 +1031,11 @@ const make = Effect.gen(function* () {
 
   const recordOutcome: PeerLinks["Service"]["recordOutcome"] = (environmentId, outcome) =>
     DateTime.now.pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          if (outcome.error === null) silentSince.delete(environmentId);
+        }),
+      ),
       Effect.flatMap((now) =>
         outcome.error === null
           ? sql`
@@ -1003,6 +1063,7 @@ const make = Effect.gen(function* () {
     link,
     linkUnlessLinked,
     list,
+    listBriefly,
     summary,
     names,
     get,
