@@ -11,6 +11,10 @@ import {
   createSteadyShellAtoms,
   type EnvironmentProject,
 } from "@t3tools/client-runtime/state/shell";
+import {
+  createCaptainRequestAtoms,
+  createRunningCaptainAtom,
+} from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   createEnvironmentThreadDetailAtoms,
@@ -274,8 +278,20 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
 });
 
+export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainRequestAtom } =
+  createCaptainRequestAtoms({
+    captainThreadInputsAtom: environmentThreadShells.captainThreadInputsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
+    quietThreadAtom: environmentThreadDetails.quietThreadAtom,
+    assistantMessageTextAtom: environmentThreadDetails.assistantMessageTextAtom,
+  });
+export const runningCaptainAtom = createRunningCaptainAtom({
+  threadShellAtom: environmentThreadShells.quietThreadShellAtom,
+});
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,

@@ -625,6 +625,24 @@ export const sameThreadGroup = (
   b: ThreadGroup | null | undefined,
 ) => a?.id === b?.id && a?.name === b?.name && iconKey(a?.icon) === iconKey(b?.icon);
 
+/**
+ * Labs "T3 Captains": this thread delegates its work and speaks to the user only through
+ * `message_user`. Clients hide what it writes and does from `promotedAt` on.
+ */
+export const ThreadCaptain = Schema.Struct({
+  promotedAt: IsoDateTime,
+  /** Where its work stands, in its own words, for its card in the thread lists. */
+  status: Schema.optional(TrimmedNonEmptyString),
+});
+export type ThreadCaptain = typeof ThreadCaptain.Type;
+
+/** When a captain took a thread over, and the lineage it goes back to. */
+export const ThreadTakenOver = Schema.Struct({
+  at: IsoDateTime,
+  lineage: OrchestrationV2AppThreadLineage,
+});
+export type ThreadTakenOver = typeof ThreadTakenOver.Type;
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -689,6 +707,11 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  captain: Schema.optional(Schema.NullOr(ThreadCaptain)),
+  /** When this thread, or the one it was forked from, stopped being a captain. Its agent hears so once. */
+  captainEndedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+  /** Set while a captain runs a thread it did not start. Not on shells. */
+  takenOver: Schema.optional(Schema.NullOr(ThreadTakenOver)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** When the last result before the latest quiet scheduled runs came in. Read only while `latestRunQuiet`. */
@@ -783,6 +806,31 @@ interface CompactionMessageFields {
   readonly createdBy?: OrchestrationV2Actor | undefined;
   readonly creationSource?: OrchestrationV2CreationSource | undefined;
   readonly idleCompaction?: OrchestrationV2IdleCompaction | undefined;
+}
+
+/** A command the provider runs itself, so no agent reads or answers it. */
+export function isNativeMaintenanceCommand(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+}): boolean {
+  return (
+    message.attachments.length === 0 &&
+    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
+  );
+}
+
+/** Whether a captain owes this message an answer: the user wrote it now, and to the agent. */
+export function awaitsCaptainReply(message: {
+  readonly text: string;
+  readonly attachments: ReadonlyArray<unknown>;
+  readonly createdBy: OrchestrationV2Actor;
+  readonly scheduledTaskId?: ScheduledTaskId | undefined;
+}): boolean {
+  return (
+    message.createdBy === "user" &&
+    message.scheduledTaskId === undefined &&
+    !isNativeMaintenanceCommand(message)
+  );
 }
 
 /** A prompt that only asks the provider to compact, so its turn is the compaction itself. */
@@ -2489,6 +2537,18 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+      /** On a captain's marker: the thread it took over, or gave back when `taken` is false. */
+      captainThread: Schema.optional(
+        Schema.Struct({
+          threadId: ThreadId,
+          title: TrimmedNonEmptyString,
+          taken: Schema.Boolean,
+          /** The captain's agent knows: it did this itself, or a message told it. */
+          told: Schema.Boolean,
+          /** The marker is no move: it holds what the user wrote straight to the thread. */
+          said: Schema.optional(Schema.String),
+        }),
+      ),
     }),
     Schema.Struct({
       ...base,
@@ -2961,6 +3021,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Absent on threads written before tags existed; read as empty. */
   tags: Schema.optional(StoredThreadTags),
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
+  captain: Schema.optional(Schema.NullOr(ThreadCaptain)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
   /** The result a quiet latest run leaves unread. Absent from older servers. */
@@ -3064,6 +3125,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   activeOrderAt: OrchestrationV2ThreadShell.fields.activeOrderAt,
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
+  captain: OrchestrationV2ThreadShell.fields.captain,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
   lastResultAt: OrchestrationV2ThreadShell.fields.lastResultAt,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
@@ -3738,6 +3800,8 @@ export const OrchestrationV2Command = Schema.Union([
      * do under their caller's dispatch limit. Otherwise Stop also stops every task under the thread.
      */
     stopDelegatedTasks: Schema.optional(Schema.Boolean),
+    /** Refuses the Stop once this thread no longer runs the one to stop. */
+    expectedParentThreadId: Schema.optional(ThreadId),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
@@ -3761,6 +3825,8 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** The group the new thread starts in. Ignored while Thread groups is off. */
     group: Schema.optional(ThreadGroup),
+    /** Starts the thread as a captain. Refused while T3 Captains is off. */
+    captain: Schema.optional(Schema.Boolean),
     /** Only the server sets this; a client's thread.create never carries one. */
     linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
     /** Only the server sets this, with `linkOrigin`, for a linked environment's delegated task. */
@@ -3894,6 +3960,30 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     group: Schema.NullOr(ThreadGroup),
     expectedGroup: Schema.optional(Schema.NullOr(ThreadGroup)),
+  }),
+  Schema.Struct({
+    /**
+     * Makes the thread a captain or an ordinary thread again. Starts no turn: the next message
+     * opens a session for the role and tells the agent about it.
+     */
+    type: Schema.Literal("thread.captain.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    captain: Schema.Boolean,
+  }),
+  Schema.Struct({
+    /**
+     * Hands the thread to a captain, or with null takes it back from the one that runs it. The
+     * thread goes on with what it does, and the captain hears about it with its next message.
+     */
+    type: Schema.Literal("thread.captain.assign"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    captainThreadId: Schema.NullOr(ThreadId),
+    /** The captain the caller saw. Taking the thread back from another one is refused. */
+    expectedCaptainThreadId: Schema.optional(ThreadId),
+    /** The captain's own agent does this, so it needs no telling. */
+    byCaptain: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     /** Replaces the thread's tool switches; the next turn starts a session with them. */
@@ -4192,6 +4282,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** Refuses once this thread no longer runs the one the message waits in. */
+    expectedParentThreadId: Schema.optional(ThreadId),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),
@@ -4590,6 +4682,23 @@ const OrchestrationV2InternalCommand = Schema.Union([
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
     secretStatus: OrchestrationV2SecretRequestStatus,
   }),
+  /** A captain's question for its user, who answers with a message while its agent goes on. */
+  Schema.Struct({
+    type: Schema.Literal("captain_question.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    question: TrimmedNonEmptyString,
+    choices: Schema.Array(TrimmedNonEmptyString),
+  }),
+  /** Where a captain says its work stands. Null once the run ended without it saying so. */
+  Schema.Struct({
+    type: Schema.Literal("captain_status.record"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: RunId,
+    status: Schema.NullOr(TrimmedNonEmptyString),
+  }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
     type: Schema.Literal("feedback_request.record"),
@@ -4769,6 +4878,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** Starts a new thread as a captain. Refused while T3 Captains is off. */
+  captain: Schema.optional(Schema.Boolean),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),
@@ -5441,6 +5552,10 @@ export const OrchestrationV2SearchThreadInput = Schema.Struct({
   query: TrimmedNonEmptyString.check(Schema.isMaxLength(200)),
   /** The client's translation of an answered card's "None selected" label; English when omitted. */
   noneSelectedLabel: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(200))),
+  /** Enables sent-message results only for clients that render and locate those rows. */
+  findSentMessages: Schema.optionalKey(Schema.Boolean),
+  /** Skips the work a captain's chat hides. Clients leave it out while they show that work. */
+  skipCaptainWork: Schema.optionalKey(Schema.Boolean),
   index: Schema.optionalKey(NonNegativeInt),
   offset: Schema.optionalKey(Schema.Int),
   start: Schema.optionalKey(
