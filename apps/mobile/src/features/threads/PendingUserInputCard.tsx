@@ -39,10 +39,8 @@ import {
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useLiveThreadLinkLabels } from "./useLiveThreadLinkLabels";
 import { serverEnvironment } from "../../state/server";
-import {
-  isPendingUserInputOptionSelected,
-  type PendingUserInputDraftAnswer,
-} from "@t3tools/client-runtime/state/pending-user-input";
+import { isPendingUserInputOptionSelected } from "@t3tools/client-runtime/state/pending-user-input";
+import type { PendingUserInputDraftAnswer } from "../../state/use-selected-thread-requests";
 import type { PendingUserInput } from "@t3tools/client-runtime/work-log/thread-feed";
 import { deriveQuestionTextMaxHeight } from "./pendingUserInputLayout";
 
@@ -336,6 +334,7 @@ export function PendingUserInputBody(
                   questions={props.pendingUserInput.questions}
                   disabled={responseDisabled}
                   value={draft?.customAnswer ?? ""}
+                  outsideChange={draft?.customAnswerResetVersion ?? 0}
                   onChangeText={(value) =>
                     props.onChangeCustomAnswer(props.pendingUserInput.requestId, question.id, value)
                   }
