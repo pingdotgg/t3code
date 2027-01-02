@@ -408,7 +408,7 @@ export const makeCloudflaredRelayClient = Effect.fn("cloudflared.make")(function
     const pathValue = platform === "win32" ? rawPathValue?.trim() : rawPathValue;
     if (!pathValue) return null;
     const delimiter = platform === "win32" ? ";" : ":";
-    const cwd = yield* HostProcess.pathSearchDirectory;
+    const cwd = yield* HostProcess.workingDirectoryOrRoot;
     for (const directory of pathValue.split(delimiter)) {
       // POSIX shells search the working directory for an empty entry. Resolve it now: the
       // connector may be launched from elsewhere.
