@@ -1,3 +1,4 @@
+import { readableThreadError } from "@t3tools/client-runtime/errors";
 import type { OrchestrationV2ProviderFailureClass } from "@t3tools/contracts/orchestrationV2";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -35,25 +36,6 @@ export function copyAdminRequest() {
         title: (await getMessages())(msg("Could not copy the request")),
       }),
   );
-}
-
-export function getThreadErrorBannerMessage(error: string): string {
-  let payload: unknown;
-  try {
-    payload = JSON.parse(error);
-  } catch {
-    return error;
-  }
-  if (typeof payload !== "object" || payload === null || !("error" in payload)) {
-    return error;
-  }
-  const nestedError = payload.error;
-  if (typeof nestedError !== "object" || nestedError === null || !("message" in nestedError)) {
-    return error;
-  }
-  return typeof nestedError.message === "string" && nestedError.message.trim().length > 0
-    ? nestedError.message
-    : error;
 }
 
 export function getThreadErrorBannerKey(
@@ -121,7 +103,7 @@ export const ThreadErrorBanner = memo(function ThreadErrorBanner({
               ) : null}
             </div>
           ) : (
-            <ExpandableText text={error} collapsedText={getThreadErrorBannerMessage(error)} />
+            <ExpandableText text={error} collapsedText={readableThreadError(error)} />
           )}
         </AlertDescription>
         {(chatGptLimit || onDismiss) && (

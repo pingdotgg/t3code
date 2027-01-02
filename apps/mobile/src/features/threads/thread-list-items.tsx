@@ -48,7 +48,7 @@ import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contract
 import type { ThreadIssueLink } from "@t3tools/contracts/issue";
 import type { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { errorDisplayMessage, readableThreadError } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -2623,7 +2623,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       error={
         showsError
           ? {
-              text: thread.runtime?.lastError ?? "",
+              text: readableThreadError(thread.runtime?.lastError ?? ""),
               className: selected
                 ? selectedThreadRowColors.mutedForegroundClassName
                 : status === "limited"

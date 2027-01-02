@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { toServerClock } from "@t3tools/client-runtime/clock";
+import { readableThreadError } from "@t3tools/client-runtime/errors";
 import { issueChoiceLabels } from "@t3tools/client-runtime/issue-presentation";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -911,7 +912,7 @@ function threadCardError(
   const text = thread.runtime?.lastError;
   return (rawStatus === "failed" || rawStatus === "limited") && text
     ? {
-        text,
+        text: readableThreadError(text),
         color:
           tone.status !== null
             ? tone.muted

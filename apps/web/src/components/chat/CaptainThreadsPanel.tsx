@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { readableThreadError } from "@t3tools/client-runtime/errors";
 import {
   CAPTAIN_THREAD_GROUPS,
   captainRequestsByThread,
@@ -488,7 +489,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
                     request !== undefined
                       ? captainRequestText(request, m)
                       : group === "failed"
-                        ? row.childShell?.lastError
+                        ? readableThreadError(row.childShell?.lastError ?? "")
                         : undefined;
                   return (
                     <li key={row.key} className="relative">
