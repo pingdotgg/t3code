@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
+import { epubSource } from "./epubSource";
 import { unlockOpenDocument } from "./openDocumentEncryption";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -1492,6 +1493,33 @@ describe("document preview contents", () => {
       { css: '@namespace x "urn:x";@media screen{x|p{color:red}}', media: "screen" },
       { css: "\nh1{color:blue}", media: "screen" },
     ]);
+  });
+
+  it("leaves an EPUB's dark mode rules out of its white page", () => {
+    const rule = "img{filter:invert(100%)}";
+    const dark = `@media (prefers-color-scheme: dark){${rule}}`;
+    // An embedded font is one long string, and quoted or escaped quotes must not hide later rules.
+    const kept = [
+      `@font-face{src:url("data:font/ttf;base64,${"A".repeat(12 * 1024 * 1024)}")}`,
+      String.raw`p::before{content:"\"(prefers-color-scheme: dark)"}`,
+      "/* don't */",
+    ].join("");
+    const source = epubSource(
+      {
+        html: "<p>Title</p>",
+        styles: [
+          { css: `:root{color-scheme:light dark}${kept}${dark}`, media: "" },
+          { css: rule, media: "screen and (prefers-color-scheme:dark)" },
+          { css: "@media (prefers-color-scheme: light){p{color:#111}}", media: "" },
+        ],
+      },
+      false,
+    );
+    // A plain boolean keeps a failure from printing the whole font.
+    const has = (text: string) => source.includes(text);
+    expect(has(`:root{color-scheme: light}${kept}@media (max-width: -1px){${rule}}`)).toBe(true);
+    expect(has(`<style media="screen and (max-width: -1px)">${rule}</style>`)).toBe(true);
+    expect(has("@media (min-width: 0px){p{color:#111}}")).toBe(true);
   });
 
   it("reads EPUB chapters whose manifest media type is not lowercase", async () => {
