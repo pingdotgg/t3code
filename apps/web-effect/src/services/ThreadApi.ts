@@ -16,6 +16,7 @@ import {
   type EnvironmentThreadState,
   makeRunStopSelector,
   makeThreadStructureSelector,
+  isThreadCatchingUp,
   resolveThreadSyncPhase,
   selectThreadShell,
   ThreadCommandQueue,
@@ -871,6 +872,7 @@ const make = Effect.gen(function* () {
       readonly foldBackgroundUpdates: boolean;
       readonly revealed: string | undefined;
       readonly providers: ProviderDrivers | undefined;
+      readonly catchingUp: boolean;
       readonly snapshot: ThreadSnapshot;
     }
   >();
@@ -882,6 +884,7 @@ const make = Effect.gen(function* () {
   ): ThreadSnapshot | null => {
     if (Option.isNone(state.data)) return null;
     const projection = state.data.value;
+    const catchingUp = isThreadCatchingUp(state);
     const hit = projected.get(projection);
     // A resumed thread comes back with a copy of its history, so compare what the rows read.
     if (
@@ -891,6 +894,7 @@ const make = Effect.gen(function* () {
       hit.foldBackgroundUpdates === foldBackgroundUpdates &&
       hit.revealed === revealedMessageId &&
       hit.providers === providers &&
+      hit.catchingUp === catchingUp &&
       hit.history.hasMoreHistory === state.history.hasMoreHistory &&
       hit.history.loading === state.history.loading &&
       hit.history.error === state.history.error &&
@@ -904,6 +908,7 @@ const make = Effect.gen(function* () {
         loadingEarlier: state.history.loading,
         earlierError: state.history.error,
         gaps: state.history.gaps,
+        catchingUp,
         ...(failed === undefined ? {} : { failedWork: failed }),
       },
       visibility,
@@ -918,6 +923,7 @@ const make = Effect.gen(function* () {
       foldBackgroundUpdates,
       revealed: revealedMessageId,
       providers,
+      catchingUp,
       snapshot,
     });
     return snapshot;

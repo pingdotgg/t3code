@@ -1298,6 +1298,45 @@ describe("ThreadView citations", () => {
   );
 });
 
+describe("ThreadView citations while syncing", () => {
+  it.effect(
+    "waits for a thread that is catching up before calling a newer message missing, as apps/web (#69810)",
+    () =>
+      Effect.gen(function* () {
+        const syncing = (catchingUp: boolean, ids: ReadonlyArray<string>) => {
+          const built = turn("idle", ids);
+          return { ...built, meta: { ...built.meta, catchingUp } };
+        };
+        const s = yield* Story.make(ThreadView, props);
+        s.keepPending("config")
+          .keepPending("serverOrigin")
+          .keepPending("settings")
+          .keepPending("worktreeSetup")
+          .keepPending("childInputs")
+          .loaded("thread", syncing(true, ["m-1"]));
+        const path = citationPath({
+          version: 1,
+          environmentId: props.environmentId,
+          threadId,
+          messageId: MessageId.make("m-2"),
+          text: "message m-2",
+          start: 0,
+          end: 11,
+          prefix: "",
+          suffix: "",
+        });
+        const [pathname = "", hash = ""] = path.split("#");
+        s.send(ThreadViewMessage.ReceivedCitationLocation({ pathname, hash: `#${hash}` }));
+        assert.strictEqual(s.model.actionError, null);
+        assert.strictEqual(s.model.citationReveal?.state, "pending");
+
+        // The sync answers with the newer message.
+        s.loaded("thread", syncing(false, ["m-1", "m-2"]));
+        assert.strictEqual(s.model.citationReveal?.state, "revealed");
+      }),
+  );
+});
+
 describe("ThreadView /fork", () => {
   it.effect(
     "loads earlier history until the last reply shows, then forks it, as apps/web (#56335)",
