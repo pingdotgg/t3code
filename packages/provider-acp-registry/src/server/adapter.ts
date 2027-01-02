@@ -33,6 +33,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -141,9 +142,24 @@ export function acpRegistryPromptFailure(agentId: string, cause: unknown) {
   if (!isAcpRequestError(cause)) return makeProviderFailure({ cause, class: "provider_error" });
 
   const quotaExceeded = cause.code === ACP_QUOTA_EXCEEDED;
+  // JSON-RPC leaves `data` open. ACP SDKs put the reason behind a generic message such as
+  // "Internal error" there, as a string or as `details`.
+  const details = (
+    typeof cause.data === "string"
+      ? cause.data
+      : Predicate.hasProperty(cause.data, "details") && typeof cause.data.details === "string"
+        ? cause.data.details
+        : ""
+  ).trim();
+  const summary = cause.errorMessage.trim().replace(/[.:]$/u, "");
   return makeProviderFailure({
     cause,
-    message: cause.errorMessage,
+    message:
+      details.length === 0 || cause.errorMessage.includes(details)
+        ? cause.errorMessage
+        : summary.length === 0
+          ? details
+          : `${summary}: ${details}`,
     code: String(cause.code),
     class:
       quotaExceeded || (agentId === "mistral-vibe" && cause.code === MISTRAL_VIBE_RATE_LIMITED)
