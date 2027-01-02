@@ -1100,6 +1100,114 @@ it.effect("waitForThread settles once Stop discards the promoted message's unrea
   }).pipe(Effect.provide(makeLayer())),
 );
 
+// regression: #71857 waiting for a linked task must wake when its PR watch ends without a run change
+it.effect("waitForThread settles as soon as a pull request watch stops holding the thread", () =>
+  Effect.gen(function* () {
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const at = DateTime.formatIso(now);
+
+    for (const mode of ["stop-watching", "checks-cleared"] as const) {
+      const watch = {
+        startedAt: at,
+        headSha: "abc123",
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: at,
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+        checksPending: true,
+      };
+      const link = {
+        host: "github.com",
+        repository: "acme/app",
+        number: 7,
+        url: "https://github.com/acme/app/pull/7",
+        source: "agent" as const,
+        linkedAt: at,
+        snapshot: null,
+        stack: null,
+        watch,
+      };
+      const thread = {
+        ...makeThread(ThreadId.make(`thread:pr-watch-end:${mode}`), now),
+        delegatedFrom: {
+          environmentId: EnvironmentId.make("environment:laptop"),
+          threadId: ThreadId.make("thread:laptop-parent"),
+          title: "Parent",
+        },
+        pullRequests: [link],
+      };
+      const run = makeRun(thread.id, RunId.make(`run:${mode}`), now, { ordinal: 1 });
+      yield* sink.write({
+        events: [
+          threadCreatedEvent(`thread:${mode}`, thread),
+          runEvent(`run:${mode}`, "run.created", run),
+          messageUpdatedEvent(
+            `message:${mode}`,
+            makeMessage(thread.id, run.userMessageId, now, { role: "user", runId: run.id }),
+          ),
+        ],
+      });
+
+      const waiter = yield* threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: run.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 45_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("50 millis");
+      expect(waiter.pollUnsafe()).toBeUndefined();
+
+      if (mode === "stop-watching") {
+        // Pressing "Stop watching" emits thread.pull-request-synced.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request.watch",
+          commandId: CommandId.make(`cmd:stop:${mode}`),
+          threadId: thread.id,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          watching: false,
+        });
+      } else {
+        // A watch sync clearing checksPending without waking emits thread.pull-request-link-updated.
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.sync",
+          commandId: CommandId.make(`cmd:sync:${mode}`),
+          threadId: thread.id,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+          startedAt: watch.startedAt,
+          watch: { ...watch, checksPending: false },
+        });
+      }
+
+      // Settles immediately without waiting for the 45 s wait timeout.
+      for (let step = 0; step < 5 && waiter.pollUnsafe() === undefined; step += 1) {
+        yield* TestClock.adjust("10 millis");
+      }
+      expect({ mode, settled: waiter.pollUnsafe() !== undefined }).toEqual({
+        mode,
+        settled: true,
+      });
+      const waited = yield* Fiber.join(waiter);
+      expect(waited).toMatchObject({
+        timedOut: false,
+        resultRun: { id: run.id },
+      });
+    }
+  }).pipe(Effect.provide(makeLayer())),
+);
+
 it.effect("waitForThread returns the result of the turn that answered a cut run's question", () =>
   Effect.gen(function* () {
     const threads = yield* ThreadManagementService.ThreadManagementService;
