@@ -168,6 +168,7 @@ describe("decodePreferences", () => {
       openThreadsAtLastUserMessage: true,
       usageLimitsShowUsed: true,
       usageHiddenEnvironmentIds: [EnvironmentId.make("hidden")],
+      usageLimitsShowOtherModels: true,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

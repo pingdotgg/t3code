@@ -16,3 +16,14 @@ export function readSearchQueryHistory(value: unknown): ReadonlyArray<string> {
     ),
   ].slice(0, 10);
 }
+
+/**
+ * Recent searches cover the thread list, so they show only until the first query: emptying the
+ * field brings the threads back, and closing search offers the recent searches again.
+ */
+export function recentSearchesDismissed(
+  wasDismissed: boolean,
+  search: { readonly active: boolean; readonly hasQuery: boolean },
+): boolean {
+  return search.hasQuery || (search.active && wasDismissed);
+}

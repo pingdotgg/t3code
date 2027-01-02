@@ -10,7 +10,6 @@ import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-label
 import type { ModelSettingKey } from "@t3tools/client-runtime/settings-models";
 import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { settingSwitch } from "@t3tools/client-runtime/scoped-switch";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   TEXT_SETTINGS,
   type TextSettingKey,
@@ -42,12 +41,7 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
-import { appAtomRegistry } from "../../state/registry.ts";
-import {
-  readEnvironmentScope,
-  serverEnvironment,
-  useEnvironmentScope,
-} from "../../state/server.ts";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -83,7 +77,7 @@ import {
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
-import { saveSettingsWrites } from "./settingsWrites.ts";
+import { saveEnvironmentSetting, saveSettingsWrites } from "./settingsWrites.ts";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
@@ -1240,10 +1234,10 @@ function AgentFeedbackSection(props: {
         selected={mode}
         disabled={managed || !writable}
         onSelect={(chosen) =>
-          void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-            environmentId: environment.environmentId,
-            input: { patch: { agentFeedback: { mode: chosen } } },
-          })
+          void saveEnvironmentSetting(
+            { ...environment, settings: environment.serverConfig.settings },
+            { agentFeedback: { mode: chosen } },
+          )
         }
       />
     </GroupedSection>
