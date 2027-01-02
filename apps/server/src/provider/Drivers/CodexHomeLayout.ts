@@ -35,8 +35,13 @@ const KNOWN_SHARED_DIRECTORIES = [
 ] as const;
 const KNOWN_SHARED_DIRECTORY_NAMES: ReadonlySet<string> = new Set(KNOWN_SHARED_DIRECTORIES);
 
-// auth.lock guards the shadow home's private auth.json.
-const PRIVATE_ENTRY_NAMES = new Set(["auth.json", "auth.lock", "models_cache.json"]);
+// auth.lock and auth.json.lock guard the shadow home's private auth.json.
+const PRIVATE_ENTRY_NAMES = new Set([
+  "auth.json",
+  "auth.lock",
+  "auth.json.lock",
+  "models_cache.json",
+]);
 // Codex writes originator-partitioned catalogs as models_cache.<originator>.json.
 const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
 
@@ -247,15 +252,18 @@ const removeShadowSymlink = Effect.fn("CodexHomeLayout.removeShadowSymlink")(fun
   if (state._tag === "Symlink") {
     yield* input.fileSystem.remove(privatePath).pipe(
       Effect.catchTags({
-        PlatformError: (cause) =>
-          new CodexShadowHomeFileSystemError({
+        PlatformError: (cause) => {
+          // A concurrent materialization already removed the link; cleanup has nothing left to do.
+          if (cause.reason._tag === "NotFound") return Effect.void;
+          return new CodexShadowHomeFileSystemError({
             sharedHomePath: input.sharedHomePath,
             effectiveHomePath: input.effectiveHomePath,
             operation: "remove",
             path: privatePath,
             entryName: input.entryName,
             cause,
-          }),
+          });
+        },
       }),
     );
   }

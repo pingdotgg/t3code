@@ -104,9 +104,11 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           );
           yield* writeTextFile(path.join(sharedHome, "auth.json"), '{"shared":true}\n');
           yield* writeTextFile(path.join(sharedHome, "auth.lock"), "");
+          yield* writeTextFile(path.join(sharedHome, "auth.json.lock"), "");
           yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
           yield* writeTextFile(path.join(shadowHome, "auth.json"), '{"shadow":true}\n');
           yield* writeTextFile(path.join(shadowHome, "auth.lock"), "");
+          yield* writeTextFile(path.join(shadowHome, "auth.json.lock"), "");
           yield* fileSystem.symlink(
             path.join(sharedHome, "models_cache.json"),
             path.join(shadowHome, "models_cache.json"),
@@ -136,6 +138,12 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           const authLockLinkResult = yield* fileSystem
             .readLink(path.join(shadowHome, "auth.lock"))
             .pipe(Effect.result);
+          const authJsonLockLinkResult = yield* fileSystem
+            .readLink(path.join(shadowHome, "auth.json.lock"))
+            .pipe(Effect.result);
+          const authJsonLockExists = yield* fileSystem.exists(
+            path.join(shadowHome, "auth.json.lock"),
+          );
 
           expect(sessionsTarget).toBe(path.join(sharedHome, "sessions"));
           expect(configTarget).toBe(path.join(sharedHome, "config.toml"));
@@ -144,6 +152,50 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(authLinkResult._tag).toBe("Failure");
           expect(authContents).toContain("shadow");
           expect(authLockLinkResult._tag).toBe("Failure");
+          expect(authJsonLockLinkResult._tag).toBe("Failure");
+          expect(authJsonLockExists).toBe(true);
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "tolerates a legacy auth.json.lock symlink removed by a concurrent materialization",
+      () =>
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const sharedHome = yield* makeTempDir("t3code-codex-shared-");
+          const shadowRoot = yield* makeTempDir("t3code-codex-shadow-root-");
+          const shadowHome = path.join(shadowRoot, "shadow");
+          const legacyLock = path.join(shadowHome, "auth.json.lock");
+
+          yield* fileSystem.makeDirectory(shadowHome, { recursive: true });
+          yield* fileSystem.symlink(path.join(sharedHome, "auth.json.lock"), legacyLock);
+
+          const racingFileSystem = FileSystem.FileSystem.of({
+            ...fileSystem,
+            remove: (target, options) =>
+              target === legacyLock
+                ? Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "remove",
+                      pathOrDescriptor: target,
+                    }),
+                  )
+                : fileSystem.remove(target, options),
+          });
+
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({
+              homePath: sharedHome,
+              shadowHomePath: shadowHome,
+            }),
+          );
+
+          yield* materializeCodexShadowHome(layout).pipe(
+            Effect.provideService(FileSystem.FileSystem, racingFileSystem),
+          );
         }),
     );
 
