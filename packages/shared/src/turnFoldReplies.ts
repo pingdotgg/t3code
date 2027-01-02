@@ -20,6 +20,7 @@ export type TurnFoldReplyEntry =
       readonly hasAttachments?: boolean;
       readonly phase?: AssistantMessagePhase;
       readonly delivery?: AssistantMessageDelivery;
+      readonly interrupted?: boolean;
     }
   | { readonly kind: "steer" }
   /** A settled subagent wake run folded into this turn starts here. */
@@ -243,11 +244,55 @@ export function selectSupersededTurnFoldUpdateIds(
   return superseded;
 }
 
+const FENCED_CODE_RE = /^\s*(?:>\s*)*(?:```|~~~)/m;
+
+/**
+ * Brief final answers that a later subagent wake's reply replaced. Codex marks every run's last
+ * message `final_answer`, even one that only reports waiting.
+ */
+export function selectSupersededWakeAnswerIds(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+): ReadonlySet<string> {
+  const superseded = new Set<string>();
+  let lastReply: AssistantReply | null = null;
+  let awaitingReplacement: string | null = null;
+  let answersUser = false;
+  for (const entry of entries) {
+    if (entry.kind === "steer" || entry.kind === "question-answer") {
+      lastReply = null;
+      awaitingReplacement = null;
+      answersUser = true;
+    } else if (entry.kind === "wake") {
+      if (
+        lastReply?.phase === "final_answer" &&
+        isBriefUpdate(lastReply) &&
+        isThinReply(lastReply.text.trim()) &&
+        !FENCED_CODE_RE.test(lastReply.text) &&
+        !isSubstantiveReply(lastReply)
+      ) {
+        awaitingReplacement = lastReply.id;
+      }
+      lastReply = null;
+    } else if (
+      entry.kind === "assistant" &&
+      !isAsyncAssistantReply(entry) &&
+      entry.phase !== "commentary"
+    ) {
+      lastReply = answersUser || entry.interrupted ? null : entry;
+      if (entry.phase === "partial_answer" || entry.interrupted) continue;
+      if (awaitingReplacement !== null) superseded.add(awaitingReplacement);
+      awaitingReplacement = null;
+      if (entry.phase === "final_answer") answersUser = false;
+    }
+  }
+  return superseded;
+}
+
 /**
  * Replies a collapsed turn keeps visible besides its last one: mid-turn async
  * notifications, the reply before an answered question, the reply a steer
  * responded to, the answer a wake followed, and the answer a short sign-off
- * followed. `superseded` holds the background updates that may fold.
+ * followed. `superseded` holds the replies a later one replaced.
  */
 export function selectRetainedTurnFoldAssistantIds(
   entries: ReadonlyArray<TurnFoldReplyEntry>,
