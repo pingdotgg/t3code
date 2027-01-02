@@ -141,6 +141,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const threads = useAtomValue(environmentThreadShells.navigationThreadShellsAtom);
   const serverConfigs = useAtomValue(environmentServerConfigsAtom);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
+  const listEnvironmentId = useAtomValue(preferencesAtom, (p) => p.threadListFilters.environmentId);
   const [query, setQuery] = useState("");
   // A scratch folder still being created must not land after another choice or after leaving.
   const pendingScratchRef = useRef<AbortController | null>(null);
@@ -198,6 +199,11 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
   const connected = new Set(
     targets.flatMap((target) => (target.connected ? [target.environmentId] : [])),
   );
+  // A draft on the machine the list is filtered to stays there, also while it is offline.
+  const selectable =
+    environmentId !== null && environmentId === listEnvironmentId
+      ? new Set([...connected, environmentId])
+      : connected;
 
   const addProject = () => {
     dismissKeyboard();
@@ -316,7 +322,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
         ) : (
           <GroupedSection key="projects">
             {visible.map((scope) => {
-              const project = selectionTarget(scope, environmentId, connected);
+              const project = selectionTarget(scope, environmentId, selectable);
               return (
                 <PickerRow
                   key={scope.key}

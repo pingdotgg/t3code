@@ -1,3 +1,5 @@
+import { useAtomValue } from "@effect/atom-react";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
@@ -23,7 +25,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useCallback, useEffect, useRef, useState } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
@@ -33,14 +36,16 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { useProjects, useServerConfigs } from "../../state/entities";
+import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
+import { mobilePreferencesAtom } from "../../state/preferences";
 import { projectEnvironment } from "../../state/projects";
+import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { uuidv4 } from "../../lib/uuid";
 import { retargetSavedNewTaskDraft } from "../../state/use-composer-drafts";
 import { useRemoteConnectionStatus } from "../../state/use-remote-environment-registry";
-import type { WorkspaceState } from "../../state/workspaceModel";
+import { projectWorkspaceState, type WorkspaceState } from "../../state/workspaceModel";
 import type { MessageResolver } from "../../i18n/messages";
 import { useWorkspaceState } from "../../state/workspace";
 
@@ -50,11 +55,15 @@ import { useNewTaskProjectScopes } from "./use-new-task-project-scopes";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
+  newTaskListEnvironmentId,
   resolveNewTaskScratchOption,
 } from "./new-task-project-selection";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
+import { buildHomeProjectScopes, sortHomeProjectScopes } from "../home/homeThreadList";
 
 type NewTaskRouteParams = {
+  readonly requestId?: string;
+  readonly environmentId?: EnvironmentId | null;
   readonly incomingShareId?: string | string[];
   /** An existing draft whose project is gone; the chosen project takes it over. */
   readonly draftId?: string | string[];
@@ -93,7 +102,9 @@ function deriveProjectEmptyState(
     (catalogState.connectionState === "available" ||
       catalogState.connectionState === "offline" ||
       catalogState.connectionState === "error" ||
-      catalogState.connectionState === "unsupported") &&
+      catalogState.connectionState === "unsupported" ||
+      // A machine retrying after a failure has nothing to report yet either.
+      (!catalogState.hasReadyEnvironment && catalogState.connectionError !== null)) &&
     !catalogState.hasLoadedShellSnapshot
   ) {
     return {
@@ -135,6 +146,7 @@ function NewTaskHeader(props: {
   readonly title: string;
   readonly subtitle: string | null;
   readonly canAddProject: boolean;
+  readonly environmentId: EnvironmentId | null;
   readonly searchText: string;
   readonly onSearchTextChange: (text: string) => void;
 }) {
@@ -157,7 +169,12 @@ function NewTaskHeader(props: {
                 {
                   accessibilityLabel: gt`Add project`,
                   icon: "plus",
-                  onPress: () => navigation.dispatch(StackActions.push("AddProject")),
+                  onPress: () =>
+                    navigation.dispatch(
+                      StackActions.push("AddProject", {
+                        environmentId: props.environmentId ?? undefined,
+                      }),
+                    ),
                 },
               ]
             : []
@@ -172,14 +189,43 @@ function NewTaskHeader(props: {
   );
 }
 
-export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
+export function NewTaskRouteScreen(props: StaticScreenProps<NewTaskRouteParams | undefined>) {
+  return <NewTaskChooserScreen key={props.route.params?.requestId} {...props} />;
+}
+
+function NewTaskChooserScreen({ route }: StaticScreenProps<NewTaskRouteParams | undefined>) {
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
+  const threads = useThreadShells();
   const [searchText, setSearchText] = useState("");
   const { selectedEnvironmentId, setProject } = useNewTaskFlow();
   const projectScopes = useNewTaskProjectScopes();
-  const { state: catalogState } = useWorkspaceState();
+  const environmentId = route.params?.environmentId ?? null;
+  const { sidebarProjectGroupingMode } = useMobileProjectGroupingSettings();
+  const { environments, state: workspaceState } = useWorkspaceState();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const listEnvironmentId = newTaskListEnvironmentId(
+    AsyncResult.isSuccess(preferences)
+      ? preferences.value.threadListFilters?.environmentId
+      : undefined,
+    environments,
+  );
+  const scopedEnvironment =
+    environmentId === null
+      ? undefined
+      : environments.find((environment) => environment.environmentId === environmentId);
+  // A picker scoped to one machine reports that machine, not whichever other one is connected.
+  const catalogState =
+    scopedEnvironment === undefined
+      ? workspaceState
+      : projectWorkspaceState({
+          isReady: !workspaceState.isLoadingConnections,
+          networkStatus: workspaceState.networkStatus,
+          environments: [scopedEnvironment],
+          shellSummary: { hasSnapshot: false, hasSynchronizingShell: false, firstError: null },
+          hasSyncingConnectedEnvironment: false,
+        });
   const navigation = useNavigation();
   const selectDetail = useSelectWorkspaceDetail();
   const isFocused = useIsFocused();
@@ -216,7 +262,19 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const screenTitle = incomingShare ? gt`Start a task` : gt`Choose project`;
   const projectEmptyState = deriveProjectEmptyState(catalogState, m);
   const serverConfigs = useServerConfigs();
-  const listScopes = pickableProjectGroups(projectScopes).filter(
+  const scopedProjectScopes =
+    environmentId === null
+      ? projectScopes
+      : sortHomeProjectScopes({
+          scopes: buildHomeProjectScopes(
+            { projects, environmentId, projectGroupingMode: sidebarProjectGroupingMode },
+            m,
+          ),
+          threads,
+          pendingTasks: [],
+          projectSortOrder: "updated_at",
+        });
+  const listScopes = pickableProjectGroups(scopedProjectScopes).filter(
     (scope) =>
       !scope.projects.every((project) =>
         isScratchProject(project, serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot),
@@ -237,15 +295,21 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       .filter((environment) => environment.connectionState === "connected")
       .map((environment) => environment.environmentId),
   );
+  // A draft on the machine the list is filtered to stays there, also while it is offline.
+  if (selectedEnvironmentId !== null && selectedEnvironmentId === listEnvironmentId) {
+    connectedEnvironmentIds.add(selectedEnvironmentId);
+  }
   const openScratch = useAtomCommand(projectEnvironment.openScratch, {
     reportFailure: false,
   });
   const scratchOption =
     reservedDestinationProject === null
       ? resolveNewTaskScratchOption({
-          environments: connectedEnvironments,
+          environments: connectedEnvironments.filter(
+            (environment) => environmentId === null || environment.environmentId === environmentId,
+          ),
           serverConfigs,
-          selectedEnvironmentId,
+          selectedEnvironmentId: environmentId ?? selectedEnvironmentId,
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
@@ -254,6 +318,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     pendingScratchRef.current?.abort();
     pendingScratchRef.current = null;
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels scratch navigation in the commit that unmounts the chooser
+  useLayoutEffect(() => cancelPendingScratch, [cancelPendingScratch]);
   useFocusEffect(useCallback(() => cancelPendingScratch, [cancelPendingScratch]));
 
   async function selectProject(project: EnvironmentProject, signal?: AbortSignal): Promise<void> {
@@ -275,7 +341,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
       : navigation.getParent();
     const rootState = root?.getState();
     const threadRoute = rootState?.routes[rootState.index - 1];
-    const onDraft = routeDraftId === undefined && isDraftThreadRoute(threadRoute);
+    const onDraft =
+      route.params?.requestId === undefined &&
+      routeDraftId === undefined &&
+      isDraftThreadRoute(threadRoute);
     if (onDraft && setProject(project)) {
       root?.goBack();
       return;
@@ -307,7 +376,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           draftId,
           incomingShareId: incomingShare?.id,
           // The open draft stays on the machine that saved its secret; the project gets its own.
-          requestId: onDraft ? uuidv4() : undefined,
+          requestId: onDraft ? uuidv4() : route.params?.requestId,
         },
       },
     });
@@ -315,7 +384,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
 
   function chooseProject(project: EnvironmentProject): void {
     cancelPendingScratch();
-    void selectProject(readNewThreadProject(project));
+    void selectProject(environmentId === null ? readNewThreadProject(project) : project);
   }
 
   async function startScratch(): Promise<void> {
@@ -380,6 +449,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         title={screenTitle}
         subtitle={incomingShareSubtitle}
         canAddProject={catalogState.hasReadyEnvironment}
+        environmentId={environmentId}
         searchText={searchText}
         onSearchTextChange={setSearchText}
       />
@@ -485,7 +555,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                       tone="primary"
                       onPress={() =>
                         catalogState.hasReadyEnvironment
-                          ? navigation.dispatch(StackActions.push("AddProject"))
+                          ? navigation.dispatch(
+                              StackActions.push("AddProject", {
+                                environmentId: environmentId ?? undefined,
+                              }),
+                            )
                           : navigation.navigate("ConnectionsNew")
                       }
                     />
@@ -514,7 +588,13 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     <Button
                       label={gt`Add new project`}
                       tone="primary"
-                      onPress={() => navigation.dispatch(StackActions.push("AddProject"))}
+                      onPress={() =>
+                        navigation.dispatch(
+                          StackActions.push("AddProject", {
+                            environmentId: environmentId ?? undefined,
+                          }),
+                        )
+                      }
                     />
                   </View>
                   {canStartScratch ? (
