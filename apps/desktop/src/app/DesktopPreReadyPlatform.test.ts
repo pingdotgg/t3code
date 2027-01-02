@@ -5,6 +5,7 @@ import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
 
 const {
+  appOnMock,
   appendSwitchMock,
   getSwitchValueMock,
   hasSwitchMock,
@@ -19,6 +20,7 @@ const {
   symlinkSyncMock,
   readlinkSyncMock,
 } = vi.hoisted(() => ({
+  appOnMock: vi.fn(),
   appendSwitchMock: vi.fn(),
   getSwitchValueMock: vi.fn(),
   hasSwitchMock: vi.fn(),
@@ -36,7 +38,9 @@ const {
 
 vi.mock("electron", () => ({
   app: {
-    on: vi.fn(),
+    on: appOnMock,
+    off: vi.fn(),
+    getGPUInfo: () => Promise.resolve({}),
     once: vi.fn(),
     setDesktopName: setDesktopNameMock,
     getVersion: () => "0.0.37",
@@ -55,6 +59,7 @@ vi.mock("electron", () => ({
 
 vi.mock("node:fs", () => ({
   readFileSync: readFileSyncMock,
+  readdirSync: () => ["1"],
   existsSync: () => false,
   mkdirSync: mkdirSyncMock,
   writeFileSync: writeFileSyncMock,
@@ -81,6 +86,7 @@ const layerPrimaryLinuxStartup = (config: Record<string, string>) =>
 
 describe("DesktopPreReadyPlatform", () => {
   beforeEach(() => {
+    appOnMock.mockReset();
     appendSwitchMock.mockReset();
     getSwitchValueMock.mockReset();
     hasSwitchMock.mockReset();
@@ -269,4 +275,42 @@ describe("DesktopPreReadyPlatform", () => {
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });
+
+  it.effect(
+    "gives up the GPU sandbox only when the zygote that launches GPU processes is dead",
+    () => {
+      getSwitchValueMock.mockReturnValue("");
+      return Effect.scoped(
+        Effect.gen(function* () {
+          yield* Layer.build(
+            DesktopPreReadyPlatform.layer.pipe(
+              Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+              Layer.provide(DesktopConfig.layerTest({ XDG_DATA_HOME: "/xdg" })),
+            ),
+          );
+          const failGpuLaunch = () => {
+            for (const [name, listener] of appOnMock.mock.calls) {
+              if (name === "child-process-gone")
+                listener({}, { type: "GPU", reason: "launch-failed" });
+            }
+          };
+          const sandboxDisabled = () =>
+            appendSwitchMock.mock.calls.some(([name]) => name === "disable-gpu-sandbox");
+          let gpuZygoteTitle = "/opt/t3code --type=zygote --no-zygote-sandbox";
+          readFileSyncMock.mockImplementation((path: string) => {
+            if (path.endsWith("/children")) return "41 42 ";
+            if (path === "/proc/41/cmdline") return "/opt/t3code --type=zygote";
+            return path === "/proc/42/cmdline" ? gpuZygoteTitle : "{}";
+          });
+
+          failGpuLaunch();
+          failGpuLaunch();
+          assert.isFalse(sandboxDisabled());
+          gpuZygoteTitle = "";
+          failGpuLaunch();
+          assert.isTrue(sandboxDisabled());
+        }),
+      );
+    },
+  );
 });

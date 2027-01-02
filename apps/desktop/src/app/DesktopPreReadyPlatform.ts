@@ -16,6 +16,7 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import type { DesktopWaylandOutputWorkerData } from "./DesktopWaylandOutputWorker.ts";
 import { trimmedString, xdgBaseDirectory } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
+import { hasGpuZygote } from "./DesktopExitChildren.ts";
 import {
   appImageUrlHandlerPath,
   executableLinkPath,
@@ -54,6 +55,16 @@ function keepAliveAfterLastGpuFallback(_event: Electron.Event, details: Electron
     Electron.app.off("child-process-gone", keepAliveAfterLastGpuFallback);
     Electron.app.commandLine.appendSwitch("disable-gpu-process-crash-limit");
   });
+}
+
+// Linux GPU processes are forked by a zygote that Chromium never replaces. Once it dies every launch
+// fails, and Chromium retries thousands of times a second. Only an unsandboxed GPU process launches
+// without it. While it lives a launch can still recover, so failures alone must not drop the sandbox.
+function launchGpuWithoutDeadZygote(_event: Electron.Event, details: Electron.Details): void {
+  if (details.type !== "GPU" || details.reason !== "launch-failed") return;
+  if (hasGpuZygote(process.pid)) return;
+  Electron.app.off("child-process-gone", launchGpuWithoutDeadZygote);
+  Electron.app.commandLine.appendSwitch("disable-gpu-sandbox");
 }
 
 // Until the compositor advertises an output, Chromium's Wayland setup spins on this thread before
@@ -180,6 +191,7 @@ export const make = Effect.gen(function* () {
       linux !== null && isX11UrlLaunch(ElectronProtocol.getDesktopScheme(linux.isDevelopment));
 
     if (linux !== null) {
+      Electron.app.on("child-process-gone", launchGpuWithoutDeadZygote);
       restoreAccessibilityBridgeAfterReady();
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {

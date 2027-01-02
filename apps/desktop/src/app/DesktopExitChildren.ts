@@ -29,12 +29,15 @@ const childPids = (pid: number): ReadonlyArray<number> => {
   );
 };
 
-// A zygote rewrites its argv into one space-separated title.
-const isZygote = (pid: number): boolean =>
-  (readProc(`/proc/${pid}/cmdline`) ?? "")
-    .replaceAll("\0", " ")
-    .split(" ")
-    .includes("--type=zygote");
+// A zygote rewrites its argv into one space-separated title. A zombie's is empty.
+const processArgs = (pid: number): ReadonlyArray<string> =>
+  (readProc(`/proc/${pid}/cmdline`) ?? "").replaceAll("\0", " ").split(" ");
+
+const isZygote = (pid: number): boolean => processArgs(pid).includes("--type=zygote");
+
+/** Whether the zygote that forks GPU processes is alive. Linux only (/proc). */
+export const hasGpuZygote = (pid: number): boolean =>
+  childPids(pid).some((child) => processArgs(child).includes("--no-zygote-sandbox"));
 
 // A zombie has already released its memory mappings.
 const isRunning = (pid: number): boolean => {
