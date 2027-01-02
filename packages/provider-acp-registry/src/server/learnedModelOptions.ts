@@ -63,6 +63,8 @@ const hash = Effect.fn("AcpRegistryLearnedModelOptions.hash")(function* (value: 
 interface LearnedState {
   readonly version: string | null;
   readonly models: AcpRegistryLearnedModelOptions;
+  /** Read by discovery this run, so an option the agent gives no value is not read again. */
+  readonly discovered: ReadonlySet<string>;
   readonly saved:
     | { readonly version: string | null; readonly models: AcpRegistryLearnedModelOptions }
     | undefined;
@@ -70,7 +72,7 @@ interface LearnedState {
 
 /**
  * Per-model options kept on disk, trusted only for the agent version they were read from.
- * Live sessions replace an entry; discovery only fills models nothing has reported yet.
+ * Live sessions replace an entry; discovery only fills what nothing has reported yet.
  */
 export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
   "makeAcpRegistryLearnedModelOptionsStore",
@@ -100,6 +102,7 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
   const state = yield* Ref.make<LearnedState>({
     version: null,
     models: new Map(),
+    discovered: new Set(),
     saved:
       saved?.binding === binding
         ? { version: saved.version, models: new Map(Object.entries(saved.models)) }
@@ -132,6 +135,18 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
 
   return {
     get: Ref.get(state).pipe(Effect.map((current) => current.models)),
+    getSettled: Ref.get(state).pipe(
+      Effect.map(
+        ({ models, discovered }): AcpRegistryLearnedModelOptions =>
+          new Map(
+            [...models].filter(
+              ([modelId, options]) =>
+                discovered.has(modelId) ||
+                options.every((option) => option.currentValue !== undefined),
+            ),
+          ),
+      ),
+    ),
     setVersion: (version: string | null) =>
       update((current) => {
         if (version === null || version === current.version) return current;
@@ -146,7 +161,7 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
             fillMissingOptionValues(options, (id) => stored?.find((option) => option.id === id)),
           );
         }
-        return { version, models, saved: undefined };
+        return { version, models, discovered: new Set(), saved: undefined };
       }),
     learn: (
       modelId: string,
@@ -155,18 +170,26 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     ) =>
       update((current) => {
         const existing = current.models.get(modelId);
-        const learned = fillMissingOptionValues(options, (id) =>
-          existing?.find((option) => option.id === id),
+        const [newest, known] =
+          source === "discovered" && existing !== undefined
+            ? [existing, options]
+            : [options, existing];
+        const learned = fillMissingOptionValues(newest, (id) =>
+          known?.find((option) => option.id === id),
         );
-        if (
-          existing !== undefined &&
-          (source === "discovered" || Equal.equals(existing, learned))
-        ) {
-          return current;
+        const discovered =
+          source === "discovered" ? new Set(current.discovered).add(modelId) : current.discovered;
+        if (existing !== undefined && Equal.equals(existing, learned)) {
+          return discovered.size === current.discovered.size ? current : { ...current, discovered };
         }
-        return { ...current, models: new Map(current.models).set(modelId, learned) };
+        return { ...current, discovered, models: new Map(current.models).set(modelId, learned) };
       }),
-    clear: update((current) => ({ ...current, models: new Map(), saved: undefined })),
+    clear: update((current) => ({
+      ...current,
+      models: new Map(),
+      discovered: new Set(),
+      saved: undefined,
+    })),
   };
 });
 
@@ -190,7 +213,7 @@ export function acpRegistryCurrentModelOptions(
   };
 }
 
-/** Adds learned options to models that are not the session's own and lack them. */
+/** Fills missing option values, and adds learned options to models that are not the session's own. */
 export function withAcpRegistryLearnedModelOptions(
   provider: ServerProvider,
   learned: AcpRegistryLearnedModelOptions,
@@ -199,11 +222,19 @@ export function withAcpRegistryLearnedModelOptions(
   let changed = false;
   const models = provider.models.map((model): ServerProviderModel => {
     const options = learned.get(model.slug);
-    if (model.isCustom || model.isDefault === true || options === undefined) return model;
-    const current = model.capabilities?.optionDescriptors ?? [];
+    if (model.isCustom || options === undefined) return model;
+    const reported = model.capabilities?.optionDescriptors ?? [];
+    const current = fillMissingOptionValues(reported, (id) =>
+      options.find((option) => option.id === id),
+    );
     // Levels the model advertises itself (`_meta`) keep their place.
-    const missing = options.filter((option) => !current.some(({ id }) => id === option.id));
-    if (missing.length === 0) return model;
+    const missing =
+      model.isDefault === true
+        ? []
+        : options.filter((option) => !current.some(({ id }) => id === option.id));
+    if (missing.length === 0 && current.every((option, index) => option === reported[index])) {
+      return model;
+    }
     changed = true;
     return {
       ...model,

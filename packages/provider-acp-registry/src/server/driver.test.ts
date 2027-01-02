@@ -1263,6 +1263,40 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
     }),
   );
 
+  it.effect("discovers a default the first live session could not report, once", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acpRegistry_live_before_discovery");
+      const agent = yield* makePerModelEffortAgent({
+        default: ["medium", "high"],
+        other: ["low", "high"],
+      });
+      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const live = liveSession(["default", "other"], "other", ["high", "low"]);
+      yield* coordinator.publishLiveConfiguration(instanceId, {
+        ...live,
+        configOptions: live.configOptions.map(({ currentValue: _, ...option }) => option),
+      });
+      const discovered = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) =>
+          snapshot.models.some(
+            (model) =>
+              model.slug === "other" &&
+              model.capabilities?.optionDescriptors?.some(
+                (option) => option.id === "effort" && option.currentValue === "low",
+              ),
+          ),
+        ),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* instance.snapshot.refresh;
+      yield* Fiber.join(discovered);
+      yield* instance.snapshot.refresh;
+      expect(yield* agent.modelSwitches).toEqual(["other", "default"]);
+    }),
+  );
+
   it.effect(
     "refreshes stale registry indexes in the background for installed and uninstalled agents",
     () =>

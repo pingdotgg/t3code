@@ -879,7 +879,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       return acpRegistryModelsToDiscover({
         provider,
         settings: settings.value,
-        learned: yield* learnedModelOptions.get,
+        learned: yield* learnedModelOptions.getSettled,
       });
     });
     const enrichProvider = Effect.fn("AcpRegistryDriver.enrichProvider")(function* (
