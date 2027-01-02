@@ -24,6 +24,7 @@ import type { PendingUserInputDraftAnswer } from "./pendingUserInput.ts";
 import * as DateTime from "effect/DateTime";
 import type { AtomCommandResult } from "./runtime.ts";
 import type { ThreadStructure, ThreadStructureVisibleTurnItem } from "./models.ts";
+import { runIsolated } from "../platform/runEach.ts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -503,7 +504,22 @@ export function onThreadRequestsResolved(
   return () => threadRequestsResolvedListeners.delete(listener);
 }
 
+let loadListener: (() => void) | undefined;
+
+/**
+ * For a thread opened before the module with the client's listener has loaded: `load` loads it
+ * when the first announcement comes, so that none is missed.
+ */
+export function loadThreadRequestsListenerOnDemand(load: () => void): void {
+  if (threadRequestsResolvedListeners.size === 0) loadListener = load;
+}
+
 function notifyThreadRequestsResolved(event: ThreadRequestsResolved): void {
+  if (loadListener !== undefined) {
+    const load = loadListener;
+    loadListener = undefined;
+    if (threadRequestsResolvedListeners.size === 0) runIsolated(load);
+  }
   for (const listener of threadRequestsResolvedListeners) {
     try {
       listener(event);
