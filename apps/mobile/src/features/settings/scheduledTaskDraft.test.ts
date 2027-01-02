@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  ProviderInstanceId,
-  ProjectId,
-  ScheduledTaskId,
-  ThreadId,
-  type ScheduledTask,
-} from "@t3tools/contracts";
+import { ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ScheduledTask } from "@t3tools/contracts/scheduledTask";
 import {
   changeDraftProject,
   editDraft,
@@ -93,6 +89,7 @@ describe("scheduleFromDraft", () => {
   it.each([
     ["1.5", 90_000],
     ["2,5", 150_000],
+    ["۲٫۵", 150_000],
   ])("preserves a valid %s minute interval when saving", (intervalMinutes, everyMs) => {
     expect(scheduleFromDraft({ ...DEFAULT_SCHEDULE, mode: "interval", intervalMinutes })).toEqual({
       type: "interval",

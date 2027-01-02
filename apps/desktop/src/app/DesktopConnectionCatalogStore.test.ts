@@ -2,7 +2,8 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ConnectionCatalogDocument } from "@t3tools/client-runtime/platform";
-import { EnvironmentId, type PersistedSavedEnvironmentRecord } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PersistedSavedEnvironmentRecord } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
 import * as FileSystem from "effect/FileSystem";
@@ -320,6 +321,46 @@ describe("DesktopConnectionCatalogStore", () => {
         assert.isTrue(yield* store.set(emptyCatalog));
 
         assert.isNotEmpty(yield* savedFilesHolding(environment.stateDir, original));
+      }),
+    ),
+  );
+
+  it.effect("starts empty and saves again after power loss zero-fills the catalog", () =>
+    withStore(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const environment = yield* DesktopEnvironment.DesktopEnvironment;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+        const catalogPath = path.join(environment.stateDir, "connection-catalog.json");
+        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
+        // A legacy record the user removed after migrating must not come back.
+        yield* fileSystem.writeFileString(
+          environment.savedEnvironmentRegistryPath,
+          yield* encodeLegacySavedEnvironments({
+            version: 1,
+            records: [
+              {
+                environmentId: "removed-environment",
+                label: "Removed",
+                httpBaseUrl: "https://relay.example.com/",
+                wsBaseUrl: "wss://relay.example.com/",
+                createdAt: "2026-06-01T00:00:00.000Z",
+                lastConnectedAt: null,
+                relayManaged: { relayUrl: "https://relay-control.example.com/" },
+              },
+            ],
+          }),
+        );
+        const damaged = "\0".repeat(512);
+        yield* fileSystem.writeFileString(catalogPath, damaged);
+
+        assert.deepStrictEqual(yield* store.get, Option.none());
+        assert.deepStrictEqual(yield* store.get, Option.none());
+
+        assert.isTrue(yield* store.set(emptyCatalog));
+        assert.deepStrictEqual(yield* store.get, Option.some(emptyCatalog));
+        assert.isNotEmpty(yield* savedFilesHolding(environment.stateDir, damaged));
       }),
     ),
   );

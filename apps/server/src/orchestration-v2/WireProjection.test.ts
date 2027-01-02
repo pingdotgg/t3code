@@ -8,22 +8,24 @@ import {
   NodeId,
   EventId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ThreadId,
   TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { restoreSubagentBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
+import { resolveT3McpSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 import { coalesceLiveUpdatedEvents } from "./ThreadLiveEventCoalescer.ts";
 import {
   compactHistoryPageForWire,
@@ -120,6 +122,7 @@ describe("orchestration V2 wire projection", () => {
       },
       runs: [],
       attempts: [],
+      subagents: [],
       runtimeRequests: [],
       messages: [
         {
@@ -147,6 +150,20 @@ describe("orchestration V2 wire projection", () => {
     const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
     expect(projectTurnItemForWire(item)).toEqual({ ...base, outputOmitted: true });
     expect(item.output).toEqual({ ok: true });
+  });
+
+  it("distinguishes large schedule edits from creates without retaining a long task ID", () => {
+    const toolName = "mcp__t3_code__schedule_task";
+    const prompt = "x".repeat(17_000);
+    const scheduledTaskId = "a".repeat(257);
+    const action = (input: unknown) => {
+      const item = projectTurnItemForWire({ ...base, toolName, input });
+      expect(JSON.stringify(item)).not.toContain(scheduledTaskId);
+      return resolveT3McpSummaryAction(toolName, item.type === "dynamic_tool" ? item.input : null);
+    };
+    expect(action({ prompt, scheduledTaskId })).toBe("schedule-update");
+    expect(action({ args: { prompt, scheduledTaskId } })).toBe("schedule-update");
+    expect(action({ prompt })).toBe("schedule-create");
   });
 
   it("uses encoded JSON bytes for strings near the dynamic-value limit", () => {
@@ -305,9 +322,11 @@ describe("orchestration V2 wire projection", () => {
       type: "command_execution" as const,
       input: "cat missing-file",
       output: "cat: missing-file: No such file or directory",
+      savedOutputPath: "/logs/output.txt",
     };
     const projected = projectTurnItemForWire(item);
     expect(projected).not.toHaveProperty("output");
+    expect(projected).not.toHaveProperty("savedOutputPath");
     expect(projected).toMatchObject({ outputIndicatesFailure: true });
     expect(projectTurnItemForWire(projected)).toEqual(projected);
     expect(projectTurnItemForWire({ ...item, output: "", exitCode: 2 })).toMatchObject({

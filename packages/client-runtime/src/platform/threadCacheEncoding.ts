@@ -2,7 +2,7 @@ import {
   OrchestrationV2ProjectedTurnItemJson,
   OrchestrationV2ThreadProjectionJson,
   OrchestrationV2TurnItemJson,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   omitLocalVisibleTurnItems,
   restoreLocalVisibleTurnItems,
@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { yieldToHostTimer } from "./hostYield.ts";
+import { yieldToHost } from "./hostYield.ts";
 import { makeJsonRowReader } from "./jsonRowReader.ts";
 import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
@@ -157,6 +157,10 @@ const decodeRecord = Effect.fnUntraced(function* (record: unknown) {
 const EncodedRows = Schema.Array(Schema.Unknown);
 const ProjectionWithEncodedRows = OrchestrationV2ThreadProjectionJson.mapFields((fields) => ({
   ...fields,
+  attempts: EncodedRows,
+  nodes: EncodedRows,
+  providerTurns: EncodedRows,
+  checkpoints: EncodedRows,
   messages: EncodedRows,
   runs: EncodedRows,
   turnItems: EncodedRows,
@@ -186,6 +190,10 @@ const encodeCompactEnvelope = Schema.encodeEffect(
 );
 const encodeMessageChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.messages);
 const encodeRunChunk = Schema.encodeEffect(OrchestrationV2ThreadProjectionJson.fields.runs);
+const encodeAttemptChunk = Schema.encodeEffect(attempts);
+const encodeNodeChunk = Schema.encodeEffect(nodes);
+const encodeProviderTurnChunk = Schema.encodeEffect(providerTurns);
+const encodeCheckpointChunk = Schema.encodeEffect(checkpoints);
 // Projection array codecs also filter unknown union members on decode; encode known rows directly.
 const encodeTurnItemChunk = Schema.encodeEffect(Schema.Array(OrchestrationV2TurnItemJson));
 const encodeVisibleRowHeaders = Schema.encodeEffect(
@@ -212,16 +220,26 @@ interface EncodedRow {
 }
 
 /**
- * Whether a stored thread record is absent or older than `sequence`, without decoding it. A
- * record leads with its ids, then its snapshot's sequence; quotes inside an id are escaped, so
- * the first match is that field. A record with no readable sequence is not older: a reader
- * discards it.
+ * Reads the cursor from the record's head without decoding it; quotes inside ids are escaped, so
+ * the first match is that field. A record with no readable sequence is left for a reader to
+ * discard. A restored backup reuses sequences, so those of two `eventLogId`s do not compare.
  */
-export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean {
+export function storedThreadIsOlderThan(
+  raw: unknown,
+  snapshot: Pick<StoredThread["snapshot"], "snapshotSequence" | "eventLogId">,
+): boolean {
   if (raw === undefined) return true;
   if (typeof raw !== "string") return false;
-  const stored = /"snapshot":\{"snapshotSequence":(\d+)[,}]/.exec(raw);
-  return stored !== null && Number(stored[1]) < sequence;
+  const stored = /"snapshot":\{"snapshotSequence":(\d+)(?:,"eventLogId":"([^"\\]*)")?[,}]/.exec(
+    raw,
+  );
+  if (stored === null) return false;
+  const [, sequence, eventLogId] = stored;
+  const sameLog =
+    eventLogId === undefined ||
+    snapshot.eventLogId === undefined ||
+    eventLogId === snapshot.eventLogId;
+  return !sameLog || Number(sequence) < snapshot.snapshotSequence;
 }
 
 /**
@@ -270,20 +288,22 @@ export function makeThreadCacheWriteOrder() {
 }
 
 /**
- * Turn items, messages, and runs are immutable and the projection reducer keeps
- * unchanged ones by reference, so each encoder caches encoded rows and checks
+ * Rows are immutable and the projection reducer keeps unchanged ones by reference,
+ * so each encoder caches the encoded rows of the tables every turn adds to and checks
  * the time slice budget before yielding to the host between chunks.
  * Encodes to none once the rows exceed `maxJsonLength`, before the envelope.
  */
 export function makeStoredThreadSnapshotEncoder(options: {
   readonly format: "full" | "compact";
-  readonly yieldToHost?: Effect.Effect<void>;
   readonly maxJsonLength?: number;
 }) {
-  const yieldToHost = options.yieldToHost ?? yieldToHostTimer;
   const maxJsonLength = options.maxJsonLength ?? THREAD_CACHE_MAX_JSON_LENGTH;
   const encodedMessages = new WeakMap<object, EncodedRow>();
   const encodedRuns = new WeakMap<object, EncodedRow>();
+  const encodedAttempts = new WeakMap<object, EncodedRow>();
+  const encodedNodes = new WeakMap<object, EncodedRow>();
+  const encodedProviderTurns = new WeakMap<object, EncodedRow>();
+  const encodedCheckpoints = new WeakMap<object, EncodedRow>();
   const encodedTurnItems = new WeakMap<object, EncodedRow>();
   const encodedVisibleRows = new WeakMap<object, EncodedRow>();
 
@@ -386,8 +406,38 @@ export function makeStoredThreadSnapshotEncoder(options: {
         if (messages === undefined) return undefined;
         const runs = yield* encodeRows(projection.runs, encodedRuns, encodeRunChunk);
         if (runs === undefined) return undefined;
+        const attempts = yield* encodeRows(
+          projection.attempts,
+          encodedAttempts,
+          encodeAttemptChunk,
+        );
+        if (attempts === undefined) return undefined;
+        const nodes = yield* encodeRows(projection.nodes, encodedNodes, encodeNodeChunk);
+        if (nodes === undefined) return undefined;
+        const providerTurns = yield* encodeRows(
+          projection.providerTurns,
+          encodedProviderTurns,
+          encodeProviderTurnChunk,
+        );
+        if (providerTurns === undefined) return undefined;
+        const checkpoints = yield* encodeRows(
+          projection.checkpoints,
+          encodedCheckpoints,
+          encodeCheckpointChunk,
+        );
+        if (checkpoints === undefined) return undefined;
         if (hasWorked) yield* yieldToHost;
-        return { ...projection, turnItems, visibleTurnItems, messages, runs };
+        return {
+          ...projection,
+          turnItems,
+          visibleTurnItems,
+          messages,
+          runs,
+          attempts,
+          nodes,
+          providerTurns,
+          checkpoints,
+        };
       });
 
     const { snapshot } = stored;

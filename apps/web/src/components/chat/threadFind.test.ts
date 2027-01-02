@@ -1,4 +1,5 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { describe, expect, it } from "vite-plus/test";
 import {
   buildThreadFindInput,
@@ -58,6 +59,7 @@ describe("buildThreadFindInput", () => {
       query: "File PR",
       theme: "dark",
       noneSelectedLabel: "Nichts ausgewählt",
+      findSentMessages: true,
       providerInstanceId,
     });
     expect("skills" in input).toBe(false);
@@ -80,6 +82,7 @@ describe("buildThreadFindInput", () => {
       query: "File PR",
       theme: "light",
       noneSelectedLabel: "Nichts ausgewählt",
+      findSentMessages: true,
       start: { entryId: "entry-1", occurrence: 2 },
       offset: 1,
       skills,

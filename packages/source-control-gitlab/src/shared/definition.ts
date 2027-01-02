@@ -1,4 +1,4 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import {
   buildCommitUrl,
   changeRequestUrlBelow,
@@ -12,11 +12,31 @@ import {
   projectChangeRequestHost,
   remoteWebOrigin,
 } from "@t3tools/source-control-core/shared/definition";
+import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
 import { gitLabMediaUrl, isGitLabProjectRelativePath } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
 const CHECKOUT_COMMAND = /^glab\s+mr\s+checkout\s+(.+)$/i;
+
+function checkoutCommandArgument(input: string) {
+  const args = tokenizeCliArgs(CHECKOUT_COMMAND.exec(input)?.[1]).values();
+  let reference: string | null = null;
+  for (const arg of args) {
+    if (arg === "-f" || arg === "--force") continue;
+    if (/^(?:-b|--branch|-u|--set-upstream-to|--worktree)$/.test(arg)) {
+      const value = args.next().value;
+      if (!value || value.startsWith("-")) return null;
+      continue;
+    }
+    if (/^--(?:branch|set-upstream-to|worktree)=/.test(arg)) continue;
+    // Never drop a repository override and resolve its number against the current project.
+    if (arg.startsWith("-") || reference !== null) return null;
+    reference = arg;
+  }
+  return reference;
+}
+
 const CHANGE_REQUEST_REFERENCE =
   /^https?:\/\/[^/?#\s]+\/(?!groups\/)[^/?#\s]+(?:\/[^/?#\s]+)+\/-\/merge_requests\/(\d+)(?:[/?#].*)?$/i;
 
@@ -29,6 +49,8 @@ const ISSUE_PATH =
   /^\/(?!groups\/)([^/]+(?:\/[^/]+)+)\/-\/(?:issues(?:\/incident)?|work_items)\/(\d+)(?:\/|$)/u;
 // Every GitLab page inside a project sits below its first `/-/`.
 const REPOSITORY_PAGE_PATH = /^\/(?!groups\/)([^/]+(?:\/[^/]+)+?)\/-\//u;
+// The repository's own page, which a README heading's link opens with a fragment.
+const REPOSITORY_HOME_PATH = /^\/(?!groups\/)((?:(?!-\/)[^/]+\/)+[^/]+)\/?$/u;
 
 // `+` after the number shows the title, and `+s` the title with assignees and milestone.
 const REFERENCE_FORMAT =
@@ -85,7 +107,9 @@ export const definition = defineSourceControl({
   parseIssueUrl: (url) => parseIssuePath(url, ISSUE_PATH),
   commitUrl: (input) => buildCommitUrl({ ...input, host: webHost(input.host) }, "-/commit"),
   parseCommitUrl: (url) => parseCommitPath(url, COMMIT_PATH),
-  repositoryUrlFromPage: (url) => repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH),
+  repositoryUrlFromPage: (url, known) =>
+    repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) ??
+    (known ? repositoryUrlFromPagePath(url, REPOSITORY_HOME_PATH) : null),
   // `!12` already links the merge request itself; `#12` is always an issue.
   changeRequestUrlFromReferenceAutolink: (url) =>
     CHANGE_REQUEST_PATH.test(url.pathname) ? url.toString() : null,
@@ -109,13 +133,14 @@ export const definition = defineSourceControl({
   // Bot users, unlike GitHub's, have real profile pages.
   authorProfileUrl: ({ login }, repositoryUrl) =>
     new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
+  changeRequestSigil: "!",
   referenceAutolinks: gitLabReferenceAutolinks,
   githubEmoji: true,
   referenceFormat: REFERENCE_FORMAT,
   reviewSummaryRequired: () => false,
-  // Approvals arrive as system notes, which activity leaves out.
+  // Activity can lack the viewer’s approval note, so the header cannot infer whether to offer approval.
   omitsReviewVerdicts: true,
-  checkoutCommandArgument: (input) => CHECKOUT_COMMAND.exec(input)?.[1]?.trim() ?? null,
+  checkoutCommandArgument,
   isChangeRequestReference: (url) => CHANGE_REQUEST_REFERENCE.test(url),
   checkoutChangeRequestHost: () => null,
   changeRequestHeadRef: (number) => `refs/merge-requests/${number}/head`,

@@ -11,7 +11,10 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import * as ServerConfig from "../config.ts";
 import { getSpeechModel } from "./model.ts";
@@ -386,4 +389,31 @@ it.effect("discards an oversized partial file instead of sending an unsatisfiabl
     expect([...(yield* h.fs.readFile(installed))]).toEqual([...bytes]);
     expect(yield* h.fs.exists(partial)).toBe(false);
   }).pipe(Effect.provide(dependencies)),
+);
+
+it.effect("links a file an earlier catalog shipped from another app's folder", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const elsewhere = yield* h.fs.makeTempDirectoryScoped({ prefix: "speech-other-app-" });
+    yield* h.fs.writeFile(`${elsewhere}/${h.model.filename}`, bytes);
+    const updated = {
+      ...h.model,
+      size: bytes.length + 1,
+      sha256: "0".repeat(64),
+      superseded: [{ size: h.model.size, sha256: h.model.sha256 }],
+    };
+    expect(yield* h.store.link([updated], elsewhere)).toEqual([updated]);
+    expect(yield* h.store.installedPath(updated)).toBe(h.stale);
+  }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("recognizes the Whisper Large v3 Turbo Q8_0 file that Hex installs", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const whisper = getSpeechModel("handy-computer/whisper-large-v3-turbo-gguf")!;
+    // Hex 3.9.1 pins upstream revision d222c9f6, whose Q8_0 file is 886381824 bytes.
+    const file = yield* h.fs.open(`${h.directory}/${whisper.filename}`, { flag: "w" });
+    yield* file.truncate(886_381_824);
+    expect(yield* h.store.isReady(whisper)).toBe(true);
+  }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );

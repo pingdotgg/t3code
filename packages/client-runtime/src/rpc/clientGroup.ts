@@ -2,17 +2,23 @@ import {
   OrchestrationV2ShellStreamItemBase,
   OrchestrationV2ThreadShell,
   ORCHESTRATION_V2_WS_METHODS,
-  RpcScopeAuthorization,
   withCompactShellStreamItemWire,
+} from "@t3tools/contracts/orchestrationV2";
+import {
+  RpcScopeAuthorization,
+  WS_METHODS,
   WsOrchestrationV2SubscribeShellRpc,
   WsRpcGroup,
-} from "@t3tools/contracts";
+  WsSubscribeServerConfigRpc,
+} from "@t3tools/contracts/rpc";
+import { ServerConfigStreamEvent } from "@t3tools/contracts/server";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
-import { RpcSchema } from "effect/rpc";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as Schema from "effect/Schema";
 import * as SchemaParser from "effect/SchemaParser";
 
+import { keepSentServerSettings } from "../platform/serverConfigDigest.ts";
 import { sameData } from "../state/sameData.ts";
 
 const decodeThreadShell = SchemaParser.decodeUnknownEffect(
@@ -66,11 +72,54 @@ const ShellStreamItem = withCompactShellStreamItemWire(
   ),
 );
 
-/** `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes. */
-export const WsRpcClientGroup = WsRpcGroup.omit(ORCHESTRATION_V2_WS_METHODS.subscribeShell)
+const decodeServerConfigEvent = SchemaParser.decodeUnknownEffect(
+  Schema.toCodecJson(ServerConfigStreamEvent),
+);
+
+/**
+ * Keeps the settings JSON of a snapshot that came without its host's digest. Decoding adds
+ * defaults and drops removed settings, and an older host's digest covers what it sent.
+ */
+const ServerConfigEventKeepingSentSettings = Schema.declareConstructor<
+  ServerConfigStreamEvent,
+  typeof ServerConfigStreamEvent.Encoded
+>()(
+  [],
+  () => (wire, _ast, options) =>
+    Effect.map(decodeServerConfigEvent(wire, options), (event) => {
+      if (
+        (event.type === "snapshot" || event.type === "compactSnapshot") &&
+        event.configDigest === undefined &&
+        event.config.settings !== undefined &&
+        Predicate.hasProperty(wire, "config") &&
+        Predicate.hasProperty(wire.config, "settings")
+      ) {
+        keepSentServerSettings(event.config.settings, wire.config.settings);
+      }
+      return event;
+    }),
+  { toCodecJson: () => undefined },
+);
+
+/**
+ * `WsRpcGroup` as the client decodes it: shell stream thread updates reuse unchanged decodes, and
+ * config snapshots keep the settings JSON they came with.
+ */
+export const WsRpcClientGroup = WsRpcGroup.omit(
+  ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+  WS_METHODS.subscribeServerConfig,
+)
   .add(
     WsOrchestrationV2SubscribeShellRpc.setSuccess(
       RpcSchema.Stream(ShellStreamItem, WsOrchestrationV2SubscribeShellRpc.successSchema.error),
+    ),
+  )
+  .add(
+    WsSubscribeServerConfigRpc.setSuccess(
+      RpcSchema.Stream(
+        ServerConfigEventKeepingSentSettings,
+        WsSubscribeServerConfigRpc.successSchema.error,
+      ),
     ),
   )
   .middleware(RpcScopeAuthorization);

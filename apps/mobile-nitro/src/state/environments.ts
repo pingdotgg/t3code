@@ -6,7 +6,7 @@ import {
   createEnvironmentSnapshotAtom,
 } from "@t3tools/client-runtime/state/shell";
 import { createMcpFailuresAtom } from "@t3tools/client-runtime/tools-settings";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
@@ -23,7 +23,9 @@ export const environmentPresentations = createEnvironmentPresentationAtoms({
 
 export const mcpFailuresByEnvironmentAtom = createMcpFailuresAtom(environmentPresentations);
 
-export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
+export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime, {
+  hostAnsweredAtom: environmentCatalog.hostAnsweredAtom,
+});
 export const environmentSnapshotAtom = createEnvironmentSnapshotAtom(environmentShell.stateAtom);
 
 /** Changes the address of a paired environment; its server sets its name. */

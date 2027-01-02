@@ -1,14 +1,15 @@
-import {
-  EnvironmentAuthInvalidError,
-  type AuthBrowserSessionResult,
-  type AuthCreatePairingCredentialInput,
-  type AuthSessionState,
-  type DesktopBridge,
-} from "@t3tools/contracts";
+import type {
+  AuthBrowserSessionResult,
+  AuthCreatePairingCredentialInput,
+  AuthSessionState,
+} from "@t3tools/contracts/auth";
+import { EnvironmentAuthInvalidError } from "@t3tools/contracts/environmentHttp";
+import type { DesktopBridge } from "@t3tools/contracts/ipc";
 import { createBrowserHistory } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { HttpClientError, HttpClientRequest } from "effect/http";
+import * as HttpClientError from "effect/http/HttpClientError";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { installEnvironmentHttpTest } from "../test/environmentHttpTest";
@@ -147,6 +148,7 @@ describe("resolveInitialServerAuthGateState", () => {
 
     const testWindow = installTestBrowser("http://localhost/");
     testWindow.desktopBridge = {
+      getLocalEnvironmentBearerToken: async () => null,
       getLocalEnvironmentBootstraps: () => [
         {
           id: "primary",
@@ -193,6 +195,7 @@ describe("resolveInitialServerAuthGateState", () => {
 
     const testWindow = installTestBrowser("http://localhost/");
     testWindow.desktopBridge = {
+      getLocalEnvironmentBearerToken: async () => null,
       getLocalEnvironmentBootstraps: () => [
         {
           id: "primary",
@@ -379,5 +382,55 @@ describe("resolveInitialServerAuthGateState", () => {
       auth: LOOPBACK_AUTH,
     });
     expect(testApi.calls.browserSession).toEqual([{ credential: "rejected-token" }]);
+  });
+
+  it("opens the desktop app early and connects only once the server accepts", async () => {
+    let session = authenticatedSession(DESKTOP_AUTH);
+    const testApi = await installAuthApi({ session: () => session });
+    const auth = await import("./environments/primary/auth");
+    const stored = new Map<string, string>();
+    const startEarly = async () => {
+      auth.__resetServerAuthBootstrapForTests();
+      const answer = createSignal();
+      const reloaded = createSignal();
+      __setPrimaryHttpRunnerForTests(async (effect) => {
+        await answer.promise;
+        return testApi.run(effect);
+      });
+      const testWindow = installTestBrowser("http://localhost/");
+      Object.assign(testWindow.location, { reload: reloaded.resolve });
+      Object.assign(testWindow, {
+        sessionStorage: {
+          getItem: (key: string) => stored.get(key) ?? null,
+          setItem: (key: string, value: string) => stored.set(key, value),
+        },
+      });
+      testWindow.desktopBridge = {
+        getHostEnvironmentId: async () => "local",
+        getLocalEnvironmentBearerToken: async () => "token",
+        getLocalEnvironmentBootstraps: () => [],
+      } as unknown as DesktopBridge;
+      const gate = () => auth.resolveServerAuthGateState(async () => true);
+      const run = { released: false, reloaded: reloaded.promise, answer: answer.resolve, gate };
+      void auth.earlyStart.accepted.promise.then(() => {
+        run.released = true;
+      });
+      expect(await gate()).toEqual({ status: "authenticated" });
+      expect(run.released).toBe(false);
+      return run;
+    };
+
+    const accepted = await startEarly();
+    accepted.answer();
+    await auth.earlyStart.accepted.promise;
+    expect(await accepted.gate()).toEqual({ status: "authenticated" });
+
+    session = unauthenticatedSession(DESKTOP_AUTH);
+    const refused = await startEarly();
+    refused.answer();
+    await refused.reloaded;
+    expect(refused.released).toBe(false);
+    // The reloaded page waits for the server again.
+    expect(auth.mayStartEarly()).toBe(false);
   });
 });

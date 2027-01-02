@@ -3,7 +3,7 @@ import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  limitPageWindows,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
@@ -16,7 +16,14 @@ import {
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import * as Schema from "effect/Schema";
+import {
+  AlertTriangleIcon,
+  EllipsisIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -29,6 +36,7 @@ import {
 } from "react";
 
 import { ensureLocalApi } from "../../localApi";
+import { useLocalStorage, writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import {
@@ -43,6 +51,7 @@ import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
+import { Menu, MenuCheckboxItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
@@ -262,11 +271,11 @@ function SegmentPopover({
                 <Button
                   size="xs"
                   variant="outline"
-                  disabled={redeem.busy || !redeem.canManageProviders}
+                  disabled={redeem.busyKey !== null || !redeem.canManageProviders}
                   className="ms-auto"
                   onClick={() => onRedeem(choice)}
                 >
-                  {redeem.busy ? gt`Using…` : choice.actionLabel}
+                  {redeem.busyKey === choice.key ? gt`Using…` : choice.actionLabel}
                 </Button>
               ) : null}
             </span>
@@ -292,6 +301,7 @@ function ActiveSegmentPopover({
   actions,
   payload,
   pools,
+  showOtherModels,
   presentations,
   now,
 }: {
@@ -299,11 +309,12 @@ function ActiveSegmentPopover({
   readonly actions: RefObject<PopoverPrimitive.Root.Actions | null>;
   readonly payload: SegmentPayload;
   readonly pools: readonly LimitPool[];
+  readonly showOtherModels: boolean;
   readonly presentations: LimitPresentations;
   readonly now: number;
 }) {
   const available = pools.some((pool) =>
-    displayLimitWindows(pool).some((window) =>
+    limitPageWindows(pool, showOtherModels).windows.some((window) =>
       window.members.some(
         (member) =>
           member.account.key === payload.account.key &&
@@ -380,10 +391,10 @@ function RedeemableSegment({
         disabled={!redeem.canManageProviders}
       />
       {/* The popover closed before the confirm, so progress and the outcome need a home outside it. */}
-      {redeem.busy || redeem.status ? (
+      {redeem.busyKey !== null || redeem.status ? (
         <span role="status" className="col-span-full text-xs text-muted-foreground">
           <AccountName account={props.account} className="font-medium text-foreground" />{" "}
-          {redeem.busy ? gt`Using reset credit…` : redeem.status}
+          {redeem.busyKey !== null ? gt`Using reset credit…` : redeem.status}
         </span>
       ) : null}
     </>
@@ -413,9 +424,9 @@ function SegmentTriggers({
   const remaining = remainingPercent(window);
   const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(
-    timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed),
-  );
+  const pacePercent = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
+  const [segmentRef, paceMark] = usePaceMark(pacePercent);
+  const fullHeightMarker = !showAccountName && pacePercent !== null;
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -458,51 +469,65 @@ function SegmentTriggers({
           <button
             ref={segmentRef}
             type="button"
-            style={{ gridColumn: index, gridRow: 1, ...paceMark?.gappedTrack }}
+            style={{ gridColumn: index, gridRow: 1 }}
             aria-label={segmentLabel}
             className="relative h-5 min-w-0 cursor-pointer rounded-md bg-muted text-start outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background data-[popup-open]:ring-1 data-[popup-open]:ring-inset data-[popup-open]:ring-border @2xl/pool:h-8"
           />
         }
       >
         <div aria-hidden className="absolute inset-0 overflow-hidden rounded-md">
-          {/* Clipped inside the rounded clip so the bar's own corners keep their antialiasing. */}
-          <div className="absolute inset-0" style={paceMark?.gap}>
-            <div
-              aria-hidden
-              className="absolute inset-y-0 left-0 overflow-hidden rounded-md"
-              style={{ width: `${displayed}%` }}
-            >
-              <div className="absolute inset-0 opacity-35" style={{ backgroundColor: color }} />
-              {showUsed && showRefillHatch && displayed > 0 ? (
-                <div
-                  aria-hidden
-                  className="absolute inset-y-0 right-0 opacity-20"
-                  style={{
-                    width: `${(hatchWidth / displayed) * 100}%`,
-                    ...hatchPattern,
-                  }}
-                />
-              ) : null}
-            </div>
-            {!showUsed && showRefillHatch ? (
+          <div
+            aria-hidden
+            className="absolute inset-y-0 left-0 overflow-hidden rounded-md"
+            style={{ width: `${displayed}%` }}
+          >
+            <div className="absolute inset-0 opacity-35" style={{ backgroundColor: color }} />
+            {showUsed && showRefillHatch && displayed > 0 ? (
               <div
                 aria-hidden
                 className="absolute inset-y-0 right-0 opacity-20"
                 style={{
-                  width: `${hatchWidth}%`,
+                  width: `${(hatchWidth / displayed) * 100}%`,
                   ...hatchPattern,
                 }}
               />
             ) : null}
           </div>
+          {!showUsed && showRefillHatch ? (
+            <div
+              aria-hidden
+              className="absolute inset-y-0 right-0 opacity-20"
+              style={{
+                width: `${hatchWidth}%`,
+                ...hatchPattern,
+              }}
+            />
+          ) : null}
+          {paceMark ? (
+            <span
+              className="absolute inset-y-0 flex w-1.5 -translate-x-1/2 flex-col justify-between"
+              style={paceMark.tick}
+            >
+              {/* Keep the middle clear when the bar carries an account name or a segment number. */}
+              <span
+                className={cn(
+                  "flex h-1 justify-center rounded-b-xs bg-background pb-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                  fullHeightMarker && "@2xl/pool:h-full @2xl/pool:rounded-none @2xl/pool:py-0.5",
+                )}
+              >
+                <span className="w-0.5 rounded-full bg-foreground" />
+              </span>
+              <span
+                className={cn(
+                  "flex h-1 justify-center rounded-t-xs bg-background pt-px @2xl/pool:h-1.5 @2xl/pool:py-px",
+                  fullHeightMarker && "@2xl/pool:hidden",
+                )}
+              >
+                <span className="w-0.5 rounded-full bg-foreground" />
+              </span>
+            </span>
+          ) : null}
         </div>
-        {paceMark ? (
-          <span
-            aria-hidden
-            className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
-            style={paceMark.tick}
-          />
-        ) : null}
         <span
           aria-hidden
           className="absolute inset-0 flex items-center justify-center overflow-hidden rounded-md text-3xs leading-none font-semibold text-foreground/80 tabular-nums @2xl/pool:hidden"
@@ -523,7 +548,15 @@ function SegmentTriggers({
             </span>
           ) : null}
           {resetsIn || credits ? (
-            <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
+            <span
+              className={cn(
+                "flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums",
+                // The marker uses physical left even in RTL. Keep the badge in the opposite half.
+                fullHeightMarker
+                  ? ["max-w-[calc(50%-0.5rem)]", pacePercent > 50 ? "mr-auto" : "ml-auto"]
+                  : "ms-auto",
+              )}
+            >
               {refillIn ?? ""}
               {credits ? (
                 <>
@@ -782,14 +815,19 @@ function PoolSection({
   pool,
   now,
   links,
+  showOtherModels,
+  onShowOtherModelsChange,
 }: {
   readonly pool: LimitPool;
   readonly now: number;
+  readonly showOtherModels: boolean;
+  readonly onShowOtherModelsChange: (show: boolean) => void;
   readonly links: readonly ExternalUsageLink[];
 }) {
   const color = barColor(pool.driver);
   const label = providerClients.get(pool.driver)?.label ?? String(pool.driver);
-  const windows = displayLimitWindows(pool);
+  const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
+  const gt = useGT();
   const m = useMessages();
   return (
     <section className="flex flex-col gap-3">
@@ -807,6 +845,31 @@ function PoolSection({
         {links.map((link) => (
           <ExternalUsageInfo key={`${link.driver}:${link.url}`} link={link} />
         ))}
+        {hasOtherModels ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="icon-xs"
+                  className="-my-0.5 ms-auto"
+                  aria-label={gt`More actions for ${{ label }}`}
+                />
+              }
+            >
+              <EllipsisIcon className="size-3.5" />
+            </MenuTrigger>
+            <MenuPopup align="end">
+              <MenuCheckboxItem
+                variant="switch"
+                checked={showOtherModels}
+                onCheckedChange={onShowOtherModelsChange}
+              >
+                {gt`Other models`}
+              </MenuCheckboxItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
       </div>
       {windows.map((window) => {
         const details =
@@ -826,6 +889,14 @@ function PoolSection({
   );
 }
 
+const SHOW_OTHER_MODELS_KEY = "t3code:usage-limits:show-other-models";
+
+// A choice storage rejects still applies for this session.
+const saveShowOtherModels = (show: boolean) =>
+  writeLocalStorageValue(SHOW_OTHER_MODELS_KEY, show, false, Schema.Boolean, {
+    keepRejected: true,
+  });
+
 export function UsageLimitsPooled({
   presentations,
   now,
@@ -836,6 +907,7 @@ export function UsageLimitsPooled({
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
+  const [showOtherModels] = useLocalStorage(SHOW_OTHER_MODELS_KEY, false, Schema.Boolean);
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
@@ -861,6 +933,8 @@ export function UsageLimitsPooled({
             <PoolSection
               pool={pool}
               now={now}
+              showOtherModels={showOtherModels}
+              onShowOtherModelsChange={saveShowOtherModels}
               links={externalLinks.filter((link) => link.driver === pool.driver)}
             />
           </Fragment>
@@ -874,6 +948,7 @@ export function UsageLimitsPooled({
               actions={segmentPopoverActions}
               payload={payload}
               pools={pools}
+              showOtherModels={showOtherModels}
               presentations={presentations}
               now={now}
             />

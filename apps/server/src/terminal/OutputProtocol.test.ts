@@ -1,10 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
   type TerminalAttachStreamEvent,
   TerminalAttachStreamEvent as TerminalAttachStreamEventSchema,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/terminal";
 import * as Deferred from "effect/Deferred";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,11 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Rpc, RpcGroup, RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import * as Rpc from "effect/rpc/Rpc";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import * as RpcMessage from "effect/rpc/RpcMessage";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
 
 import { terminalOutputStream, withOutputWindow } from "./OutputProtocol.ts";
 
@@ -435,7 +439,7 @@ describe("terminal output stream", () => {
                     .subscribe(listener, registerCleanup)
                     .pipe(Effect.tap(() => listener(initial))),
                 attach(publisher, "fresh history"),
-                256 * 1024,
+                { maxQueued: 256 * 1024 },
               ),
             ),
           ),
@@ -606,11 +610,58 @@ describe("terminal output stream", () => {
     }),
   );
 
+  it.effect.each([true, false])(
+    "sends the history after an overflow in parts only to a viewer that joins them (%s)",
+    (snapshotParts) =>
+      Effect.gen(function* () {
+        const publisher = makePublisher();
+        const history = "a".repeat(32 * 1024 - 1) + "😀" + "界".repeat(12 * 1024);
+        const full = snapshot(history);
+        const pull = yield* Stream.toPull(
+          terminalOutputStream(attach(publisher, history), attach(publisher, history), {
+            maxQueued: 1024,
+            snapshotParts,
+          }),
+        );
+        // Opening a terminal sends its history whole.
+        assert.deepEqual(yield* pull, [full]);
+        for (let index = 0; index < 2; index++) yield* publisher.publish(output("x".repeat(1024)));
+
+        const resync = [...(yield* pull)];
+        yield* publisher.publish(output("live", 8));
+        if (!snapshotParts) {
+          assert.deepEqual(resync, [full]);
+          return;
+        }
+        resync.push(...(yield* pull), ...(yield* pull));
+        assert.deepEqual(
+          resync.map((event) => event.type),
+          ["snapshotPart", "snapshotPart", "snapshot"],
+        );
+        const text = resync.map((event) =>
+          event.type === "snapshotPart"
+            ? event.history
+            : event.type === "snapshot"
+              ? event.snapshot.history
+              : "",
+        );
+        assert.equal(text.join(""), history);
+        for (const part of text) {
+          assert.equal(Buffer.from(part).toString(), part);
+          assert.isAtMost(Buffer.byteLength(part), 32 * 1024);
+        }
+        yield* TestClock.adjust("10 millis");
+        assert.deepEqual(yield* pull, [output("live", 8)]);
+      }),
+  );
+
   it.effect("charges snapshot history but never overflows on one snapshot", () =>
     Effect.gen(function* () {
       const publisher = makePublisher();
       const history = "界".repeat(16 * 1024);
-      const events = terminalOutputStream(attach(publisher, history), undefined, 32 * 1024);
+      const events = terminalOutputStream(attach(publisher, history), undefined, {
+        maxQueued: 32 * 1024,
+      });
       const pull = yield* Stream.toPull(events);
       // A snapshot larger than the budget is still delivered.
       assert.deepEqual(yield* pull, [snapshot(history)]);

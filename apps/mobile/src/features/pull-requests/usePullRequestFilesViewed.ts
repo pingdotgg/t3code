@@ -2,7 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import { useMessages, msg } from "gt-react-native";
 import { use, useState } from "react";
 import {
@@ -64,7 +64,7 @@ export function usePullRequestFilesViewed(params: PullRequestParams, pr: PullReq
       input: { ...target.input, files: [{ path, viewed }] },
     });
     // A read completed by the time the write lands may predate it; the next one carries it.
-    const readsAtWrite = registry.get(readsAtom);
+    const readsAtWrite = registry.get(readsAtom).count;
     setState((current) => {
       if (current.key !== scopeKey || current.presses[path]?.version !== version) return current;
       if (response._tag === "Success")

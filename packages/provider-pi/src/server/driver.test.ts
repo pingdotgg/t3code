@@ -1,7 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -169,8 +170,7 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
       assert.equal(first.accentColor, "#abcdef");
       assert.deepEqual(first.models, machine.models);
       const workspaceLaunch = launches.find((launch) => launch.options.cwd === "/first");
-      assert.isDefined(workspaceLaunch);
-      assert.equal(workspaceLaunch!.command, "custom-pi");
+      assert.equal(workspaceLaunch?.command, "custom-pi");
       assert.includeMembers(
         [...workspaceLaunch!.args],
         ["--approve", "--skill", "extra skill", "--no-session"],
@@ -194,43 +194,41 @@ it.layer(layerTest)("PiDriver workspace discovery", (it) => {
     }),
   );
 
-  it.effect.each([true])(
-    "limits discovered thinking defaults to the known active model, known=%s",
-    (known) =>
-      Effect.gen(function* () {
-        const { spawner } = yield* makePiSpawner({
-          state: {
-            thinkingLevel: "high",
-            ...(known ? { model: { provider: "test", id: "model" } } : {}),
-          },
-          models: [
-            { provider: "test", id: "model", reasoning: true },
-            { provider: "other", id: "model", reasoning: true },
-            { provider: "test", id: "other", reasoning: true },
-          ],
-        });
-        const instance = yield* create().pipe(
-          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        );
-        yield* instance.snapshot.refresh;
-        const snapshot = yield* instance.snapshot.getSnapshot;
-        assert.deepEqual(
-          snapshot.models.map((model) => [
-            model.slug,
-            (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
-              descriptor.type === "select"
-                ? descriptor.options.filter((option) => option.isDefault).map((option) => option.id)
-                : [],
-            ),
-          ]),
-          [
-            ["default", known ? ["high"] : []],
-            ["test/model", known ? ["high"] : []],
-            ["other/model", []],
-            ["test/other", []],
-          ],
-        );
-      }),
+  it.effect("limits discovered thinking defaults to the known active model", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner({
+        state: {
+          thinkingLevel: "high",
+          model: { provider: "test", id: "model" },
+        },
+        models: [
+          { provider: "test", id: "model", reasoning: true },
+          { provider: "other", id: "model", reasoning: true },
+          { provider: "test", id: "other", reasoning: true },
+        ],
+      });
+      const instance = yield* create().pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
+      yield* instance.snapshot.refresh;
+      const snapshot = yield* instance.snapshot.getSnapshot;
+      assert.deepEqual(
+        snapshot.models.map((model) => [
+          model.slug,
+          (model.capabilities?.optionDescriptors ?? []).flatMap((descriptor) =>
+            descriptor.type === "select"
+              ? descriptor.options.filter((option) => option.isDefault).map((option) => option.id)
+              : [],
+          ),
+        ]),
+        [
+          ["default", ["high"]],
+          ["test/model", ["high"]],
+          ["other/model", []],
+          ["test/other", []],
+        ],
+      );
+    }),
   );
 });
 

@@ -8,12 +8,12 @@ import {
   hasSavedBearerRoute,
   type EnvironmentConnectionPhase,
 } from "@t3tools/client-runtime/connection";
-import {
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ExecutionEnvironmentDescriptor,
-  resolveEnvironmentMachineKind,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  EnvironmentMachineKind,
+  ExecutionEnvironmentDescriptor,
+} from "@t3tools/contracts/environment";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import { Pressable, type TextLayoutEvent, View } from "react-native";
@@ -27,7 +27,10 @@ import type { MarkedText } from "@t3tools/client-runtime/errors";
 import type { ConnectedEnvironmentSummary } from "../../state/remote-runtime-types";
 import { serverEnvironment } from "../../state/server";
 import { environmentPresentations } from "../../state/presentation";
-import { availableCloudEnvironmentPresentation } from "../cloud/cloudEnvironmentPresentation";
+import {
+  availableCloudEnvironmentPresentation,
+  cloudEnvironmentDiscoveryState,
+} from "@t3tools/client-runtime/cloud-environment-presentation";
 import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { ConnectionStatusDot } from "./ConnectionStatusDot";
 import { useConnectionDiagnosis } from "./ConnectionDiagnosisDetails";
@@ -80,6 +83,12 @@ function CloudEnvironmentRowsContent(
   const [expandedErrorId, setExpandedErrorId] = useState<string | null>(null);
   const hasCloudRows =
     props.connectedCloudEnvironments.length > 0 || availableCloudEnvironments.length > 0;
+  const discoveryState = cloudEnvironmentDiscoveryState({
+    hasRows: hasCloudRows,
+    refreshing: controller.relayDiscovery.isRefreshing,
+    offline: discoveryAvailable && controller.relayDiscovery.isOffline,
+    hasError: discoveryAvailable && controller.relayDiscovery.error !== null,
+  });
 
   const handleConnectCloudEnvironment = (entry: RelayEnvironmentView) =>
     controller.connectRelayEnvironment(entry.environment);
@@ -106,7 +115,7 @@ function CloudEnvironmentRowsContent(
         </View>
       ) : null}
 
-      {hasCloudRows ? (
+      {discoveryState === "rows" ? (
         <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
           {props.connectedCloudEnvironments.map((environment) => (
             <ConnectedCloudEnvironmentRow
@@ -141,14 +150,30 @@ function CloudEnvironmentRowsContent(
             />
           ))}
         </View>
-      ) : controller.relayDiscovery.isRefreshing ? (
+      ) : discoveryState === "loading" ? (
         <View collapsable={false} className="items-center gap-3 rounded-[24px] bg-grouped-card p-6">
           <AppActivityIndicator colorClassName={"accent-icon"} />
           <Text className="text-center text-sm leading-normal text-foreground-muted">
             <T>Loading linked cloud environments.</T>
           </Text>
         </View>
-      ) : controller.relayDiscovery.error ? null : (
+      ) : discoveryState === "error" ? null : discoveryState === "offline" ? (
+        <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
+          <Text className="text-base font-t3-bold text-foreground">
+            {gt`Could not load ${{ product: "T3 Connect" }} environments`}
+          </Text>
+          <Text className="text-sm text-foreground-muted">
+            <T>You appear to be offline.</T>
+          </Text>
+          <Button
+            label={gt`Try again`}
+            tone="secondary"
+            onPress={() => {
+              void controller.refreshRelayEnvironments();
+            }}
+          />
+        </View>
+      ) : (
         <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
           <Text className="text-sm leading-normal text-foreground-muted">
             <T>No additional linked cloud environments.</T>

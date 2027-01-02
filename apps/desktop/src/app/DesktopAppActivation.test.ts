@@ -1,15 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- This adapter test binds a real local socket or Windows named pipe and verifies its cleanup.
+import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeNet from "node:net";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import {
-  ProjectId,
-  ThreadId,
-  type DesktopAppActivationRequest,
-  type DesktopAppActivationResponse,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  DesktopAppActivationRequest,
+  DesktopAppActivationResponse,
+} from "@t3tools/contracts/desktopAppActivation";
 import { resolveDesktopAppControlAddress } from "@t3tools/shared/desktopAppControl";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { it } from "@effect/vitest";
@@ -102,6 +102,58 @@ describe("desktop app control server", () => {
           exchange(target.address, request("after-quit", platform)),
         ).resolves.toMatchObject({ ok: true, requestId: "after-quit" });
         await NodeFSP.rm(root, { recursive: true, force: true });
+      });
+    }),
+  );
+
+  it.effect("reclaims the socket after another app that replaced the directory quits", () =>
+    Effect.gen(function* () {
+      const platform = yield* HostProcess.Platform;
+      // Windows uses a named pipe and macOS polls instead of watching.
+      if (platform === "win32" || platform === "darwin") return;
+      yield* Effect.promise(async () => {
+        const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-app-watch-test-"));
+        const target = makeTarget(NodePath.join(root, "userdata"), platform, undefined);
+        const directory = target.directory!;
+        const socketName = NodePath.basename(target.address);
+        const replacement = NodePath.join(root, "replacement");
+        const server = await startOkServer(target, undefined, platform);
+        try {
+          // Stands in for the other app's socket; only its presence matters.
+          await NodeFSP.mkdir(replacement);
+          await NodeFSP.writeFile(NodePath.join(replacement, socketName), "");
+
+          // Registered after the server's watch, so the server has seen the event once this resolves.
+          const replaced = new Promise<void>((resolve) => {
+            const watch = NodeFS.watch(directory, () => {
+              watch.close();
+              resolve();
+            });
+          });
+          // Swap synchronously so the server never sees the directory missing.
+          NodeFS.renameSync(directory, NodePath.join(root, "replaced"));
+          NodeFS.renameSync(replacement, directory);
+          await replaced;
+          await server.reclaim();
+
+          const reclaimed = new Promise<void>((resolve) => {
+            const watch = NodeFS.watch(directory, () => {
+              if (!NodeFS.existsSync(target.address)) return;
+              watch.close();
+              resolve();
+            });
+          });
+          NodeFS.unlinkSync(target.address);
+          await reclaimed;
+
+          await expect(
+            exchange(target.address, request("after-directory-replace", platform)),
+          ).resolves.toMatchObject({ ok: true });
+        } finally {
+          await server.close();
+          await NodeFSP.rm(root, { recursive: true, force: true });
+          await NodeFSP.rm(directory, { recursive: true, force: true });
+        }
       });
     }),
   );

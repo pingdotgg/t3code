@@ -3,20 +3,16 @@ import {
   type MarkedText,
   thrownErrorMessage,
 } from "@t3tools/client-runtime/errors";
-import type {
-  AuthBrowserSessionResult,
-  AuthClientMetadata,
-  AuthConnectDeviceRequest,
-  AuthEnvironmentScope,
-  ServerAuthSessionMethod,
-  AuthSessionId,
-  AuthSessionState,
-} from "@t3tools/contracts";
-import { EnvironmentHttpCommonError, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
-import type { EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType } from "@t3tools/contracts";
+import type { AuthBrowserSessionResult, AuthSessionState } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  EnvironmentHttpCommonError,
+  type EnvironmentHttpCommonError as EnvironmentHttpCommonErrorType,
+} from "@t3tools/contracts/environmentHttp";
+import { PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { HttpClientError } from "effect/http";
+import * as HttpClientError from "effect/http/HttpClientError";
 
 import {
   getPairingTokenFromUrl,
@@ -24,6 +20,7 @@ import {
 } from "@t3tools/shared/remote";
 
 import { PrimaryEnvironmentHttpClient } from "./httpClient";
+import { readDesktopPrimaryBearerToken } from "./desktopAuth";
 import { runPrimaryHttp } from "../../lib/runtime";
 import { getMessages, msg } from "gt-react";
 
@@ -128,29 +125,6 @@ export class PrimaryEnvironmentPairingCredentialRequiredError extends Schema.Tag
 
 const isEnvironmentHttpCommonError = Schema.is(EnvironmentHttpCommonError);
 
-export interface ServerPairingLinkRecord {
-  readonly id: string;
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly subject: string;
-  readonly label?: string;
-  readonly createdAt: string;
-  readonly expiresAt: string;
-  readonly connectDeviceRequest?: AuthConnectDeviceRequest;
-}
-
-export interface ServerClientSessionRecord {
-  readonly sessionId: AuthSessionId;
-  readonly subject: string;
-  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
-  readonly method: ServerAuthSessionMethod;
-  readonly client: AuthClientMetadata;
-  readonly issuedAt: string;
-  readonly expiresAt: string;
-  readonly lastConnectedAt: string | null;
-  readonly connected: boolean;
-  readonly current: boolean;
-}
-
 type ServerAuthGateState =
   | { status: "authenticated" }
   | {
@@ -164,6 +138,19 @@ let resolvedAuthenticatedGateState: ServerAuthGateState | null = null;
 let explicitPairingRequested = false;
 const AUTH_SESSION_ESTABLISH_TIMEOUT_MS = 2_000;
 const AUTH_SESSION_ESTABLISH_STEP_MS = 100;
+
+const EARLY_START_ABANDONED_KEY = "t3code:early-start-abandoned";
+const noEarlyStart = () => ({
+  /** The local server, registered before it answered. */
+  environmentId: null as EnvironmentId | null,
+  /** The app is on screen ahead of the auth check. */
+  opened: false,
+  /** Settles once the auth check passes. The early connection waits for it. */
+  accepted: Promise.withResolvers<void>(),
+});
+
+/** What the connection layer and the auth gate share when the desktop app opens early. */
+export let earlyStart = noEarlyStart();
 
 export function peekPairingTokenFromUrl(): string | null {
   return getPairingTokenFromUrl(new URL(window.location.href));
@@ -196,14 +183,31 @@ function getDesktopBootstrapCredential(): string | null {
     : null;
 }
 
+/** Asks once. Another device can revoke the desktop app's session; then the app signs in again. */
+export const requestSessionStateEffect = Effect.gen(function* () {
+  const client = yield* PrimaryEnvironmentHttpClient;
+  const request = client.auth.session({ headers: {} });
+  // Read first, so a token another caller has since replaced is not dropped too. The requests
+  // read it themselves and report why it can't be loaded.
+  const token = yield* Effect.promise(() => readDesktopPrimaryBearerToken().catch(() => null));
+  const session = yield* request;
+  if (session.authenticated || !token) return session;
+  yield* Effect.promise(
+    () =>
+      window.desktopBridge?.getLocalEnvironmentBearerToken(token).catch(() => null) ??
+      Promise.resolve(null),
+  );
+  return yield* request;
+});
+
+async function requestSessionState(): Promise<AuthSessionState> {
+  return runPrimaryHttp(requestSessionStateEffect);
+}
+
 export async function fetchSessionState(): Promise<AuthSessionState> {
   return retryTransientBootstrap(async () => {
     try {
-      return await runPrimaryHttp(
-        PrimaryEnvironmentHttpClient.pipe(
-          Effect.flatMap((client) => client.auth.session({ headers: {} })),
-        ),
-      );
+      return await requestSessionState();
     } catch (error) {
       throw PrimaryEnvironmentRequestError.fromCause({
         operation: "fetch-session-state",
@@ -372,6 +376,7 @@ export async function submitServerAuthCredential(credential: string): Promise<vo
   await exchangeBootstrapCredential(trimmedCredential);
   await waitForAuthenticatedSessionAfterBootstrap();
   resolvedAuthenticatedGateState = { status: "authenticated" };
+  earlyStart.accepted.resolve();
   bootstrapPromise = null;
   explicitPairingRequested = false;
   stripPairingTokenFromUrl();
@@ -417,6 +422,7 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
       if (bootstrapPromise === nextPromise && result.status === "authenticated") {
         resolvedAuthenticatedGateState = result;
       }
+      if (result.status === "authenticated") earlyStart.accepted.resolve();
       return result;
     })
     .finally(() => {
@@ -426,7 +432,50 @@ export async function resolveInitialServerAuthGateState(): Promise<ServerAuthGat
     });
 }
 
+/** Only a fresh desktop window may open early: it starts on the home page with no address. */
+export function mayStartEarly(): boolean {
+  return (
+    typeof window !== "undefined" &&
+    window.desktopBridge?.getHostEnvironmentId !== undefined &&
+    window.location.hash === "" &&
+    window.location.search === "" &&
+    window.sessionStorage.getItem(EARLY_START_ABANDONED_KEY) === null
+  );
+}
+
+/** Discards all this page holds in memory and starts again the usual way. */
+export function abandonEarlyStart(): void {
+  window.sessionStorage.setItem(EARLY_START_ABANDONED_KEY, "1");
+  window.location.reload();
+}
+
+/**
+ * The root route's auth gate. On an early start it answers "authenticated" once
+ * `savedWorkspaceReady` resolves true. The check goes on behind it and releases the connection,
+ * or abandons the page when it does not authenticate.
+ */
+export async function resolveServerAuthGateState(
+  savedWorkspaceReady: () => Promise<boolean>,
+): Promise<ServerAuthGateState> {
+  if (earlyStart.opened) return { status: "authenticated" };
+  const check = resolveInitialServerAuthGateState();
+  if (!mayStartEarly()) return check;
+  const answered = check.then(
+    () => false,
+    () => false,
+  );
+  if (!(await Promise.race([answered, savedWorkspaceReady().catch(() => false)]))) {
+    return check;
+  }
+  earlyStart.opened = true;
+  check.then((state) => {
+    if (state.status !== "authenticated") abandonEarlyStart();
+  }, abandonEarlyStart);
+  return { status: "authenticated" };
+}
+
 export function __resetServerAuthBootstrapForTests() {
+  earlyStart = noEarlyStart();
   bootstrapPromise = null;
   resolvedAuthenticatedGateState = null;
   explicitPairingRequested = false;

@@ -1,11 +1,12 @@
+import type {
+  ApplicationProjectEvent,
+  ApplicationStoredEvent,
+} from "@t3tools/contracts/applicationEvent";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  type ApplicationProjectEvent,
-  type ApplicationStoredEvent,
-  CommandId,
   OrchestrationV2DomainEvent,
   OrchestrationV2StoredEvent,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -48,15 +49,16 @@ export const EventStoreV2Error = Schema.Union([
 export type EventStoreV2Error = typeof EventStoreV2Error.Type;
 
 export interface EventStoreV2Shape {
-  readonly prepareProgressInsert?: NonNullable<
-    OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareProgressInsert"]
-  >;
+  readonly recent: OrchestrationEventStore.OrchestrationEventStore["Service"]["recent"];
+  readonly prepareAppend: OrchestrationEventStore.OrchestrationEventStore["Service"]["prepareAppend"];
   readonly append: (input: {
     readonly commandId?: CommandId;
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly firstSequence?: number;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventStoreV2Error>;
   readonly appendProjectEvent: (
     event: OrchestrationEventStore.UnsequencedProjectEvent,
+    sequence?: number,
   ) => Effect.Effect<ApplicationProjectEvent, EventStoreV2Error>;
   readonly read: (input?: {
     readonly afterSequence?: number;
@@ -110,9 +112,8 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
           );
 
       return EventStoreV2.of({
-        ...(applicationEvents.prepareProgressInsert && {
-          prepareProgressInsert: applicationEvents.prepareProgressInsert,
-        }),
+        recent: applicationEvents.recent,
+        prepareAppend: applicationEvents.prepareAppend,
         append: Effect.fn("EventStoreV2.append")(function (input) {
           return applicationEvents.appendAgentEvents(input).pipe(
             Effect.mapError(
@@ -124,13 +125,17 @@ const layerBase: Layer.Layer<EventStoreV2, never, OrchestrationEventStore.Orches
             ),
           );
         }),
-        appendProjectEvent: Effect.fn("EventStoreV2.appendProjectEvent")(function (event) {
-          return applicationEvents
-            .appendProjectEvent(event)
-            .pipe(
-              Effect.mapError((cause) => new EventStoreAppendEventsError({ eventCount: 1, cause })),
-            );
-        }),
+        appendProjectEvent: Effect.fn("EventStoreV2.appendProjectEvent")(
+          function (event, sequence) {
+            return applicationEvents
+              .appendProjectEvent(event, sequence)
+              .pipe(
+                Effect.mapError(
+                  (cause) => new EventStoreAppendEventsError({ eventCount: 1, cause }),
+                ),
+              );
+          },
+        ),
         read,
         readByCommandId: ({ commandId }) =>
           applicationEvents

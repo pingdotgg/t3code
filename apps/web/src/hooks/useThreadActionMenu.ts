@@ -5,7 +5,11 @@ import {
   useSetThreadGroups,
 } from "../components/ThreadGroupDialog";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
 import {
@@ -15,12 +19,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
-import {
-  AuthOrchestrationOperateScope,
-  type ScopedThreadRef,
-  type ThreadId,
-  type ContextMenuSource,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { useRouter } from "@tanstack/react-router";
 import { type M, useMessages, msg } from "gt-react";
 
@@ -49,6 +51,7 @@ import { readEnvironmentScope } from "../state/session";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
+  readEnvironmentCaptainsEnabled,
   readProjects,
   readThreadShell,
 } from "../state/entities";
@@ -63,8 +66,19 @@ import {
 } from "@t3tools/client-runtime/state/project-grouping";
 import { buildPhysicalToLogicalProjectKeyMap } from "../sidebarProjectGrouping";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { hasUnseenCompletion } from "@t3tools/client-runtime/state/thread-status";
+import { useUiStateStore } from "../uiStateStore";
 import { useCopyToClipboard } from "./useCopyToClipboard";
-import { useNewThreadHandler } from "./useHandleNewThread";
+import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
+import {
+  canRemoveFromCaptain,
+  captainMenuState,
+  captainOfMenu,
+  linkedCaptainOf,
+} from "@t3tools/client-runtime/state/captain";
+import { captainRefOf, readCaptainsFor, useMoveToCaptain } from "./useMoveToCaptain";
+import { useSetThreadCaptain } from "./useSetThreadCaptain";
 import { useClientSettings } from "./useSettings";
 import { canTurnThreadIntoProject, useThreadActions } from "./useThreadActions";
 
@@ -78,8 +92,28 @@ function failureToast(title: string, error: unknown, m: M) {
   );
 }
 
+export async function newThreadOnBranch(
+  thread: EnvironmentThreadShell,
+  handleNewThread: NewThreadHandler,
+  m: M,
+) {
+  const result = await settlePromise(() =>
+    handleNewThread(scopeProjectRef(thread.environmentId, thread.projectId), {
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      envMode: thread.worktreePath ? "worktree" : "local",
+      startFromOrigin: false,
+      environmentSelection: "manual",
+    }),
+  );
+  if (result._tag === "Failure") {
+    failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
+  }
+}
+
 export function useThreadActionMenu(input: {
   readonly threadRef: ScopedThreadRef | null;
+  /** Null where the caller has no project at hand; the thread's own is then looked up. */
   readonly projectCwd: string | null;
   /** Omitted where no inline title editor is rendered; the rename item is then disabled. */
   readonly onStartRename?: (() => void) | undefined;
@@ -87,9 +121,19 @@ export function useThreadActionMenu(input: {
   readonly canShareWithGuest: boolean;
   /** Only where the menu belongs to the open thread, which is what the shortcuts act on. */
   readonly shortcutLabel?: ThreadActionMenuState["shortcutLabel"];
+  /** Runs just before an action leaves the current page, for a caller whose surface covers it. */
+  readonly onOpenDestination?: (() => void) | undefined;
 }) {
   const m = useMessages();
-  const { threadRef, projectCwd, onStartRename, onFind, canShareWithGuest, shortcutLabel } = input;
+  const {
+    threadRef,
+    projectCwd,
+    onStartRename,
+    onFind,
+    canShareWithGuest,
+    shortcutLabel,
+    onOpenDestination,
+  } = input;
   const router = useRouter();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
@@ -107,6 +151,8 @@ export function useThreadActionMenu(input: {
     turnThreadIntoProject,
   } = useThreadActions();
   const setThreadGroups = useSetThreadGroups();
+  const setThreadCaptain = useSetThreadCaptain();
+  const moveToCaptain = useMoveToCaptain();
   const regenerateThreadTitle = useOrchestrationCommand(threadEnvironment.regenerateTitle, {
     reportFailure: false,
   });
@@ -147,11 +193,28 @@ export function useThreadActionMenu(input: {
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
     const groups = joinableGroups([thread]);
+    const parentThreadId = thread.lineage.parentThreadId;
+    const runBy =
+      linkedCaptainOf(thread) ??
+      (parentThreadId != null &&
+      canRemoveFromCaptain(thread.source, parentThreadId) &&
+      readThreadShell(scopeThreadRef(threadRef.environmentId, parentThreadId))?.captain
+        ? scopeThreadRef(threadRef.environmentId, parentThreadId)
+        : null);
+    const canOperate = readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
+    // Server visits override local watermarks, including mark-unread rewinds.
+    const lastVisitedAt =
+      thread.lastVisitedAt === undefined
+        ? useUiStateStore.getState().threadLastVisitedAtById[scopedThreadKey(threadRef)]
+        : (thread.lastVisitedAt ?? undefined);
+    const canToggleUnread =
+      !hasUnseenCompletion({ ...thread, lastVisitedAt }) &&
+      (thread.lastVisitedAt === undefined || canOperate);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
     const items = buildThreadActionMenuItems(
       {
-        canOperate: readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+        canOperate,
         canTriage: threadTriagePermitted(threadRef.environmentId),
         canFind: onFind !== undefined,
         // With Labs off, an open window still offers its way back.
@@ -159,6 +222,9 @@ export function useThreadActionMenu(input: {
         isPoppedOut: wasPoppedOut,
         canRename: onStartRename !== undefined,
         ...(groups ? { grouped: !!thread.group, groups } : {}),
+        captain: captainMenuState(thread, readEnvironmentCaptainsEnabled(thread.environmentId)),
+        captains: readCaptainsFor([thread]),
+        canLeaveCaptain: runBy !== null,
         branch: thread.branch ?? null,
         isPinned: thread.pinnedAt != null,
         isSettled: supports.settlement && thread.settledOverride === "settled",
@@ -168,6 +234,7 @@ export function useThreadActionMenu(input: {
         isRegeneratingTitle,
         isRunning: !threadRuntimeCanArchive(thread.runtime),
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
+        canToggleUnread,
         supports,
         snoozePresets,
         canShareWithGuest,
@@ -206,7 +273,9 @@ export function useThreadActionMenu(input: {
                 threadRef.environmentId,
                 m,
               );
-        if (!preset || snoozeAndAdvance(threadRef, preset)) return;
+        if (!preset || snoozeAndAdvance(threadRef, preset, { onAdvance: onOpenDestination })) {
+          return;
+        }
         const result = await snoozeThread(threadRef, preset.snoozedUntil);
         if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result), m);
@@ -217,6 +286,11 @@ export function useThreadActionMenu(input: {
         // Read again: a group can be renamed or removed while the menu is open.
         const group = joinableGroups([thread])?.find((g) => g.id === action.slice("group:".length));
         if (group) void setThreadGroups([{ thread, group }]);
+        return;
+      }
+      if (action.startsWith("captain:")) {
+        const captain = captainOfMenu(action, readCaptainsFor([thread]));
+        if (captain) void moveToCaptain([threadRef], { to: captainRefOf(captain) });
         return;
       }
       const reportFailure = async (
@@ -235,6 +309,13 @@ export function useThreadActionMenu(input: {
         case "ungroup":
           void setThreadGroups(ungrouped([thread]));
           return;
+        case "make-captain":
+        case "end-captain":
+          void setThreadCaptain(threadRef, action === "make-captain");
+          return;
+        case "leave-captain":
+          if (runBy !== null) void moveToCaptain([threadRef], { from: runBy });
+          return;
         case "find":
           onFind?.(threadRef);
           return;
@@ -244,6 +325,7 @@ export function useThreadActionMenu(input: {
             return;
           }
           closeThreadPopout(threadRef);
+          onOpenDestination?.();
           // The thread comes into view in the main window. Chosen in the pop-out, its router
           // also brings that window to the front.
           void router.navigate({
@@ -266,28 +348,25 @@ export function useThreadActionMenu(input: {
           const projectKey =
             logicalProjectKeyByPhysicalKey.get(derivePhysicalProjectKey(project)) ??
             deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings);
+          onOpenDestination?.();
           void router.navigate({
             to: "/projects/$projectKey",
             params: { projectKey },
           });
           return;
         }
-        case "new-thread-on-branch": {
-          const result = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(threadRef.environmentId, thread.projectId), {
-              branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              envMode: thread.worktreePath ? "worktree" : "local",
-              startFromOrigin: false,
-            }),
+        case "new-thread-on-branch":
+          return newThreadOnBranch(
+            thread,
+            async (...args) => {
+              const opened = await handleNewThread(...args);
+              if (opened) onOpenDestination?.();
+              return opened;
+            },
+            m,
           );
-          if (result._tag === "Failure") {
-            failureToast(m(msg("Could not create thread")), squashAtomCommandFailure(result), m);
-          }
-          return;
-        }
         case "settle":
-          if (settleAndAdvance(threadRef)) return;
+          if (settleAndAdvance(threadRef, { onAdvance: onOpenDestination })) return;
           await reportFailure(m(msg("Failed to settle thread")), () => settleThread(threadRef));
           return;
         case "unsettle":
@@ -360,7 +439,14 @@ export function useThreadActionMenu(input: {
           return;
         }
         case "copy-path": {
-          const workspacePath = thread.worktreePath ?? projectCwd;
+          const workspacePath =
+            thread.worktreePath ??
+            projectCwd ??
+            readProjects().find(
+              (candidate) =>
+                candidate.environmentId === thread.environmentId &&
+                candidate.id === thread.projectId,
+            )?.workspaceRoot;
           if (!workspacePath) {
             toastManager.add(
               stackedThreadToast({
@@ -399,6 +485,7 @@ export function useThreadActionMenu(input: {
             onArchived: () => {
               didArchive = true;
             },
+            beforeNavigate: onOpenDestination,
           });
           if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
             failureToast(
@@ -424,7 +511,7 @@ export function useThreadActionMenu(input: {
             );
             if (confirmed._tag === "Failure" || !confirmed.value) return;
           }
-          const deleted = await deleteThread(threadRef);
+          const deleted = await deleteThread(threadRef, { beforeNavigate: onOpenDestination });
           if (
             deleted._tag === "Failure" &&
             !isAtomCommandInterrupted(deleted) &&
@@ -439,7 +526,7 @@ export function useThreadActionMenu(input: {
           return;
       }
     };
-    return { items, run };
+    return { items, run, canToggleUnread };
   };
 
   const openMenu = (position: { x: number; y: number }, source?: ContextMenuSource) => {

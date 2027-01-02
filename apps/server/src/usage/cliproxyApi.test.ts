@@ -4,7 +4,9 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -47,6 +49,14 @@ type RequestBody = typeof RequestBody.Type;
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(RequestBody));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
+// CLIProxyAPI 8.2.0 serves the same handlers only under these routes.
+const V8_TO_V0_ROUTES: Record<string, string> = {
+  "/v8/management/credentials": "/v0/management/auth-files",
+  "/v8/management/credentials/models": "/v0/management/auth-files/models",
+  "/v8/management/requests/api-call": "/v0/management/api-call",
+  "/v8/management/routing/cooldown/reset": "/v0/management/reset-quota",
+};
+
 function fixture(
   options: {
     accounts?: Array<{
@@ -61,18 +71,25 @@ function fixture(
     upstream?: (request: RequestBody) => { status: number; body: unknown; delayMs?: number };
     cooldownStatus?: number;
     models?: (name: string) => Response;
+    v8Only?: boolean;
   } = {},
 ) {
   const requests: Array<{ path: string; body?: RequestBody }> = [];
   const http = HttpClient.make((request) =>
     Effect.gen(function* () {
       expect(request.headers.authorization).toBe("Bearer management-secret");
-      const path = new URL(request.url).pathname;
+      const requested = new URL(request.url).pathname;
       const body =
         request.body._tag === "Uint8Array"
           ? decodeRequest(new TextDecoder().decode(request.body.body))
           : undefined;
-      requests.push({ path, ...(body ? { body } : {}) });
+      requests.push({ path: requested, ...(body ? { body } : {}) });
+      const path = options.v8Only ? V8_TO_V0_ROUTES[requested] : requested;
+      if (path === undefined)
+        return HttpClientResponse.fromWeb(
+          request,
+          new Response("404 page not found", { status: 404 }),
+        );
       if (path.endsWith("/auth-files/models"))
         return HttpClientResponse.fromWeb(
           request,
@@ -374,6 +391,27 @@ describe("CLIProxyAPI built-in management API", () => {
           .filter((request) => request.path.endsWith("/reset-quota"))
           .map((request) => request.body?.auth_index),
       ).toEqual(["b", "b"]);
+    }),
+  );
+
+  it.effect("reads and redeems over the v8 routes of a hub that retired v0", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1788710400000);
+      const test = fixture({
+        v8Only: true,
+        models: () => Response.json({ models: [{ id: "gpt-6.3-astra" }] }),
+      });
+      const api = yield* test.api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits.windows).toMatchObject([
+        { id: "secondary", usedPercent: 78, kind: "weekly" },
+      ]);
+      expect(result[0]?.models).toEqual(["gpt-6.3-astra"]);
+      expect(yield* api.consume(config, "second.json", "credit-b")).toEqual({ outcome: "reset" });
+      expect(test.requests.at(-1)).toEqual({
+        path: "/v8/management/routing/cooldown/reset",
+        body: { auth_index: "b" },
+      });
     }),
   );
 

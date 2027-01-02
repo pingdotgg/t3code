@@ -1,18 +1,20 @@
-import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
+import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
-import { AVAILABLE_CONNECTION_STATE } from "../connection/model.ts";
+import { AVAILABLE_CONNECTION_STATE, hostAnswered } from "../connection/model.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import {
   PullRequestRoutingPermissions,
   type PullRequestRoutingPermission,
   type StoredPullRequestRoutingPermission,
 } from "../connection/pullRequestRoutingPermissions.ts";
+import { groupUpdates } from "./groupedUpdates.ts";
 import {
   createAtomCommandScheduler,
   createRuntimeCommand,
@@ -134,7 +136,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     AsyncResult.getOrElse(get(networkStatusAtom), () => "unknown" as const),
   ).pipe(Atom.withLabel("environment-network-status-value"));
 
-  const stateAtom = Atom.family((environmentId: EnvironmentIdType) =>
+  const sourceStateAtom = Atom.family((environmentId: EnvironmentIdType) =>
     runtime.atom(
       followStreamInEnvironment(
         environmentId,
@@ -146,6 +148,20 @@ export function createEnvironmentCatalogAtoms<R, E>(
       ),
       { initialValue: AVAILABLE_CONNECTION_STATE },
     ),
+  );
+  const stateAtom = Atom.family((environmentId: EnvironmentIdType) =>
+    groupUpdates(sourceStateAtom(environmentId)),
+  );
+  /** Follows the connection itself, which `stateAtom` can show later (see `groupUpdates`). */
+  const hostAnsweredAtom = Atom.family((environmentId: EnvironmentIdType) =>
+    Atom.make((get) =>
+      hostAnswered(
+        AsyncResult.getOrElse(
+          get(sourceStateAtom(environmentId)),
+          () => AVAILABLE_CONNECTION_STATE,
+        ),
+      ),
+    ).pipe(Atom.withLabel(`environment-host-answered:${environmentId}`)),
   );
 
   const sessionGenerationAtom = (environmentId: EnvironmentIdType) =>
@@ -238,6 +254,7 @@ export function createEnvironmentCatalogAtoms<R, E>(
     networkStatusAtom,
     networkStatusValueAtom,
     stateAtom,
+    hostAnsweredAtom,
     sessionGenerationAtom,
     register,
     remove,

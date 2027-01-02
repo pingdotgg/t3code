@@ -2,17 +2,19 @@
 // what it recorded, so it stays answerable after its turn ends and after a restart.
 import {
   type AgentFeedbackAnswerInput,
-  type AgentFeedbackMode,
   type AgentFeedbackPreview,
   type AgentFeedbackRequestStatus,
-  AgentFeedbackRequestError,
   type AgentFeedbackTrace,
+  AgentFeedbackRequestError,
+} from "@t3tools/contracts/agentFeedback";
+import {
   CommandId,
+  TurnItemId,
   type NodeId,
   type RunId,
   type ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -32,6 +34,7 @@ import {
   MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR,
   MAX_REPORTS_PER_TURN,
   REPEAT_REPORT_WINDOW_HOURS,
+  REPORT_RETENTION_DAYS,
   FeedbackOffError,
   type FeedbackReport,
   FeedbackStorageError,
@@ -167,7 +170,7 @@ const make = Effect.gen(function* () {
    * Inserts a report under the settings lock, so a switch to Off is wholly before or after it: a
    * read cannot return the mode an update is replacing. An unprompted report takes `lock` inside
    * it for its limit; a requested one is called under `answering`. Answers whether to send it:
-   * false for an unprompted repeat, which is stored as not sent.
+   * false for an unprompted repeat, which is stored as not sent. Also deletes expired reports.
    */
   const insert = Effect.fn("FeedbackStore.insert")(function* (
     report: Omit<FeedbackReport, "sent">,
@@ -175,6 +178,9 @@ const make = Effect.gen(function* () {
     errorCode: string | null = null,
   ) {
     const traceJson = yield* encodeTrace(report.trace).pipe(Effect.mapError(storageError));
+    const expired = DateTime.formatIso(
+      DateTime.subtract(yield* DateTime.now, { days: REPORT_RETENTION_DAYS }),
+    );
     const write = (mode: AgentFeedbackMode) =>
       sql.withTransaction(
         Effect.gen(function* () {
@@ -185,6 +191,14 @@ const make = Effect.gen(function* () {
           // Last before the insert: the mode can change while a card waits.
           yield* allowedBy(mode, report.userRequested, report.source);
           const send = report.userRequested || !(yield* alreadySent(report.subject, errorCode));
+          // A card still waiting settles from its stored report; without it, Send delivers again.
+          yield* sql`
+            DELETE FROM agent_feedback
+            WHERE created_at <= ${expired}
+              AND NOT (user_requested = 1 AND EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_turn_items
+                WHERE turn_item_id = ${CARD_PREFIX} || agent_feedback.id AND status = 'waiting'
+              ))`;
           yield* sql`INSERT INTO agent_feedback ${sql.insert({
             id: report.id,
             thread_id: report.threadId,

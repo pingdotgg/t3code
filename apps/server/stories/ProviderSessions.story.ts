@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
@@ -38,6 +38,7 @@ describe("Spec: Provider Sessions", () => {
     const story = Story.make({ name: "session-retry-stall" });
     const t1 = Thread.ref("retry-stall");
     const t2 = Thread.ref("retry-stall-other");
+    const child = Thread.ref("retry-stall-child");
     const failure = makeProviderFailure({
       message: "Rate limit exceeded",
       code: "rate_limited",
@@ -48,6 +49,7 @@ describe("Spec: Provider Sessions", () => {
     return story(
       Story.runningTurn(t1, "first"),
       Story.runningTurn(t2, "sibling"),
+      Story.emit(Provider.nativeChild(t1, { child, status: "running" })),
       Story.emit(
         Provider.turnItem(t1, {
           id: "retry-1",
@@ -93,7 +95,7 @@ describe("Spec: Provider Sessions", () => {
           retry,
         }),
       ),
-      Story.emit(Provider.noWait(Provider.turnInterrupted(t1))),
+      Story.emit(Provider.noWait(Provider.turnInterrupted(t1, { childTurnsContinue: true }))),
       Story.emit(Provider.turnCompleted(t2)),
 
       Story.runs(t1, ["failed"]),
@@ -105,7 +107,11 @@ describe("Spec: Provider Sessions", () => {
         assert.equal(errorItem.failure.code, "rate_limited");
         assert.equal(errorItem.failure.retryable, false);
         assert.deepEqual(errorItem.retry, retry);
+        assert.equal(p.subagents[0]?.status, "running");
       }),
+      // The child outlives the stalled turn, so its own end still lands.
+      Story.emit(Provider.nativeChild(t1, { child, status: "completed" })),
+      Story.projection(t1, (p) => assert.equal(p.subagents[0]?.status, "completed")),
     );
   });
 });

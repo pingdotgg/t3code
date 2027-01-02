@@ -1,7 +1,12 @@
-import type { PreviewAnnotationPayload } from "@t3tools/contracts";
+import type {
+  DesktopPreviewAnnotationVoiceConfig,
+  PreviewAnnotationPayload,
+} from "@t3tools/contracts/ipc";
 import { expect, it, vi } from "vite-plus/test";
 
 import {
+  ANNOTATION_VOICE_EVENT_CHANNEL,
+  ANNOTATION_VOICE_STATE_CHANNEL,
   CANCEL_PICK_CHANNEL,
   ELEMENT_PICKED_CHANNEL,
   START_PICK_CHANNEL,
@@ -27,7 +32,7 @@ vi.mock("electron", () => ({
 
 vi.mock("./PageWorldBridge.ts", () => ({ pageWorld: { elementContext: pageElementContext } }));
 
-const startAnnotation = (): ShadowRoot => {
+const startAnnotation = (voice?: DesktopPreviewAnnotationVoiceConfig): ShadowRoot => {
   vi.stubGlobal(
     "ResizeObserver",
     class {
@@ -45,7 +50,8 @@ const startAnnotation = (): ShadowRoot => {
     }
   }
   using attachShadow = vi.spyOn(Element.prototype, "attachShadow");
-  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? []) listener({}, undefined, false);
+  for (const listener of ipcListeners.get(START_PICK_CHANNEL) ?? [])
+    listener({}, undefined, false, voice);
   const shadowRoot = attachShadow.mock.results[0]?.value;
   if (!(shadowRoot instanceof ShadowRoot)) throw new Error("annotation overlay did not start");
   return shadowRoot;
@@ -131,6 +137,85 @@ it("switches tools by physical key on a non-Latin layout, but not for punctuatio
   window.dispatchEvent(new KeyboardEvent("keydown", { key: "в", code: "KeyD" }));
 
   expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("draw");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+});
+
+it("ignores tool shortcuts and Escape that are modified or owned by the input method", () => {
+  ipcSend.calls.length = 0;
+  startAnnotation();
+
+  for (const guard of [
+    { metaKey: true },
+    { ctrlKey: true },
+    { altKey: true },
+    { shiftKey: true },
+    { modifierAltGraph: true },
+    { keyCode: 229 },
+  ]) {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR", ...guard }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", ...guard }));
+    expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  }
+  expect(ipcSend.calls.some(([channel]) => channel === ELEMENT_PICKED_CHANNEL)).toBe(false);
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  expect(ipcSend.calls).toContainEqual([ELEMENT_PICKED_CHANNEL, null]);
+});
+
+it("cancels dictation once on a held Escape and keeps the annotation open", () => {
+  using _getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  using listeners = vi.spyOn(window, "addEventListener");
+  startAnnotation({ sessionId: "voice-1", shortcuts: [] });
+  const onKeyDown = listeners.mock.calls.find(([type]) => type === "keydown")?.[1];
+  if (typeof onKeyDown !== "function") throw new Error("keydown listener not found");
+  const setDictating = (dictating: boolean) => {
+    for (const listener of ipcListeners.get(ANNOTATION_VOICE_STATE_CHANNEL) ?? []) {
+      listener(
+        {},
+        {
+          tabId: "tab-1",
+          sessionId: "voice-1",
+          available: true,
+          phase: dictating ? "recording" : "idle",
+          status: null,
+          errorAction: null,
+          preview: null,
+          level: 0,
+          shortcutLabel: null,
+          freezesEditor: dictating,
+          blocksSubmission: dictating,
+          draft: null,
+        },
+      );
+    }
+  };
+  // Dictation only accepts trusted events, which a script cannot dispatch.
+  const pressEscape = (init: KeyboardEventInit) => {
+    const event = new KeyboardEvent("keydown", { key: "Escape", ...init });
+    onKeyDown.call(
+      window,
+      new Proxy(event, {
+        get: (target, property) => {
+          if (property === "isTrusted") return true;
+          const value: unknown = Reflect.get(target, property, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }),
+    );
+  };
+
+  setDictating(true);
+  ipcSend.calls.length = 0;
+  pressEscape({ shiftKey: true });
+  pressEscape({ repeat: true });
+  setDictating(false);
+  pressEscape({ repeat: true });
+
+  expect(
+    ipcSend.calls.filter(([channel]) => channel === ANNOTATION_VOICE_EVENT_CHANNEL),
+  ).toHaveLength(1);
+  expect(document.documentElement.getAttribute("data-t3code-annotation-tool")).toBe("select");
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
 });
 
 it("keeps only the well-typed fields of what the page reports about an element", async () => {
@@ -340,4 +425,34 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   ]);
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
+});
+
+it("erases a region under a selected element that is scrolled out of view", () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  let itemTop = 120;
+  const item = container.appendChild(document.createElement("button"));
+  item.getBoundingClientRect = () => new DOMRect(10, itemTop, 100, 80);
+  document.elementsFromPoint = () => [item, container];
+  const shadowRoot = startAnnotation();
+  const press = (clientX: number, clientY: number) =>
+    item.dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, clientX, clientY, bubbles: true }),
+    );
+  press(20, 140);
+
+  itemTop = 20;
+  document.elementsFromPoint = () => [container];
+  window.dispatchEvent(new Event("scroll"));
+  // The region overlaps the hidden button but not its center, so drawing it selects nothing.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
+  press(10, 20);
+  window.dispatchEvent(new PointerEvent("pointerup", { button: 0, clientX: 110, clientY: 50 }));
+  expect(shadowRoot.querySelector("[data-region-id]")).not.toBeNull();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+  press(50, 35);
+
+  expect(shadowRoot.querySelector("[data-region-id]")).toBeNull();
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  container.remove();
 });

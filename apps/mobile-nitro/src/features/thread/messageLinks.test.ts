@@ -1,4 +1,5 @@
-import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { describe, expect, it } from "@effect/vitest";
 
 import { messageLinkTarget, threadLinkRef } from "./messageLinks.ts";
@@ -21,12 +22,12 @@ const known = (...refs: ReadonlyArray<ScopedThreadRef>) => ({
 describe("messageLinkTarget", () => {
   it("opens a thread route on the environment's own server as a thread", () => {
     const origins = ["https://t3.example.com:8443/"];
+    const environmentId = "0b9f6c1e-3d52-4c7a-9e18-5f2a7d40c6b3";
     expect(
-      messageLinkTarget("https://t3.example.com:8443/env-there/thread-1", false, origins),
-    ).toMatchObject({ kind: "thread", link: { environmentId: there } });
-    expect(
-      messageLinkTarget("https://t3.example.com:8443/api/environment", false, origins).kind,
-    ).toBe("web");
+      messageLinkTarget(`https://t3.example.com:8443/${environmentId}/thread-1`, false, origins),
+    ).toMatchObject({ kind: "thread", link: { environmentId } });
+    const file = "https://t3.example.com:8443/build-shelf/Reader-a1b2.apk";
+    expect(messageLinkTarget(file, false, origins)).toEqual({ kind: "web", url: file });
   });
 
   it("routes each kind of link a message can hold", () => {

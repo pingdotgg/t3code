@@ -1,10 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  ProviderInstanceId,
   ProviderReplayEntry,
   type ProviderReplayTranscript,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -19,7 +19,7 @@ import * as OpenCode2Client from "@t3tools/provider-opencode/server/v2/OpenCode2
 import * as OpenCode2Server from "@t3tools/provider-opencode/server/v2/OpenCode2Server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { canReadThreadAttachment, resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import type { ProviderReplayGate } from "@t3tools/provider-testing/replayGate";
 import type { OrchestratorV2ProviderReplayHarness } from "../../../testkit/ProviderReplayHarness.ts";
@@ -132,6 +132,7 @@ const operationOf = (
       return { type: "session.revert.commit", input };
     }
     if (method === "DELETE" && rest === "/revert") return { type: "session.revert.clear", input };
+    if (method === "GET" && rest === "/inbox") return { type: "session.inbox.list", input };
     const inbox = /^\/inbox\/([^/]+)$/.exec(rest);
     if (method === "DELETE" && inbox !== null) {
       const inboxID = decodeURIComponent(inbox[1] ?? "");
@@ -243,6 +244,7 @@ export const replayServer = (
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    readonly beforeLend?: Effect.Effect<void>;
   },
 ) =>
   Effect.gen(function* () {
@@ -269,18 +271,29 @@ export const replayServer = (
       url: BASE_URL,
       version: transcript.version,
       external: options?.external ?? false,
-      ...(options?.external ? {} : { processExit: options?.processExit ?? Effect.never }),
+      environment: {},
+    };
+    const lend = () => {
+      const exits = controller.exits;
+      const exited = Effect.suspend(() => (controller.exits > exits ? Effect.void : Effect.never));
+      return {
+        ...connection,
+        ...(options?.external ? {} : { processExit: options?.processExit ?? exited }),
+      };
     };
     const borrowers = options?.borrowers;
     return OpenCode2Server.OpenCode2Server.of({
       withConnection: (use) =>
         borrowers === undefined
-          ? use(connection)
+          ? Effect.andThen(
+              options?.beforeLend ?? Effect.void,
+              Effect.suspend(() => use(lend())),
+            )
           : Effect.acquireUseRelease(
               Effect.sync(() => {
                 borrowers.current += 1;
               }),
-              () => use(connection),
+              () => use(lend()),
               () =>
                 Effect.sync(() => {
                   borrowers.current -= 1;
@@ -302,6 +315,7 @@ const makeReplayAdapter = (
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
+    readonly beforeLend?: Effect.Effect<void>;
   },
 ) =>
   Effect.gen(function* () {
@@ -328,6 +342,10 @@ const layerReplayHostWithAttachments = (
         paths: { ...host.paths, attachmentsDir },
         resolveAttachmentPath: (attachment) =>
           resolveAttachmentPath({ attachmentsDir, attachment }),
+        canReadThreadAttachment: canReadThreadAttachment(
+          yield* FileSystem.FileSystem,
+          attachmentsDir,
+        ),
         ...(resolveExtractedTextPath === undefined ? {} : { resolveExtractedTextPath }),
       });
     }),
@@ -359,6 +377,7 @@ export const openCode2ReplayAdapter = (
     readonly version?: string;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };
+    readonly beforeLend?: Effect.Effect<void>;
     readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;

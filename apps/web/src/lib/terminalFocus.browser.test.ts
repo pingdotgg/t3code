@@ -1,9 +1,11 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
+import { revealThreadTerminal } from "./revealThreadTerminal";
 
 import {
   consumePendingTerminalFocus,
@@ -172,10 +174,36 @@ describe("thread focus restoration", () => {
     expect(document.activeElement).toBe(panel.input);
   });
 
+  it("keeps each window's waiting terminal when a pop-out restores focus first", () => {
+    using thread = mountThread("sidebar-target");
+    using popout = mountThread("popout");
+    using popoutDrawer = popout.mountTerminal("drawer");
+    const leave = popout.enter();
+    popoutDrawer.input.focus();
+    leave();
+    popoutDrawer[Symbol.dispose]();
+    useThreadPopoutStore.setState({
+      popouts: [{ key: scopedThreadKey(popout.ref), window: window as Window } as ThreadPopout],
+    });
+    using _popouts = {
+      [Symbol.dispose]: () => useThreadPopoutStore.setState({ popouts: [] }),
+    };
+
+    revealThreadTerminal(thread.ref, "drawer", { sheetLayout: false });
+    using _leavePopout = { [Symbol.dispose]: popout.enter() };
+    using drawer = thread.mountTerminal("drawer");
+    using _leave = { [Symbol.dispose]: thread.enter() };
+    expect(document.activeElement).toBe(drawer.input);
+
+    using remountedPopoutDrawer = popout.mountTerminal("drawer");
+    expect(document.activeElement).toBe(remountedPopoutDrawer.input);
+  });
+
   it("falls back to the composer when the remembered drawer terminal was closed", () => {
     using thread = mountThread("closed-remembered");
     using drawer = thread.mountTerminal("drawer");
     const leave = thread.enter();
+    drawer.input.focus();
     expect(document.activeElement).toBe(drawer.input);
     leave();
     useTerminalUiStateStore.getState().setTerminalOpen(thread.ref, false);
@@ -190,7 +218,7 @@ describe("thread focus restoration", () => {
     (interaction) => {
       using thread = mountThread(`cancel-pending-${interaction}`);
       using _leave = { [Symbol.dispose]: thread.enter() };
-      if (interaction !== "focus") thread.composer.focus();
+      if (interaction === "focus") thread.composer.blur();
 
       focusTerminal(thread.ref, "drawer");
       if (interaction === "focus") {

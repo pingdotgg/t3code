@@ -1,6 +1,6 @@
 import { msg } from "gt-i18n";
 import { useAtomValue } from "@effect/atom-react";
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 
 import { useMessages } from "../../i18n/messages.ts";
 
@@ -17,11 +17,16 @@ import {
  * NewTaskFiles browses it.
  */
 export function useThreadWorkspace(threadRef: ScopedThreadRef) {
-  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(threadRef));
+  const thread = useAtomValue(environmentThreadDetails.threadOutlineAtom(threadRef));
   const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
-  const worktreePath = useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef));
+  const worktreePath =
+    useAtomValue(environmentThreadDetails.worktreePathAtom(threadRef)) ??
+    shell?.worktreePath ??
+    null;
   const draftProjectId = useAtomValue(newChatDraftAtom, (draft) =>
-    draft?.threadId === threadRef.threadId ? draft.projectId : null,
+    draft?.threadId === threadRef.threadId && draft.environmentId === threadRef.environmentId
+      ? draft.projectId
+      : null,
   );
   const projectId =
     shell?.projectId ?? thread?.projection.thread.projectId ?? draftProjectId ?? null;
@@ -29,6 +34,9 @@ export function useThreadWorkspace(threadRef: ScopedThreadRef) {
   const m = useMessages();
   return {
     thread,
+    isDraft: shell === null && thread === null && draftProjectId !== null,
+    project,
+    worktreePath,
     cwd: worktreePath ?? project?.workspaceRoot ?? null,
     projectName: project?.title ?? m(msg("Files")),
   };

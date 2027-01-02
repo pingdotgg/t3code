@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -238,6 +238,14 @@ describe("codexMessageResetAt", () => {
     expect(codexMessageResetAt("Try again at 12:30 PM.", failedAt, dhaka)).toBe(
       "2026-11-07T06:31:00.000Z",
     );
+  });
+
+  it("reads the UTC retry time Codex adds after giving up on 429s", () => {
+    const message = "exceeded retry limit, last status: 429 Too Many Requests. Try again at";
+    expect(codexMessageResetAt(`${message} 2026-11-07 06:00:05 UTC.`, failedAt, dhaka)).toBe(
+      "2026-11-07T06:00:05.000Z",
+    );
+    expect(codexMessageResetAt(`${message} 2026-11-07 03:00:00 UTC.`, failedAt, dhaka)).toBeNull();
   });
 
   it("takes the later instant of a repeated DST hour", () => {

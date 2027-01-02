@@ -1,13 +1,11 @@
-import {
-  type OrchestrationV2ThreadProjection,
-  type OrchestrationV2ThreadShell,
-  ProjectId,
-  type ProviderInteractionMode,
-  ProviderInstanceId,
-  RunId,
-  type RuntimeMode,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { type MessageId, ProjectId, RunId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadShell,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -59,6 +57,26 @@ export const liveThreadShell = (
     deletedAt: null,
   };
 };
+
+/** The message a launch records for the run it starts. */
+export const launchedMessage = (
+  threadId: ThreadId,
+  runId: RunId,
+  initialMessage: { readonly messageId?: MessageId; readonly text: string },
+): OrchestrationV2ConversationMessage => ({
+  id: initialMessage.messageId!,
+  threadId,
+  runId,
+  nodeId: null,
+  role: "user",
+  text: initialMessage.text,
+  attachments: [],
+  streaming: false,
+  createdBy: "agent",
+  creationSource: "mcp",
+  createdAt: EPOCH,
+  updatedAt: EPOCH,
+});
 
 export const liveThreadsLayer = Layer.effect(
   ThreadManagement.ThreadManagementService,

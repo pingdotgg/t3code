@@ -1,12 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
 
-import type {
-  EnvironmentId,
-  OrchestrationV2ThreadShell,
-  Project,
-  ThreadId,
-} from "@t3tools/contracts";
-import { ProviderInstanceId, RuntimeRequestId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  type ThreadId,
+  RuntimeRequestId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
+import type { Project } from "@t3tools/contracts/project";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as DateTime from "effect/DateTime";
 
 import { projectThreadAwarenessV2, subagentUserWait } from "./agentAwareness.ts";
@@ -128,8 +129,8 @@ describe("projectThreadAwarenessV2", () => {
     ).toBeNull();
   });
 
-  it("keeps a subagent's link card waiting on the user after its run ends", () => {
-    const finishedChild = (userOnly: boolean) =>
+  it("keeps what outlives a subagent's run waiting on the user after that run ends", () => {
+    const finishedChild = (userOnly: boolean, runningSubagentCount?: number) =>
       subagentUserWait({
         creationSource: "mcp",
         ...v2Thread({
@@ -142,24 +143,39 @@ describe("projectThreadAwarenessV2", () => {
           },
           pendingRuntimeRequest: {
             id: RuntimeRequestId.make("request-link-card"),
-            kind: "user_input",
+            kind: runningSubagentCount === undefined ? "user_input" : "command",
             createdAt: updatedAt,
             userOnly,
           },
         }),
+        ...(runningSubagentCount === undefined ? {} : { runningSubagentCount }),
       });
     expect(finishedChild(true)).toEqual({ id: "request-link-card", waitsForInput: true });
     // An ordinary question from a finished subagent still does not reach the user.
     expect(finishedChild(false)).toBeNull();
+    // Its background agent can still wait for an approval.
+    expect(finishedChild(false, 1)).toEqual({ id: "request-link-card", waitsForInput: false });
+    expect(finishedChild(false, 0)).toBeNull();
   });
 
-  it("still reports outcomes for threads stored with a null delegatedFrom", () => {
+  it.each([
+    // MCP-launched threads store `delegatedFrom: null` at runtime.
+    ["stored with a null delegatedFrom", null as never],
+    [
+      "a captain on another machine took over",
+      {
+        environmentId: "env-2" as EnvironmentId,
+        threadId: "captain" as ThreadId,
+        title: "Captain",
+        claimId: "claim",
+      },
+    ],
+  ])("still reports outcomes for threads %s", (_, delegatedFrom) => {
     expect(
       projectThreadAwarenessV2({
         environmentId: "env-1" as EnvironmentId,
         project,
-        // MCP-launched threads store `delegatedFrom: null` at runtime.
-        thread: { ...v2Thread({ status: "completed" }), delegatedFrom: null as never },
+        thread: { ...v2Thread({ status: "completed" }), delegatedFrom },
       })?.phase,
     ).toBe("completed");
   });

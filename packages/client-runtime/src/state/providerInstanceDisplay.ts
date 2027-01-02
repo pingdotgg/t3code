@@ -1,9 +1,15 @@
+import { PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts/model";
 import {
   defaultInstanceIdForDriver,
-  PROVIDER_DISPLAY_NAMES,
   type ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+  type ProviderInstanceId,
+} from "@t3tools/contracts/providerInstance";
+import type { ServerConfig, ServerProvider } from "@t3tools/contracts/server";
+import {
+  flattenThemeColor,
+  themeColorWithAlpha,
+  themeColorWithContrast,
+} from "@t3tools/shared/mobileTheme";
 import { graphemeCutIndex } from "@t3tools/shared/String";
 
 function humanizeSlug(slug: string): string {
@@ -51,7 +57,8 @@ function providerInstanceWords(label: string): string[] {
       .split(/\s+/u)
       .map((word) => word.replace(/^['’]+|['’]+$/gu, ""))
       .filter(hasVisibleGlyph);
-  let words = toWords(label.normalize("NFC").replace(/[^\P{P}'’]+/gu, " "));
+  // Hermes never matches [^\P{P}'’], so a lookahead keeps the apostrophes.
+  let words = toWords(label.normalize("NFC").replace(/(?:(?!['’])\p{P})+/gu, " "));
   if (words.length === 1) words = toWords(words[0]!.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2"));
   return words;
 }
@@ -97,13 +104,17 @@ function distinguishingInitials(
  * Siblings sharing a logo can share initials too ("Job Harness · Owen" and "Job Harness · Angel"
  * are both JH), so their badges drop the words they all start with and read OW and AN. Every
  * sibling is assigned at once, reserving each pick, so no two badges end up on the same pair.
+ * The default account picks first, so every client gives an account the same letters.
  */
 export function resolveProviderInstanceInitials(
   entry: ProviderInstanceInitialsEntry,
   entries: Iterable<ProviderInstanceInitialsEntry>,
 ): string {
   const initials = providerInstanceInitials(entry.displayName);
-  const siblings = Array.from(entries).filter((candidate) => isBadgeSibling(entry, candidate));
+  const defaultId = defaultInstanceIdForDriver(entry.driverKind);
+  const siblings = Array.from(entries)
+    .filter((candidate) => isBadgeSibling(entry, candidate))
+    .sort((a, b) => Number(b.instanceId === defaultId) - Number(a.instanceId === defaultId));
   const siblingInitials = siblings.map((sibling) => providerInstanceInitials(sibling.displayName));
   const taken = new Set(siblingInitials);
   for (const [index, sibling] of siblings.entries()) {
@@ -127,16 +138,22 @@ export function normalizeProviderAccentColor(value: string | undefined): string 
   return /^#[0-9a-fA-F]{6}$/u.test(trimmed) ? trimmed : undefined;
 }
 
-export function providerAccentForegroundColor(accentColor: string) {
-  const linearChannel = (offset: number) => {
-    const value = Number.parseInt(accentColor.slice(offset, offset + 2), 16) / 255;
-    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-  };
-  const luminance =
-    0.2126 * linearChannel(1) + 0.7152 * linearChannel(3) + 0.0722 * linearChannel(5);
-  const blackContrast = (luminance + 0.05) / 0.05;
-  const whiteContrast = 1.05 / (luminance + 0.05);
-  return blackContrast >= whiteContrast ? "#000000" : "#ffffff";
+/**
+ * A quiet tint of the account color for a tag, with letters in a deeper (light) or paler (dark)
+ * shade of it. The letters keep at least 4.5:1 on the fill for any `#rrggbb` accent. The fill is
+ * opaque because the tag covers part of the provider logo.
+ */
+export function providerAccentTagColors(accentColor: string, appearance: "light" | "dark") {
+  // A black or near-black tag would vanish into a dark theme, so its color is lifted first.
+  const color =
+    appearance === "dark" ? themeColorWithContrast(accentColor, "#111111", 2.5) : accentColor;
+  const mix = (amount: number, base: string) =>
+    flattenThemeColor(themeColorWithAlpha(color, amount), base);
+  const [fill, letters] =
+    appearance === "dark"
+      ? [mix(0.26, "#111111"), mix(0.5, "#ffffff")]
+      : [mix(0.17, "#fcfcfc"), mix(0.52, "#000000")];
+  return { fill, letters: themeColorWithContrast(letters, fill) };
 }
 
 /**
@@ -189,10 +206,77 @@ export function shouldShowInstanceBadge(
   return false;
 }
 
+export interface ProviderInstanceBadge {
+  readonly displayName: string;
+  readonly accentColor?: string;
+  readonly showBadge: boolean;
+  readonly initials: string;
+}
+
+/** Looks up the badge a model picker or composer draws on one of the server's instances. */
+export function createProviderInstanceBadgeResolver(
+  config: Pick<ServerConfig, "providers" | "settings"> | null | undefined,
+): (instanceId: ProviderInstanceId) => ProviderInstanceBadge | undefined {
+  const registryAgentId = (instanceId: ProviderInstanceId) => {
+    const configValue = config?.settings?.providerInstances[instanceId]?.config;
+    if (configValue === null || typeof configValue !== "object") return undefined;
+    const agentId = "agentId" in configValue ? configValue.agentId : undefined;
+    return "source" in configValue && configValue.source === "local"
+      ? undefined
+      : typeof agentId === "string"
+        ? agentId.trim() || undefined
+        : undefined;
+  };
+  const badgeEntries = (config?.providers ?? []).map((provider) => ({
+    instanceId: provider.instanceId,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    driverKind: provider.driver,
+    enabled: provider.enabled,
+    acpRegistryAgentId: registryAgentId(provider.instanceId),
+  }));
+  return (instanceId) => {
+    const snapshot = config?.providers.find((provider) => provider.instanceId === instanceId);
+    const instance = config?.settings?.providerInstances[instanceId];
+    const driver = snapshot?.driver ?? instance?.driver;
+    if (!driver) return undefined;
+    const accentColor = normalizeProviderAccentColor(
+      snapshot?.accentColor ?? instance?.accentColor,
+    );
+    const entry = {
+      instanceId,
+      displayName: resolveProviderInstanceDisplayName({
+        instanceId,
+        driver,
+        displayName: snapshot?.displayName ?? instance?.displayName,
+      }),
+      driverKind: driver,
+      acpRegistryAgentId: registryAgentId(instanceId),
+      enabled: snapshot?.enabled ?? instance?.enabled ?? false,
+    };
+    return {
+      displayName: entry.displayName,
+      ...(accentColor ? { accentColor } : {}),
+      showBadge: shouldShowInstanceBadge({ ...entry, accentColor }, badgeEntries),
+      initials: resolveProviderInstanceInitials(entry, badgeEntries),
+    };
+  };
+}
+
 type ProviderReadinessSnapshot = Pick<
   ServerProvider,
   "status" | "installed" | "auth" | "models" | "subProviders" | "modelsRetained"
 >;
+
+/**
+ * Whether this is the placeholder a provider reports until its first check finishes, which also
+ * follows a settings change. It reads as not installed, but nothing is known yet. An ACP Registry
+ * agent that is not prepared reports the same fields for good.
+ */
+export function isProviderCheckPending(
+  snapshot: Pick<ServerProvider, "installed" | "status" | "auth">,
+): boolean {
+  return !snapshot.installed && snapshot.status === "warning" && snapshot.auth.status === "unknown";
+}
 
 /** A warning still offers the models of sub-providers that report no problem of their own. */
 export function isProviderSnapshotHealthy(snapshot: ProviderReadinessSnapshot): boolean {

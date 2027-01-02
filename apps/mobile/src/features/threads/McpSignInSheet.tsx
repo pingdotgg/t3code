@@ -1,13 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type ProjectId,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { agentMcpServerOffPatch } from "@t3tools/client-runtime/state/server";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
 import {
   type AtomCommandResult,
@@ -28,6 +28,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { saveEnvironmentSettings } from "../settings/useSettingsWriter";
 
 export type McpSignInTarget =
   | {
@@ -46,6 +47,7 @@ export type McpSignInTarget =
 export function McpSignInSheet(props: {
   readonly environmentId: EnvironmentId;
   readonly target: McpSignInTarget;
+  readonly onShown?: () => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -85,20 +87,16 @@ export function McpSignInSheet(props: {
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer =
     !gateway && settings != null && !isT3McpServer(settings, server) && !server.includes(".");
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "stop MCP sign-in notices",
-    reportFailure: false,
-    reportDefect: false,
-  });
   const [url, setUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A result that lands after the sheet closed must not open a browser or report anything.
   const closed = useRef(false);
+  const [open, setOpen] = useState(true);
   const close = () => {
     closed.current = true;
-    props.onClose();
+    setOpen(false);
   };
 
   const failed = (result: AtomCommandResult<unknown, unknown> & { readonly _tag: "Failure" }) => {
@@ -161,7 +159,15 @@ export function McpSignInSheet(props: {
   };
 
   return (
-    <Sheet title={gt`Sign in to ${{ server }}`} onClose={close}>
+    <Sheet
+      title={gt`Sign in to ${{ server }}`}
+      open={open}
+      onShown={props.onShown}
+      onClose={() => {
+        closed.current = true;
+        props.onClose();
+      }}
+    >
       <ScrollView
         className="flex-1 bg-sheet-solid"
         contentInsetAdjustmentBehavior="automatic"
@@ -226,15 +232,8 @@ export function McpSignInSheet(props: {
             onPress={async () => {
               setBusy(true);
               setError(null);
-              const result = await writeAgentMcpServerOff(
-                props.environmentId,
-                settings.disabledAgentMcpServers,
-                { server, off: true },
-                (disabledAgentMcpServers) =>
-                  updateSettings({
-                    environmentId: props.environmentId,
-                    input: { patch: { disabledAgentMcpServers } },
-                  }),
+              const result = await saveEnvironmentSettings(props.environmentId, (latest) =>
+                agentMcpServerOffPatch(latest, { server, off: true }),
               );
               if (closed.current) return;
               setBusy(false);
@@ -254,10 +253,9 @@ export function McpSignInSheet(props: {
             onPress={async () => {
               setBusy(true);
               setError(null);
-              const result = await updateSettings({
-                environmentId: props.environmentId,
-                input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
-              });
+              const result = await saveEnvironmentSettings(props.environmentId, (latest) => ({
+                dismissedMcpSignIns: [...latest.dismissedMcpSignIns, server],
+              }));
               if (closed.current) return;
               setBusy(false);
               if (result._tag === "Success") close();

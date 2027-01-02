@@ -9,7 +9,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -21,7 +22,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Fiber from "effect/Fiber";
 import * as Deferred from "effect/Deferred";
 import { subscribeChatGptHandoff } from "./CodexChatGptHandoff.ts";
-import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProviderCredentialStore from "./ProviderCredentialStore.ts";
@@ -301,9 +304,13 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       const waiting = yield* phase("waiting");
       return { waiting, callbackUrl: prepareCallback(waiting).toString() };
     });
+  let releases = 0;
+  const stopSessions = Effect.sync(() => {
+    releases++;
+  });
   const signInWithMethod = (methodId?: string) =>
     Effect.gen(function* () {
-      yield* auth.controller.start("owner", Effect.void, methodId, returnUrl);
+      yield* auth.controller.start("owner", stopSessions, methodId, returnUrl);
       const waiting = yield* phase("waiting");
       assert.strictEqual(waiting.interaction?.type, "browser");
       const callback = prepareCallback(waiting);
@@ -376,6 +383,7 @@ const makeHarnessFor = Effect.fnUntraced(function* (
       Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, environment),
     ),
     startRemote,
+    releases: () => releases,
     signIn: signInWithMethod(),
     changeAccount: signInWithMethod("chatgpt-change-account"),
     reconnectProfile: (clientId: string) => signInWithMethod(`chatgpt-profile:${clientId}`),
@@ -481,6 +489,7 @@ it.effect.each(["identity", "sharing"] as const)(
         else h.declineSharing();
         yield* h.changeAccount;
         yield* h.phase("failed");
+        assert.strictEqual(h.releases(), 1);
         assert.strictEqual(
           h.authorizationRequests[1]!.searchParams.get("client_id"),
           "dynamic_agent_client",
@@ -727,9 +736,12 @@ it.effect("retains identity after declined sharing but never admits inference", 
   provision(
     Effect.gen(function* () {
       const h = yield* makeHarness;
+      yield* h.signIn;
+      yield* h.phase("succeeded");
       h.declineSharing();
       yield* h.signIn;
       yield* h.phase("failed");
+      assert.strictEqual(h.releases(), 2);
       assert.isTrue(Option.isSome(yield* h.auth.read));
       const result = yield* h.auth.access.pipe(Effect.result);
       assert.strictEqual(result._tag, "Failure");

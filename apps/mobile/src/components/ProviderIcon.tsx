@@ -3,14 +3,14 @@ import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
 import { View } from "react-native";
 import {
   normalizeProviderAccentColor,
-  providerAccentForegroundColor,
+  providerAccentTagColors,
   providerInstanceInitials,
   providerInstanceTabMetrics,
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import { useId, useState } from "react";
 
 export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-provider-instance";
-import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
+import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
 import {
@@ -183,6 +183,11 @@ export function ProviderInstanceIcon(props: {
   const isDarkMode = themeAppearance === "dark";
   const size = props.size ?? 16;
   const accentColor = normalizeProviderAccentColor(props.accentColor);
+  const tagColors = accentColor
+    ? providerAccentTagColors(accentColor, themeAppearance)
+    : isDarkMode
+      ? { fill: "#454545", letters: "#ffffff" }
+      : { fill: "#e4e4e7", letters: "#171717" };
   const tab = providerInstanceTabMetrics(size);
   const corner = props.badgePlacement === "corner";
   const badge = props.showBadge ? (
@@ -196,7 +201,7 @@ export function ProviderInstanceIcon(props: {
         borderRadius: tab.borderRadius + tab.ring,
         borderWidth: tab.ring,
         ...(props.surfaceColor ? { borderColor: props.surfaceColor } : {}),
-        backgroundColor: accentColor ?? (isDarkMode ? "#454545" : "#e4e4e7"),
+        backgroundColor: tagColors.fill,
         alignItems: "center",
         justifyContent: "center",
         ...(corner ? {} : { marginLeft: -tab.overlap, marginBottom: -tab.drop }),
@@ -209,11 +214,7 @@ export function ProviderInstanceIcon(props: {
           fontWeight: "700",
           lineHeight: tab.height,
           letterSpacing: 0.3,
-          color: accentColor
-            ? providerAccentForegroundColor(accentColor)
-            : isDarkMode
-              ? "#ffffff"
-              : "#171717",
+          color: tagColors.letters,
         }}
       >
         {props.badgeText ?? providerInstanceInitials(props.displayName)}
