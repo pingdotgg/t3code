@@ -66,6 +66,7 @@ export class PullRequestWatchService extends Context.Service<
       /** Default: the PR of the thread's branch. */
       readonly target: PullRequestTarget;
       readonly watching: boolean;
+      readonly wakeOnBehind?: boolean | undefined;
       readonly until?: PullRequestWatchUntil | undefined;
     }) => Effect.Effect<
       ResolvedTarget & {
@@ -121,6 +122,7 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly target: PullRequestTarget;
     readonly watching: boolean;
+    readonly wakeOnBehind?: boolean | undefined;
     readonly until?: PullRequestWatchUntil | undefined;
   }) {
     const { watching } = input;
@@ -240,6 +242,7 @@ const make = Effect.gen(function* () {
           number: key.number,
           watching,
           ...(watching ? { link: { url: target.url, source: "agent" as const } } : {}),
+          ...(watching && input.wakeOnBehind !== undefined && { wakeOnBehind: input.wakeOnBehind }),
           ...(watching && input.until !== undefined && { until: input.until }),
           ...(watching && { expectedEndedWatch }),
           ...(watching && checksPendingAtStart !== undefined

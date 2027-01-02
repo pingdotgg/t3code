@@ -146,6 +146,7 @@ interface HeldWake {
   readonly endedWatch?: ThreadPullRequestWatch;
   readonly wake: Wake;
   readonly reason?: WatchEndReason;
+  readonly withoutBehind?: () => Effect.Effect<void, Orchestrator.OrchestratorV2Error>;
 }
 
 const watchKey = ({ thread, watch }: WatchTarget) => `${thread.id} ${watch.startedAt}`;
@@ -270,6 +271,8 @@ function watchesEqual(left: ThreadPullRequestWatch, right: ThreadPullRequestWatc
     left.checksAwaitedSince === right.checksAwaitedSince &&
     left.checksPending === right.checksPending &&
     left.checksExpected === right.checksExpected &&
+    left.wakeOnBehind === right.wakeOnBehind &&
+    left.behind === right.behind &&
     left.until === right.until
   );
 }
@@ -525,10 +528,20 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       held.set(threadId, [...(held.get(threadId) ?? []), wake]);
     });
 
-  const sendOne = (item: HeldWake) =>
+  const deliver = (item: HeldWake) =>
     record(item.target, item.next, item.wake, item.endedWatch).pipe(
       Effect.tap(() => woke(item.target)),
       Effect.tap(() => (item.reason === undefined ? Effect.void : ended(item.target, item.reason))),
+    );
+
+  const sendOne = (item: HeldWake) =>
+    deliver(item).pipe(
+      Effect.catchIf(
+        (error) =>
+          error._tag === "OrchestratorDispatchError" &&
+          error.cause === Orchestrator.PULL_REQUEST_BEHIND_DISABLED,
+        (error) => item.withoutBehind?.() ?? Effect.fail(error),
+      ),
       Effect.catchCause((cause) => {
         lastReads.delete(item.groupKey);
         return logFailure("pull request watch update failed", {
@@ -896,8 +909,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       status: fingerprint?.status ?? null,
       remarks: fingerprint?.remarks ?? null,
     });
-    yield* eachTarget({ ...group, targets }, (target) => {
-      const report = evaluatePullRequestWatch(target.watch, detail, remarks, now);
+    const applyRead = (
+      target: WatchTarget,
+      retry = false,
+    ): Effect.Effect<void, Orchestrator.OrchestratorV2Error> => {
+      const watch = retry ? { ...target.watch, wakeOnBehind: false } : target.watch;
+      const report = evaluatePullRequestWatch(watch, detail, remarks, now);
       if (report.changes.length > 0) {
         const wake = {
           ...pullRequestWatchMessage({
@@ -910,21 +927,25 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           includesRemarks: report.changes.some((change) => change.kind === "remarks"),
         };
         // An ending watch keeps what this pass saw, so watching again starts from it.
+        const item: HeldWake = report.exhausted
+          ? {
+              groupKey: group.key,
+              target,
+              next: null,
+              endedWatch: report.next,
+              wake,
+              reason: "comment-limit",
+            }
+          : { groupKey: group.key, target, next: report.next, wake };
+        // An opt-out can land while another PR holds the batch. Keep the same checks and remarks.
+        if (retry) return deliver(item);
         return hold(
-          report.exhausted
-            ? {
-                groupKey: group.key,
-                target,
-                next: null,
-                endedWatch: report.next,
-                wake,
-                reason: "comment-limit",
-              }
-            : { groupKey: group.key, target, next: report.next, wake },
+          report.next.behind ? { ...item, withoutBehind: () => applyRead(target, true) } : item,
         );
       }
-      return watchesEqual(report.next, target.watch) ? Effect.void : record(target, report.next);
-    });
+      return watchesEqual(report.next, watch) ? Effect.void : record(target, report.next);
+    };
+    yield* eachTarget({ ...group, targets }, (target) => applyRead(target));
   });
 
   const pollChecks = Effect.fn("PullRequestWatchReactor.pollChecks")(function* (group: WatchGroup) {
