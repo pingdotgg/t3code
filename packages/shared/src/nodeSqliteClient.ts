@@ -461,16 +461,6 @@ const CancelBeforePrepare = Context.Reference<boolean>(
   { defaultValue: () => false },
 );
 
-interface RequestSettlement {
-  readonly markPosted: () => void;
-  readonly settle: () => void;
-}
-
-const RequestSettlementRef = Context.Reference<RequestSettlement | undefined>(
-  "@t3tools/shared/nodeSqliteClient/RequestSettlement",
-  { defaultValue: () => undefined },
-);
-
 const leadingSqlKeyword = (sql: string): string => {
   let index = 0;
   while (index < sql.length) {
@@ -696,6 +686,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
   readonly readOnly: boolean;
   readonly whileWaiting: WhileWaiting;
   readonly onReply?: () => void;
+  readonly onPendingChange?: (pendingCount: number) => void;
 }) {
   const label = options.role === "reader" ? "Database reader" : "Database writer";
   const readOnly = options.readOnly;
@@ -740,18 +731,18 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         readonly endsTransaction: boolean;
         readonly received: Int32Array;
         readonly rows: Array<unknown>;
-        readonly onSettled: (() => void) | undefined;
         readonly resume: (reply: WorkerReply) => void;
       }
     >();
     const stop = (message: string) => {
       stoppedMessage = message;
       announce({ type: "unavailable", message });
-      if (current?.worker === worker) current = undefined;
+      const wasCurrent = current?.worker === worker;
+      if (wasCurrent) current = undefined;
       const inflight = [...pending];
       pending.clear();
+      if (wasCurrent && inflight.length > 0) options.onPendingChange?.(0);
       for (const [id, request] of inflight) {
-        request.onSettled?.();
         request.resume(
           request.endsTransaction
             ? { id, rows: [] }
@@ -784,7 +775,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       pending.delete(reply.id);
       if (pending.size === 0) worker.unref();
       if ("error" in reply) transactionIntact = false;
-      request.onSettled?.();
+      if (current?.worker === worker) options.onPendingChange?.(pending.size);
       options.onReply?.();
       if ("rows" in reply && request.rows.length > 0) {
         for (const row of reply.rows) request.rows.push(row);
@@ -810,16 +801,12 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
         const safeIntegers = Boolean(Context.get(fiber.context, Client.SafeIntegers));
         const reply = Effect.callback<ReadonlyArray<any>, SqlError.SqlError>((resume) => {
           const id = nextRequestId++;
-          const settlement = readOnly
-            ? Context.get(fiber.context, RequestSettlementRef)
-            : undefined;
           // A late batch acknowledgment in slot 0 must not clear the cancellation flag in slot 1.
           const received = new Int32Array(new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT));
           pending.set(id, {
             endsTransaction,
             received,
             rows: [],
-            onSettled: settlement?.settle,
             resume: (reply) => {
               if ("error" in reply) {
                 const error = failedWith(reply.error, reply.error.operation);
@@ -861,7 +848,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
             if (pending.size === 0) worker.unref();
             throw error;
           }
-          settlement?.markPosted();
+          if (current?.worker === worker) options.onPendingChange?.(pending.size);
           // Unsent, these must stay queued: the next statement would run outside the transaction, or
           // a rollback would target an older sibling's savepoint.
           pendingBegin = undefined;
@@ -1069,12 +1056,14 @@ const makeReader = Effect.fnUntraced(function* (
   filename: string,
   pool: { unavailable: boolean },
   whileWaiting: WhileWaiting,
+  onPendingChange: (pendingCount: number) => void,
 ) {
   const acquire = yield* makeWorkerConnection({
     filename,
     role: "reader",
     readOnly: true,
     whileWaiting,
+    onPendingChange,
   });
   const scope = yield* Effect.scope;
   const context = yield* Effect.context<never>();
@@ -1441,19 +1430,33 @@ const make = Effect.fn("makeWithDatabase")(function* (
     readonly lock: Semaphore.Semaphore;
     exclusive: boolean;
     inFlight: number;
+    workerPending: number;
   }
+  let onWorkerPendingZero: () => void = Function.constVoid;
   const readers: Array<ReaderSlot> =
     options.readerWorker && isFileDatabase
       ? yield* Effect.forEach(Array.from({ length: READER_POOL_SIZE }), () =>
-          Effect.map(
-            Effect.all([makeReader(options.filename, readerPool, whileWaiting), Semaphore.make(1)]),
-            ([acquire, lock]): ReaderSlot => ({
+          Effect.gen(function* () {
+            let slot: ReaderSlot | undefined;
+            const [acquire, lock] = yield* Effect.all([
+              makeReader(options.filename, readerPool, whileWaiting, (pendingCount) => {
+                if (slot === undefined) return;
+                slot.workerPending = pendingCount;
+                if (pendingCount === 0 && !slot.exclusive && slot.inFlight === 0) {
+                  onWorkerPendingZero();
+                }
+              }),
+              Semaphore.make(1),
+            ]);
+            slot = {
               acquire,
               lock,
               exclusive: false,
               inFlight: 0,
-            }),
-          ),
+              workerPending: 0,
+            };
+            return slot;
+          }),
         )
       : [];
   interface ReaderWaiter {
@@ -1502,10 +1505,10 @@ const make = Effect.fn("makeWithDatabase")(function* (
       now - lastEventLoopLagAt <= EVENT_LOOP_LAG_FRESHNESS_NS
     );
   };
-  // Only claim an already-idle slot so a slow query on slot 0 never traps later fast reads or
-  // transactions behind it when other readers finish first.
+  // Only claim an already-idle slot with no unanswered worker requests so neither slow queries
+  // nor canceled requests from borrows or reservations can exceed MAX_PIPELINED_READS_PER_READER.
   const pickIdleSlot = (): ReaderSlot | undefined =>
-    readers.find((slot) => !slot.exclusive && slot.inFlight === 0);
+    readers.find((slot) => !slot.exclusive && slot.inFlight === 0 && slot.workerPending === 0);
   const countContiguousSharedWaiters = (): number => {
     let count = 0;
     for (const waiter of readerWaiters) {
@@ -1579,6 +1582,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       dispatchingReaderWaiters = false;
     }
   };
+  onWorkerPendingZero = dispatchReaderWaiters;
   const releaseSharedSlot = (slot: ReaderSlot) => {
     slot.inFlight -= 1;
     dispatchReaderWaiters();
@@ -1708,38 +1712,18 @@ const make = Effect.fn("makeWithDatabase")(function* (
   ): Effect.Effect<A, E | SqlError.SqlError, R> =>
     Effect.uninterruptibleMask((restore) => {
       let releaseNow: () => void = Function.constVoid;
-      let pendingPosts = 0;
-      let borrowExited = false;
       const claimed = (next: () => void) =>
         Effect.sync(() => {
           releaseNow = next;
         });
-      const settlement: RequestSettlement = {
-        markPosted: () => {
-          pendingPosts += 1;
-        },
-        settle: () => {
-          pendingPosts = Math.max(0, pendingPosts - 1);
-          if (borrowExited && pendingPosts === 0) releaseNow();
-        },
-      };
       return Effect.flatMap(route(mode, claimed, restore), (target) => {
         const exec = borrowTarget(target, use, start, updateConnectionWait);
-        if (target.name !== "reader") return restore(exec);
-        const tracked = exec.pipe(Effect.provideService(RequestSettlementRef, settlement));
         return restore(
-          mode === "shared"
-            ? tracked.pipe(Effect.provideService(CancelBeforePrepare, true))
-            : tracked,
+          mode === "shared" && target.name === "reader"
+            ? exec.pipe(Effect.provideService(CancelBeforePrepare, true))
+            : exec,
         );
-      }).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            borrowExited = true;
-            if (pendingPosts === 0) releaseNow();
-          }),
-        ),
-      );
+      }).pipe(Effect.ensuring(Effect.sync(() => releaseNow())));
     });
 
   const borrower: SqlConnection.Borrower = (use) =>

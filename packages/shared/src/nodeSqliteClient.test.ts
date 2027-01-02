@@ -1522,6 +1522,33 @@ it.effect(
           yield* Effect.forEach(queuedShared, Fiber.join),
           Array.from({ length: 16 }, () => 1),
         );
+        // Closing a sql.reserve scope after interrupting an unanswered read must also keep the
+        // worker unavailable until that request settles (never > 16 unanswered requests).
+        const reservedScope = yield* Scope.make();
+        const reservedConn = yield* sql.reserve.pipe(
+          SqliteClient.readOnly,
+          Effect.provideService(Scope.Scope, reservedScope),
+        );
+        const slowReserved = yield* reservedConn
+          .execute(
+            "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 500000) SELECT SUM(x) FROM cnt",
+            [],
+            undefined,
+          )
+          .pipe((effect) => Effect.forkChild(effect, { startImmediately: true }));
+        const queuedAfterReserve = yield* Effect.forEach(Array.from({ length: 16 }), () =>
+          countEntries(sql).pipe(SqliteClient.readOnly, (effect) =>
+            Effect.forkChild(effect, { startImmediately: true }),
+          ),
+        );
+        yield* busyEventLoop(12);
+        yield* Fiber.interrupt(slowReserved);
+        yield* Scope.close(reservedScope, Exit.void);
+        assert.deepEqual(
+          yield* Effect.forEach(queuedAfterReserve, Fiber.join),
+          Array.from({ length: 16 }, () => 1),
+        );
+
         for (const worker of startedWorkers.slice(beforeWorkers)) {
           assert.isAtMost(workerMaxInFlight.get(worker) ?? 0, 16);
         }
