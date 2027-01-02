@@ -440,6 +440,9 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         : !access.canReadFiles && !access.isPending
           ? (access.error ?? m(msg("This connection cannot read local diffs.")))
           : null;
+  const sizeNotice = truncated
+    ? m(msg("This preview exceeds the size limit. Changes shown are incomplete."))
+    : null;
   const empty =
     data.rows.length === 0 && parsed.kind !== "raw"
       ? error
@@ -454,13 +457,11 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             ? { icon: "ellipsis", title: m(msg("Loading changes")), detail: "" }
             : section === null
               ? { icon: "checkmark.circle", title: m(msg("No changes")), detail: "" }
-              : truncated
+              : sizeNotice !== null
                 ? {
                     icon: "exclamationmark.triangle",
                     title: m(msg("Couldn't load changes")),
-                    detail: m(
-                      msg("This preview exceeds the size limit. Changes shown are incomplete."),
-                    ),
+                    detail: sizeNotice,
                   }
                 : {
                     icon: "checkmark.circle",
@@ -636,7 +637,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         <SourceView
           path="changes.diff"
           contents={parsed.text}
-          notice={parsed.reason}
+          notice={sizeNotice ?? parsed.reason}
           wordWrap={wordWrap}
           refreshing={loading || pull.refreshing}
           onRefresh={pull.onRefresh}
