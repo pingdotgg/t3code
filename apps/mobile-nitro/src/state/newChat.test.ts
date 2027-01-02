@@ -1,3 +1,4 @@
+import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -209,8 +210,22 @@ it("moves a removed checkout's unsent chat, files included, to one on another ma
   appAtomRegistry.set(newChatDraftAtom, chat);
   drafts.setComposerDraftText("env:unpicked", "Fix the login");
   drafts.setNewChatTarget(chat, { runtimeMode: "approval-required", attachments: [photo] });
+  // A saved secret's file exists only on the machine that saved it.
+  const keyed = { ...chat, threadId: ThreadId.make("keyed") };
+  const reference = pastedSecretReference(
+    "API_KEY",
+    `/home/me/.t3/secrets/files/${"a".repeat(32)}`,
+  );
+  drafts.setComposerDraftText("env:keyed", `Use ${reference}`);
+  drafts.setNewChatTarget(keyed, { runtimeMode: "approval-required", attachments: [] });
 
   await moveUnsentNewChats(from, to);
+
+  expect(drafts.readComposerDraft("env:keyed")).toMatchObject({
+    text: `Use ${reference}`,
+    newChat: keyed,
+  });
+  expect(drafts.readComposerDraft("other:keyed")).toEqual({ text: "", records: [] });
 
   const moved = { ...chat, ...to, baseBranch: null };
   expect(drafts.readComposerDraft("other:unpicked")).toEqual({
