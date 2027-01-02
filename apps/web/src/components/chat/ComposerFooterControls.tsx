@@ -287,7 +287,7 @@ export function ComposerModelPicker({
   ...pickerProps
 }: Omit<
   ComponentProps<typeof ProviderModelPicker>,
-  "selectedModels" | "onToggleModel" | "onInstanceModelChange"
+  "selectedModels" | "onToggleModel" | "modelSelection" | "onInstanceModelChange"
 > & {
   readonly multipleModelsEnabled: boolean;
   readonly multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -302,7 +302,11 @@ export function ComposerModelPicker({
   ) => void;
 }) {
   const { instanceEntries, modelOptionsByInstance } = pickerProps;
-  const toggleModel = (instanceId: ProviderInstanceId, model: string) => {
+  const toggleModel = (
+    instanceId: ProviderInstanceId,
+    model: string,
+    replaced: ModelSelection | null,
+  ) => {
     const current = multipleModelSelections ?? [selectedModelSelection];
     const entry = instanceEntries.find((entry) => entry.instanceId === instanceId);
     const matchesModel = (selection: ModelSelection) => {
@@ -314,6 +318,10 @@ export function ComposerModelPicker({
       });
       return (resolvedModel?.slug ?? selection.model) === model;
     };
+    if (replaced && !matchesModel(replaced)) {
+      onMultipleModelSelectionsChange([replaced, ...current]);
+      return;
+    }
     const exists = current.some(matchesModel);
     const next = exists
       ? current.filter((selection) => !matchesModel(selection))
@@ -345,6 +353,7 @@ export function ComposerModelPicker({
               ? { selectedModels: multipleModelSelections }
               : {}),
             onToggleModel: toggleModel,
+            modelSelection: selectedModelSelection,
           }
         : {})}
       onInstanceModelChange={(instanceId, model) => {

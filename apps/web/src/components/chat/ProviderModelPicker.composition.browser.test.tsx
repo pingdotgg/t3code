@@ -68,7 +68,9 @@ function Picker({
 }
 
 function DockedPicker() {
-  const [selection, setSelection] = useState(createModelSelection(instanceId, "original"));
+  const [selection, setSelection] = useState(
+    createModelSelection(instanceId, "original", [{ id: "reasoningEffort", value: "high" }]),
+  );
   const [several, setSeveral] = useState<ReadonlyArray<ModelSelection> | null>(null);
   const claude = ProviderInstanceId.make("claudeAgent");
   const entry = (id: ProviderInstanceId) => ({
@@ -106,7 +108,10 @@ function DockedPicker() {
       settingLabel="Model"
       effortColumn={
         <output aria-label="Selected models">
-          {(several ?? [selection]).map(({ model }) => model).join(", ")}
+          {(several ?? [selection])
+            .map(({ model, options }) => [model, ...(options ?? []).map(({ value }) => value)])
+            .map((parts) => parts.join(" "))
+            .join(", ")}
         </output>
       }
       multipleModelsEnabled
@@ -144,7 +149,7 @@ it("keeps the model a tab replaced when Shift-click adds the tab's only model", 
   await expect.element(selected).toHaveTextContent("only");
   const only = page.getByRole("option", { name: /Only model/ });
   await only.click({ modifiers: ["Shift"] });
-  await expect.element(selected).toHaveTextContent("only, original");
+  await expect.element(selected).toHaveTextContent("original high, only");
 
   await only.click({ modifiers: ["Shift"] });
   await expect.element(selected).toHaveTextContent("original");
@@ -197,7 +202,7 @@ it("toggles the highlighted model with Shift+Enter", async () => {
   const search = page.getByPlaceholder("Search models...");
   await search.fill("Target");
   await userEvent.keyboard("{Shift>}{Enter}{/Shift}");
-  expect(onToggleModel).toHaveBeenCalledExactlyOnceWith(instanceId, "target");
+  expect(onToggleModel).toHaveBeenCalledExactlyOnceWith(instanceId, "target", null);
   await expect.element(search).toBeVisible();
 });
 
