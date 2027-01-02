@@ -50,5 +50,5 @@ t3 thread list
 - Without `--worktree`, a thread starts where the project's new threads do by default. Pass `--local` to start it in the project folder even when that default is a new worktree.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `configure` changes the next turn's model. Wait for idle before switching providers.
-- `send` answers a pending question. Use `--fresh` for a new session after answering. Literal `/clear` here sends text.
+- `send` answers a pending question. Answer it before you send with `--fresh` (new session) or `--output-schema`. Literal `/clear` here sends text.
 - Use `t3 thread unsettle` or send a message to reopen.

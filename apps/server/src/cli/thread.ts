@@ -1329,19 +1329,10 @@ const answerPendingQuestion = Effect.fn("cli.thread.answerPendingQuestion")(func
   );
   const [requestId, ...others] = requestIds;
   if (requestId === undefined) return null;
-  if (fresh && outputSchema) {
+  const turnFlags = [...(fresh ? ["--fresh"] : []), ...(outputSchema ? ["--output-schema"] : [])];
+  if (turnFlags.length > 0) {
     return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session and --output-schema can't apply to the answer. Answer the question first (send without --fresh or --output-schema, or in T3 Code).`,
-    });
-  }
-  if (fresh) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question, so --fresh can't start a new session. Answer the question first (send without --fresh, or in T3 Code).`,
-    });
-  }
-  if (outputSchema) {
-    return yield* new ThreadUsageError({
-      detail: `Thread ${threadId} is waiting on a question, so --output-schema can't apply to the answer. Answer the question first (send without --output-schema, or in T3 Code).`,
+      detail: `Thread ${threadId} is waiting on a question, so ${turnFlags.join(" and ")} can't apply to the answer. Answer the question first (send without ${turnFlags.join(" or ")}, or in T3 Code).`,
     });
   }
   if (others.length > 0) {

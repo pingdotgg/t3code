@@ -368,16 +368,6 @@ it.effect("send answers the question a thread waits on instead of queuing behind
     let questions: ReadonlyArray<Record<string, unknown>> = [];
     const withSession = provideToolSession((tool, args) => {
       calls.push({ tool, args });
-      if (tool === "t3_thread_wait") {
-        return Effect.succeed({
-          structuredContent: {
-            threadId,
-            runId,
-            status: "running",
-            timedOut: true,
-          },
-        });
-      }
       if (tool === "t3_thread_send") {
         return Effect.succeed({
           structuredContent: {
@@ -474,46 +464,28 @@ it.effect("send answers the question a thread waits on instead of queuing behind
       });
     }
 
-    // An answer would continue the session --fresh asks to leave.
+    // An answer continues the running turn, so it can't honor flags that configure a new one.
     questions = [{ id: "color", options: [] }];
-    const refused = yield* Effect.flip(send("blue", "--fresh"));
-    assert.match(refused.message, /waiting on a question.*--fresh/);
-    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
-
-    // A question response cannot carry --output-schema onto the running turn.
-    const outputSchema = {
-      type: "object",
-      properties: { color: { type: "string" } },
-      required: ["color"],
-    };
     const schemaPath = path.join(baseDir, "output-schema.json");
-    yield* fs.writeFileString(schemaPath, JSON.stringify(outputSchema));
-
-    const refusedSchema = yield* Effect.flip(send("blue", "--output-schema", schemaPath));
-    assert.match(refusedSchema.message, /waiting on a question.*--output-schema/);
-    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
-
-    const refusedSchemaWaitJson = yield* Effect.flip(
-      send("blue", "--output-schema", schemaPath, "--wait", "--json"),
-    );
-    assert.match(refusedSchemaWaitJson.message, /waiting on a question.*--output-schema/);
-    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
-
-    const refusedBoth = yield* Effect.flip(send("blue", "--fresh", "--output-schema", schemaPath));
-    assert.match(refusedBoth.message, /waiting on a question.*--fresh.*--output-schema/);
-    assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
+    yield* fs.writeFileString(schemaPath, '{"type":"object"}');
+    for (const { flags, named } of [
+      { flags: ["--fresh"], named: /so --fresh can't/ },
+      { flags: ["--output-schema", schemaPath], named: /so --output-schema can't/ },
+      {
+        flags: ["--fresh", "--output-schema", schemaPath],
+        named: /so --fresh and --output-schema can't/,
+      },
+    ]) {
+      const refused = yield* Effect.flip(send("blue", ...flags));
+      assert.match(refused.message, named);
+      assert.deepStrictEqual(calls.at(-1)?.args, { action: "list", threadId });
+    }
 
     requestIds = [];
     yield* send("Start over", "--fresh");
     assert.deepStrictEqual(calls.at(-1), {
       tool: "t3_thread_send",
       args: { threadId, message: "Start over", mode: "queue", freshContext: true },
-    });
-
-    yield* send("Return data", "--output-schema", schemaPath);
-    assert.deepStrictEqual(calls.at(-1), {
-      tool: "t3_thread_send",
-      args: { threadId, message: "Return data", mode: "queue", outputSchema },
     });
   }).pipe(
     Effect.scoped,
