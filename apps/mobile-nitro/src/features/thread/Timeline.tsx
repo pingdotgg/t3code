@@ -118,7 +118,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
-import { VoiceMessage } from "./AttachmentStrip.tsx";
+import { PendingAttachments, VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   goToCitedMessage,
@@ -154,7 +154,6 @@ import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
-  FILE_CARD_WIDTH,
   isImageAttachment,
   isMediaAttachment,
   UserMessageMedia,
@@ -210,8 +209,7 @@ function useCiteSelection(messageId: MessageId) {
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
-    readonly pendingMediaLabel?: string;
-    readonly pendingFileLabel?: string;
+    readonly pendingFiles?: ReadonlyArray<DraftAttachment>;
   };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
@@ -935,7 +933,6 @@ const UserMessage = memo(function UserMessage(props: {
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
-    !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     hasAttachments &&
@@ -955,10 +952,12 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
-        {props.entry.pendingMediaLabel ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-            {props.entry.pendingMediaLabel}
-          </Text>
+        {props.entry.pendingFiles?.length ? (
+          <PendingAttachments
+            environmentId={threadRef.environmentId}
+            attachments={props.entry.pendingFiles}
+            maxWidth={mediaWidth}
+          />
         ) : null}
         {media.length > 0 ? (
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
@@ -979,16 +978,6 @@ const UserMessage = memo(function UserMessage(props: {
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {props.entry.pendingFileLabel ? (
-              <Text
-                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                fontSize={16}
-                color={theme.userBubbleForeground}
-                numberOfLines={1}
-              >
-                {props.entry.pendingFileLabel}
-              </Text>
-            ) : null}
             {recordings.map((recording, index) => (
               <Pressable
                 key={recording.id}
