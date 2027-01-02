@@ -71,6 +71,16 @@ describe("decodePullRequestListJson", () => {
 
     expect(batch.items[0]?.url).toBe("https://dev.azure.com/acme/platform/_git/web/pullrequest/42");
   });
+
+  it.each([
+    ["conflicts", "conflicting"],
+    ["failure", "unknown"],
+    ["rejectedByPolicy", "unknown"],
+  ])("reads the %s merge status as %s", (mergeStatus, expected) => {
+    const batch = expectSuccess(decodePullRequestListJson(asJson([pullRequest({ mergeStatus })])));
+
+    expect(batch.items[0]?.mergeability).toBe(expected);
+  });
 });
 
 describe("decodePullRequestJson", () => {
