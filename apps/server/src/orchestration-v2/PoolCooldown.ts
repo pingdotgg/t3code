@@ -10,12 +10,13 @@ import {
   runRanAfter,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 const POOL_COOLDOWN_BACKOFF_SECONDS = [15, 30, 60] as const;
 const POOL_COOLDOWN_EXHAUSTED =
   /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b[^.\r\n]*\bcooling down)\b/i;
 const POOL_COOLDOWN_REASON =
-  /\b(?:cool(?:ing)?[-_ ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)(?:$|[^a-z0-9]|_)/i;
+  /(?:^|[^a-z0-9])(?:cool(?:ing)?[-_ ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)(?:$|[^a-z0-9])/i;
 
 function isExplicitPoolCooldownFailure(
   failure: ReturnType<typeof latestRootProviderFailure>,
@@ -33,14 +34,20 @@ function isExplicitPoolCooldownFailure(
   );
 }
 
+/**
+ * Durable automatic notifications that send a new prompt to the provider. Buffered provider
+ * continuations drain frames the provider already produced in memory, so they neither prevent a
+ * gateway request nor survive a restart.
+ */
 export function isAutomaticNotificationPrompt(
   message: Pick<
     OrchestrationV2ConversationMessage,
-    "createdBy" | "notification" | "delegatedCompletion"
+    "createdBy" | "creationSource" | "notification" | "delegatedCompletion"
   >,
 ): boolean {
   return (
     message.createdBy === "agent" &&
+    !isBufferedProviderNotification(message) &&
     (message.notification !== undefined || message.delegatedCompletion !== undefined)
   );
 }
@@ -81,6 +88,7 @@ export function poolCooldownBackoffUntil(
 export function waitsOutPoolCooldown(
   run: OrchestrationV2Run,
   message: Parameters<typeof isAutomaticNotificationPrompt>[0],
+  providerInstanceId: ProviderInstanceId,
   latest: OrchestrationV2Run | null,
   turnItems: OrchestrationV2ThreadProjection["turnItems"],
 ): boolean {
@@ -88,7 +96,7 @@ export function waitsOutPoolCooldown(
     run.queueHeld !== true &&
     isAutomaticNotificationPrompt(message) &&
     latest !== null &&
-    run.providerInstanceId === latest.providerInstanceId &&
+    providerInstanceId === latest.providerInstanceId &&
     isExplicitPoolCooldownFailure(latestRootProviderFailure(latest, turnItems))
   );
 }

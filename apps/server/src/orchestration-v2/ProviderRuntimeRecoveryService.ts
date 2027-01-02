@@ -367,9 +367,16 @@ export const make = Effect.gen(function* () {
       );
       return new Set(
         wakes
-          .filter((run) =>
-            waitsOutPoolCooldown(run, messages.get(run.userMessageId)!, latest, turnItems),
-          )
+          .filter((run) => {
+            const message = messages.get(run.userMessageId)!;
+            const providerInstanceId =
+              message.delegatedCompletion !== undefined ||
+              message.followsThreadSelection === true ||
+              message.notification?.source.kind === "monitor"
+                ? projection.thread.modelSelection.instanceId
+                : run.providerInstanceId;
+            return waitsOutPoolCooldown(run, message, providerInstanceId, latest, turnItems);
+          })
           .map((run) => run.id),
       );
     },
@@ -908,14 +915,12 @@ export const make = Effect.gen(function* () {
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
-        // Its provider work already ended, so a restart loses nothing it waits for. Without
-        // automatic continuation it is held for the user rather than cancelled.
+        // Durable automatic notifications waiting out a pool cooldown have no lost provider work.
+        // Without automatic continuation they are held for the user.
         const waitsForCooldown = cooldownRunIds.has(run.id);
         if (waitsForCooldown && continueAfterRestart) continue;
         if (
-          (run.queueHeld !== true &&
-            bufferedMessageIds.has(run.userMessageId) &&
-            !waitsForCooldown) ||
+          bufferedMessageIds.has(run.userMessageId) ||
           (stepWaits.includes(run) && (yield* belongsToStep(run)))
         ) {
           runs.push(run);

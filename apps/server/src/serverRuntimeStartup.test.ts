@@ -51,9 +51,11 @@ import * as Keybindings from "./keybindings.ts";
 import * as McpSessionRegistryTestkit from "./mcp/McpSessionRegistry.testkit.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
+import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "./orchestration-v2/ProviderRuntimeRecoveryService.ts";
 import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as RuntimePolicy from "./orchestration-v2/RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
@@ -993,4 +995,50 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
     ).pipe(Effect.provide([git, workflow]));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
+);
+
+it.effect("resumes unheld queued runs after startup recovery before accepting commands", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-startup-resume-queued-" });
+    const phases: Array<string> = [];
+    const baseDependencies = layerStartupDependencies({ cwd });
+    const dependencies = Layer.merge(
+      Layer.effect(
+        ProviderRuntimeRecovery.ProviderRuntimeRecoveryService,
+        Effect.map(ProviderRuntimeRecovery.ProviderRuntimeRecoveryService, (base) =>
+          ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.of({
+            ...base,
+            recover: base.recover.pipe(Effect.tap(() => Effect.sync(() => phases.push("recover")))),
+          }),
+        ),
+      ),
+      Layer.effect(
+        Orchestrator.OrchestratorV2,
+        Effect.map(Orchestrator.OrchestratorV2, (base) =>
+          Orchestrator.OrchestratorV2.of({
+            ...base,
+            recoverDelegatedTasks: base.recoverDelegatedTasks.pipe(
+              Effect.tap(() => Effect.sync(() => phases.push("recoverDelegatedTasks"))),
+            ),
+            resumeQueuedRuns: base.resumeQueuedRuns.pipe(
+              Effect.tap(() => Effect.sync(() => phases.push("resumeQueuedRuns"))),
+            ),
+          }),
+        ),
+      ),
+    ).pipe(Layer.provideMerge(baseDependencies));
+
+    yield* Effect.gen(function* () {
+      const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      yield* startup.markHttpListening;
+      yield* startup.awaitCommandReady;
+      assert.deepStrictEqual(phases, ["recover", "recoverDelegatedTasks", "resumeQueuedRuns"]);
+    }).pipe(
+      Effect.provide(
+        ServerRuntimeStartup.layerWithOptions().pipe(Layer.provideMerge(dependencies)),
+      ),
+      Effect.provideService(ServerActivation, Effect.never),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
 );

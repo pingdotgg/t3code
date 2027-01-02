@@ -3489,7 +3489,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         ),
       );
-    const waitMs = DateTime.toEpochMillis(until) - DateTime.toEpochMillis(yield* DateTime.now);
+    const waitMs = Math.max(
+      0,
+      DateTime.toEpochMillis(until) - DateTime.toEpochMillis(yield* DateTime.now),
+    );
     yield* FiberMap.run(
       cooldownWaits,
       threadId,
@@ -3649,7 +3652,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.queueHeld !== true &&
                   message !== undefined &&
                   (isBufferedProviderNotification(message) ||
-                    waitsOutPoolCooldown(run, message, failedRun, projection.turnItems) ||
+                    waitsOutPoolCooldown(
+                      run,
+                      message,
+                      queuedRunModelSelection(projection, run).instanceId,
+                      failedRun,
+                      projection.turnItems,
+                    ) ||
                     (run.freshContext === true &&
                       failedTaskId !== undefined &&
                       message.scheduledTaskId === failedTaskId))
@@ -5129,7 +5138,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let resumed = 0;
     for (const threadId of threadIds) {
       const resumedThread = yield* Effect.gen(function* () {
-        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
+        if (
+          !(yield* projectionStore.canStartQueuedRun(threadId)) ||
+          (yield* effectOutbox.hasUnsettledCheckpointCapture(threadId)) ||
+          (yield* effectOutbox.hasPendingRestartContinuation(threadId))
+        ) {
+          return false;
+        }
         yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
         return true;
       }).pipe(
