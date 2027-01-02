@@ -404,6 +404,53 @@ describe("AgentAwarenessRelay", () => {
     }),
   );
 
+  it.effect("an approval follows its thread to a captain", () =>
+    Effect.gen(function* () {
+      const captainId = ThreadId.make("relay-captain");
+      const approval = { status: "completed" as const };
+      const own = { rootThreadId: THREAD_ID, parentThreadId: null, relationshipToParent: null };
+      const under = {
+        rootThreadId: captainId,
+        parentThreadId: captainId,
+        relationshipToParent: "subagent" as const,
+      };
+      const shells = yield* Ref.make(
+        new Map<ThreadId, OrchestrationV2ThreadShell>([
+          [THREAD_ID, shell(approval)],
+          [CHILD_THREAD_ID, waitingChild()],
+          [
+            captainId,
+            shell({
+              ...approval,
+              id: captainId,
+              lineage: { ...own, rootThreadId: captainId },
+              captain: { promotedAt: NOW },
+            }),
+          ],
+        ]),
+      );
+      const setShell = (next: OrchestrationV2ThreadShell) =>
+        Ref.update(shells, (current) => new Map(current).set(next.id, next));
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) =>
+          Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
+      });
+      const last = (id: ThreadId) =>
+        publications.findLast(({ url }) => url.includes(`/threads/${id}/`))?.state?.phase ?? null;
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* relay.drain;
+      assert.equal(last(THREAD_ID), "waiting_for_approval");
+      const child = waitingChild();
+      yield* setShell(shell({ ...approval, lineage: under }));
+      yield* setShell({ ...child, lineage: { ...child.lineage, rootThreadId: captainId } });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      yield* TestClock.adjust("5 seconds");
+      yield* relay.drain;
+      assert.equal(last(captainId), "waiting_for_approval");
+    }),
+  );
+
   it.effect("alerts once while a finished subagent waits on the user to act", () =>
     Effect.gen(function* () {
       const login = { taskId: "login", kind: "command" as const, awaited: true as const };
@@ -534,6 +581,48 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications.length, 1);
       assert.isTrue(publications[0]?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
       assert.equal(publications[0]?.state?.phase, "waiting_for_input");
+    }),
+  );
+
+  it.effect("asks the user what a captain left open once its turn is over", () =>
+    Effect.gen(function* () {
+      const captain = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+        shell({ captain: { promotedAt: NOW }, ...overrides });
+      const child = waitingChild({
+        pendingRuntimeRequest: {
+          id: RuntimeRequestId.make("child-question"),
+          kind: "user_input",
+          createdAt: DateTime.makeUnsafe(NOW),
+          blocking: true,
+        },
+      });
+      const parent = yield* Ref.make(captain({ activityRunStatus: "running" }));
+      const { relay, publications } = yield* makeTestRelay({
+        readShell: (threadId) => (threadId === child.id ? Effect.succeed(child) : Ref.get(parent)),
+      });
+      yield* relay.publishThread(THREAD_ID);
+      yield* relay.publishThread(CHILD_THREAD_ID);
+      assert.deepEqual(
+        publications.map(({ state }) => state?.phase),
+        ["running"],
+      );
+
+      yield* Ref.set(
+        parent,
+        captain({
+          status: "completed",
+          latestRunCompletedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+          latestRunQuiet: true,
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.isTrue(publications.at(-1)?.url.includes(`/threads/${THREAD_ID}/`) ?? false);
+      assert.equal(publications.at(-1)?.state?.phase, "waiting_for_input");
+
+      // The captain's next turn does not take the question back, or its end would ring again.
+      yield* Ref.set(parent, captain({ activityRunStatus: "running" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.lengthOf(publications, 2);
     }),
   );
 

@@ -632,4 +632,26 @@ describe("Spec: Queue and Holds", () => {
       }),
     );
   });
+
+  it.effect("[#26987] queued messages run before queued pull request updates", () => {
+    const story = Story.make({ name: "queue-before-pr-updates" });
+    const t1 = Thread.ref("queue-before-pr-updates");
+    const news = (text: string) =>
+      Thread.prNews(t1, 7, text, { outcome: "updated", checksPending: false });
+    return story(
+      Story.runningTurn(t1, "work"),
+      Story.when(Thread.watchPr(t1, 7)),
+      Story.when(news("First update")),
+      Story.advance("1 second"),
+      Story.when(news("Second update")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "First message")),
+      Story.advance("1 second"),
+      Story.when(Thread.queue(t1, "Second message")),
+      ...["First message", "Second message", "First update", "Second update"].flatMap((text) => [
+        Story.emit(Provider.turnCompleted(t1)),
+        ...Story.turnStarts(t1, text),
+      ]),
+    );
+  });
 });
