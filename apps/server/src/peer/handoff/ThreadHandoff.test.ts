@@ -1543,6 +1543,70 @@ it.live("a thread outside git does not arrive without its files", () =>
   ).pipe(Effect.provide(layerTestHost)),
 );
 
+it.live.each(["a plain folder", "a repository with no commit"] as const)(
+  "an agent asking to move a thread in %s is refused before a card appears",
+  (kind) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-thread-handoff-" });
+        const laptopFolder = path.join(root, "laptop-folder");
+        const boxFolder = path.join(root, "box-folder");
+        yield* fileSystem.makeDirectory(laptopFolder);
+        yield* fileSystem.makeDirectory(boxFolder);
+        if (kind === "a repository with no commit") {
+          yield* git(laptopFolder, ["init", "--quiet", "--initial-branch=main"]);
+        }
+        const turns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const b = yield* serveBox(boxFolder, path.join(root, "box-state"), turns);
+        const a = yield* makeLaptop(laptopFolder, turns, Effect.never);
+        yield* linkTo(a.links, b, "full-access");
+        yield* createThread(a, laptopFolder);
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:send:outside-git"),
+          threadId,
+          messageId: MessageId.make("message:outside-git"),
+          text: "Move this to the box.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* until(a.orchestrator, threadId, (projection) =>
+          projection.runs.some((run) => run.status === "running"),
+        );
+        const proposed = yield* Effect.result(
+          a.handoff.propose(
+            {
+              environmentId: laptop.environmentId,
+              requestNamespace: "test",
+              thread: {
+                threadId,
+                providerSessionId: "session",
+                providerInstanceId: modelSelection.instanceId,
+              },
+              client: undefined,
+              capabilities: new Set(["orchestration"]),
+              issuedAt: 0,
+            },
+            { environmentId: box.environmentId },
+          ),
+        );
+        const { turnItems } = yield* a.orchestrator.getThreadProjection(threadId);
+        expect(turnItems.filter((item) => item.type === "handoff_request")).toEqual([]);
+        expect(proposed).toMatchObject({
+          _tag: "Failure",
+          failure: {
+            reason: "refused",
+            message: expect.stringContaining("not a Git repository with a commit"),
+          },
+        });
+      }),
+    ).pipe(Effect.provide(layerTestHost)),
+);
+
 /** A second repository each side's project tracks beside its root, cloned from one origin. */
 const makeLib = (root: string) =>
   Effect.gen(function* () {
