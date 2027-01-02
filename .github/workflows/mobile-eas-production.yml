@@ -572,6 +572,8 @@ jobs:
           SHA: ${{ needs.version.outputs.sha || needs.production.outputs.ios_sha || needs.production.outputs.android_sha }}
           VERSION: ${{ needs.production.outputs.ios_version || needs.production.outputs.android_version }}
           IOS_FINGERPRINT: ${{ needs.ios.result == 'success' && needs.production.outputs.ios_fingerprint || '' }}
+          IOS_BUILD: ${{ needs.ios.result == 'success' && needs.ios.outputs.build_number || '' }}
+          ANDROID_BUILD: ${{ needs.android.result == 'success' && needs.android.outputs.build_number || '' }}
           ANDROID_FINGERPRINT: ${{ needs.android.result == 'success' && needs.production.outputs.android_fingerprint || '' }}
         run: |
           refs="repos/$GITHUB_REPOSITORY/git"
@@ -607,6 +609,10 @@ jobs:
           fi
           if [ -n "$IOS_FINGERPRINT" ]; then record "tags/mobile-ios-release/$VERSION/$IOS_FINGERPRINT"; fi
           if [ -n "$ANDROID_FINGERPRINT" ]; then record "tags/mobile-android-release/$VERSION/$ANDROID_FINGERPRINT"; fi
+          # Names the exact builds for mobile-store-submit.yml; main's Android builds share the version.
+          for build in ${IOS_BUILD:+"ios-store-build/$VERSION/$IOS_BUILD"} ${ANDROID_BUILD:+"android-store-build/$VERSION/$ANDROID_BUILD"}; do
+            exists "tags/mobile-$build" || create "tags/mobile-$build"
+          done
           for platform in ios android; do
             if [ "$(gh api "$refs/matching-refs/tags/mobile-$platform-release/$VERSION/" --jq length)" = 0 ]; then
               echo "::warning::$platform has no $VERSION store build, so its users will not get OTAs. Run this workflow from $branch with platform=$platform."
