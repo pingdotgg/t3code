@@ -125,7 +125,14 @@ describe("T3 device instructions", () => {
     });
     assert.include(withProxy, "including `delegate_task`");
     assert.include(withProxy, "tool_call({ name, arguments })");
-    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
+    const withDeferred = t3AcpPromptWithInstructions({
+      prompt: "Link the PR I pushed to.",
+      state: { ...state, toolExposure: "deferred" },
+    });
+    assert.include(withDeferred, "`link_pull_request`");
+    assert.include(withDeferred, "call `tool_search` with its name");
+    assert.notInclude(withDeferred, "tool_call(");
+    assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_search");
   });
 
   it("strips echoed T3 prompt-instruction envelopes without mangling normal prose", () => {
