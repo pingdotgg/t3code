@@ -225,6 +225,8 @@ export const ThreadItem = Schema.Struct({
     Schema.NullOr(Schema.Literals(["approval", "user_input"])),
   ),
   pendingGuestMessageCount: Schema.optional(Schema.Number),
+  /** A side chat of it works while it has no state of its own; only list placement reads it. */
+  hasWorkingSideChat: Schema.optional(Schema.Boolean),
   lastErrorClass: Schema.optional(Schema.NullOr(Schema.String)),
   titleRegenerating: Schema.optional(Schema.Boolean),
   goalActive: Schema.optional(Schema.Boolean),
@@ -458,6 +460,17 @@ export const OlderSettledCut = Schema.Struct({
   count: Schema.Number,
   /** The count by project (`projectKey`), for a sidebar scoped to some projects. */
   byProject: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  /**
+   * Tasks linked environments delegated here, settled below the cut, which the shell counts apart
+   * by the environment that delegated them (`projectKey` keys). The counts above leave them out.
+   */
+  delegatedCounts: Schema.optional(
+    Schema.Array(
+      Schema.Struct({ environmentId: EnvironmentId, project: Schema.String, count: Schema.Number }),
+    ),
+  ),
+  /** The delegating environments whose tasks `count` and `byProject` include, and pages list. */
+  delegatedFrom: Schema.optional(Schema.Array(EnvironmentId)),
 });
 export type OlderSettledCut = typeof OlderSettledCut.Type;
 
@@ -836,6 +849,54 @@ const pendingUserInputAt = (thread: ShellThread) =>
       : null,
   );
 
+/**
+ * client-runtime's isThreadWorking, read from a shell row: a request waiting on someone moves the
+ * thread out of Working, and a working side chat holds a parent that has no state of its own.
+ */
+export function threadItemIsWorking(
+  thread: Pick<
+    ThreadItem,
+    | "status"
+    | "hasPendingApproval"
+    | "pendingSubagentRequest"
+    | "pendingGuestMessageCount"
+    | "hasWorkingSideChat"
+  >,
+): boolean {
+  if (thread.hasPendingApproval || thread.pendingSubagentRequest != null) return false;
+  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
+  return thread.hasWorkingSideChat === true || WORKING_STATUSES.has(thread.status);
+}
+
+const WORKING_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
+/** Parents with a side chat that would sit in Working if it had a row of its own. */
+const workingSideChatParents = (unlisted: ReadonlyArray<ThreadItem>): ReadonlySet<ThreadId> =>
+  new Set(
+    unlisted.flatMap((thread) =>
+      thread.sideChatParentId !== undefined && threadItemIsWorking(thread)
+        ? [thread.sideChatParentId]
+        : [],
+    ),
+  );
+
+/**
+ * client-runtime's shell lists: the thread's own run, background wait, failure or unseen block
+ * outranks work in its side chats, and so does a plan waiting for the user.
+ */
+const hasOwnState = (thread: ShellThread) =>
+  WORKING_STATUSES.has(shellStatus(thread)) ||
+  thread.status === "failed" ||
+  (thread.interactionMode === "plan" && thread.hasActionableProposedPlan === true) ||
+  hasUnseenPermissionDenial({
+    source: thread,
+    latestRun: {
+      completedAt:
+        thread.latestRunCompletedAt != null ? formatIso(thread.latestRunCompletedAt) : null,
+    },
+    lastVisitedAt: thread.lastVisitedAt != null ? formatIso(thread.lastVisitedAt) : null,
+  });
+
 const byNewest = (a: ThreadItem, b: ThreadItem) => b.updatedAt.localeCompare(a.updatedAt);
 
 /**
@@ -950,19 +1011,28 @@ export function makeShellProjector(
     }
     return copy;
   };
+  // A parent held in Working by a side chat gets its own copy, kept while that holds.
+  const heldBySideChat = new WeakMap<ThreadItem, ThreadItem>();
+  const withSideChatWork = (row: ThreadItem, held: boolean) => {
+    if (!held) return row;
+    let copy = heldBySideChat.get(row);
+    if (copy === undefined) heldBySideChat.set(row, (copy = { ...row, hasWorkingSideChat: true }));
+    return copy;
+  };
   const mapThreads = (
     list: ReadonlyArray<ShellThread>,
     live: ReadonlyArray<ShellThread> | null,
     listed = true,
     requests: ReturnType<typeof pendingSubagentRequestsByThread> = new Map(),
+    sideChatWork: ReadonlySet<ThreadId> = new Set(),
   ) =>
     list
       .filter((source) => isListedThreadLineage(source.lineage) === listed)
       .map((source) => {
         const request = requests.get(source.id);
-        return withRequest(
-          thread(source, live),
-          request === "user_only_input" ? "user_input" : request,
+        return withSideChatWork(
+          withRequest(thread(source, live), request === "user_only_input" ? "user_input" : request),
+          sideChatWork.has(source.id) && !hasOwnState(source),
         );
       })
       .toSorted(byNewest);
@@ -973,11 +1043,18 @@ export function makeShellProjector(
       hidden === null || hidden.size === 0 ? list : list.filter((thread) => !hidden.has(thread.id));
     const live = shown(snapshot.threads);
     const requests = pendingSubagentRequestsByThread(live);
+    const unlistedThreads = mapThreads(live, snapshot.threads, false, requests);
     return {
       projects: snapshot.projects.map(project),
-      threads: mapThreads(live, snapshot.threads, true, requests),
+      threads: mapThreads(
+        live,
+        snapshot.threads,
+        true,
+        requests,
+        workingSideChatParents(unlistedThreads),
+      ),
       archivedThreads: mapThreads(shown(snapshot.archivedThreads), null),
-      unlistedThreads: mapThreads(live, snapshot.threads, false, requests),
+      unlistedThreads,
       ...(hidden === null ? {} : { hiddenThreadIds: hidden }),
       snapshotSequence: snapshot.snapshotSequence,
       olderSettled:
@@ -992,6 +1069,15 @@ export function makeShellProjector(
                   entry.count,
                 ]),
               ),
+              ...(snapshot.olderSettled.delegatedCounts === undefined
+                ? {}
+                : {
+                    delegatedCounts: snapshot.olderSettled.delegatedCounts.map((entry) => ({
+                      environmentId: entry.environmentId,
+                      project: projectKey({ environmentId, projectId: entry.projectId }),
+                      count: entry.count,
+                    })),
+                  }),
             },
     };
   };

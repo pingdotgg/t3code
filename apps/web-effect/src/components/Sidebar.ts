@@ -231,6 +231,7 @@ import {
   clearedSearchHistory,
   pickedRecentSearch,
   showsRecentSearches,
+  clickedSearch,
   advanceFromThread,
   pressedShortcut,
   pressedTreeKey,
@@ -1057,7 +1058,7 @@ export const SidebarNoDeps = SidebarDef.make({
       messageOrder: null,
       searchFileDrop: null,
       leasedRows: [],
-      searchFocused: false,
+      recentSearchesOpen: false,
       recentHighlight: null,
       hiddenNavigationEntries: [],
       settledVisibleCount: SETTLED_INITIAL_COUNT,
@@ -1116,15 +1117,20 @@ export const SidebarNoDeps = SidebarDef.make({
     ChangedShortcutContext: ($, { values }) => $.evolve({ shortcutContext: values }),
     // The message search follows `search` through the `messageSearch` query.
     UpdatedSearch: ($, { value }) =>
-      $.evolve({ search: value, searchHighlight: null, searchKeyboardHighlight: false }),
+      $.evolve({
+        search: value,
+        searchHighlight: null,
+        searchKeyboardHighlight: false,
+        ...(value.trim().length > 0 ? { recentSearchesOpen: false } : {}),
+      }),
     ChangedRowLeases: ($, { rows }) => $.evolve({ leasedRows: rows }),
     HighlightedSearchResult: ($, { thread }) => $.combine(hoveredSearchResult(thread)),
     PressedClearSearch: ($) => $.combine(clearSearch),
     PressedSearchKey: ($, { key, held }) => $.combine(pressedSearchKey(key, held)),
     AnsweredMessageSearch: ($) => $.combine(answeredMessageSearch),
     SettledMessageOrder: ($, { query }) => $.combine(settledMessageOrder(query)),
-    FocusedSearch: ($) => $.evolve({ searchFocused: true }),
-    BlurredSearch: ($) => $.evolve({ searchFocused: false, recentHighlight: null }),
+    ClickedSearch: ($) => $.combine(clickedSearch),
+    BlurredSearch: ($) => $.evolve({ recentSearchesOpen: false, recentHighlight: null }),
     PickedRecentSearch: ($, { query }) => $.combine(pickedRecentSearch(query)),
     HighlightedRecentSearch: ($, { query }) =>
       $.evolve({ recentHighlight: query, searchKeyboardHighlight: false }),
@@ -2623,7 +2629,7 @@ export const SidebarNoDeps = SidebarDef.make({
                     )
                     .value(model.search)
                     .on("input", ({ value }) => SidebarMessage.UpdatedSearch({ value }))
-                    .on("focus", () => SidebarMessage.FocusedSearch())
+                    .on("click", () => SidebarMessage.ClickedSearch())
                     .on("blur", () => SidebarMessage.BlurredSearch())
                     .on(
                       "keydown",

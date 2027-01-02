@@ -2048,6 +2048,7 @@ const NodeDetails = <M, RS, RC>(
   const note = linksNote(node, m);
   const reconnect =
     entry !== undefined &&
+    entry.primary !== true &&
     saved !== null &&
     node.enabled &&
     node.phase !== "connected" &&

@@ -298,7 +298,10 @@ interface Input {
 
 // Projections keyed on the pushed shells, so renders that change neither reuse the same lists
 // and the sidebar's lazy rows stay equal.
-const merged = new WeakMap<ShellState, { inputs: ReadonlyArray<Input>; value: Shells }>();
+const merged = new WeakMap<
+  ShellState,
+  { inputs: ReadonlyArray<Input>; enabledKey: string; value: Shells }
+>();
 
 const sameInputs = (a: ReadonlyArray<Input>, b: ReadonlyArray<Input>) =>
   a.length === b.length &&
@@ -309,6 +312,33 @@ const sameInputs = (a: ReadonlyArray<Input>, b: ReadonlyArray<Input>) =>
       input.env.label === b[index]?.env.label &&
       input.env.primary === b[index]?.env.primary,
   );
+
+/**
+ * client-runtime's listed delegators: tasks delegated from an environment this client does not
+ * have list on their own, so the Settled shelf counts and pages them. None while a tag filter is
+ * on, which hides every such task.
+ */
+const withListedDelegated = (
+  cut: OlderSettledCut,
+  enabled: ReadonlySet<string>,
+  filtered: boolean,
+): OlderSettledCut => {
+  const delegated = cut.delegatedCounts ?? [];
+  const delegators = filtered
+    ? []
+    : [...new Set(delegated.map((entry) => entry.environmentId))]
+        .filter((id) => !enabled.has(id))
+        .sort();
+  if (delegators.length === 0) return cut;
+  const byProject = { ...cut.byProject };
+  let count = cut.count;
+  for (const entry of delegated) {
+    if (!delegators.includes(entry.environmentId)) continue;
+    count += entry.count;
+    byProject[entry.project] = (byProject[entry.project] ?? 0) + entry.count;
+  }
+  return { ...cut, count, byProject, delegatedFrom: delegators };
+};
 
 /** Merges the `shells` query's results in the environments' order, the primary's first. */
 export function shellsOf(
@@ -323,24 +353,37 @@ export function shellsOf(
   });
   const first = inputs[0];
   if (first === undefined) return EMPTY;
+  const enabled = new Set(
+    environments.flatMap((env) => (env.enabled === false ? [] : [env.environmentId])),
+  );
+  // Which environments are on decides which delegated tasks the Settled shelf counts.
+  const enabledKey = [...enabled].join(",");
   const cached = merged.get(first.shell);
-  if (cached !== undefined && sameInputs(cached.inputs, inputs)) return cached.value;
+  if (
+    cached !== undefined &&
+    cached.enabledKey === enabledKey &&
+    sameInputs(cached.inputs, inputs)
+  ) {
+    return cached.value;
+  }
   const primary = inputs.find((input) => input.env.primary);
+  const filtered = inputs.some((input) => input.shell.hiddenThreadIds !== undefined);
+  const cutOf = (shell: ShellState) =>
+    shell.olderSettled == null ? null : withListedDelegated(shell.olderSettled, enabled, filtered);
   const value: Shells = {
     ...mergeShells(
       new Map(inputs.map((input) => [input.env.environmentId, input.shell])),
       environments,
     ),
-    olderSettled: primary?.shell.olderSettled ?? null,
-    olderSettledCuts: inputs.flatMap(({ env, shell }) =>
-      shell.olderSettled == null
-        ? []
-        : [{ environmentId: env.environmentId, cut: shell.olderSettled }],
-    ),
+    olderSettled: primary === undefined ? null : cutOf(primary.shell),
+    olderSettledCuts: inputs.flatMap(({ env, shell }) => {
+      const cut = cutOf(shell);
+      return cut === null ? [] : [{ environmentId: env.environmentId, cut }];
+    }),
     // Without a primary, the shells this client reached are all there is to wait for.
     connectionStatus: primary !== undefined || !EXPECTS_PRIMARY ? "live" : "connecting",
   };
-  merged.set(first.shell, { inputs, value });
+  merged.set(first.shell, { inputs, enabledKey, value });
   return value;
 }
 

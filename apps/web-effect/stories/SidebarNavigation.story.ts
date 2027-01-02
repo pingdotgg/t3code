@@ -390,43 +390,50 @@ it.effect("archiving the open thread opens a draft in its own project, and Undo 
   }).pipe(Effect.provide(twoProjects(recorded.history)));
 });
 
-it.effect("the search box lists recent searches while focused, and they fill it (#58774)", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const search = HtmlLocator.label("Search threads");
-    const recent = HtmlLocator.role("listbox", { name: "Recent searches" });
-    const clear = HtmlLocator.role("button", { name: "Clear thread search" });
+it.effect(
+  "the search box lists recent searches once clicked or ArrowDown, they fill it, and clearing it brings the threads back (#58774, #71161)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.label("Search threads");
+      const recent = HtmlLocator.role("listbox", { name: "Recent searches" });
+      const clear = HtmlLocator.role("button", { name: "Clear thread search" });
 
-    // A search that finds nothing is kept once it is left, as is one that is used.
-    yield* play.type(search, "no matching thread");
-    yield* play.keydown(search, "Escape");
-    yield* play.expect(search).toHaveValue("");
-    yield* play.type(search, "keybind");
-    yield* play.keydown(search, "Enter");
-    yield* play.click(clear);
+      // A search that finds nothing is kept once it is left, as is one that is used.
+      yield* play.type(search, "no matching thread");
+      yield* play.keydown(search, "Escape");
+      yield* play.expect(search).toHaveValue("");
+      yield* play.expect(row("Try Effect UI")).toExist();
+      yield* play.type(search, "keybind");
+      yield* play.keydown(search, "Enter");
+      yield* play.click(clear);
+      yield* play.expect(recent).toBeAbsent();
+      yield* play.expect(row("Try Effect UI")).toExist();
 
-    yield* play.fire(search, "focus");
-    yield* play.expect(recent).toExist();
-    yield* play.expect(row("Try Effect UI")).toBeAbsent();
-    yield* play.keydown(search, "ArrowDown");
-    yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
-    yield* play.keydown(search, "Enter");
-    yield* play.expect(search).toHaveValue("keybind");
-    yield* play.expect(recent).toBeAbsent();
-    yield* play.click(clear);
+      yield* play.click(search);
+      yield* play.expect(recent).toExist();
+      yield* play.expect(row("Try Effect UI")).toBeAbsent();
+      yield* play.keydown(search, "ArrowDown");
+      yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
+      yield* play.keydown(search, "Enter");
+      yield* play.expect(search).toHaveValue("keybind");
+      yield* play.expect(recent).toBeAbsent();
+      yield* play.click(clear);
+      yield* play.expect(row("Try Effect UI")).toExist();
 
-    yield* play.fire(search, "focus");
-    yield* play.click(option("no matching thread"));
-    yield* play.expect(search).toHaveValue("no matching thread");
-    yield* play.click(clear);
-    yield* play.fire(search, "blur");
-    yield* play.expect(row("Try Effect UI")).toExist();
+      // ArrowDown over the threads opens the recent searches on the newest.
+      yield* play.keydown(search, "ArrowDown");
+      yield* play.expect(option("keybind")).toHaveAttribute("aria-selected", "true");
+      yield* play.click(option("no matching thread"));
+      yield* play.expect(search).toHaveValue("no matching thread");
+      yield* play.click(clear);
+      yield* play.expect(row("Try Effect UI")).toExist();
 
-    yield* play.fire(search, "focus");
-    yield* play.click(HtmlLocator.role("button", { name: "Clear search history" }));
-    yield* play.expect(recent).toBeAbsent();
-    yield* play.expect(row("Try Effect UI")).toExist();
-  }).pipe(Effect.provide(sidebarApp)),
+      yield* play.click(search);
+      yield* play.click(HtmlLocator.role("button", { name: "Clear search history" }));
+      yield* play.expect(recent).toBeAbsent();
+      yield* play.expect(row("Try Effect UI")).toExist();
+    }).pipe(Effect.provide(sidebarApp)),
 );
 
 it.effect("a woken thread's snooze menu dismisses its Woke notification first", () =>
@@ -506,6 +513,66 @@ it.effect(
                       lastVisitedAt: at(`2025-12-31T${visited}:00.000Z`),
                     }),
                   ),
+                ],
+              },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "a finished thread stays on the Working shelf while its side chat runs, as apps/web (#71171)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const working = HtmlLocator.role("button", { name: /^Working/ });
+      yield* play.click(working);
+      yield* play.expect(row("Port the sidebar")).toExist();
+      // A failed thread needs the user, whatever its side chat does, so it stays out of Working.
+      yield* play.click(working);
+      yield* play.expect(row("Port the sidebar")).toBeAbsent();
+      yield* play.expect(row("Wire keybindings")).toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/threads/thread-1",
+            primary: {
+              shell: {
+                threads: [
+                  threeThreads[0]!,
+                  ...[
+                    { id: "thread-2", title: "Port the sidebar", status: "completed" as const },
+                    { id: "thread-3", title: "Wire keybindings", status: "failed" as const },
+                  ].flatMap(({ id, title, status }) => [
+                    thread({
+                      id,
+                      projectId: "proj-1",
+                      title,
+                      status,
+                      latestRunId: `run-${id}`,
+                      latestRunCompletedAt: at("2025-12-31T21:00:00.000Z"),
+                      updatedAt: at("2025-12-31T21:00:00.000Z"),
+                      lastVisitedAt: at("2025-12-31T22:00:00.000Z"),
+                    }),
+                    thread({
+                      id: `side-${id}`,
+                      projectId: "proj-1",
+                      title: `Side chat of ${title}`,
+                      status: "running",
+                      latestRunId: `run-side-${id}`,
+                      activeRunId: `run-side-${id}`,
+                      lineage: {
+                        rootThreadId: id,
+                        parentThreadId: id,
+                        relationshipToParent: "fork",
+                        sideChat: true,
+                      },
+                    }),
+                  ]),
                 ],
               },
             },

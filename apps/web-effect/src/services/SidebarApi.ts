@@ -1,4 +1,10 @@
-import { CommandId, type GuestShareId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
+  CommandId,
+  type EnvironmentId,
+  type GuestShareId,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
 import type { GuestShareListResult } from "@t3tools/contracts/guestShare";
 import { ORCHESTRATION_V2_WS_METHODS, type ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import { ProjectSearchContentsError } from "@t3tools/contracts/project";
@@ -369,6 +375,8 @@ export class SidebarApi extends Context.Service<
     readonly loadOlderSettled: (input: {
       readonly before: { readonly settledAt: string; readonly threadId?: ThreadId | undefined };
       readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+      /** Delegating environments whose tasks the page lists and counts too. */
+      readonly delegatedFrom?: ReadonlyArray<EnvironmentId> | undefined;
       readonly limit: number;
     }) => Effect.Effect<OlderSettledPage, SidebarError>;
     readonly searchFiles: (input: {
@@ -801,6 +809,9 @@ const make = Effect.gen(function* () {
         },
         ...(input.projectIds && input.projectIds.length > 0
           ? { projectIds: input.projectIds }
+          : {}),
+        ...(input.delegatedFrom && input.delegatedFrom.length > 0
+          ? { delegatedFromEnvironmentIds: input.delegatedFrom }
           : {}),
         limit: Math.min(50, Math.max(0, input.limit)),
       }).pipe(

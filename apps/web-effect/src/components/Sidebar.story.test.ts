@@ -1157,8 +1157,9 @@ describe("Sidebar", () => {
       );
   });
 
-  it("pages older settled threads from every environment, in settled order, as apps/web", () => {
+  it("pages older settled threads from every environment, in settled order, as apps/web (#71166)", () => {
     const remote = EnvironmentId.make("remote");
+    const far = EnvironmentId.make("far");
     const settledRow = (id: string, environmentId: EnvironmentId, settledAt: string) =>
       sidebarThreadOf({
         ...thread(id, id, settledAt),
@@ -1174,7 +1175,8 @@ describe("Sidebar", () => {
       olderSettledCuts: [
         {
           environmentId: LOCAL_ENVIRONMENT_ID,
-          cut: { before: "2026-11-20T00:00:00.000Z", count: 3 },
+          // Its count includes tasks a machine this client lacks delegated, which its pages list.
+          cut: { before: "2026-11-20T00:00:00.000Z", count: 3, delegatedFrom: [far] },
         },
         { environmentId: remote, cut: { before: "2026-11-25T00:00:00.000Z", count: 1 } },
       ],
@@ -1210,6 +1212,7 @@ describe("Sidebar", () => {
     assert.deepInclude(s.current.pending[0]?.command.args, {
       environmentId: LOCAL_ENVIRONMENT_ID,
       settledAt: "2026-11-20T00:00:00.000Z",
+      delegatedFrom: [far],
     });
     assert.deepStrictEqual(
       derived()
