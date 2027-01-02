@@ -8674,6 +8674,9 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
                   sessionInfo({ id: CHILD, parentID: SESSION }),
                 )),
             ...interruptSeq(CHILD),
+            ...(stage === "stream"
+              ? reqData("job.list", { sessionID: CHILD, kind: "codemode", status: "running" }, [])
+              : []),
             ...(stage === "stream" ? [] : openRequests()),
             ...(stage === "stream" ? [] : [execInt()]),
             subagentReport("msg_child_cancel", "Subagent cancelled", {
@@ -8754,6 +8757,11 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         const UNRELATED = "ses_unrelated_gap";
         const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
         let subscriptions = 0;
+        const scriptQuery = (sessionID: string) => ({
+          sessionID,
+          kind: "codemode",
+          status: "running",
+        });
         const { harness, thread } = yield* openResumed(
           [
             ...promptSeq("<any>", PROMPT_ID),
@@ -8771,6 +8779,7 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
               [CHILD]: { type: "running" },
               [UNRELATED]: { type: "running" },
             }),
+            ...reqData("job.list", scriptQuery(SESSION), []),
             ...reqData(
               "session.get",
               { sessionID: GRANDCHILD },
@@ -8784,10 +8793,20 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
             ...reqData("session.get", { sessionID: UNRELATED }, sessionInfo({ id: UNRELATED })),
             ...interruptSeq(GRANDCHILD),
             ...interruptSeq(CHILD),
+            ...reqData("job.list", scriptQuery(GRANDCHILD), []),
+            ...reqData("job.list", scriptQuery(CHILD), [
+              { id: "cm_child_gap", kind: "codemode", sessionID: CHILD, status: "running" },
+            ]),
+            ...req("job.cancel", { id: "cm_child_gap" }),
             modelSel(SESSION, "after"),
           ],
           {
-            version: "2.2.6",
+            version: "2.3.1",
+            shellRecovery: [
+              ...req("rpc.call", "<any>", { output: null }),
+              ...reqData("job.list", { kind: "shell" }, []),
+              ...reqData("job.list", scriptQuery(SESSION), []),
+            ],
             beforeResponse: (path) => {
               if (path.endsWith("/event")) {
                 subscriptions += 1;
