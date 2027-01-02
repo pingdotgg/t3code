@@ -63,7 +63,7 @@ const mockUpstream = Effect.acquireRelease(
       new Promise<{
         readonly base: string;
         readonly hits: Array<UpstreamHit>;
-        /** Access tokens /mcp refuses as if the upstream revoked them. */
+        /** Access tokens /mcp refuses as if the upstream revoked them; `refresh` ends the grant. */
         readonly refused: Set<string>;
         /** Resolves when a held stream's caller disconnects. */
         readonly heldClosed: Promise<void>;
@@ -104,6 +104,9 @@ const mockUpstream = Effect.acquireRelease(
             if (path === "/register") return json(201, { client_id: "registered" });
             if (path === "/token") {
               const form = new URLSearchParams(body);
+              if (form.get("grant_type") === "refresh_token" && refused.has("refresh")) {
+                return json(400, { error: "invalid_grant" });
+              }
               return form.get("grant_type") === "refresh_token"
                 ? json(200, { access_token: "second", expires_in: 3600 })
                 : json(200, { access_token: "first", expires_in: 3600, refresh_token: "r" });
@@ -815,6 +818,41 @@ it.live("routes one server signed in mid-session and leaves the session's other 
     assert.isFalse(yield* gateway.routes(threadA, "docs"));
     assert.isTrue(yield* relay!.active);
     yield* Effect.promise(() => held.reader.cancel());
+  }).pipe(Effect.scoped),
+);
+
+it.live("routes a server whose sign-in ended only for an agent that asks for it", () =>
+  Effect.gen(function* () {
+    const { services, gateway, logs, upstream, servers } = yield* setup;
+    const oauth = Context.get(services, McpClientOAuth.McpClientOAuth);
+    upstream.refused.add("refresh");
+    assert.isUndefined(yield* oauth.accessToken(logs, "first"));
+    const route = (routesEndedSignIns: boolean) =>
+      gateway.route({
+        enabled: true,
+        providerInstanceId: claude,
+        threadId: threadA,
+        credentialId: "credential-a",
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer session-a",
+        tools: agentTools(servers, []),
+        routesEndedSignIns: Effect.succeed(routesEndedSignIns),
+      });
+    const urlOf = (tools: Effect.Success<ReturnType<typeof route>>) => {
+      const transport = tools.servers.find((server) => server.name === "logs")?.transport;
+      return transport?.type === "http" ? transport.url : undefined;
+    };
+    assert.strictEqual(urlOf(yield* route(false)), `${upstream.base}/mcp`);
+    assert.strictEqual(urlOf(yield* route(true)), "http://127.0.0.1:3773/mcp/up/logs");
+
+    // Nothing goes upstream without a grant, and the next sign-in serves the same session.
+    const { handler } = yield* handlerFor(services, { servers });
+    const before = upstream.hits.length;
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 401);
+    assert.strictEqual(upstream.hits.length, before);
+    upstream.refused.clear();
+    yield* signIn(logs).pipe(Effect.provide(services));
+    assert.strictEqual((yield* call(handler, "/mcp/up/logs", { bearer: "session-a" })).status, 200);
   }).pipe(Effect.scoped),
 );
 

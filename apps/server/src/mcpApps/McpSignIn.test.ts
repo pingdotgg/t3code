@@ -280,6 +280,8 @@ const withHarness = <A, E>(
     readonly routed?: boolean;
     /** The server was added after the session was prepared, so it has no route yet. */
     readonly unrouted?: boolean;
+    /** T3 signed the server in, the grant ended, and the session opened through the gateway. */
+    readonly ended?: boolean;
     /** The provider can't connect a server again in its live session. */
     readonly noReconnect?: boolean;
     /** The provider can replace a server's config in its live session; `"fails"` refuses it. */
@@ -310,6 +312,7 @@ const withHarness = <A, E>(
   let releasedCount = 0;
   let startCount = 0;
   let holdsToken = options.routed === true;
+  let ended = options.ended === true;
   const calls = {
     t3Completed: [] as Array<string>,
     native: [] as Array<string>,
@@ -404,6 +407,11 @@ const withHarness = <A, E>(
       status: () => Effect.succeed("signedOut"),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(server.name === "logs" && holdsToken),
+      signInState: (server) =>
+        Effect.succeed(
+          server.name !== "logs" ? undefined : holdsToken ? "held" : ended ? "ended" : undefined,
+        ),
+      forgetEnded: () => Effect.sync(() => void (ended = false)),
       signOut: () => Effect.void,
     }),
   );
@@ -475,6 +483,7 @@ const withHarness = <A, E>(
       credentialId: "cred-a",
       endpoint: "http://127.0.0.1/mcp",
       authorizationHeader: "Bearer test",
+      routesEndedSignIns: Effect.succeed(true),
       tools: agentTools(
         [
           {
@@ -656,6 +665,32 @@ it.effect("points a busy session at the gateway when its provider can, without r
       }),
     );
 
+    // Routed for an ended sign-in that T3 can no longer renew: the live session gets the server's
+    // own address back before the agent's sign-in runs, and T3 stops treating it as its own.
+    yield* withHarness(
+      { enabled: true, ended: true, t3CantSignIn: true, turnStarting: true, repoint: true },
+      ({ service, calls }) =>
+        Effect.gen(function* () {
+          assert.strictEqual(yield* calls.sessionUrl, "http://127.0.0.1/mcp/up/logs");
+          const started = yield* service.start(input);
+          assert.strictEqual(started.authorizationUrl, "https://agent.example/authorize");
+          assert.deepStrictEqual(calls.repointed, ["https://logs.example/mcp"]);
+          assert.strictEqual(yield* calls.sessionUrl, "https://logs.example/mcp");
+          assert.isFalse(yield* calls.routed);
+          assert.strictEqual(calls.released(), 0);
+        }),
+    );
+
+    // An ended sign-in T3 renews reaches the routed session by reconnecting it.
+    yield* withHarness({ enabled: true, ended: true, turnStarting: true }, ({ service, calls }) =>
+      Effect.gen(function* () {
+        yield* service.start(input);
+        yield* service.complete({ ...input, callbackUrl });
+        assert.deepStrictEqual(calls.reconnected, ["logs"]);
+        assert.strictEqual(calls.released(), 0);
+      }),
+    );
+
     // T3 can't sign it in: the agent's own sign-in still works against the server's address.
     yield* withHarness({ enabled: true, t3CantSignIn: true, repoint: true }, ({ service, calls }) =>
       Effect.gen(function* () {
@@ -818,6 +853,8 @@ const withToolsHarness = <A, E, R = never>(
         ),
       accessToken: () => Effect.undefined,
       holdsToken: (server) => Effect.succeed(signedIn.has(grantOf(server))),
+      signInState: (server) => Effect.succeed(signedIn.has(grantOf(server)) ? "held" : undefined),
+      forgetEnded: () => Effect.void,
       start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
       complete: (server) => Effect.sync(() => void signedIn.add(grantOf(server))),
       signOut: (server) =>

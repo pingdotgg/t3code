@@ -349,6 +349,52 @@ const make = Effect.gen(function* () {
             cause: Predicate.hasProperty(cause, "_tag") ? cause._tag : "unknown",
           }).pipe(Effect.andThen(Effect.fail(fail(input.server, detail))));
 
+  /**
+   * A session routed for a sign-in that ended reaches the gateway, where the agent's own sign-in
+   * finds nothing. The server stops being T3's: the live session gets its own address back, or
+   * where the provider can't take one, reopens with it once idle.
+   */
+  const handBackToAgent = Effect.fn("McpSignIn.handBackToAgent")(
+    function* (
+      input: ProviderMcpSignInStartInput,
+      target: {
+        readonly server: ResolvedMcpServer;
+        readonly oauth: McpClientOAuth.McpClientOAuth["Service"];
+      },
+    ) {
+      if (Option.isNone(gateway)) return;
+      if ((yield* target.oauth.signInState(target.server)) !== "ended") return;
+      yield* target.oauth.forgetEnded(target.server);
+      if (!(yield* gateway.value.routes(input.threadId, input.server))) return;
+      const session = yield* mcpSessions.read(input.threadId);
+      const direct = yield* gateway.value.directServer(input.threadId, input.server);
+      const repoint = Option.getOrUndefined(yield* resolve(input).pipe(Effect.option));
+      const tools = session?.tools;
+      const handed =
+        session !== undefined &&
+        tools !== undefined &&
+        direct !== undefined &&
+        repoint?.mcpSignIn.repoint !== undefined &&
+        (yield* repoint.mcpSignIn
+          .repoint({ providerThread: repoint.providerThread, server: direct })
+          .pipe(
+            Effect.as(true),
+            Effect.catchCause(() => Effect.succeed(false)),
+          ));
+      if (!handed) return yield* reopenThroughGateway(input);
+      yield* gateway.value.unrouteServer(input.threadId, input.server);
+      yield* mcpSessions.set({
+        ...session,
+        tools: agentTools(
+          tools.servers.map((candidate) => (candidate.name === input.server ? direct : candidate)),
+          tools.disabledSkills,
+          tools.disabledAgentMcpServers,
+        ),
+      });
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   const start = Effect.fn("McpSignIn.start")(
     function* (input: ProviderMcpSignInStartInput) {
       const key = ownerKey(input);
@@ -365,6 +411,7 @@ const make = Effect.gen(function* () {
         }
         // T3 can't sign this one in; the agent's own sign-in still can, and then the server
         // stays the agent's rather than the gateway's.
+        yield* handBackToAgent(input, target);
         const native = yield* resolve(input).pipe(Effect.option);
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }

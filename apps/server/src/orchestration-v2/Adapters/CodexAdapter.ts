@@ -2736,6 +2736,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     driver: CODEX_PROVIDER,
     checksVersionAtHandshake: adapterOptions.compatibility !== undefined,
     requiresInstallationWhileRunning: true,
+    // Codex takes a thread's own servers only when the thread loads, which ends its commands.
+    routesEndedMcpSignIns: true,
     viewedIdlePolicy: adapterOptions.viewedIdlePolicy ?? codexViewedIdlePolicy,
     getCapabilities: Effect.fn("CodexAdapter.getCapabilities")(function () {
       return Effect.succeed(CodexProviderCapabilities);
@@ -11821,9 +11823,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
               );
             }),
-            // Codex takes a thread's own servers only when the thread loads, and loading ends its
-            // running commands. The next turn without such work loads the session's new tools.
-            repoint: () => Effect.void,
             start: Effect.fn("CodexAdapter.mcpSignIn.start")(
               function* ({ providerThread, server }) {
                 const threadId = yield* getNativeThreadId(providerThread);

@@ -397,6 +397,24 @@ it.effect("keeps a grant through a token-endpoint outage, and forgets one the is
     mock.refresh = { status: 400, body: { error: "invalid_grant" } };
     assert.isUndefined(yield* oauth.accessToken(server, "third"));
     assert.isFalse(yield* oauth.holdsToken(server));
+
+    // What stays says only that T3 signed this server in, for this address and client.
+    assert.strictEqual(yield* oauth.signInState(server), "ended");
+    assert.isUndefined(yield* oauth.accessToken(server));
+    assert.isUndefined(
+      yield* oauth.signInState({
+        name: server.name,
+        transport: { type: "http", url: mock.url, headers: [], oauth: { clientId: "another" } },
+      }),
+    );
+    yield* oauth.forgetEnded(server);
+    assert.isUndefined(yield* oauth.signInState(server));
+
+    // A new sign-in replaces it, and forgetting an ended grant never removes a live one.
+    mock.refresh = undefined;
+    yield* signedIn(server);
+    yield* oauth.forgetEnded(server);
+    assert.strictEqual(yield* oauth.signInState(server), "held");
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
 

@@ -946,6 +946,10 @@ export const layerWithOptions = (
             endpoint: credential.endpoint,
             authorizationHeader: credential.authorizationHeader,
             tools,
+            routesEndedSignIns: registry.get(credential.providerInstanceId).pipe(
+              Effect.map((adapter) => adapter.routesEndedMcpSignIns === true),
+              Effect.orElseSucceed(() => false),
+            ),
           });
         },
       );

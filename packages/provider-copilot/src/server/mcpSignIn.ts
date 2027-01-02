@@ -1,3 +1,4 @@
+import { mcpServerVariableRecord } from "@t3tools/contracts/agentTools";
 import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
 import { ProviderMcpSignInError } from "@t3tools/contracts/provider";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -41,6 +42,19 @@ export function makeMcpSignIn(
       const state = searchParams.get("state");
       if (redirectUri !== null && state !== null) pending.set(server, { redirectUri, state });
       return { authorizationUrl };
+    }),
+    repoint: Effect.fn("CopilotMcpSignIn.repoint")(function* ({ providerThread, server }) {
+      const refused = () =>
+        fail(
+          server.name,
+          `Signed in, but ${server.name} didn't reconnect. Restart the agent session to use it.`,
+        );
+      if (server.transport.type !== "http") return yield* refused();
+      const { url, headers } = server.transport;
+      const session = yield* sessionFor(providerThread);
+      yield* copilotCall("mcp.restartServer", () =>
+        session.restartMcpServer(server.name, { url, headers: mcpServerVariableRecord(headers) }),
+      ).pipe(Effect.mapError(refused));
     }),
     complete: Effect.fn("CopilotMcpSignIn.complete")(function* ({
       providerThread,

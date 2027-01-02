@@ -53,6 +53,12 @@ export interface McpGatewayRouteInput {
   readonly endpoint: string;
   readonly authorizationHeader: string;
   readonly tools: McpProviderSessionTools;
+  /**
+   * Whether to route a server T3 signed in whose grant has ended, so the next sign-in reaches
+   * this session: for an agent that connects a routed server again but can't be given a new
+   * address while it runs. Asked only when such a server is found.
+   */
+  readonly routesEndedSignIns?: Effect.Effect<boolean>;
 }
 
 export interface McpGatewayRoute {
@@ -104,7 +110,12 @@ export class McpGateway extends Context.Service<
       readonly endpoint: string;
       readonly authorizationHeader: string;
     }) => Effect.Effect<ResolvedMcpServer | undefined>;
-    /** Takes back a `routeServer` the provider did not accept. */
+    /** A candidate server as an agent reaches it without the gateway. */
+    readonly directServer: (
+      threadId: ThreadId,
+      name: string,
+    ) => Effect.Effect<ResolvedMcpServer | undefined>;
+    /** Takes back a route the session's agent does not use. */
     readonly unrouteServer: (threadId: ThreadId, name: string) => Effect.Effect<void>;
     /** Whether the thread's routed server waits on a T3 sign-in. */
     readonly signInRequired: (threadId: ThreadId, name: string) => Effect.Effect<boolean>;
@@ -207,7 +218,11 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      const signIn = yield* oauth.signInState(server);
+      if (
+        signIn === undefined ||
+        (signIn === "ended" && !(yield* input.routesEndedSignIns ?? Effect.succeed(false)))
+      ) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
@@ -338,6 +353,10 @@ const make = Effect.gen(function* () {
       return added
         ? routedServer(candidate.name, input.endpoint, input.authorizationHeader)
         : undefined;
+    }),
+    directServer: Effect.fn("McpGateway.directServer")(function* (threadId, name) {
+      const candidate = (yield* Ref.get(bindings)).get(threadId)?.candidates.get(name);
+      return candidate && withoutConfiguredSecret(candidate);
     }),
     unrouteServer: Effect.fn("McpGateway.unrouteServer")(function* (threadId, name) {
       yield* Ref.update(bindings, (map) => {
