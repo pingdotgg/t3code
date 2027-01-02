@@ -58,6 +58,7 @@ import {
   sameProjectRef,
   sameThreadRef,
   ThreadItem,
+  threadItemIsWorking,
   threadRefOf,
 } from "../../model.ts";
 import { PROJECT_ICON_BADGE_CLASSES } from "../../ui/index.ts";
@@ -483,13 +484,7 @@ export function isUnreadThread(thread: SidebarThread): boolean {
 }
 
 /** client-runtime's isThreadWorking: a request waiting on someone moves the thread out of Working. */
-export function isWorking(thread: SidebarThread): boolean {
-  if (thread.hasPendingApproval || thread.pendingSubagentRequest != null) return false;
-  if ((thread.pendingGuestMessageCount ?? 0) > 0) return false;
-  return (
-    thread.status === "preparing" || RUN_ACTIVE.has(thread.status) || thread.status === "waiting"
-  );
-}
+export const isWorking = (thread: SidebarThread): boolean => threadItemIsWorking(thread);
 
 /** Fills the sort helpers' required fields from what the projection carries. */
 function withSortFields(thread: SidebarThread) {
