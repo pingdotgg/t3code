@@ -41,9 +41,12 @@ const CONTROLS = new RegExp(
   ].join("|"),
   "gu",
 );
-const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGK])$`, "u");
-const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGK]`, "u");
-const LINE_TOKEN = new RegExp(`${ESC}\\[([\\d;:]*)([CDGKm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`, "gu");
+const KEPT_CONTROL = new RegExp(`^${ESC}\\[(?:[\\d;:]*m|\\d*[CDGKX])$`, "u");
+const CURSOR_MOVE = new RegExp(`\\r(?!\\n)|\\x08|${ESC}\\[\\d*[CDGKX]`, "u");
+const LINE_TOKEN = new RegExp(
+  `${ESC}\\[([\\d;:]*)([CDGKXm])|[\\r\\b\\t]|[^\\r\\b\\t${ESC}]+`,
+  "gu",
+);
 const UNFINISHED_ESCAPE = new RegExp(`(?:${ESC}(?:\\[[ -?]*|[ -/]*|[\\]PX^_]${ESC}?))?$`, "u");
 /** How far past a line's end a cursor escape can move. */
 const MAX_COLUMN = 256;
@@ -58,6 +61,9 @@ function simplifyControl(sequence: string, unfinishedString?: string, escape = "
   return sequence === `${ESC}[J` || sequence === `${ESC}[0J` ? `${ESC}[K` : "";
 }
 
+/** One character on a line. `erases` is how many came before it was written. */
+const BLANK = { character: " ", style: PLAIN_SGR, erases: 0 };
+
 /** Runs one line's cursor moves and erases, so later characters overwrite earlier ones. */
 function foldLine(raw: string, linePen: Pen) {
   // Trailing returns may be part of a split CRLF. Only a later write makes them a redraw.
@@ -69,16 +75,13 @@ function foldLine(raw: string, linePen: Pen) {
     for (const [sequence] of line.matchAll(SGR)) pen = applySgr(pen, sequence);
     return { text: line, cursor: "", pen };
   }
-  const characters: Array<string> = [];
-  const styles: Array<string> = [];
+  const cells: Array<typeof BLANK> = [];
+  const erases: Array<[from: number, to: number]> = [];
   let style = penSgr(pen);
   let written = style;
   let column = 0;
   const padTo = (width: number) => {
-    for (let blank = characters.length; blank < width; blank += 1) {
-      characters[blank] = " ";
-      styles[blank] = PLAIN_SGR;
-    }
+    while (cells.length < width) cells.push(BLANK);
   };
   for (const [token, param = "", final] of line.matchAll(LINE_TOKEN)) {
     const count = Math.max(1, Number(param));
@@ -86,13 +89,10 @@ function foldLine(raw: string, linePen: Pen) {
       pen = applySgr(pen, token);
       style = penSgr(pen);
     } else if (final === "K") {
-      if (Number(param) === 1) {
-        characters.fill(" ", 0, column + 1);
-        styles.fill(PLAIN_SGR, 0, column + 1);
-      } else {
-        characters.length = Number(param) === 0 ? Math.min(characters.length, column) : 0;
-      }
-    } else if (token === "\r") column = 0;
+      if (Number(param) === 1) erases.push([0, column + 1]);
+      else cells.length = Number(param) === 0 ? Math.min(cells.length, column) : 0;
+    } else if (final === "X") erases.push([column, column + count]);
+    else if (token === "\r") column = 0;
     else if (token === "\b") column = Math.max(0, column - 1);
     else if (token === "\t") {
       column += TAB_WIDTH - (column % TAB_WIDTH);
@@ -101,23 +101,33 @@ function foldLine(raw: string, linePen: Pen) {
     } else if (final !== undefined) {
       const target =
         final === "G" ? count - 1 : final === "C" ? column + count : Math.max(0, column - count);
-      column = Math.min(target, Math.max(characters.length, MAX_COLUMN));
+      column = Math.min(target, Math.max(cells.length, MAX_COLUMN));
     } else {
       padTo(column);
       for (const character of token) {
-        characters[column] = character;
-        styles[column] = style;
+        cells[column] = { character, style, erases: erases.length };
         column += 1;
       }
     }
   }
+  // Newest first, and each cell once: `next` skips what a newer erase settled.
+  const next = new Array<number>(cells.length);
+  for (let index = erases.length - 1; index >= 0; index -= 1) {
+    const end = Math.min(erases[index]![1], cells.length);
+    for (let cell = erases[index]![0]; cell < end;) {
+      const after = next[cell] ?? 0;
+      if (after === 0 && cells[cell]!.erases <= index) cells[cell] = BLANK;
+      next[cell] = Math.max(after, end);
+      cell = after || cell + 1;
+    }
+  }
   let text = "";
-  for (const [index, character] of characters.entries()) {
-    if (styles[index] !== written) text += written = styles[index]!;
+  for (const { character, style } of cells) {
+    if (style !== written) text += written = style;
     text += character;
   }
   if (style !== written) text += style;
-  const offset = column - characters.length;
+  const offset = column - cells.length;
   const cursor =
     offset === 0
       ? REDRAWN

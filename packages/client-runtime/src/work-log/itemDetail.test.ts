@@ -407,6 +407,23 @@ describe("MCP app tool output", () => {
   });
 });
 
+it("shows a finished command's redrawn line as it ended", () => {
+  const {
+    toolName: _toolName,
+    input: _input,
+    output: _output,
+    ...base
+  } = toolItem(null) as Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>;
+  expect(
+    turnItemOutputText({
+      ...base,
+      type: "command_execution",
+      input: "build",
+      output: "12 failed | done\r\u001b[32mOK\u001b[0m\u001b[7X\n",
+    }),
+  ).toBe("OK        | done\n");
+});
+
 describe("file search output text", () => {
   function searchItem(
     results: Extract<OrchestrationV2TurnItem, { type: "file_search" }>["results"],
