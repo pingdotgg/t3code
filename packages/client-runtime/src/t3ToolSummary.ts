@@ -1,6 +1,7 @@
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { T3McpToolSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
+import { nonEmptyStructuredContent } from "@t3tools/shared/toolOutput";
 
 export interface T3ToolSummaryCall {
   readonly input: unknown;
@@ -51,7 +52,7 @@ function readResult(value: unknown, depth = 0): ToolResult {
     record.is_error === true ||
     (typeof record._tag === "string" && /(?:Error|Failure)$/.test(record._tag)) ||
     record.error != null;
-  const content = record.structuredContent ?? record.content;
+  const content = nonEmptyStructuredContent(record.structuredContent) ?? record.content;
   if (content !== undefined) {
     const result = readResult(content, depth + 1);
     return { ...(result.data ? { data: result.data } : {}), failed: failed || result.failed };
@@ -1195,6 +1196,11 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "status-update":
+      label = done
+        ? resolve(msg("Updated its status"))
+        : resolve(msg("Tried to update its status"));
+      break;
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
     case "feedback": {
       const count = selected.length;
@@ -2432,7 +2438,17 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "read-pr": {
-      const count = selected.length;
+      const count = countEntities(
+        selected.map(({ input, output }) => {
+          // Compact results omit the PR identity. An omitted input number targets the branch PR.
+          const number = output?.number ?? input?.number;
+          if (number === undefined && (!input || input.truncated)) return undefined;
+          if (number !== undefined && !Number.isSafeInteger(number)) return undefined;
+          const scope = id(output?.host)?.toLowerCase() ?? id(input?.environmentId) ?? "";
+          const repository = id(output?.repository) ?? id(input?.repository) ?? "";
+          return `${scope}\n${repository.toLowerCase()}\n${number ?? "branch"}`;
+        }),
+      );
       label = done
         ? resolve(
             msg`${plural(

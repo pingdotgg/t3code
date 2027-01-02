@@ -3,6 +3,7 @@ import * as NodeBuffer from "node:buffer";
 import * as NodeFSP from "node:fs/promises";
 
 import * as Arr from "effect/Array";
+import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -76,6 +77,7 @@ import {
 import * as CheckpointTargetedRestore from "./checkpointTargetedRestore.ts";
 import { releaseIndexLock } from "./gitIndexLock.ts";
 import { indexRefreshCreatedAt } from "./gitIndexRefreshCopy.ts";
+import { makeLooseCheckpointRefs } from "./gitLooseCheckpointRef.ts";
 import { EXCLUDE_NUL_FILES, isNulFileFailure } from "./gitNulFiles.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
@@ -221,6 +223,10 @@ export interface CreateWorktreeOptions {
    * of swapping it in later under index.lock.
    */
   readonly refreshIndexBeforeReturning?: boolean;
+  /** Repeat it on a retry: a checkout that this launch made and whose hook failed is used again. */
+  readonly launchId?: string;
+  /** Whether somebody else works in that checkout by now, so the retry must leave it alone. */
+  readonly checkoutIsTaken?: (worktreePath: string) => Effect.Effect<boolean>;
 }
 
 export interface GitCommitProgress {
@@ -465,6 +471,8 @@ export interface SavedWorktreeHead {
   readonly refName: string;
 }
 
+export const STAGED_RESTORE = ".t3-restore-";
+
 export class GitVcsDriver extends Context.Service<
   GitVcsDriver,
   {
@@ -645,29 +653,54 @@ export class GitVcsDriver extends Context.Service<
       input: GitWriteConfigValueInput,
     ) => Effect.Effect<void, GitCommandError>;
     readonly removeWorktree: (
-      input: VcsRemoveWorktreeInput & { readonly allowUntracked?: boolean },
+      input: VcsRemoveWorktreeInput & {
+        readonly allowUntracked?: boolean;
+        readonly headState?: string | undefined;
+      },
     ) => Effect.Effect<void, GitCommandError>;
     /**
      * Forgets the worktree at `path` when its folder is missing or empty, and the one on `branch`
-     * when its folder is missing.
+     * when its folder is missing. Keeps registrations whose index cannot be verified clean.
      */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
       readonly path: string;
       readonly branch?: string;
+      /** Also forgets one whose folder has files but no `.git`. */
+      readonly keepsFiles?: boolean;
     }) => Effect.Effect<void, GitCommandError>;
     /**
      * Records what the worktree at `path` has checked out, then runs `removal`, for a thread that
      * can resume there. `branch` is the one it would come back on, so that needs no record.
+     * `removal` passes `headState` on, so that a worktree whose detached HEAD moved after this
+     * stays. A branch outlasts its worktree, so on one it is undefined.
      */
     readonly removeKeepingHead: <A, E, R>(
       input: { readonly path: string; readonly branch: string | null },
-      removal: Effect.Effect<A, E, R>,
+      removal: (headState: string | undefined) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | GitCommandError, R>;
     readonly findSavedWorktreeHead: (input: {
       readonly cwd: string;
       readonly path: string;
     }) => Effect.Effect<SavedWorktreeHead | null, GitCommandError>;
+    /** Whether `restoreDeletedWorktree` can. Not with submodules. */
+    readonly holdsDeletedWorktreeHead: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<boolean, GitCommandError>;
+    /**
+     * Checks a worktree whose folder is gone out on what Git still holds for it. What is in the
+     * folder stays, and `.git` comes last. `AlreadyExists` names what has to be moved away first.
+     * False with nothing to restore.
+     * A failure can leave a `STAGED_RESTORE` folder beside it, which only a person removes.
+     */
+    readonly restoreDeletedWorktree: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<
+      boolean,
+      GitCommandError | PlatformError.PlatformError | Cause.UnknownError | Cause.NoSuchElementError
+    >;
     readonly forgetWorktreeHead: (input: {
       readonly cwd: string;
       readonly saved: SavedWorktreeHead;
@@ -747,6 +780,27 @@ function parseCheckpointReflogEntry(line: string) {
 
 function isLocalReflogCreation(entry: ReturnType<typeof parseCheckpointReflogEntry>) {
   return !entry.fetched && !REF_MOVE_REFLOG_SUBJECT.test(entry.subject);
+}
+
+// A reflog file's line: "<old> <new> <name> <<email>> <seconds> <zone>\t<subject>".
+const REFLOG_FILE_LINE = /^[0-9a-f]+ ([0-9a-f]+) [^>]*> (\d+) [+-]\d{4}/;
+// U+FFFD replaces bytes that are not UTF-8. Git allows none of the others in a ref name, and
+// for-each-ref would read some as a pattern.
+const UNLISTABLE_REF_NAME = /[\uFFFD\x00-\x20\x7f*?[\\]/;
+// Past this many refs, searching the whole namespace costs about as much as naming each.
+const MOVED_REFS_LIMIT = 1_000;
+
+// Whether a reflog file may hold an entry from `since` on that moved its ref to one of `commits`,
+// or to any commit when null. --max-age skips older entries and reads on, so every line counts.
+// A line in an unexpected shape is left for Git to judge.
+function reflogMayHaveMoved(reflog: string, since: number, commits: ReadonlySet<string> | null) {
+  for (const line of reflog.split("\n")) {
+    if (line === "") continue;
+    const [, commit = "", seconds] = REFLOG_FILE_LINE.exec(line) ?? [];
+    if (seconds === undefined) return true;
+    if (Number(seconds) >= since && (commits === null || commits.has(commit))) return true;
+  }
+  return false;
 }
 
 const nowFreshness = Effect.fn("GitVcsDriver.nowFreshness")(function* () {
@@ -894,6 +948,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   const vcsProcess = yield* VcsProcess.VcsProcess;
   const random = yield* SecureRandom.SecureRandom;
   const hostPlatform = yield* HostProcess.Platform;
+  const looseCheckpointRefs = yield* makeLooseCheckpointRefs;
   // Returns stdout, or null when there is no work tree. A non-repository exits 128 like a broken
   // one, so only Git's message (pinned to the C locale) or a missing cwd tells them apart.
   const probeWorkTree = Effect.fn("GitVcsDriver.probeWorkTree")(function* (
@@ -1203,7 +1258,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ...(env !== undefined ? { env } : {}),
     }).pipe(Effect.map((result) => result.exitCode === 0));
 
-  const resolveCheckpointCommit = (cwd: string, checkpointRef: string) =>
+  const resolveCheckpointCommitWithGit = (cwd: string, checkpointRef: string) =>
     execute({
       operation: "GitVcsDriver.checkpoints.resolveCheckpointCommit",
       cwd,
@@ -1232,6 +1287,11 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         return Effect.succeed(commit.length > 0 ? commit : null);
       }),
     );
+
+  const resolveCheckpointCommit = Effect.fnUntraced(function* (cwd: string, checkpointRef: string) {
+    const commit = yield* looseCheckpointRefs.resolve(cwd, checkpointRef);
+    return commit ?? (yield* resolveCheckpointCommitWithGit(cwd, checkpointRef));
+  });
 
   // Git reports relative paths from the physical cwd, which can differ from a symlink.
   const resolveGitCommonDir = Effect.fn("GitVcsDriver.resolveGitCommonDir")(function* (
@@ -2084,11 +2144,17 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       ],
     }).pipe(Effect.map((refs) => refs.stdout.trim() || null));
 
-  // Git skips objects the repository already has, so this measures only content no checkpoint holds.
+  interface NewLfsObject {
+    readonly from: string;
+    readonly to: string;
+  }
+
+  // Git skips objects the repository already has. LFS writes a private copy even for a known oid.
   const checkNewObjectsBudget = Effect.fn("GitVcsDriver.checkpoints.checkNewObjectsBudget")(
     function* (input: {
       readonly cwd: string;
       readonly privateObjects: string;
+      readonly newLfsObjects: ReadonlyArray<NewLfsObject>;
       readonly checkpointRef: string;
     }) {
       const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
@@ -2105,8 +2171,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             { concurrency: 16 },
           );
           for (const stat of stats) if (stat.type === "File") bytes += Number(stat.size);
-          if (bytes > checkpointNewObjectsMaxBytes) break;
+          if (bytes > checkpointNewObjectsMaxBytes) return bytes;
         }
+        const lfsStats = yield* Effect.forEach(
+          input.newLfsObjects,
+          ({ from }) => fileSystem.lstat(from),
+          { concurrency: 16 },
+        );
+        for (const stat of lfsStats) bytes += Number(stat.size);
         return bytes;
       }).pipe(
         // An object that cannot be measured must not slip past the limit.
@@ -2394,7 +2466,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // git-lfs's clean filter copies each file into <lfs.storage>/tmp while hashing it and strands
       // that copy when killed. Give it storage that is removed with the capture's private objects.
       const privateLfs = path.join(privateObjects, "lfs");
-      const publishLfsObjects = Effect.gen(function* () {
+      const publishError = (cause: PlatformError.PlatformError) =>
+        new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause });
+      const listNewLfsObjects = Effect.gen(function* () {
         const source = path.join(privateLfs, "objects");
         const objects = (yield* fileSystem.readDirectory(source, { recursive: true }).pipe(
           // Absent when no file went through the filter; any other failure must stop publication.
@@ -2402,17 +2476,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             (cause) => cause.reason._tag === "NotFound",
             () => Effect.succeed([]),
           ),
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({
-                operation,
-                cwd: input.cwd,
-                stage: "publish",
-                cause,
-              }),
-          ),
+          Effect.mapError(publishError),
         )).filter((entry) => /^[0-9a-f]{2}[\\/][0-9a-f]{2}[\\/][0-9a-f]{64}$/.test(entry));
-        if (objects.length === 0) return;
+        if (objects.length === 0) return [];
         const configured = yield* execute({
           operation,
           cwd: input.cwd,
@@ -2423,13 +2489,20 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // It resolves a relative lfs.storage against the common Git directory.
         const configuredStorage = configured.stdout.split("\0", 1)[0] ?? "";
         const storage = path.resolve(gitCommonDir, configuredStorage || "lfs");
-        yield* Effect.forEach(
+        return yield* Effect.filter(
+          objects.map((entry) => ({
+            from: path.join(source, entry),
+            to: path.join(storage, "objects", entry),
+          })),
+          ({ to }) => fileSystem.exists(to).pipe(Effect.map((exists) => !exists)),
+          { concurrency: 16 },
+        ).pipe(Effect.mapError(publishError));
+      });
+      const publishLfsObjects = (objects: ReadonlyArray<NewLfsObject>) =>
+        Effect.forEach(
           objects,
-          (entry) =>
+          ({ from, to }) =>
             Effect.gen(function* () {
-              const from = path.join(source, entry);
-              const to = path.join(storage, "objects", entry);
-              if (yield* fileSystem.exists(to)) return;
               yield* fileSystem.makeDirectory(path.dirname(to), { recursive: true });
               // Identical oids are interchangeable, so losing a race to another writer is fine.
               // lfs.storage may be on another volume, where only a copy can move the object.
@@ -2451,13 +2524,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               );
             }),
           { concurrency: 16, discard: true },
-        ).pipe(
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
-          ),
-        );
-      });
+        ).pipe(Effect.mapError(publishError));
       const commitEnv: NodeJS.ProcessEnv = {
         GIT_INDEX_FILE: tempIndexPath,
         GIT_OBJECT_DIRECTORY: privateObjects,
@@ -2988,10 +3055,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               { concurrency: 16, discard: true },
             ),
           ),
-          Effect.mapError(
-            (cause) =>
-              new VcsCheckpointStorageError({ operation, cwd: input.cwd, stage: "publish", cause }),
-          ),
+          Effect.mapError(publishError),
         );
 
         let captureIncomplete = false;
@@ -3141,11 +3205,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           }),
         );
 
+        const newLfsObjects = yield* listNewLfsObjects;
         // Also before preparing publishes: a later capture finds those stored and measures nothing.
         if (!input.anySize) {
           yield* checkNewObjectsBudget({
             cwd: input.cwd,
             privateObjects,
+            newLfsObjects,
             checkpointRef: input.checkpointRef,
           });
         }
@@ -3165,7 +3231,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           })).stdout.trim();
           // A capture trusting this index does not filter its files again, so their Git LFS
           // objects have to be stored now.
-          yield* publishLfsObjects;
+          yield* publishLfsObjects(newLfsObjects);
           yield* publishObjects;
           yield* captureIndexes.save({
             ...captureIndex,
@@ -3378,7 +3444,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
         }
 
-        yield* publishLfsObjects;
+        yield* publishLfsObjects(newLfsObjects);
         yield* publishObjects;
 
         yield* execute({
@@ -4938,14 +5004,110 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           outputMode: "error",
         }).pipe(Effect.map((result) => result.stdout.split("\0")));
 
-      // Refs under `namespace` that contain any of `commits`. Only the oldest commits of the set
-      // are passed on, since a ref containing a descendant also contains its ancestors.
+      // The shared Git folder when Git keeps each reflog in a file there. Null for reftable, for
+      // refs stored elsewhere, and before Git 2.45. Newer Git renamed the flag and deprecates the
+      // old one; rev-parse echoes a flag it does not know.
+      const reflogCommonDir = yield* Effect.cached(
+        execute({
+          operation,
+          cwd: input.cwd,
+          args: [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            "--show-ref-storage-format",
+            "--show-ref-format",
+          ],
+        }).pipe(
+          Effect.map(({ stdout, stdoutInvalidUtf8 }) => {
+            const lines = stdout.split("\n");
+            const [commonDir = "", renamed, original] = lines;
+            const format = renamed === "--show-ref-storage-format" ? original : renamed;
+            return lines.length === 4 &&
+              format === "files" &&
+              !stdoutInvalidUtf8 &&
+              path.isAbsolute(commonDir)
+              ? commonDir
+              : null;
+          }),
+        ),
+      );
+      const listedRefs = yield* Effect.cached(
+        listLines(["for-each-ref", "--format=%(refname)", "refs/remotes", "refs/heads"]).pipe(
+          Effect.map((refs) => new Set(refs)),
+        ),
+      );
+      // Refs under `namespace` whose reflog may have an entry since the previous checkpoint; the
+      // others add nothing to walkReflogs. Null when Git should search the whole namespace.
+      // Untraced: runs inside listRefsContaining's span.
+      const listMovedRefs = Effect.fnUntraced(
+        function* (namespace: string, commits: ReadonlySet<string> | null) {
+          // Reading thousands of small files is costly off Linux: on macOS it slowed down
+          // repositories with a short history.
+          if (hostPlatform !== "linux" || !/^\d+$/.test(capturedAt)) return null;
+          const since = Number(capturedAt);
+          const commonDir = yield* reflogCommonDir;
+          if (commonDir === null) return null;
+          const logs = `${commonDir}/logs`;
+          const folders = [namespace];
+          const refs: Array<string> = [];
+          for (const folder of folders) {
+            const entries = yield* fileSystem.readDirectoryEntries(`${logs}/${folder}`).pipe(
+              Effect.catchReason("PlatformError", "NotFound", () =>
+                // A repository may have no reflogs here, but Git's folder must be readable.
+                fileSystem.stat(`${commonDir}/refs`).pipe(Effect.as([])),
+              ),
+            );
+            for (const { name, type } of entries) {
+              if (UNLISTABLE_REF_NAME.test(name)) return null;
+              if (type === "Directory") folders.push(`${folder}/${name}`);
+              else if (type === "File") refs.push(`${folder}/${name}`);
+              else return null;
+            }
+          }
+          const moved = yield* Effect.filter(
+            refs,
+            (ref) =>
+              Effect.map(fileSystem.readFile(`${logs}/${ref}`), (bytes) =>
+                reflogMayHaveMoved(
+                  Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1"),
+                  since,
+                  commits,
+                ),
+              ),
+            { concurrency: 16 },
+          );
+          if (moved.length > MOVED_REFS_LIMIT) return null;
+          if (moved.length === 0) return moved;
+          // A volume that ignores case, such as a Windows drive under WSL, can spell a reflog's
+          // folder differently from its ref. Git's filter would then miss that ref.
+          const listed = yield* listedRefs;
+          return moved.every((ref) => listed.has(ref)) ? moved : null;
+        },
+        Effect.orElseSucceed(() => null),
+      );
+
+      // Refs under `namespace` that contain any of `commits` and may have moved since the previous
+      // checkpoint. Only the oldest commits of the set are passed on, since a ref containing a
+      // descendant also contains its ancestors.
       const listRefsContaining = Effect.fn("GitVcsDriver.checkpoints.listRefsContaining")(
         function* (commits: ReadonlySet<string>, namespace: "refs/remotes" | "refs/heads") {
-          const roots = (yield* listLines(
-            ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
-            `${[...commits].join("\n")}\n`,
-          )).flatMap((line) => {
+          const [moved, lineage] = yield* Effect.all(
+            [
+              // From a local branch's reflog, only entries naming one of `commits` are used.
+              listMovedRefs(namespace, namespace === "refs/heads" ? commits : null),
+              commits.size === 1
+                ? Effect.succeed([...commits])
+                : listLines(
+                    ["rev-list", "--no-walk=unsorted", "--parents", "--stdin"],
+                    `${[...commits].join("\n")}\n`,
+                  ),
+            ],
+            { concurrency: 2 },
+          );
+          // for-each-ref takes an empty list of patterns to mean every ref.
+          if (moved?.length === 0) return { revisionArgs: [], refs: [] };
+          const roots = lineage.flatMap((line) => {
             const [commit = "", ...parents] = line.split(" ");
             return parents.some((parent) => commits.has(parent)) ? [] : [commit];
           });
@@ -4957,8 +5119,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 "for-each-ref",
                 "--format=%(refname)",
                 ...chunk.flatMap((commit) => ["--contains", commit]),
-                namespace,
+                moved === null ? namespace : "--stdin",
               ],
+              ...(moved === null ? {} : { stdin: `${moved.join("\n")}\n` }),
               maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
               outputMode: "error",
             }),

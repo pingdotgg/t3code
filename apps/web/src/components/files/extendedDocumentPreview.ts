@@ -34,6 +34,7 @@ import {
   notebookJsonText,
   notebookRecord as record,
 } from "@t3tools/client-runtime/notebook-images";
+import { notebookLanguages } from "@t3tools/client-runtime/notebook-languages";
 import { isSignedNumberDisplay } from "@t3tools/client-runtime/signed-number";
 import {
   archivePath,
@@ -940,21 +941,8 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const notebook = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
   if (notebook.nbformat !== 4 || !Array.isArray(notebook.cells) || notebook.cells.length > 500)
     throw new PreviewError({ code: "notebook-unsupported" });
-  const metadata = record(notebook.metadata);
-  const kernelspec = record(metadata.kernelspec);
-  const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
-    (value): value is string => typeof value === "string" && value !== "",
-  );
-  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
-  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
-  const language =
-    (
-      explicitLanguage ??
-      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
-    )
-      .replaceAll(/[^a-z\d+#-]/gi, "")
-      .slice(0, 40) || "text";
-  const cells: NotebookCell[] = notebook.cells.map((value) => {
+  const { language, cellLanguages } = notebookLanguages(notebook.metadata, notebook.cells);
+  const cells: NotebookCell[] = notebook.cells.map((value, index) => {
     const cell = record(value);
     // Count outputs as shown: consecutive stream records of one name join into one block.
     const groups = Array.from(
@@ -964,6 +952,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
     return {
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
+      language: cellLanguages[index],
       images:
         cell.cell_type === "markdown"
           ? notebookAttachedImages(cell.attachments, base64ImageFits)
@@ -977,8 +966,9 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         }
         const output = record(group.output);
         const data = record(output.data);
+        let oversizedImage = false;
         const image = notebookImage(data, base64ImageFits, () => {
-          throw new PreviewError({ code: "notebook-cell-too-large" });
+          oversizedImage = true;
         });
         if (image) {
           // This text is optional; when oversized, keep the image instead of failing the preview.
@@ -996,7 +986,10 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
           .trim()
           .replaceAll(/\p{Cs}/gu, "\ufffd");
         const text = notebookOutputText(output, data);
-        return svgFits(svg)
+        const hasSvg = svgFits(svg);
+        if (oversizedImage && !hasSvg && !text.trim())
+          throw new PreviewError({ code: "notebook-cell-too-large" });
+        return hasSvg
           ? {
               kind: "image" as const,
               text: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,

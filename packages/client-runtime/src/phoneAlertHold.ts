@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { msg } from "gt-i18n";
+import { type M, msg } from "gt-i18n";
 
 import type {
   EnvironmentConnectionPhase,
@@ -28,6 +28,7 @@ export const PHONE_ALERT_HOLD_DESCRIPTION = msg(
 export function phoneAlertHoldTargets<Environment extends PhoneAlertEnvironment>(
   environments: ReadonlyArray<Environment>,
   canWrite: (environmentId: EnvironmentId) => boolean,
+  resolve: M,
   publishingId: EnvironmentId | null = null,
 ): ReadonlyArray<SwitchTarget<Environment>> {
   return environments.flatMap((environment) => {
@@ -44,9 +45,10 @@ export function phoneAlertHoldTargets<Environment extends PhoneAlertEnvironment>
           settings: serverConfig.settings,
         },
       ],
-      "holdPhoneAlertsAtComputer",
+      ["holdPhoneAlertsAtComputer"],
       (settings) => settings.holdPhoneAlertsAtComputer,
       { checkouts: null, canWrite },
+      resolve,
     ).map((target) => ({ ...target, environment }));
   });
 }

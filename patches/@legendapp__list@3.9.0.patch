@@ -1,5 +1,5 @@
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5fbe30ec2f 100644
+index 785118ab1ac204e831ea6167331a6e8dbc34ed98..e1a07a1adba5f3446ada7392eb80f69e873c7d05 100644
 --- a/react-native.js
 +++ b/react-native.js
 @@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -35,7 +35,31 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5940,15 +5946,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -4493,7 +4499,10 @@ function findAvailableContainers(ctx, needNewContainers, startBuffered, endBuffe
+   const { containerItemMetadata, stickyContainerPool } = state;
+   const { data, getItemType } = state.props;
+   const hasItemTypes = !!getItemType;
+-  const shouldAvoidAssignedContainerReuse = state.props.recycleItems && !!state.props.positionComponentInternal;
++  // T3 patch: upstream never reuses an animated container, so every scrolled row mounted another one.
++  // Reuse them in vertical lists, except for a row this pass is about to animate out of the buffer.
++  const shouldAvoidAssignedContainerReuse = state.props.recycleItems && !!state.props.positionComponentInternal && (state.props.horizontal || !state.scrollingTo && !peek$(ctx, "isScrollActive"));
++  const willAnimate = (containerIndex, index) => state.props.horizontal || (state.positions[index] || 0) - (peek$(ctx, "scrollAdjustPending") || 0) !== peek$(ctx, `containerPosition${containerIndex}`);
+   const pendingRemovalSet = pendingRemoval.length > 0 ? new Set(pendingRemoval) : void 0;
+   const focusedContainerIndex = Platform.OS === "web" ? getFocusedContainerIndex(ctx) : void 0;
+   const requests = new Array(numNeeded);
+@@ -4531,9 +4540,9 @@ function findAvailableContainers(ctx, needNewContainers, startBuffered, endBuffe
+         containerIndex,
+         distance: isPendingRemoval || !state.props.recycleItems ? Number.POSITIVE_INFINITY : 0
+       });
+-    } else if (!shouldAvoidAssignedContainerReuse) {
++    } else {
+       const index = state.indexByKey.get(key);
+-      if (index !== void 0 && (index < startBuffered || index > endBuffered)) {
++      if (index !== void 0 && (index < startBuffered || index > endBuffered) && !(shouldAvoidAssignedContainerReuse && willAnimate(containerIndex, index))) {
+         const distance = index < startBuffered ? startBuffered - index : index - endBuffered;
+         normalCandidates.push({ containerIndex, distance });
+       }
+@@ -5940,15 +5949,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -69,7 +93,18 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7486,6 +7506,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -6767,7 +6790,9 @@ var ContainersLayer = typedMemo(function ContainersLayer2({
+       }
+     }
+   }
+-  const layer = renderRows && /* @__PURE__ */ React2__namespace.createElement(ReactNative.Animated.View, { pointerEvents: isVisible ? void 0 : "none", style }, /* @__PURE__ */ React2__namespace.createElement(ContainerLayoutCoordinator, null, children));
++  // T3 patch: keep this layer as a native view so a row's native origin equals its list position.
++  const pinsLayer = !horizontal && !!ctx.state.props.recycleItems && !!ctx.state.props.positionComponentInternal;
++  const layer = renderRows && /* @__PURE__ */ React2__namespace.createElement(ReactNative.Animated.View, { collapsable: pinsLayer ? false : void 0, pointerEvents: isVisible ? void 0 : "none", style }, /* @__PURE__ */ React2__namespace.createElement(ContainerLayoutCoordinator, null, children));
+   const ContentExtent = isFabric && !horizontal ? ctx.state.props.contentExtentComponentInternal : void 0;
+   if (ContentExtent) {
+     const rowsExtent = renderRows ? Math.max(0, (minSize != null ? minSize : 0) - gapY) : 0;
+@@ -7486,6 +7511,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -80,7 +115,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7804,6 +7828,13 @@ var ScrollAdjustHandler = class {
+@@ -7804,6 +7833,13 @@ var ScrollAdjustHandler = class {
      if (PlatformAdjustBreaksScroll && (scrollingTo == null ? void 0 : scrollingTo.animated) && !scrollingTo.isInitialScroll) {
        this.pendingAdjust += add;
        set$(this.ctx, "scrollAdjustPending", this.pendingAdjust);
@@ -94,7 +129,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
      } else {
        this.appliedAdjust += add;
        if (Platform.OS === "web") this.webAdjustSignal = this.appliedAdjust;
-@@ -8288,7 +8319,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8288,7 +8324,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -107,7 +142,7 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..46448e90593f6433bdb5dea4082bbe5f
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095caf9dc33 100644
+index 8aae009e1fcd890150e5f216c488ef8ee1747940..b8ecf1ed9ad8d513eb1018d467b445c1513bf602 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
 @@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
@@ -143,7 +178,31 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      const size = knownSize !== void 0 ? knownSize : getItemSize(ctx, id, i, data[i], useAverageSize, preferCachedSize, notifyTotalSizeWhileCachingSizes);
      if (IS_DEV && needsIndexByKey) {
        if (indexByKeyForChecking.has(id)) {
-@@ -5919,15 +5925,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
+@@ -4472,7 +4478,10 @@ function findAvailableContainers(ctx, needNewContainers, startBuffered, endBuffe
+   const { containerItemMetadata, stickyContainerPool } = state;
+   const { data, getItemType } = state.props;
+   const hasItemTypes = !!getItemType;
+-  const shouldAvoidAssignedContainerReuse = state.props.recycleItems && !!state.props.positionComponentInternal;
++  // T3 patch: upstream never reuses an animated container, so every scrolled row mounted another one.
++  // Reuse them in vertical lists, except for a row this pass is about to animate out of the buffer.
++  const shouldAvoidAssignedContainerReuse = state.props.recycleItems && !!state.props.positionComponentInternal && (state.props.horizontal || !state.scrollingTo && !peek$(ctx, "isScrollActive"));
++  const willAnimate = (containerIndex, index) => state.props.horizontal || (state.positions[index] || 0) - (peek$(ctx, "scrollAdjustPending") || 0) !== peek$(ctx, `containerPosition${containerIndex}`);
+   const pendingRemovalSet = pendingRemoval.length > 0 ? new Set(pendingRemoval) : void 0;
+   const focusedContainerIndex = Platform.OS === "web" ? getFocusedContainerIndex(ctx) : void 0;
+   const requests = new Array(numNeeded);
+@@ -4510,9 +4519,9 @@ function findAvailableContainers(ctx, needNewContainers, startBuffered, endBuffe
+         containerIndex,
+         distance: isPendingRemoval || !state.props.recycleItems ? Number.POSITIVE_INFINITY : 0
+       });
+-    } else if (!shouldAvoidAssignedContainerReuse) {
++    } else {
+       const index = state.indexByKey.get(key);
+-      if (index !== void 0 && (index < startBuffered || index > endBuffered)) {
++      if (index !== void 0 && (index < startBuffered || index > endBuffered) && !(shouldAvoidAssignedContainerReuse && willAnimate(containerIndex, index))) {
+         const distance = index < startBuffered ? startBuffered - index : index - endBuffered;
+         normalCandidates.push({ containerIndex, distance });
+       }
+@@ -5919,15 +5928,29 @@ var ContainerLayoutCoordinator = typedMemo(function ContainerLayoutCoordinatorCo
  }) {
    const ctx = useStateContext();
    const [containerLayoutEpoch] = useArr$(["containerLayoutEpoch"]);
@@ -177,7 +236,18 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      }
    }, [ctx, containerLayoutEpoch]);
    return children;
-@@ -7465,6 +7485,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
+@@ -6746,7 +6769,9 @@ var ContainersLayer = typedMemo(function ContainersLayer2({
+       }
+     }
+   }
+-  const layer = renderRows && /* @__PURE__ */ React2.createElement(Animated.View, { pointerEvents: isVisible ? void 0 : "none", style }, /* @__PURE__ */ React2.createElement(ContainerLayoutCoordinator, null, children));
++  // T3 patch: keep this layer as a native view so a row's native origin equals its list position.
++  const pinsLayer = !horizontal && !!ctx.state.props.recycleItems && !!ctx.state.props.positionComponentInternal;
++  const layer = renderRows && /* @__PURE__ */ React2.createElement(Animated.View, { collapsable: pinsLayer ? false : void 0, pointerEvents: isVisible ? void 0 : "none", style }, /* @__PURE__ */ React2.createElement(ContainerLayoutCoordinator, null, children));
+   const ContentExtent = isFabric && !horizontal ? ctx.state.props.contentExtentComponentInternal : void 0;
+   if (ContentExtent) {
+     const rowsExtent = renderRows ? Math.max(0, (minSize != null ? minSize : 0) - gapY) : 0;
+@@ -7465,6 +7490,10 @@ function handleLayout(ctx, layoutParam, setCanRender) {
      if (state) {
        const crossAxisPadding = state.props.horizontal ? (state.props.stylePaddingTop || 0) + (state.props.stylePaddingBottom || 0) : (state.props.stylePaddingLeft || 0) + (state.props.stylePaddingRight || 0);
        state.needsOtherAxisSize = otherAxisSize - crossAxisPadding < 10;
@@ -188,7 +258,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      }
      if (IS_DEV && measuredLength === 0) {
        warnDevOnce(
-@@ -7783,6 +7807,13 @@ var ScrollAdjustHandler = class {
+@@ -7783,6 +7812,13 @@ var ScrollAdjustHandler = class {
      if (PlatformAdjustBreaksScroll && (scrollingTo == null ? void 0 : scrollingTo.animated) && !scrollingTo.isInitialScroll) {
        this.pendingAdjust += add;
        set$(this.ctx, "scrollAdjustPending", this.pendingAdjust);
@@ -202,7 +272,7 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..a8df98fd493e33f2ab5cc86ee7052095
      } else {
        this.appliedAdjust += add;
        if (Platform.OS === "web") this.webAdjustSignal = this.appliedAdjust;
-@@ -8267,7 +8298,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -8267,7 +8303,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -1332,3 +1402,159 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..855072c7bd89accdfe76684d72268005
          scroll: 0,
          scrollAdjustHandler: new ScrollAdjustHandler(ctx),
          scrollForNextCalculateItemsInView: void 0,
+diff --git a/reanimated.js b/reanimated.js
+index 93312d62a72c3f45d7a2f6ef366ed534e8e65bd6..01bf49987fe5c9ef42120b38b747e4dbe348b69c 100644
+--- a/reanimated.js
++++ b/reanimated.js
+@@ -110,6 +110,50 @@ var ReanimatedPositionViewSticky = typedMemo(function ReanimatedPositionViewStic
+   );
+   return /* @__PURE__ */ React__namespace.createElement(Reanimated__default.default.View, { ref: refView, style: viewStyle, ...rest }, /* @__PURE__ */ React__namespace.createElement(StickyOverlay, { stickyHeaderConfig }), children);
+ });
++// T3 patch: Reanimated can merge a jump with the move right after it, and retargets a running transition
++// even after `layout` is removed. Both make a reused row fly in from its previous item.
++function snapTransition(values) {
++  "worklet";
++  const frame = { originX: values.targetOriginX, originY: values.targetOriginY, width: values.targetWidth, height: values.targetHeight };
++  return { initialValues: frame, animations: { ...frame } };
++}
++// Animates only inside [low, high], the span the row has covered since its last jump to `anchor`.
++function guardTransition(transition, anchor, low, high) {
++  return (values) => {
++    "worklet";
++    const from = values.currentOriginY;
++    const to = values.targetOriginY;
++    if (to < low - 1 || to > high + 1) return snapTransition(values);
++    return transition(from < low - 1 || from > high + 1 ? { ...values, currentOriginY: anchor, currentGlobalOriginY: anchor } : values);
++  };
++}
++function nextGuardedTransition(span, transition, itemKey, position, skip) {
++  const now = Date.now();
++  const keepsItem = span.itemKey === itemKey && span.position !== POSITION_OUT_OF_VIEW && position !== POSITION_OUT_OF_VIEW;
++  span.itemKey = itemKey;
++  // A scroll adjustment often lands just after a slide starts. Like Reanimated on its own, carry that slide on.
++  const carriesOn = keepsItem && now < span.slideUntil;
++  if (!keepsItem || skip && !carriesOn) {
++    span.anchor = span.low = span.high = position;
++    span.slideUntil = 0;
++    // A transition that may still run has to be replaced, or Reanimated retargets it to the new position.
++    span.layout = now < span.busyUntil ? snapTransition : void 0;
++  } else if (span.position !== position) {
++    if (span.source !== transition) {
++      span.source = transition;
++      span.transition = typeof transition.build === "function" ? transition.build() : transition;
++      span.duration = (transition.getDuration && transition.getDuration()) || 300;
++      span.hold = Math.max(1000, 2 * span.duration);
++    }
++    span.low = Math.min(span.low, position);
++    span.high = Math.max(span.high, position);
++    span.slideUntil = now + span.duration;
++    span.busyUntil = now + span.hold;
++    span.layout = guardTransition(span.transition, span.anchor, span.low, span.high);
++  }
++  span.position = position;
++  return span.layout;
++}
+ var ReanimatedPositionView = typedMemo(function ReanimatedPositionViewComponent(props) {
+   const ctx = useStateContext();
+   const { id, horizontal, style, refView, children, layoutTransition, ...rest } = props;
+@@ -133,6 +177,13 @@ var ReanimatedPositionView = typedMemo(function ReanimatedPositionViewComponent(
+   const wasAdjusted = previousAdjustment.current !== ctx.state.layoutAdjustmentEpoch;
+   previousAdjustment.current = ctx.state.layoutAdjustmentEpoch;
+   const shouldSkipLayoutTransition = wasAdjusted || isScrollActive || !!ctx.state.scrollingTo;
++  let layout = shouldSkipTransitionForRecycleReuse || shouldSkipLayoutTransition ? void 0 : layoutTransition;
++  const spanRef = React__namespace.useRef(null);
++  if (layoutTransition && ctx.state.props.recycleItems && !horizontal) {
++    const key = peek$(ctx, `containerItemKey${id}`);
++    const span = spanRef.current || (spanRef.current = { itemKey: key, position: positionValue, anchor: positionValue, low: positionValue, high: positionValue, slideUntil: 0, busyUntil: 0 });
++    layout = nextGuardedTransition(span, layoutTransition, key, positionValue, !layout);
++  }
+   const viewStyle = React__namespace.useMemo(
+     () => [style, horizontal ? { left: positionValue } : { top: positionValue }, !layoutReady && { opacity: 0 }],
+     [horizontal, layoutReady, positionValue, style]
+@@ -140,7 +191,7 @@ var ReanimatedPositionView = typedMemo(function ReanimatedPositionViewComponent(
+   return /* @__PURE__ */ React__namespace.createElement(
+     Reanimated__default.default.View,
+     {
+-      layout: shouldSkipTransitionForRecycleReuse || shouldSkipLayoutTransition ? void 0 : layoutTransition,
++      layout,
+       ref: refView,
+       style: viewStyle,
+       ...rest,
+diff --git a/reanimated.mjs b/reanimated.mjs
+index cfab21066c2637479a6405c06b8fc18a915f8298..1f66e9934475f428ac1e23d5a994712dbf05661a 100644
+--- a/reanimated.mjs
++++ b/reanimated.mjs
+@@ -86,6 +86,50 @@ var ReanimatedPositionViewSticky = typedMemo(function ReanimatedPositionViewStic
+   );
+   return /* @__PURE__ */ React.createElement(Reanimated.View, { ref: refView, style: viewStyle, ...rest }, /* @__PURE__ */ React.createElement(StickyOverlay, { stickyHeaderConfig }), children);
+ });
++// T3 patch: Reanimated can merge a jump with the move right after it, and retargets a running transition
++// even after `layout` is removed. Both make a reused row fly in from its previous item.
++function snapTransition(values) {
++  "worklet";
++  const frame = { originX: values.targetOriginX, originY: values.targetOriginY, width: values.targetWidth, height: values.targetHeight };
++  return { initialValues: frame, animations: { ...frame } };
++}
++// Animates only inside [low, high], the span the row has covered since its last jump to `anchor`.
++function guardTransition(transition, anchor, low, high) {
++  return (values) => {
++    "worklet";
++    const from = values.currentOriginY;
++    const to = values.targetOriginY;
++    if (to < low - 1 || to > high + 1) return snapTransition(values);
++    return transition(from < low - 1 || from > high + 1 ? { ...values, currentOriginY: anchor, currentGlobalOriginY: anchor } : values);
++  };
++}
++function nextGuardedTransition(span, transition, itemKey, position, skip) {
++  const now = Date.now();
++  const keepsItem = span.itemKey === itemKey && span.position !== POSITION_OUT_OF_VIEW && position !== POSITION_OUT_OF_VIEW;
++  span.itemKey = itemKey;
++  // A scroll adjustment often lands just after a slide starts. Like Reanimated on its own, carry that slide on.
++  const carriesOn = keepsItem && now < span.slideUntil;
++  if (!keepsItem || skip && !carriesOn) {
++    span.anchor = span.low = span.high = position;
++    span.slideUntil = 0;
++    // A transition that may still run has to be replaced, or Reanimated retargets it to the new position.
++    span.layout = now < span.busyUntil ? snapTransition : void 0;
++  } else if (span.position !== position) {
++    if (span.source !== transition) {
++      span.source = transition;
++      span.transition = typeof transition.build === "function" ? transition.build() : transition;
++      span.duration = (transition.getDuration && transition.getDuration()) || 300;
++      span.hold = Math.max(1000, 2 * span.duration);
++    }
++    span.low = Math.min(span.low, position);
++    span.high = Math.max(span.high, position);
++    span.slideUntil = now + span.duration;
++    span.busyUntil = now + span.hold;
++    span.layout = guardTransition(span.transition, span.anchor, span.low, span.high);
++  }
++  span.position = position;
++  return span.layout;
++}
+ var ReanimatedPositionView = typedMemo(function ReanimatedPositionViewComponent(props) {
+   const ctx = useStateContext();
+   const { id, horizontal, style, refView, children, layoutTransition, ...rest } = props;
+@@ -109,6 +153,13 @@ var ReanimatedPositionView = typedMemo(function ReanimatedPositionViewComponent(
+   const wasAdjusted = previousAdjustment.current !== ctx.state.layoutAdjustmentEpoch;
+   previousAdjustment.current = ctx.state.layoutAdjustmentEpoch;
+   const shouldSkipLayoutTransition = wasAdjusted || isScrollActive || !!ctx.state.scrollingTo;
++  let layout = shouldSkipTransitionForRecycleReuse || shouldSkipLayoutTransition ? void 0 : layoutTransition;
++  const spanRef = React.useRef(null);
++  if (layoutTransition && ctx.state.props.recycleItems && !horizontal) {
++    const key = peek$(ctx, `containerItemKey${id}`);
++    const span = spanRef.current || (spanRef.current = { itemKey: key, position: positionValue, anchor: positionValue, low: positionValue, high: positionValue, slideUntil: 0, busyUntil: 0 });
++    layout = nextGuardedTransition(span, layoutTransition, key, positionValue, !layout);
++  }
+   const viewStyle = React.useMemo(
+     () => [style, horizontal ? { left: positionValue } : { top: positionValue }, !layoutReady && { opacity: 0 }],
+     [horizontal, layoutReady, positionValue, style]
+@@ -116,7 +167,7 @@ var ReanimatedPositionView = typedMemo(function ReanimatedPositionViewComponent(
+   return /* @__PURE__ */ React.createElement(
+     Reanimated.View,
+     {
+-      layout: shouldSkipTransitionForRecycleReuse || shouldSkipLayoutTransition ? void 0 : layoutTransition,
++      layout,
+       ref: refView,
+       style: viewStyle,
+       ...rest,

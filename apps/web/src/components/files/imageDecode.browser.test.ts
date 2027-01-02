@@ -378,3 +378,29 @@ it("keeps exact pixels when decoding opaque 8-bit RGB and grayscale TIFFs", asyn
     expect(pixels, testCase.name).toEqual(testCase.expected);
   }
 });
+
+it("decodes an LZW TIFF that ends as its codes widen and rejects one missing a pixel", async () => {
+  const samples = Array.from({ length: 766 }, (_, x) => (x * 7) % 256);
+  // Codes widen to 10 bits after pixel 254 and to 11 after pixel 766; this end code stays at 10.
+  const packed = [256, ...samples, 257]
+    .map((code, index) => code.toString(2).padStart(index < 255 ? 9 : 10, "0"))
+    .join("");
+  const strip = packed.match(/.{1,8}/g)!.map((byte) => Number.parseInt(byte.padEnd(8, "0"), 2));
+  const decodeRow = async (width: number) => {
+    const bytes = samplesTiff(width, 1, 1, strip);
+    const compressionValue = 10 + 3 * 12 + 8;
+    new DataView(bytes).setUint16(compressionValue, 5, true);
+    const src = URL.createObjectURL(new Blob([bytes]));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    return await decodeImagePreview(src, false, new AbortController().signal);
+  };
+
+  const bitmap = await createImageBitmap(await decodeRow(766));
+  const context = new OffscreenCanvas(766, 1).getContext("2d")!;
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const { data } = context.getImageData(0, 0, 766, 1);
+  expect(Array.from(data.filter((_, index) => index % 4 === 0))).toEqual(samples);
+
+  await expect(decodeRow(767)).rejects.toThrow(/TIFF strip\.$/);
+});

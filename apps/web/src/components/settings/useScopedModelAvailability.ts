@@ -21,7 +21,7 @@ import {
   readEnvironmentProviders,
   useEnvironmentProvidersIgnoringCheckedAt,
 } from "../../state/environments";
-import type { ScopedSettingsTarget } from "./scopedSettings";
+import type { ScopedSettingsTarget } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 export function useScopedModelMixed(key: ScopedModelKey): boolean {

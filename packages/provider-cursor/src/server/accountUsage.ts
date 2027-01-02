@@ -82,6 +82,40 @@ const pageRequestBody = (
 
 const billedEventIdentity = (...fields: readonly unknown[]) => JSON.stringify(fields);
 
+/**
+ * The unfiltered query can repeat events that a team query also returns. Each team record
+ * replaces at most one matching account record, so repeated identical events keep their count.
+ * Records keep their original dedupe keys.
+ */
+function mergeAccountAndTeamRecords(
+  accountRecords: readonly UsageRecord[],
+  teamRecords: readonly UsageRecord[],
+) {
+  if (accountRecords.length === 0 || teamRecords.length === 0)
+    return [...accountRecords, ...teamRecords];
+  const identity = (record: UsageRecord) =>
+    billedEventIdentity(
+      record.timestampMs,
+      record.model,
+      record.sessionId,
+      record.totals,
+      record.reportedCostUsd,
+    );
+  const teamCopies = new Map<string, number>();
+  for (const record of teamRecords) {
+    const key = identity(record);
+    teamCopies.set(key, (teamCopies.get(key) ?? 0) + 1);
+  }
+  const accountOnly = accountRecords.filter((record) => {
+    const key = identity(record);
+    const copies = teamCopies.get(key) ?? 0;
+    if (copies === 0) return true;
+    teamCopies.set(key, copies - 1);
+    return false;
+  });
+  return [...accountOnly, ...teamRecords];
+}
+
 const textEncoder = new TextEncoder();
 
 function canonicalJson(value: unknown): string {
@@ -106,6 +140,9 @@ function boundaryOverlap(previous: readonly string[], current: readonly string[]
   }
   return lengths.at(-1) ?? 0;
 }
+
+// GetTeams can list teams whose own-user history the signed-in user may not read.
+const TEAM_DENIALS = ["User is not a member of this team", "User not authorized for this team"];
 
 /** Never forward the access token through a redirect. */
 const NO_REDIRECT: RequestInit = { redirect: "error" };
@@ -192,7 +229,8 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
       const { accessToken, teamIds, userId } = session;
       accountKey = session.accountKey;
       const pageSlots = yield* Semaphore.make(6);
-      // Omitting teamId returns personal history; team history also needs the current user filter.
+      // Omitting teamId returns account history, which can include team events.
+      // Team history also needs the current user filter.
       const readScope = Effect.fn("CursorAccountUsage.readScope")(function* (teamId?: number) {
         const pageRequest = HttpClientRequest.post(
           `${DEFAULT_CURSOR_API_ENDPOINT}/aiserver.v1.DashboardService/GetFilteredUsageEvents`,
@@ -235,6 +273,11 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
                 ),
               );
             if (response.status === 401 || response.status === 403) {
+              // A denied team reads as empty. Any other rejection is a rejected sign-in.
+              if (teamId !== undefined && page === 1) {
+                const denial = object(yield* response.json.pipe(Effect.orElseSucceed(() => null)));
+                if (TEAM_DENIALS.some((message) => message === denial.message)) return [];
+              }
               yield* Cache.invalidate(sessions, credentialSource.apiKey);
               return {
                 accountKey,
@@ -440,9 +483,13 @@ export const makeCursorAccountUsageReader = Effect.gen(function* () {
       );
       const failure = results.find((result) => result.error !== null);
       if (failure !== undefined) return failure;
+      const [account, ...teams] = results;
       return {
         accountKey,
-        records: results.flatMap((result) => result.records),
+        records: mergeAccountAndTeamRecords(
+          account?.records ?? [],
+          teams.flatMap((result) => result.records),
+        ),
         missing: false,
         error: null,
       } satisfies CursorAccountUsageReadResult;
