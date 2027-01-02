@@ -3251,6 +3251,18 @@ it.layer(
       process.emitData("done");
       recovered.push(...(yield* pullUntil(web, isOutput("done"))));
       expect(recovered.some(isOutput(query))).toBe(resent);
+      if (!resent) return;
+
+      // Web answers the resent query first, so the phone's answer is a duplicate.
+      const before = process.writes.length;
+      const { threadId, terminalId } = write;
+      const reply = "\u001b]11;rgb:0000/0000/0000\u001b\\";
+      yield* manager.write({ threadId, terminalId, data: reply, reply: true }, "web");
+      yield* manager.write(
+        { threadId, terminalId, data: reply, replyUnlessAnswered: true },
+        "mobile",
+      );
+      expect(process.writes.slice(before)).toEqual([reply]);
     }),
   );
 

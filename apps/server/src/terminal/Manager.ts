@@ -800,7 +800,7 @@ function cursorPositionReport(session: TerminalSessionState): string | null {
 interface DeliveredOutput {
   readonly sequence: number;
   readonly generation: string | null;
-  /** Its last snapshot, which carries no queries, so it answers only later ones. */
+  /** The snapshot it attached with, which carries no queries, so it answers only later ones. */
   readonly since: number;
 }
 
@@ -822,6 +822,25 @@ function omittedQueriesFor(
     .filter((query) => query.sequence > delivered.sequence && query.sequence <= through)
     .map((query) => query.data)
     .join("");
+}
+
+/** A viewer never answers the queries a resync skips, so they must not claim its later replies. */
+function skipUnsentQueries(
+  session: TerminalSessionState,
+  viewerId: string,
+  delivered: DeliveredOutput,
+  through: number,
+) {
+  for (const { sequence, repliedBy } of session.sharedQueries) {
+    if (
+      sequence > delivered.sequence &&
+      sequence <= through &&
+      !repliedBy.includes(viewerId) &&
+      !session.omittedQueries.some((query) => query.sequence === sequence)
+    ) {
+      repliedBy.push(viewerId);
+    }
+  }
 }
 
 function terminalActivityMark(session: TerminalSessionState): number {
@@ -1848,7 +1867,8 @@ const UNKEPT_SEQUENCE_START = /\u001b(?!\[[\x20-\x3f]*[\x40-\x7e](?<![nRcpyqu]))
 const MAX_HELD_SEQUENCE_LENGTH = DEFAULT_MAX_TERMINAL_BUFFER_BYTES;
 // ESC and four intermediates: libghostty ignores every intermediate past the fourth.
 const MAX_HELD_ESCAPE_LENGTH = 5;
-const MAX_SHARED_QUERIES = 128;
+// A program that reads the whole palette asks 256 times at once.
+const MAX_SHARED_QUERIES = 1024;
 const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const CURSOR_QUERY = "\u001b[6n";
 // Leads the held text of a string or CSI that outgrew its limit and stays out of history. Only its
@@ -4668,6 +4688,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     rawListener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
     delivered?: DeliveredOutput,
+    viewerId?: string,
   ) => {
     const { maxHistoryBytes, supportsSnapshotSequenceState } = input;
     const listener =
@@ -4750,6 +4771,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         Option.isSome(session) && initialSnapshot !== null
           ? omittedQueriesFor(session.value, delivered, initialSnapshot)
           : "";
+      if (Option.isSome(session) && delivered && viewerId !== undefined) {
+        skipUnsentQueries(session.value, viewerId, delivered, initialSnapshot?.sequence ?? 0);
+      }
       if (missed.length > 0) {
         yield* listener({
           type: "output",
@@ -4853,6 +4877,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
     delivered?: DeliveredOutput,
+    viewerId?: string,
   ) =>
     streamSession(
       input,
@@ -4866,6 +4891,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       listener,
       registerCleanup,
       delivered,
+      viewerId,
     );
 
   const resyncStream: TerminalManager["Service"]["resyncStream"] = (
@@ -4919,7 +4945,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           next !== undefined &&
           delivered !== undefined &&
           (delivered.generation === null || delivered.generation === next.generation);
-        if (resends) snapshotted = next;
+        if (resends) snapshotted = { ...next, since: delivered!.since };
         else delivered = next;
       } else if (event.type === "cleared" && event.sequence !== undefined) {
         delivered = {
@@ -4952,7 +4978,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             (listener, registerCleanup) =>
               Effect.suspend(() => {
                 setBehind(false);
-                return resyncSession(input, listener, stopsBehind(registerCleanup), delivered);
+                return resyncSession(
+                  input,
+                  listener,
+                  stopsBehind(registerCleanup),
+                  delivered,
+                  viewerId,
+                );
               }),
           ).pipe(
             Stream.map((event) => {
