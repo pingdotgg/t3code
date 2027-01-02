@@ -8,6 +8,7 @@ import { msg } from "gt-i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { MessageResolver } from "../../../i18n/messages.ts";
+import { useIsFocused } from "../../../lib/screenState.ts";
 import { commandError, formatQueryError, pullRequests } from "../../../state/forge.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
 import { serverEnvironment } from "../../../state/server.ts";
@@ -48,9 +49,12 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
   const pending = useRef(false);
   const running = starting || reviewGuideState(data).running;
 
+  const focused = useIsFocused();
+  const onScreen = visible && focused;
+
   // Polls the server while the guide is on screen and an agent is writing it.
   useEffect(() => {
-    if (!enabled || !visible) return;
+    if (!enabled || !onScreen) return;
     appAtomRegistry.refresh(guideAtom);
     if (!running) return;
     const timer = setInterval(() => {
@@ -59,7 +63,7 @@ export function useReviewGuide(params: PullRequestParams, visible = true) {
       appAtomRegistry.refresh(guideAtom);
     }, POLL_MS);
     return () => clearInterval(timer);
-  }, [enabled, visible, running, guideAtom]);
+  }, [enabled, onScreen, running, guideAtom]);
 
   const write = useCallback(async () => {
     if (!enabled || !canWrite || running || pending.current) return;

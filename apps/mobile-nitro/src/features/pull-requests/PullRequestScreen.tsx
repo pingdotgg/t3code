@@ -75,6 +75,7 @@ import {
   useOptionalSplitView,
 } from "../../navigation/splitView.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -884,7 +885,9 @@ export function PullRequestScreen() {
   const viewed = usePullRequestFilesViewed(params, pr);
 
   // Live checks poll on their own clock while the pull request is open and on screen.
-  const pollChecks = liveChecksSupported && connected && pr?.state === "open" && checks !== null;
+  const focused = useIsFocused();
+  const pollChecks =
+    focused && liveChecksSupported && connected && pr?.state === "open" && checks !== null;
   const pollMs = pullRequestChecksRefreshIntervalMs(pr?.checks ?? []);
   useEffect(() => {
     if (!pollChecks) return;
