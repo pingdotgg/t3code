@@ -1027,11 +1027,23 @@ it.effect("hands a worktree created ahead to the next thread, or deletes it", ()
 it.effect("starts a worktree from a branch that shares its name with a tag", () =>
   Effect.scoped(
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const cwd = yield* makeTmpDir();
       const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* writeTextFile(cwd, "t3.json", `{ "worktreeSparsePatternsPath": "./missing.txt" }`);
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "tag sparse config"]);
       yield* git(cwd, ["switch", "-c", "release"]);
-      yield* git(cwd, ["commit", "--allow-empty", "-m", "release work"]);
+      yield* writeTextFile(cwd, "assets/large.bin", "large\n");
+      yield* writeTextFile(
+        cwd,
+        "t3.json",
+        `{ "worktreeSparsePatternsPath": "./sparse-patterns.txt" }`,
+      );
+      yield* writeTextFile(cwd, "sparse-patterns.txt", "/*\n!/assets/\n");
+      yield* git(cwd, ["add", "."]);
+      yield* git(cwd, ["commit", "-m", "release work"]);
       yield* git(cwd, ["switch", initialBranch]);
       yield* git(cwd, ["tag", "release", initialBranch]);
       const driver = yield* GitVcsDriver.GitVcsDriver;
@@ -1050,6 +1062,8 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
         yield* git(cwd, ["rev-parse", "refs/heads/release"]),
       );
       assert.equal(yield* driver.readBranchBase(cwd, "feature"), "release");
+      assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "sparse-patterns.txt")));
+      assert.isFalse(yield* fileSystem.exists(path.join(worktreePath, "assets", "large.bin")));
     }),
   ).pipe(Effect.provide(layerTest)),
 );
