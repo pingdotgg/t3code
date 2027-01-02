@@ -191,6 +191,9 @@ const stillFenced = (threadId: ThreadId) =>
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
 
+const NOT_A_GIT_REPOSITORY =
+  "This thread's folder is not a Git repository with a commit, so it cannot move.";
+
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
@@ -1391,6 +1394,24 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  const folderPacking = Effect.fn("ThreadHandoff.folderPacking")(function* (
+    thread: Pick<OrchestrationV2AppThread, "projectId" | "worktreePath">,
+  ) {
+    const cwd =
+      thread.worktreePath ??
+      (yield* projects.getById(thread.projectId).pipe(
+        Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+        Effect.orElseSucceed(() => undefined),
+      ));
+    // The move would refuse it once accepted, so no destination is offered.
+    const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
+    const scratch =
+      notGit &&
+      thread.worktreePath !== null &&
+      (yield* managedFolders.isScratchProject(thread.projectId));
+    return { notGit, scratch } as const;
+  });
+
   const options: ThreadHandoff["Service"]["options"] = Effect.fn("ThreadHandoff.options")(
     function* (threadId) {
       const records = yield* threads.getThreadRecords(threadId, []).pipe(
@@ -1408,18 +1429,7 @@ const make = Effect.gen(function* () {
           (cause) => new ThreadHandoffError({ reason: "failed", message: cause.message, cause }),
         ),
       );
-      const cwd =
-        records.thread.worktreePath ??
-        (yield* projects.getById(records.thread.projectId).pipe(
-          Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
-          Effect.orElseSucceed(() => undefined),
-        ));
-      // The move would refuse it once accepted, so no destination is offered.
-      const notGit = cwd !== undefined && !(yield* git.canPack(cwd));
-      const scratch =
-        notGit &&
-        records.thread.worktreePath !== null &&
-        (yield* managedFolders.isScratchProject(records.thread.projectId));
+      const { notGit, scratch } = yield* folderPacking(records.thread);
       const options = yield* Effect.forEach(
         listed,
         (link) =>
@@ -1442,8 +1452,7 @@ const make = Effect.gen(function* () {
               return {
                 ...destination,
                 projectId: null,
-                reason:
-                  "This thread's folder is not a Git repository with a commit, so it cannot move.",
+                reason: NOT_A_GIT_REPOSITORY,
               };
             }
             return yield* inspectRemoteProject(
@@ -1579,6 +1588,13 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "Asking to move a thread requires an active run of that thread's own agent.",
+        });
+      }
+      const { notGit, scratch } = yield* folderPacking(thread);
+      if (notGit && !scratch) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: NOT_A_GIT_REPOSITORY,
         });
       }
       const suggested =
