@@ -7,6 +7,7 @@ import {
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderRetry,
   type OrchestrationV2ProviderSession,
+  type OrchestrationV2PendingBackgroundTask,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
@@ -301,6 +302,11 @@ interface ThreadState {
   readonly notices: Array<SideProblem>;
   taskRevision: number;
   readonly shells: Map<string, BackgroundShell>;
+  /**
+   * Background agents that ended while no turn ran. Copilot answers each in a turn of its own,
+   * which the thread still owes until that turn starts or Copilot goes idle without one.
+   */
+  readonly owedWakes: Map<string, OrchestrationV2PendingBackgroundTask>;
   /** Keeps its report time, so a turn that republishes it does not pass it off as new. */
   context:
     | { readonly usedTokens: number; readonly maxTokens: number; readonly updatedAt: string }
@@ -712,6 +718,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const isBusy = (state: ThreadState) =>
         state.turn !== null ||
         state.wake !== null ||
+        state.owedWakes.size > 0 ||
         state.shells.size > 0 ||
         hasRunningAgents(state);
 
@@ -737,15 +744,18 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
       const publishThread = Effect.fnUntraced(function* (state: ThreadState) {
         state.providerThread = {
           ...state.providerThread,
-          pendingBackgroundTasks: [...state.shells].map(([taskId, shell]) => ({
-            taskId,
-            ...pendingItem(taskId),
-            kind: "command" as const,
-            command: shell.command,
-            ...(shell.description.trim().length === 0 ? {} : { description: shell.description }),
-            ...(shell.awaited ? { awaited: true as const } : {}),
-            ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
-          })),
+          pendingBackgroundTasks: [
+            ...[...state.shells].map(([taskId, shell]) => ({
+              taskId,
+              ...pendingItem(taskId),
+              kind: "command" as const,
+              command: shell.command,
+              ...(shell.description.trim().length === 0 ? {} : { description: shell.description }),
+              ...(shell.awaited ? { awaited: true as const } : {}),
+              ...(shell.needsUserAction ? { needsUserAction: true as const } : {}),
+            })),
+            ...state.owedWakes.values(),
+          ],
           updatedAt: yield* DateTime.now,
         };
         yield* emit({
@@ -908,11 +918,30 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         agent: CopilotSubagent,
         status: "completed" | "cancelled" | "interrupted" | "failed",
         failure?: string,
+        /** Copilot ended it, so Copilot will answer it. */
+        reported = false,
       ) {
         state.agents.delete(agent.agentId);
         state.finishedAgents.set(agent.agentId, agent);
         yield* cancelRequests((pending) => pending.agent === agent);
+        // Before the agent's outcome, so a delegated task waits for the turn that answers it.
+        if (reported && agent.background && state.turn === null) {
+          state.owedWakes.set(agent.agentId, {
+            taskId: agent.agentId,
+            kind: "background_task",
+            // No run stores an idle thread's roster, so name the launching one here.
+            ...(agent.parent.runId === null ? {} : { runId: agent.parent.runId }),
+            ...(agent.task.title ? { description: agent.task.title } : {}),
+          });
+          yield* publishThread(state);
+        }
         yield* projection.settleSubagent(agent, status, failure);
+      });
+
+      const clearOwedWakes = Effect.fnUntraced(function* (state: ThreadState) {
+        if (state.owedWakes.size === 0) return;
+        state.owedWakes.clear();
+        yield* publishThread(state);
       });
 
       const settleAgents = Effect.fnUntraced(function* (
@@ -1365,6 +1394,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               state,
               agent,
               event.data.cancelled === true ? "cancelled" : "completed",
+              undefined,
+              event.data.cancelled !== true,
             );
           case "subagent.configured": {
             const { model } = event.data;
@@ -1373,7 +1404,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
               : yield* projection.setSubagentModel(agent, model);
           }
           case "subagent.failed":
-            return yield* finishAgent(state, agent, "failed", event.data.error);
+            return yield* finishAgent(state, agent, "failed", event.data.error, true);
           case "tool.execution_start": {
             if (event.data.toolName !== "task") break;
             // Nested agents report under the run, which needs this call for their prompt.
@@ -1628,6 +1659,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
 
       const dropWake = Effect.fnUntraced(function* (state: ThreadState) {
         const { wake, session } = state;
+        yield* clearOwedWakes(state);
         if (wake === null) return;
         state.wake = null;
         for (const held of wake.held) if (held.type === "request") held.request.cancel();
@@ -1670,12 +1702,17 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         const type = held.type === "event" ? held.event.type : undefined;
         const works = type === undefined || WORK_EVENTS.has(type);
         if (state.wake === null) {
-          if (!works && type !== "system.notification" && type !== "user.message") return;
+          if (!works && type !== "system.notification" && type !== "user.message") {
+            // Copilot went idle without answering, so no turn is coming for them.
+            if (type === "assistant.idle") yield* clearOwedWakes(state);
+            return;
+          }
           state.wake = { held: [], offered: false };
         }
         const { wake } = state;
         if (type === "assistant.idle" && !wake.offered) {
           state.wake = null;
+          yield* clearOwedWakes(state);
           return;
         }
         wake.held.push(held);
@@ -1818,6 +1855,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
         for (const state of threads.values()) {
           state.session = null;
           state.wake = null;
+          state.owedWakes.clear();
           yield* interruptCommands(state);
           state.shells.clear();
           if (state.turn !== null) yield* finalizeTurn(state, state.turn, "failed", failure);
@@ -2567,6 +2605,7 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             notices: [],
             taskRevision: 0,
             shells: new Map(),
+            owedWakes: new Map(),
             context: undefined,
           };
           threads.set(nativeId, state);
@@ -2763,6 +2802,8 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
           providerSessionId: input.providerSessionId,
           status: "active",
         };
+        // Whatever this turn is, it is where Copilot answers them.
+        state.owedWakes.clear();
         yield* publishThread(state);
         for (const { id, message } of state.notices.splice(0)) {
           yield* projection.emitNotice(turn.lane, id, message);
@@ -2950,7 +2991,10 @@ export const makeCopilotAdapter = Effect.fn("makeCopilotAdapter")(function* (
             );
           }),
         owesBackgroundWake: (providerThread) =>
-          Effect.sync(() => (stateFor(providerThread)?.wake ?? null) !== null),
+          Effect.sync(() => {
+            const state = stateFor(providerThread);
+            return state !== undefined && (state.wake !== null || state.owedWakes.size > 0);
+          }),
         ensureThread: Effect.fn("CopilotAdapter.ensureThread")(
           function* (threadInput: ProviderAdapter.ProviderAdapterEnsureThreadInput) {
             const { existingProviderThread } = threadInput;

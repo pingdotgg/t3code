@@ -1115,7 +1115,8 @@ export const layer: Layer.Layer<
                 .write({
                   ...(compareAtCommit && { skipUnchangedNode: true }),
                   ...(input.event.type === "provider_thread.updated" &&
-                    input.event.sessionScoped === true && { keepNewerRunClaim: true }),
+                    input.event.sessionScoped === true &&
+                    input.event.keepNewerRunClaim === true && { keepNewerRunClaim: true }),
                   ...(input.keepLaterEnd === true && {
                     onlyIf: endedAfterSnapshot(input).pipe(
                       Effect.map((ended) => !ended),

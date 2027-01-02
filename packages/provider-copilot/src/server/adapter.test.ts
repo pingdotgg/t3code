@@ -274,6 +274,53 @@ describe("CopilotAdapter", () => {
       ),
     );
 
+    it.effect.each(["answered", "dropped"] as const)(
+      "lists the answer it owes for a background agent that ended while idle, until it is %s",
+      (outcome) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const { copilot, harness, thread } = yield* open({ onSend: startBackgroundAgent });
+            const launch = yield* thread.turn("Launch an agent");
+            const before = harness.events().length;
+            finishBackgroundAgent(copilot.session);
+            const { request } = yield* (yield* ProviderContinuationRequests).take;
+            const idle = harness.events().slice(before);
+            const owed = idle.findIndex(
+              (event) =>
+                event.type === "provider_thread.updated" &&
+                event.sessionScoped === true &&
+                event.providerThread.pendingBackgroundTasks?.some(
+                  (task) => task.taskId === "agent-1" && task.runId === launch.turn.runId,
+                ),
+            );
+            // A delegated task is judged when the agent's outcome is stored, so the roster goes first.
+            assert.isAtLeast(owed, 0);
+            assert.isBelow(
+              owed,
+              idle.findIndex(
+                (event) => event.type === "subagent.updated" && event.subagent.status !== "running",
+              ),
+            );
+            const settledFrom = harness.events().length;
+            if (outcome === "dropped") {
+              yield* request.clearIfCurrent!();
+            } else {
+              const wake = yield* thread.startTurn("", {
+                createdBy: "agent",
+                creationSource: "provider",
+              });
+              yield* wake.awaitTerminal();
+            }
+            yield* harness.awaitMatchingEvent(
+              (event) =>
+                harness.events().indexOf(event) >= settledFrom &&
+                event.type === "provider_thread.updated" &&
+                event.providerThread.pendingBackgroundTasks?.length === 0,
+            );
+          }),
+        ),
+    );
+
     it.effect.each([
       { name: "Copilot's own sign-in", token: undefined, expected: undefined },
       {

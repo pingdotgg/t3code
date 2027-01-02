@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import { CommandId, MessageId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ClaudeSettings } from "@t3tools/contracts/settings";
+import { FakeCopilotRuntime, makeFakeCopilotAdapter } from "@t3tools/provider-copilot/testing";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Continuations from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as Quiescence from "@t3tools/shared/Quiescence";
@@ -30,103 +31,125 @@ const modelSelection = {
   model: "claude-sonnet-4-6",
 };
 const reviewer = { ...modelSelection, instanceId: ProviderInstanceId.make("reviewer") };
+const COPILOT_REVIEWER = { instanceId: ProviderInstanceId.make("copilot-test"), model: "auto" };
 const agentFrames = (i: number) => ({ taskId: "agent-" + i, toolUseId: "tool-" + i });
 
-/** The two Claude adapters and the runtime they run in, with nothing started yet. */
-const makeHarness = Effect.gen(function* () {
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const root = yield* fileSystem.makeTempDirectoryScoped();
-  const wakes = yield* Queue.unbounded<Continuations.ProviderContinuationRequest>();
-  const quiescence = Quiescence.makeController();
-  const common = {
-    fileSystem,
-    path,
-    attachmentsDir: root,
-    random: yield* SecureRandom.SecureRandom,
-    idAllocator: yield* IdAllocator.IdAllocatorV2,
-    settings: decodeClaudeSettings({}),
-    environment: { CLAUDE_CONFIG_DIR: root },
-    resolveSettings: async () => ({ effective: {}, provenance: {}, sources: [] }),
-  };
-  const parent = yield* makeFakeClaudeQueryRunner({
-    manual: true,
-    sessionId: "22222222-2222-4222-8222-222222222222",
-  });
-  const child = yield* makeFakeClaudeQueryRunner({ manual: true });
-  const sdk = child.controller;
-  const project = path.join(root, "projects", "-workspace");
-  yield* fileSystem.makeDirectory(project, { recursive: true });
-  yield* fileSystem.writeFileString(
-    path.join(project, sdk.sessionId + ".jsonl"),
-    JSON.stringify({
-      type: "user",
-      message: { role: "user", content: "review" },
-      sessionId: sdk.sessionId,
-    }) + "\n",
-  );
-  const claudeReviewer = yield* makeClaudeAdapter({
-    ...common,
-    instanceId: reviewer.instanceId,
-    queryRunner: child.runner,
-    continuationRequests: {
-      offer: (request) => Queue.offer(wakes, request).pipe(Effect.asVoid),
-    },
-  });
-  const turnHeld = yield* Deferred.make<void>();
-  const releaseTurn = yield* Deferred.make<void>();
-  let holdTurn = false;
-  const reviewerAdapter: typeof claudeReviewer = {
-    ...claudeReviewer,
-    openSession: (input) =>
-      claudeReviewer.openSession(input).pipe(
-        Effect.map((session) => ({
-          ...session,
-          startTurn: (turn) =>
-            Effect.suspend(() =>
-              holdTurn
-                ? Deferred.succeed(turnHeld, undefined).pipe(
-                    Effect.andThen(Deferred.await(releaseTurn)),
-                  )
-                : Effect.void,
-            ).pipe(Effect.andThen(session.startTurn(turn))),
-        })),
-      ),
-  };
-  const adapters = [
-    yield* makeClaudeAdapter({
+/** A Claude parent, its Claude or Copilot child, and their runtime, with nothing started yet. */
+const makeHarness = (copilot?: FakeCopilotRuntime) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped();
+    const wakes = yield* Queue.unbounded<Continuations.ProviderContinuationRequest>();
+    const quiescence = Quiescence.makeController();
+    const common = {
+      fileSystem,
+      path,
+      attachmentsDir: root,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      settings: decodeClaudeSettings({}),
+      environment: { CLAUDE_CONFIG_DIR: root },
+      resolveSettings: async () => ({ effective: {}, provenance: {}, sources: [] }),
+    };
+    const parent = yield* makeFakeClaudeQueryRunner({
+      manual: true,
+      sessionId: "22222222-2222-4222-8222-222222222222",
+    });
+    const child = yield* makeFakeClaudeQueryRunner({ manual: true });
+    const sdk = child.controller;
+    const project = path.join(root, "projects", "-workspace");
+    yield* fileSystem.makeDirectory(project, { recursive: true });
+    yield* fileSystem.writeFileString(
+      path.join(project, sdk.sessionId + ".jsonl"),
+      JSON.stringify({
+        type: "user",
+        message: { role: "user", content: "review" },
+        sessionId: sdk.sessionId,
+      }) + "\n",
+    );
+    const claudeReviewer = yield* makeClaudeAdapter({
       ...common,
-      instanceId: modelSelection.instanceId,
-      queryRunner: parent.runner,
-    }),
-    reviewerAdapter,
-  ];
-  const runtime = layerWithRegistry({ name: "four-agents" }, layerFromAdapters(adapters), {
-    settings: {
-      providerInstances: Object.fromEntries(
-        adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
+      instanceId: reviewer.instanceId,
+      queryRunner: child.runner,
+      continuationRequests: {
+        offer: (request) => Queue.offer(wakes, request).pipe(Effect.asVoid),
+      },
+    });
+    const turnHeld = yield* Deferred.make<void>();
+    const releaseTurn = yield* Deferred.make<void>();
+    let holdTurn = false;
+    const reviewerAdapter: typeof claudeReviewer = {
+      ...claudeReviewer,
+      openSession: (input) =>
+        claudeReviewer.openSession(input).pipe(
+          Effect.map((session) => ({
+            ...session,
+            startTurn: (turn) =>
+              Effect.suspend(() =>
+                holdTurn
+                  ? Deferred.succeed(turnHeld, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseTurn)),
+                    )
+                  : Effect.void,
+              ).pipe(Effect.andThen(session.startTurn(turn))),
+          })),
+        ),
+    };
+    const holdWake = {
+      offer: (request: Continuations.ProviderContinuationRequest) =>
+        Queue.offer(wakes, request).pipe(Effect.asVoid),
+      take: Effect.never,
+    };
+    const adapters = [
+      yield* makeClaudeAdapter({
+        ...common,
+        instanceId: modelSelection.instanceId,
+        queryRunner: parent.runner,
+      }),
+      copilot === undefined
+        ? reviewerAdapter
+        : yield* makeFakeCopilotAdapter(copilot).pipe(
+            Effect.provideService(Continuations.ProviderContinuationRequests, holdWake),
+          ),
+    ];
+    const runtime = layerWithRegistry({ name: "four-agents" }, layerFromAdapters(adapters), {
+      settings: {
+        providerInstances: Object.fromEntries(
+          adapters.map(({ instanceId, driver }) => [instanceId, { driver, enabled: true }]),
+        ),
+      },
+    });
+    return {
+      runtime: runtime.pipe(
+        Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker)),
       ),
-    },
+      quiescence,
+      wakes,
+      parent: parent.controller,
+      sdk,
+      reviewer: copilot === undefined ? reviewer : COPILOT_REVIEWER,
+      childPrompted: () =>
+        copilot === undefined
+          ? sdk.offers().length > 0
+          : copilot.sessions.some(({ calls }) => calls.includes("send:immediate")),
+      /** Holds the child's next turn before the adapter sees it, until released. */
+      holdNextTurn: () => {
+        holdTurn = true;
+        return {
+          held: Deferred.await(turnHeld),
+          release: Deferred.succeed(releaseTurn, undefined).pipe(Effect.asVoid),
+        };
+      },
+    };
   });
-  return {
-    runtime: runtime.pipe(Layer.provide(Layer.succeed(Quiescence.Quiescence, quiescence.tracker))),
-    quiescence,
-    wakes,
-    parent: parent.controller,
-    sdk,
-    /** Holds the child's next turn before the adapter sees it, until released. */
-    holdNextTurn: () => {
-      holdTurn = true;
-      return {
-        held: Deferred.await(turnHeld),
-        release: Deferred.succeed(releaseTurn, undefined).pipe(Effect.asVoid),
-      };
-    },
-  };
-});
 
-/** Delegates to the Claude child and stops with its first prompt waiting for its init. */
-const delegate = Effect.fnUntraced(function* ({ parent, sdk }: Effect.Success<typeof makeHarness>) {
+/** Delegates to the child and stops once it has been given its first prompt. */
+const delegate = Effect.fnUntraced(function* ({
+  parent,
+  reviewer,
+  childPrompted,
+}: Effect.Success<ReturnType<typeof makeHarness>>) {
   const server = yield* OrchestratorV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const requests = yield* Continuations.ProviderContinuationRequests;
@@ -187,7 +210,7 @@ const delegate = Effect.fnUntraced(function* ({ parent, sdk }: Effect.Success<ty
     creationSource: "mcp",
   });
   yield* parent.emitResult({ result: "Waiting for the delegate." });
-  yield* awaitEvent(Effect.sync(() => sdk.offers().length > 0));
+  yield* awaitEvent(Effect.sync(childPrompted));
   const childId = (yield* read(tid)).subagents[0]!.childThreadId!;
   return { server, threads, requests, tid, childId, read, awaitEvent };
 });
@@ -211,7 +234,7 @@ it.effect.each([
   },
 ])("a delegated Claude child $name", ({ wake, expected }) =>
   Effect.gen(function* () {
-    const harness = yield* makeHarness;
+    const harness = yield* makeHarness();
     const { quiescence, wakes, sdk, holdNextTurn } = harness;
     yield* Effect.gen(function* () {
       const { server, threads, requests, tid, childId, read, awaitEvent } =
@@ -353,7 +376,7 @@ it.effect.each([
 
 it.effect("a follow-up to a delegated Claude child waits for the Agent it launched", () =>
   Effect.gen(function* () {
-    const harness = yield* makeHarness;
+    const harness = yield* makeHarness();
     const { quiescence, wakes, sdk } = harness;
     yield* Effect.gen(function* () {
       const { server, requests, tid, childId, read, awaitEvent } = yield* delegate(harness);
@@ -419,4 +442,74 @@ it.effect("a follow-up to a delegated Claude child waits for the Agent it launch
       assert.deepEqual(yield* results, ["First answer.", "Final review."]);
     }).pipe(Effect.provide(harness.runtime));
   }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
+);
+
+it.effect.each([
+  { wake: "answered", expected: "The agent found two files" },
+  { wake: "dropped", expected: "Launched" },
+])(
+  "a delegated Copilot child reports once when its idle background agent's answer is $wake",
+  ({ wake, expected }) =>
+    Effect.gen(function* () {
+      const copilot = new FakeCopilotRuntime();
+      copilot.onSend = (session, message) => {
+        session.readPrompt(message);
+        session.emit("tool.execution_start", {
+          toolCallId: "task-1",
+          toolName: "task",
+          arguments: { name: "lister", prompt: "List the files", mode: "background" },
+        });
+        session.emit(
+          "subagent.started",
+          { toolCallId: "task-1", agentName: "explore", agentDisplayName: "lister" },
+          { agentId: "agent-1" },
+        );
+        session.emit("tool.execution_complete", {
+          toolCallId: "task-1",
+          success: true,
+          result: { content: "Agent started in background" },
+        });
+        session.say("Launched");
+        session.idle();
+      };
+      const harness = yield* makeHarness(copilot);
+      const { quiescence, wakes } = harness;
+      yield* Effect.gen(function* () {
+        const { requests, tid, childId, read, awaitEvent } = yield* delegate(harness);
+        yield* awaitEvent(read(childId).pipe(Effect.map((p) => p.runs[0]?.status === "completed")));
+        const { session } = copilot;
+        session.emit(
+          "subagent.completed",
+          { toolCallId: "task-1", agentName: "explore" },
+          { agentId: "agent-1" },
+        );
+        session.emit("system.notification", { content: "done", kind: { type: "agent_idle" } });
+        session.emit("assistant.turn_start", { turnId: "0" });
+        session.say("The agent found two files");
+        session.idle();
+        const request = yield* Queue.take(wakes);
+        yield* awaitEvent(
+          read(childId).pipe(Effect.map((p) => p.subagents.every((s) => s.status === "completed"))),
+        );
+        // Let the finished agent's reactions run before the continuation worker sees the wake.
+        yield* quiescence.awaitIdle;
+        assert.isNull((yield* read(tid)).subagents[0]!.result);
+        yield* wake === "dropped" ? request.clearIfCurrent!() : requests.offer(request);
+        yield* awaitEvent(
+          read(tid).pipe(
+            Effect.map(
+              (p) =>
+                p.subagents[0]!.result !== null &&
+                p.messages.some((m) => m.delegatedCompletion !== undefined),
+            ),
+          ),
+        );
+        const p = yield* read(tid);
+        assert.equal(p.subagents[0]!.result, expected);
+        assert.lengthOf(
+          p.messages.filter((m) => m.delegatedCompletion !== undefined),
+          1,
+        );
+      }).pipe(Effect.provide(harness.runtime));
+    }).pipe(Effect.provide(AdapterHarness.testLayer()), Effect.scoped),
 );

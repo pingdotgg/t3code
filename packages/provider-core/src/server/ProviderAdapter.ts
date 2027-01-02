@@ -174,6 +174,8 @@ export const ProviderAdapterEvent = Schema.Union([
     pendingBackgroundWork: Schema.optional(Schema.Boolean),
     /** Persist idle background snapshots before a run subscriber exists. */
     sessionScoped: Schema.optional(Schema.Boolean),
+    /** With `sessionScoped`: this row may predate a newer run's claim, which it must not undo. */
+    keepNewerRunClaim: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
   }),
   /** The agent changed its model or options itself: a refusal fallback, or leaving plan mode. */
