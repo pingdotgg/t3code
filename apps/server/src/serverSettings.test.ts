@@ -2814,7 +2814,7 @@ it.effect("a save keeps a retired github key whose secret could not be moved yet
       return ServerSecretStore.ServerSecretStore.of({
         ...store,
         set: (name, value) =>
-          failCopies
+          failCopies && new TextDecoder().decode(value).startsWith("old-")
             ? Effect.fail(
                 new ServerSecretStore.SecretStorePersistError({
                   resource: `secret ${name}`,
@@ -2830,11 +2830,18 @@ it.effect("a save keeps a retired github key whose secret could not be moved yet
     const fs = yield* FileSystem.FileSystem;
     const service = yield* ServerSettingsModule.ServerSettingsService;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
-    const from = `github-token-${Buffer.from("github.com", "utf8").toString("base64url")}`;
+    const marker = "\u2022\u2022\u2022\u2022\u2022\u2022";
+    const hosts = ["github.com", "one.example.com"];
     failCopies = false;
-    yield* secrets.set(from, new TextEncoder().encode("test-token"));
+    for (const host of hosts) {
+      const from = `github-token-${Buffer.from(host, "utf8").toString("base64url")}`;
+      yield* secrets.set(from, new TextEncoder().encode(`old-${host}`));
+    }
     failCopies = true;
-    const github = { tokens: { "github.com": "\u2022\u2022\u2022\u2022\u2022\u2022" } };
+    const github = {
+      hosts: { "github.com": { account: "old" }, "one.example.com": { account: "one" } },
+      tokens: Object.fromEntries(hosts.map((host) => [host, marker])),
+    };
     yield* fs.writeFileString(config.settingsPath, JSON.stringify({ github }));
 
     yield* service.updateSettings({ defaultAutoPull: true });
@@ -2843,11 +2850,24 @@ it.effect("a save keeps a retired github key whose secret could not be moved yet
       .pipe(Effect.map((raw) => JSON.parse(raw)));
     assert.deepEqual((yield* readFile).github, github);
 
+    // Choosing an account saves current settings for the same kind of host, without its tokens.
+    yield* service.updateSettings({
+      sourceControlHosts: { github: { hosts: { "github.com": { account: "new" } } } },
+    });
+    assert.deepEqual((yield* readFile).github, github);
+
+    // A token saved meanwhile is newer than the one still to be moved.
+    yield* service.updateSettings({
+      sourceControlHosts: { github: { tokens: { "github.com": "new-token" } } },
+    });
+    assert.deepEqual((yield* readFile).github, github);
+
     failCopies = false;
     yield* service.updateSettings({ defaultAutoPull: false });
     assert.notProperty(yield* readFile, "github");
-    assert.deepEqual((yield* service.getSettings).sourceControlHosts.github?.tokens, {
-      "github.com": "test-token",
+    assert.deepEqual((yield* service.getSettings).sourceControlHosts.github, {
+      hosts: { "github.com": { account: "new" }, "one.example.com": { account: "one" } },
+      tokens: { "github.com": "new-token", "one.example.com": "old-one.example.com" },
     });
   }).pipe(
     Effect.provide(
