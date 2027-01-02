@@ -2831,16 +2831,13 @@ it.effect("a save keeps a retired github key whose secret could not be moved yet
     const service = yield* ServerSettingsModule.ServerSettingsService;
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     const marker = "\u2022\u2022\u2022\u2022\u2022\u2022";
-    const hosts = ["github.com", "one.example.com"];
+    const from = `github-token-${Buffer.from("one.example.com", "utf8").toString("base64url")}`;
     failCopies = false;
-    for (const host of hosts) {
-      const from = `github-token-${Buffer.from(host, "utf8").toString("base64url")}`;
-      yield* secrets.set(from, new TextEncoder().encode(`old-${host}`));
-    }
+    yield* secrets.set(from, new TextEncoder().encode("old-one.example.com"));
     failCopies = true;
     const github = {
-      hosts: { "github.com": { account: "old" }, "one.example.com": { account: "one" } },
-      tokens: Object.fromEntries(hosts.map((host) => [host, marker])),
+      hosts: { "GitHub.com": { account: "old" }, "one.example.com": { account: "one" } },
+      tokens: { "GitHub.com": "old-github.com", "one.example.com": marker },
     };
     yield* fs.writeFileString(config.settingsPath, JSON.stringify({ github }));
 

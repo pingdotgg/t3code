@@ -940,9 +940,15 @@ function withLegacyHostSettings(
   current: Readonly<Record<string, unknown>> = {},
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...legacy, ...current };
+  const byHost = (record: Record<string, unknown>) =>
+    Object.fromEntries(
+      Object.entries(record).map(([host, value]) => [host.trim().toLowerCase(), value]),
+    );
   for (const field of ["hosts", "tokens"]) {
     const [before, since] = [legacy[field], current[field]];
-    if (isPlainRecord(before) && isPlainRecord(since)) next[field] = { ...before, ...since };
+    if (isPlainRecord(before) && isPlainRecord(since)) {
+      next[field] = { ...byHost(before), ...byHost(since) };
+    }
   }
   return next;
 }
