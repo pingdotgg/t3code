@@ -826,6 +826,7 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
 }
 
 // A branch remote of "." tracks another local branch, which no change request can have as its head.
+// A URL loses its credentials here, so it equals the `remoteUrl` that `readRemoteUrl` returns for it.
 function publishedRemoteName(branchRemote: string | null): string | null {
   return branchRemote === "." ? null : branchRemote && withoutRemoteUrlCredentials(branchRemote);
 }
