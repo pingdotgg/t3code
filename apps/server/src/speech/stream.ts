@@ -17,6 +17,7 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as Socket from "effect/socket/Socket";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as SpeechService from "./SpeechService.ts";
 
 // A recording client streams audio continuously; behind a proxy a vanished
@@ -116,28 +117,39 @@ export const runSpeechSocket = Effect.fn("speech.runSocket")(function* (
       });
     }
   });
-  yield* Effect.raceFirst(read, idle).pipe(Effect.ignore);
+  yield* Effect.raceFirst(read, idle).pipe(
+    // Stops the worker before the stream's slow cleanup, so it cannot send in the meantime.
+    Effect.scoped,
+    Effect.ignore,
+  );
+});
+
+export const makeSpeechStreamRouteLayer = Effect.fn("speech.makeStreamRouteLayer")(function* (
+  speech: Pick<SpeechService.SpeechService["Service"], "startStream">,
+) {
+  const auth = yield* EnvironmentAuth.EnvironmentAuth;
+  const sessions = yield* SessionStore.SessionStore;
+  return HttpRouter.add(
+    "GET",
+    SPEECH_STREAM_PATH,
+    Effect.gen(function* () {
+      const request = yield* HttpServerRequest.HttpServerRequest;
+      const session = yield* auth
+        .authenticateWebSocketUpgrade(request, "media")
+        .pipe(Effect.result);
+      if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
+      if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
+        return HttpServerResponse.empty({ status: 403 });
+      const socket = yield* request.upgrade;
+      yield* Effect.raceFirst(
+        runSpeechSocket(socket, speech).pipe(Effect.scoped),
+        sessions.awaitInvalidation(session.success.sessionId, session.success.proofKeyThumbprint),
+      ).pipe(Effect.ignore({ log: true }));
+      return HttpServerResponse.empty();
+    }),
+  );
 });
 
 export const speechStreamRouteLayer = Layer.unwrap(
-  Effect.gen(function* () {
-    const auth = yield* EnvironmentAuth.EnvironmentAuth;
-    const speech = yield* SpeechService.SpeechService;
-    return HttpRouter.add(
-      "GET",
-      SPEECH_STREAM_PATH,
-      Effect.gen(function* () {
-        const request = yield* HttpServerRequest.HttpServerRequest;
-        const session = yield* auth
-          .authenticateWebSocketUpgrade(request, "media")
-          .pipe(Effect.result);
-        if (session._tag === "Failure") return HttpServerResponse.empty({ status: 401 });
-        if (!session.success.scopes.includes(AuthOrchestrationOperateScope))
-          return HttpServerResponse.empty({ status: 403 });
-        const socket = yield* request.upgrade;
-        yield* runSpeechSocket(socket, speech).pipe(Effect.scoped);
-        return HttpServerResponse.empty();
-      }),
-    );
-  }),
+  Effect.flatMap(SpeechService.SpeechService, makeSpeechStreamRouteLayer),
 );

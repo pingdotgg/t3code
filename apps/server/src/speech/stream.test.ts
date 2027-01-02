@@ -1,9 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { expect } from "vite-plus/test";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Socket from "effect/socket/Socket";
 import * as TestClock from "effect/testing/TestClock";
@@ -11,9 +15,21 @@ import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
-import { SpeechStreamEvent, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS } from "@t3tools/contracts/speech";
-import type { SpeechService, SpeechStream } from "./SpeechService.ts";
-import { runSpeechSocket } from "./stream.ts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import {
+  SPEECH_STREAM_PATH,
+  SpeechStreamEvent,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+} from "@t3tools/contracts/speech";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+import type * as SpeechService from "./SpeechService.ts";
+import { makeSpeechStreamRouteLayer, runSpeechSocket } from "./stream.ts";
 import type * as NetAddress from "effect/net/NetAddress";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(SpeechStreamEvent));
@@ -48,7 +64,7 @@ function client(url: string, wire: { audioEncoding?: "pcm16"; partialText?: bool
 }
 
 const withServer = Effect.fn("test.speech.withServer")(function* (
-  startStream: SpeechService["Service"]["startStream"],
+  startStream: SpeechService.SpeechService["Service"]["startStream"],
   run: (url: string) => Promise<void>,
 ) {
   const routes = HttpRouter.add(
@@ -77,7 +93,7 @@ it.live.each([
     expected: { audioEncoding: "pcm16", partialText: false },
   },
 ] as const)("passes an $client client's audio choices to the stream", ({ sent, expected }) => {
-  const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+  const stream: SpeechService.SpeechStream = { feed: () => Effect.never, finish: Effect.never };
   let wire: unknown;
   return withServer(
     (_options, choices) =>
@@ -100,7 +116,7 @@ it.live.each([
 it.live("acknowledges binary audio and returns the finalized transcript over a real socket", () => {
   const closed = Promise.withResolvers<void>();
   const received: number[] = [];
-  const stream: SpeechStream = {
+  const stream: SpeechService.SpeechStream = {
     feed: (bytes) =>
       Effect.sync(() => {
         received.push(
@@ -139,7 +155,7 @@ it.live("acknowledges binary audio and returns the finalized transcript over a r
 it.live("releases in-flight inference after disconnect", () => {
   const feeding = Promise.withResolvers<void>();
   const closed = Promise.withResolvers<void>();
-  const stream: SpeechStream = {
+  const stream: SpeechService.SpeechStream = {
     feed: () => Effect.sync(() => feeding.resolve()).pipe(Effect.andThen(Effect.never)),
     finish: Effect.succeed("unexpected"),
   };
@@ -164,7 +180,7 @@ it.live("processes pipelined audio before the finish command", () => {
   const firstFeed = Promise.withResolvers<void>();
   const releaseFirst = Promise.withResolvers<void>();
   const received: number[] = [];
-  const stream: SpeechStream = {
+  const stream: SpeechService.SpeechStream = {
     feed: (bytes) =>
       Effect.promise(async () => {
         const value = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getFloat32(
@@ -221,7 +237,7 @@ it.effect("releases the stream when a started client goes silent", () =>
       }),
       writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
     });
-    const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+    const stream: SpeechService.SpeechStream = { feed: () => Effect.never, finish: Effect.never };
     yield* runSpeechSocket(socket, {
       startStream: () =>
         Effect.acquireRelease(Effect.succeed(stream), () => Deferred.succeed(released, undefined)),
@@ -251,7 +267,7 @@ it.effect("releases the stream when the engine never answers a frame", () =>
       }),
       writer: Effect.succeed({ write: () => Effect.void, writeAll: () => Effect.void }),
     });
-    const stream: SpeechStream = { feed: () => Effect.never, finish: Effect.never };
+    const stream: SpeechService.SpeechStream = { feed: () => Effect.never, finish: Effect.never };
     yield* runSpeechSocket(socket, {
       startStream: () =>
         Effect.acquireRelease(Effect.succeed(stream), () => Deferred.succeed(released, undefined)),
@@ -263,3 +279,62 @@ it.effect("releases the stream when the engine never answers a frame", () =>
     expect(yield* Deferred.isDone(released)).toBe(true);
   }),
 );
+
+const layerAuth = EnvironmentAuth.layer.pipe(
+  Layer.provide(ManagedPolicy.layerTest()),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(ServerSecretStore.layer),
+  Layer.provide(ServerEnvironment.layerIdentity),
+  Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-speech-stream-" })),
+  Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+);
+
+it.live("stops in-flight work, closes the socket, and releases the stream on revocation", () => {
+  const feeding = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<boolean>();
+  let feedInterrupted = false;
+  const stream: SpeechService.SpeechStream = {
+    feed: () =>
+      Effect.sync(() => feeding.resolve()).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Effect.sync(() => (feedInterrupted = true))),
+      ),
+    finish: Effect.never,
+  };
+  const speech: Parameters<typeof makeSpeechStreamRouteLayer>[0] = {
+    startStream: () =>
+      Effect.acquireRelease(Effect.succeed(stream), () =>
+        Effect.sync(() => released.resolve(feedInterrupted)),
+      ),
+  };
+  return Effect.gen(function* () {
+    const services = yield* Layer.build(
+      HttpRouter.serve(Layer.unwrap(makeSpeechStreamRouteLayer(speech)), {
+        disableLogger: true,
+        disableListenLog: true,
+      }).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provideMerge(layerAuth)),
+    );
+    const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
+    const sessions = Context.get(services, SessionStore.SessionStore);
+    const session = yield* auth.issueSession({ scopes: [AuthOrchestrationOperateScope] });
+    const { ticket } = yield* auth.issueWebSocketTicket(session, { use: "media" });
+    const origin = HttpServer.formatAddress(
+      Context.get(services, HttpServer.HttpServer).address,
+    ).replace(/^http/, "ws");
+    const connection = client(
+      `${origin}${SPEECH_STREAM_PATH}?wsTicket=${encodeURIComponent(Redacted.value(ticket))}`,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => connection.socket.close()));
+    const closed = new Promise<void>((resolve) =>
+      connection.socket.addEventListener("close", () => resolve(), { once: true }),
+    );
+    expect(yield* Effect.promise(() => connection.next())).toEqual({ type: "ready" });
+    connection.socket.send(new Float32Array([0.25]));
+    yield* Effect.promise(() => feeding.promise);
+    yield* sessions.revoke(session.sessionId);
+    const [, interruptedBeforeRelease] = yield* Effect.promise(() =>
+      Promise.all([closed, released.promise]),
+    );
+    expect(interruptedBeforeRelease).toBe(true);
+  }).pipe(Effect.scoped);
+});
