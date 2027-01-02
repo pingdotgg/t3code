@@ -264,3 +264,30 @@ it("keeps the pictures pasted into a Markdown cell, as apps/web (#67053)", () =>
     "plot.png": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAAB",
   });
 });
+
+it("names each .NET notebook cell in its own language, as apps/web (#70741)", () => {
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: {
+        kernelspec: { name: ".net-csharp", language: "C#" },
+        language_info: { name: "polyglot-notebook" },
+      },
+      cells: [
+        { cell_type: "markdown", metadata: { polyglot_notebook: { kernelName: "markdown" } } },
+        ...[
+          { dotnet_interactive: { language: "fsharp" } },
+          { polyglot_notebook: { kernelName: "sql-sales" } },
+          {},
+        ].map((metadata) => ({ cell_type: "code", metadata, source: "x" })),
+      ],
+    }),
+  );
+  expect("cells" in notebook && notebook.language).toBe("C#");
+  expect("cells" in notebook && notebook.cells.map((cell) => cell.language)).toEqual([
+    undefined,
+    "F#",
+    "sql",
+    undefined,
+  ]);
+});

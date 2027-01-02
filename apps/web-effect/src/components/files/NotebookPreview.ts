@@ -10,6 +10,7 @@ import {
 } from "@t3tools/client-runtime/notebook-images";
 import { notebookOutputGroups } from "@t3tools/shared/notebookOutput";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import { notebookLanguages } from "@t3tools/client-runtime/notebook-languages";
 import { tryParseXmlFast } from "@t3tools/client-runtime/xml-document";
 import { msg, part, plural } from "gt-i18n";
 import * as Schema from "effect/Schema";
@@ -40,6 +41,8 @@ type NotebookOutput = {
 interface NotebookCell {
   readonly kind: "markdown" | "code" | "raw";
   readonly source: string;
+  /** The language a .NET notebook saves for this cell, over the notebook's. */
+  readonly language?: string;
   /** Data URLs of the pictures pasted into a Markdown cell, by attachment name. */
   readonly images?: Readonly<Record<string, string>>;
   readonly outputs: ReadonlyArray<NotebookOutput>;
@@ -172,23 +175,11 @@ export function readNotebook(text: string): Notebook | { readonly code: string }
     notebook.cells.length > MAX_CELLS
   )
     return { code: "notebook-unsupported" };
-  const metadata = record(notebook.metadata);
-  const kernelspec = record(metadata.kernelspec);
-  const explicit = [record(metadata.language_info).name, kernelspec.language].find(
-    (value): value is string => typeof value === "string" && value !== "",
-  );
-  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
-  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
-  const language =
-    (
-      explicit ??
-      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
-    )
-      .replaceAll(/[^a-z\d+#-]/gi, "")
-      .slice(0, 40) || "text";
+  const { language, cellLanguages } = notebookLanguages(notebook.metadata, notebook.cells);
   const cells: Array<NotebookCell> = [];
-  for (const value of notebook.cells) {
+  for (const [index, value] of notebook.cells.entries()) {
     const cell = record(value);
+    const cellLanguage = cellLanguages[index];
     const groups = Array.from(
       notebookOutputGroups(Array.isArray(cell.outputs) ? cell.outputs : [], notebookText),
     );
@@ -200,6 +191,7 @@ export function readNotebook(text: string): Notebook | { readonly code: string }
     cells.push({
       kind: cell.cell_type === "markdown" ? "markdown" : cell.cell_type === "code" ? "code" : "raw",
       source: notebookText(cell.source),
+      ...(cellLanguage === undefined ? {} : { language: cellLanguage }),
       ...(images === undefined ? {} : { images: Object.fromEntries(images) }),
       outputs: groups
         .map((group) =>
@@ -302,7 +294,7 @@ export const NotebookPreview = Html.component({
                         "border-b border-border/60 bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground",
                       )
                       .children(
-                        `${cell.kind === "code" ? notebook.language : cell.kind} · ${index + 1}`,
+                        `${cell.kind === "code" ? (cell.language ?? notebook.language) : cell.kind} · ${index + 1}`,
                       ),
                     cell.kind === "markdown"
                       ? ChatMarkdown(h, {
@@ -326,7 +318,10 @@ export const NotebookPreview = Html.component({
                             )
                             .onMount(
                               RenderPierreFile({
-                                fileName: cellFileName(cell.kind, notebook.language),
+                                fileName: cellFileName(
+                                  cell.kind,
+                                  cell.language ?? notebook.language,
+                                ),
                                 contents: cell.source,
                                 theme: props.theme,
                                 wrap: false,
