@@ -2468,12 +2468,10 @@ function useDeferredWorkLoading(
       ? JSON.stringify([environmentId, threadId, anchorsKey])
       : null;
   const [failedKey, setFailedKey] = useState<string | null>(null);
-  if (failedKey !== null && failedKey !== loadKey) {
-    setFailedKey(null);
-  }
+  if (failedKey && failedKey !== loadKey) setFailedKey(null);
   const requestIdRef = useRef(0);
   const load = () => {
-    if (loadKey === null || !environmentId || !threadId) return;
+    if (!loadKey || !environmentId || !threadId) return;
     const requestId = ++requestIdRef.current;
     void Promise.all(
       anchorsKey
@@ -2481,24 +2479,20 @@ function useDeferredWorkLoading(
         .map((workAnchorId) => loadWork({ environmentId, input: { threadId, workAnchorId } })),
     ).then((results) => {
       if (requestIdRef.current !== requestId) return;
-      setFailedKey(
-        results.some((result) => result._tag === "Failure" || result.value._tag === "error")
-          ? loadKey
-          : null,
-      );
+      const failed = results.some((r) => r._tag === "Failure" || r.value._tag === "error");
+      setFailedKey(failed ? loadKey : null);
     });
   };
   const loadOnExpand = useEffectEvent(load);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restored expanded folds load their deferred server history on mount.
   useEffect(() => {
-    if (loadKey !== null) loadOnExpand();
+    if (loadKey) loadOnExpand();
     return () => {
       requestIdRef.current += 1;
     };
   }, [loadKey]);
-  const error =
-    loadKey !== null && failedKey === loadKey ? gt`Couldn't load work. Click to retry.` : null;
-  const loading = loadKey !== null && error === null;
+  const error = loadKey && failedKey === loadKey ? gt`Couldn't load work. Click to retry.` : null;
+  const loading = loadKey !== null && !error;
   const toggle = () => {
     setFailedKey(null);
     if (error && row.expanded) load();

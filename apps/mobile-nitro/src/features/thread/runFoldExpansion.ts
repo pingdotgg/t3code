@@ -147,30 +147,6 @@ export function createRunFoldExpansionController(input: {
         if (entry.type !== "run-fold") continue;
         const anchorsKey = deferredWorkAnchorsKey(entry.deferredWorkItemIds);
         if (anchorsKey.length > 0) activeAnchorsByRun.set(entry.runId, anchorsKey);
-      }
-      for (const [runId, anchorsKey] of attemptedByRun) {
-        if (activeAnchorsByRun.get(runId) !== anchorsKey) {
-          attemptedByRun.delete(runId);
-        }
-      }
-      for (const [runId, pending] of inFlight) {
-        if (activeAnchorsByRun.get(runId) !== pending.anchorsKey) {
-          inFlight.delete(runId);
-        }
-      }
-      let failedAnchorsByRun: Map<RunId, string> | null = null;
-      for (const [runId, anchorsKey] of state.failedAnchorsByRun) {
-        if (activeAnchorsByRun.get(runId) !== anchorsKey) {
-          failedAnchorsByRun ??= new Map(state.failedAnchorsByRun);
-          failedAnchorsByRun.delete(runId);
-        }
-      }
-      if (failedAnchorsByRun !== null) {
-        setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun });
-      }
-      for (const entry of presented) {
-        if (entry.type !== "run-fold") continue;
-        const anchorsKey = deferredWorkAnchorsKey(entry.deferredWorkItemIds);
         if (
           entry.expanded &&
           anchorsKey.length > 0 &&
@@ -179,6 +155,19 @@ export function createRunFoldExpansionController(input: {
           loadAnchors(entry.runId, entry.deferredWorkItemIds ?? [], false);
         }
       }
+      for (const [runId, anchorsKey] of attemptedByRun) {
+        if (activeAnchorsByRun.get(runId) !== anchorsKey) attemptedByRun.delete(runId);
+      }
+      for (const [runId, pending] of inFlight) {
+        if (activeAnchorsByRun.get(runId) !== pending.anchorsKey) inFlight.delete(runId);
+      }
+      let failed: Map<RunId, string> | null = null;
+      for (const [runId, anchorsKey] of state.failedAnchorsByRun) {
+        if (activeAnchorsByRun.get(runId) !== anchorsKey) {
+          (failed ??= new Map(state.failedAnchorsByRun)).delete(runId);
+        }
+      }
+      if (failed) setState({ expandedRuns: state.expandedRuns, failedAnchorsByRun: failed });
     },
     activate: () => {
       disposed = false;
