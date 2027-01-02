@@ -14296,5 +14296,26 @@
   "c48b9620cac2f1b7": "Brak sekretu",
   "e883d93c25adae8f": ["Włączony · ", ["header"]],
   "6f931c9ab8fa5f6e": "Puste symbole zastępcze",
-  "e861546c2df47d46": "Powód"
+  "e861546c2df47d46": "Powód",
+  "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
+  "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
+  "c21e5081b1033e9c": "Nigdy",
+  "a99c036f9456c729": [["failed", "plural", { "few": [["failed"], " nieudane"], "many": [["failed"], " nieudanych"], "one": [["failed"], " nieudany"], "other": [["failed"], " nieudanych"] }]],
+  "e49778590235b7b0": [["when"], " · ", "odzyskano ", ["bytes"]],
+  "c92f329cb0aeab31": "Usunąć teraz?",
+  "1a1667a33dd15809": ["Zostanie usunięte wszystko, co pasuje do reguł czyszczenia na ", ["environments"], ", także worktree."],
+  "3e148eb095a29ac1": "Usuń",
+  "b0761bfd0c1422fa": "Usunąć starsze pliki?",
+  "1ec121647c06613f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pliki starsze niż ", ["count"], " dzień zostaną usunięte na ", ["environments"], "."],
+        "few": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "many": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "other": ["Pliki starsze niż ", ["count"], " dnia zostaną usunięte na ", ["environments"], "."]
+      }
+    ]
+  ]
 }

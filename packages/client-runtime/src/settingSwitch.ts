@@ -177,6 +177,33 @@ function environmentsScope(environments: ReadonlyArray<SettingTarget["environmen
     : msg`On ${{ count: labels.size }} environments`;
 }
 
+/** The values of one setting on the targets a change goes to, and where each is set. */
+export function settingInUse<T extends string | number | null>(
+  targets: ReadonlyArray<SettingTarget>,
+  read: (settings: ServerSettings) => T,
+): {
+  readonly values: ReadonlyArray<T>;
+  /** The value all of them have, or undefined while they differ. */
+  readonly shared: T | undefined;
+  /** Where `value` is set, for its line in a menu. Undefined unless the targets differ. */
+  readonly setOn: (value: T) => string | Msg | undefined;
+} {
+  const values = [...new Set(targets.map(({ settings }) => read(settings)))];
+  const mixed = values.length > 1;
+  return {
+    values,
+    shared: mixed ? undefined : values[0],
+    setOn: (value) =>
+      mixed && values.includes(value)
+        ? environmentsScope(
+            targets.flatMap(({ environment, settings }) =>
+              read(settings) === value ? environment : [],
+            ),
+          )
+        : undefined,
+  };
+}
+
 /** The day counts of auto-settling inactive threads, on the targets a change goes to. */
 export function autoSettleDays(targets: ReadonlyArray<SettingTarget>): {
   /** The first count in use, so turning it on for the rest keeps what is already set. */

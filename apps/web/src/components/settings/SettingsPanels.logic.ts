@@ -9,11 +9,7 @@ import {
   MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
   MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS,
 } from "@t3tools/contracts/settings";
-import {
-  normalizeBackgroundActivitySettings,
-  normalizeServerBackgroundActivitySettings,
-  resolveServerBackgroundActivitySettings,
-} from "@t3tools/shared/backgroundActivitySettings";
+import { normalizeServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as Duration from "effect/Duration";
 import * as Equal from "effect/Equal";
 import { mSource, msg } from "gt-react";
@@ -178,28 +174,6 @@ export function getChangedBrowserSettingLabels(
       ? [resolve(msg("Open pull requests in T3 Code"))]
       : []),
   ];
-}
-
-export function resolveBackgroundActivityProfileOption(
-  settings: ServerSettings,
-): BackgroundActivityProfile | "advanced" {
-  const resolved = resolveServerBackgroundActivitySettings(settings);
-  const normalized = normalizeBackgroundActivitySettings({
-    schemaVersion: 1,
-    profile: "custom",
-    baseProfile: resolved.profile,
-    overrides: {
-      automaticGitFetchInterval: resolved.automaticGitFetchInterval,
-      providerHealthRefreshInterval: resolved.providerHealthRefreshInterval,
-      hostPowerMonitorActiveInterval: resolved.hostPowerMonitorActiveInterval,
-      hostPowerMonitorIdleInterval: resolved.hostPowerMonitorIdleInterval,
-      pauseWhenHostLocked: resolved.pauseWhenHostLocked,
-      pauseWhenHostLowPower: resolved.pauseWhenHostLowPower,
-      pauseWhenClientLowPower: resolved.pauseWhenClientLowPower,
-      pauseWhenOnBattery: resolved.pauseWhenOnBattery,
-    },
-  });
-  return normalized.profile === "custom" ? "advanced" : normalized.profile;
 }
 
 export function backgroundActivitySharedPolicySettings(

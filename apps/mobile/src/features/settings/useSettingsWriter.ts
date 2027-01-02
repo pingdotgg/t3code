@@ -9,10 +9,8 @@ import {
   type ScopedSettingsWriter,
   settingsWriteFailure,
 } from "@t3tools/client-runtime/state/scoped-settings-writer";
-import { planEnvironmentPatches } from "@t3tools/client-runtime/state/scoped-server-settings";
 import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { getMessages, msg, useMessages } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";
@@ -90,14 +88,6 @@ export function useSettingsWriter() {
     }
     return failure === null;
   };
-}
-
-/** Saves one environment's own setting, and says so when it did not take it. */
-export function useEnvironmentSettingSave() {
-  const m = useMessages();
-  const save = useSettingsWriter();
-  return (environment: ScopedSettingsEnvironment, patch: ServerSettingsPatch) =>
-    save([environment], (current) => planEnvironmentPatches(current, () => patch, m), true);
 }
 
 /** The environments with every settings page's unfinished saves already in them. */

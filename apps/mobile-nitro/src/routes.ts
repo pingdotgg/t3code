@@ -4,6 +4,7 @@ import type { GuideDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { TextSettingKey } from "@t3tools/client-runtime/settings-text";
+import type { StorageRetentionKey } from "@t3tools/client-runtime/storage-cleanup";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type {
@@ -413,6 +414,8 @@ export type SettingsRoutes = {
   Diffs: undefined;
   /** A long text of the Source control page, for everything the Settings filter selects. */
   WritingInstructions: { readonly setting: WritingInstructions };
+  /** A cleanup age the menu doesn't list. */
+  StorageAge: { readonly setting: StorageRetentionKey };
   /** A text setting's form; `draft` is the unsaved text it opens with again, for the same targets. */
   TextSetting: {
     readonly setting: TextSettingKey;

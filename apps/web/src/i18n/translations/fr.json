@@ -13471,5 +13471,15 @@
   "c48b9620cac2f1b7": "Secret requis",
   "e883d93c25adae8f": ["Activée · ", ["header"]],
   "6f931c9ab8fa5f6e": "Champs vides",
-  "e861546c2df47d46": "Raison"
+  "e861546c2df47d46": "Raison",
+  "0c642bfe7530bfda": "À votre demande, un court rapport vous est présenté et vous l'envoyez si vous l'approuvez.",
+  "1c3550ca6f3e631a": "Les agents signalent aussi spontanément les problèmes qu'ils rencontrent dans T3 Code.",
+  "c21e5081b1033e9c": "Jamais",
+  "a99c036f9456c729": [["failed"], " en échec"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " récupérés"],
+  "c92f329cb0aeab31": "Supprimer maintenant ?",
+  "1a1667a33dd15809": ["Tout ce qui correspond à vos règles de nettoyage sur ", ["environments"], " est supprimé, worktrees compris."],
+  "3e148eb095a29ac1": "Supprimer",
+  "b0761bfd0c1422fa": "Supprimer les anciens fichiers ?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Les fichiers de plus de ", ["count"], " jour sont supprimés sur ", ["environments"], "."], "other": ["Les fichiers de plus de ", ["count"], " jours sont supprimés sur ", ["environments"], "."] }]]
 }

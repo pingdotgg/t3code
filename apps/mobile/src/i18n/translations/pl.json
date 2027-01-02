@@ -1474,12 +1474,10 @@
   "8c7e8e15a62e2dea": "Jak T3 Code się z nim łączy",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
   "81db114dcfa23e26": "Informacje zwrotne agentów",
-  "84629ebbe25ce4a5": ["Informacje zwrotne agentów · ", ["label"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
   "5d4bc25be26e6736": "Usuwaj stare wywołania narzędzi",
   "5614b3a1b5f5225f": "Trwale usuwaj przestarzałe wywołania narzędzi ze starych wątków.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
-  "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Połącz środowisko, aby wypróbować jego funkcje beta.",
   "288053c2606e44d6": "Zwijaj krótkie aktualizacje podagentów i PR, gdy pojawi się nowsza odpowiedź.",
   "fdfc9f786879bc15": "To są funkcje EKSPERYMENTALNE.",
@@ -1786,7 +1784,6 @@
   "0412f6f83f185579": "Klony",
   "0515115a707117e7": "Klonuj do folderów hosta",
   "1a4c5a5a50fc2363": "Nowe worktree",
-  "ce7cbc4e256df670": "Aktualizacje serwera i dostawców",
   "474db3fce8eb73f9": "Aktualizacje",
   "09f80834666668e9": "Sprawdzaj aktualizacje dostawców",
   "c215cdcdd8d10f69": "Kontynuuj po ponownym uruchomieniu",
@@ -7018,7 +7015,6 @@
   "1c86fec6cd534e04": ["Przesuń ", ["item"], " dalej"],
   "7a9aecbb0df4bf6b": ["Przenieś ", ["item"], " do: ", ["line"]],
   "2c1b72057929c0eb": ["Usuń: ", ["item"]],
-  "3a260203f2c67208": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "dd96626316161779": ["Pobrać ", ["model"], "?"],
   "99efdf5c165f63db": [["environment"], " pobierze ", ["size"], " i użyje tego jako swojego modelu transkrypcji."],
   "75aebd806f505fd2": "Nie udało się pobrać modelu",
@@ -9055,6 +9051,7 @@
   "0bfe297f9b81da59": "Wymaga aktualizacji",
   "063165c1e192b0da": "Dni do usunięcia",
   "89351f2d41b570a5": "Podaj liczbę dni",
+  "6b4050a9a85ffb65": "Starsze pliki są usuwane.",
   "94632580f7fa8ae7": "Inna…",
   "32cdfe72fd43c26a": "Gałęzie i historia wątków zostają.",
   "b342e1c992cd0611": "Z usuniętymi wątkami",
@@ -9379,5 +9376,54 @@
   "e883d93c25adae8f": ["Włączony · ", ["header"]],
   "18c38d0acecbeb81": "T3 Connect może przechować żądania do 24 godzin, gdy to środowisko jest offline.",
   "3f86cc87e47a6ad1": "Przechowywane do 24 godzin, gdy to środowisko jest offline.",
-  "4817af01c5d016f0": "Przekazywane na żywo. Żądania kończą się niepowodzeniem, gdy to środowisko jest offline."
+  "4817af01c5d016f0": "Przekazywane na żywo. Żądania kończą się niepowodzeniem, gdy to środowisko jest offline.",
+  "d0e275325fa2df35": "Raporty trafiają do zespołu T3. Te na Twoją prośbę zawierają zarys ostatnich tur.",
+  "786cf46a0c226dc5": "Aktywność w tle",
+  "dde821c10fba7a70": "Czyszczenie nie powiodło się",
+  "bab448b26a7dcfbc": "Czyszczenie pamięci",
+  "219c31cdcdd512e1": "Starsze zrzuty przeglądarki i logi są usuwane.",
+  "d2ec244eb75fd586": "Artefakty przeglądarki",
+  "6b24800eb19dce6d": "Rotowane logi",
+  "530776f7668b347a": "Ostatnie czyszczenie",
+  "0a814ef19db9d5c1": "„Usuń teraz” uruchamia wszystkie włączone reguły czyszczenia, także dla worktree.",
+  "13d078f8b571281a": "Usuń teraz",
+  "a06d373e74e79cb5": "Reguły czyszczenia się zmieniły. Sprawdź je i spróbuj ponownie.",
+  "61918b75e76d6335": "Zrównoważony",
+  "60be730d7d5032dc": "Wydajność",
+  "1cf82eac83527dee": "Oszczędzanie baterii",
+  "a41860df090da07d": "Zaawansowane",
+  "f5d56981bcdd4e88": "Wstrzymuje sondowanie dla bezczynnych klientów, zablokowanych hostów albo trybu niskiego zużycia energii.",
+  "e87047c865c6386e": "Zezwala na zakresowe sondowania w tle, dopóki dowolny subskrybowany klient pozostaje połączony.",
+  "b0806dcbc511232c": "Wstrzymuje też sondowania w tle, gdy host lub klient działa na baterii.",
+  "c21e5081b1033e9c": "Nigdy",
+  "a99c036f9456c729": [["failed", "plural", { "few": [["failed"], " nieudane"], "many": [["failed"], " nieudanych"], "one": [["failed"], " nieudany"], "other": [["failed"], " nieudanych"] }]],
+  "99c7db649ad351d3": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }],
+    ", ",
+    ["failed", "plural", { "few": [["failed"], " nieudane"], "many": [["failed"], " nieudanych"], "one": [["failed"], " nieudany"], "other": [["failed"], " nieudanych"] }]
+  ],
+  "4005eb60365acc88": [
+    ["removed", "plural", { "few": [["removed"], " usunięte"], "many": [["removed"], " usuniętych"], "one": [["removed"], " usunięty"], "other": [["removed"], " usuniętych"] }],
+    ", ",
+    ["kept", "plural", { "few": [["kept"], " zachowane"], "many": [["kept"], " zachowanych"], "one": [["kept"], " zachowany"], "other": [["kept"], " zachowanych"] }]
+  ],
+  "e49778590235b7b0": [["when"], " · ", "odzyskano ", ["bytes"]],
+  "c92f329cb0aeab31": "Usunąć teraz?",
+  "1a1667a33dd15809": ["Zostanie usunięte wszystko, co pasuje do reguł czyszczenia na ", ["environments"], ", także worktree."],
+  "3e148eb095a29ac1": "Usuń",
+  "b0761bfd0c1422fa": "Usunąć starsze pliki?",
+  "1ec121647c06613f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pliki starsze niż ", ["count"], " dzień zostaną usunięte na ", ["environments"], "."],
+        "few": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "many": ["Pliki starsze niż ", ["count"], " dni zostaną usunięte na ", ["environments"], "."],
+        "other": ["Pliki starsze niż ", ["count"], " dnia zostaną usunięte na ", ["environments"], "."]
+      }
+    ]
+  ]
 }

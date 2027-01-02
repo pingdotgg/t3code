@@ -1,3 +1,4 @@
+import { STORAGE_RETENTION_TITLES } from "@t3tools/client-runtime/storage-cleanup";
 import { ScheduledTaskSignatureScreen } from "./ScheduledTaskSignatureScreen.tsx";
 import {
   ScheduledTaskDeliveriesScreen,
@@ -91,6 +92,7 @@ import {
 } from "./SourceControlScreens.tsx";
 import { SourceControlCredentialScreen } from "./SourceControlCredentials.tsx";
 import { WritingInstructionsScreen } from "./SourceControlWriting.tsx";
+import { StorageAgeScreen } from "./MaintenanceSections.tsx";
 import { TextSettingScreen } from "./TextSettingScreen.tsx";
 import { ThreadRowsScreen } from "./ThreadRowsScreen.tsx";
 import { TOOLS_TITLE, ToolsScreen } from "./ToolsScreen.tsx";
@@ -448,6 +450,11 @@ export function SettingsTab() {
         name="TextSetting"
         component={TextSettingScreen}
         options={({ route }) => ({ title: m(TEXT_SETTINGS[route.params.setting].title) })}
+      />
+      <SettingsStack.Screen
+        name="StorageAge"
+        component={StorageAgeScreen}
+        options={({ route }) => ({ title: m(STORAGE_RETENTION_TITLES[route.params.setting]) })}
       />
       <SettingsStack.Screen
         name="SourceControlHost"

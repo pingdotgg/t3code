@@ -19,13 +19,10 @@ import {
   type TextSettingKey,
   textSettingValue,
 } from "@t3tools/client-runtime/settings-text";
-import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { ThreadEnvMode, WorktreeSubmodules } from "@t3tools/contracts/environment";
-import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
 import type { PullRequestMergeMethod } from "@t3tools/contracts/pullRequest";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import {
-  type AgentFeedbackMode,
   type ProjectScopedServerSettingKey,
   type ResponseStreamingMode,
   type ServerSettings,
@@ -42,7 +39,6 @@ import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { ServerSettingsPage, SettingsRoutes } from "../../routes.ts";
-import { useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -52,11 +48,16 @@ import { dismissKeyboard, prompt } from "../../ui/uikit.ts";
 import { MERGE_METHOD_LABELS } from "../pull-requests/pullRequestPresentation.ts";
 import { ChoiceMenuRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ValueRow } from "./controls.tsx";
 import { type SettingsTarget, SettingsFilterBar } from "./EnvironmentPicker.tsx";
+import {
+  AgentFeedbackSection,
+  BackgroundActivitySection,
+  StorageCleanupSections,
+} from "./MaintenanceSections.tsx";
 import { ModelSettingRow } from "./ModelSettingRow.tsx";
 import { ProjectAccountSection } from "./SourceControlAccounts.tsx";
 import { VersionControlSection } from "./VersionControlSection.tsx";
 import { DatabaseStorageNotice } from "./DatabaseStorageNotice.tsx";
-import { saveEnvironmentSetting, saveSettings } from "./settingsWrites.ts";
+import { saveSettings } from "./settingsWrites.ts";
 import { SettingSwitch } from "./SettingSwitch.tsx";
 import { SourceControlWritingSections } from "./SourceControlWriting.tsx";
 import { type ScopedSettings, useScopedSettingsTargets } from "./useScopedSettingsTargets.ts";
@@ -895,11 +896,6 @@ function MaintenanceSections(props: {
   const { projectSelected, selectedTargets } = page;
   const m = useMessages();
   const symbolOf = useEnvironmentSymbol();
-  const feedback = projectSelected
-    ? []
-    : selectedTargets.filter(
-        (entry) => entry.serverConfig.environment.capabilities.agentFeedback === true,
-      );
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       {projectSelected ? null : (
@@ -916,7 +912,6 @@ function MaintenanceSections(props: {
               key={target.environmentId}
               icon={symbolOf(target.environmentId)}
               title={target.label}
-              detail={m(msg("Server and provider updates"))}
               chevron
               onPress={() => props.onOpenEnvironment(target.environmentId)}
             />
@@ -946,70 +941,13 @@ function MaintenanceSections(props: {
           description={m(msg("While agents work"))}
         />
       </GroupedSection>
-      {feedback.map((entry) => (
-        <AgentFeedbackSection
-          key={`feedback:${entry.environmentId}`}
-          environment={entry}
-          single={selectedTargets.length === 1}
-        />
-      ))}
-      {feedback.length === 0 ? null : (
-        <Note key="feedback-note">
-          {m(
-            msg(
-              "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
-            ),
-          )}
-        </Note>
+      {projectSelected ? null : (
+        <>
+          <BackgroundActivitySection page={page} />
+          <StorageCleanupSections page={page} />
+          <AgentFeedbackSection page={page} />
+        </>
       )}
     </View>
-  );
-}
-
-const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
-  readonly mode: AgentFeedbackMode;
-  readonly title: string;
-  readonly description: string;
-}> = [
-  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
-  {
-    mode: "on-request",
-    title: msg("When I ask"),
-    description: msg("When you ask, you see a short report and send it if you approve."),
-  },
-  {
-    mode: "auto",
-    title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
-  },
-];
-
-function AgentFeedbackSection(props: {
-  readonly environment: SettingsTarget;
-  readonly single: boolean;
-}) {
-  const { environment } = props;
-  const m = useMessages();
-  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
-  const policy = environment.serverConfig.managedPolicy;
-  const managed = isManagedSettingPath(policy, "agentFeedback");
-  const mode = environment.serverConfig.settings.agentFeedback.mode;
-  return (
-    <GroupedSection
-      {...(props.single ? {} : { title: environment.label })}
-      {...(managed
-        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
-        : {})}
-    >
-      <ChoiceMenuRow
-        label={m(msg("Agent feedback"))}
-        options={AGENT_FEEDBACK_CHOICES.map(({ mode: id, ...choice }) => ({ id, ...choice }))}
-        selected={mode}
-        disabled={managed || !writable}
-        onSelect={(chosen) =>
-          void saveEnvironmentSetting(environment, { agentFeedback: { mode: chosen } })
-        }
-      />
-    </GroupedSection>
   );
 }

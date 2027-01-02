@@ -13372,5 +13372,15 @@
   "c48b9620cac2f1b7": "Falta o segredo",
   "e883d93c25adae8f": ["Ativada · ", ["header"]],
   "6f931c9ab8fa5f6e": "Marcadores vazios",
-  "e861546c2df47d46": "Motivo"
+  "e861546c2df47d46": "Motivo",
+  "0c642bfe7530bfda": "Quando você pede, vê um breve relatório e o envia se aprovar.",
+  "1c3550ca6f3e631a": "Os agentes também relatam por conta própria os problemas que encontram no T3 Code.",
+  "c21e5081b1033e9c": "Nunca",
+  "a99c036f9456c729": [["failed", "plural", { "one": [["failed"], " falhou"], "other": [["failed"], " falharam"] }]],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " recuperados"],
+  "c92f329cb0aeab31": "Excluir agora?",
+  "1a1667a33dd15809": ["Tudo que corresponde às suas regras de limpeza em ", ["environments"], " será excluído, incluindo worktrees."],
+  "3e148eb095a29ac1": "Excluir",
+  "b0761bfd0c1422fa": "Excluir arquivos mais antigos?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Arquivos com mais de ", ["count"], " dia são excluídos de ", ["environments"], "."], "other": ["Arquivos com mais de ", ["count"], " dias são excluídos de ", ["environments"], "."] }]]
 }

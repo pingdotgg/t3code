@@ -13144,5 +13144,15 @@
   "c48b9620cac2f1b7": "Hemlighet saknas",
   "e883d93c25adae8f": ["På · ", ["header"]],
   "6f931c9ab8fa5f6e": "Tomma platshållare",
-  "e861546c2df47d46": "Orsak"
+  "e861546c2df47d46": "Orsak",
+  "0c642bfe7530bfda": "När du ber om det visas en kort rapport som du kan godkänna och skicka.",
+  "1c3550ca6f3e631a": "Agenter rapporterar även problem med T3 Code som de själva stöter på.",
+  "c21e5081b1033e9c": "Aldrig",
+  "a99c036f9456c729": [["failed"], " misslyckades"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " frigjort"],
+  "c92f329cb0aeab31": "Ta bort nu?",
+  "1a1667a33dd15809": ["Allt som dina rensningsregler matchar på ", ["environments"], " tas bort, även worktrees."],
+  "3e148eb095a29ac1": "Ta bort",
+  "b0761bfd0c1422fa": "Ta bort äldre filer?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Filer äldre än ", ["count"], " dag tas bort på ", ["environments"], "."], "other": ["Filer äldre än ", ["count"], " dagar tas bort på ", ["environments"], "."] }]]
 }

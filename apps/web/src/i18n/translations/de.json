@@ -13666,5 +13666,15 @@
   "c48b9620cac2f1b7": "Geheimnis fehlt",
   "e883d93c25adae8f": ["An · ", ["header"]],
   "6f931c9ab8fa5f6e": "Leere Platzhalter",
-  "e861546c2df47d46": "Grund"
+  "e861546c2df47d46": "Grund",
+  "0c642bfe7530bfda": "Wenn du darum bittest, siehst du einen kurzen Bericht und sendest ihn, wenn du zustimmst.",
+  "1c3550ca6f3e631a": "Agenten melden auch selbstständig Probleme mit T3 Code, auf die sie stoßen.",
+  "c21e5081b1033e9c": "Nie",
+  "a99c036f9456c729": [["failed"], " fehlgeschlagen"],
+  "e49778590235b7b0": [["when"], " · ", ["bytes"], " freigegeben"],
+  "c92f329cb0aeab31": "Jetzt löschen?",
+  "1a1667a33dd15809": ["Alles, was deine Bereinigungsregeln auf ", ["environments"], " erfassen, wird gelöscht, auch Worktrees."],
+  "3e148eb095a29ac1": "Löschen",
+  "b0761bfd0c1422fa": "Ältere Dateien löschen?",
+  "1ec121647c06613f": [["count", "plural", { "one": ["Dateien, die älter als ", ["count"], " Tag sind, werden auf ", ["environments"], " gelöscht."], "other": ["Dateien, die älter als ", ["count"], " Tage sind, werden auf ", ["environments"], " gelöscht."] }]]
 }

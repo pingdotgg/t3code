@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import {
-  planEnvironmentPatches,
-  type ScopedSettingsEnvironment,
-} from "@t3tools/client-runtime/state/scoped-server-settings";
+import { type ScopedSettingsEnvironment } from "@t3tools/client-runtime/state/scoped-server-settings";
 import {
   applyPendingScopedWrites,
   createSaveAlerts,
@@ -14,7 +11,6 @@ import {
   settingsWriteFailure,
 } from "@t3tools/client-runtime/state/scoped-settings-writer";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 
 import { m } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
@@ -73,13 +69,6 @@ export async function saveSettings(
   if (failure !== null) alertFailure(failure);
   return failure === null;
 }
-
-/** Saves one environment's own setting, and says so when it did not take it. */
-export const saveEnvironmentSetting = (
-  environment: ScopedSettingsEnvironment,
-  patch: ServerSettingsPatch,
-) =>
-  saveSettings([environment], (current) => planEnvironmentPatches(current, () => patch, m), true);
 
 /** The environments with every settings page's unfinished saves already in them. */
 export function useWithPendingSettings<T extends ScopedSettingsEnvironment>(

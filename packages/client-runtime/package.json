@@ -55,6 +55,8 @@
     "./ascii-digits": "./src/asciiDigits.ts",
     "./localized-digits": "./src/localizedDigits.ts",
     "./typed-text": "./src/typedText.ts",
+    "./background-activity": "./src/backgroundActivity.ts",
+    "./storage-cleanup": "./src/storageCleanup.ts",
     "./clock-format": "./src/clockFormat.ts",
     "./state/thread-confirmations": "./src/state/threadConfirmations.ts",
     "./scheduled-task-runs": "./src/scheduledTaskRuns.ts",

@@ -68,6 +68,7 @@ const SETTINGS_ROUTE_ROW_ID: Readonly<
   AddProviderSecret: "providers",
   AddProviderSignIn: "providers",
   TextSetting: "threads",
+  StorageAge: "maintenance",
   ScheduledTasks: "scheduled-tasks",
   ScheduledTask: "scheduled-tasks",
   ScheduledTaskBranch: "scheduled-tasks",
