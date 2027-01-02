@@ -193,7 +193,11 @@ const routingCredential = Context.Reference<{
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
 const checksAskedAt = Symbol("pullRequestChecksAskedAt");
-const watchReadAt = Symbol("pullRequestWatchReadAt");
+const watchRead = Symbol("pullRequestWatchRead");
+// Only the read that fills the fingerprint cache sees this, so the cache keeps one entry per reference.
+const fingerprintWithSummary = Context.Reference("t3/PullRequestService/fingerprintWithSummary", {
+  defaultValue: () => false,
+});
 const refillFailed = Symbol("pullRequestListRefillFailed");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
@@ -296,6 +300,10 @@ export class PullRequestService extends Context.Service<
     readonly pollsChecks: (kind: SourceControlProviderKind) => boolean;
     readonly watchFingerprint: (
       input: PullRequestRef,
+      options?: {
+        /** Also holds the pull request's summary for a minute, for the link sync to reuse. */
+        readonly withSummary?: boolean;
+      },
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
     readonly activity: (
       input: PullRequestRef,
@@ -3675,12 +3683,13 @@ const make = Effect.gen(function* () {
     };
     return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
   };
-  // `watchReadAt` is when a watch read the whole summary. A later detail read keeps it, because it
-  // keeps the fields only a summary has.
-  type HeldSummary = PullRequestSummary & { readonly [watchReadAt]?: number };
+  // `watchRead` marks a summary a watch read whole. A later detail read of the same revision keeps it.
+  type HeldSummary = PullRequestSummary & {
+    readonly [watchRead]?: { readonly at: number; readonly headSha: string } | undefined;
+  };
   const lastGoodSummary = makeLastGoodRead<HeldSummary>(DETAIL_CACHE_CAPACITY);
   const isRecentWatchRead = (held: HeldSummary) =>
-    clock.currentTimeMillisUnsafe() - (held[watchReadAt] ?? -Infinity) <
+    clock.currentTimeMillisUnsafe() - (held[watchRead]?.at ?? -Infinity) <
     Duration.toMillis(DETAIL_CACHE_TTL);
   const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
 
@@ -4171,8 +4180,8 @@ const make = Effect.gen(function* () {
   const watchFingerprintCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
-      return requireProject(input).pipe(
-        Effect.flatMap((project) =>
+      return Effect.all([requireProject(input), fingerprintWithSummary]).pipe(
+        Effect.flatMap(([project, withSummary]) =>
           project.api.getChangeRequestWatchFingerprint === undefined
             ? Effect.succeed(null)
             : project.api
@@ -4181,15 +4190,17 @@ const make = Effect.gen(function* () {
                   repository: project.repository,
                   host: project.host,
                   number: input.number,
+                  withSummary,
                 })
                 .pipe(
                   Effect.mapError(toPullRequestError("watchFingerprint")),
                   observeRead,
                   Effect.tap(({ value, observedAt }) => {
                     if (value?.summary === undefined) return Effect.void;
+                    const { headSha, ...fields } = value.summary;
                     const summary: HeldSummary = {
-                      ...toSummary(project, value.summary, observedAt),
-                      [watchReadAt]: observedAt,
+                      ...toSummary(project, fields, observedAt),
+                      [watchRead]: { at: observedAt, headSha },
                     };
                     return shouldReplaceHeldSummary(key, summary)
                       ? lastGoodSummary.record(key, summary)
@@ -4258,6 +4269,13 @@ const make = Effect.gen(function* () {
   ): HeldSummary => ({
     // Detail does not carry review/check summaries. Keep the last summary observation.
     ...previous,
+    // Those belong to the revision the watch read, so a strict read must not reuse them for another.
+    [watchRead]:
+      previous?.[watchRead]?.headSha === detail.headSha &&
+      previous?.baseBranch === detail.baseBranch &&
+      previous.updatedAt === detail.updatedAt
+        ? previous[watchRead]
+        : undefined,
     provider: detail.provider,
     projectId: detail.projectId,
     repository: detail.repository,
@@ -5423,8 +5441,11 @@ const make = Effect.gen(function* () {
             api.changeRequestEvents === undefined &&
             api.getChangeRequestChecks !== undefined,
         ),
-    watchFingerprint: credentialCached((input) =>
-      Cache.get(watchFingerprintCache, refCacheKey(input)),
+    watchFingerprint: credentialCached(
+      (input: PullRequestRef, options?: { readonly withSummary?: boolean }) =>
+        Cache.get(watchFingerprintCache, refCacheKey(input)).pipe(
+          Effect.provideService(fingerprintWithSummary, options?.withSummary === true),
+        ),
     ),
     activity: credentialCached(activity),
     artifacts: credentialCached((input: PullRequestArtifactsInput) =>

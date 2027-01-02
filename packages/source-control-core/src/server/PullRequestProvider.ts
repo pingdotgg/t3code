@@ -83,8 +83,8 @@ export interface ProviderChangeRequestWatchFingerprint {
   readonly checksTruncated?: boolean;
   /** True when `status` changes with every check and mergeability change, so pending work needs no detail read. */
   readonly coversDetail?: boolean;
-  /** What `getChangeRequestSummary` would answer, when the same read carried all of it. */
-  readonly summary?: ProviderChangeRequestSummary;
+  /** What `getChangeRequestSummary` would answer, when asked for and the read carried all of it. */
+  readonly summary?: ProviderChangeRequestSummary & { readonly headSha: string };
 }
 
 export interface PullRequestProviderFailure {
@@ -541,7 +541,7 @@ export interface PullRequestProviderApi {
 
   /** Null means unknown; an absent method requires full watch reads. */
   readonly getChangeRequestWatchFingerprint?: (
-    input: ProviderRepositoryRef & { readonly number: number },
+    input: ProviderRepositoryRef & { readonly number: number; readonly withSummary?: boolean },
   ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestProviderError>;
 
   /**

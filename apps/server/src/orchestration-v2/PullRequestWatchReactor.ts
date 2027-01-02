@@ -50,6 +50,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as AgentPullRequestEnds from "./AgentPullRequestEnds.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { QUIET_AFTER_MS } from "./PullRequestSyncReactor.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
 import {
   combinePullRequestWatchWakes,
@@ -202,6 +203,13 @@ const checksFingerprint = (checks: PullRequestDetail["checks"]) =>
     .map(({ name, status, required }) => JSON.stringify([name, status, required]))
     .sort()
     .join("\n");
+
+/** Whether the link sync is due within the minute it can reuse a sweep's read. */
+const syncsEachMinute = (group: WatchGroup, now: number) =>
+  group.targets.some(
+    ({ link: { snapshot } }) =>
+      snapshot?.updatedAt == null || now - Date.parse(snapshot.updatedAt) < QUIET_AFTER_MS,
+  );
 
 function planRead(
   group: WatchGroup,
@@ -690,8 +698,8 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
     return { projectId: first.thread.projectId, ...identityOf(first.link) };
   };
 
-  const fingerprintOf = (group: WatchGroup) =>
-    pullRequests.watchFingerprint(referenceOf(group)).pipe(
+  const fingerprintOf = (group: WatchGroup, options?: { readonly withSummary?: boolean }) =>
+    pullRequests.watchFingerprint(referenceOf(group), options).pipe(
       Effect.catchCause(
         (cause): Effect.Effect<ProviderChangeRequestWatchFingerprint | null | "paused"> =>
           Cause.hasInterruptsOnly(cause)
@@ -1064,7 +1072,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
           ? Effect.void
           : pullRequests.invalidate({ reference: referenceOf(group) })
         ).pipe(
-          Effect.andThen(fingerprintOf(group)),
+          Effect.andThen(Clock.currentTimeMillis),
+          Effect.flatMap((now) =>
+            fingerprintOf(group, {
+              withSummary: trigger === "sweep" && syncsEachMinute(group, now),
+            }),
+          ),
           Effect.tap((fingerprint) => {
             const last = lastReads.get(group.key);
             // Open pull request views refresh only when the host state moved.
@@ -1074,10 +1087,7 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
               (last === undefined ||
                 last.status !== fingerprint.status ||
                 last.remarks !== fingerprint.remarks)
-              ? pullRequests.invalidate(
-                  { reference: referenceOf(group) },
-                  { notifyReaders: true, keepWatchSummary: true },
-                )
+              ? pullRequests.invalidate({ reference: referenceOf(group) }, { notifyReaders: true })
               : Effect.void;
           }),
           Effect.flatMap((fingerprint) =>

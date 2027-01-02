@@ -1260,14 +1260,14 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const reads = yield* Effect.all(
           [
-            cli.getPullRequestWatchFingerprint(pullRequestInput),
+            cli.getPullRequestWatchFingerprint({ ...pullRequestInput, withSummary: true }),
             cli.getPullRequestSummary(pullRequestInput),
           ],
           { concurrency: "unbounded" },
         ).pipe(Effect.forkChild);
         yield* TestClock.adjust("10 millis");
         const [fingerprint, summary] = yield* Fiber.join(reads);
-        expect(fingerprint?.summary).toEqual(summary);
+        expect(fingerprint?.summary).toEqual({ ...summary, headSha: "abc123" });
         expect(summary).toMatchObject({
           checksState,
           reviewDecision: "changes-requested",
@@ -1276,33 +1276,37 @@ layer("GitHubPullRequestApi.layer", (it) => {
       }),
   );
 
-  it.effect("a refused summary field leaves the watch its fingerprint", () =>
+  it.effect("a refused summary field leaves the watch its fingerprint and is remembered", () =>
     Effect.gen(function* () {
       const { repository } = coreResponse(watchedFields).data;
-      route(
-        [
-          "PullRequestWatchFingerprintWithSummary",
-          {
-            data: null,
-            errors: [
-              {
-                type: "FORBIDDEN",
-                message: "Resource not accessible by integration",
-                path: ["_0_repository", "pullRequest", "baseRef", "rules"],
-              },
-            ],
-          },
-        ],
-        ["PullRequestWatchFingerprint", { data: { _0_repository: repository } }],
-      );
+      const refusal = {
+        type: "FORBIDDEN",
+        message: "Resource not accessible by integration",
+        path: ["_0_repository", "pullRequest", "baseRef", "rules"],
+      };
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(output(encodeJson({ data: { _0_repository: null }, errors: [refusal] }))),
+        )
+        .mockReturnValue(
+          Effect.succeed(output(encodeJson({ data: { _0_repository: repository } }))),
+        );
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
-      const read = yield* cli
-        .getPullRequestWatchFingerprint(pullRequestInput)
-        .pipe(Effect.forkChild);
-      yield* TestClock.adjust("30 millis");
-      const fingerprint = yield* Fiber.join(read);
-      expect(fingerprint?.status).toContain("OPEN");
-      expect(fingerprint?.summary).toBeUndefined();
+      const input = { ...pullRequestInput, repository: "acme/no-rules", withSummary: true };
+      const reads = yield* Effect.all([
+        cli.getPullRequestWatchFingerprint(input),
+        cli.getPullRequestWatchFingerprint(input),
+      ]).pipe(Effect.forkChild);
+      yield* TestClock.adjust("40 millis");
+      for (const fingerprint of yield* Fiber.join(reads)) {
+        expect(fingerprint?.status).toContain("OPEN");
+        expect(fingerprint?.summary).toBeUndefined();
+      }
+      expect(variablesOf("PullRequestWatchFingerprint").map((v) => v["_0_summary"])).toEqual([
+        true,
+        false,
+        false,
+      ]);
     }),
   );
 
@@ -4140,13 +4144,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ).toEqual([
           [true, true],
           [false, mode === "partial" ? undefined : false],
-          // A remembered refusal reads without the summary, in a request of its own.
-          ...(mode === "no-data"
-            ? [[true, true]]
-            : [
-                [false, undefined],
-                [true, undefined],
-              ]),
+          [mode === "no-data", true],
         ]);
       }),
   );

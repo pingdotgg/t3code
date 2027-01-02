@@ -801,55 +801,55 @@ export const PullRequestWatchFingerprintWithSummaryRepositoryPullRequestPullRequ
   /** A list of events, comments, commits, etc. associated with the pull request. */
   mergeQueueRemovals: PullRequestTimelineItemsConnection,
   /** Identifies the pull request number. */
-  number: Shared.Int,
+  number: Schema.optionalKey(Shared.Int),
   /** Identifies the pull request title. */
-  title: Schema.String,
+  title: Schema.optionalKey(Schema.String),
   /** The HTTP URL for this pull request. */
-  url: Shared.URI,
+  url: Schema.optionalKey(Shared.URI),
   /** Identifies if the pull request is a draft. */
-  isDraft: Schema.Boolean,
+  isDraft: Schema.optionalKey(Schema.Boolean),
   /** The current status of this pull request with respect to code review. */
-  reviewDecision: Schema.NullOr(GraphQL.enumLiterals(Shared.PullRequestReviewDecision.literals)),
+  reviewDecision: Schema.optionalKey(Schema.NullOr(GraphQL.enumLiterals(Shared.PullRequestReviewDecision.literals))),
   /** The number of additions in this pull request. */
-  additions: Shared.Int,
+  additions: Schema.optionalKey(Shared.Int),
   /** The number of deletions in this pull request. */
-  deletions: Shared.Int,
+  deletions: Schema.optionalKey(Shared.Int),
   /** The number of changed files in this pull request. */
-  changedFiles: Shared.Int,
+  changedFiles: Schema.optionalKey(Shared.Int),
   /** Identifies the date and time when the object was last updated. */
-  updatedAt: Shared.DateTime,
+  updatedAt: Schema.optionalKey(Shared.DateTime),
   /** The date and time that the pull request was merged. */
-  mergedAt: Schema.NullOr(Shared.DateTime),
+  mergedAt: Schema.optionalKey(Schema.NullOr(Shared.DateTime)),
   /** Identifies the date and time when the object was closed. */
-  closedAt: Schema.NullOr(Shared.DateTime),
+  closedAt: Schema.optionalKey(Schema.NullOr(Shared.DateTime)),
   /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
-  headRefName: Schema.String,
+  headRefName: Schema.optionalKey(Schema.String),
   /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
-  baseRefName: Schema.String,
+  baseRefName: Schema.optionalKey(Schema.String),
   /** The actor who authored the comment. */
-  author: Schema.NullOr(Schema.Union([
+  author: Schema.optionalKey(Schema.NullOr(Schema.Union([
     User,
     ActorOther
-  ])),
+  ]))),
   /** A list of latest reviews per user associated with the pull request that are not also pending review. */
-  latestReviews: Schema.NullOr(PullRequestSummaryFieldsLatestReviewsPullRequestReviewConnection),
+  latestReviews: Schema.optionalKey(Schema.NullOr(PullRequestSummaryFieldsLatestReviewsPullRequestReviewConnection)),
   /** A list of latest reviews per user associated with the pull request. */
-  latestOpinionatedReviews: Schema.NullOr(PullRequestSummaryFieldsLatestOpinionatedReviewsPullRequestReviewConnection),
+  latestOpinionatedReviews: Schema.optionalKey(Schema.NullOr(PullRequestSummaryFieldsLatestOpinionatedReviewsPullRequestReviewConnection)),
   /** Identifies the base Ref associated with the pull request. */
-  baseRef: Schema.NullOr(Ref),
+  baseRef: Schema.optionalKey(Schema.NullOr(Ref)),
   /** Check and Status rollup information for the PR's head ref. */
-  statusCheckRollup: Schema.NullOr(SummaryChecks),
+  statusCheckRollup: Schema.optionalKey(Schema.NullOr(SummaryChecks)),
   /**
    * The commit that GitHub automatically generated to test if this pull request
    * could be merged. This field will not return a value if the pull request is
    * merged, or if the test merge commit is still being generated. See the
    * `mergeable` field for more details on the mergeability of the pull request.
    */
-  potentialMergeCommit: Schema.NullOr(PotentialMergeCommitCommit),
+  potentialMergeCommit: Schema.optionalKey(Schema.NullOr(PotentialMergeCommitCommit)),
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
-  stack: Schema.NullOr(PullRequestStack),
+  stack: Schema.optionalKey(Schema.NullOr(PullRequestStack)),
   /** The stack entry for this Pull Request, or null if it is not part of a stack */
-  stackEntry: Schema.NullOr(PullRequestStackEntry)
+  stackEntry: Schema.optionalKey(Schema.NullOr(PullRequestStackEntry))
 })
 export interface PullRequestWatchFingerprintWithSummaryRepositoryPullRequestPullRequest extends Schema.Struct.Type<typeof PullRequestWatchFingerprintWithSummaryRepositoryPullRequestPullRequest.fields> {}
 
@@ -868,10 +868,11 @@ export const PullRequestWatchFingerprintWithSummary = GraphQL.query("PullRequest
       { name: "name", body: "String!" },
       { name: "number", body: "Int!" },
       { name: "checkIds", body: "Boolean!" },
+      { name: "summary", body: "Boolean!" },
       { name: "detailedChecks", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "WatchFields", " mergeQueueRemovals:timelineItems(itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){filteredCount}...", "LinkedPullRequest", "}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequest(number:$", "number", "){...", "WatchFields", " mergeQueueRemovals:timelineItems(itemTypes:[REMOVED_FROM_MERGE_QUEUE_EVENT]){filteredCount}...", "LinkedPullRequest", "@include(if:$", "summary", ")}}"] }
     ],
     fragments: [
       { name: "WatchFields", body: ["on PullRequest{state mergeable headRefOid comments(first:100 orderBy:{field:UPDATED_AT direction:DESC}){totalCount nodes{lastEditedAt}}reviews(last:100){totalCount nodes{lastEditedAt}}reviewThreads{totalCount}commits(last:1){nodes{commit{statusCheckRollup{contexts(first:100){nodes@include(if:$", "checkIds", "){__typename...on CheckRun{id}}pageInfo@include(if:$", "checkIds", "){hasNextPage}checkRunCountsByState{state count}statusContextCountsByState{state count}}}}}}}"] },
@@ -888,6 +889,7 @@ export const PullRequestWatchFingerprintWithSummary = GraphQL.query("PullRequest
     name: Schema.String,
     number: Shared.Int,
     checkIds: Schema.Boolean,
+    summary: Schema.Boolean,
     detailedChecks: Schema.Boolean
   },
   result: Schema.Struct({

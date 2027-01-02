@@ -1245,7 +1245,7 @@ export interface GitHubPullRequestWatchFingerprint {
   readonly status: string;
   readonly remarks: string;
   readonly checksTruncated: boolean;
-  readonly summary?: GitHubPullRequestSummary;
+  readonly summary?: GitHubPullRequestSummary & { readonly headSha: string };
 }
 
 type EditedConnection = WatchedPullRequest["comments"] | WatchedPullRequest["reviews"];

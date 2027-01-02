@@ -209,12 +209,13 @@ query PullRequestWatchFingerprint(
   }
 }
 
-# The fingerprint with the summary the link sync would otherwise read on its own, for no more points.
+# github.com only, like the stacks: `$summary` adds what the link sync would otherwise read on its own.
 query PullRequestWatchFingerprintWithSummary(
   $owner: String!
   $name: String!
   $number: Int!
   $checkIds: Boolean!
+  $summary: Boolean!
   $detailedChecks: Boolean!
 ) {
   repository(owner: $owner, name: $name) {
@@ -223,7 +224,7 @@ query PullRequestWatchFingerprintWithSummary(
       mergeQueueRemovals: timelineItems(itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
         filteredCount
       }
-      ...LinkedPullRequest
+      ...LinkedPullRequest @include(if: $summary)
     }
   }
 }
