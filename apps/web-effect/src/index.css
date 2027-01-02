@@ -42,6 +42,11 @@
 /* Outside the inline theme so utilities reference the variables and Settings -> Appearance can
    override them at runtime, as in apps/web. */
 @theme {
+  /* Tailwind's greys have a `none` hue, which Chromium 134 and older mixes in as blue or yellow. */
+  --color-zinc-50: oklch(98.5% 0 0);
+  --color-neutral-100: oklch(97% 0 0);
+  --color-neutral-400: oklch(70.8% 0 0);
+  --color-neutral-950: oklch(14.5% 0 0);
   --font-sans:
     -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
   --font-mono:
