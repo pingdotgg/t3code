@@ -51,6 +51,7 @@ const PATH_PATTERN = new RegExp(
   String.raw`${TOKEN_START}(${INTERCEPT}${ROUTE_PART}?)(?:(?:[A-Za-z]:|${FIRST_CHAR}+)?(?:[/\\]${INTERCEPT}${PATH_CHAR}+)+(?:(?<!\.)|(?<=[/\\]\.{1,2}))|${FIRST_CHAR}*\.\p{L}[${WORD}]*(?=:\d|\(\d+[,:)]|[,:]?(?: on)? line \d))${LINE_AND_COLUMN}`,
   "gu",
 );
+const INNER_APOSTROPHE_PATTERN = new RegExp(`(?<=[${WORD}])’(?=[${WORD}])`, "gu");
 const QUOTED_PATTERN = new RegExp(
   String.raw`(?<![${WORD}])(["'\x60])((?:(?!\1).)*?(?:[/\\](?:(?!\1).)*|\.\p{L}[${WORD}]*${LINE_AND_COLUMN}))\1(?![${WORD}])`,
   "gu",
@@ -76,8 +77,7 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     links.push({ kind: "path", text, start, end: start + url.length });
   }
   const urls = [...links];
-  const addPath = (path: string, start: number) => {
-    const end = start + path.length;
+  const addPath = (path: string, start: number, end = start + path.length) => {
     if (urls.some((url) => start < url.end && url.start < end)) return;
     const position = /:\d+$/u.test(path) ? null : POSITION_AFTER_PATH_PATTERN.exec(line.slice(end));
     const row = position?.[1] ?? position?.[3];
@@ -90,11 +90,29 @@ export function extractTerminalLinks(line: string): TerminalLinkMatch[] {
     if (/[ ,']/u.test(path) || !/[/\\]/u.test(path)) addPath(path, index + 1);
   for (const { 0: path, index } of line.matchAll(SPACED_PATTERN))
     if (path.includes(" ")) addPath(path, index);
-  for (const { 0: path, 1: folder, index } of line.matchAll(PATH_PATTERN)) {
-    addPath(path, index);
-    // It may be a tag instead, as in `[ERROR]src/a.ts`.
-    if (folder) addPath(path.slice(folder.length), index + folder.length);
-  }
+  const addPaths = (source: string, isJoined: boolean) => {
+    for (const { 0: match, 1: folder, index } of source.matchAll(PATH_PATTERN)) {
+      let end = index + match.length;
+      let path = line.slice(index, end);
+      if (isJoined) {
+        // In `‘src/a.ts’s contents` the `’` closes the quote; in `‘docs/team’s’` it does not.
+        const closing =
+          line[index - 1] === "‘" && line[end] !== "’" ? /’s((?::\d+){0,2})$/u.exec(path) : null;
+        const position = closing?.[1];
+        if (closing) path = path.slice(0, closing.index) + position;
+        if (closing && !position) end = index + path.length;
+        if (!path.includes("’") && !position) continue;
+      }
+      addPath(path, index, end);
+      // It may be a tag instead, as in `[ERROR]src/a.ts`.
+      if (folder) addPath(path.slice(folder.length), index + folder.length, end);
+    }
+  };
+  // Offer a name with a `’` inside, such as `team’s-notes.md`, before the paths around the `’`.
+  // `_` stands in for `’` so that both follow the same pattern.
+  const joined = line.replace(INNER_APOSTROPHE_PATTERN, "_");
+  if (joined !== line) addPaths(joined, true);
+  addPaths(line, false);
   return links;
 }
 
