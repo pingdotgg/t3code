@@ -2,6 +2,7 @@
 // summary of slow operations. None is sent per request: each one is a single event or a count.
 
 import { sendingTelemetryTier, type ServerSelfUpdateOutcome } from "@t3tools/contracts/server";
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -133,7 +134,9 @@ const make = Effect.gen(function* () {
       readState.pipe(
         Effect.map(change),
         Effect.flatMap(encodeState),
-        Effect.flatMap((text) => fileSystem.writeFileString(statePath, text)),
+        Effect.flatMap((contents) => writeFileStringAtomically({ filePath: statePath, contents })),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
         Effect.ignore,
       ),
     );
@@ -164,12 +167,13 @@ const make = Effect.gen(function* () {
       reason: "unclean_exit",
       count: waiting,
     }));
+  // Startup does not wait for the disk sync. Starting at once takes the lock before later updates.
   yield* updateState(({ running: _earlier, ...state }) => ({
     ...state,
     ...(marksRun ? { running: { full } } : {}),
     uncleanExits: reported ? 0 : waiting,
     ...(reported ? { crashReportedAtMs: now } : {}),
-  }));
+  })).pipe(Effect.forkScoped({ startImmediately: true }));
   yield* analytics.statusChanges.pipe(
     Stream.map((status) => sendingTelemetryTier(status) === "full"),
     Stream.changes,
