@@ -15,8 +15,6 @@ import {
   type SourceControlCredential,
   sourceControlCredentials,
 } from "@t3tools/client-runtime/source-control-credentials";
-
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { useAtomValue } from "@effect/atom-react";
 import { msg } from "gt-i18n";
@@ -29,7 +27,6 @@ import { openUrl } from "../../platform/native.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { commandError } from "../../state/forge.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { serverEnvironment } from "../../state/server.ts";
 import { sourceControlEnvironment } from "../../state/sourceControl.ts";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
@@ -39,7 +36,7 @@ import { MatrixListRow } from "./EnvironmentMatrix.tsx";
 import { type SettingsTarget, settingsTargetsAtom } from "./EnvironmentPicker.tsx";
 import { secretValueSections } from "./ProviderSecretScreens.tsx";
 import { useGuardedDraft } from "./useGuardedDraft.ts";
-import { queueSettingsSave } from "./settingsWrites.ts";
+import { saveEnvironmentSettings } from "./settingsWrites.ts";
 
 const EMPTY_DRAFT: SecretSettingDraft = { sourceId: null, text: "" };
 
@@ -161,17 +158,7 @@ function CredentialForm(props: {
   const send = async (patchOf: ReturnType<SourceControlCredential["patch"]>) => {
     setBusy(true);
     setProblem(undefined);
-    const result = await queueSettingsSave(
-      environmentId,
-      (latest) => patchOf(latest ?? settings),
-      (patch) =>
-        runAtomCommand(
-          appAtomRegistry,
-          serverEnvironment.updateSettings,
-          { environmentId, input: { patch } },
-          { reportFailure: false },
-        ),
-    );
+    const result = await saveEnvironmentSettings(environmentId, patchOf);
     setBusy(false);
     if (result._tag !== "Success") {
       setProblem(commandError(result) ?? m(msg("The settings could not be saved.")));

@@ -31,12 +31,11 @@ import { environmentCatalog } from "../../connection/catalog";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { relayEnvironmentDiscovery } from "../../state/relay";
-import { serverEnvironment } from "../../state/server";
 import { environmentSession, useEnvironmentScope } from "../../state/session";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { useRemoteConnections } from "../../state/use-remote-environment-registry";
 import type { useConnectionDiagnosis } from "../connection/ConnectionDiagnosisDetails";
 import { useReasonAlert } from "./components/ProblemRow";
+import { saveEnvironmentSettings } from "./useSettingsWriter";
 
 type Diagnosis = ReturnType<typeof useConnectionDiagnosis>["diagnosis"];
 
@@ -100,13 +99,12 @@ export function useSaveEnvironmentIdentity() {
   const gt = useGT();
   const m = useMessages();
   const showReason = useReasonAlert();
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   return async (
     environmentId: EnvironmentId,
     patch: ServerSettingsPatch,
     title: string,
   ): Promise<boolean> => {
-    const result = await updateSettings({ environmentId, input: { patch } });
+    const result = await saveEnvironmentSettings(environmentId, patch);
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       showReason(
