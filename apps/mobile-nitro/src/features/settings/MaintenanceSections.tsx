@@ -116,7 +116,7 @@ const retentionAvailability = (
     m,
   );
 
-/** Saves an age, after asking where it deletes more. Resolves whether it went ahead. */
+/** Saves an age, after asking where it deletes more. Resolves whether it was saved. */
 async function saveRetention(
   page: ScopedSettings,
   setting: StorageRetentionKey,
@@ -125,8 +125,7 @@ async function saveRetention(
   const { targets } = retentionAvailability(page, setting, mNow);
   const question = storageRetentionConfirmation(targets, setting, days, mNow);
   if (question !== null && !(await confirm({ ...question, destructive: true }))) return false;
-  void page.write({ storageCleanup: { [setting]: days } }, targets);
-  return true;
+  return page.write({ storageCleanup: { [setting]: days } }, targets);
 }
 
 function RetentionRow(props: {
@@ -180,27 +179,39 @@ export function StorageAgeScreen() {
     const { shared } = settingInUse(targets, (settings) => settings.storageCleanup[setting]);
     return shared == null ? "" : String(shared);
   });
-  const { draft, setDraft, leave } = useGuardedDraft({
+  const { draft, setDraft, leave, restore } = useGuardedDraft({
     key: `storage-age:${setting}`,
     initial: opened,
     changed: (text) => text.trim() !== opened,
     reopen: () => navigation.push("StorageAge", { setting }),
   });
   const [problem, setProblem] = useState<string | undefined>();
+  const [saving, setSaving] = useState(false);
   const save = async () => {
+    if (saving) return;
     dismissKeyboard();
     const days = parseStorageRetentionDays(draft);
     if (days === null) setProblem(m(msg("Enter a number of days")));
     else if (disabled) {
       setProblem(note ?? m(msg("The environment is not connected. Reconnect it and try again.")));
-    } else if (await saveRetention(page, setting, days)) leave();
+    } else {
+      setSaving(true);
+      const saved = await saveRetention(page, setting, days);
+      setSaving(false);
+      if (saved) leave();
+      else restore();
+    }
   };
   return (
     <View layout={{ flex: 1 }}>
       <NavigationBar
         itemStyle="standard"
         title={{ text: m(STORAGE_RETENTION_TITLES[setting]) }}
-        confirm={{ label: m(msg("Save")), onPress: () => void save() }}
+        confirm={{
+          label: m(msg("Save")),
+          busyLabel: saving ? m(msg("Saving…")) : undefined,
+          onPress: () => void save(),
+        }}
       />
       <SettingsPage lazy>
         <GroupedSection problem={problem} footer={m(msg("Older files are deleted."))}>
@@ -210,6 +221,7 @@ export function StorageAgeScreen() {
             defaultValue={draft}
             verbatim
             autoFocus
+            disabled={saving}
             onChange={(text) => {
               setDraft(text);
               setProblem(undefined);

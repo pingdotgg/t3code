@@ -114,19 +114,19 @@ const retentionAvailability = (page: ScopedSettings, setting: StorageRetentionKe
     m,
   );
 
-/** Saves an age, after asking where it deletes more. `onSave` runs once it goes ahead. */
+/** Saves an age, after asking where it deletes more. `onSave` gets whether it was saved. */
 function saveRetention(
   page: ScopedSettings,
   setting: StorageRetentionKey,
   days: number | null,
   m: M,
-  onSave?: () => void,
+  onSave?: (saved: Promise<boolean>) => void,
 ) {
   const { targets } = retentionAvailability(page, setting, m);
   const question = storageRetentionConfirmation(targets, setting, days, m);
   const save = () => {
-    void page.write({ storageCleanup: { [setting]: days } }, targets);
-    onSave?.();
+    const saved = page.write({ storageCleanup: { [setting]: days } }, targets);
+    onSave?.(saved);
   };
   if (question === null) save();
   else Dialog.confirm({ ...question, destructive: true, onConfirm: save });
@@ -194,18 +194,28 @@ export function StorageAgeSheet(props: {
   const [text, setText] = useState(opened);
   const [problem, setProblem] = useState<string>();
   const [open, setOpen] = useState(true);
+  const [saving, setSaving] = useState(false);
   const save = () => {
     Keyboard.dismiss();
     const days = parseStorageRetentionDays(text);
     if (days === null) setProblem(gt`Enter a number of days`);
     else if (disabled) {
       setProblem(note ?? gt`The environment is not connected. Reconnect it and try again.`);
-    } else saveRetention(page, setting, days, m, () => setOpen(false));
+    } else {
+      saveRetention(page, setting, days, m, (saved) => {
+        setSaving(true);
+        void saved.then((done) => {
+          setSaving(false);
+          if (done) setOpen(false);
+        });
+      });
+    }
   };
   return (
     <Sheet
       title={m(STORAGE_RETENTION_TITLES[setting])}
       open={open}
+      dismissDisabled={saving}
       onCloseRequest={
         text.trim() === opened
           ? undefined
@@ -219,7 +229,7 @@ export function StorageAgeSheet(props: {
                 },
               ])
       }
-      confirm={{ label: gt`Save`, onPress: save }}
+      confirm={{ label: gt`Save`, loading: saving, onPress: save }}
       onClose={props.onClose}
     >
       <SheetFormScrollView>
@@ -228,6 +238,7 @@ export function StorageAgeSheet(props: {
             label={gt`Days`}
             keyboard="verbatim"
             autoFocus
+            disabled={saving}
             value={text}
             placeholder="30"
             onChangeText={(next) => {
