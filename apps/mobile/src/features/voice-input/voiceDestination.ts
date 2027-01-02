@@ -20,7 +20,7 @@ import {
   transcribeEnvironmentPcm,
   VoiceTranscriptionError,
   voiceConnectionLost,
-  voiceDestinationDisconnected,
+  createDisconnectedVoiceLabelAtom,
 } from "@t3tools/client-runtime/voice-input";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import type * as HttpClient from "effect/http/HttpClient";
@@ -282,6 +282,10 @@ export const voiceSpeechBenchmarksAtom = Atom.family((id: EnvironmentId) =>
   speechAtom(id, (prepared) => getEnvironmentSpeechModels(prepared, true)),
 );
 
+const disconnectedLabelAtom = createDisconnectedVoiceLabelAtom(
+  environmentPresentations.presentationAtom,
+);
+
 /** Names the granted environment while it is out of reach, so the mic stays and can say so. */
 export const disconnectedVoiceDestinationAtom = Atom.make((get) => {
   const preferences = get(mobilePreferencesAtom);
@@ -289,12 +293,7 @@ export const disconnectedVoiceDestinationAtom = Atom.make((get) => {
     return null;
   const grant = get(voiceGrantAtom);
   if (!grant || !hasEnvironmentVoiceCapture) return null;
-  const environment = get(
-    environmentPresentations.presentationAtom(grant.destination.environmentId),
-  );
-  return environment && voiceDestinationDisconnected(environment.connection.phase)
-    ? environment.entry.target.label
-    : null;
+  return get(disconnectedLabelAtom(grant.destination.environmentId));
 });
 
 // null selects on-device; a grant with no usable transcriber must never fall back.
