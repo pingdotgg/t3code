@@ -9,6 +9,20 @@ export interface WebhookAddress {
   readonly note: string | null;
 }
 
+/**
+ * For a public URL, which T3 Connect forwards: whether it holds requests for an environment that is
+ * offline. `holds` is undefined while that is unknown, such as without permission to read the link.
+ */
+export function webhookHoldNote(holds: boolean | undefined): string {
+  if (holds === undefined)
+    return msg(
+      "T3 Connect can hold requests for up to 24 hours while this environment is offline.",
+    );
+  return holds
+    ? msg("Held for up to 24 hours while this environment is offline.")
+    : msg("Forwarded live. Requests fail while this environment is offline.");
+}
+
 export function webhookAddress(
   endpoint: ScheduledTaskWebhookEndpoint,
   httpBaseUrl: string | null,
