@@ -76,6 +76,7 @@ import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as RepositoryIdentityResolver from "../../project/RepositoryIdentityResolver.ts";
 import { forkParked } from "../../serverActivation.ts";
+import { threadPullRequestsOf } from "../../sourceControl/threadPullRequests.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import { projectFolders } from "../../workspace/WorkspaceFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
@@ -217,7 +218,8 @@ const movedBranch = (handoffId: string, index: number, from: string | null) => {
   return `${HandoffGit.MOVED_BRANCH_PREFIX}${handoffId.slice(0, 8)}/${index + 1}-${slug || "subagent"}`;
 };
 
-// An older peer can omit the group, pin or message context, but must not silently lose the branches.
+// An older peer can omit the group, pin, state or message context, but must not silently lose the
+// branches.
 const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
   failure.code === "invalid_request" &&
   /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (.+?)\. Accepted arguments: /
@@ -1060,11 +1062,25 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const optional: Pick<OrchestratorMcpThreadImportInput, "group" | "pin" | "messageContext"> = {
+      const pullRequests = threadPullRequestsOf(thread);
+      const state = {
+        ...(thread.tags?.length ? { tags: thread.tags } : {}),
+        ...(thread.autoSettleDisabledAt
+          ? { autoSettleDisabledAt: thread.autoSettleDisabledAt }
+          : {}),
+        ...(thread.toolOverrides ? { toolOverrides: thread.toolOverrides } : {}),
+        ...(pullRequests.length > 0 ? { pullRequests } : {}),
+        ...(thread.issues?.length ? { issues: thread.issues } : {}),
+      };
+      const optional: Pick<
+        OrchestratorMcpThreadImportInput,
+        "group" | "pin" | "state" | "messageContext"
+      > = {
         ...(thread.group ? { group: thread.group } : {}),
         ...(thread.pinnedAt
           ? { pin: { pinnedAt: thread.pinnedAt, orderKey: thread.pinOrderKey ?? null } }
           : {}),
+        ...(Object.keys(state).length > 0 ? { state } : {}),
         ...(importArgs.messages.some((message) => message.context) ? { messageContext: true } : {}),
       };
       const importWith = (args: typeof importArgs & typeof optional) =>
@@ -1081,14 +1097,16 @@ const make = Effect.gen(function* () {
           (error) =>
             (refusesArgument(error, "group") ||
               refusesArgument(error, "pin") ||
+              refusesArgument(error, "state") ||
               refusesArgument(error, "messageContext")) &&
             !refusesArgument(error, "subagentBranches"),
           (error) => {
-            const { group, pin, messageContext } = optional;
+            const { group, pin, state, messageContext } = optional;
             return importWith({
               ...importArgs,
               ...(group && !refusesArgument(error, "group") ? { group } : {}),
               ...(pin && !refusesArgument(error, "pin") ? { pin } : {}),
+              ...(state && !refusesArgument(error, "state") ? { state } : {}),
               ...(refusesArgument(error, "messageContext")
                 ? {
                     messages: messagesToMove(false),

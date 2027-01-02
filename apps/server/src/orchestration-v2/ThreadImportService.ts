@@ -5,10 +5,11 @@ import {
   ThreadId,
   type RunId,
 } from "@t3tools/contracts/baseSchemas";
-import type {
-  OrchestrationV2AppThread,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2LinkOrigin,
+import {
+  linkOriginIsFenced,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2LinkOrigin,
 } from "@t3tools/contracts/orchestrationV2";
 import {
   threadMoveMessageId,
@@ -26,6 +27,7 @@ import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -179,7 +181,21 @@ const make = Effect.gen(function* () {
               .workspace(threadId)
               .pipe(Effect.tapError((failure) => keepFailure(threadId, input, failure)));
       const now = yield* DateTime.now;
+      const { issues, toolOverrides, ...state } = input.state ?? {};
+      const fenced = input.linkOrigin !== undefined && linkOriginIsFenced(input.linkOrigin);
       const thread: OrchestrationV2AppThread = {
+        ...state,
+        ...(issues && {
+          issues: issues.map((issue) => ({ ...issue, projectId: input.projectId })),
+        }),
+        ...(toolOverrides && {
+          toolOverrides: fenced
+            ? {
+                mcpServers: Record.filter(toolOverrides.mcpServers ?? {}, (on) => !on),
+                skills: Record.filter(toolOverrides.skills ?? {}, (on) => !on),
+              }
+            : toolOverrides,
+        }),
         createdBy: "agent",
         creationSource: "mcp",
         id: threadId,
