@@ -215,6 +215,11 @@ export function filterWithoutMovedCopies<T extends MovableThread>(
   );
 }
 
+// Sidebar rows are already filtered by lineage and pin, so pinned children stay searchable.
+export function filterSearchableThreadRows(threads: readonly EnvironmentThreadShell[]) {
+  return filterWithoutMovedCopies(threads, (thread) => !isFoundUnderParent(thread));
+}
+
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
  * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow

@@ -343,17 +343,17 @@ function shellTrimFacts(
 }
 
 /**
- * The subagents `keep` picks and every subagent above them, so a walk from a kept child to the
- * row that badges it never meets a gap.
+ * Keep pinned subagents, those selected by `keep`, and their ancestors so a walk from a child
+ * to the row that badges it never meets a gap.
  */
-function subagentChainIds<Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage">>(
-  rows: ReadonlyArray<Row>,
-  keep: (row: Row) => boolean,
-): ReadonlySet<string> {
+function subagentChainIds<
+  Row extends Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "pinnedAt">,
+>(rows: ReadonlyArray<Row>, keep: (row: Row) => boolean): ReadonlySet<string> {
   let byId: Map<string, Row> | undefined;
   const kept = new Set<string>();
   for (const row of rows) {
-    if (row.lineage.relationshipToParent !== "subagent" || !keep(row)) continue;
+    if (row.lineage.relationshipToParent !== "subagent" || (row.pinnedAt == null && !keep(row)))
+      continue;
     byId ??= new Map(rows.map((row) => [row.id, row]));
     let current: Row | undefined = row;
     while (current?.lineage.relationshipToParent === "subagent" && !kept.has(current.id)) {
@@ -437,8 +437,8 @@ function omitOlderSettledShellsWith(
 }
 
 /**
- * Idle subagents have no sidebar row; opted-in clients read them from their thread family. A child
- * stays while live or the parent of a linked environment's task, with every subagent above it, so
+ * Clients can read idle subagents from their thread family. A child stays in the snapshot while
+ * pinned, live or the parent of a linked environment's task, with every subagent above it, so
  * walks over shell rows never meet a gap. `guardShellChains` covers a dormant chain that wakes.
  */
 export function omitIdleSubagentShells(
@@ -1255,9 +1255,10 @@ export function shellStreamItemFromThreadShell(input: {
 const nextInWalk = (thread: OrchestrationV2ThreadShell) =>
   isListedThreadLineage(thread.lineage) ? null : thread.lineage.parentThreadId;
 
-/** A live child row's walk must reach its listed ancestor to show what it is doing there. */
+/** Live children need their ancestors for badges, and pinned children inherit their tag visibility. */
 const needsChain = (thread: OrchestrationV2ThreadShell) =>
-  !isListedThreadLineage(thread.lineage) && isLiveSubagentShell(thread);
+  !isListedThreadLineage(thread.lineage) &&
+  (thread.pinnedAt != null || isLiveSubagentShell(thread));
 
 function firstMissingAncestor(
   thread: OrchestrationV2ThreadShell,
@@ -1282,7 +1283,7 @@ interface ShellChainState {
   /** The latest snapshot's sequence; items at or below it are already in it. */
   coveredThrough: number;
   /**
-   * Ancestors the latest snapshot left out of its own live chains. They are archived or deleted,
+   * Ancestors missing from live or pinned chains in the latest snapshot. They are archived or deleted,
    * so another snapshot would not hold them either.
    */
   absent: ReadonlySet<string>;
@@ -1301,9 +1302,10 @@ function holdSnapshot(state: ShellChainState, snapshot: OrchestrationV2ShellSnap
 }
 
 /**
- * Clients commit a cursor per delta, so a live child goes out only after its walk's rows, else a
- * snapshot (which holds every live chain) replaces it. Runs after the live buffer, which can move a
- * parent after its child. A resumed stream knows only rows it sent, and trusts the root.
+ * Clients commit a cursor per delta, so a live or pinned child needs its ancestors first.
+ * Runs after the live buffer, which can move a parent after its child. A resumed stream knows only
+ * rows it sent, and trusts the root unless a pinned child needs it: the client's snapshot may have
+ * left out a settled root whose child was idle, or did not exist yet.
  */
 export const guardShellChains =
   <E2, R2>(loadSnapshot: Effect.Effect<OrchestrationV2ShellSnapshot, E2, R2>) =>
@@ -1340,7 +1342,9 @@ export const guardShellChains =
                   if (
                     missing !== undefined &&
                     !state.absent.has(missing) &&
-                    (state.complete || missing !== thread.lineage.rootThreadId)
+                    (state.complete ||
+                      thread.pinnedAt != null ||
+                      missing !== thread.lineage.rootThreadId)
                   ) {
                     const snapshot = yield* loadSnapshot;
                     holdSnapshot(state, snapshot);
