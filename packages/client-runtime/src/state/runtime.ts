@@ -111,6 +111,8 @@ interface EnvironmentQueryAtomOptions<Input, A, E, R> extends Omit<
     input: Input,
     emit: (value: A) => Effect.Effect<void>,
     previous: Option.Option<A>,
+    /** True when only `refreshIntervalMs` started this read, not a mount, signal or refresh. */
+    polled: boolean,
   ) => Effect.Effect<A, E, R>;
   readonly persistence?: QueryPersistence<A>;
   readonly staleTimeMs?: number;
@@ -641,7 +643,7 @@ const refreshOnSignalWhileRead =
   };
 
 const refreshEveryUntilFinal =
-  <V>(intervalMs: number, isFinal: (value: V) => boolean) =>
+  <V>(intervalMs: number, isFinal: (value: V) => boolean, poll: (refresh: () => void) => void) =>
   <A extends V>(self: Atom.Atom<A>): Atom.Atom<A> =>
     Atom.transform(
       self,
@@ -649,7 +651,7 @@ const refreshEveryUntilFinal =
         const value = get(self);
         if (!isFinal(value)) {
           // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
-          const handle = setTimeout(() => get.refresh(self), intervalMs);
+          const handle = setTimeout(() => poll(() => get.refresh(self)), intervalMs);
           get.addFinalizer(() => clearTimeout(handle));
         }
         return value;
@@ -824,6 +826,16 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
   mountScope?: string,
 ) => Atom.Atom<AsyncResult.AsyncResult<A, E | ER | Error>> {
   const connectionAtom = queryConnectionAtoms(runtime);
+  // A refresh rebuilds a mounted query synchronously, so this is true only for the timer's own.
+  let polling = false;
+  const poll = (refresh: () => void) => {
+    polling = true;
+    try {
+      refresh();
+    } finally {
+      polling = false;
+    }
+  };
   // `Atom.family` holds members weakly and the mounted layer has no TTL, so each member lives
   // as long as its cache: keyed weakly, this lets both go once the cache's TTL ends.
   const cacheFamily = Atom.family((key: string) => {
@@ -837,6 +849,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRegistry.EnvironmentNotRegisteredError
         | EnvironmentRpcUnavailableError
       >((get) => {
+        const polled = polling;
         const connection = get(connectionAtom(target.environmentId));
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
@@ -880,6 +893,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                           get.self<AsyncResult.AsyncResult<A, unknown>>(),
                           AsyncResult.value,
                         ),
+                        polled,
                       )
                       .pipe(pendingOnceSessionReplaced(session.value)),
                   )
@@ -979,7 +993,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       const intervalQuery =
         options.refreshIntervalMs === undefined
           ? cache
-          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal));
+          : cache.pipe(refreshEveryUntilFinal(options.refreshIntervalMs, isFinal, poll));
       const refreshTrigger = options.refreshTrigger?.(target, cache);
       const active =
         refreshTrigger === undefined
@@ -1128,6 +1142,7 @@ export function createEnvironmentRpcQueryAtomFamily<
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
+      polled: boolean,
     ) => Effect.Effect<
       EnvironmentRpcSuccess<TTag>,
       EnvironmentRpcFailure<TTag> | EnvironmentRpcUnavailableError,
@@ -1160,7 +1175,8 @@ export function createEnvironmentRpcQueryAtomFamily<
       input: EnvironmentRpcInput<TTag>,
       emit: (value: EnvironmentRpcSuccess<TTag>) => Effect.Effect<void>,
       previous: Option.Option<EnvironmentRpcSuccess<TTag>>,
-    ) => options.execute?.(input, emit, previous) ?? request(options.tag, input),
+      polled: boolean,
+    ) => options.execute?.(input, emit, previous, polled) ?? request(options.tag, input),
   });
 }
 

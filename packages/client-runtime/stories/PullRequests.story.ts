@@ -842,7 +842,8 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         }),
         PullRequests.refreshAtom("detail", { execute: true }),
         PullRequests.expectEntries("list", [{ mergeability: "conflicting" }]),
-        PullRequests.expectTrace({ detailReuseWatched: [true, true] }),
+        // An explicit refresh, as the mobile list does before it checks an action.
+        PullRequests.expectTrace({ detailReuseWatched: [undefined, undefined] }),
       ),
     );
 
@@ -1419,6 +1420,8 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
         PullRequests.expectAtom("reopened", { body: "Polled" }),
         PullRequests.awaitAtom("reopened", hasBody("New")),
         PullRequests.expectHostStats(ORIGIN_HOST, { detail: 3 }),
+        // Only the timer's read may reuse a detail the server's watch confirmed.
+        PullRequests.expectTrace({ detailReuseWatched: [undefined, true, undefined] }),
       ),
     );
   });
