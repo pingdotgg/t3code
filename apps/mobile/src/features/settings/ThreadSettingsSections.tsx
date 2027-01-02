@@ -195,6 +195,7 @@ export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings
 /** The count of inactive days, or a menu of the counts in use while they differ. */
 function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
   const gt = useGT();
+  const m = useMessages();
   const { targets, disabled, note } = page.availability(["sidebarAutoSettleAfterDays"]);
   const { days, inUse } = autoSettleDays(targets);
   const write = (value: number) => void page.write({ sidebarAutoSettleAfterDays: value });
@@ -206,12 +207,13 @@ function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
         value={gt({ context: "values differ across targets" })`Mixed`}
         description={note}
         disabled={disabled}
-        actions={inUse.map((count) => ({
+        actions={inUse.map(({ count, setOn }) => ({
           id: String(count),
           title: gt`${plural(
             { count },
             { one: part`${{ count }} day`, other: part`${{ count }} days` },
           )}`,
+          subtitle: m(setOn),
         }))}
         onSelect={(id) => write(Number(id))}
       />

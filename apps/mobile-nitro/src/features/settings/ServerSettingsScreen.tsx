@@ -844,7 +844,11 @@ function InactiveDaysRow({ page }: { readonly page: ScopedSettings }) {
       <ChoiceMenuRow
         indented
         label={title}
-        options={inUse.map((count) => ({ id: String(count), title: dayCount(count) }))}
+        options={inUse.map(({ count, setOn }) => ({
+          id: String(count),
+          title: dayCount(count),
+          description: setOn,
+        }))}
         selected={null}
         unselected={m(msg({ context: "values differ across targets" })`Mixed`)}
         disabled={disabled}
