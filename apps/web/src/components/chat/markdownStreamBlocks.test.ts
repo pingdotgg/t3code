@@ -1,3 +1,6 @@
+import * as NodeV8 from "node:v8";
+import * as NodeVM from "node:vm";
+
 import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -135,6 +138,24 @@ describe("splitMarkdownBlocks", () => {
       "## Two\n\n",
       "Para",
     ]);
+  });
+
+  it("does not keep a copy of the whole reply for each finished block", () => {
+    NodeV8.setFlagsFromString("--expose-gc");
+    const collectGarbage = NodeVM.runInNewContext("gc") as () => void;
+    const usedHeap = () => {
+      collectGarbage();
+      return NodeV8.getHeapStatistics().used_heap_size;
+    };
+    const heapBefore = usedHeap();
+    let reply = "";
+    for (let index = 0; index < 400; index++) {
+      reply += `Paragraph ${index} `.padEnd(250, "x") + "\n\n";
+      splitMarkdownStreamBlocks(reply);
+    }
+    // A copy for each block kept about 18 MB; the reply itself is 0.1 MB.
+    expect(usedHeap() - heapBefore).toBeLessThan(5_000_000);
+    expect(splitMarkdownStreamBlocks(reply)?.finished).toHaveLength(399);
   });
 
   it("keeps earlier blocks split while an empty dash item streams in", () => {
