@@ -2729,16 +2729,23 @@ describe("PreviewManager", () => {
 
     effectIt.effect("keeps what was written before a failed write, which can be repeated", () => {
       let diskFull = false;
+      let truncateFails = false;
       return withArtifactManager(
         (manager) =>
           Effect.gen(function* () {
             const id = yield* manager.createRecordingFile("tab_a", "video/webm");
             yield* manager.appendRecordingFile(id, new Uint8Array([1, 2]));
             diskFull = true;
+            truncateFails = true;
             expect(
               yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([3, 4]))),
             ).toMatchObject({ _tag: "PreviewOperationError" });
             diskFull = false;
+            // The leftover of the failed write is still there, so nothing may follow it.
+            expect(
+              yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([3, 4]))),
+            ).toMatchObject({ _tag: "PreviewOperationError" });
+            truncateFails = false;
             yield* manager.appendRecordingFile(id, new Uint8Array([3, 4]));
             diskFull = true;
             yield* failureOf(manager.appendRecordingFile(id, new Uint8Array([5, 6])));
@@ -2752,12 +2759,15 @@ describe("PreviewManager", () => {
             fs.open(path, options).pipe(
               Effect.map((file) => {
                 const writeAll = file.writeAll.bind(file);
+                const truncate = file.truncate.bind(file);
                 const full = PlatformError.systemError({
                   _tag: "WriteZero",
                   module: "FileSystem",
                   method: "writeAll",
                 });
                 return Object.assign(file, {
+                  truncate: (length?: number) =>
+                    truncateFails ? Effect.fail(full) : truncate(length),
                   // A full disk still takes the bytes that fit.
                   writeAll: (data: Uint8Array) =>
                     diskFull
@@ -2769,6 +2779,25 @@ describe("PreviewManager", () => {
         }),
       );
     });
+
+    effectIt.effect("starts no recording file once the app window has closed", () =>
+      withArtifactManager((manager, dir, fs) =>
+        Effect.gen(function* () {
+          const once = vi.fn<(event: string, listener: () => void) => void>();
+          yield* manager.setMainWindow({
+            isDestroyed: () => false,
+            once,
+            webContents: makeTestHostWebContents(),
+          } as never);
+          for (const [name, listener] of once.mock.calls) if (name === "closed") listener();
+
+          expect(
+            yield* failureOf(manager.createRecordingFile("tab_a", "video/webm")),
+          ).toMatchObject({ _tag: "PreviewMainWindowClosedError" });
+          expect(yield* fs.exists(`${dir}/artifacts`)).toBe(false);
+        }),
+      ),
+    );
 
     effectIt.effect.each(["did-navigate", "render-process-gone"] as const)(
       "ends recordings and keeps their files when the app window emits %s",

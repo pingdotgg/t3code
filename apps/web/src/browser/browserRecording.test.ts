@@ -11,6 +11,7 @@ const {
   clientSettings,
   createFile,
   createRecordingCompositor,
+  discardFile,
   events,
   finishFile,
   getDisplayMedia,
@@ -30,6 +31,7 @@ const {
       dispose: vi.fn(),
     })),
     createFile: vi.fn(async (_tabId: string, _mimeType: string) => "recording-test"),
+    discardFile: vi.fn(async (_id: string) => undefined),
     events,
     finishFile: vi.fn(async (id: string) => ({
       id,
@@ -61,6 +63,7 @@ vi.mock(import("~/components/preview/previewBridge"), async (original) => {
         recording: {
           appendFile,
           createFile,
+          discardFile,
           finishFile,
           onFrame: vi.fn(),
           startScreencast: async (tabId: string) => {
@@ -459,6 +462,33 @@ describe("browser recording", () => {
     await expect(stopBrowserRecording("full-disk-tab")).rejects.toThrow("/tmp/recording-test.webm");
     expect(finishFile.mock.calls).toEqual([["recording-test"]]);
     expect(readActiveBrowserRecordingTabIds()).toEqual(new Set());
+  });
+
+  it("keeps no empty file when nothing could be written", async () => {
+    await startBrowserRecording("nothing-written-tab");
+    const cause = new Error("disk full");
+    appendFile.mockRejectedValue(cause);
+    FakeMediaRecorder.instances[0]!.emit(new Blob(["first"]));
+
+    await expect(stopBrowserRecording("nothing-written-tab")).rejects.toMatchObject({ cause });
+    expect(discardFile.mock.calls).toEqual([["recording-test"]]);
+    expect(finishFile).not.toHaveBeenCalled();
+  });
+
+  it("ignores a chunk that arrives once the file is being finished", async () => {
+    await startBrowserRecording("late-chunk-tab");
+    const recorder = FakeMediaRecorder.instances[0]!;
+    recorder.emit(new Blob(["first"]));
+    const finished = Promise.withResolvers<Awaited<ReturnType<typeof finishFile>>>();
+    finishFile.mockReturnValueOnce(finished.promise);
+    const stopping = stopBrowserRecording("late-chunk-tab");
+    await vi.waitFor(() => expect(finishFile).toHaveBeenCalledOnce());
+    recorder.emit(new Blob(["late"]));
+    finished.resolve(await finishFile("recording-test"));
+    await stopping;
+
+    expect(createFile).toHaveBeenCalledOnce();
+    expect(appendFile).toHaveBeenCalledOnce();
   });
 
   it("keeps the part already written when stopping fails", async () => {

@@ -18,18 +18,36 @@ export const createRecordingFile = (bridge: DesktopPreviewBridge["recording"], t
   const unwritten: Blob[] = [];
   let recordingId: string | null = null;
   let writing: Promise<void> | null = null;
+  let hasData = false;
+  // A recorder can still deliver a chunk while its file is being ended.
+  let closed = false;
 
   const write = async (mimeType: string): Promise<string> => {
     const id = (recordingId ??= await bridge.createFile(tabId, mimeType));
     for (let part = unwritten[0]; part; part = unwritten[0]) {
       await bridge.appendFile(id, new Uint8Array(await part.arrayBuffer()));
+      hasData = true;
       unwritten.shift();
     }
     return id;
   };
 
-  const close = async (): Promise<DesktopPreviewRecordingArtifact | null> => {
+  const discard = async (): Promise<void> => {
+    closed = true;
+    unwritten.length = 0;
     await writing;
+    const id = recordingId;
+    recordingId = null;
+    if (id !== null) await bridge.discardFile(id).catch(() => undefined);
+  };
+
+  const close = async (): Promise<DesktopPreviewRecordingArtifact | null> => {
+    closed = true;
+    await writing;
+    if (!hasData) {
+      await discard();
+      return null;
+    }
     const id = recordingId;
     recordingId = null;
     return id === null ? null : bridge.finishFile(id).catch(() => null);
@@ -37,6 +55,7 @@ export const createRecordingFile = (bridge: DesktopPreviewBridge["recording"], t
 
   return {
     append: (chunk: Blob, mimeType: string): void => {
+      if (closed) return;
       for (let start = 0; start < chunk.size; start += MAX_APPEND_BYTES) {
         unwritten.push(chunk.slice(start, start + MAX_APPEND_BYTES));
       }
@@ -53,6 +72,7 @@ export const createRecordingFile = (bridge: DesktopPreviewBridge["recording"], t
     },
     /** Writes what is left. If that fails, the file still ends with everything written so far. */
     finish: async (mimeType: string): Promise<DesktopPreviewRecordingArtifact> => {
+      closed = true;
       await writing;
       try {
         const id = await write(mimeType);
@@ -65,10 +85,6 @@ export const createRecordingFile = (bridge: DesktopPreviewBridge["recording"], t
     },
     /** Ends the file, if there is one, after recording failed. */
     close,
-    discard: async (): Promise<void> => {
-      await writing;
-      if (recordingId !== null) await bridge.discardFile(recordingId).catch(() => undefined);
-      recordingId = null;
-    },
+    discard,
   };
 };

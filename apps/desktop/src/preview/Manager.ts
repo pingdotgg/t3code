@@ -390,6 +390,8 @@ interface RecordingFile {
   readonly file: FileSystem.File;
   readonly scope: Scope.Closeable;
   sizeBytes: number;
+  /** A failed write may have left bytes after `sizeBytes`. */
+  hasLeftover: boolean;
 }
 
 interface PendingRecording {
@@ -946,11 +948,23 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
+  const removeLeftover = (recording: RecordingFile) =>
+    recording.hasLeftover
+      ? recording.file.truncate(recording.sizeBytes).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              recording.hasLeftover = false;
+            }),
+          ),
+        )
+      : Effect.void;
+
   const closeRecordingFile = Effect.fn("PreviewManager.closeRecordingFile")(function* (
     recording: RecordingFile,
   ) {
     const { artifact, file, scope, sizeBytes } = recording;
     recordingFiles.delete(artifact.id);
+    yield* removeLeftover(recording).pipe(Effect.ignore);
     yield* registerSavedArtifact(
       artifact.id,
       file.stat.pipe(Effect.onExit((exit) => Scope.close(scope, exit))),
@@ -3790,6 +3804,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   const createRecordingFile = Effect.fn("PreviewManager.createRecordingFile")(
     function* (tabId: string, mimeType: string) {
+      if (!frameCaptureWindowOpen) return yield* new PreviewMainWindowClosedError({ tabId });
       const [createdAt, millis] = yield* Effect.all([currentIso, currentMillis]);
       const uuid = yield* random.uuidV4();
       const id = `browser-recording-${millis.toString(36)}-${uuid.slice(0, 8)}`;
@@ -3825,6 +3840,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         file,
         scope,
         sizeBytes: 0,
+        hasLeftover: false,
       });
       return id;
     },
@@ -3843,10 +3859,14 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const appendRecordingFile = Effect.fn("PreviewManager.appendRecordingFile")(
     function* (recordingId: string, data: Uint8Array) {
       const recording = yield* requireRecordingFile(recordingId);
-      yield* recording.file.writeAll(data).pipe(
-        // A full disk can take part of the data; without it the file ends at a whole write and
-        // the write can be repeated.
-        Effect.tapError(() => recording.file.truncate(recording.sizeBytes).pipe(Effect.ignore)),
+      yield* removeLeftover(recording).pipe(
+        Effect.andThen(recording.file.writeAll(data)),
+        // A full disk can take part of the data, and the same write may be repeated.
+        Effect.tapError(() =>
+          Effect.sync(() => {
+            recording.hasLeftover = true;
+          }),
+        ),
         Effect.mapError(
           (cause) =>
             new PreviewOperationError({
