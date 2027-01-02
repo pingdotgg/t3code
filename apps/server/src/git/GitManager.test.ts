@@ -5070,6 +5070,48 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("asks for a named remote when the branch remote URL has no readable owner", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const forkDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* configureVisibleRemoteUrlWithLocalRewrite(
+        repoDir,
+        "origin",
+        "https://github.com/pingdotgg/codething-mvp.git",
+        originDir,
+      );
+      const forkUrl = "https://git.example/codething-mvp.git";
+      yield* runGit(repoDir, ["config", `url.${forkDir}.insteadOf`, forkUrl]);
+      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(repoDir, ["push", forkUrl, "topic"]);
+      yield* runGit(repoDir, ["config", "branch.topic.remote", forkUrl]);
+      yield* runGit(repoDir, ["config", "branch.topic.pushRemote", forkUrl]);
+      yield* runGit(repoDir, ["config", "branch.topic.merge", "refs/heads/topic"]);
+
+      const { manager, providerCalls } = yield* makeManager();
+      const error = yield* manager
+        .createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+          baseBranch: "main",
+        })
+        .pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "GitPullRequestNotOpenedError",
+        cause: { detail: expect.stringContaining("git remote add fork <url>") },
+      });
+      expect(created(providerCalls)).toEqual([]);
+    }),
+  );
+
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

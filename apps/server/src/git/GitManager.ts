@@ -827,6 +827,8 @@ function publishedRemoteName(branchRemote: string | null): string | null {
   return branchRemote === "." ? null : branchRemote;
 }
 
+const isRemoteAddress = (remote: string) => remote.includes("://") || isSshRemoteUrl(remote);
+
 function headBranchProbe(
   provider: SourceControlProvider.SourceControlProvider["Service"],
   headSelectors: ReadonlyArray<string>,
@@ -950,8 +952,13 @@ export const make = Effect.gen(function* () {
   let emptyRemoteUrlResets: boolean | undefined;
   const fetchUrlFrom = Effect.fn("GitManager.fetchUrlFrom")(function* (
     cwd: string,
+    remoteName: string,
     urls: readonly string[],
   ) {
+    // Git accepts a URL wherever it takes a remote's name, as in `branch.<name>.remote`.
+    if (urls.length === 0) {
+      return parseRepositoryNameWithOwnerFromRemoteUrl(remoteName) === null ? null : remoteName;
+    }
     if (!urls.includes("")) return configuredFetchUrl(urls, false);
     if (emptyRemoteUrlResets === undefined) {
       const version = yield* gitCore
@@ -974,7 +981,7 @@ export const make = Effect.gen(function* () {
         Effect.flatMap((result) =>
           result.stdoutTruncated
             ? Effect.succeed(null)
-            : fetchUrlFrom(cwd, result.stdout.split("\0").slice(0, -1)),
+            : fetchUrlFrom(cwd, remoteName, result.stdout.split("\0").slice(0, -1)),
         ),
       );
   const changeRequestTermsFor = Effect.fn("GitManager.changeRequestTermsFor")(function* (
@@ -2211,7 +2218,7 @@ export const make = Effect.gen(function* () {
         for (const name of new Set([remote || "origin", "origin"])) {
           const urlKey = `remote.${name}.url`;
           const urls = entries.filter(([key]) => key === urlKey).map(([, value]) => value ?? "");
-          reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, urls) });
+          reads.remoteUrls.set(name, { readAtMs, value: yield* fetchUrlFrom(cwd, name, urls) });
         }
         const remotes = new Set<string>();
         for (const [key] of entries) {
@@ -2347,9 +2354,18 @@ export const make = Effect.gen(function* () {
       remoteName !== "origin" &&
       originRepository.remoteUrlKey === null &&
       (yield* readLookupRemotes(cwd, "GitManager.resolveBranchHeadContext.remotes").pipe(
-        Effect.map((remotes) => remotes.length),
-        Effect.orElseSucceed(() => 0),
-      )) === 1 &&
+        Effect.flatMap(([only, ...others]) =>
+          only === undefined || others.length > 0
+            ? Effect.succeed(false)
+            : only === remoteName
+              ? Effect.succeed(true)
+              : // The branch's remote is a URL, which may be a fork of the only named remote.
+                resolveRemoteRepositoryContext(cwd, only).pipe(
+                  Effect.map(({ remoteUrlKey }) => remoteUrlKey === remoteRepository.remoteUrlKey),
+                ),
+        ),
+        Effect.orElseSucceed(() => false),
+      )) &&
       (yield* targetsRemote(cwd, remoteName, remoteRepository));
     const isForeignRemote = remoteName !== null && remoteName !== "origin" && !isOnlyRemote;
 
@@ -3341,6 +3357,19 @@ export const make = Effect.gen(function* () {
         cwd,
         reason: "unpushed-commits",
         detail: `The branch has ${details.aheadCount} unpushed commit${details.aheadCount === 1 ? "" : "s"}. Push before opening the PR.`,
+      });
+    }
+    if (
+      headContext.remoteName !== null &&
+      headContext.headRepositoryOwnerLogin === null &&
+      isRemoteAddress(headContext.remoteName) &&
+      sourceControlDefinitions.repositoryKeyFromRemote(headContext.remoteName) !==
+        headContext.targetRemoteUrlKey
+    ) {
+      return yield* new GitManagerError({
+        operation: "runPrStep",
+        cwd,
+        detail: `Could not tell who owns the repository ${branch} is published to, because its remote is a URL without a readable owner. Add the repository as a named remote with "git remote add fork <url>", using a URL that includes the owner, then set branch.<name>.remote and branch.<name>.pushRemote to "fork" in the Git config and try again.`,
       });
     }
     const { baseBranch, baseRef } = yield* resolveBase;
