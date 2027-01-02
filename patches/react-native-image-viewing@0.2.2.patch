@@ -82,10 +82,10 @@ index 0b1aa96dce0f1f9336934be1f44c4e30687454e5..cba7d2d28e1435f37d4287e20c4d02f3
 +declare const _default: React.MemoExoticComponent<({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPress, swipeToCloseEnabled, doubleTapToZoomEnabled, onTap, }: Props) => JSX.Element>;
  export default _default;
 diff --git a/dist/components/ImageItem/ImageItem.android.js b/dist/components/ImageItem/ImageItem.android.js
-index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c9b50df5e 100644
+index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9ff83982d26e556792cd2caf2fafd034f666283e 100644
 --- a/dist/components/ImageItem/ImageItem.android.js
 +++ b/dist/components/ImageItem/ImageItem.android.js
-@@ -5,20 +5,42 @@
+@@ -5,22 +5,44 @@
   * LICENSE file in the root directory of this source tree.
   *
   */
@@ -133,9 +133,12 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
 +    // The image mounts once this is known: Fresco's bitmap cache key ignores the mode, so a first "auto" decode would stick.
 +    const fullResolution = sizedDimensions && sizedDimensions.width * sizedDimensions.height * 4 <= 100 * 1024 * 1024;
      const [translate, scale] = getImageTransform(imageDimensions, SCREEN);
-     const scrollValueY = new Animated.Value(0);
+-    const scrollValueY = new Animated.Value(0);
++    const scrollValueY = new Animated.Value(0, { useNativeDriver: true });
      const [isLoaded, setLoadEnd] = useState(false);
-@@ -28,10 +50,10 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
+     const onLoaded = useCallback(() => setLoadEnd(true), []);
+     const onZoomPerformed = useCallback((isZoomed) => {
+@@ -28,20 +50,22 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
          onZoom(isZoomed);
          if ((_a = imageContainer) === null || _a === void 0 ? void 0 : _a.current) {
              imageContainer.current.setNativeProps({
@@ -148,7 +151,12 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
      const onLongPressHandler = useCallback(() => {
          onLongPress(imageSrc);
      }, [imageSrc, onLongPress]);
-@@ -42,6 +64,7 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
+     const [panHandlers, scaleValue, translateValue] = usePanResponder({
+         initialScale: scale || 1,
+         initialTranslate: translate || { x: 0, y: 0 },
+-        onZoom: onZoomPerformed,
++        // Listening creates a native node that only an attached image releases.
++        onZoom: scale ? onZoomPerformed : undefined,
          doubleTapToZoomEnabled,
          onLongPress: onLongPressHandler,
          delayLongPress,
@@ -156,7 +164,7 @@ index 5fcaa9f9a7d893817fee89b85186ee3936118e69..9e449400e042b4ece61f9a0262700e8c
      });
      const imagesStyles = getImageStyles(imageDimensions, translateValue, scaleValue);
      const imageOpacity = scrollValueY.interpolate({
-@@ -64,21 +87,15 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
+@@ -64,21 +88,15 @@ const ImageItem = ({ imageSrc, onZoom, onRequestClose, onLongPress, delayLongPre
          const offsetY = (_c = (_b = (_a = nativeEvent) === null || _a === void 0 ? void 0 : _a.contentOffset) === null || _b === void 0 ? void 0 : _b.y, (_c !== null && _c !== void 0 ? _c : 0));
          scrollValueY.setValue(offsetY);
      };
@@ -325,10 +333,15 @@ index cb5f0f798e5cfeedf459b7d22e92871db3092020..97ca2c9c326b1c53e6a5d90c3bb95d53
  };
  export default useImageIndexChange;
 diff --git a/dist/hooks/usePanResponder.d.ts b/dist/hooks/usePanResponder.d.ts
-index a4e41f0aaab61e029088f4efbdf940b1d23357c1..20f4929b66dce1d7647eb0690b2c097b9ed1c490 100644
+index a4e41f0aaab61e029088f4efbdf940b1d23357c1..ca33434ae73e54866458b46edf55920e46c62932 100644
 --- a/dist/hooks/usePanResponder.d.ts
 +++ b/dist/hooks/usePanResponder.d.ts
-@@ -14,6 +14,7 @@ declare type Props = {
+@@ -10,10 +10,11 @@ import { Position } from "../@types";
+ declare type Props = {
+     initialScale: number;
+     initialTranslate: Position;
+-    onZoom: (isZoomed: boolean) => void;
++    onZoom?: (isZoomed: boolean) => void;
      doubleTapToZoomEnabled: boolean;
      onLongPress: () => void;
      delayLongPress: number;
@@ -338,7 +351,7 @@ index a4e41f0aaab61e029088f4efbdf940b1d23357c1..20f4929b66dce1d7647eb0690b2c097b
 +declare const usePanResponder: ({ initialScale, initialTranslate, onZoom, doubleTapToZoomEnabled, onLongPress, delayLongPress, onTap, }: Props) => readonly [GestureResponderHandlers, Animated.Value, Animated.ValueXY];
  export default usePanResponder;
 diff --git a/dist/hooks/usePanResponder.js b/dist/hooks/usePanResponder.js
-index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6e5b2680a 100644
+index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..188fd230990949a8db083fb749988ccbb845d6b0 100644
 --- a/dist/hooks/usePanResponder.js
 +++ b/dist/hooks/usePanResponder.js
 @@ -5,17 +5,17 @@
@@ -365,7 +378,7 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
      let numberInitialTouches = 1;
      let initialTouches = [];
      let currentScale = initialScale;
-@@ -25,6 +25,9 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -25,9 +25,13 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
      let isDoubleTapPerformed = false;
      let lastTapTS = null;
      let longPressHandlerRef = null;
@@ -373,9 +386,33 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
 +    const tapTimer = useRef(null);
 +    const pendingTaps = useRef(new Set());
      const meaningfulShift = MIN_DIMENSION * 0.01;
-     const scaleValue = new Animated.Value(initialScale);
-     const translateValue = new Animated.ValueXY(initialTranslate);
-@@ -68,21 +71,37 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+-    const scaleValue = new Animated.Value(initialScale);
+-    const translateValue = new Animated.ValueXY(initialTranslate);
++    // Native from creation, so every setValue() during a gesture skips a Fabric commit.
++    const scaleValue = new Animated.Value(initialScale, { useNativeDriver: true });
++    const translateValue = new Animated.ValueXY(initialTranslate, { useNativeDriver: true });
+     const imageDimensions = getImageDimensionsByTranslate(initialTranslate, SCREEN);
+     const getBounds = (scale) => {
+         const scaledImageDimensions = {
+@@ -60,29 +64,53 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+     };
+     const fitsScreenByWidth = () => imageDimensions.width * currentScale < SCREEN_WIDTH;
+     const fitsScreenByHeight = () => imageDimensions.height * currentScale < SCREEN_HEIGHT;
++    // The scale changes every pinch frame; report only zoom state changes.
++    const reportedZoom = useRef(false);
+     useEffect(() => {
++        if (typeof onZoom !== "function") {
++            return;
++        }
+         scaleValue.addListener(({ value }) => {
+-            if (typeof onZoom === "function") {
+-                onZoom(value !== initialScale);
++            const isZoomed = value !== initialScale;
++            if (isZoomed === reportedZoom.current) {
++                return;
+             }
++            reportedZoom.current = isZoomed;
++            onZoom(isZoomed);
          });
          return () => scaleValue.removeAllListeners();
      });
@@ -415,16 +452,17 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
              const tapTS = Date.now();
              // Handle double tap event by calculating diff between first and second taps timestamps
              isDoubleTapPerformed = Boolean(lastTapTS && tapTS - lastTapTS < DOUBLE_TAP_DELAY);
-@@ -99,6 +118,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -99,7 +127,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
                          y: initialTranslate.y +
                              (SCREEN_HEIGHT / 2 - touchY) * (targetScale / currentScale),
                      }, targetScale);
+-                onZoom(!isScaled);
 +                tapCandidate = false;
 +                cancelTap(tapTimer.current);
-                 onZoom(!isScaled);
                  Animated.parallel([
                      Animated.timing(translateValue.x, {
-@@ -130,6 +151,7 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+                         toValue: nextTranslate.x,
+@@ -130,6 +159,7 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
              const { dx, dy } = gestureState;
              if (Math.abs(dx) >= meaningfulShift || Math.abs(dy) >= meaningfulShift) {
                  cancelLongPressHandle();
@@ -432,7 +470,7 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
              }
              // Don't need to handle move because double tap in progress (was handled in onStart)
              if (doubleTapToZoomEnabled && isDoubleTapPerformed) {
-@@ -140,6 +162,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -140,6 +170,8 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
                  gestureState.numberActiveTouches === 2) {
                  numberInitialTouches = 2;
                  initialTouches = event.nativeEvent.touches;
@@ -441,7 +479,7 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
              }
              const isTapGesture = numberInitialTouches == 1 && gestureState.numberActiveTouches === 1;
              const isPinchGesture = numberInitialTouches === 2 && gestureState.numberActiveTouches === 2;
-@@ -214,6 +238,16 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -214,6 +246,16 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
          },
          onRelease: () => {
              cancelLongPressHandle();
@@ -458,7 +496,7 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
              if (isDoubleTapPerformed) {
                  isDoubleTapPerformed = false;
              }
-@@ -266,6 +300,12 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
+@@ -266,6 +308,12 @@ const usePanResponder = ({ initialScale, initialTranslate, onZoom, doubleTapToZo
                  tmpTranslate = null;
              }
          },
@@ -471,3 +509,16 @@ index 99dcbc7efea4eba86a8bc2bad71dde73c8ebf1b4..15bcfe657eb7f05ba0c8b298dbeba1f6
      };
      const panResponder = useMemo(() => createPanResponder(handlers), [handlers]);
      return [panResponder.panHandlers, scaleValue, translateValue];
+diff --git a/dist/utils.js b/dist/utils.js
+index 69aae88a2cb27bb9698d6dc5b80f5a80410c1bc9..ae555d0ebb0a6d1d3fac9e1124317161d4ba9978 100644
+--- a/dist/utils.js
++++ b/dist/utils.js
+@@ -48,7 +48,7 @@ export const getImageStyles = (image, translate, scale) => {
+     }
+     const transform = translate.getTranslateTransform();
+     if (scale) {
+-        transform.push({ scale }, { perspective: new Animated.Value(1000) });
++        transform.push({ scale }, { perspective: 1000 });
+     }
+     return {
+         width: image.width,
