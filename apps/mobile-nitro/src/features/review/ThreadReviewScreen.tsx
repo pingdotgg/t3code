@@ -454,14 +454,22 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             ? { icon: "ellipsis", title: m(msg("Loading changes")), detail: "" }
             : section === null
               ? { icon: "checkmark.circle", title: m(msg("No changes")), detail: "" }
-              : {
-                  icon: "checkmark.circle",
-                  title:
-                    section.kind === "working-tree"
-                      ? m(msg("No uncommitted changes"))
-                      : m(msg("No changes")),
-                  detail: section.subtitle ?? "",
-                }
+              : truncated
+                ? {
+                    icon: "exclamationmark.triangle",
+                    title: m(msg("Couldn't load changes")),
+                    detail: m(
+                      msg("This preview exceeds the size limit. Changes shown are incomplete."),
+                    ),
+                  }
+                : {
+                    icon: "checkmark.circle",
+                    title:
+                      section.kind === "working-tree"
+                        ? m(msg("No uncommitted changes"))
+                        : m(msg("No changes")),
+                    detail: section.subtitle ?? "",
+                  }
       : null;
 
   const [selectedFileId, setSelectedFileId] = useState<string | null>(null);
@@ -628,7 +636,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
         <SourceView
           path="changes.diff"
           contents={parsed.text}
-          notice={[parsed.reason, parsed.notice].filter(Boolean).join(" ")}
+          notice={parsed.reason}
           wordWrap={wordWrap}
           refreshing={loading || pull.refreshing}
           onRefresh={pull.onRefresh}
