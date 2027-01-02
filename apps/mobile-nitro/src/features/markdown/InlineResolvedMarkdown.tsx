@@ -2,8 +2,12 @@ import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useImageAssetUrlState } from "../../state/assets.ts";
-import { Markdown, type MarkdownImage, type MarkdownProps } from "./Markdown.tsx";
-import { drawnImageUrls, rewriteInlineMarkdownImageUrls } from "./markdownDocument.ts";
+import { Markdown, type MarkdownProps } from "./Markdown.tsx";
+import {
+  type DrawnImageUrls,
+  drawnImageUrls,
+  rewriteInlineMarkdownImageUrls,
+} from "./markdownDocument.ts";
 
 /** Resolves one inline/nested host image URL inside a list, blockquote, or table for T3MarkdownView. */
 function InlineImageAssetResolver(props: {
@@ -28,18 +32,22 @@ export interface InlineAssetEntry {
   readonly srcFragment: string;
 }
 
-/** Draws inline images by their signed URLs; `onImagePress` and `renderImage` get them as written. */
+/** Draws inline images by their signed URLs; `onImagePress` gets them as written. */
 export function InlineResolvedMarkdown({
   environmentId,
   inlineAssets,
+  drawnImages,
   ...props
 }: MarkdownProps & {
   readonly environmentId: EnvironmentId;
   readonly inlineAssets: ReadonlyArray<InlineAssetEntry>;
+  /** The caller's record, when its `renderImage` also needs the written URL of a signed one. */
+  readonly drawnImages?: DrawnImageUrls;
 }) {
   const [signedByHref, setSignedByHref] = useState<ReadonlyMap<string, string>>(() => new Map());
   // Kept outside state so a newly signed URL rebinds no native listener.
-  const [drawn] = useState(drawnImageUrls);
+  const [ownDrawn] = useState(drawnImageUrls);
+  const drawn = drawnImages ?? ownDrawn;
   const onResolved = useCallback(
     (href: string, signedUrl: string | null) => {
       drawn.set(href, signedUrl);
@@ -64,18 +72,10 @@ export function InlineResolvedMarkdown({
     [props.text, signedByHref],
   );
 
-  const { onImagePress, renderImage } = props;
+  const { onImagePress } = props;
   const pressWritten = useCallback(
     (url: string) => onImagePress?.(drawn.written(url)),
     [drawn, onImagePress],
-  );
-  // An image alone on a line shares its URL with a nested copy, and so its signed replacement.
-  const renderWritten = useCallback(
-    (image: MarkdownImage, index: number) => {
-      const url = drawn.written(image.url);
-      return renderImage?.(url === image.url ? image : { ...image, url }, index);
-    },
-    [drawn, renderImage],
   );
 
   return (
@@ -94,7 +94,6 @@ export function InlineResolvedMarkdown({
         {...props}
         text={rewrittenText}
         {...(onImagePress ? { onImagePress: pressWritten } : {})}
-        {...(renderImage ? { renderImage: renderWritten } : {})}
       />
     </>
   );

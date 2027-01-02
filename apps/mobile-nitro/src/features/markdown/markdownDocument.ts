@@ -1164,6 +1164,16 @@ function mediaDestination(url: string): string {
     .replace(/\|/g, "%7C");
 }
 
+/**
+ * Other URLs the native renderer can report for an image written as `url`: an `<img>` is drawn
+ * as Markdown with an escaped destination, which the renderer parses again.
+ */
+export function renderedImageAliases(url: string): ReadonlyArray<string> {
+  if (!/[<>|\\&\r\n]/.test(url)) return [];
+  const destination = mediaDestination(url);
+  return [destination, decodeMarkdownString(destination)].filter((alias) => alias !== url);
+}
+
 function mediaMarkdown(alt: string, destination: string, kind: "image" | "link"): string {
   const escapedAlt = alt.replace(kind === "image" ? /[\\[\]&|]/g : /[\\[\]&|`*_~<>]/g, "\\$&");
   return `${kind === "image" ? "!" : ""}[${escapedAlt}](<${destination}>)`;
@@ -1301,6 +1311,8 @@ export function drawnImageUrls() {
     written: (url: string) => hrefByDrawn.get(url) ?? url,
   };
 }
+
+export type DrawnImageUrls = ReturnType<typeof drawnImageUrls>;
 
 const NO_REPLACEMENTS: ReadonlyMap<string, string> = new Map();
 

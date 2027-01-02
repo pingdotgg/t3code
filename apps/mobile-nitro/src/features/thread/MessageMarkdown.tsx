@@ -104,6 +104,7 @@ import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
 import { fileLinkColor, type MarkdownStyleVariant } from "../markdown/markdownStyle.ts";
 import { settingsTargetsAtom } from "../settings/EnvironmentPicker.tsx";
 import {
+  drawnImageUrls,
   extractInlineMarkdownImageUrls,
   inlineVideoLinks,
   joinLinksJson,
@@ -787,6 +788,7 @@ function openImageInPreview(
     readonly title: string;
     readonly uri?: string;
     readonly resource?: AssetResource;
+    readonly fallbackUrl?: string;
   },
   thumbnail?: NativeView | null,
 ) {
@@ -802,7 +804,12 @@ function openImageInPreview(
   if (fallback.resource !== undefined) {
     openImagePreview(
       navigation,
-      { environmentId, title: fallback.title, resource: fallback.resource },
+      {
+        environmentId,
+        title: fallback.title,
+        resource: fallback.resource,
+        ...(fallback.fallbackUrl === undefined ? {} : { fallbackUrl: fallback.fallbackUrl }),
+      },
       [thumbnail],
     );
     return;
@@ -1083,7 +1090,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         openImageInPreview(navigation, threadRef.environmentId, gallery, href, {
           title: resolved.title,
           ...(resolved.forgeResource
-            ? { resource: resolved.forgeResource }
+            ? { resource: resolved.forgeResource, fallbackUrl: resolved.uri }
             : { uri: resolved.uri }),
         });
         return;
@@ -1105,18 +1112,21 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
     [gallery, m, mediaContext, navigation, onLinkPress, threadRef.environmentId],
   );
 
+  const [drawnImages] = useState(drawnImageUrls);
   const renderImage = useCallback(
     (image: MarkdownImage) => (
       <MessageImage
         threadRef={threadRef}
         mediaContext={mediaContext}
         image={image}
+        // An image alone on a line is drawn by the signed URL of a nested copy with the same URL.
+        galleryUrl={drawnImages.written(image.url)}
         storedSize={mediaSizes?.[markdownImageSizeKey(image.url)]}
         gallery={gallery}
         onLinkPress={onLinkPress}
       />
     ),
-    [threadRef, mediaContext, mediaSizes, gallery, onLinkPress],
+    [threadRef, mediaContext, mediaSizes, gallery, onLinkPress, drawnImages],
   );
 
   const sourceItemId = props.reply?.sourceItemId;
@@ -1136,6 +1146,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         streaming={props.streaming}
         environmentId={threadRef.environmentId}
         inlineAssets={inlineAssets}
+        drawnImages={drawnImages}
         onLinkPress={openInlineLink}
         linkMenusJson={linkMenusJson}
         onCite={props.onCite}
@@ -1216,6 +1227,8 @@ function MessageImage(props: {
   readonly threadRef: ScopedThreadRef;
   readonly mediaContext: MessageImageContext;
   readonly image: MarkdownImage;
+  /** The URL the image was written with, which `gallery` knows it by. */
+  readonly galleryUrl: string;
   readonly storedSize: { readonly width: number; readonly height: number } | undefined;
   readonly gallery: MessageImageGallery;
   readonly onLinkPress: (url: string) => void;
@@ -1285,7 +1298,7 @@ function MessageImage(props: {
     return (
       <DirectMessageImage
         environmentId={threadRef.environmentId}
-        sourceUrl={image.url}
+        sourceUrl={props.galleryUrl}
         uri={resolved.uri}
         svg={resolved.svg}
         title={resolved.title}
@@ -1301,7 +1314,7 @@ function MessageImage(props: {
   return (
     <EnvironmentMessageImage
       environmentId={threadRef.environmentId}
-      sourceUrl={image.url}
+      sourceUrl={props.galleryUrl}
       resource={resolved.resource}
       srcFragment={resolved.srcFragment}
       svg={resolved.svg}

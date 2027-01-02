@@ -19,7 +19,7 @@ import { fileBasename } from "@t3tools/shared/path";
 
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { forgeMediaSource } from "../forge/forgeMediaSource.ts";
-import type { MarkdownImage } from "../markdown/markdownDocument.ts";
+import { type MarkdownImage, renderedImageAliases } from "../markdown/markdownDocument.ts";
 import type { MessageAudioSource } from "./MessageAudio.tsx";
 
 const DIRECT_SVG_DATA_URL = /^data:image\/svg\+xml\b/i;
@@ -233,9 +233,12 @@ export function buildMessageImageGallery(
     const resolved = resolveMessageMedia(image.url, image.alt, context);
     if (resolved.kind === "direct-image") {
       indexByUrl.set(image.url, items.length);
+      for (const alias of renderedImageAliases(image.url)) {
+        if (!indexByUrl.has(alias)) indexByUrl.set(alias, items.length);
+      }
       items.push(
         resolved.forgeResource
-          ? { title: resolved.title, resource: resolved.forgeResource }
+          ? { title: resolved.title, resource: resolved.forgeResource, fallbackUrl: resolved.uri }
           : { title: resolved.title, url: resolved.uri },
       );
     } else if (resolved.kind === "environment-image") {

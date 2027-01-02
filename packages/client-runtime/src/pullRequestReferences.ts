@@ -1,4 +1,5 @@
 import { parseUrl } from "@t3tools/shared/url";
+import { videoMimeType } from "@t3tools/shared/video";
 
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
 
@@ -76,4 +77,12 @@ export function resolveRelativeArtifactLink(href: string, artifactUrl: string | 
 /** Native image loaders have no document scheme to inherit, so `//host/path` needs one spelled out. */
 export function withHttpsScheme(url: string): string {
   return /^\/\/(?![/\\])/u.test(url) ? `https:${url}` : url;
+}
+
+/** Whether an image in a pull request or issue body is a page of its gallery: web media, not a video. */
+export function isPullRequestGalleryImage(url: string): boolean {
+  return (
+    /^https?:\/\//i.test(url) &&
+    videoMimeType({ name: url.split(/[?#]/)[0] ?? url, mimeType: "" }) === null
+  );
 }

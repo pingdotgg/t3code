@@ -3,6 +3,7 @@ import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { decodeDataImageUri, decodeInlineSvgDataUrl } from "../../ui/dataImageUri.ts";
+import { galleryAssetUrl } from "../forge/forgeMediaSource.ts";
 import {
   drawnImageUrls,
   extractInlineMarkdownImageUrls,
@@ -221,6 +222,28 @@ describe("buildMessageImageGallery", () => {
     drawn.set("./before.png", "https://env/api/assets/renewed");
     expect(drawn.written("https://env/api/assets/renewed")).toBe("./before.png");
     expect(drawn.written("https://env/api/assets/0")).toBe("https://env/api/assets/0");
+  });
+
+  it("finds the page of an img tag whose URL the renderer escaped", () => {
+    const hrefs = ["https://example.org/a.png?filter=x|y", "https://example.org/b.png"];
+    const text = hrefs.map((href) => `- <img src="${href}">`).join("\n");
+    const { indexByUrl } = buildMessageImageGallery(
+      extractInlineMarkdownImageUrls(text).map((url) => ({ url, alt: "" })),
+      baseContext,
+    );
+    const taps = extractInlineMarkdownImageUrls(rewriteInlineMarkdownImageUrls(text, new Map()));
+    expect(taps[0]).toBe("https://example.org/a.png?filter=x%7Cy");
+    expect(taps.map((url) => indexByUrl.get(url))).toEqual([0, 1]);
+  });
+
+  it("keeps the direct URL of a forge image for a server that cannot sign it", () => {
+    const url = "https://github.com/user-attachments/assets/before";
+    const [item] = buildMessageImageGallery([{ url, alt: "" }], baseContext).items;
+    if (item === undefined || !("resource" in item)) throw new Error("Expected a forge asset");
+    expect(galleryAssetUrl({ _tag: "Failure" }, item.fallbackUrl)).toBe(url);
+    expect(
+      galleryAssetUrl({ _tag: "Failure", reason: "missing-file-access" }, item.fallbackUrl),
+    ).toBeNull();
   });
 
   it("collects deduplicated gallery items across local and remote images", () => {
