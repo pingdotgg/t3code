@@ -21,6 +21,7 @@ import {
   HammerIcon,
   ListFilterIcon,
   MessageSquarePlusIcon,
+  ReplyIcon,
   TagIcon,
   UsersIcon,
 } from "lucide-react";
@@ -88,6 +89,7 @@ import {
   pullRequestConversationItemComments,
   pullRequestConversationItems,
   pullRequestFindingKey,
+  pullRequestQuoteReply,
   pullRequestReviewOutcome,
   visibleBody,
   type PullRequestChatSubject,
@@ -117,6 +119,7 @@ import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import { reviewThreadDiffFocus } from "@t3tools/client-runtime/review-guide-tour";
 import { PullRequestResolveThreadButton } from "./PullRequestResolveThreadButton";
+import { PullRequestThreadReplyForm } from "./PullRequestReviewAnnotation";
 import { PullRequestConversationGhost } from "./PullRequestGhosts";
 import { sectionCollapseAnchorScrollTop } from "./pullRequestSummaryScroll.logic";
 
@@ -358,6 +361,7 @@ function CollapsedComment({
   replyCount = 0,
   replies = null,
   moreReplies = null,
+  replyForm = null,
   onAddToChat,
   onOpenFile,
   openKey,
@@ -373,6 +377,7 @@ function CollapsedComment({
   replyCount?: number;
   replies?: ReactNode;
   moreReplies?: ReactNode;
+  replyForm?: ReactNode;
   onAddToChat?: (() => void) | undefined;
   onOpenFile: OpenFile | undefined;
   openKey: string;
@@ -438,6 +443,7 @@ function CollapsedComment({
             </div>
           ) : null}
         </CollapsiblePanel>
+        {open && replyForm ? <div className="px-3 pb-3">{replyForm}</div> : null}
         {moreReplies ? <div className="px-3 pb-3">{moreReplies}</div> : null}
       </article>
     </Collapsible>
@@ -581,6 +587,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   fixCheckLabel: requestedFixCheckLabel,
   onFixFinding,
   onAddToChat,
+  onQuoteReply,
   onOpenFile,
   onRefresh,
   onRefreshChecks = onRefresh,
@@ -604,6 +611,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
+  /** Absent when the viewer cannot comment; opens the composer with the comment quoted. */
+  onQuoteReply?: (quote: string) => void;
   /** Absent where the host serves no diff, so there is no Code tab to open. */
   onOpenFile?: OpenFile;
   onRefresh: () => void;
@@ -854,6 +863,37 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
   };
 
   const completionScope = pullRequestCompletionScope(detail, environmentId, reference);
+  const replyToThread = useAtomCommand(pullRequestEnvironment.replyToThread, {
+    reportFailure: false,
+  });
+  const [threadReplyPending, setThreadReplyPending] = useState(false);
+  const canReplyToThreads = detail.capabilities.review.reply && detail.viewerPermissions.comment;
+  const sendThreadReply = async (threadId: string, body: string) => {
+    if (threadReplyPending) return false;
+    setThreadReplyPending(true);
+    const result = await replyToThread({ environmentId, input: { ...reference, threadId, body } });
+    setThreadReplyPending(false);
+    if (result._tag === "Failure") {
+      toastManager.add({ type: "error", title: resolve(msg("Reply could not be posted")) });
+      return false;
+    }
+    onRefresh();
+    return true;
+  };
+  const threadReplyForm = (thread: PullRequestConversationThread, className?: string) =>
+    canReplyToThreads ? (
+      <PullRequestThreadReplyForm
+        // Host thread ids can collide across pull requests.
+        key={`${detail.url}:${thread.id}`}
+        environmentId={environmentId}
+        reference={reference}
+        threadId={thread.id}
+        completionScope={completionScope}
+        pending={threadReplyPending}
+        {...(className === undefined ? {} : { className })}
+        onReply={(body) => sendThreadReply(thread.id, body)}
+      />
+    ) : null;
   const commentEditing: CommentEditing = {
     viewKey,
     cwd: detail.workspaceRoot,
@@ -923,6 +963,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           : { kind: "thread", thread };
     // A reply goes with its conversation, from the card that heads it.
     const chat = reply ? null : chatSubject(comment, thread);
+    // Review threads take real replies; anything else can only be answered by quoting it.
+    const canQuote = onQuoteReply && !reply && thread === undefined && body !== null;
     return (
       <article
         key={`${detail.url}:${comment.id}`}
@@ -961,6 +1003,33 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           {resolveButtonFor(thread)}
           {onAddToChat && chat !== null ? (
             <AddToChatButton onClick={() => onAddToChat(chat)} />
+          ) : null}
+          {onQuoteReply && canQuote ? (
+            <Button
+              size="xs"
+              variant="ghost"
+              className="shrink-0"
+              // Keeps the reader's text selection alive through the click.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                const card = event.currentTarget.closest("article");
+                const selection = window.getSelection();
+                const selected =
+                  card && selection && !selection.isCollapsed && selection.rangeCount > 0
+                    ? card.contains(selection.getRangeAt(0).commonAncestorContainer)
+                      ? selection.toString()
+                      : undefined
+                    : undefined;
+                onQuoteReply(pullRequestQuoteReply(comment, selected));
+              }}
+            >
+              <span className="inline-flex items-baseline gap-1">
+                <ReplyIcon className="size-3 self-center" />
+                <span>
+                  <T>Quote reply</T>
+                </span>
+              </span>
+            </Button>
           ) : null}
           {reactionBarFor(comment)}
         </div>
@@ -1011,6 +1080,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
           replyCount={item.kind === "thread" ? item.replies.length + item.moreReplies : 0}
           replies={replies}
           moreReplies={moreReplies}
+          replyForm={thread ? threadReplyForm(thread, "mt-0") : null}
           onAddToChat={onAddToChat && chat !== null ? () => onAddToChat(chat) : undefined}
           onOpenFile={onOpenFile}
           reactionBar={reactionBarFor(comment)}
@@ -1025,6 +1095,7 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
         {renderCommentCard(comment, thread)}
         {replies}
         {moreReplies}
+        {thread ? threadReplyForm(thread, "mt-0") : null}
       </div>
     );
   };
