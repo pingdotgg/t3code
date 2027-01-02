@@ -15,15 +15,18 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as AnalyticsService from "./AnalyticsService.ts";
 import * as DelegatedTaskAnalytics from "./DelegatedTaskAnalytics.ts";
 
-const startedAt = DateTime.makeUnsafe(1_700_000_000_000);
 const threadId = ThreadId.make("thread-1");
 
 // The duration is the only recorded property that can identify the task, so it carries the index.
-const finished = (index: number): OrchestrationV2DomainEvent => ({
+const finalUpdate = (
+  index: number,
+  completedAt: DateTime.Utc,
+  occurredAt: DateTime.Utc,
+): OrchestrationV2DomainEvent => ({
   id: EventId.make(`event-${index}`),
   type: "subagent.updated",
   threadId,
-  occurredAt: startedAt,
+  occurredAt,
   payload: {
     id: NodeId.make(`task-${index}`),
     threadId,
@@ -41,9 +44,9 @@ const finished = (index: number): OrchestrationV2DomainEvent => ({
     model: null,
     status: "completed",
     result: "done",
-    startedAt,
-    completedAt: DateTime.addDuration(startedAt, `${index} seconds`),
-    updatedAt: startedAt,
+    startedAt: DateTime.subtractDuration(completedAt, `${index} seconds`),
+    completedAt,
+    updatedAt: occurredAt,
   },
 });
 
@@ -78,14 +81,25 @@ const setup = Effect.gen(function* () {
       ),
     ),
   );
-  /** Finish the tasks in order; the last must be new, so its attempt marks the end. */
+  const clock = { now: DateTime.makeUnsafe(1_700_000_000_000) };
+  const completions = new Map<number, DateTime.Utc>();
+  const nextUpdate = (index: number) => {
+    clock.now = DateTime.addDuration(clock.now, "1 second");
+    const completedAt = completions.get(index) ?? clock.now;
+    completions.set(index, completedAt);
+    return finalUpdate(index, completedAt, clock.now);
+  };
+  /**
+   * Finish each task, or update it again when it has finished. The last must be new, so its
+   * attempt marks the end.
+   */
   const attemptsFor = Effect.fnUntraced(function* (indexes: ReadonlyArray<number>) {
-    yield* Queue.offerAll(events, indexes.map(finished));
+    yield* Queue.offerAll(events, indexes.map(nextUpdate));
     const seen: Array<number> = [];
     while (seen.at(-1) !== indexes.at(-1)) seen.push(yield* Queue.take(attempts));
     return seen;
   });
-  return { telemetry, setTier, attemptsFor };
+  return { telemetry, setTier, clock, attemptsFor };
 });
 
 describe("DelegatedTaskAnalytics", () => {
@@ -101,13 +115,19 @@ describe("DelegatedTaskAnalytics", () => {
 
   it.effect("never backfills a task that finished while telemetry was Off", () =>
     Effect.gen(function* () {
-      const { setTier, attemptsFor } = yield* setup;
+      const { setTier, clock, attemptsFor } = yield* setup;
+      const today = clock.now;
+      clock.now = DateTime.addDuration(today, "30 days");
       setTier("off");
-      yield* attemptsFor([1, 2]);
+      expect(yield* attemptsFor([1, 1, 2])).toEqual([1, 2]);
       setTier("minimal");
       expect(yield* attemptsFor([1, 3])).toEqual([3]);
-      // Enough newer tasks to evict task 1 from the bounded memory.
-      yield* attemptsFor(Array.from({ length: 2048 }, (_, offset) => offset + 4));
+
+      // Newer tasks push task 1 out of the bounded memory. The corrected clock puts them before
+      // it, and they still count.
+      clock.now = today;
+      const newer = Array.from({ length: 2048 }, (_, offset) => offset + 4);
+      expect(yield* attemptsFor(newer)).toEqual(newer);
       expect(yield* attemptsFor([1, 3000])).toEqual([3000]);
     }).pipe(Effect.scoped),
   );
