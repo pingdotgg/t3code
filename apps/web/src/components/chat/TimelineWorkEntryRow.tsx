@@ -49,6 +49,7 @@ import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
 import * as DateTime from "effect/DateTime";
 import {
+  CheckIcon,
   ChevronRightIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
@@ -828,7 +829,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <span
                 dir="auto"
                 className={cn(
-                  "min-w-0 truncate",
+                  "max-w-1/2 shrink-0 truncate",
                   expanded ? "text-muted-foreground" : "text-foreground",
                 )}
               >
@@ -1011,22 +1012,27 @@ function QuestionAnswerHistory({
     <div
       ref={revealRef}
       hidden={hidden}
-      className="ms-7.5 mt-2 space-y-2"
+      className="ms-7.5 mt-1.5 mb-1 space-y-3"
       onClick={stopRowToggle}
       data-thread-find-text="true"
     >
       {entries.map((entry) => {
         return (
-          <div key={entry.id} className="space-y-1">
+          <div key={entry.id} className="space-y-1.5">
             {answer.questionTextById?.[entry.id] ? (
-              <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+              <p className="border-s-2 border-foreground/15 ps-2.5 whitespace-pre-wrap wrap-anywhere text-sm text-muted-foreground">
                 {answer.questionTextById[entry.id]}
               </p>
             ) : null}
             {entry.text ? (
-              <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
+              <div className="flex items-start gap-1.5">
+                <CheckIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                <p className="min-w-0 whitespace-pre-wrap wrap-anywhere text-sm text-foreground">
+                  {entry.text}
+                </p>
+              </div>
             ) : null}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2 empty:hidden">
               {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (

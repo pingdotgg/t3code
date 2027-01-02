@@ -20,6 +20,7 @@ import { deadlineStore } from "../clock.ts";
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import type { LinkRequestItem } from "../linkRequest.ts";
 import type { SecretRequestItem } from "../secretRequest.ts";
+import { rememberHiddenQuestions } from "../work-log/userInput.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   type EnvironmentThreadShell,
@@ -361,7 +362,9 @@ export function selectCaptainConversation(
   const previous = selected.get(rows);
   if (previous?.promotedAt === captain.promotedAt) return previous.shown;
   const promotedAtMs = Date.parse(captain.promotedAt);
-  const shown = rows.filter((row) => isShownByCaptain(row, promotedAtMs));
+  const isShown = (row: Row) => isShownByCaptain(row, promotedAtMs);
+  const shown = rows.filter(isShown);
+  rememberHiddenQuestions(shown, rows, isShown);
   selected.set(rows, { promotedAt: captain.promotedAt, shown });
   return shown;
 }

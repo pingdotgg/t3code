@@ -1,3 +1,7 @@
+import {
+  type AnsweredQuestionItem,
+  hiddenAnsweredQuestions,
+} from "@t3tools/client-runtime/work-log/user-input";
 import type { ThreadStructure, ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import { mSource, msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
@@ -591,14 +595,15 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     return undefined;
   };
 
-  // An answer that started a later run stays a normal message at that run's position.
-  const foldedAnswerRunIdByMessageId = new Map<string, OrchestrationV2TurnItem["runId"]>(
+  // An answer that started a later run stays a message at that run's position.
+  const answeredQuestionByMessageId = new Map<string, AnsweredQuestionItem>(
     input.visibleTurnItems.flatMap(({ item }) =>
       item.type === "user_input_request" && item.questionAnswer
-        ? [[`async-answer:${item.questionAnswer.requestId}`, item.runId] as const]
+        ? [[`async-answer:${item.questionAnswer.requestId}`, item] as const]
         : [],
     ),
   );
+  const hiddenQuestions = hiddenAnsweredQuestions(input.visibleTurnItems);
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
@@ -610,11 +615,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       item.status === "pending"
     )
       continue;
-    if (
-      item.type === "user_message" &&
-      foldedAnswerRunIdByMessageId.get(item.messageId) === item.runId
-    )
-      continue;
+    const shownQuestion =
+      item.type === "user_message" ? answeredQuestionByMessageId.get(item.messageId) : undefined;
+    if (shownQuestion !== undefined && shownQuestion.runId === item.runId) continue;
     const createdAt = projectedItemCreatedAt(row);
     const attempt = resolveAttempt(item);
     const attemptMetadata = attempt === undefined ? {} : { attempt };
@@ -638,7 +641,9 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
       continue;
     }
     if (item.type === "user_message" || item.type === "assistant_message") {
+      const answeredQuestion = shownQuestion ?? hiddenQuestions.get(item.messageId);
       const message: ChatMessage = {
+        ...(answeredQuestion ? { answeredQuestion } : {}),
         id: item.messageId,
         role: item.type === "user_message" ? "user" : "assistant",
         text: item.text,
@@ -796,7 +801,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
 
   const retainedMessageIds = new Set([
     ...committedMessageIds,
-    ...foldedAnswerRunIdByMessageId.keys(),
+    ...answeredQuestionByMessageId.keys(),
   ]);
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
@@ -1023,6 +1028,14 @@ function reuseTimelineEntries(
   ) {
     return null;
   }
+  const hiddenQuestions = hiddenAnsweredQuestions(input.visibleTurnItems);
+  const hiddenBefore = hiddenAnsweredQuestions(before.visibleTurnItems);
+  if (
+    hiddenQuestions !== hiddenBefore &&
+    (hiddenQuestions.size !== hiddenBefore.size ||
+      Array.from(hiddenQuestions).some(([id, item]) => hiddenBefore.get(id) !== item))
+  )
+    return null;
   // Answer rows can replace a message already present in the retained prefix.
   if (
     appended &&
@@ -1150,6 +1163,7 @@ export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
       if (entry.kind !== "message" || entry.projectedItem === undefined) return entry;
       const before = previousMessages.get(entry.id);
       if (before?.projectedItem !== entry.projectedItem) return entry;
+      if (before.message.answeredQuestion !== entry.message.answeredQuestion) return entry;
       return before.attempt === entry.attempt ? before : { ...entry, message: before.message };
     }),
   };

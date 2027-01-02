@@ -23,6 +23,7 @@ import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
+import { selectCaptainConversation } from "../state/captain.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
 import * as DateTime from "effect/DateTime";
 import { mSource } from "gt-i18n";
@@ -941,8 +942,15 @@ describe("buildThreadFeed", () => {
             ...base("late-question", "2026-06-20T00:00:01.000Z", 0),
             type: "user_input_request",
             requestId,
-            questions: [],
-            questionAnswer: { requestId, answers: { color: "Blue" }, attachmentsByQuestionId: {} },
+            questions: [
+              { id: "color", header: "Color", question: "Which color?", options: [] },
+              { id: "sizes", header: "Sizes", question: "Sizes?", options: [], multiSelect: true },
+            ],
+            questionAnswer: {
+              requestId,
+              answers: { color: "Blue", sizes: [] },
+              attachmentsByQuestionId: {},
+            },
           },
           "run-8",
           0,
@@ -950,9 +958,21 @@ describe("buildThreadFeed", () => {
         inRun(message("queued", "user"), "run-9", 1),
         inRun(message("reply-9", "assistant"), "run-9", 2),
       ];
+      const answer = (text: string, run = "run-10") =>
+        inRun(
+          {
+            ...userMessage(),
+            id: TurnItemId.make(answerMessageId),
+            messageId: MessageId.make(answerMessageId),
+            text,
+          },
+          run,
+          3,
+        );
+      const reply = "Which color?\nBlue\n\nSizes?\nNone selected";
       const rows = [
         ...settledPrefix,
-        inRun(message(answerMessageId, "user"), "run-10", 3),
+        answer(reply),
         inRun(message("reply-10", "assistant"), "run-10", 4),
       ];
       const cache = cached ? createThreadFeedCache() : undefined;
@@ -962,6 +982,26 @@ describe("buildThreadFeed", () => {
           entry.type === "message" ? [entry.id] : [],
         ),
       ).toEqual(["queued", "reply-9", answerMessageId, "reply-10"]);
+
+      const replyParts = (feedRows: ReadonlyArray<(typeof rows)[number]>) => {
+        const entry = buildThreadFeed(feedRows, cache ? { cache } : {}).find(
+          (candidate) => candidate.id === answerMessageId,
+        );
+        return entry?.type === "message" ? entry.message.questionReply : undefined;
+      };
+      const parts = [
+        { id: "color", question: "Which color?", answer: "Blue" },
+        { id: "sizes", question: "Sizes?", answer: "None selected" },
+      ];
+      expect(replyParts(rows.slice(3))).toBeUndefined();
+      expect(replyParts(rows)).toEqual(parts);
+      expect(replyParts([...settledPrefix, answer(`${reply}, please`)])).toBeUndefined();
+      // A captain's conversation hides the question, even one answered while its turn waited.
+      const captain = { promotedAt: "2026-06-19T00:00:00.000Z" };
+      const live = answer("Which color?\nBlue", "run-8");
+      expect(replyParts(selectCaptainConversation([...settledPrefix, live], captain))).toEqual([
+        parts[0],
+      ]);
     },
   );
 

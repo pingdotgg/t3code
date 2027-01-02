@@ -22,6 +22,10 @@ import {
   splitUserMessageFileQuotes,
   withLiteralBareMarkers,
 } from "@t3tools/client-runtime/user-message";
+import {
+  type QuestionReplyPart,
+  splitQuestionReply,
+} from "@t3tools/client-runtime/work-log/user-input";
 import { Link } from "@tanstack/react-router";
 import { SideThreadsOpenContext } from "../../hooks/useSideThreadTrigger";
 import { useThreadTitle } from "../../state/threadTitles";
@@ -46,6 +50,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import {
   ArrowRightIcon,
   CalendarClockIcon,
+  CheckIcon,
   ChevronDownIcon,
   DownloadIcon,
   EyeIcon,
@@ -765,6 +770,9 @@ function UserTimelineRow({
     senderTitle || gt({ context: "sender of a message from another agent" })`Agent`;
   const resolvedContext = resolveUserMessageContext({ ...row.message, text: userMessage.text });
   const body = splitUserMessageFileQuotes(resolvedContext.text, resolvedContext.records);
+  const questionReply = row.message.answeredQuestion
+    ? splitQuestionReply(body.text, row.message.answeredQuestion)
+    : undefined;
   const annotationImages = new Map(
     resolvedContext.records.flatMap((candidate) => {
       const record = asKnownContextRecord(candidate);
@@ -1411,6 +1419,7 @@ function UserTimelineRow({
                 <div onCopyCapture={onBodyCopyCapture}>
                   <CollapsibleUserMessageBody
                     text={body.text}
+                    questionReply={questionReply}
                     quotes={body.quotes}
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}
@@ -1538,6 +1547,7 @@ const COLLAPSED_USER_MESSAGE_FADE_MASK = `linear-gradient(to bottom, black calc(
 
 const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(props: {
   text: string;
+  questionReply: ReadonlyArray<QuestionReplyPart> | undefined;
   quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
@@ -1579,12 +1589,44 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
             ref={contentRef}
             className={props.quotes.length ? "flex min-w-0 flex-col gap-2.5" : undefined}
           >
-            <UserMessageBody
-              text={props.text}
-              renderContextReference={props.renderContextReference}
-              skills={props.skills}
-              markdownCwd={props.markdownCwd}
-            />
+            {props.questionReply ? (
+              <div className="flex min-w-0 flex-col gap-4">
+                {props.questionReply.map(({ id, question, answer }) => (
+                  <div key={id} className="flex min-w-0 flex-col gap-2">
+                    <div className="border-s-2 border-message-foreground/20 ps-2.5">
+                      <UserMessageBody
+                        text={question}
+                        renderContextReference={props.renderContextReference}
+                        skills={props.skills}
+                        markdownCwd={props.markdownCwd}
+                        className="text-message-foreground/70"
+                      />
+                    </div>
+                    {answer ? (
+                      <div className="flex min-w-0 items-start gap-1.5">
+                        <CheckIcon
+                          aria-hidden
+                          className="mt-1 size-4 shrink-0 text-message-foreground/70"
+                        />
+                        <UserMessageBody
+                          text={answer}
+                          renderContextReference={props.renderContextReference}
+                          skills={props.skills}
+                          markdownCwd={props.markdownCwd}
+                        />
+                      </div>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <UserMessageBody
+                text={props.text}
+                renderContextReference={props.renderContextReference}
+                skills={props.skills}
+                markdownCwd={props.markdownCwd}
+              />
+            )}
             {props.quotes.map(({ record, start }) => (
               <div key={start} className="min-w-0">
                 {props.renderContextReference(record)}
@@ -1621,6 +1663,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
   markdownCwd: string | undefined;
+  className?: string;
 }) {
   const ctx = use(TimelineRowCtx);
   if (props.text.length === 0) {
@@ -1648,7 +1691,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
-      className="text-message-foreground user-message-markdown"
+      className={cn("text-message-foreground user-message-markdown", props.className)}
       lineBreaks
       parseRawHtml={false}
       extensions={USER_MESSAGE_MARKDOWN}
