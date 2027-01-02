@@ -180,17 +180,21 @@ export function ToggleRow(props: {
   readonly icon?: string;
   readonly title: string;
   readonly description?: string;
+  /** One line in place of the description, such as which environment can't change. */
+  readonly note?: string | undefined;
   readonly value: boolean | null;
   readonly disabled?: boolean;
   readonly onChange: (value: boolean) => void;
 }) {
   const on = props.value === true;
+  const description = props.note ?? props.description;
   const disabled = props.disabled === true || props.value === null;
   const body = (
     <RowBody
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       title={props.title}
-      {...(props.description === undefined ? {} : { description: props.description })}
+      {...(description === undefined ? {} : { description })}
+      oneLine={props.note !== undefined}
       disabled={disabled}
       trailing={
         <Switch
@@ -418,12 +422,16 @@ export function ActionRow(props: {
  */
 export function FieldRow(props: {
   readonly label?: string;
+  /** One line under the row, such as which environment can't change. */
+  readonly line?: string;
   readonly placeholder?: string;
   readonly defaultValue: string;
   readonly multiline?: boolean;
   readonly disabled?: boolean;
   /** For names, paths and addresses: the keyboard leaves the text as typed. */
   readonly verbatim?: boolean;
+  /** With `verbatim`, for the name of something that exists: its own dashes and quotes stay. */
+  readonly keepPunctuation?: boolean;
   /** Lines a row with a label up with `GroupedRow`s in the same card. */
   readonly grouped?: boolean;
   /** Masks the text, with an eye to show it. */
@@ -474,7 +482,7 @@ export function FieldRow(props: {
         verbatim={props.verbatim}
         {...(props.grouped === true ? { fontSize: body } : {})}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(disabled || props.verbatim === true
+        {...(disabled || (props.verbatim === true && props.keepPunctuation !== true)
           ? {
               onBeforeTextChange: (edit) =>
                 disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
@@ -486,8 +494,25 @@ export function FieldRow(props: {
         style={{ opacity: disabled ? 0.5 : 1 }}
       />
     );
+  const withLine = (row: ReactNode) =>
+    props.line === undefined ? (
+      row
+    ) : (
+      <View>
+        {row}
+        <Text
+          fontSize={14}
+          color={theme.muted}
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          layout={{ paddingLeft: side, paddingRight: side, paddingBottom: 10 }}
+        >
+          {props.line}
+        </Text>
+      </View>
+    );
   if (label === undefined) {
-    return (
+    return withLine(
       <View
         layout={{
           flexDirection: "row",
@@ -508,10 +533,10 @@ export function FieldRow(props: {
             <Icon name="xmark" size={15} color={theme.muted} />
           </Pressable>
         )}
-      </View>
+      </View>,
     );
   }
-  return (
+  return withLine(
     <View
       layout={{
         flexDirection: "row",
@@ -542,7 +567,7 @@ export function FieldRow(props: {
         </Text>
       </Pressable>
       <View layout={{ flex: 1 }}>{input}</View>
-    </View>
+    </View>,
   );
 }
 
@@ -770,6 +795,8 @@ export function ChoiceMenuRow<Id extends string>(props: {
     /** Why it cannot be picked, in place of its description. */
     readonly denied?: string | undefined;
   }>;
+  /** One line under the label, such as which environment can't change. */
+  readonly line?: string;
   /** `null` when no option applies; the row then shows `unselected`. */
   readonly selected: Id | null;
   readonly unselected?: string;
@@ -784,6 +811,7 @@ export function ChoiceMenuRow<Id extends string>(props: {
       {...(props.icon === undefined ? {} : { icon: props.icon })}
       label={props.label}
       value={value === undefined ? (props.unselected ?? "") : m(value.title)}
+      {...(props.line === undefined ? {} : { line: props.line })}
       chevron="menu"
       disabled={props.disabled === true}
       menu={

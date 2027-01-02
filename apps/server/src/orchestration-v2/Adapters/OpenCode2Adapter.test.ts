@@ -2038,6 +2038,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  // regression: #71826
+  it.effect("a nested subagent's own subagent has a thread after its parent is called again", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["nested-call"]);
+      const again = callAgain();
+      const { harness, thread } = yield* openResumed(
+        [
+          ...launchedAndRunning,
+          ...subagentStart(CHILD, "call-middle", MIDDLE, "Middle"),
+          returnedRunning("call-middle", MIDDLE, CHILD),
+          execStart(MIDDLE),
+          execOk(),
+          ...req("session.update", { sessionID: CHILD, permissions: "<any>" }),
+          ...req("session.update", { sessionID: MIDDLE, permissions: "<any>" }),
+          ...promptSeq(),
+          execStart(),
+          // The turn's start already refreshed the child's rules, so this call doesn't.
+          ...again.slice(0, 3),
+          ...again.slice(-1),
+          execOk(),
+          ev("session.execution.succeeded", { sessionID: MIDDLE }, "nested-call"),
+          execStart(MIDDLE),
+          ...subagentStart(MIDDLE, "call-deep", DEEP, "Deep"),
+          returnedRunning("call-deep", DEEP, MIDDLE),
+        ],
+        { replayGate: gate },
+      );
+      const first = yield* thread.startTurn("hi");
+      yield* first.awaitTerminal();
+      const secondFrom = harness.events().length;
+      const second = yield* thread.startTurn("hi");
+      yield* second.awaitTerminal();
+      gate.release("nested-call");
+      const childOf = (title: string) =>
+        harness
+          .awaitEventOf(
+            "subagent.updated",
+            (e) => e.subagent.title === title && e.subagent.childThreadId !== null,
+          )
+          .pipe(Effect.map((e) => e.subagent.childThreadId));
+      const middle = yield* childOf("Middle");
+      const deep = yield* childOf("Deep");
+
+      const takenBy = (childThreadId: ThreadId | null) =>
+        [
+          { turn: first, events: harness.events() },
+          { turn: second, events: harness.events().slice(secondFrom) },
+        ].flatMap(({ turn, events }) => {
+          const root = events.find((e) => e.type === "provider_turn.updated");
+          assert(root?.type === "provider_turn.updated" && root.providerTurn.runAttemptId !== null);
+          const identity = {
+            threadId,
+            runId: turn.runId,
+            attemptId: root.providerTurn.runAttemptId,
+            providerThreadId: thread.currentProviderThread().id,
+          };
+          let state = makeProviderEventRoutingState({ identity, providerTurnId: null });
+          const taken = events.filter((event) => {
+            const [accepted, next] = routeProviderEvent(event, identity, state);
+            state = next;
+            return accepted;
+          });
+          return taken.some(
+            (e) => e.type === "app_thread.created" && e.appThread.id === childThreadId,
+          )
+            ? [turn.runId]
+            : [];
+        });
+      assert.deepEqual(takenBy(middle), [first.runId]);
+      assert.lengthOf(takenBy(deep), 1, "one run takes in Deep's thread");
+    }),
+  );
+
   it.effect.each(["running", "finished"] as const)(
     "settles a second subagent call to a %s child with the right report",
     (state) =>
@@ -7898,6 +7971,79 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
         assert.equal((yield* ft1.awaitTerminal()).status, "interrupted");
         assert.equal(ft2.failure?.message, "second turn failed");
       }),
+  );
+
+  it.effect("settles a script that reports while the turn that launched it is still held", () =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["script-result"]);
+      const offers: Array<ProviderContinuationRequests.ProviderContinuationRequest> = [];
+      const codemodeReport = (inboxID: string, jobID: string, label?: string) =>
+        ev(
+          "session.inbox.enqueued",
+          {
+            sessionID: SESSION,
+            inboxID,
+            item: {
+              type: "synthetic",
+              delivery: "steer",
+              payload: {
+                text: `${jobID} done`,
+                metadata: { source: "codemode", jobID, state: "completed" },
+              },
+            },
+          },
+          label,
+        );
+      const { harness, thread, session } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          execOk(),
+          // OpenCode starts a turn on its own; that turn moves a script to the background.
+          codemodeReport("msg_earlier", "cm_earlier"),
+          execStart(),
+          delivered("msg_earlier"),
+          ...toolOk(
+            "call-script",
+            "execute",
+            { code: "work()" },
+            [{ type: "text", text: "Running" }],
+            { jobID: "cm_script" },
+          ),
+          execOk(),
+          modelSel(SESSION, "held"),
+          // The script finishes and OpenCode starts the next turn.
+          codemodeReport("msg_script", "cm_script", "script-result"),
+          execStart(),
+          delivered("msg_script"),
+          textEnded("msg_reply", "All done"),
+          execOk(),
+          modelSel(SESSION, "reported"),
+        ],
+        { replayGate: gate },
+      ).pipe(offerLayer((request) => Effect.sync(() => void offers.push(request))));
+      const seen = (model: string) =>
+        harness.awaitEventOf(
+          "provider_thread.updated",
+          (e) => e.providerThread.nativeMetadata?.modelSelection?.model === `opencode/${model}`,
+        );
+      const admit = (index: number) =>
+        Effect.gen(function* () {
+          const turn = yield* startContinuation(thread, offers[index]!, `wake-${index}`);
+          assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        });
+      yield* thread.turn("hi");
+      yield* seen("held");
+      gate.release("script-result");
+      yield* seen("reported");
+      yield* admit(0);
+      yield* admit(1);
+      assert.deepEqual(
+        thread.currentProviderThread().pendingBackgroundTasks?.map((task) => task.taskId) ?? [],
+        [],
+      );
+      assert.isFalse(yield* session.hasPendingBackgroundWork!);
+    }),
   );
 
   it.effect("replays only its own background reply into a continuation turn", () =>
