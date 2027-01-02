@@ -372,7 +372,7 @@ export function groupPullRequestsByInvolvement<Entry extends ScopedEntry>(
 
 export function pullRequestEntryKey(entry: ScopedEntry): string {
   const scope = entry.environmentId === undefined ? "" : `${entry.environmentId}:`;
-  return `${scope}${entry.host}:${entry.repository}#${entry.number}`;
+  return `${scope}${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}#${entry.number}`;
 }
 
 export interface PullRequestStatsTarget {
