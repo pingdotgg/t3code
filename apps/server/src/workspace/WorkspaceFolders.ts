@@ -43,6 +43,8 @@ export interface ThreadFolder {
   readonly isGitRepository: boolean;
   /** The folder `path` is a checkout of. Absent when `path` is that folder. */
   readonly repositoryPath?: string;
+  /** Nobody added this folder: a scan found the repository inside the project. */
+  readonly discovered?: true;
 }
 
 export interface ThreadWorkspace {
@@ -52,6 +54,17 @@ export interface ThreadWorkspace {
 }
 
 const EMPTY_WORKSPACE: ThreadWorkspace = { folders: [], extraRoots: [] };
+
+/** Folders whose skills an agent may load. Someone has to have added a folder for it to count. */
+export const skillRootsOf = (
+  workspace:
+    | { readonly folders: ReadonlyArray<Pick<ProjectTrackedFolder, "path" | "discovered">> }
+    | undefined,
+): ReadonlyArray<string> =>
+  (workspace?.folders ?? [])
+    .filter((folder) => folder.discovered !== true)
+    .map((folder) => folder.path);
+
 // Each one costs a status per turn.
 const THREAD_SUBMODULES_MAX = 32;
 
@@ -66,6 +79,8 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    /** `skillRootsOf` the folders a thread in `cwd` reaches now. Empty when they cannot be read. */
+    readonly skillRoots: (cwd: string) => Effect.Effect<ReadonlyArray<string>>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -559,7 +574,8 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover")(function* 
 
 /**
  * The found repositories, then the folders someone added. Someone chose the added ones, so the
- * found ones give way when both do not fit.
+ * found ones give way when both do not fit. A folder that is both counts as added only when it is
+ * marked `discovered: false`: `t3 project add` used to send the repositories it found unmarked.
  */
 export const mergeProjectFolders = (
   discovered: ReadonlyArray<ProjectTrackedFolder>,
@@ -569,17 +585,22 @@ export const mergeProjectFolders = (
   const key = ({ path }: ProjectTrackedFolder) =>
     isWindowsAbsolutePath(path) ? path.toLowerCase() : path;
   const added = new Map<string, ProjectTrackedFolder>();
+  const chosen = new Set<string>();
   for (const folder of trackedFolders) {
-    if (added.size === PROJECT_TRACKED_FOLDERS_MAX) break;
-    if (folder.discovered !== true && !added.has(key(folder))) added.set(key(folder), folder);
+    if (folder.discovered === true) continue;
+    const id = key(folder);
+    if (!added.has(id) && added.size < PROJECT_TRACKED_FOLDERS_MAX) added.set(id, folder);
+    if (folder.discovered === false && added.has(id)) chosen.add(id);
   }
 
-  // Reserve each added folder's place until its discovered spelling actually fits.
+  // An added folder keeps its place; a match past the limit still marks an unmarked one as found.
   const found: ProjectTrackedFolder[] = [];
   let available = PROJECT_TRACKED_FOLDERS_MAX - added.size;
   for (const folder of discovered) {
-    if (!added.delete(key(folder))) {
-      if (available === 0) break;
+    const id = key(folder);
+    if (chosen.has(id)) continue;
+    if (!added.delete(id)) {
+      if (available === 0) continue;
       available--;
     }
     found.push(folder);
@@ -652,6 +673,18 @@ const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+
+  const markDiscovered = (
+    folders: ReadonlyArray<ThreadFolder>,
+    trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
+  ): ReadonlyArray<ThreadFolder> => {
+    const added = new Set(
+      trackedFolders.filter((folder) => folder.discovered !== true).map((folder) => folder.path),
+    );
+    return folders.map((folder) =>
+      added.has(folder.repositoryPath ?? folder.path) ? folder : { ...folder, discovered: true },
+    );
+  };
 
   // `identity` is `root` in the checkout the thread's was made from: it names the same submodule
   // in every worktree. `budget` is shared by one listing: a `.gitmodules` file is untrusted, and
@@ -750,7 +783,13 @@ const make = Effect.gen(function* () {
       isGitRepository: true,
       repositoryPath: repository.repositoryPath,
     }));
-    const folders = [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))];
+    const folders = markDiscovered(
+      [...recorded, ...(yield* checkedOutSince(cwd, taskFolder))],
+      yield* readProject(taskFolder.projectId).pipe(
+        Effect.flatMap(foldersOf),
+        Effect.orElseSucceed(() => []),
+      ),
+    );
     const outside = yield* Effect.forEach(
       folders,
       (folder) =>
@@ -780,10 +819,13 @@ const make = Effect.gen(function* () {
     const project = yield* readProject(input.projectId);
     const tracked = yield* foldersOf(project);
     if (tracked.length === 0) return EMPTY_WORKSPACE;
-    const folders = (yield* classifyAll(tracked)).flatMap((folder) =>
-      folder.state === "missing"
-        ? []
-        : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
+    const folders = markDiscovered(
+      (yield* classifyAll(tracked)).flatMap((folder) =>
+        folder.state === "missing"
+          ? []
+          : [{ name: folder.name, path: folder.path, isGitRepository: folder.state === "git" }],
+      ),
+      tracked,
     );
     const projectRoot = yield* realPath(project.workspaceRoot);
     // Both spellings are granted: agents are told the stored path, sandboxes check the real one.
@@ -797,6 +839,20 @@ const make = Effect.gen(function* () {
     );
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
+
+  const skillRoots: WorkspaceFolders["Service"]["skillRoots"] = Effect.fn(
+    "WorkspaceFolders.skillRoots",
+  )(
+    function* (cwd) {
+      const taskFolder = yield* taskFolders.findContaining(cwd);
+      if (taskFolder !== null) return skillRootsOf(yield* forTaskFolder(cwd, taskFolder));
+      const project = yield* projects.findActiveByWorkspaceRoot(path.resolve(cwd));
+      return Option.isNone(project)
+        ? []
+        : skillRootsOf({ folders: yield* foldersOf(project.value) });
+    },
+    Effect.orElseSucceed(() => []),
+  );
 
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
@@ -857,7 +913,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, skillRoots, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);

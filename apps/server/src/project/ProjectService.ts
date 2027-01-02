@@ -40,6 +40,7 @@ import {
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -58,9 +59,11 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
   readonly projectId: ProjectId;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
 }
 
 export interface ProjectUpdateInput extends ProjectUpdatePayload {
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder> | undefined;
   readonly expectedMissingWorkspaceRoot?: string;
   /** Threads working in a folder under the old root continue in the same folder under the new one. */
   readonly moveThreadFolders?: boolean;
@@ -223,6 +226,7 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry);
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -356,6 +360,39 @@ export const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
+  // macOS keeps the typed upper and lower case in a real path, so the inode decides if there is one.
+  const folderIdentity = (target: string) =>
+    fileSystem.stat(target).pipe(
+      Effect.flatMap(({ dev, ino }) =>
+        Option.isSome(ino) && ino.value > 0
+          ? Effect.succeed(`${dev}:${ino.value}`)
+          : fileSystem.realPath(target),
+      ),
+      Effect.orElseSucceed(() => target),
+    );
+  const findSameFolder = Effect.fnUntraced(function* (
+    folders: ReadonlyArray<ProjectTrackedFolder>,
+    target: string,
+  ) {
+    const identity = yield* folderIdentity(target);
+    for (const folder of folders) {
+      if ((yield* folderIdentity(folder.path)) === identity) return folder;
+    }
+    return undefined;
+  });
+
+  // A scan of the new root may miss a repository the old root's scan found, or find a folder an
+  // older version saved unmarked although only a person can add one outside the project.
+  const settleMarks = Effect.fnUntraced(function* (project: ProjectStore.ProjectRow) {
+    const merged = yield* withDiscovered(project.workspaceRoot, project.trackedFolders);
+    return project.trackedFolders.map((folder) => {
+      if (folder.discovered !== undefined) return folder;
+      if (!isWithinRoot(path, folder.path, project.workspaceRoot))
+        return { ...folder, discovered: false };
+      return merged.find((entry) => path.relative(entry.path, folder.path) === "") ?? folder;
+    });
+  });
+
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,
     workspaceRoot: string,
@@ -387,7 +424,11 @@ export const make = Effect.gen(function* () {
         return yield* invalid(`Tracked folder '${folderPath}' is listed twice.`);
       }
       seen.add(real);
-      normalized.push({ path: folderPath, name: folder.name });
+      normalized.push({
+        path: folderPath,
+        name: folder.name,
+        ...(folder.discovered === false ? { discovered: false } : {}),
+      });
     }
     if (normalized.length > PROJECT_TRACKED_FOLDERS_MAX) {
       return yield* invalid(
@@ -483,6 +524,7 @@ export const make = Effect.gen(function* () {
                 planned.success.payload.trackedFolders !== undefined)
             ) {
               topologyRevision += 1;
+              if (Option.isSome(providerRegistry)) yield* providerRegistry.value.rescanWorkspace();
             }
             return committedCommand;
           }),
@@ -820,8 +862,25 @@ export const make = Effect.gen(function* () {
             root === current.workspaceRoot
           )
             return command;
-          const listed: ReadonlyArray<ProjectTrackedFolder> =
-            input.trackedFolders ?? current.trackedFolders;
+          const saved =
+            root === current.workspaceRoot ? current.trackedFolders : yield* settleMarks(current);
+          // An agent sends back the whole list it read, maybe spelled differently, so a folder the
+          // project already has keeps its path and mark, and a found repository stays the scan's to
+          // list.
+          const listed =
+            input.trackedFolders === undefined
+              ? saved
+              : yield* Effect.forEach(
+                  input.trackedFolders,
+                  Effect.fnUntraced(function* (folder) {
+                    const stored =
+                      saved.find((entry) => sameFolder(entry.path, folder.path)) ??
+                      (yield* findSameFolder(saved, folder.path));
+                    return stored === undefined
+                      ? folder
+                      : { ...folder, path: stored.path, discovered: stored.discovered };
+                  }),
+                );
           const kept = listed.filter(
             (folder) =>
               folder.discovered !== true &&
@@ -835,7 +894,12 @@ export const make = Effect.gen(function* () {
               ...tracking.filter(
                 (folder) => !kept.some((entry) => sameFolder(entry.path, folder.path)),
               ),
-            ],
+              // Someone picked these, so they stay added when a scan finds them too.
+            ].map((folder) =>
+              tracking.some((entry) => sameFolder(entry.path, folder.path))
+                ? { ...folder, discovered: false }
+                : folder,
+            ),
             current.trackedFolders,
           );
           return { ...command, trackedFolders };

@@ -63,6 +63,8 @@ export const ProviderAdapterRuntimeWorkspace = Schema.Struct({
       name: Schema.String,
       path: Schema.String,
       isGitRepository: Schema.Boolean,
+      /** A scan found this repository; nobody added it, so its skills must not load. */
+      discovered: Schema.optional(Schema.Boolean),
     }),
   ),
   /** Folder paths outside `cwd`. Adapters grant them as writable roots where the provider can. */
