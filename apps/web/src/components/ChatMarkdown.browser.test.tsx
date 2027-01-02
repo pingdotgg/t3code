@@ -2141,6 +2141,78 @@ describe("ChatMarkdown copy of a details block", () => {
     );
   });
 
+  it("keeps inline math formulas in its summary", async () => {
+    setup();
+    settingsOverrides.mathRenderingEnabled = true;
+    await using screen = await renderText(
+      "<details>\n<summary>\n\nProof for $O(n \\log n)$\n\n</summary>\n\nHidden body\n\n</details>",
+    );
+    expect(screen.container.querySelector("[data-markdown-math='inline']")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Proof for \\(O(n \\log n)\\)</summary>",
+    );
+  });
+
+  it("keeps display math formulas with leading dashes in its summary", async () => {
+    setup();
+    settingsOverrides.mathRenderingEnabled = true;
+    await using screen = await renderText(
+      "<details>\n<summary>\n\n$$\n- x\n$$\n\n</summary>\n\nBody\n\n</details>",
+    );
+    expect(screen.container.querySelector("[data-markdown-math='display']")).not.toBeNull();
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>\\[\n- x\n\\]</summary>",
+    );
+  });
+
+  it("skips hidden chrome and svg titles while keeping file-link chip labels in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Check</summary>\n\nHidden body\n\n</details>",
+    );
+    const summaryTextSpan = screen.container.querySelector(
+      "[data-markdown-details-summary] > span",
+    )!;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const title = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    title.textContent = "Chevron";
+    svg.append(title);
+    const srOnly = document.createElement("span");
+    srOnly.className = "sr-only";
+    srOnly.textContent = " screen-reader";
+    const selectNone = document.createElement("span");
+    selectNone.className = "select-none";
+    selectNone.textContent = " non-selectable";
+    const ariaHidden = document.createElement("span");
+    ariaHidden.setAttribute("aria-hidden", "true");
+    ariaHidden.textContent = " decorative";
+    const fileChip = document.createElement("button");
+    fileChip.type = "button";
+    fileChip.className = "chat-markdown-file-link";
+    fileChip.setAttribute("data-markdown-copy", "[app.ts](/repo/app.ts)");
+    fileChip.textContent = "app.ts";
+    summaryTextSpan.append(" ", svg, fileChip, srOnly, selectNone, ariaHidden);
+
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Check app.ts</summary>",
+    );
+  });
+
   it("keeps its summary when a table holding it is copied as CSV, HTML or for chat", async () => {
     setup();
     await using screen = await renderText(

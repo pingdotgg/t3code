@@ -280,17 +280,26 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
 }
 
 /** A summary's text, with 10<sup>6</sup> kept apart from 106 as copied prose keeps it. */
-function summaryText(node: Node | null): string | undefined {
+function summaryText(node: Node | null, isRoot = false): string | undefined {
   if (node?.nodeType !== Node.ELEMENT_NODE) return node?.textContent ?? undefined;
+  const element = node as Element;
+  if (element.hasAttribute("data-markdown-math")) {
+    return protectVerbatim(element.getAttribute("data-markdown-copy")?.trim() ?? "");
+  }
+  // A details summary renders as its toggle button, yet its text is what the block shows.
+  // File and context chips carry data-markdown-copy on a button too; keep their visible label.
+  if (!isRoot && !element.hasAttribute("data-markdown-copy") && isSkippedElement(element)) {
+    return "";
+  }
   // Marked here and written as <br> after escaping, so "Logs<br>12 files" is not "Logs12 files".
-  if (node.nodeName === "BR") return CELL_LINE_BREAK;
-  const text = [...node.childNodes].map((child) => summaryText(child) ?? "").join("");
-  return elementScriptNumber(node as Element, text) ?? text;
+  if (element.tagName === "BR") return CELL_LINE_BREAK;
+  const text = [...element.childNodes].map((child) => summaryText(child) ?? "").join("");
+  return elementScriptNumber(element, text) ?? text;
 }
 
 function serializeDetails(details: Element, inTableCell: boolean): string {
   const summary =
-    summaryText(details.querySelector(":scope > [data-markdown-details-summary]"))?.trim() ??
+    summaryText(details.querySelector(":scope > [data-markdown-details-summary]"), true)?.trim() ??
     "Details";
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode, inTableCell).trim() : "";
