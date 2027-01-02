@@ -71,7 +71,7 @@ describe("htmlRenderHeightFollower", () => {
     expect(applied).toEqual([120, 100, 120, 100, 120, 100, 120, 100]);
   });
 
-  it("applies the last height once flips stop, and waits longer when they resume", () => {
+  it("applies the last height once flips stop, unless they resume after two releases", () => {
     vi.useFakeTimers();
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
     const follow = htmlRenderHeightFollower();
@@ -92,12 +92,12 @@ describe("htmlRenderHeightFollower", () => {
     vi.advanceTimersByTime(1);
     expect(applied.splice(0)).toEqual([180]);
 
-    report(600, 200, 600, 200, 600, 320);
-    expect(applied.splice(0)).toEqual([600, 200, 600, 200, 600, 600]);
-    vi.advanceTimersByTime(1999);
-    expect(applied).toEqual([]);
-    vi.advanceTimersByTime(1);
-    expect(applied.splice(0)).toEqual([320]);
+    report(600, 200);
+    vi.advanceTimersByTime(1000);
+    expect(applied.splice(0)).toEqual([600, 600, 200]);
+    report(600, 200);
+    vi.advanceTimersByTime(60_000);
+    expect(applied).toEqual([600, 600]);
   });
 });
 

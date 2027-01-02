@@ -328,13 +328,12 @@ export function readHtmlRenderContentHeight(data: unknown) {
 
 const GROWTH_PAUSE_MS = 300;
 const FLIP_WINDOW_MS = 1000;
-const FLIP_MAX_HOLD_MS = 30_000;
 
 /**
  * Holds the frame of a page that chases its height until its width changes: once it keeps changing
- * direction (until that stops), or until it shrinks once it keeps growing. A chasing page is quiet
- * while the frame pauses and grows right after; the second pause is longer, so steady growth cannot
- * match both. It is quiet while held for its flips too, so a hold doubles when they resume after it.
+ * direction, or until it shrinks once it keeps growing. A chasing page is quiet while the frame
+ * pauses and grows right after; the second pause is longer, so steady growth cannot match both.
+ * A reader's toggling changes direction too, so that hold is released twice once the page is quiet.
  */
 export function htmlRenderHeightFollower() {
   let previous: number | undefined;
@@ -342,10 +341,10 @@ export function htmlRenderHeightFollower() {
   let direction = 0;
   let flips: number[] = [];
   let flipHeld = false;
-  let flipHoldMs = FLIP_WINDOW_MS;
   let flipHeldUntil = 0;
   let flipReleasedAt = -Infinity;
   let flipsResumed = false;
+  let flipResumes = 0;
   let lastReported = 0;
   let grows: number[] = [];
   let chases = 0;
@@ -389,9 +388,10 @@ export function htmlRenderHeightFollower() {
         flipReleasedAt = performance.now();
       });
     if (flipHeld) {
+      if (flipResumes === 2) return apply(previous!);
       const change = Math.sign(height - lastReported);
       lastReported = height;
-      if (change !== 0 && change === -direction) flipHeldUntil = now + flipHoldMs;
+      if (change !== 0 && change === -direction) flipHeldUntil = now + FLIP_WINDOW_MS;
       if (change !== 0) direction = change;
       releaseFlipsLater();
       return apply(previous!);
@@ -404,12 +404,14 @@ export function htmlRenderHeightFollower() {
       flips.push(now);
       flipHeld = flips.length >= 4;
     }
+    // Growth right after a release is the page reacting to its frame, so hold before it loops again.
+    if (next > 0 && now - flipReleasedAt <= GROWTH_PAUSE_MS) flipsResumed = flipHeld = true;
     if (next !== 0) direction = next;
     if (flipHeld) {
-      flipHoldMs = flipsResumed ? Math.min(FLIP_MAX_HOLD_MS, flipHoldMs * 2) : FLIP_WINDOW_MS;
-      flipHeldUntil = now + flipHoldMs;
+      flipResumes = flipsResumed ? flipResumes + 1 : 0;
+      flipHeldUntil = now + FLIP_WINDOW_MS;
       lastReported = height;
-      releaseFlipsLater();
+      if (flipResumes < 2) releaseFlipsLater();
       previous = Math.max(height, shown);
       return apply(previous);
     }
