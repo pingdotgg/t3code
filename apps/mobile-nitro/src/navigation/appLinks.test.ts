@@ -95,6 +95,12 @@ describe("parseAppLink", () => {
       threadId: "thread-1",
       path: "src/app main.ts",
     });
+    expect(parseAppLink("t3code://threads/env-1/thread-1/files//home/me/a.ts")).toEqual({
+      kind: "thread-file",
+      environmentId: "env-1",
+      threadId: "thread-1",
+      path: "/home/me/a.ts",
+    });
     expect(parseAppLink("https://app.t3.codes/threads/env-1/thread-1/browser?tabId=tab-2")).toEqual(
       {
         kind: "thread-browser",
