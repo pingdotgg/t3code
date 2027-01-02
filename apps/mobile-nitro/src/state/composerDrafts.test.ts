@@ -114,12 +114,14 @@ const ref = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make(
 
 const {
   addComposerDraftRecord,
+  archiveSignedOutComposerDrafts,
   clearComposerDraft,
   composerDraftContext,
   flushComposerDrafts,
   keepUnsentMessage,
   readComposerDraft,
   restoreComposerDraft,
+  restoreSignedOutComposerDrafts,
   setComposerDraftText,
   setNewChatTarget,
   waitForComposerDraftsLoaded,
@@ -299,6 +301,64 @@ it("drops a removed environment's unsent new chat, picks and files included", as
   expect(removeCacheFiles).toHaveBeenCalledWith(photo.thumbnailPath);
   expect(readComposerDraft("removed:unsent")).toEqual({ text: "", records: [] });
   expect(writeDocumentFile.mock.lastCall?.[1]).not.toContain("removed:");
+});
+
+it("sets a signed-out account's drafts aside and gives them back when it signs in again", async () => {
+  const signedOut = new Set([EnvironmentId.make("relay")]);
+  const target = {
+    environmentId: EnvironmentId.make("relay"),
+    threadId: ThreadId.make("unsent"),
+    projectId: ProjectId.make("project"),
+    workspaceMode: null,
+    baseBranch: null,
+    startFromOrigin: null,
+    repositories: null,
+  };
+  const photo = {
+    id: "kept",
+    path: "composer-attachments/kept.png",
+    name: "kept.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+    kind: "image" as const,
+    width: 1,
+    height: 1,
+    thumbnailPath: "composer-attachments/kept-thumbnail.png",
+  };
+  setNewChatTarget(target, { attachments: [photo] });
+  setComposerDraftText("relay:thread", "Half a thought");
+  keepUnsentMessage("relay:waiting", "Fix the login", []);
+  setComposerDraftText("lan:thread", "Stays put");
+
+  expect(await archiveSignedOutComposerDrafts("account-a", signedOut)).toEqual(["relay:unsent"]);
+  for (const clear of environmentClears) await clear("relay");
+  await flushComposerDrafts();
+  expect(removeCacheFiles).not.toHaveBeenCalledWith(photo.path);
+  expect(readComposerDraft("relay:thread").text).toBe("");
+  const saved = JSON.parse(writeDocumentFile.mock.lastCall![1]);
+  expect(saved.drafts["lan:thread"].text).toBe("Stays put");
+  expect(Object.keys(saved.drafts).filter((key) => key.startsWith("relay:"))).toEqual([]);
+  expect(Object.keys(saved.signedOut["account-a"].drafts).toSorted()).toEqual([
+    "relay:thread",
+    "relay:unsent",
+    "relay:waiting",
+  ]);
+
+  // Another account gets nothing, and neither does this one before the machine is back.
+  expect(await restoreSignedOutComposerDrafts("account-b", signedOut)).toEqual([]);
+  expect(await restoreSignedOutComposerDrafts("account-a", new Set())).toEqual([]);
+  setComposerDraftText("relay:thread", "Typed since");
+  await restoreSignedOutComposerDrafts("account-a", signedOut);
+  expect(readComposerDraft("relay:thread").text).toBe("Half a thought\n\nTyped since");
+  expect(readComposerDraft("relay:waiting").text).toBe("Fix the login");
+  expect(readComposerDraft("relay:unsent").newChatPicks?.attachments).toEqual([photo]);
+  await flushComposerDrafts();
+  expect(JSON.parse(writeDocumentFile.mock.lastCall![1]).signedOut).toBeUndefined();
+
+  // A failed save sets nothing aside, so the sign-out stops with every draft in place.
+  writeDocumentFile.mockRejectedValueOnce(new Error("disk full"));
+  await expect(archiveSignedOutComposerDrafts("account-a", signedOut)).rejects.toThrow();
+  expect(readComposerDraft("relay:thread").text).toBe("Half a thought\n\nTyped since");
 });
 
 vi.mock("../features/notifications/pushRegistration.ts", () => ({}));

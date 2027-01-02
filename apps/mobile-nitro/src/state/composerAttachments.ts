@@ -502,6 +502,16 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   discardAttachmentFiles(attachments);
 }
 
+/** Drops drafts' attachments from memory and keeps their files, which a saved draft still names. */
+export function releaseDraftAttachments(keys: ReadonlyArray<string>): void {
+  for (const key of keys) {
+    const draft = appAtomRegistry.get(draftsAtom)[key];
+    if (draft === undefined) continue;
+    cancelDraftImports(key);
+    setLiveDraft(key, draft.environmentId, EMPTY);
+  }
+}
+
 // A removed environment's draft attachments and their files go with it.
 clearWhenEnvironmentRemoved((environmentId) => {
   for (const [key, draft] of Object.entries(appAtomRegistry.get(draftsAtom))) {
