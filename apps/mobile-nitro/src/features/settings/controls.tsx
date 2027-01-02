@@ -454,9 +454,6 @@ export function FieldRow(props: {
   const disabled = props.disabled === true;
   const placeholder =
     props.stored === true ? m(msg("Saved. Type to replace it.")) : (props.placeholder ?? "");
-  const rewritePunctuation = props.verbatim === true && props.keepPunctuation !== true;
-  const shouldFilterEdit =
-    disabled || rewritePunctuation || (props.verbatim === true && props.takesEdit !== undefined);
   const input =
     props.secret === true ? (
       <SecretInput
@@ -479,16 +476,14 @@ export function FieldRow(props: {
         verbatim={props.verbatim}
         {...(props.grouped === true ? { fontSize: body } : {})}
         onTextChanged={(change) => props.onChange(change.text)}
-        {...(shouldFilterEdit
+        {...(disabled || (props.verbatim && (!props.keepPunctuation || props.takesEdit))
           ? {
-              onBeforeTextChange: (edit) => {
-                if (disabled || props.takesEdit?.(edit.text, edit.proposedText) === true) {
-                  return edit.text;
-                }
-                return rewritePunctuation
-                  ? plainTypedText(edit.text, edit.proposedText)
-                  : edit.proposedText;
-              },
+              onBeforeTextChange: (edit) =>
+                disabled || props.takesEdit?.(edit.text, edit.proposedText) === true
+                  ? edit.text
+                  : props.keepPunctuation
+                    ? edit.proposedText
+                    : plainTypedText(edit.text, edit.proposedText),
             }
           : {})}
         layout={multiline ? { minHeight: 96 } : { height: label === undefined ? 44 : 48 }}
