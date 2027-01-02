@@ -79,6 +79,15 @@ describe("decodePullRequestJson", () => {
 
     expect(detail?.location).toEqual({ project: "platform", repository: "web" });
   });
+
+  // Readers compare `updatedAt` as text, so an az read after a REST one must not look older.
+  it("reads the same instant alike from az and from REST", () => {
+    const updatedAt = (creationDate: string) =>
+      expectSuccess(decodePullRequestJson(asJson(pullRequest({ creationDate }))))?.updatedAt;
+
+    expect(updatedAt("2026-07-01T10:19:36.285992+00:00")).toBe("2026-07-01T10:19:36.285Z");
+    expect(updatedAt("2026-07-01T10:19:36.2859926Z")).toBe("2026-07-01T10:19:36.285Z");
+  });
 });
 
 describe("decodeThreadsJson", () => {

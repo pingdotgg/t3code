@@ -7,6 +7,7 @@ import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Result from "effect/Result";
 import * as Semaphore from "effect/Semaphore";
 import { rollupCheckStatuses } from "@t3tools/source-control-core/server/pullRequestChecks";
 
@@ -275,8 +276,27 @@ export const make = Effect.gen(function* () {
     cli.readPolicies({
       cwd: input.cwd,
       number: pullRequest.number,
-      isDraft: pullRequest.isDraft,
+      isDraft: Effect.succeed(pullRequest.isDraft),
     });
+
+  /** Both at once. A pull request that cannot be read ends the policies' read. */
+  const readPullRequestWithPolicies = Effect.fnUntraced(function* (input: {
+    readonly cwd: string;
+    readonly number: number;
+  }) {
+    const read = { cwd: input.cwd, number: input.number };
+    const isDraft = yield* Deferred.make<boolean>();
+    const [pullRequest, policies] = yield* Effect.all(
+      [
+        readPullRequest(read).pipe(
+          Effect.tap((pullRequest) => Deferred.succeed(isDraft, pullRequest.isDraft)),
+        ),
+        Effect.result(cli.readPolicies({ ...read, isDraft: Deferred.await(isDraft) })),
+      ],
+      { concurrency: 2 },
+    );
+    return { pullRequest, policies };
+  });
 
   /** A later slice names its iteration, which the list it was cut from already holds. */
   const diffScope = Effect.fn("AzureDevOpsPullRequestProvider.diffScope")(function* (input: {
@@ -430,8 +450,8 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestChecks")(
       function* (input) {
-        const pullRequest = yield* readPullRequest(input);
-        const { checks } = yield* readPolicies(input, pullRequest);
+        const { pullRequest, policies } = yield* readPullRequestWithPolicies(input);
+        const { checks } = yield* Effect.fromResult(policies);
         return { state: pullRequest.state, checks };
       },
       Effect.mapError(fail("getChangeRequestChecks")),
@@ -439,12 +459,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestSummary: Effect.fn("AzureDevOpsPullRequestProvider.getChangeRequestSummary")(
       function* (input) {
-        const pullRequest = yield* readPullRequest(input);
+        const { pullRequest, policies } = yield* readPullRequestWithPolicies(input);
         // Undefined keeps the last known state; null would claim no checks exist.
-        const checksState = yield* readPolicies(input, pullRequest).pipe(
-          Effect.map(({ checks }) => rollupCheckStatuses(checks.map((check) => check.status))),
-          Effect.orElseSucceed(() => undefined),
-        );
+        const checksState = Result.isSuccess(policies)
+          ? rollupCheckStatuses(policies.success.checks.map((check) => check.status))
+          : undefined;
         return {
           ...toSummary(pullRequest),
           ...(checksState === undefined ? {} : { checksState }),

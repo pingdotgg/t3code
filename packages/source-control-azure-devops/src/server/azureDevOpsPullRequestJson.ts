@@ -1,4 +1,5 @@
 import {
+  toIsoUtc,
   trimOptionalString as trimmed,
   normalizeRefName,
 } from "@t3tools/source-control-core/server/pullRequestUtils";
@@ -254,7 +255,10 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRe
     const actor = toActor(reviewer);
     return actor === null ? [] : [actor];
   });
-  const closedAt = trimmed(raw.closedDate);
+  // `az` and REST spell one instant differently, and readers compare these as text.
+  const createdAt = toIsoUtc(raw.creationDate);
+  const closedDate = trimmed(raw.closedDate);
+  const closedAt = closedDate === null ? null : toIsoUtc(closedDate);
   const url = trimmed(
     azureDevOpsPullRequestWebUrl({
       pullRequestId: raw.pullRequestId,
@@ -278,8 +282,8 @@ function toPullRequest(raw: typeof RawPullRequestSchema.Type): AzureDevOpsPullRe
     state: toState(raw),
     isDraft: raw.isDraft ?? false,
     mergeability: toMergeability(raw.mergeStatus),
-    createdAt: raw.creationDate,
-    updatedAt: closedAt ?? raw.creationDate,
+    createdAt,
+    updatedAt: closedAt ?? createdAt,
     closedAt,
     body: raw.description ?? "",
     reviewRequestLogins: reviewers.map((reviewer) => reviewer.login),

@@ -1,15 +1,25 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, afterEach, describe, expect, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Queue from "effect/Queue";
+import * as TestClock from "effect/testing/TestClock";
 
-import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
+import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
-import { AzureCliInstallLocation, type AzureCliInstall } from "./azureCliLauncher.ts";
+import {
+  azureCliInstall,
+  AzureCliInstallLocation,
+  type AzureCliInstall,
+} from "./azureCliLauncher.ts";
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
 import { primaryRemoteUrl, scopeAzureCliArgs } from "./AzureDevOpsCli.ts";
 
@@ -34,6 +44,7 @@ const layerSupport = Layer.mergeAll(
   }),
   NodeServices.layer,
   Layer.succeed(HostProcess.Platform, "linux"),
+  Layer.succeed(AzureCliInstallLocation, () => undefined),
 );
 const layer = Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(layerSupport)), layerSupport);
 
@@ -325,6 +336,7 @@ describe("azureCliInvocation", () => {
   const launcher = "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\wbin\\az.cmd";
   const msi: AzureCliInstall = {
     interpreter: "C:\\Program Files\\Microsoft SDKs\\Azure\\CLI2\\python.exe",
+    isolated: true,
     installer: "MSI",
   };
 
@@ -338,14 +350,15 @@ describe("azureCliInvocation", () => {
 
   it.effect("runs the install's interpreter in UTF-8 mode", () =>
     Effect.gen(function* () {
-      const { batchArgs, ...invocation } = yield* invocationFor(msi);
+      const { batch, ...invocation } = yield* invocationFor(msi);
       assert.deepStrictEqual(invocation, {
         command: msi.interpreter,
         args: ["-X", "utf8", "-IBm", "azure.cli"],
         env: { AZ_INSTALLER: "MSI" },
+        batchIsFaster: true,
       });
       // The batch runs in the same isolated UTF-8 interpreter, so the checkout is never on its path.
-      assert.deepStrictEqual(batchArgs?.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
+      assert.deepStrictEqual(batch?.args.slice(0, 4), ["-X", "utf8", "-IB", "-c"]);
     }),
   );
 });
@@ -357,7 +370,11 @@ describe("AzureDevOpsCli.executeAll", () => {
     Layer.succeed(HostProcess.Platform, "win32"),
     Layer.succeed(HostProcess.Environment, { PATH: "C:\\tools" }),
     Layer.succeed(SpawnExecutableResolution, async () => "C:\\CLI2\\wbin\\az.cmd"),
-    Layer.succeed(AzureCliInstallLocation, () => ({ interpreter, installer: "MSI" as const })),
+    Layer.succeed(AzureCliInstallLocation, () => ({
+      interpreter,
+      isolated: true,
+      installer: "MSI" as const,
+    })),
   );
   const show = (id: string) => ["repos", "pr", "show", "--detect", "false", "--id", id];
 
@@ -416,6 +433,193 @@ describe("AzureDevOpsCli.executeAll", () => {
         results.map((result) => (result._tag === "Success" ? result.success.stdout : null)),
       ).toEqual(['{"id":1}', '{"id":2}']);
     }).pipe(Effect.provide(layer)),
+  );
+});
+
+describe("AzureDevOpsCli batchable reads", () => {
+  const show = (id: number) => ["repos", "pr", "show", "--detect", "true", "--id", String(id)];
+
+  const setup = (launcher: string) => {
+    const calls: Array<SourceControlHost.SourceControlProcessInput> = [];
+    const remote = { organization: "acme" };
+    const support = Layer.mergeAll(
+      NodeServices.layer,
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            Effect.sync(() => {
+              calls.push(input);
+              if (input.command === "git") {
+                return processOutput(
+                  `origin\thttps://dev.azure.com/${remote.organization}/web/_git/api (fetch)\n`,
+                );
+              }
+              const boundary = input.args.at(-1);
+              const commands: ReadonlyArray<ReadonlyArray<string>> = JSON.parse(
+                input.stdin ?? "[]",
+              );
+              return {
+                ...processOutput(
+                  commands
+                    .map((args) => `${args[args.indexOf("--id") + 1]}${boundary} 0\n`)
+                    .join(""),
+                ),
+                stderr: commands.map(() => `${boundary} 0\n`).join(""),
+              };
+            }),
+        },
+      }),
+      Layer.succeed(HostProcess.Platform, "linux"),
+      Layer.succeed(HostProcess.Environment, { PATH: "/usr/bin" }),
+      Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
+      Layer.succeed(AzureCliInstallLocation, (path) =>
+        azureCliInstall(
+          path,
+          () => true,
+          () => launcher,
+        ),
+      ),
+    );
+    return { calls, remote, layer: AzureDevOpsCli.layer.pipe(Layer.provide(support)) };
+  };
+  const sweep = Effect.fnUntraced(function* (ids: ReadonlyArray<number>) {
+    const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+    const reads = yield* Effect.forkChild(
+      Effect.forEach(ids, (id) => az.execute({ cwd: "/repo", args: show(id), batchable: true }), {
+        concurrency: "unbounded",
+      }).pipe(Effect.provideService(SourceControlHost.Background, true)),
+      { startImmediately: true },
+    );
+    yield* TestClock.adjust("10 millis");
+    return yield* Fiber.join(reads);
+  });
+
+  // The Arch package's script.
+  const ARCH = '#!/usr/bin/env bash\n/opt/azure-cli/bin/python -m azure.cli "$@"\n';
+
+  it.effect("share one process in the background and none in the foreground", () => {
+    const { calls, layer } = setup(ARCH);
+    return Effect.gen(function* () {
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      const ids = Array.from({ length: 12 }, (_, index) => index + 1);
+      expect((yield* sweep(ids)).map(({ stdout }) => stdout)).toEqual(ids.map(String));
+      const [batch, ...others] = calls.filter(({ command }) => command !== "git");
+      expect(others).toEqual([]);
+      expect([batch?.command, ...(batch?.args.slice(0, 2) ?? [])]).toEqual([
+        "/opt/azure-cli/bin/python",
+        "-B",
+        "-c",
+      ]);
+      // Answers without the clock moving, so it waits for no batch.
+      yield* az.execute({ cwd: "/repo", args: show(13), batchable: true });
+      expect(calls.at(-1)?.command).toBe("az");
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("follow the checkout's remote when it changes", () => {
+    const { calls, remote, layer } = setup(ARCH);
+    return Effect.gen(function* () {
+      yield* sweep([7]);
+      remote.organization = "globex";
+      yield* sweep([7]);
+      const scopes = calls.flatMap(({ args }) =>
+        args.filter((arg) => arg.startsWith("https://dev.azure.com/")),
+      );
+      expect(scopes).toEqual(["https://dev.azure.com/acme", "https://dev.azure.com/globex"]);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("AzureDevOpsCli over REST", () => {
+  const setup = Effect.fnUntraced(function* (install: AzureCliInstall | undefined) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const config = yield* fileSystem.makeTempDirectoryScoped();
+    const setProfile = (profile: string) =>
+      fileSystem.writeFileString(`${config}/azureProfile.json`, profile);
+    yield* setProfile('{"subscriptions":[{"user":"a"}]}');
+    const spawned: Array<string> = [];
+    const requested = yield* Queue.unbounded<string>();
+    const support = Layer.mergeAll(
+      NodeServices.layer,
+      TestSourceControlHost.layer({
+        process: {
+          run: (input) =>
+            Effect.sync(() => {
+              spawned.push(input.operation);
+              return processOutput(
+                input.args.includes("get-access-token")
+                  ? JSON.stringify({ accessToken: "a", expires_on: 86_400 })
+                  : "az",
+              );
+            }),
+        },
+      }),
+      Layer.succeed(HostProcess.Platform, "linux"),
+      Layer.succeed(HostProcess.Environment, { AZURE_CONFIG_DIR: config }),
+      Layer.succeed(SpawnExecutableResolution, async () => "/usr/bin/az"),
+      Layer.succeed(AzureCliInstallLocation, () => install),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Queue.offer(requested, request.url).pipe(
+            Effect.as(HttpClientResponse.fromWeb(request, Response.json("rest"))),
+          ),
+        ),
+      ),
+    );
+    const context = yield* Layer.build(AzureDevOpsCli.layer.pipe(Layer.provide(support)));
+    const read = AzureDevOpsCli.AzureDevOpsCli.use((az) =>
+      az.execute({
+        cwd: "/repo",
+        remoteUrl: "https://dev.azure.com/acme/web/_git/api",
+        args: [
+          "devops",
+          "invoke",
+          "--detect",
+          "true",
+          "--area",
+          "git",
+          "--resource",
+          "pullRequestThreads",
+          "--output",
+          "json",
+          "--route-parameters",
+          "project=web",
+          "repositoryId=api",
+          "pullRequestId=7",
+        ],
+      }),
+    ).pipe(
+      Effect.map(({ stdout }) => stdout),
+      Effect.provide(context),
+    );
+    return { read, requested, setProfile, spawned };
+  });
+
+  it.effect("asks az again at once after an external logout", () =>
+    Effect.gen(function* () {
+      const { read, requested, setProfile } = yield* setup({
+        interpreter: "/opt/az/bin/python3",
+        isolated: true,
+      });
+      expect(yield* read).toBe("az");
+      expect(yield* Queue.take(requested)).toContain("/_apis/projects?");
+      yield* TestClock.adjust(0);
+      expect(yield* read).toBe('"rest"');
+      yield* setProfile('{"subscriptions":[]}');
+      expect(yield* read).toBe("az");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  // Under WSL it may be Windows' `az`, whose logout leaves the profile here as it was.
+  it.effect("borrows no login from an az whose profile it cannot place", () =>
+    Effect.gen(function* () {
+      const { read, spawned } = yield* setup(undefined);
+      yield* read;
+      yield* TestClock.adjust(0);
+      yield* read;
+      expect(spawned).toEqual(["AzureDevOpsCli.execute", "AzureDevOpsCli.execute"]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 
