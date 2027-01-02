@@ -116,59 +116,77 @@ function startLinkedThreadPreopen(): () => void {
   let looking = true;
   let unsubCatalog: (() => void) | null = null;
   let stopWatching = () => {};
-  const stopLooking = () => {
+  // The screen loads the thread by itself, so a failure here must not reach the launch.
+  const report = (error: unknown) => Observe.reportError(error);
+  const guarded =
+    <Args extends ReadonlyArray<unknown>>(step: (...args: Args) => void) =>
+    (...args: Args) => {
+      try {
+        step(...args);
+      } catch (error) {
+        report(error);
+      }
+    };
+  const stopLooking = guarded(() => {
     looking = false;
     stopWatching();
-  };
+  });
   const stop = () => {
     stopLooking();
     unsubCatalog?.();
     unsubCatalog = null;
   };
 
-  const open = (
-    find: (link: typeof import("./lib/launchThreadLink")) => ScopedThreadRef | null,
-  ) => {
-    if (!looking) return;
-    const thread = find(
-      require("./lib/launchThreadLink") as typeof import("./lib/launchThreadLink"),
-    );
-    if (thread === null) return;
-    stopLooking();
-    const onCatalog = () => {
-      const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
-      if (!catalog.isReady) return;
-      stop();
-      const entry = catalog.entries.get(thread.environmentId);
-      if (entry?.enabled !== true || entry.unsupportedReason !== undefined) return;
-      const dropRow = readLaunchThreadRowSync(thread.environmentId, thread.threadId);
-      const screenCanOpen = new Promise<void>((resolve) => {
-        const limit = setTimeout(resolve, LAUNCH_THREAD_LIMIT_MS);
-        whenLaunchSplashHidden(() => {
-          clearTimeout(limit);
-          resolve();
+  const open = guarded(
+    (find: (link: typeof import("./lib/launchThreadLink")) => ScopedThreadRef | null) => {
+      if (!looking) return;
+      const thread = find(
+        require("./lib/launchThreadLink") as typeof import("./lib/launchThreadLink"),
+      );
+      if (thread === null) return;
+      stopLooking();
+      const onCatalog = guarded(() => {
+        const catalog = appAtomRegistry.get(environmentCatalog.catalogValueAtom);
+        if (!catalog.isReady) return;
+        stop();
+        const entry = catalog.entries.get(thread.environmentId);
+        if (entry?.enabled !== true || entry.unsupportedReason !== undefined) return;
+        const dropRow = readLaunchThreadRowSync(thread.environmentId, thread.threadId);
+        const screenCanOpen = new Promise<void>((resolve) => {
+          const limit = setTimeout(resolve, LAUNCH_THREAD_LIMIT_MS);
+          whenLaunchSplashHidden(() => {
+            clearTimeout(limit);
+            resolve();
+          });
         });
+        void Promise.resolve()
+          .then(() => {
+            const { startOpeningLaunchThread } =
+              require("./state/threads") as typeof import("./state/threads");
+            return startOpeningLaunchThread(thread, screenCanOpen);
+          })
+          .catch(report)
+          .finally(dropRow);
       });
-      const { startOpeningLaunchThread } =
-        require("./state/threads") as typeof import("./state/threads");
-      void startOpeningLaunchThread(thread, screenCanOpen).finally(dropRow);
-    };
-    unsubCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onCatalog);
-    onCatalog();
-  };
+      unsubCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onCatalog);
+      onCatalog();
+    },
+  );
 
-  stopWatching = watchLaunchNotification((path) => open((link) => link.threadOfAppPath(path)));
-  // The tap was already there.
-  if (!looking) stopWatching();
+  guarded(() => {
+    stopWatching = watchLaunchNotification((path) => open((link) => link.threadOfAppPath(path)));
+    // The tap was already there.
+    if (!looking) stopWatching();
+  })();
   whenLaunchSplashHidden(stopLooking);
   readLaunchURL().then(
-    (url) => {
+    guarded((url: string | null) => {
       // Every dev client launch has a URL of its own, which must not load the parser.
       if (!url?.includes("threads")) return;
       // iOS hands the same URL to a JS restart, which updates do in the background.
       if (Platform.OS === "ios" && AppState.currentState === "background") return;
       open((link) => link.threadOfLaunchURL(url));
-    },
+    }),
     () => {},
   );
   return stop;

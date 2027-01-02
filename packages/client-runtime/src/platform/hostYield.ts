@@ -89,8 +89,15 @@ export const makeFirstFiberScheduler = (limitMs: number) => {
   const scheduler: Scheduler.Scheduler = new Scheduler.MixedScheduler("async", (task) => {
     if (performance.now() >= until) return scheduleFiberTask(task);
     if (spent > FIRST_BUDGET_MS) {
-      spent = 0;
-      return scheduleFiberTask(task);
+      // Every fiber has its own dispatcher, so the budget stays spent until the host's turn.
+      let cancelled = false;
+      runInHostTurn(() => {
+        spent = 0;
+        if (!cancelled) task();
+      });
+      return () => {
+        cancelled = true;
+      };
     }
     let cancelled = false;
     queueMicrotask(() => {
