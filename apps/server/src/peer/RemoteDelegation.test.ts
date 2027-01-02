@@ -61,7 +61,11 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import {
+  idleThreadProjection,
+  launchedMessage,
+  liveThreadShell,
+} from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -821,6 +825,10 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
                       title: input.title,
                       modelSelection: input.modelSelection ?? modelSelection,
                     }),
+                    messages:
+                      input.initialMessage === undefined || runless
+                        ? []
+                        : [launchedMessage(input.threadId!, runId, input.initialMessage)],
                     runs:
                       input.initialMessage?.messageId && !runless
                         ? [runOf("running", runId, 1, input.initialMessage.messageId)]
@@ -1339,6 +1347,21 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
       const retried = yield* delegateToBox(a);
       expect(retried.taskId).toBe(delegated.taskId);
       expect((yield* a.orchestrator.getThreadProjection(parentThreadId)).subagents).toHaveLength(1);
+
+      const changed = yield* a.call("delegate_task", {
+        task: "Review the diff instead.",
+        target: {
+          environmentId: box.environmentId,
+          providerInstanceId: instanceId,
+          model: "gpt-5.4",
+        },
+        mode: "async",
+        clientRequestId: "suite-on-box",
+      });
+      expect(changed.isError).toBe(true);
+      expect(JSON.stringify(changed.content)).toContain("different task");
+      // Refused before the launch, so no environment starts the other task.
+      expect(yield* Ref.get(thread.message)).toBe("Run the full suite on the box.");
 
       // Its provider there has not started the turn yet.
       yield* Ref.set(thread.status, "starting");

@@ -8239,6 +8239,50 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
     }),
   );
 
+  it.effect("[#70919] keeps the answer when a background run ends before the prompt arrives", () =>
+    Effect.gen(function* () {
+      const offered = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      let prompts = 0;
+      const { harness, thread } = yield* openResumed(
+        [
+          ...bgLaunch(CHILD),
+          execOk(),
+          ...bgWake("msg_report", "CHILD_OK"),
+          ...promptSeq("next", PROMPT_ID),
+          textEnded("msg_report_reply", "They passed."),
+          execOk(),
+          ev("session.inbox.enqueued", {
+            inboxID: PROMPT_ID,
+            sessionID: SESSION,
+            item: { type: "user", payload: { text: "next", files: [] }, delivery: "steer" },
+          }),
+          execStart(),
+          delivered(PROMPT_ID),
+          textEnded("msg_reply", "Hello"),
+          execOk(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          beforeResponse: (path) =>
+            path.endsWith("/prompt") && ++prompts === 2 ? Deferred.await(release) : Effect.void,
+        },
+      ).pipe(offerLayer(() => Deferred.succeed(offered, undefined).pipe(Effect.asVoid)));
+      yield* thread.turn("hi");
+      yield* Deferred.await(offered);
+      const next = yield* thread.turn("next").pipe(Effect.forkChild);
+      // Both runs finish on the event stream before the second POST returns.
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+      yield* Deferred.succeed(release, undefined);
+      const { terminal } = yield* Fiber.join(next);
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(asstTexts(harness, terminal.providerTurnId), ["They passed.", "Hello"]);
+    }),
+  );
+
   it.effect.each(["an autonomous run", "the stopped run's late start"] as const)(
     "[#70865] finishes a turn that meets %s while preparing after Stop",
     (met) =>
