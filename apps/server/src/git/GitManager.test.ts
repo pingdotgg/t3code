@@ -5128,6 +5128,111 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("takes a URL branch remote for a fork only when it is another repository", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const originDir = yield* createBareRemote();
+      const otherDir = yield* createBareRemote();
+      const unreadableDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", originDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const originUrl = "https://github.com/pingdotgg/codething-mvp.git";
+      const otherUrl = "https://github.com/acme/project.git";
+      yield* configureVisibleRemoteUrlWithLocalRewrite(repoDir, "origin", originUrl, originDir);
+      yield* runGit(repoDir, ["config", `url.${otherDir}.insteadOf`, otherUrl]);
+      const track = (branch: string, remote: string) =>
+        Effect.gen(function* () {
+          yield* runGit(repoDir, ["config", `branch.${branch}.remote`, remote]);
+          yield* runGit(repoDir, ["config", `branch.${branch}.pushRemote`, remote]);
+          yield* runGit(repoDir, ["config", `branch.${branch}.merge`, `refs/heads/${branch}`]);
+        });
+      const createPr = (manager: GitManager.GitManager["Service"]) =>
+        manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Topic",
+          body: "Body",
+          baseBranch: "main",
+        });
+      yield* runGit(repoDir, ["checkout", "-b", "topic"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "Topic"]);
+      yield* runGit(repoDir, ["push", otherUrl, "topic"]);
+      yield* runGit(repoDir, ["push", unreadableDir, "topic"]);
+
+      // The host creates change requests in the URL's repository, so its open one is this branch's.
+      yield* track("topic", otherUrl);
+      const open = {
+        number: 7,
+        title: "Topic",
+        url: "https://github.com/acme/project/pull/7",
+        baseRefName: "main",
+        headRefName: "topic",
+        isCrossRepository: false,
+        headRepositoryNameWithOwner: "acme/project",
+      };
+      const targeted = createFakeSourceControlProvider({ prListOtherwise: [open] });
+      const { manager: targetedManager } = yield* makeManager({
+        sourceControlProvider: {
+          ...targeted.service,
+          createsChangeRequestsIn: ({ repository }) =>
+            Effect.succeed(repository === "acme/project"),
+        },
+      });
+      expect(yield* createPr(targetedManager)).toMatchObject({
+        status: "opened_existing",
+        number: 7,
+      });
+      expect(created(targeted.calls)).toEqual([]);
+      expect(
+        yield* targetedManager.branchPullRequest({ cwd: repoDir, branch: "topic" }),
+      ).toMatchObject({ number: 7 });
+
+      // A path names no owner, so a refusal says how to make the fork readable.
+      yield* track("topic", unreadableDir);
+      const refusing = createFakeSourceControlProvider();
+      const { manager: refusingManager } = yield* makeManager({
+        sourceControlProvider: {
+          ...refusing.service,
+          createChangeRequest: () =>
+            Effect.fail(
+              new SourceControlProviderFailure({
+                provider: SourceControlProviderKind.make("github"),
+                operation: "createChangeRequest",
+                cwd: repoDir,
+                detail: "head invalid",
+              }),
+            ),
+        },
+      });
+      expect(yield* Effect.flip(createPr(refusingManager))).toMatchObject({
+        _tag: "GitPullRequestNotOpenedError",
+        cause: { detail: expect.stringContaining("git remote add fork <url>") },
+      });
+
+      // The URL of origin's own repository is no fork when the host cannot say, so the base
+      // branch is still not pushed.
+      yield* runGit(repoDir, ["checkout", "main"]);
+      yield* runGit(repoDir, ["commit", "--allow-empty", "-m", "On main"]);
+      yield* track("main", originUrl);
+      const originMain = (yield* runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"]))
+        .stdout;
+      const unknown = createFakeSourceControlProvider({ prListSequence: [[]] });
+      const { manager: unknownManager } = yield* makeManager({
+        sourceControlProvider: {
+          ...unknown.service,
+          createsChangeRequestsIn: () => Effect.succeed(null),
+        },
+      });
+      const onBase = yield* Effect.flip(createPr(unknownManager));
+      expect(onBase.message).toContain("main is the base branch");
+      expect((yield* runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"])).stdout).toBe(
+        originMain,
+      );
+      expect(created(unknown.calls)).toEqual([]);
+    }),
+  );
+
   it.effect("reads a TanStack Source pull request URL with Source in a GitHub checkout", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");

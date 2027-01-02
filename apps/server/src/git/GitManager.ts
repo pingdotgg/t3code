@@ -822,6 +822,14 @@ function parseCustomCommitMessage(raw: string): { subject: string; body: string 
   };
 }
 
+// Git takes a branch remote that names no configured remote as the repository's URL itself.
+function remoteUrlOrSelf(remoteName: string, configuredUrl: string | null): string | null {
+  return (
+    configuredUrl ??
+    (SourceControlProvider.repositoryPathFromRemoteUrl(remoteName) === null ? null : remoteName)
+  );
+}
+
 // A branch remote of "." tracks another local branch, which no change request can have as its head.
 function publishedRemoteName(branchRemote: string | null): string | null {
   return branchRemote === "." ? null : branchRemote;
@@ -2261,10 +2269,12 @@ export const make = Effect.gen(function* () {
         remoteUrlKey: null,
         repositoryNameWithOwner: null,
         ownerLogin: null,
+        isUrl: false,
       };
     }
 
-    const remoteUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+    const configuredUrl = yield* readRemoteUrlNullable(cwd, remoteName);
+    const remoteUrl = remoteUrlOrSelf(remoteName, configuredUrl);
     let repositoryNameWithOwner = parseRepositoryNameWithOwnerFromRemoteUrl(remoteUrl);
     const knownKind =
       remoteUrl === null ? undefined : sourceControlDefinitions.recognizeRemote(remoteUrl)?.kind;
@@ -2291,6 +2301,7 @@ export const make = Effect.gen(function* () {
       remoteUrlKey: remoteUrl ? sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl) : null,
       repositoryNameWithOwner,
       ownerLogin: parseRepositoryOwnerLogin(repositoryNameWithOwner),
+      isUrl: configuredUrl === null && remoteUrl !== null,
     };
   });
 
@@ -2353,6 +2364,7 @@ export const make = Effect.gen(function* () {
     const isOnlyRemote =
       remoteName !== null &&
       remoteName !== "origin" &&
+      !remoteRepository.isUrl &&
       originRepository.remoteUrlKey === null &&
       (yield* readLookupRemotes(cwd, "GitManager.resolveBranchHeadContext.remotes").pipe(
         Effect.map((remotes) => remotes.length),
@@ -2361,17 +2373,32 @@ export const make = Effect.gen(function* () {
       (yield* targetsRemote(cwd, remoteName, remoteRepository));
     const isForeignRemote = remoteName !== null && remoteName !== "origin" && !isOnlyRemote;
 
-    const isCrossRepository =
-      (remoteRepository.repositoryNameWithOwner !== null &&
+    const differsFromOrigin =
+      remoteRepository.repositoryNameWithOwner !== null &&
       originRepository.repositoryNameWithOwner !== null
         ? remoteRepository.repositoryNameWithOwner.toLowerCase() !==
           originRepository.repositoryNameWithOwner.toLowerCase()
-        : isForeignRemote && remoteRepository.repositoryNameWithOwner !== null) ||
-      // A fork as origin, with the host targeting another remote such as upstream.
-      (remoteName !== null &&
-        !isOnlyRemote &&
-        remoteRepository.repositoryNameWithOwner !== null &&
-        !(yield* targetsRemote(cwd, remoteName, remoteRepository)));
+        : null;
+    const isCrossRepository =
+      remoteName !== null && remoteRepository.isUrl
+        ? // A URL can be the very repository the host creates change requests in, whatever origin
+          // is. Origin's repository decides only when the host cannot say, and without one to
+          // compare the branch is not taken for a fork.
+          !(
+            (yield* createsChangeRequestsIn(
+              cwd,
+              remoteName,
+              remoteRepository.remoteUrl,
+              remoteRepository.repositoryNameWithOwner,
+            )) ?? differsFromOrigin !== true
+          )
+        : (differsFromOrigin ??
+            (isForeignRemote && remoteRepository.repositoryNameWithOwner !== null)) ||
+          // A fork as origin, with the host targeting another remote such as upstream.
+          (remoteName !== null &&
+            !isOnlyRemote &&
+            remoteRepository.repositoryNameWithOwner !== null &&
+            !(yield* targetsRemote(cwd, remoteName, remoteRepository)));
 
     const ownerHeadSelector =
       remoteRepository.ownerLogin && headBranch.length > 0
@@ -3474,6 +3501,30 @@ export const make = Effect.gen(function* () {
             )
           : Effect.fail(refusal),
       ),
+      // The head carried no owner for a branch remote that is neither a remote nor a URL T3 can
+      // read, which the host refuses when the branch is on a fork.
+      Effect.catch((refusal) => {
+        const remoteName = headContext.remoteName;
+        if (
+          remoteName === null ||
+          headContext.headRepositoryNameWithOwner !== null ||
+          refusal.reason !== undefined
+        )
+          return Effect.fail(refusal);
+        return readLookupRemotes(cwd, "GitManager.runPrStep.remotes").pipe(
+          Effect.orElseSucceed(() => [remoteName]),
+          Effect.flatMap((remotes) =>
+            Effect.fail(
+              remotes.includes(remoteName)
+                ? refusal
+                : new SourceControlProviderError({
+                    ...refusal,
+                    detail: `${refusal.detail} T3 Code could not tell which repository ${remoteName} is. If ${branch} is on a fork, add the fork as a remote (git remote add fork <url>), push ${branch} to it, then create the ${terms.singular} again.`,
+                  }),
+            ),
+          ),
+        );
+      }),
     );
     if (found) return found;
 
@@ -4086,9 +4137,12 @@ export const make = Effect.gen(function* () {
               ),
             ).pipe(
               Effect.orElseSucceed(() => null),
-              Effect.map((remoteUrl) =>
-                remoteUrl ? sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl) : null,
-              ),
+              Effect.map((configuredUrl) => {
+                const remoteUrl = remoteUrlOrSelf(remoteName, configuredUrl);
+                return remoteUrl
+                  ? sourceControlDefinitions.repositoryKeyFromRemote(remoteUrl)
+                  : null;
+              }),
             );
       const remoteName = publishedRemoteName(
         remoteNameOverride ?? (yield* readConfig(`branch.${branch}.remote`)),
