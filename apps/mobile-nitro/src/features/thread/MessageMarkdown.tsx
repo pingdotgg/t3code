@@ -93,6 +93,7 @@ import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { shareFile, shareUrl, showAlert } from "../../ui/uikit.ts";
 import { openLocalPreview } from "../browser/openLocalPreview.ts";
+import type { ShareScreen } from "../files/FilePreviews.tsx";
 import { openImagePreview } from "../files/openImagePreview.ts";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { forgeMediaUri } from "../forge/forgeMediaSource.ts";
@@ -656,6 +657,7 @@ function runLinkMenuAction(
   diffRef: ScopedThreadRef,
   openDiff: (turnCount: number, path: string) => void,
   reply: MessageReply | undefined,
+  screen: ShareScreen,
 ) {
   const tunnelOff = readEnvironmentPreviewTunnelOff(threadRef.environmentId);
   const appOrigins = readEnvironmentAppOrigins(threadRef.environmentId);
@@ -738,16 +740,19 @@ function runLinkMenuAction(
         environmentHomeDirectory(threadRef.environmentId),
       )?.fullPath;
       if (fullPath == null) return;
+      // Leaving the screen cancels the share, as in shareMediaUrl.
+      const download = new AbortController();
+      const stopListening = screen.addListener("blur", () => download.abort());
       void refreshAssetUrl(threadRef.environmentId, {
         _tag: "media-file",
         threadId: threadRef.threadId,
         path: fullPath,
       })
         .then(async (url) => {
-          if (url === null) return;
+          if (url === null || download.signal.aborted) return;
           // The file itself, not its link: a share target wants the document.
-          const download = new AbortController();
           const response = await fetch(url, { signal: download.signal });
+          if (download.signal.aborted) return;
           if (!response.ok) {
             download.abort();
             return;
@@ -760,9 +765,11 @@ function runLinkMenuAction(
             shareUrl(url);
             return;
           }
-          await shareFile(new Uint8Array(await response.arrayBuffer()), fileBasename(fullPath));
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (!download.signal.aborted) await shareFile(bytes, fileBasename(fullPath));
         })
-        .catch(() => undefined);
+        .catch(() => undefined)
+        .finally(stopListening);
       return;
     }
   }
@@ -1055,6 +1062,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         diffRef,
         (turnCount, path) => navigation.push("ThreadReview", { ...diffRef, turnCount, path }),
         props.reply,
+        navigation,
       );
     },
     [

@@ -223,7 +223,7 @@ export interface UrlMediaInfo {
 }
 
 /** The screen a share starts on, which cancels it by losing focus. */
-interface ShareScreen {
+export interface ShareScreen {
   addListener(type: "blur", callback: () => void): () => void;
 }
 
