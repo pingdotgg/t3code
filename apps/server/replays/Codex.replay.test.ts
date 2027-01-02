@@ -293,10 +293,11 @@ it.effect(
         Effect.withTracerEnabled(true),
         Effect.provide(NodeCrypto.layerSecureRandom),
       );
+      // Both turns batch the node, message, turn item and running token usage.
       assert.equal(
         writes.reduce((total, count) => total + count, 0),
-        6,
+        8,
       );
-      assert.isTrue(writes.every((count) => count <= 3));
+      assert.isTrue(writes.every((count) => count <= 4));
     }),
 );

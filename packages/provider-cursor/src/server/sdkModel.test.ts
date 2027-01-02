@@ -101,6 +101,57 @@ describe("cursorSdkModelSelection", () => {
     expect(selection.maxMode).toBe(maxMode);
   });
 
+  it("sends a combination the catalog offers when the selection's is missing", () => {
+    // Fast runs only at 300K.
+    const sdkModels = [
+      {
+        id: "partial-model",
+        displayName: "Partial Model",
+        parameters: [
+          { id: "context", values: [{ value: "300k" }, { value: "1m" }] },
+          { id: "fast", values: [{ value: "false" }, { value: "true" }] },
+        ],
+        variants: [
+          ["300k", "false"],
+          ["300k", "true"],
+          ["1m", "false"],
+        ].map(([context = "", fast = ""]) => ({
+          displayName: "Partial Model",
+          isDefault: context === "1m",
+          params: [
+            { id: "context", value: context },
+            { id: "fast", value: fast },
+          ],
+        })),
+      },
+    ];
+    const discovered = buildCursorDiscoveredModelsFromSdk(sdkModels);
+    const select = (options: Array<{ id: string; value: string | boolean }>) => {
+      const selection = { instanceId, model: "partial-model", options };
+      return {
+        params: cursorSdkModelSelection(selection, discovered, sdkModels).params,
+        tokens: cursorContextWindowTokens(selection, discovered),
+      };
+    };
+    const fast = { id: "fastMode", value: true };
+    // The unset context gives way to the picked Fast.
+    expect(select([fast])).toEqual({
+      params: [
+        { id: "fast", value: "true" },
+        { id: "context", value: "300k" },
+      ],
+      tokens: 300_000,
+    });
+    // With both saved, the option listed first stays.
+    expect(select([fast, { id: "contextWindow", value: "1m" }])).toEqual({
+      params: [
+        { id: "fast", value: "false" },
+        { id: "context", value: "1m" },
+      ],
+      tokens: 1_000_000,
+    });
+  });
+
   it("sends no parameters for a model missing from the catalog", () => {
     expect(cursorSdkModelSelection({ instanceId, model: "auto" }, models)).toEqual({
       id: "default",
