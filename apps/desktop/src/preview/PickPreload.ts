@@ -410,28 +410,57 @@ function positionBox(node: HTMLElement, rect: PreviewAnnotationRect): void {
 const isTopLayer = (element: Element): boolean =>
   element.matches(":popover-open, :modal, :fullscreen");
 
+// Boxes that contain fixed descendants, and so absolute ones too, whatever their own position.
+const containsFixed = (style: CSSStyleDeclaration): boolean =>
+  [
+    style.transform,
+    style.translate,
+    style.rotate,
+    style.scale,
+    style.perspective,
+    style.filter,
+    style.backdropFilter,
+  ].some((value) => value && value !== "none") ||
+  /layout|paint|strict|content/.test(style.contain) ||
+  style.contentVisibility === "auto" ||
+  style.transformStyle === "preserve-3d" ||
+  /transform|translate|rotate|scale|perspective|filter|contain/.test(style.willChange);
+
 function visibleElementRect(element: Element): PreviewAnnotationRect {
   const rect = element.getBoundingClientRect();
   let left = Math.max(0, rect.left);
   let top = Math.max(0, rect.top);
   let right = Math.min(document.documentElement.clientWidth, rect.right);
   let bottom = Math.min(document.documentElement.clientHeight, rect.bottom);
-  if (getComputedStyle(element).position !== "fixed" && !isTopLayer(element)) {
+  if (!isTopLayer(element)) {
+    let { position } = getComputedStyle(element);
     for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
       if (ancestor === document.body || ancestor === document.documentElement) break;
       const style = getComputedStyle(ancestor);
       // A display:contents ancestor has no box, so it clips nothing, though its overflow still reads.
-      if (style.display !== "contents") {
-        const bounds = ancestor.getBoundingClientRect();
-        const clipLeft = bounds.left + ancestor.clientLeft;
-        const clipTop = bounds.top + ancestor.clientTop;
-        if (style.overflowX !== "visible") {
-          left = Math.max(left, clipLeft);
-          right = Math.min(right, clipLeft + ancestor.clientWidth);
-        }
-        if (style.overflowY !== "visible") {
-          top = Math.max(top, clipTop);
-          bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+      if (style.display === "contents") continue;
+      // An out-of-flow box is clipped only from its containing block up.
+      const contains =
+        (position !== "fixed" && position !== "absolute") ||
+        (position === "absolute" && style.position !== "static") ||
+        containsFixed(style);
+      if (contains) {
+        position = style.position;
+        // Overflow does not apply to inline boxes, which report no client size. An inline <svg> has one.
+        const isInlineBox =
+          style.display === "inline" && ancestor.clientWidth === 0 && ancestor.clientHeight === 0;
+        if (!isInlineBox) {
+          const bounds = ancestor.getBoundingClientRect();
+          const clipLeft = bounds.left + ancestor.clientLeft;
+          const clipTop = bounds.top + ancestor.clientTop;
+          if (style.overflowX !== "visible") {
+            left = Math.max(left, clipLeft);
+            right = Math.min(right, clipLeft + ancestor.clientWidth);
+          }
+          if (style.overflowY !== "visible") {
+            top = Math.max(top, clipTop);
+            bottom = Math.min(bottom, clipTop + ancestor.clientHeight);
+          }
         }
       }
       if (isTopLayer(ancestor)) break;

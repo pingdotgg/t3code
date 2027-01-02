@@ -462,3 +462,40 @@ it("erases a region under a selected element that is scrolled out of view", () =
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   container.remove();
 });
+
+it.each([
+  {
+    name: "an absolute element whose containing block is outside the overflow box",
+    display: "block",
+    position: "absolute",
+  },
+  { name: "text in an inline box that sets overflow", display: "inline", position: "static" },
+])("erases $name", ({ display, position }) => {
+  using _width = vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(800);
+  using _height = vi.spyOn(document.documentElement, "clientHeight", "get").mockReturnValue(600);
+  const wrapper = document.body.appendChild(document.createElement("div"));
+  wrapper.style.display = display;
+  wrapper.style.overflowX = "hidden";
+  wrapper.style.overflowY = "hidden";
+  const item = wrapper.appendChild(document.createElement("button"));
+  item.style.position = position;
+  item.getBoundingClientRect = () => new DOMRect(100, 180, 150, 40);
+  document.elementsFromPoint = () => [item];
+  const shadowRoot = startAnnotation();
+  const press = () =>
+    item.dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, clientX: 120, clientY: 200, bubbles: true }),
+    );
+  press();
+  const outline = Array.from(shadowRoot.querySelectorAll<HTMLElement>("div")).find(
+    (box) => box.style.transform === "translate(100px, 180px)" && box.style.width === "150px",
+  );
+  expect(outline?.isConnected).toBe(true);
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+  press();
+
+  expect(outline?.isConnected).toBe(false);
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  wrapper.remove();
+});
