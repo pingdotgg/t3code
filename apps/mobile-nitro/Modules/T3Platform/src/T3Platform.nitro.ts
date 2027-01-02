@@ -154,6 +154,9 @@ export declare class T3Platform extends HybridObject {
   /** The total size in bytes of the cache file or directory at `path`; 0 when absent. */
   cacheFilesSize(path: string): Promise<number>;
 
+  /** Whether the device's clock is 24-hour, from its region or its 24-hour setting. */
+  is24HourFormat(): boolean;
+
   /** The installed binary's version and build, e.g. `1.0 (4)`. */
   appVersion(): string;
 
