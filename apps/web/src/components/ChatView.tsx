@@ -132,7 +132,10 @@ import {
   selectThreadStartCheckpointInPagedHistory,
 } from "./chat/threadSelections";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
-import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import {
+  threadCanContinueWithoutProject,
+  threadCanStartHandoff,
+} from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -1429,6 +1432,7 @@ export default function ChatView(props: ChatViewProps) {
       : null;
   const activeProject = useProject(activeProjectRef);
   const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const environmentServerConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError =
@@ -1453,6 +1457,9 @@ export default function ChatView(props: ChatViewProps) {
     workspaceRecovery.data?.entries[0]?.kind !== "directory"
       ? {
           path: workspacePath,
+          canLeaveProject:
+            activeThreadShell !== null &&
+            threadCanContinueWithoutProject(activeThreadShell, environmentServerConfig),
           changeProject: !activeThread?.worktreePath && activeProject?.isScratch !== true,
           canMove:
             canMoveWorkspace &&

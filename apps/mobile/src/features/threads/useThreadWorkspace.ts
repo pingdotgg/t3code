@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { threadCanContinueWithoutProject } from "@t3tools/client-runtime/state/peerLinks";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { missingWorkspacePath } from "@t3tools/contracts/orchestrationV2";
@@ -20,6 +21,12 @@ export function useCanMoveThreadWorkspace(environmentId: EnvironmentId | null) {
       permitted &&
       environmentId !== null &&
       configs.get(environmentId)?.environment.capabilities.threadWorkspaceMoves === true,
+  );
+}
+
+export function useCanContinueWithoutProject(thread: EnvironmentThreadShell): boolean {
+  return useAtomValue(environmentServerConfigsAtom, (configs) =>
+    threadCanContinueWithoutProject(thread, configs.get(thread.environmentId)),
   );
 }
 
