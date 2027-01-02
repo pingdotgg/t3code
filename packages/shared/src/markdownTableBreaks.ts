@@ -59,7 +59,8 @@ export function tableBreakEdit(
   };
 }
 
-// The rows after a delimiter row change nothing above it, so a growing table parses once.
+// The rows after a delimiter row change nothing above it, so a growing table is not parsed again
+// until a row that looks like one (`| - | - |`).
 let lastBreaks: { readonly head: string; readonly separated: string } | null = null;
 
 /** Separates each table from the line of text right above it. */
