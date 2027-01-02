@@ -273,6 +273,51 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
 
+  it("deduplicates an issue across environments when host or repository casing differs", () => {
+    const held = holdIssuePages(
+      [
+        [
+          environmentId,
+          answer({
+            trackers: [github],
+            entries: [
+              entry({ key: "1", url: "https://github.com/acme/api/issues/1" }),
+              entry({ key: "2", url: "https://github.com/acme/api/issues/2" }),
+            ],
+          }),
+        ],
+        [
+          "env-2" as EnvironmentId,
+          answer({
+            trackers: [{ ...github, host: "GitHub.com" }],
+            entries: [
+              entry({
+                key: "1",
+                host: "GitHub.com",
+                scope: "Acme/Api",
+                url: "https://GitHub.com/Acme/Api/issues/1",
+                projectId: "other" as ProjectId,
+              }),
+              entry({
+                key: "2",
+                scope: "acme/API",
+                url: "https://github.com/acme/API/issues/2",
+                projectId: "other" as ProjectId,
+              }),
+            ],
+          }),
+        ],
+      ],
+      new Map(),
+    );
+    const [group] = groupIssues(held, "", []);
+    expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+    expect(group!.rows.map((row) => row.url)).toEqual([
+      "https://github.com/acme/api/issues/1",
+      "https://github.com/acme/api/issues/2",
+    ]);
+  });
+
   it("takes from a saved list only what no other environment has answered", () => {
     const own = { scope: "acme/own", url: "https://github.com/acme/own/issues/5" };
     const saved = {
