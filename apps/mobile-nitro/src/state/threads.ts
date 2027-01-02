@@ -17,6 +17,7 @@ import {
   createRunningCaptainAtom,
 } from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
+import { subscribeReadNotifications } from "@t3tools/client-runtime/state/thread-visits";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -48,7 +49,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { createForegroundReturnTracker } from "../connection/appStateWakeups.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { currentAppState, onAppStateChange } from "../platform/deviceSignals.ts";
-import { randomUUID } from "../platform/native.ts";
+import { randomUUID, t3Platform } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -482,6 +483,14 @@ export function sendMessage(input: ThreadSend & { readonly text: string }) {
     })
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
 }
+
+export const installReadNotifications = () =>
+  subscribeReadNotifications({
+    registry: appAtomRegistry,
+    foregroundReturnsAtom,
+    threadShellAtom: environmentThreadShells.threadShellAtom,
+    native: t3Platform(),
+  });
 
 /**
  * Starts a thread's subscription before its screen mounts, so the first page is on its way while

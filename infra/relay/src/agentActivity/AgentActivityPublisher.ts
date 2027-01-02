@@ -94,10 +94,13 @@ const make = Effect.gen(function* () {
     readonly state: RelayAgentActivityState | null;
     readonly nowMs: number;
   }) {
+    const read = input.state?.alertDisposition === "read";
+    if (read && !input.deliveryUser.notificationsEnabled) return [];
     // One read for all armed iOS devices, with at most two aggregates (all or this environment).
     const aggregates = new Map<string | undefined, ReturnType<typeof makeAggregateState>>();
     let activeStates: ReadonlyArray<RelayAgentActivityState> | undefined;
     for (const target of input.targets) {
+      if (read) break;
       if (target.platform === "android" || !target.activity_push_token) continue;
       const environmentId = ApnsDeliveries.liveActivityEnvironmentId(target);
       if (environmentId && environmentId !== input.environmentId) continue;
@@ -262,6 +265,12 @@ const make = Effect.gen(function* () {
       const deliveries = deliveriesByUser.flat();
       return {
         ok: true,
+        // A Live Activity end may be paired with a separate completion notification.
+        requestReadReceipt: deliveries.some(
+          (delivery) =>
+            delivery?.ok &&
+            (delivery.kind === "push_notification" || delivery.kind === "live_activity_end"),
+        ),
         deliveries: deliveries.filter(
           (delivery): delivery is RelayDeliveryResult => delivery !== null,
         ),

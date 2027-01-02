@@ -37,8 +37,19 @@ export const ApnsNotificationPayload = Schema.Struct({
   deepLink: Schema.String,
   phase: Schema.optional(RelayAgentAwarenessPhase),
   updatedAt: Schema.optional(Schema.String),
+  resultAt: Schema.optionalKey(Schema.String),
 });
 export type ApnsNotificationPayload = typeof ApnsNotificationPayload.Type;
+
+const ApnsPushPayload = Schema.Union([
+  ApnsNotificationPayload,
+  Schema.Struct({
+    environmentId: Schema.String,
+    threadId: Schema.String,
+    readThrough: Schema.String,
+  }),
+]);
+export type ApnsPushPayload = typeof ApnsPushPayload.Type;
 
 export const ApnsLiveActivityAlert = Schema.Struct({
   title: Schema.String,
@@ -58,7 +69,7 @@ export const ApnsDeliveryJobPayload = Schema.Struct({
     apsEnvironment: Schema.optional(Schema.NullOr(Schema.Literals(["sandbox", "production"]))),
   }),
   aggregate: Schema.NullOr(RelayAgentActivityAggregateState),
-  notification: Schema.NullOr(ApnsNotificationPayload),
+  notification: Schema.NullOr(ApnsPushPayload),
   alert: Schema.optional(Schema.NullOr(ApnsLiveActivityAlert)),
   createdAt: Schema.String,
   expiresAt: Schema.String,
@@ -233,7 +244,7 @@ export function makeApnsDeliveryJobPayload(input: {
   readonly bundleId?: string | null | undefined;
   readonly apsEnvironment?: "sandbox" | "production" | null | undefined;
   readonly aggregate: ApnsDeliveryJobPayload["aggregate"];
-  readonly notification?: ApnsNotificationPayload | null;
+  readonly notification?: ApnsPushPayload | null;
   readonly alert?: ApnsLiveActivityAlert | null | undefined;
   readonly createdAt: string;
   readonly expiresAt: string;

@@ -352,6 +352,7 @@ describe("AgentAwarenessRelay", () => {
       const setShell = (next: OrchestrationV2ThreadShell) =>
         Ref.update(shells, (current) => new Map(current).set(next.id, next));
       const { relay, publications } = yield* makeTestRelay({
+        respond: () => Response.json({ ok: true, deliveries: [], requestReadReceipt: true }),
         readShell: (threadId) =>
           Ref.get(shells).pipe(Effect.map((current) => current.get(threadId) ?? null)),
       });
@@ -364,13 +365,12 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[1]?.state?.phase, "waiting_for_approval");
 
       // A rename keeps the same request's alert time, so the phone doesn't re-alert.
-      yield* setShell(
-        shell({
-          status: "completed",
-          title: "Renamed thread",
-          updatedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
-        }),
-      );
+      const parent = shell({
+        status: "completed",
+        title: "Renamed thread",
+        updatedAt: DateTime.makeUnsafe("2026-09-04T12:01:00.000Z"),
+      });
+      yield* setShell(parent);
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 3);
       assert.equal(publications[2]?.state?.threadTitle, "Renamed thread");
@@ -395,12 +395,22 @@ describe("AgentAwarenessRelay", () => {
       assert.equal(publications[4]?.state?.phase, "waiting_for_approval");
       assert.equal(publications[4]?.state?.updatedAt, publications[1]?.state?.updatedAt);
 
+      for (const lastVisitedAt of [parent.updatedAt, later]) {
+        yield* setShell({ ...parent, lastVisitedAt });
+        yield* relay.publishThread(THREAD_ID);
+        const receipt = publications.at(-1)?.state;
+        assert.equal(receipt?.alertDisposition, "read");
+        assert.equal(receipt?.updatedAt, publications[1]?.state?.updatedAt);
+        assert.equal(receipt?.resultAt, DateTime.formatIso(lastVisitedAt));
+      }
+
+      yield* setShell(parent);
       yield* setShell(waitingChild({ pendingRuntimeRequest: null }));
       yield* relay.publishThread(CHILD_THREAD_ID);
       yield* TestClock.adjust("5 seconds");
       yield* relay.drain;
-      assert.equal(publications.length, 6);
-      assert.equal(publications[5]?.state?.phase, "completed");
+      assert.equal(publications.length, 8);
+      assert.equal(publications[7]?.state?.phase, "completed");
     }),
   );
 
@@ -1384,6 +1394,7 @@ describe("phone alert hold", () => {
   const atDesk = Effect.fnUntraced(function* (
     options: {
       readonly lease?: Partial<ClientActivityLease>;
+      readonly requestReadReceipt?: boolean;
       readonly holdPhoneAlerts?: boolean;
       readonly sharedSecrets?: ServerSecretStore.ServerSecretStore["Service"];
     } = {},
@@ -1397,6 +1408,8 @@ describe("phone alert hold", () => {
     const fixture = yield* makeTestRelay({
       ...(options.sharedSecrets ? { sharedSecrets: options.sharedSecrets } : {}),
       holdPhoneAlerts: options.holdPhoneAlerts ?? true,
+      respond: () =>
+        Response.json({ ok: true, deliveries: [], requestReadReceipt: options.requestReadReceipt }),
       leases,
       domainEvents: Stream.fromEffectRepeat(
         Queue.offer(pulls, undefined).pipe(Effect.andThen(Queue.take(events))),
@@ -1467,7 +1480,9 @@ describe("phone alert hold", () => {
 
   it.effect("alerts two minutes after an unread result, stamped when it goes out", () =>
     Effect.gen(function* () {
-      const { show, pass, phases, publications } = yield* atDesk();
+      const { show, pass, phases, publications, send, currentShell } = yield* atDesk({
+        requestReadReceipt: true,
+      });
       const completedAt = yield* DateTime.now;
       yield* show(finished("run-1", completedAt));
       yield* pass("119 seconds");
@@ -1480,6 +1495,17 @@ describe("phone alert hold", () => {
       );
       yield* pass("10 minutes");
       assert.deepEqual(phases(), ["running", "completed"]);
+      yield* Ref.set(currentShell, finished("run-1", completedAt, { lastVisitedAt: completedAt }));
+      yield* send(visit(completedAt));
+      yield* send(visit(completedAt));
+      assert.equal(publications.length, 3);
+      const sent = publications[1]?.state;
+      assert.ok(sent);
+      assert.deepEqual(publications[2]?.state, {
+        ...sent,
+        resultAt: DateTime.formatIso(completedAt),
+        alertDisposition: "read",
+      });
     }),
   );
 
@@ -1637,6 +1663,11 @@ describe("phone alert hold", () => {
       yield* show(finished("run-1", completedAt, { settledOverride: "settled" }));
       yield* pass("90 seconds");
       assert.deepEqual(phases(), ["running", "completed"]);
+      // Undoing the settle before the card clears must not announce the same result twice.
+      yield* show(finished("run-1", completedAt));
+      yield* pass("5 seconds");
+      assert.deepEqual(phases(), ["running", "completed"]);
+      yield* show(finished("run-1", completedAt, { settledOverride: "settled" }));
       yield* pass("5 seconds");
       assert.deepEqual(phases(), ["running", "completed", null]);
     }),

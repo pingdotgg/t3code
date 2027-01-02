@@ -606,6 +606,13 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
+  // A sibling request can bring an older alert back to the top. Keep the time range
+  // of all pending alerts separately from the identity of the last published row.
+  const pendingAlerts = new Map<
+    ThreadId,
+    { fromMs: number; throughMs: number; published: RelayAgentActivityState }
+  >();
+  let publishingThreadId: ThreadId | undefined;
   // Completions waiting to be confirmed or read, so a thread that settles meanwhile still alerts.
   const heldCompletions = new Map<ThreadId, HeldCompletion>();
   // Runs read before they alerted. Later updates to the thread must not alert for them. Kept across
@@ -672,6 +679,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     cachedRelayClient = undefined;
     publishConfirmDeadlines.clear();
     heldCompletions.clear();
+    pendingAlerts.clear();
     heartbeatDueByWorkingThread.clear();
     publishedWaitsByThread.clear();
     yield* Ref.set(publishedStateByThreadRef, new Map());
@@ -736,6 +744,10 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     }
     const environmentId = yield* serverEnvironment.getEnvironmentId;
 
+    // A visit can race the relay's acknowledgement of the first alert for this thread.
+    publishingThreadId = threadId;
+    const threadShell = yield* readAwarenessThread(threadId);
+    const visitedAt = threadShell?.lastVisitedAt?.epochMilliseconds ?? -Infinity;
     const publishState = Effect.fn("relay.agent_activity.publish")(function* (input: {
       readonly projectId: string | null;
       readonly state: RelayAgentActivityState | null;
@@ -779,6 +791,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             // The relay may have stored this update, so going back to work or ending has to be
             // published again.
             if (
+              input.state?.alertDisposition === "read" ||
               heartbeatDue ||
               (hasLivePublishedState(publishedStateByThread, threadId) &&
                 !heartbeatDueByWorkingThread.has(threadId))
@@ -791,6 +804,26 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           }),
         );
 
+      const alert = input.state;
+      // An older relay could interpret a receipt as a new alert.
+      if (response.requestReadReceipt === undefined) {
+        pendingAlerts.delete(threadId);
+      } else if (
+        response.requestReadReceipt &&
+        alert &&
+        !alert.alertDisposition &&
+        (isWaitingPhase(alert.phase) || alert.phase === "completed" || alert.phase === "failed")
+      ) {
+        const previous = pendingAlerts.get(threadId);
+        const at = Date.parse(alert.resultAt ?? alert.updatedAt);
+        const fromMs = Math.min(previous?.fromMs ?? at, at);
+        pendingAlerts.set(threadId, {
+          fromMs,
+          throughMs: Math.max(previous?.throughMs ?? at, at),
+          published: alert,
+        });
+        if (visitedAt >= fromMs) yield* enqueueTopLevelPublish(threadId);
+      }
       yield* Effect.logInfo("agent activity publish completed", {
         environmentId,
         threadId,
@@ -799,8 +832,27 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       });
     });
 
-    // Read only this thread; full shell reads would make each activity event scale with all threads.
-    const threadShell = yield* readAwarenessThread(threadId);
+    const pending = pendingAlerts.get(threadId);
+    if (pending && visitedAt >= pending.fromMs) {
+      const { published, throughMs } = pending;
+      const cutoff = DateTime.formatIso(DateTime.makeUnsafe(Math.min(visitedAt, throughMs)));
+      yield* publishState({
+        projectId: threadShell?.projectId ?? null,
+        state: {
+          ...published,
+          updatedAt:
+            visitedAt >= Date.parse(published.resultAt ?? published.updatedAt)
+              ? published.updatedAt
+              : cutoff,
+          resultAt: cutoff,
+          alertDisposition: "read",
+        },
+        reason: "read",
+      }).pipe(withRelayClientTracing);
+      if (visitedAt >= throughMs) pendingAlerts.delete(threadId);
+      else pending.fromMs = visitedAt + 1;
+    }
+    if (!threadShell) pendingAlerts.delete(threadId);
     yield* trackSubagentRequest(threadId, threadShell);
     if (threadShell !== null && backgroundOwesResult(threadShell)) {
       backgroundRuns.set(threadId, threadShell.latestRunId);
@@ -978,10 +1030,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           yield* setPendingRemoval(threadId, true);
           return;
         }
-        const alert =
-          held.releasedAt === undefined
-            ? completion
-            : { ...completion, updatedAt: held.releasedAt };
+        // Delivery freshness starts at release, but a visit covers the original result.
+        const alert = {
+          ...completion,
+          updatedAt: held.releasedAt ?? completion.updatedAt,
+          resultAt:
+            thread.value.latestRunCompletedAt == null && held.releasedAt === undefined
+              ? completion.updatedAt
+              : DateTime.formatIso(DateTime.makeUnsafe(held.resultAtMs)),
+        };
         if (snapshot.state === null) {
           // Alert the hidden completion, then clear the card on a new window.
           yield* setPendingRemoval(threadId, true);
@@ -997,7 +1054,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           yield* Ref.update(publishedStateByThreadRef, (publishedStates) =>
             new Map(publishedStates).set(
               threadId,
-              agentAwarenessPublishIdentity(alert, null, held.runId),
+              agentAwarenessPublishIdentity(completion, null, held.runId),
             ),
           );
           yield* schedulePublishConfirm(threadId);
@@ -1263,6 +1320,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
       }),
       Effect.withSpan("AgentAwarenessRelay.publishThread"),
     );
+    publishingThreadId = undefined;
     // The link was forgotten while this publish ran, so what it recorded belongs to no link.
     if (generation !== linkGeneration) yield* forgetLink;
   });
@@ -1482,10 +1540,18 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
               lastUserMessage = { atMs, fromPhone: event.payload.creationSource === "mobile" };
             }
           }
-          const mayReadHeld =
-            (event.type === "thread.visit-recorded" || event.type === "thread.visited") &&
-            heldCompletions.get(threadId)?.holdUntilMs !== undefined;
-          if (!mayReadHeld && !shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
+          if (event.type === "thread.visit-recorded" || event.type === "thread.visited") {
+            const at = event.payload.lastVisitedAt?.epochMilliseconds;
+            if (at === undefined) return Effect.void;
+            if (
+              publishingThreadId === threadId ||
+              heldCompletions.get(threadId)?.holdUntilMs !== undefined ||
+              at >= (pendingAlerts.get(threadId)?.fromMs ?? Infinity)
+            )
+              return enqueueThreadPublish(threadId);
+            return Effect.void;
+          }
+          if (!shouldPublishAgentAwarenessEvent(event, isForegroundItem(event))) {
             return Effect.void;
           }
           return Effect.logDebug("agent activity publishing queued thread publish", {

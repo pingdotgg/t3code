@@ -26,6 +26,20 @@ class T3AgentNotificationsModule : Module() {
       appContext.reactContext?.let { AgentNotifications.clear(it) }
     }
 
+    AsyncFunction("deliveredNotificationGroups") {
+      appContext.reactContext?.let(AgentNotifications::deliveredNotificationGroups) ?: emptyArray()
+    }
+
+    Function("dismissReadNotifications") {
+        environmentId: String,
+        threadId: String,
+        readThrough: Double
+      ->
+      appContext.reactContext?.let {
+        AgentNotifications.dismissReadNotifications(it, environmentId, threadId, readThrough)
+      }
+    }
+
     Function("showShowcaseActivity") { scheme: String, data: Map<String, String> ->
       appContext.reactContext?.let { AgentNotifications.showcase(it, scheme, data) }
     }

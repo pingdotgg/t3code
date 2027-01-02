@@ -31,6 +31,7 @@ const threadOf = ({ job }: Delivery) => ({
   environmentId: job.state?.environmentId ?? null,
   threadId: job.state?.threadId ?? null,
   replay: job.replay === true,
+  dismissal: job.state?.alertDisposition === "read",
 });
 
 // Processing re-reads the device's current card and thread state, so an older job for the same

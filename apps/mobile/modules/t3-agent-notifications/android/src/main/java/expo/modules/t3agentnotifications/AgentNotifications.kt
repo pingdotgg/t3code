@@ -17,6 +17,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.messaging.RemoteMessage
 import expo.modules.notifications.service.ExpoFirebaseMessagingService
+import com.t3tools.notifications.ReadNotifications
+import com.t3tools.notifications.ReadNotifications.ALERT_TAG
 import java.security.MessageDigest
 
 class AgentMessagingService : ExpoFirebaseMessagingService() {
@@ -47,7 +49,6 @@ object AgentNotifications {
   private const val ACTIVITY_CHANNEL = "agent-activity"
   private const val ALERT_CHANNEL = "agent-alerts"
   private const val ACTIVITY_TAG = "t3-agent-activity"
-  private const val ALERT_TAG = "t3-agent-alert"
   private const val ALERT_THREAD_TAG = "$ALERT_TAG-thread:"
   private const val ACTIVITY_ID = 73001
   private const val MAX_MESSAGE_AGE_MS = 10 * 60 * 1000L
@@ -132,6 +133,9 @@ object AgentNotifications {
       data["user_hash"] == userHash(userId, deviceId)
     val fresh = System.currentTimeMillis() - updatedAt in -MAX_MESSAGE_AGE_MS..MAX_MESSAGE_AGE_MS
     if (registered && fresh && NotificationManagerCompat.from(context).areNotificationsEnabled()) {
+      val group = data["dismiss_group"]
+      val through = data["dismiss_through"]?.toLongOrNull()
+      if (group != null && through != null) dismissRead(context, group, through)
       channels(context)
       val scheme = prefs.getString("scheme", "t3code") ?: "t3code"
       val alerted = showAlert(context, prefs, scheme, data)
@@ -163,7 +167,7 @@ object AgentNotifications {
       val visibleThread = threadOnScreen
       val onScreen = resumed && visibleThread != null &&
         (visibleThread == "*" || data["alert_path"] == visibleThread)
-      val current = advanceThreadAlert(prefs, data)
+      val current = ReadNotifications.advanceThreadAlert(prefs, data)
       if (!onScreen && current) {
         postAlert(context, scheme, data, alertId)
       }
@@ -205,28 +209,32 @@ object AgentNotifications {
         contentIntent(context, scheme, data["alert_path"], (threadGroup ?: alertId).hashCode()),
       )
       .build()
+    notification.extras.putString("alert_members", data["alert_members"])
     manager(context).notify(tag, id, notification)
     postGroupSummary(context, scheme, group, data)
   }
 
-  // updated_at is when the relay read the thread's current state, so unlike the turn's own
-  // time it never moves backward: a push stamped earlier than the thread's last alert is late.
-  private fun advanceThreadAlert(prefs: SharedPreferences, data: Map<String, String>): Boolean {
-    val group = data["alert_group"]?.takeIf { it.isNotBlank() }
-    val at = data["updated_at"]?.toLongOrNull()
-    if (group == null || at == null) return true
-    val times = prefs.getString("threadAlertTimes", null)?.lines().orEmpty()
-      .mapNotNull { line ->
-        val parts = line.split('\t', limit = 2)
-        parts.getOrNull(1)?.let { key -> parts[0].toLongOrNull()?.let { key to it } }
-      }
-      .toMap()
-    val late = at < (times[group] ?: Long.MIN_VALUE)
-    if (!late) {
-      val kept = (times - group).entries.toList().takeLast(63).map { "${it.value}\t${it.key}" }
-      prefs.edit().putString("threadAlertTimes", (kept + "$at\t$group").joinToString("\n")).apply()
-    }
-    return !late
+  fun deliveredNotificationGroups(context: Context): Array<String> =
+    ReadNotifications.groups(manager(context))
+
+  fun dismissReadNotifications(
+    context: Context,
+    environmentId: String,
+    threadId: String,
+    readThrough: Double
+  ) {
+    dismissRead(context, ReadNotifications.group(environmentId, threadId), readThrough.toLong())
+  }
+
+  @Synchronized
+  private fun dismissRead(context: Context, group: String, through: Long) {
+    ReadNotifications.dismiss(
+      manager(context),
+      context.getSharedPreferences(STORE, Context.MODE_PRIVATE),
+      group,
+      through,
+      System.currentTimeMillis() - MAX_LIFETIME_MS - MAX_MESSAGE_AGE_MS
+    )
   }
 
   private fun postGroupSummary(

@@ -40,6 +40,8 @@ function aggregateRowForState(state: RelayAgentActivityState) {
     threadTitle: state.threadTitle,
     modelTitle: state.modelTitle,
     phase: state.phase,
+    ...(state.alertDisposition && { alertDisposition: state.alertDisposition }),
+    ...(state.resultAt && { resultAt: state.resultAt }),
     status: statusForPhase(state.phase),
     updatedAt: state.updatedAt,
     deepLink: state.deepLink,

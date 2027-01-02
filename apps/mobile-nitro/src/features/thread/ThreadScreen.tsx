@@ -93,7 +93,10 @@ import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
-import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
+import {
+  createThreadVisitShellAtom,
+  createThreadVisitTracker,
+} from "@t3tools/client-runtime/state/thread-visits";
 import * as Atom from "effect/reactivity/Atom";
 import { msg, part, plural } from "gt-i18n";
 import {
@@ -633,7 +636,7 @@ function createScreenVisitTracker(screen: {
 }) {
   return createThreadVisitTracker({
     threadOpens: appThreadOpens,
-    threadShellAtom: environmentThreadShells.threadShellAtom,
+    threadShellAtom: createThreadVisitShellAtom(environmentThreadShells),
     sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
     visit: threadEnvironment.visit,
     viewingAtom: Atom.make((get) => {
