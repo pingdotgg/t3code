@@ -3,7 +3,7 @@ import {
   pullRequestAnchorMatchesUrl,
   resolvePullRequestReviewAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { holdLinkedNodeInView, holdScrollTop } from "./holdLinkedNodeInView";
+import { holdLinkedNodeInView } from "./holdLinkedNodeInView";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
@@ -920,7 +920,11 @@ function ReviewVerdictEvent({
 }
 
 // Session-only: switching threads unmounts the panel, and the Timeline comes back where it was left.
-const timelineScrollTopByScopeKey = new Map<string, number>();
+// A row, not a pixel offset: rows above it mount at an estimated height, so an offset lands elsewhere.
+const timelinePositionByScopeKey = new Map<
+  string,
+  { readonly rowId: string; readonly offset: number }
+>();
 // Opened and closed conversations, by row key: their height decides where a scroll position lands.
 const timelineDisclosureByScopeKey = new Map<string, Map<string, boolean>>();
 
@@ -998,6 +1002,12 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
   const viewKey = `${environmentId}:${detail.url}:${order}`;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
+  const timelineRowId = (row: PullRequestTimelineRow) => {
+    if (row.kind === "event") return row.event.id;
+    // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
+    const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
+    return oldest?.id ?? "empty";
+  };
   const targetIndex = rows.findIndex((row) =>
     row.kind === "comments" ? row.events.some(matches) : matches(row.event),
   );
@@ -1031,20 +1041,32 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     reveal();
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs for each clicked link and again when activity resolves its row
   }, [revealUrl, targetIndex]);
-  const restoringScroll = useRef(false);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- puts a remounted Timeline back at the scroll position it left, before paint
-  useLayoutEffect(() => {
-    const scroller = listRef.current?.getScrollableNode();
-    const scrollTop = timelineScrollTopByScopeKey.get(viewKey) ?? 0;
-    if (!scroller || scrollTop === 0 || revealUrl !== undefined) return;
-    restoringScroll.current = true;
-    stopHolding.current = holdScrollTop(scroller, scrollTop, () => {
-      restoringScroll.current = false;
-    });
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- restores once per mount
-  }, []);
+  const [initialScrollIndex] = useState(() => {
+    const position = timelinePositionByScopeKey.get(viewKey);
+    if (!position || revealUrl !== undefined) return undefined;
+    const index = rows.findIndex((row) => timelineRowId(row) === position.rowId);
+    return index < 0 ? undefined : { index, viewOffset: -position.offset };
+  });
+  const [restoringPosition, setRestoringPosition] = useState(initialScrollIndex !== undefined);
+  // Measure the restored row even when its estimated bounds end before the saved offset into it.
+  const alwaysRenderIndices =
+    restoringPosition && initialScrollIndex
+      ? [initialScrollIndex.index, ...editingIndices]
+      : editingIndices;
+  const savePosition = useEffectEvent(() => {
+    const list = listRef.current;
+    // A hidden panel reads as scrolled to the top.
+    if (!list?.getScrollableNode()?.clientHeight) return;
+    const top = list.anchorVisibleContent({ hold: false });
+    const row = top && rows[list.getState().indexByKey(top.key) ?? -1];
+    if (!row) return;
+    timelinePositionByScopeKey.set(viewKey, { rowId: timelineRowId(row), offset: top.offset });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- rows measured after the last scroll event move without another, so the place is read once more on the way out
+  useLayoutEffect(() => savePosition, []);
+  const stopHold = useEffectEvent(() => stopHolding.current?.());
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the hold observes DOM outside React and must end with the tab
-  useEffect(() => () => stopHolding.current?.(), []);
+  useEffect(() => stopHold, []);
   const openLink = useOpenLink(threadRef);
   const openOnHost: OpenOnHost = (url, event) => {
     void openLink(url, { event }).catch(console.error);
@@ -1052,9 +1074,7 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
 
   const rowKey = (row: PullRequestTimelineRow) => {
     if (row.kind === "comments") {
-      // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
-      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
-      return `comments:${oldest?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
+      return `comments:${timelineRowId(row)}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
     }
     const event = row.event;
     // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
@@ -1153,12 +1173,12 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
       keyExtractor={rowKey}
       renderItem={renderRow}
       estimatedItemSize={140}
-      {...(editingIndices.length > 0 ? { alwaysRender: { indices: editingIndices } } : {})}
-      onScroll={(event) => {
-        if (!restoringScroll.current) {
-          timelineScrollTopByScopeKey.set(viewKey, event.nativeEvent.contentOffset.y);
-        }
-      }}
+      {...(alwaysRenderIndices.length > 0
+        ? { alwaysRender: { indices: alwaysRenderIndices } }
+        : {})}
+      {...(initialScrollIndex ? { initialScrollIndex } : {})}
+      onLoad={() => setRestoringPosition(false)}
+      onScroll={() => savePosition()}
       tabIndex={-1}
       data-workspace-focus-default
       className="scrollbar-gutter-both h-full px-4 outline-none"

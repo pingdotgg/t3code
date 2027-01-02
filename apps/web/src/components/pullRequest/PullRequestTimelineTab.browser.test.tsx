@@ -14,7 +14,7 @@ vi.mock(import("~/browser/useOpenLink"), () => ({
   },
 }));
 
-import { render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import "../../index.css";
 import { PullRequestTimelineTab } from "./PullRequestTimelineTab";
 
@@ -201,19 +201,85 @@ it("comes back at the scroll position it left when remounted, as after a thread 
       />
     </div>
   );
+  const topCommit = (scroller: HTMLElement) => {
+    const { top } = scroller.getBoundingClientRect();
+    const row = Array.from(scroller.querySelectorAll("button"))
+      .map((button) => ({ text: button.textContent, y: button.getBoundingClientRect().top - top }))
+      .filter(({ text, y }) => text.includes("Commit number") && y >= 0)
+      .toSorted((a, b) => a.y - b.y)[0];
+    return { text: row?.text, y: Math.round(row?.y ?? 0) };
+  };
+  let left: ReturnType<typeof topCommit>;
   {
     let scroller: HTMLElement | null = null;
     await using screen = await render(timeline((node) => (scroller = node ?? scroller)));
     await expect.element(screen.getByText("Commit number 0")).toBeVisible();
     scroller!.scrollTop = 4000;
     scroller!.dispatchEvent(new Event("scroll"));
-    await vi.waitFor(() => expect(scroller!.scrollTop).toBe(4000));
+    // Rows measured after the jump move without another scroll event; the last one is what was left.
+    left = await vi.waitFor(() => {
+      const shown = topCommit(scroller!);
+      expect(shown.text).toContain("Commit number 59");
+      return shown;
+    });
   }
 
+  using _clock = fakeTimers();
   let remounted: HTMLElement | null = null;
-  await using screen = await render(timeline((node) => (remounted = node ?? remounted)));
-  await expect.element(screen.getByText(/Commit number/).first()).toBeVisible();
-  await vi.waitFor(() => expect(remounted!.scrollTop).toBe(4000));
+  await using _screen = await render(timeline((node) => (remounted = node ?? remounted)));
+  // The list checks its opening scroll again half a second in, which must not move it.
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  const back = topCommit(remounted!);
+  expect(back.text).toBe(left.text);
+  expect(Math.abs(back.y - left.y)).toBeLessThan(10);
+});
+
+it("comes back at the review it left when rows above it are taller than their estimate", async () => {
+  const comments = Array.from({ length: 30 }, (_, index) => ({
+    id: `${index}`,
+    kind: "review" as const,
+    author: { login: "teammate", name: null, avatarUrl: null },
+    body: `Review ${index}\n\n${"A long paragraph of feedback. ".repeat(60)}`,
+    createdAt: new Date(Date.UTC(2026, 9, 1, 0, index)).toISOString(),
+    url: `${detail.url}#pullrequestreview-${index}`,
+    path: null,
+    reviewState: "CHANGES_REQUESTED" as const,
+  }));
+  const view = { ...detail, commits: [], comments, commentCount: comments.length };
+  let scroller: HTMLElement | null = null;
+  const timeline = (
+    <div style={{ height: 300 }}>
+      <PullRequestTimelineTab
+        scrollerRef={(node) => (scroller = node ?? scroller)}
+        detail={view}
+        environmentId={EnvironmentId.make("tall-remount-environment")}
+        reference={view}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>
+  );
+  const top = (screen: Awaited<ReturnType<typeof render>>) =>
+    screen.getByText("Review 12", { exact: true }).element().getBoundingClientRect().top -
+    scroller!.getBoundingClientRect().top;
+  let left: number;
+  {
+    await using screen = await render(timeline);
+    await expect.element(screen.getByText("Review 0", { exact: true })).toBeVisible();
+    await vi.waitFor(
+      () => {
+        scroller!.scrollTop += 150;
+        // Partway into the review, past the height a row is estimated at.
+        expect(top(screen)).toBeLessThan(-150);
+      },
+      { interval: 16, timeout: 10_000 },
+    );
+    left = top(screen);
+  }
+
+  await using screen = await render(timeline);
+  await vi.waitFor(() => expect(Math.abs(top(screen) - left)).toBeLessThanOrEqual(1));
 });
 
 it("comes back with an opened conversation still open when remounted, as after a thread switch", async () => {
