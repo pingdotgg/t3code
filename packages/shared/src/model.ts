@@ -410,8 +410,9 @@ export function withReportedOptionValues(
   return descriptors.map((descriptor) => {
     const value = getReportedOptionValue(descriptor.id, selection, reportedSelection);
     return value === undefined ||
-      descriptor.currentValue === undefined ||
-      (descriptor.type === "select" && !descriptor.options.some((option) => option.id === value))
+      (descriptor.type === "select" &&
+        (descriptor.currentValue === undefined ||
+          !descriptor.options.some((option) => option.id === value)))
       ? descriptor
       : withDescriptorCurrentValue(descriptor, value);
   });

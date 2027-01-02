@@ -65,6 +65,7 @@ import {
   acpRegistryCurrentModelOptions,
   acpRegistryModelsToDiscover,
   makeAcpRegistryLearnedModelOptionsStore,
+  withAcpRegistryDefaultOptionValues,
   withAcpRegistryLearnedModelOptions,
 } from "./learnedModelOptions.ts";
 
@@ -750,16 +751,25 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
     });
     const applyLiveConfiguration = Effect.fn("AcpRegistryDriver.applyLiveConfiguration")(function* (
       provider: ServerProvider,
-      configuration: AcpRegistryLiveConfiguration,
+      live: AcpRegistryLiveConfiguration,
     ) {
+      const cached = (yield* Ref.get(enrichmentCache)).entry;
+      const configuration = withAcpRegistryDefaultOptionValues(
+        live,
+        [...(cached?.provider.models ?? []), ...provider.models],
+        yield* learnedModelOptions.get,
+      );
       const reported = acpRegistryCurrentModelOptions(configuration);
       if (reported !== undefined) {
         yield* learnedModelOptions.learn(reported.modelId, reported.options, "live");
       }
-      return withAcpRegistryLearnedModelOptions(
-        applyAcpRegistryLiveConfiguration(provider, configuration, effectiveConfig.customModels),
-        yield* learnedModelOptions.get,
-      );
+      return {
+        configuration,
+        provider: withAcpRegistryLearnedModelOptions(
+          applyAcpRegistryLiveConfiguration(provider, configuration, effectiveConfig.customModels),
+          yield* learnedModelOptions.get,
+        ),
+      };
     });
     // Tracks the latest live revision already applied so restarting enrichSnapshot skips replaying it.
     const lastObservedLiveRevision = yield* Ref.make(0);
@@ -838,7 +848,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
       if (Option.isSome(liveSnapshot.configuration)) {
         const configuration = liveSnapshot.configuration.value;
         // A provisional probe can keep an older live catalog, but its handshake is newer.
-        withConfiguration = yield* applyLiveConfiguration(
+        ({ provider: withConfiguration } = yield* applyLiveConfiguration(
           base,
           cached?.probeStartLiveRevision === liveSnapshot.revision
             ? {
@@ -846,7 +856,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 supportsAudioInput: cached.provider.models[0]?.supportsAudioInput === true,
               }
             : configuration,
-        );
+        ));
       }
       return applyAcpRegistryUrlAuthAction(
         withConfiguration,
@@ -1210,16 +1220,19 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           Effect.flatMap((afterRevision) =>
             runtimeCoordinator.value.watchLiveConfiguration(
               instanceId,
-              (configuration, revision) =>
+              (live, revision) =>
                 liveSnapshotSemaphore.withPermit(
                   Effect.gen(function* () {
-                    const live =
+                    const latest =
                       yield* runtimeCoordinator.value.getLiveConfigurationWithRevision(instanceId);
                     // A fresh probe cleared this revision; replaying it would restore a stale catalog.
-                    if (live.revision !== revision && Option.isNone(live.configuration)) return;
+                    if (latest.revision !== revision && Option.isNone(latest.configuration)) return;
                     yield* observeLiveRevision(revision);
                     const current = yield* getSnapshot;
-                    const updated = yield* applyLiveConfiguration(current, configuration);
+                    const { configuration, provider: updated } = yield* applyLiveConfiguration(
+                      current,
+                      live,
+                    );
                     if (configuration.models.length > 0) {
                       const builtIn = updated.models.filter((model) => !model.isCustom);
                       if (

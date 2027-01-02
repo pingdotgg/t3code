@@ -1263,6 +1263,49 @@ it.layer(makeDriverLayer(false), { excludeTestServices: true })("AcpRegistryDriv
     }),
   );
 
+  it.effect("keeps the agent's default effort when a session runs another one", () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("acpRegistry_defaults");
+      yield* (yield* TestProviderHost.TestProviderHostSettings).set({
+        ...DEFAULT_SERVER_SETTINGS,
+        providerModelPreferences: { [instanceId]: { hiddenModels: ["hidden"], modelOrder: [] } },
+      });
+      const agent = yield* makePerModelEffortAgent({
+        default: ["medium", "high"],
+        other: ["low", "high"],
+        hidden: ["low", "high"],
+      });
+      const instance = yield* createRegistryInstance(instanceId, agent.spawn, "1.0.0");
+      yield* refreshUntilEffortLevels(instance, "default:medium+high,other:low+high,hidden:");
+      const coordinator = yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
+      const models = ["default", "other", "hidden"];
+      const live = yield* instance.snapshot.streamChanges.pipe(
+        Stream.filter(
+          (snapshot) =>
+            effortLevels(snapshot) === "default:high+medium,other:high+low,hidden:high+low",
+        ),
+        Stream.runHead,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      // Each session runs at the first level it lists.
+      for (const [model, levels] of [
+        ["hidden", ["high", "low"]],
+        ["other", ["high", "low"]],
+        ["default", ["high", "medium"]],
+      ] as const) {
+        yield* coordinator.publishLiveConfiguration(instanceId, liveSession(models, model, levels));
+      }
+      const snapshot = Option.getOrThrow(yield* Fiber.join(live));
+      expect(
+        snapshot.models.map(
+          (model) =>
+            model.capabilities?.optionDescriptors?.find(({ id }) => id === "effort")?.currentValue,
+        ),
+        // Nothing has read the hidden model's default, so it names none.
+      ).toEqual(["medium", "low", undefined]);
+    }),
+  );
+
   it.effect(
     "refreshes stale registry indexes in the background for installed and uninstalled agents",
     () =>

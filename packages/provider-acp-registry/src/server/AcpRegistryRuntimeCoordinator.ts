@@ -77,9 +77,6 @@ export class AcpRegistryRuntimeCoordinator extends Context.Service<
       instanceId: ProviderInstanceId,
       configuration: AcpRegistryLiveConfiguration,
     ) => Effect.Effect<void>;
-    readonly getLiveConfiguration: (
-      instanceId: ProviderInstanceId,
-    ) => Effect.Effect<Option.Option<AcpRegistryLiveConfiguration>>;
     readonly getLiveConfigurationWithRevision: (
       instanceId: ProviderInstanceId,
     ) => Effect.Effect<AcpRegistryLiveConfigurationSnapshot>;
@@ -245,11 +242,6 @@ const make = Effect.gen(function* () {
       },
     );
 
-  const getLiveConfiguration: AcpRegistryRuntimeCoordinator["Service"]["getLiveConfiguration"] =
-    Effect.fn("AcpRegistryRuntimeCoordinator.getLiveConfiguration")(function* (instanceId) {
-      return (yield* getLiveConfigurationWithRevision(instanceId)).configuration;
-    });
-
   const watchLiveConfiguration: AcpRegistryRuntimeCoordinator["Service"]["watchLiveConfiguration"] =
     (instanceId, onUpdate, options) =>
       selectedChanges(liveConfigurations, (current) => current.entries.get(instanceId)).pipe(
@@ -330,7 +322,6 @@ const make = Effect.gen(function* () {
     clearLiveConfiguration,
     clearLiveConfigurationIfRevision,
     publishLiveConfiguration,
-    getLiveConfiguration,
     getLiveConfigurationWithRevision,
     watchLiveConfiguration,
     requestUrlAuthentication,

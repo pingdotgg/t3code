@@ -174,9 +174,6 @@ export function useThreadPicks(ref: ThreadRef | null) {
         )
       : null) ??
     (draftProjectId ? defaultNewThreadModel(config, project, lastModel) : null);
-  const reported = useAtomValue(
-    ref ? environmentThreadDetails.structureValueAtom(ref, selectReported) : NO_REPORTED,
-  );
   const options = buildModelOptions(config, selection, projectId);
   const current = findModelOption(config, options, selection);
   return {
@@ -186,8 +183,6 @@ export function useThreadPicks(ref: ThreadRef | null) {
     selection,
     /** The model saved on the thread, whatever the composer has picked since. */
     stored: shell?.modelSelection ?? null,
-    /** What the thread's agent session last said it runs with. */
-    reported,
     current,
     runtimeMode:
       settings.runtimeMode ??
@@ -204,14 +199,24 @@ const selectReported = (
 const NO_PROJECT = Atom.make(null);
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
 
+/** What the thread's agent session last said it runs with. */
+function useReportedSelection(ref: ThreadRef | null) {
+  return useAtomValue(
+    ref ? environmentThreadDetails.structureValueAtom(ref, selectReported) : NO_REPORTED,
+  );
+}
+
 /** What the composer chip shows: the model's short name and its reasoning effort. */
 export function useModelSummary(
+  ref: ThreadRef,
   current: ModelOption | null,
   selection: ModelSelection | null,
-  reported: ModelSelection | null,
 ) {
   const m = useMessages();
-  const effort = optionDescriptors(current, selection, reported).find(isReasoningSelect);
+  const effort = optionDescriptors(current, selection, null).find(isReasoningSelect);
+  // A picked effort shows as picked, so only an unpicked one follows the thread's session.
+  const unpicked = effort && !selection?.options?.some((option) => option.id === effort.id);
+  const reported = useReportedSelection(unpicked ? ref : null);
   return {
     driver: current?.driver ?? null,
     iconUrl: current?.providerIconUrl ?? null,
@@ -829,7 +834,7 @@ function ModelPickerContent() {
   const config = draftTarget ? draftConfig : threadPicks.config;
   const options = draftTarget ? draftOptions : threadPicks.options;
   const selection = draftTarget ? draftTarget.selection : threadPicks.selection;
-  const reported = draftTarget ? null : threadPicks.reported;
+  const reported = useReportedSelection(threadTarget);
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 

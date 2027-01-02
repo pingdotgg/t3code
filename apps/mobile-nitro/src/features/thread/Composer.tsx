@@ -1116,7 +1116,7 @@ export const Composer = memo(function Composer(props: {
 
   const keptAttachments = queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit, draft);
   const maxAudioBytes = picks.config?.environment.capabilities.fileAttachments?.maxUploadBytes;
-  const summary = useModelSummary(picks.current, picks.selection, picks.reported);
+  const summary = useModelSummary(props.threadRef, picks.current, picks.selection);
   const acceptsAudio =
     dictationEnabled && maxAudioBytes !== undefined && picks.current?.supportsAudioInput === true;
   const canEdit = !uploading && !savingEdit && !handingOff;

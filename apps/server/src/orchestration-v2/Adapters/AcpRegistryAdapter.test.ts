@@ -786,9 +786,9 @@ describe("AcpRegistryAdapter", () => {
         }).pipe(Effect.provide(layerTest)),
     );
 
-    // github/copilot-cli#5363: session/new reports built-in defaults, so selected model + shown effort must be written.
+    // github/copilot-cli#5363: session/new reports built-in defaults, so the selected model must be written.
     it.effect(
-      "writes the selected Copilot model and the shown effort when session/new reports defaults",
+      "writes the selected Copilot model, not another session's effort, when session/new reports defaults",
       () =>
         Effect.gen(function* () {
           const { controller } = yield* openPicks({
@@ -823,7 +823,6 @@ describe("AcpRegistryAdapter", () => {
           });
           assert.deepEqual(controller.configWrites(), [
             { configId: "model", value: "claude-sonnet-5.5" },
-            { configId: "reasoning_effort", value: "xhigh" },
           ]);
         }).pipe(Effect.provide(layerTest)),
     );

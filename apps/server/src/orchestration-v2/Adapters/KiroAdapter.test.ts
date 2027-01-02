@@ -71,6 +71,10 @@ const outbound = (method: string, params: unknown = "<any>", label = method): Fr
   AcpScript.outbound(method, params, label) as unknown as Frame;
 const answer = (method: string, result: unknown, label = `${method}.result`): Frame =>
   AcpScript.answer(method, result, label) as unknown as Frame;
+const refuse = (method: string, error: unknown): Frame => {
+  const refused = answer(method, undefined, `${method}.error`);
+  return { ...refused, frame: { ...(refused.frame as Frame), error } };
+};
 const update = (sessionUpdate: Record<string, unknown>): Frame =>
   AcpScript.update(SESSION_ID, sessionUpdate) as unknown as Frame;
 const kiroNotification = (method: string, params: unknown): Frame =>
@@ -622,6 +626,59 @@ describe("KiroAdapter", () => {
         }),
     }).pipe(Effect.provide(testLayer)),
   );
+
+  it.effect.each([
+    { reason: "does not list", levels: ["low", "medium", "high"] },
+    { reason: "refuses", levels: CLAUDE_EFFORT_LEVELS },
+  ])("replaces a saved effort Kiro $reason with the one it runs", ({ reason, levels }) => {
+    const options = (autopilot: "on" | "off") => [
+      modeOption,
+      kiroModelOption("claude-opus-5.5"),
+      autopilotOption(autopilot),
+      effortOption("high", levels),
+    ];
+    return runKiroScript({
+      scenario: `effort-${reason.replaceAll(" ", "-")}`,
+      frames: [
+        outbound("initialize"),
+        answer("initialize", KIRO_V3_INITIALIZE),
+        outbound("session/new", { cwd: "<workspace>", mcpServers: "<any>" }),
+        answer("session/new", sessionSetup([modeOption, autopilotOption("on")])),
+        setConfig("model", "claude-opus-5.5"),
+        configResult(options("on")),
+        ...(reason === "refuses"
+          ? [
+              setConfig("effortLevel", "max"),
+              refuse("session/set_config_option", { code: -32602, message: "Invalid params" }),
+            ]
+          : []),
+        setConfig("autopilot", "off"),
+        configResult(options("off")),
+        turnPrompt,
+        answer("session/prompt", { stopReason: "end_turn" }),
+        ...closeSession,
+      ],
+      model: "claude-opus-5.5",
+      options: reasoning("max"),
+      drive: ({ events, startTurn }) =>
+        Effect.gen(function* () {
+          yield* startTurn;
+          const turn = yield* collectTurn(events);
+          assert.deepEqual(
+            turn.flatMap((event) =>
+              event.type === "thread_model_selection.updated" ? [event.changes] : [],
+            ),
+            [[{ id: "reasoningEffort", from: "max", to: "high" }]],
+          );
+          const reported = turn.findLast((event) => event.type === "provider_thread.updated");
+          const values =
+            reported?.type === "provider_thread.updated"
+              ? reported.providerThread.nativeMetadata?.modelSelection?.options
+              : undefined;
+          assert.equal(values?.find(({ id }) => id === "reasoningEffort")?.value, "high");
+        }),
+    }).pipe(Effect.provide(testLayer));
+  });
 
   it.effect("waits for Kiro to advertise the model before setting its effort", () =>
     runKiroScript({

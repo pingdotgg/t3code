@@ -68,6 +68,8 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     `acp-model-options-${yield* hash(input.instanceId)}.json`,
   );
   const binding = yield* hash({
+    // Files without this hold the values of whichever session reported last.
+    values: "agent-defaults",
     source: input.settings.source,
     agentId: input.settings.agentId,
     commandPath: input.settings.commandPath,
@@ -158,6 +160,48 @@ export function acpRegistryCurrentModelOptions(
   return {
     modelId: configuration.currentModelId,
     options: configuration.configOptions.filter((option) => modelOptionIds.has(option.id)),
+  };
+}
+
+/**
+ * A live session's options with the agent's default values, as a probe or discovery read them.
+ * The session's own values belong to its thread; an option with no known default names none.
+ */
+export function withAcpRegistryDefaultOptionValues(
+  configuration: AcpRegistryLiveConfiguration,
+  models: ReadonlyArray<ServerProviderModel>,
+  learned: AcpRegistryLearnedModelOptions,
+): AcpRegistryLiveConfiguration {
+  const { currentModelId } = configuration;
+  const modelOptionIds = new Set(configuration.modelOptionIds ?? []);
+  const own = [
+    ...(currentModelId === null ? [] : (learned.get(currentModelId) ?? [])),
+    ...models
+      .filter((model) =>
+        currentModelId === null ? model.isDefault === true : model.slug === currentModelId,
+      )
+      .flatMap((model) => model.capabilities?.optionDescriptors ?? []),
+  ];
+  const all = [...own, ...models.flatMap((model) => model.capabilities?.optionDescriptors ?? [])];
+  return {
+    ...configuration,
+    configOptions: configuration.configOptions.map((option): ProviderOptionDescriptor => {
+      const known = modelOptionIds.has(option.id) ? own : all;
+      if (option.type === "boolean") {
+        const { currentValue: _session, ...rest } = option;
+        const value = known.find(
+          (candidate) => candidate.id === option.id && typeof candidate.currentValue === "boolean",
+        )?.currentValue;
+        return typeof value === "boolean" ? { ...rest, currentValue: value } : rest;
+      }
+      const { currentValue: _session, ...rest } = option;
+      const value = known.find(
+        (candidate) =>
+          candidate.id === option.id &&
+          option.options.some((choice) => choice.id === candidate.currentValue),
+      )?.currentValue;
+      return typeof value === "string" ? { ...rest, currentValue: value } : rest;
+    }),
   };
 }
 
