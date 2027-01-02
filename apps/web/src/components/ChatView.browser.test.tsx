@@ -93,6 +93,7 @@ import {
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
+  finishThread,
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
@@ -2359,4 +2360,46 @@ it("the move card offers a machine that answers again once its picker is opened"
   reason = null;
   await picker.click();
   await expect.element(move).toBeEnabled();
+});
+
+it("a captain's thread list counts the thread moved to it, not that thread's old subagents", async () => {
+  const captain = { ...threadWithHistory("captain", 1), captain: true as const };
+  const moved = { ...threadWithHistory("moved", 1), providerSubagentOf: captain.id };
+  const subagents = ["old-a", "old-b"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: moved.id,
+  }));
+  using _environment = installFakeEnvironment([captain, moved, ...subagents]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByText("Thread moved")).toBeVisible();
+  await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
+});
+
+it("a captain's thread search can still be closed once a nested thread ends and the list gets short", async () => {
+  const captain = { ...threadWithHistory("searched-captain", 1), captain: true as const };
+  const own = Array.from({ length: 7 }, (_, index) => ({
+    ...threadWithHistory(`own-${index}`, 1),
+    providerSubagentOf: captain.id,
+  }));
+  const nested = {
+    ...threadWithHistory("nested", 1),
+    providerSubagentOf: own[0]!.id,
+    working: true as const,
+  };
+  using _environment = installFakeEnvironment([captain, ...own, nested]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByRole("heading")).toHaveTextContent("8 threads");
+  const find = list.getByRole("button", { name: "Find a thread" });
+  await find.click();
+  await list.getByRole("searchbox").fill("own");
+  finishThread(nested.id);
+  await expect.element(list.getByRole("heading")).toHaveTextContent("7 threads");
+  await find.click();
+  await expect.element(list.getByRole("searchbox")).not.toBeInTheDocument();
 });
