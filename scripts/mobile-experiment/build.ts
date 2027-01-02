@@ -322,11 +322,12 @@ async function buildShell(options: ShellOptions, root: string, assets: string) {
   type Step = (name: string, program: string, args: string[], cwd: string) => Promise<string>;
 
   async function buildAndroid(project: string, out: string, step: Step) {
+    // A copy, because Gradle writes its output beside the sources, and those are hashed above.
+    NodeFS.cpSync(native, NodePath.join(project, "t3-recorder"), { recursive: true });
     edit(
       NodePath.join(project, "settings.gradle"),
       ":t3-recorder",
-      (text) =>
-        `${text}\ninclude ':t3-recorder'\nproject(':t3-recorder').projectDir = new File('${native}')\n`,
+      (text) => `${text}\ninclude ':t3-recorder'\n`,
     );
     edit(
       NodePath.join(project, "app/build.gradle"),
