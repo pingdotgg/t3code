@@ -127,3 +127,11 @@ describe("ruby annotations inside emphasis", () => {
     expect(render(markdown)).toBe(expected);
   });
 });
+
+describe("images on their own line", () => {
+  it("draws an image that ends the message with a backslash", () => {
+    const image = "![shot](https://x.test/a.png)";
+    expect(render(`${image}\\`).trim()).toBe(image);
+    expect(render(`Hello\n${image}\\`).trim()).toBe(`Hello\n\n${image}`);
+  });
+});

@@ -1368,7 +1368,7 @@ function markdownWithImageParagraphs(markdown: string): string {
         const gap = /[ \t]*(?:\\?(?:\r\n?|\n)[ \t]*)?$/.exec(before)![0];
         split(start - gap.length, gap);
       }
-      if (ownsLine && after.trim()) split(end, /^[ \t]*\\?(?:\r\n?|\n)[ \t]*/.exec(after)![0]);
+      if (ownsLine && after.trim()) split(end, /^[ \t]*\\?(?:\r\n?|\n|$)[ \t]*/.exec(after)![0]);
     });
   }
   return applyMarkdownEdits(
