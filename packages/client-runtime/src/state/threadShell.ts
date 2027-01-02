@@ -579,7 +579,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     ref: ScopedThreadRef,
   ) => Atom.Atom<Pick<ThreadStructure, "subagents"> | null>;
   /** Reads the rows an open thread needs and the shell leaves out, without its family. */
-  readonly threadRows?: Pick<ThreadFamilyAtoms, "threadRowsAtom" | "mountRows">;
+  readonly threadRows?: Pick<ThreadFamilyAtoms, "threadRowsAtom" | "mountOpenThreadRows">;
   /** Tags whose threads display lists leave out; null while the filter is off. */
   readonly hiddenThreadTagsAtom: (
     environmentId: EnvironmentId,
@@ -1787,8 +1787,8 @@ export function createEnvironmentThreadShellAtoms(input: {
   const shellLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => get(input.snapshotAtom(environmentId)) !== null),
   );
-  // The open thread and its loaded finished agents, as far as the shell leaves them out. Each
-  // batch is one read. Ids stay in their batch: dropping one once its row is merged in would
+  // The open thread, the threads it was forked or started from, and its loaded finished agents, as
+  // far as the shell leaves them out. Each batch is one read. Ids stay in their batch: dropping one once its row is merged in would
   // release that row again.
   const openThreadBatches = Atom.family((key: string) => {
     const ref = parseThreadKey(key);
@@ -1806,7 +1806,13 @@ export function createEnvironmentThreadShellAtoms(input: {
         if (index.has(id) || removed.has(id) || batches.some((batch) => batch.includes(id))) return;
         missing.add(id);
       };
-      add(ref.threadId);
+      const walked = new Set<ThreadId>();
+      let current: ThreadId | null = ref.threadId;
+      while (current !== null && !walked.has(current)) {
+        walked.add(current);
+        add(current);
+        current = index.get(current)?.lineage.parentThreadId ?? null;
+      }
       for (const { childThreadId, status } of source?.subagents ?? []) {
         if (childThreadId !== null && !isOrchestrationV2WorkActive(status)) add(childThreadId);
       }
@@ -1830,10 +1836,9 @@ export function createEnvironmentThreadShellAtoms(input: {
       return rows.length === 0 && reads.length > 0 ? null : rows;
     }).pipe(Atom.setIdleTTL(0));
     return Atom.make((get) => {
-      const release = input.threadRows?.mountRows(
+      const release = input.threadRows?.mountOpenThreadRows(
         get.registry,
-        parseThreadKey(key).environmentId,
-        `open-thread:${key}`,
+        parseThreadKey(key),
         rows,
       );
       if (release) get.addFinalizer(release);
@@ -1855,8 +1860,8 @@ export function createEnvironmentThreadShellAtoms(input: {
     /** As `excludedSubagentIdsAtom`, from the rows `openThreadRowsAtom` reads. */
     excludedOpenSubagentIdsAtom: (ref: ScopedThreadRef) => excludedOpenSubagentIds(threadKey(ref)),
     /**
-     * While mounted, an open thread's own row and those of its loaded agents are in the rows even
-     * when the shell leaves them out (`useAtomMount`).
+     * While mounted, an open thread's own row, its ancestors' and its loaded agents' are in the
+     * rows even when the shell leaves them out (`useAtomMount`).
      */
     openThreadRowsAtom: (ref: ScopedThreadRef | null) =>
       ref === null ? NO_ROWS_MOUNT : openThreadRowsMount(threadKey(ref)),

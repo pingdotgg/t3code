@@ -187,6 +187,7 @@ export const threadActiveAgentCountAtom = createThreadActiveAgentCountAtom({
 export const threadHasSubagentsAtom = createThreadHasSubagentsAtom({
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   descendantSubagentsAtom: environmentThreadShells.descendantSubagentsAtom,
+  excludedSubagentIdsAtom: environmentThreadShells.excludedOpenSubagentIdsAtom,
   quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
   firstSubagentAtom: threadFamilies.firstSubagentAtom,
   removedAtAtom: threadFamilies.removedAtAtom,

@@ -20,6 +20,7 @@ import {
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
   createThreadFamilyAtoms,
+  createThreadHasSubagentsAtom,
 } from "@t3tools/client-runtime/state/threads";
 import { isBranchPullRequestLinkedElsewhere } from "@t3tools/client-runtime/thread-pull-requests";
 import { type AtomCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
@@ -136,6 +137,14 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadRows: threadFamilies,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
+});
+export const threadHasSubagentsAtom = createThreadHasSubagentsAtom({
+  subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
+  descendantSubagentsAtom: environmentThreadShells.descendantSubagentsAtom,
+  excludedSubagentIdsAtom: environmentThreadShells.excludedOpenSubagentIdsAtom,
+  quietThreadShellAtom: environmentThreadShells.quietThreadShellAtom,
+  firstSubagentAtom: threadFamilies.firstSubagentAtom,
+  removedAtAtom: threadFamilies.removedAtAtom,
 });
 export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   childThreadInputsAtom: environmentThreadShells.childThreadInputsAtom,

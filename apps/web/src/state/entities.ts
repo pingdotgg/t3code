@@ -44,7 +44,12 @@ import {
   allEnvironmentProjectSnapshotsReadyAtom,
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
-import { environmentThreadDetails, environmentThreadShells, threadFamilies } from "./threads";
+import {
+  environmentThreadDetails,
+  environmentThreadShells,
+  threadFamilies,
+  threadHasSubagentsAtom,
+} from "./threads";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { translatableError } from "@t3tools/client-runtime/errors";
 import {
@@ -780,10 +785,12 @@ export function useExcludedSubagentIds(ref: ScopedThreadRef | null) {
 }
 
 /** Brings in the family of a thread with finished agents, for a view that lists them all. */
-export function useSubagentFamily(ref: ScopedThreadRef) {
-  const needsRows = useAtomValue(threadNeedsChildRowsAtomFamily(threadKey(ref)));
+export function useSubagentFamily(ref: ScopedThreadRef | null) {
+  const needsRows = useAtomValue(
+    ref === null ? NO_SUBAGENTS_ATOM : threadNeedsChildRowsAtomFamily(threadKey(ref)),
+  );
   useAtomMount(
-    needsRows
+    ref !== null && needsRows
       ? threadFamilies.mountAtom(ref.environmentId, ref.threadId, "subagents")
       : NO_FAMILY_MOUNT_ATOM,
   );
@@ -792,14 +799,14 @@ export function useSubagentFamily(ref: ScopedThreadRef) {
 const threadHasSubagentsAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) =>
-    hasAnyThreadSubagents({
-      currentThreadId: ref.threadId,
-      projection: get(environmentThreadDetails.threadOutlineAtom(ref))?.projection ?? null,
-      shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
-      excludedChildIds: get(threadNeedsChildRowsAtomFamily(key))
-        ? get(environmentThreadShells.excludedOpenSubagentIdsAtom(ref))
-        : null,
-    }),
+    // Without a finished agent in the loaded turns, no loaded agent can be gone.
+    get(threadNeedsChildRowsAtomFamily(key))
+      ? get(threadHasSubagentsAtom(ref))
+      : hasAnyThreadSubagents({
+          currentThreadId: ref.threadId,
+          projection: get(environmentThreadDetails.threadOutlineAtom(ref))?.projection ?? null,
+          shells: get(environmentThreadShells.descendantSubagentsAtom(ref)),
+        }),
   ).pipe(Atom.withLabel(`web-thread-has-subagents:${key}`));
 });
 

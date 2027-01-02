@@ -4,7 +4,6 @@ import {
   OrchestrationV2GetShellSnapshotError,
   type OrchestrationV2GetThreadFamilyInput,
   type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
@@ -44,8 +43,6 @@ import {
   threadFamilyRead,
 } from "./threadFamilies.ts";
 import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
-
-const noTags = Atom.make<ReadonlyArray<string> | null>(null);
 
 const row = (id: string, title = id) =>
   ({ id: ThreadId.make(id), title }) as unknown as OrchestrationV2ThreadShell;
@@ -182,6 +179,110 @@ const makeFamilyServer = Effect.fn("test.makeFamilyServer")(function* () {
     ),
   );
   return { replies, requests, runtime };
+});
+
+const thread = (
+  id: string,
+  parent: string | null = null,
+  relationshipToParent: "fork" | "subagent" | null = null,
+): OrchestrationV2ThreadShell => ({
+  ...v2ThreadShell,
+  id: ThreadId.make(id),
+  lineage: {
+    parentThreadId: parent === null ? null : ThreadId.make(parent),
+    rootThreadId: ThreadId.make("origin"),
+    relationshipToParent,
+  },
+});
+const agent = (id: string) => thread(id, "open", "subagent");
+const source = (finished: ReadonlyArray<string>) =>
+  ({
+    runs: [],
+    subagents: finished.map((id) => ({
+      runId: null,
+      status: "completed",
+      childThreadId: ThreadId.make(id),
+    })),
+  }) as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">;
+
+/** The thread "open", with `threads` in the shell and `finished` agents in its loaded turns. */
+const makeOpenThread = Effect.fn("test.makeOpenThread")(function* (
+  threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  finished: ReadonlyArray<string>,
+) {
+  const { replies, requests, runtime } = yield* makeFamilyServer();
+  const shell: EnvironmentShellState = {
+    ...EMPTY_SHELL_STATE,
+    status: "live",
+    generation: 1,
+    snapshot: Option.some({
+      schemaVersion: 1,
+      snapshotSequence: 3,
+      projects: [],
+      threads,
+      archivedThreads: [],
+    }),
+  };
+  const shellState = Atom.make(AsyncResult.success(shell));
+  const shellValue = Atom.make(shell);
+  const phase = Atom.make("connected" as const);
+  const noTags = Atom.make(null);
+  const groupsEnabled = Atom.make(true);
+  const loaded = Atom.make(source(finished));
+  const families = createThreadFamilyAtoms(runtime, () => shellState);
+  const shells = createEnvironmentThreadShellAtoms({
+    catalogValueAtom: Atom.make({ isReady: false, entries: new Map() }),
+    connectionPhaseAtom: () => phase,
+    snapshotAtom: families.snapshotAtom,
+    shellStateAtom: () => shellValue,
+    threadFamilyAtom: families.familyAtom,
+    subagentsSourceAtom: () => loaded,
+    threadRows: families,
+    hiddenThreadTagsAtom: () => noTags,
+    threadGroupsEnabledAtom: () => groupsEnabled,
+  });
+  const ref = { environmentId: TARGET.environmentId, threadId: ThreadId.make("open") };
+  const hasSubagents = createThreadHasSubagentsAtom({
+    subagentsSourceAtom: () => loaded,
+    descendantSubagentsAtom: shells.descendantSubagentsAtom,
+    excludedSubagentIdsAtom: shells.excludedOpenSubagentIdsAtom,
+    quietThreadShellAtom: shells.quietThreadShellAtom,
+    firstSubagentAtom: families.firstSubagentAtom,
+    removedAtAtom: families.removedAtAtom,
+  })(ref);
+  const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+    Effect.sync(() => registry.dispose()),
+  );
+  registry.mount(families.snapshotAtom(ref.environmentId));
+  const ids = () =>
+    registry.get(families.snapshotAtom(ref.environmentId))?.threads.map(({ id }) => id);
+  const reply = Effect.fn("test.replyRows")(function* (
+    onlyThreadIds: ReadonlyArray<string>,
+    rows: ReadonlyArray<OrchestrationV2ThreadShell>,
+  ) {
+    yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads: rows }));
+    yield* AtomRegistry.getResult(
+      registry,
+      families.threadRowsAtom(
+        ref.environmentId,
+        ref.threadId,
+        onlyThreadIds.map((id) => ThreadId.make(id)),
+      ),
+      { suspendOnWaiting: true },
+    );
+  });
+  return {
+    families,
+    hasSubagents,
+    ids,
+    ref,
+    registry,
+    replies,
+    reply,
+    requests,
+    shells,
+    source: loaded,
+  };
 });
 
 describe("createThreadFamilyAtoms", () => {
@@ -347,91 +448,64 @@ describe("createThreadFamilyAtoms", () => {
     }),
   );
 
-  it.effect("brings in an open thread the shell leaves out and its loaded agents' rows only", () =>
+  it.effect("reads an open thread's missing rows by id, up to the thread it was forked from", () =>
     Effect.gen(function* () {
-      const { replies, requests, runtime } = yield* makeFamilyServer();
-      const open = { ...v2ThreadShell, id: ThreadId.make("open") };
-      const agent = (id: string): OrchestrationV2ThreadShell => ({
-        ...v2ThreadShell,
-        id: ThreadId.make(id),
-        lineage: {
-          parentThreadId: open.id,
-          rootThreadId: open.id,
-          relationshipToParent: "subagent",
-        },
-      });
-      const shell: EnvironmentShellState = {
-        ...EMPTY_SHELL_STATE,
-        status: "live",
-        generation: 1,
-        snapshot: Option.some({
-          schemaVersion: 1,
-          snapshotSequence: 3,
-          projects: [],
-          threads: [agent("listed")],
-          archivedThreads: [],
-        }),
-      };
-      const task = (id: string, status: "completed" | "running" = "completed") =>
-        ({ status, childThreadId: ThreadId.make(id) }) as OrchestrationV2Subagent;
-      const source = Atom.make({ subagents: [task("listed"), task("idle"), task("archived")] });
-      const families = createThreadFamilyAtoms(runtime, () =>
-        Atom.make(AsyncResult.success(shell)),
-      );
-      const shells = createEnvironmentThreadShellAtoms({
-        catalogValueAtom: Atom.make({ isReady: false, entries: new Map() }),
-        connectionPhaseAtom: () => Atom.make("connected" as const),
-        snapshotAtom: families.snapshotAtom,
-        shellStateAtom: () => Atom.make(shell),
-        threadFamilyAtom: families.familyAtom,
-        subagentsSourceAtom: () => source,
-        threadRows: families,
-        hiddenThreadTagsAtom: () => noTags,
-        threadGroupsEnabledAtom: () => Atom.make(true),
-      });
-      const ref = { environmentId: TARGET.environmentId, threadId: open.id };
-      const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
-        Effect.sync(() => registry.dispose()),
-      );
-      const ids = () =>
-        registry.get(families.snapshotAtom(TARGET.environmentId))?.threads.map(({ id }) => id);
-      const reply = Effect.fn("test.replyRows")(function* (
-        onlyThreadIds: ReadonlyArray<string>,
-        threads: ReadonlyArray<OrchestrationV2ThreadShell>,
-      ) {
-        yield* Queue.offer(replies, Effect.succeed({ snapshotSequence: 3, threads }));
-        yield* AtomRegistry.getResult(
-          registry,
-          families.threadRowsAtom(
-            TARGET.environmentId,
-            open.id,
-            onlyThreadIds.map((id) => ThreadId.make(id)),
-          ),
-          { suspendOnWaiting: true },
-        );
-      });
-      registry.mount(families.snapshotAtom(TARGET.environmentId));
-      registry.mount(shells.openThreadRowsAtom(ref));
-      const excluded = shells.excludedOpenSubagentIdsAtom(ref);
-      registry.mount(excluded);
+      const h = yield* makeOpenThread([thread("origin"), agent("listed")], ["listed", "idle"]);
+      const fork = (id: string, parent: string) => thread(id, parent, "fork");
+      h.registry.mount(h.shells.openThreadRowsAtom(h.ref));
 
-      yield* reply(["open", "idle", "archived"], [open, agent("idle")]);
-      expect(ids()).toEqual(["listed", "open", "idle"]);
-      expect(registry.get(shells.quietThreadShellAtom(ref))?.id).toBe("open");
-      expect(registry.get(excluded)).toEqual(new Set(["archived"]));
+      yield* h.reply(["open", "idle"], [fork("open", "middle"), agent("idle")]);
+      yield* h.reply(["middle"], [fork("middle", "origin")]);
+      expect(h.ids()).toEqual(["origin", "listed", "open", "idle", "middle"]);
 
       // An earlier turn loads: only its agent is read, and the rows already here stay.
-      registry.set(source, {
-        subagents: [task("earlier"), ...registry.get(source).subagents, task("new", "running")],
-      });
-      expect(ids()).toEqual(["listed", "open", "idle"]);
-      expect(registry.get(excluded)).toEqual(new Set(["archived"]));
-      yield* reply(["earlier"], [agent("earlier")]);
-      expect(ids()).toEqual(["listed", "open", "idle", "earlier"]);
-      expect(requests.map(({ onlyThreadIds }) => onlyThreadIds)).toEqual([
-        ["open", "idle", "archived"],
+      h.registry.set(h.source, source(["earlier", "listed", "idle"]));
+      expect(h.ids()).toEqual(["origin", "listed", "open", "idle", "middle"]);
+      yield* h.reply(["earlier"], [agent("earlier")]);
+      expect(h.ids()).toEqual(["origin", "listed", "open", "idle", "middle", "earlier"]);
+      expect(h.requests.map(({ onlyThreadIds }) => onlyThreadIds)).toEqual([
+        ["open", "idle"],
+        ["middle"],
         ["earlier"],
       ]);
+    }),
+  );
+
+  it.effect("looks for an unloaded agent once every loaded one is archived", () =>
+    Effect.gen(function* () {
+      const h = yield* makeOpenThread([thread("open")], ["archived"]);
+      h.registry.mount(h.shells.openThreadRowsAtom(h.ref));
+      h.registry.mount(h.hasSubagents);
+      expect(h.registry.get(h.hasSubagents)).toBe(true);
+      yield* h.reply(["archived"], []);
+      expect(h.registry.get(h.hasSubagents)).toBe(true);
+      yield* Queue.offer(
+        h.replies,
+        Effect.succeed({ snapshotSequence: 3, threads: [agent("older")] }),
+      );
+      yield* AtomRegistry.getResult(
+        h.registry,
+        h.families.firstSubagentAtom(h.ref.environmentId, h.ref.threadId, []),
+        { suspendOnWaiting: true },
+      );
+      expect(h.registry.get(h.hasSubagents)).toBe(true);
+      expect(h.requests).toMatchObject([
+        { onlyThreadIds: ["archived"] },
+        { firstSubagentOnly: true, passedOver: [] },
+      ]);
+    }),
+  );
+
+  it.effect("takes an open thread's rows from its family when a view mounts that", () =>
+    Effect.gen(function* () {
+      const h = yield* makeOpenThread([thread("open")], ["idle"]);
+      h.registry.mount(h.hasSubagents);
+      h.families.mount(h.registry, h.ref.environmentId, h.ref.threadId);
+      h.registry.mount(h.shells.openThreadRowsAtom(h.ref));
+      yield* h.reply(["idle"], [thread("open"), agent("idle"), agent("older")]);
+      expect(h.ids()).toEqual(["open", "idle", "older"]);
+      expect(h.registry.get(h.hasSubagents)).toBe(true);
+      expect(h.requests).toEqual([{ threadId: "open", compactShell: true, compactIds: true }]);
     }),
   );
 
@@ -466,8 +540,10 @@ describe("createThreadFamilyAtoms", () => {
         }) as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "subagents">;
       const loaded = Atom.make(turn("completed"));
       const shellHas = Atom.family((_threadId: ThreadId) => Atom.make<{} | null>(null));
+      const gone = Atom.make<ReadonlySet<ThreadId>>(new Set([ThreadId.make("second")]));
       const sources = {
         subagentsSourceAtom: () => loaded,
+        excludedSubagentIdsAtom: () => gone,
         descendantSubagentsAtom: () => Atom.make<ReadonlyArray<OrchestrationV2ThreadShell>>([]),
         quietThreadShellAtom: ({ threadId }: { readonly threadId: ThreadId }) => shellHas(threadId),
         firstSubagentAtom: families.firstSubagentAtom,

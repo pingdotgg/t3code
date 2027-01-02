@@ -48,6 +48,8 @@ const EMPTY_MOUNTS: ReadonlyMap<string, MountedRows> = new Map();
 // for it would be thrown away once that snapshot lands, so it waits instead.
 const AWAITING_AUTHORITATIVE_SHELL = AsyncResult.initial<never, never>(true);
 
+const AWAITING_MOUNT = AWAITING_AUTHORITATIVE_SHELL;
+
 /** Whether a family read can decide anything yet. Only a settled read can prove a thread is gone. */
 export type ThreadFamilyRead = "pending" | "failed" | "settled";
 
@@ -87,8 +89,9 @@ export function createThreadActiveAgentCountAtom(input: {
 }
 
 /**
- * Whether a thread has agents to list. Agents of turns that are not loaded come from
- * `firstSubagentAtom`, never from the thread's family, which can hold thousands of threads.
+ * Whether a thread has agents to list. Only when the rows at hand show none does
+ * `firstSubagentAtom` look for an agent of a turn that is not loaded; the thread's family, which
+ * can hold thousands of threads, is never read for it.
  */
 export function createThreadHasSubagentsAtom(input: {
   readonly subagentsSourceAtom: (
@@ -97,6 +100,10 @@ export function createThreadHasSubagentsAtom(input: {
   readonly descendantSubagentsAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
+  /** Loaded agents whose thread is gone. */
+  readonly excludedSubagentIdsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlySet<ThreadId> | null>;
   readonly quietThreadShellAtom: (
     ref: ScopedThreadRef,
   ) => Atom.Atom<{ readonly runningSubagentCount?: number | undefined } | null>;
@@ -117,9 +124,15 @@ export function createThreadHasSubagentsAtom(input: {
       const projection = get(input.subagentsSourceAtom(ref));
       const shells = get(input.descendantSubagentsAtom(ref));
       const removedAt = get(input.removedAtAtom(environmentId));
-      const childIds = (projection?.subagents ?? []).flatMap(
-        ({ childThreadId }) => childThreadId ?? [],
-      );
+      const excludedChildIds = get(input.excludedSubagentIdsAtom(ref));
+      if (
+        hasAnyThreadSubagents({ currentThreadId: threadId, projection, shells, excludedChildIds })
+      ) {
+        return true;
+      }
+      const last = Option.getOrElse(get.self<boolean>(), () => false);
+      // The loaded turns usually answer, so they come first.
+      if (projection == null) return last;
       // Agents a read found that no longer count. Each new one starts one more read.
       const passedOver = new Set<ThreadId>();
       while (true) {
@@ -127,17 +140,6 @@ export function createThreadHasSubagentsAtom(input: {
         const state = threadFamilyRead(read);
         // A failed or waiting read still holds its last answer.
         const found = selectEnvironmentQueryData(read);
-        // A finished agent of the loaded turns that the shell lacks was archived or deleted, unless
-        // the read found it. Until a read settles, only the shell's removals prove that.
-        const excludedChildIds = new Set(
-          state === "settled" ? childIds : childIds.filter((id) => removedAt?.has(id)),
-        );
-        if (
-          hasAnyThreadSubagents({ currentThreadId: threadId, projection, shells, excludedChildIds })
-        ) {
-          return true;
-        }
-        const last = Option.getOrElse(get.self<boolean>(), () => false);
         if (found === null) return last;
         const agents = found.threads.filter(
           ({ id, lineage }) =>
@@ -294,6 +296,27 @@ export function createThreadFamilyAtoms<R, ER, E>(
     Atom.make(EMPTY_MOUNTS).pipe(Atom.keepAlive),
   );
 
+  const familyMountKey = (key: string) => `family:${key}`;
+  const openThreadMountKey = (key: string) => `open-thread:${key}`;
+  // Waits for a mount, so a view that mounts the family in the same commit makes this read
+  // unnecessary. A read that started stays, or its rows would leave until the family arrives.
+  const threadRowsAtom = Atom.family((key: string) => {
+    const [environmentId, threadId, onlyThreadIds] = JSON.parse(key) as [
+      EnvironmentId,
+      ThreadId,
+      ReadonlyArray<ThreadId>,
+    ];
+    const thread = familyKey(environmentId, threadId);
+    let started = false;
+    return Atom.make((get) => {
+      const mounts = get(mountsAtom(environmentId));
+      if (!started && mounts.has(familyMountKey(thread))) return get(familyAtom(thread));
+      if (!started && !mounts.has(openThreadMountKey(thread))) return AWAITING_MOUNT;
+      started = true;
+      return get(limitedRead(environmentId, threadId, { onlyThreadIds }));
+    }).pipe(Atom.withLabel(`environment-thread-rows:${key}`));
+  });
+
   const familyRowsAtom = Atom.family((key: string) =>
     Atom.make((get) => {
       const family = selectEnvironmentQueryData(get(familyAtom(key)));
@@ -339,7 +362,7 @@ export function createThreadFamilyAtoms<R, ER, E>(
     threadId: ThreadId,
   ): (() => void) => {
     const key = familyKey(environmentId, threadId);
-    const release = mountRows(registry, environmentId, `family:${key}`, familyRowsAtom(key));
+    const release = mountRows(registry, environmentId, familyMountKey(key), familyRowsAtom(key));
     // Mounting again after a failure retries instead of keeping the failure until reconnect.
     if (threadFamilyRead(registry.get(familyAtom(key))) === "failed") {
       refresh(registry, environmentId, threadId);
@@ -431,12 +454,15 @@ export function createThreadFamilyAtoms<R, ER, E>(
       const families =
         reads === null
           ? EMPTY_READS
-          : [...mounts.values()].flatMap(({ rows }) => {
-              const current = get(rows) ?? retained?.reads?.get(rows) ?? EMPTY_READS;
-              const valid = current.filter((read) => read.snapshotSequence >= cut);
-              reads.set(rows, valid);
-              return valid;
-            });
+          : [...mounts.values()]
+              .flatMap(({ rows }) => {
+                const current = get(rows) ?? retained?.reads?.get(rows) ?? EMPTY_READS;
+                const valid = current.filter((read) => read.snapshotSequence >= cut);
+                reads.set(rows, valid);
+                return valid;
+              })
+              // An open thread's rows can be its mounted family's.
+              .filter((read, index, all) => all.indexOf(read) === index);
       // Most shell updates move only the cursor. With the same rows, removals and families, keep
       // the merged rows so thread lists skip their rebuild.
       let merged = snapshot;
@@ -499,12 +525,26 @@ export function createThreadFamilyAtoms<R, ER, E>(
       threadId: ThreadId,
       passedOver: ReadonlyArray<ThreadId>,
     ) => limitedRead(environmentId, threadId, { firstSubagentOnly: true, passedOver }),
-    /** Only these rows, without the family. An older server returns the whole family. */
+    /**
+     * Only these rows, once `mountOpenThreadRows` holds the thread, or its family when a view has
+     * that mounted. An older server returns the whole family.
+     */
     threadRowsAtom: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
       onlyThreadIds: ReadonlyArray<ThreadId>,
-    ) => limitedRead(environmentId, threadId, { onlyThreadIds }),
+    ) => threadRowsAtom(JSON.stringify([environmentId, threadId, onlyThreadIds])),
+    mountOpenThreadRows: (
+      registry: AtomRegistry.AtomRegistry,
+      { environmentId, threadId }: ScopedThreadRef,
+      rows: MountedRows["rows"],
+    ) =>
+      mountRows(
+        registry,
+        environmentId,
+        openThreadMountKey(familyKey(environmentId, threadId)),
+        rows,
+      ),
     removedAtAtom,
     /** Atom that mounts a thread's family for as long as it has a subscriber (for `useAtomMount`). */
     mountAtom: (environmentId: EnvironmentId, threadId: ThreadId, scope = "default") =>
