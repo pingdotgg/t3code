@@ -63,6 +63,7 @@ import Animated, {
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   type ComposerDraftInsertion,
@@ -305,6 +306,7 @@ function SendActionButton(props: {
 
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
+  const formattingLocale = useFormattingLocale();
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const projects = useProjects();
@@ -982,7 +984,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     props.compactBeforeSend && !showResumeAction && queuedEdit === null
       ? props.compactBeforeSend
       : null;
-  const compactTokens = compactBeforeSend ? formatTokens(compactBeforeSend.tokens) : null;
+  const compactTokens = compactBeforeSend
+    ? formatTokens(compactBeforeSend.tokens, formattingLocale)
+    : null;
   const compactControl =
     compactBeforeSend && compactTokens !== null ? (
       <ComposerInlineControl

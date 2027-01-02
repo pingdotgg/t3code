@@ -7,6 +7,7 @@ import { formatTokens } from "@t3tools/shared/usageFormat";
 import * as Atom from "effect/reactivity/Atom";
 import { Text } from "nitro-ui-renderer";
 
+import { useFormattingLocale } from "../../i18n/messages.ts";
 import { keepFullHistoryAtom, setKeepFullHistory } from "../../state/composerDrafts.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
@@ -93,7 +94,7 @@ export function CompactBeforeSendControl(props: {
   readonly enabled: boolean;
 }) {
   const theme = useTheme();
-  const label = formatTokens(props.tokens);
+  const label = formatTokens(props.tokens, useFormattingLocale());
   const compacts = !props.keepFullHistory;
   const color = compacts ? theme.foreground : theme.muted;
   return (
