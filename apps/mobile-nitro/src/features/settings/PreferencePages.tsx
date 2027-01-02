@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
-import type { SidebarProjectGroupingMode } from "@t3tools/contracts/settings";
+import { TIMESTAMP_FORMAT_LABELS } from "@t3tools/client-runtime/clock-format";
+import {
+  HOME_PROJECT_SORT_ORDER_LABELS,
+  HomeProjectSortOrder,
+} from "@t3tools/client-runtime/state/home-project-scopes";
+import { type SidebarProjectGroupingMode, TimestampFormat } from "@t3tools/contracts/settings";
 import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
@@ -15,7 +20,15 @@ import {
 import type { ComposerEnterBehavior, FollowUpBehavior } from "../../state/preferences.logic.ts";
 import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { openCommandPalette } from "../keyboard/CommandPalette.tsx";
-import { ActionRow, ChoiceMenuRow, ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import {
+  ActionRow,
+  ChoiceMenuRow,
+  ChoiceRow,
+  Note,
+  SettingsPage,
+  ToggleRow,
+  ValueRow,
+} from "./controls.tsx";
 
 const ENTER_BEHAVIOR_OPTIONS: ReadonlyArray<{
   readonly behavior: ComposerEnterBehavior;
@@ -87,20 +100,24 @@ const GROUPING_OPTIONS: ReadonlyArray<{
 }> = [
   {
     mode: "repository",
-    title: msg("Group by repository"),
+    title: msg("Repository"),
     description: msg("Matching repositories appear as one project."),
   },
   {
     mode: "repository_path",
-    title: msg("Group by repository path"),
+    title: msg("Repository path"),
     description: msg("Keep monorepo paths separate."),
   },
   {
     mode: "separate",
-    title: msg("Keep separate"),
+    title: msg("Separate"),
     description: msg("Show every workspace as its own project."),
   },
 ];
+
+/** A client enum's choices for a menu row. */
+const choices = <Id extends string>(ids: ReadonlyArray<Id>, labels: Readonly<Record<Id, string>>) =>
+  ids.map((id) => ({ id, title: labels[id] }));
 
 export function GeneralScreen() {
   const m = useMessages();
@@ -108,33 +125,64 @@ export function GeneralScreen() {
   const preferences = useAtomValue(preferencesAtom);
   return (
     <SettingsPage>
-      <GroupedSection>
-        <GroupedRow
-          icon="globe"
-          title={m(msg("Language"))}
-          detail={
+      <GroupedSection separated>
+        <ValueRow
+          label={m(msg("Language"))}
+          value={
             SUPPORTED_LOCALES.includes(preferences.language)
               ? nativeLanguageName(preferences.language)
               : m(msg("System default"))
           }
-          chevron
+          chevron="right"
           onPress={() => navigation.navigate("Language")}
         />
+        <ChoiceMenuRow
+          label={m(msg("Time format"))}
+          options={choices(TimestampFormat.literals, TIMESTAMP_FORMAT_LABELS)}
+          selected={preferences.timestampFormat}
+          onSelect={(timestampFormat) => void savePreferences({ timestampFormat })}
+        />
       </GroupedSection>
-      <GroupedSection footer={m(msg("Used by Settings → Projects."))}>
+      <GroupedSection separated title={m(msg("Projects"))}>
         <ChoiceMenuRow
           label={m(msg("Project grouping"))}
           options={GROUPING_OPTIONS.map(({ mode, ...option }) => ({ id: mode, ...option }))}
           selected={preferences.projectGroupingMode}
           onSelect={(projectGroupingMode) => void savePreferences({ projectGroupingMode })}
         />
+        <ChoiceMenuRow
+          label={m(msg("Project order"))}
+          options={choices(HomeProjectSortOrder.literals, HOME_PROJECT_SORT_ORDER_LABELS)}
+          selected={preferences.projectSortOrder}
+          onSelect={(projectSortOrder) => void savePreferences({ projectSortOrder })}
+        />
+      </GroupedSection>
+      <GroupedSection separated title={m(msg("Confirmations"))}>
+        <ToggleRow
+          title={m(msg("Unpin thread"))}
+          value={preferences.confirmThreadUnpin}
+          onChange={(confirmThreadUnpin) => void savePreferences({ confirmThreadUnpin })}
+        />
+        <ToggleRow
+          title={m(msg("Archive thread"))}
+          value={preferences.confirmThreadArchive}
+          onChange={(confirmThreadArchive) => void savePreferences({ confirmThreadArchive })}
+        />
+        <ToggleRow
+          title={m(msg("Delete thread"))}
+          value={preferences.confirmThreadDelete}
+          onChange={(confirmThreadDelete) => void savePreferences({ confirmThreadDelete })}
+        />
+        <ToggleRow
+          title={m(msg("Close terminal"))}
+          value={preferences.confirmTerminalClose}
+          onChange={(confirmTerminalClose) => void savePreferences({ confirmTerminalClose })}
+        />
       </GroupedSection>
       <GroupedSection
         title={m(msg("Sidebar"))}
         footer={m(
-          msg(
-            "Fold working and monitoring threads into a Working section. They return to the top of the list when they need you. While this is on, active threads are ordered by time and cannot be moved.",
-          ),
+          msg("Folds running threads away until they need you. Active threads can’t be moved."),
         )}
       >
         <ToggleRow
@@ -149,7 +197,7 @@ export function GeneralScreen() {
         )}
       >
         <ToggleRow
-          title={m(msg("Boring sidebar (group by project)"))}
+          title={m(msg("Boring sidebar"))}
           value={preferences.boringSidebarEnabled}
           onChange={(boringSidebarEnabled) => void savePreferences({ boringSidebarEnabled })}
         />
@@ -157,7 +205,6 @@ export function GeneralScreen() {
       <GroupedSection title={m(msg("New threads"))}>
         <ToggleRow
           title={m(msg("Use last project"))}
-          description={m(msg("Start new threads in the last project you used on this device."))}
           value={preferences.useLastProjectForNewThreads}
           onChange={(useLastProjectForNewThreads) =>
             void savePreferences({ useLastProjectForNewThreads })
@@ -178,7 +225,7 @@ export function LanguageScreen() {
   ];
   return (
     <SettingsPage>
-      <GroupedSection>
+      <GroupedSection separated>
         {options.map((option) => (
           <ChoiceRow
             key={option.language}

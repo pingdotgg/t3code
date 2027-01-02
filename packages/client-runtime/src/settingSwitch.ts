@@ -151,19 +151,21 @@ function targetLabel(
 }
 
 /** One setting on every target of a page, for the shared switch row. */
-export const settingSwitchTargets = (
-  targets: ReadonlyArray<SettingTarget>,
+export const settingSwitchTargets = <Target extends SettingTarget>(
+  targets: ReadonlyArray<Target>,
   change: SettingChange,
   isOn: (settings: ServerSettings) => boolean,
   access: SettingAccess,
   resolve: M,
+  /** Why a target can't turn it on although the setting can change, such as by its policy. */
+  denied?: (target: Target) => string | undefined,
 ): ReadonlyArray<SwitchTarget<{ readonly label: string }>> =>
   targets.map((target) => {
     const blocked = blockedReason(target, change, access, resolve);
     return {
       environment: { label: targetLabel(target, targets, access.checkouts) },
       on: isOn(target.settings),
-      blocked: { on: blocked, off: blocked },
+      blocked: { on: blocked ?? denied?.(target) ?? null, off: blocked },
     };
   });
 
