@@ -21,6 +21,20 @@ describe("ScheduledTaskSchedule", () => {
       expect(() => decodeUpsertSchedule({ type: "once", runAt })).toThrow();
     }
   });
+
+  it("accepts whitespace around path separators", () => {
+    expect(
+      decodeUpsertSchedule({
+        type: "webhook",
+        filters: [{ path: "body. action", op: "exists" }],
+        dedupe: { replayKey: "{{body. id}}" },
+      }),
+    ).toEqual({
+      type: "webhook",
+      filters: [{ path: "body. action", op: "exists" }],
+      dedupe: { replayKey: "{{body. id}}" },
+    });
+  });
 });
 
 it.each(["literal", "{{body.bad", "{{unknown.field}}"])(

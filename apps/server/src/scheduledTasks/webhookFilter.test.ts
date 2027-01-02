@@ -52,4 +52,16 @@ describe("findFailedWebhookFilter", () => {
       ),
     );
   });
+
+  it("trims whitespace around path separators", () => {
+    assert.isNull(
+      findFailedWebhookFilter(
+        [
+          { path: "body. action", op: "equals", value: "created" },
+          { path: "body. issue.labels[].name", op: "exists" },
+        ],
+        issueComment,
+      ),
+    );
+  });
 });

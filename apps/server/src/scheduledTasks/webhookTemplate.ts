@@ -54,6 +54,16 @@ const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhoo
 // The string constructor drops one leading "?", which in bare query or form text is data.
 const parseParams = (text: string) => new URLSearchParams(`?${text}`);
 
+const lookupFlatParameter = (
+  text: string,
+  expression: string,
+  root: string,
+  segments: ReadonlyArray<string>,
+) => {
+  const params = parseParams(text);
+  return params.get(expression.slice(root.length + 1)) ?? params.get(segments.join("."));
+};
+
 // Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
 function paramsObject(params: URLSearchParams): Record<string, string> {
   const first = new Map<string, string>();
@@ -95,9 +105,13 @@ function parseBody(request: WebhookRequest): unknown {
 
 const WILDCARD = /^(.*)\[\]$/;
 
+/** Normalize whitespace around path separators while preserving spaces in key names. */
+const splitWebhookExpression = (expression: string): string[] =>
+  expression.split(".").map((segment, index) => (index === 0 ? segment : segment.trim()));
+
 /** Whether the resolver fans `expression` out over an array, so it may return a list. */
 export function hasWebhookWildcard(expression: string): boolean {
-  return expression.split(".").some((segment) => WILDCARD.test(segment));
+  return splitWebhookExpression(expression).some((segment) => WILDCARD.test(segment));
 }
 
 /**
@@ -159,7 +173,7 @@ export function webhookExpressionResolver(
   const parsedBody = () => (body ??= { parsed: parseBody(request) }).parsed;
 
   return (expression) => {
-    const [root, ...segments] = expression.split(".");
+    const [root, ...segments] = splitWebhookExpression(expression);
     switch (root) {
       case "request":
         return segments.length === 0 ? formatWebhookRequest(request) : undefined;
@@ -167,7 +181,7 @@ export function webhookExpressionResolver(
         if (segments.length === 0) return request.bodyText;
         // Form field names are flat, so a dotted or `[]` name is one field, as in `query`.
         if (isFormBody(request))
-          return parseParams(request.bodyText).get(segments.join(".")) ?? undefined;
+          return lookupFlatParameter(request.bodyText, expression, root, segments) ?? undefined;
         return lookup(parsedBody(), segments);
       case "headers": {
         if (segments.length === 0) return redactHeaders(request.headers);
@@ -178,7 +192,7 @@ export function webhookExpressionResolver(
         if (segments.length === 0) {
           return paramsObject(parseParams(redactQuery(request.query)));
         }
-        return parseParams(request.query).get(segments.join(".")) ?? undefined;
+        return lookupFlatParameter(request.query, expression, root, segments) ?? undefined;
       }
       default:
         return undefined;

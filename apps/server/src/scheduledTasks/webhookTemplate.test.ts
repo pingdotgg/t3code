@@ -70,6 +70,21 @@ describe("renderWebhookPrompt", () => {
     }
   });
 
+  it("trims whitespace around separators while preserving spaces in key names", () => {
+    const rendered = renderWebhookPrompt(
+      "{{body. action}} {{body.pull request.id}} {{query.pull request}}",
+      {
+        ...githubPullRequest,
+        query: "pull+request=42",
+        bodyText: JSON.stringify({ action: "opened", "pull request": { id: 7 } }),
+      },
+      "id",
+      true,
+    );
+    assert.equal(rendered.prompt, "opened 7 42");
+    assert.deepEqual(rendered.missing, []);
+  });
+
   it("counts an empty list as missing in a dedupe key but prints it in a prompt", () => {
     // GitHub sends a push without commits for every deleted branch.
     const request = { ...githubPullRequest, bodyText: JSON.stringify({ commits: [] }) };
@@ -113,18 +128,19 @@ describe("renderWebhookPrompt", () => {
 
   it("addresses form-encoded bodies and leaves other bodies to {{body}}", () => {
     const form = renderWebhookPrompt(
-      "{{body.event.type}} by {{body.user_name}}",
+      "{{body.event.type}} by {{body.user_name}} ({{body.No. of guests}} / {{query.No. of guests}})",
       {
         ...githubPullRequest,
+        query: "No.+of+guests=4",
         headers: { "content-type": "application/x-www-form-urlencoded" },
-        bodyText: "event.type=deploy+prod&user_name=alice",
+        bodyText: "event.type=deploy+prod&user_name=alice&No.+of+guests=4",
       },
       "id",
     );
     assert.deepEqual(form.missing, []);
     assert.equal(
       form.prompt,
-      `<webhook-data-id>deploy prod</webhook-data-id> by <webhook-data-id>alice</webhook-data-id>${NOTE}`,
+      `<webhook-data-id>deploy prod</webhook-data-id> by <webhook-data-id>alice</webhook-data-id> (<webhook-data-id>4</webhook-data-id> / <webhook-data-id>4</webhook-data-id>)${NOTE}`,
     );
 
     const plain = renderWebhookPrompt(
