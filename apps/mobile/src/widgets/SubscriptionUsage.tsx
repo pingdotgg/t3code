@@ -3,6 +3,7 @@ import {
   accessibilityElement,
   accessibilityLabel,
   containerBackground,
+  dynamicTypeSize,
   environment,
   fixedSize,
   font,
@@ -78,7 +79,7 @@ function SubscriptionUsage(
     // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
     { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
   ];
-  const columns = providers.map((provider) => {
+  const usage = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
       widgetEnvironment.configuration?.[
@@ -87,6 +88,26 @@ function SubscriptionUsage(
     const windows = stale
       ? []
       : provider.windows.filter((window) => period === "auto" || window.kind === period);
+    const detail = stale
+      ? text.refresh
+      : period !== "auto" && windows.length === 0 && provider.windows.length > 0
+        ? period === "session"
+          ? text.noSessionLimit
+          : text.noWeeklyLimit
+        : provider.detail;
+    const hiddenCount =
+      (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
+    return { provider, stale, period, windows, detail, hiddenCount };
+  });
+  // One column's detail line reserves the row in both, so the bars stay aligned.
+  // Only the medium widget is too short to keep the row when it is blank.
+  const showDetail =
+    family !== "systemMedium" || usage.some(({ detail }) => detail !== text.subscriptionRemaining);
+  // The medium widget cannot grow with its text, so cap the size at what still fits.
+  const crowded = usage.some(
+    ({ windows, hiddenCount }) => windows.length >= limit && (showDetail || hiddenCount > 0),
+  );
+  const columns = usage.map(({ provider, stale, period, windows, detail, hiddenCount }) => {
     const tightest = windows.reduce<(typeof windows)[number] | undefined>(
       (result, window) => (!result || window.remaining < result.remaining ? window : result),
       undefined,
@@ -108,15 +129,6 @@ function SubscriptionUsage(
                 ...windows.filter((window) => !compactWindows.includes(window)),
               ].slice(0, limit)
             : windows.slice(0, limit);
-    const detail = stale
-      ? text.refresh
-      : period !== "auto" && windows.length === 0 && provider.windows.length > 0
-        ? period === "session"
-          ? text.noSessionLimit
-          : text.noWeeklyLimit
-        : provider.detail;
-    const hiddenCount =
-      (period === "auto" ? (provider.totalWindows ?? windows.length) : windows.length) - limit;
     const barModifiers = [
       progressViewStyle("linear"),
       frame({ height: 4 }),
@@ -196,7 +208,7 @@ function SubscriptionUsage(
         >
           {provider.name}
         </Text>
-        {!compact || shown.length === 0 ? (
+        {showDetail && (!compact || shown.length === 0) ? (
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
@@ -275,6 +287,9 @@ function SubscriptionUsage(
       spacing={accessory || dense ? 2 : 6}
       modifiers={[
         ...(props.url ? [widgetURL(props.url)] : []),
+        ...(family === "systemMedium"
+          ? [dynamicTypeSize({ max: crowded ? "large" : "xxxLarge" })]
+          : []),
         ...(palette
           ? [
               containerBackground(palette.background, "widget"),
@@ -296,7 +311,7 @@ function SubscriptionUsage(
           {columns}
         </HStack>
       )}
-      {!accessory ? <Spacer /> : null}
+      {!accessory ? <Spacer minLength={0} /> : null}
       {!accessory ? (
         <Text
           modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}

@@ -122,6 +122,17 @@ struct SubscriptionUsageWidget: Widget {
   }
 }
 
+private struct ProviderUsage: Identifiable {
+  let provider: SubscriptionUsageProvider
+  let stale: Bool
+  let period: UsagePeriodOption
+  let windows: [SubscriptionUsageWindow]
+  let detail: String
+  let hiddenCount: Int
+
+  var id: SubscriptionUsageProvider.ID { provider.id }
+}
+
 private struct SubscriptionUsageWidgetView: View {
   @Environment(\.widgetFamily) private var family
   @Environment(\.colorScheme) private var colorScheme
@@ -187,6 +198,42 @@ private struct SubscriptionUsageWidgetView: View {
     let deepLinkURL = props?.url.flatMap(URL.init(string:))
       ?? URL(string: "\(WidgetAppGroup.urlScheme)://settings/usage?tab=limits")
 
+    let usage = providers.map { provider in
+      let stale = !provider.windows.isEmpty && provider.expiresAt > 0 && nowMs >= provider.expiresAt
+      let period = provider.name == "Claude"
+        ? entry.configuration.claudePeriod
+        : entry.configuration.codexPeriod
+      let windows = stale
+        ? []
+        : provider.windows.filter { period == .auto || $0.kind == period.rawValue }
+      let detail: String = {
+        if stale { return refreshText }
+        if period != .auto && windows.isEmpty && !provider.windows.isEmpty {
+          return period == .session ? noSessionText : noWeeklyText
+        }
+        return provider.detail
+      }()
+      let total = period == .auto ? (provider.totalWindows ?? windows.count) : windows.count
+      return ProviderUsage(
+        provider: provider,
+        stale: stale,
+        period: period,
+        windows: windows,
+        detail: detail,
+        hiddenCount: total - limit
+      )
+    }
+    // One column's detail line reserves the row in both, so the bars stay aligned.
+    // Only the medium widget is too short to keep the row when it is blank.
+    let showDetail =
+      family != .systemMedium || usage.contains { $0.detail != subscriptionRemainingText }
+    // The medium widget cannot grow with its text, so cap the size at what still fits.
+    let crowded = usage.contains {
+      $0.windows.count >= limit && (showDetail || $0.hiddenCount > 0)
+    }
+    let maxTextSize: DynamicTypeSize =
+      family != .systemMedium ? .accessibility5 : crowded ? .large : .xxxLarge
+
     let content = VStack(alignment: .leading, spacing: accessory || dense ? 2 : 6) {
       if providers.isEmpty {
         Text(noLimitsText)
@@ -194,10 +241,10 @@ private struct SubscriptionUsageWidgetView: View {
           .foregroundStyle(secondaryColor)
       } else if compact {
         VStack(alignment: .leading, spacing: accessory || dense ? 4 : 8) {
-          ForEach(providers) { provider in
+          ForEach(usage) { usage in
             providerColumn(
-              provider: provider,
-              nowMs: nowMs,
+              usage: usage,
+              showDetail: showDetail,
               accessory: accessory,
               compact: compact,
               dense: dense,
@@ -206,9 +253,6 @@ private struct SubscriptionUsageWidgetView: View {
               primaryColor: primaryColor,
               secondaryColor: secondaryColor,
               dangerColor: dangerColor,
-              refreshText: refreshText,
-              noSessionText: noSessionText,
-              noWeeklyText: noWeeklyText,
               subscriptionRemainingText: subscriptionRemainingText,
               percentLeftTemplate: percentLeftTemplate,
               notApplicableText: notApplicableText,
@@ -219,10 +263,10 @@ private struct SubscriptionUsageWidgetView: View {
         }
       } else {
         HStack(alignment: .top, spacing: 16) {
-          ForEach(providers) { provider in
+          ForEach(usage) { usage in
             providerColumn(
-              provider: provider,
-              nowMs: nowMs,
+              usage: usage,
+              showDetail: showDetail,
               accessory: accessory,
               compact: compact,
               dense: dense,
@@ -231,9 +275,6 @@ private struct SubscriptionUsageWidgetView: View {
               primaryColor: primaryColor,
               secondaryColor: secondaryColor,
               dangerColor: dangerColor,
-              refreshText: refreshText,
-              noSessionText: noSessionText,
-              noWeeklyText: noWeeklyText,
               subscriptionRemainingText: subscriptionRemainingText,
               percentLeftTemplate: percentLeftTemplate,
               notApplicableText: notApplicableText,
@@ -252,6 +293,7 @@ private struct SubscriptionUsageWidgetView: View {
           .lineLimit(1)
       }
     }
+    .dynamicTypeSize(...maxTextSize)
     .widgetURL(deepLinkURL)
 
     if let palette {
@@ -275,8 +317,8 @@ private struct SubscriptionUsageWidgetView: View {
 
   @ViewBuilder
   private func providerColumn(
-    provider: SubscriptionUsageProvider,
-    nowMs: Double,
+    usage: ProviderUsage,
+    showDetail: Bool,
     accessory: Bool,
     compact: Bool,
     dense: Bool,
@@ -285,22 +327,17 @@ private struct SubscriptionUsageWidgetView: View {
     primaryColor: Color,
     secondaryColor: Color,
     dangerColor: Color,
-    refreshText: String,
-    noSessionText: String,
-    noWeeklyText: String,
     subscriptionRemainingText: String,
     percentLeftTemplate: String,
     notApplicableText: String,
     openAppText: String,
     moreInApp: [String: String]
   ) -> some View {
-    let stale = !provider.windows.isEmpty && provider.expiresAt > 0 && nowMs >= provider.expiresAt
-    let period = provider.name == "Claude"
-      ? entry.configuration.claudePeriod
-      : entry.configuration.codexPeriod
-    let filtered = stale
-      ? []
-      : provider.windows.filter { period == .auto || $0.kind == period.rawValue }
+    let provider = usage.provider
+    let stale = usage.stale
+    let period = usage.period
+    let filtered = usage.windows
+    let detail = usage.detail
     let tightest = filtered.min(by: { $0.remaining < $1.remaining })
     let compactWindows = [
       filtered.first(where: { $0.kind == "session" }),
@@ -321,16 +358,6 @@ private struct SubscriptionUsageWidgetView: View {
       return Array(filtered.prefix(limit))
     }()
 
-    let detail: String = {
-      if stale { return refreshText }
-      if period != .auto && filtered.isEmpty && !provider.windows.isEmpty {
-        return period == .session ? noSessionText : noWeeklyText
-      }
-      return provider.detail
-    }()
-
-    let total = period == .auto ? (provider.totalWindows ?? filtered.count) : filtered.count
-    let hiddenCount = total - limit
     let barTint: Color = provider.name == "Claude" ? Color(hex: "#d97757") : Color(hex: "#8e8e93")
 
     if accessory {
@@ -364,7 +391,7 @@ private struct SubscriptionUsageWidgetView: View {
           .lineLimit(1)
           .foregroundStyle(primaryColor)
 
-        if !compact || shown.isEmpty {
+        if showDetail && (!compact || shown.isEmpty) {
           Text(detail == subscriptionRemainingText ? " " : detail)
             .font(.caption2)
             .foregroundStyle(secondaryColor)
@@ -409,8 +436,8 @@ private struct SubscriptionUsageWidgetView: View {
           }
         }
 
-        if !compact && !stale && hiddenCount > 0 {
-          Text(moreInApp[String(hiddenCount)] ?? "\(hiddenCount) more in T3")
+        if !compact && !stale && usage.hiddenCount > 0 {
+          Text(moreInApp[String(usage.hiddenCount)] ?? "\(usage.hiddenCount) more in T3")
             .font(.caption2)
             .foregroundStyle(secondaryColor)
             .lineLimit(1)
