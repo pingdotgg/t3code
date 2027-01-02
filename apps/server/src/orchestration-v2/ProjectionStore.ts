@@ -7973,6 +7973,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     };
 
     const unusedLimitRecoveryPaths = sql.literal(unusedThreadPaths(LimitRecoveryThread.fields));
+    // Resuming decodes every run and error of the thread, so one damaged row refuses it.
+    const hasDamagedHistory = (alias: string) => {
+      const threadId = sql.literal(`${alias}.thread_id`);
+      return sql`(
+        EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_runs damaged
+          WHERE damaged.thread_id = ${threadId} AND NOT json_valid(damaged.payload_json)
+        ) OR EXISTS (
+          SELECT 1 FROM orchestration_v2_projection_turn_items damaged
+          WHERE damaged.thread_id = ${threadId} AND damaged.type = 'error'
+            AND NOT json_valid(damaged.payload_json)
+        )
+      )`;
+    };
     const damagedHistoryLogged = new Set<string>();
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
@@ -8009,17 +8023,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ELSE 0
             END AS refusals,
             ${standingReset("r")} AS standing_reset_at,
-            -- Resuming decodes every run and error of the thread, so one damaged row refuses it.
-            (
-              EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_runs damaged
-                WHERE damaged.thread_id = t.thread_id AND NOT json_valid(damaged.payload_json)
-              ) OR EXISTS (
-                SELECT 1 FROM orchestration_v2_projection_turn_items damaged
-                WHERE damaged.thread_id = t.thread_id AND damaged.type = 'error'
-                  AND NOT json_valid(damaged.payload_json)
-              )
-            ) AS damaged_history,
+            ${hasDamagedHistory("t")} AS damaged_history,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -8269,7 +8273,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE failure.thread_id IN (
               SELECT queued.thread_id FROM (${recoveryRuns}) AS queued
               WHERE queued.status = 'queued'
-                AND json_extract(queued.payload_json, '$.queueHeld') IS NOT 1
+                AND CASE WHEN json_valid(queued.payload_json) THEN
+                  json_extract(queued.payload_json, '$.queueHeld') IS NOT 1
+                  ELSE 0 END
+                AND NOT ${hasDamagedHistory("queued")}
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_runs AS active
                   WHERE active.thread_id = queued.thread_id
@@ -8287,7 +8294,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE ended.thread_id = failure.thread_id AND ended.status <> 'queued'
                 AND NOT (
                   ended.status = 'cancelled'
-                  AND json_extract(ended.payload_json, '$.startedAt') IS NULL
+                  AND CASE WHEN json_valid(ended.payload_json) THEN
+                    json_extract(ended.payload_json, '$.startedAt') IS NULL
+                    ELSE 0 END
                 )
               ORDER BY ended.completed_at IS NULL DESC, ended.completed_at DESC,
                 ended.ordinal DESC, ended.run_id DESC

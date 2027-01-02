@@ -1353,6 +1353,8 @@ describe("a message queued behind a turn that ends on a usage limit", () => {
           yield* settledTexts(starts[1]);
         }
         assert.deepEqual(yield* texts, [...starts[1]]);
+        // A run can leave the queue without reaching its provider.
+        assert.lengthOf(turns, 2 + starts[1].length);
       }).pipe(Effect.provide(layerTest));
     }),
   );

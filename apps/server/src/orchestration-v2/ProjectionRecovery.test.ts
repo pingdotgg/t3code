@@ -456,6 +456,18 @@ it.effect("startup keeps other usage limits when one limited thread cannot be de
       resumable.map((thread) => thread.id),
       [unreadable],
     );
+    yield* createRun(unreadable, "queued", { ordinal: 3 });
+    const damagedQueued = yield* createRun(malformed, "queued", { ordinal: 3 });
+    yield* createRun(malformedError, "queued", { ordinal: 3 });
+    yield* createRun(readable, "queued", { ordinal: 3 });
+    yield* sql`
+      UPDATE orchestration_v2_projection_runs SET payload_json = '{'
+      WHERE run_id = ${damagedQueued}
+    `;
+    const limitedQueues = yield* projections.getLimitedQueues(
+      DateTime.makeUnsafe("2099-01-02T00:00:00.000Z"),
+    );
+    assert.deepEqual(limitedQueues, { threadIds: [unreadable], wakeAt: null });
     yield* sql`
       UPDATE orchestration_v2_projection_threads
       SET payload_json = json_set(payload_json, '$.settledOverride', 'from-a-newer-build')
