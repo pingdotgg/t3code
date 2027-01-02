@@ -172,6 +172,7 @@ const make = Effect.gen(function* () {
     }
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
+    const gatewayUpstreams = new Map<string, McpHttpTransport>();
     const servers: Array<ResolvedMcpServer> = [];
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
@@ -185,6 +186,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       routed.add(server.name);
+      gatewayUpstreams.set(server.name, upstream.transport);
       servers.push({
         name: server.name,
         transport: {
@@ -220,7 +222,10 @@ const make = Effect.gen(function* () {
         ? Deferred.succeed(displaced.previous.revoked, undefined)
         : revoke(displaced.previous);
     }
-    return agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers);
+    return {
+      ...agentTools(servers, input.tools.disabledSkills, input.tools.disabledAgentMcpServers),
+      ...(gatewayUpstreams.size > 0 && { gatewayUpstreams }),
+    };
   });
 
   const signInTarget = Effect.fn("McpGateway.signInTarget")(function* (
