@@ -284,10 +284,8 @@ internal class TableSegment(
             val start = cell.getSpanStart(span)
             val end = cell.getSpanEnd(span)
             spanPaint.set(paint)
-            if (start < end) {
-              for (metric in cell.getSpans(start, start + 1, MetricAffectingSpan::class.java)) {
-                if (metric !is ReplacementSpan) metric.updateMeasureState(spanPaint)
-              }
+            if (start < end) for (metric in cell.getSpans(start, start + 1, MetricAffectingSpan::class.java)) {
+              if (metric !is ReplacementSpan) metric.updateMeasureState(spanPaint)
             }
             unbreakableWidth = max(unbreakableWidth, span.getSize(spanPaint, cell, start, end, null))
           }
@@ -747,11 +745,11 @@ private class TableGridView(context: Context) : View(context) {
       for (column in shown.columnWidths.indices) {
         val cell = shown.cells[row][column]
         if (cell != null) {
-          val columnWidth = shown.columnWidths[column]
-          val rowHeight = shown.rowHeights[row]
+          val dx = x + half + shown.padH
+          val dy = y + half + shown.padV
           val saved = canvas.save()
-          canvas.clipRect(x + half, y + half, x + columnWidth + half, y + rowHeight + half)
-          canvas.translate(x + half + shown.padH, y + half + shown.padV)
+          canvas.clipRect(x + half, y + half, x + shown.columnWidths[column] + half, y + shown.rowHeights[row] + half)
+          canvas.translate(dx, dy)
           cell.draw(canvas)
           canvas.restoreToCount(saved)
         }
