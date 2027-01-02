@@ -913,7 +913,9 @@ export const make = Effect.gen(function* () {
         const waitsForCooldown = cooldownRunIds.has(run.id);
         if (waitsForCooldown && continueAfterRestart) continue;
         if (
-          (bufferedMessageIds.has(run.userMessageId) && !waitsForCooldown) ||
+          (run.queueHeld !== true &&
+            bufferedMessageIds.has(run.userMessageId) &&
+            !waitsForCooldown) ||
           (stepWaits.includes(run) && (yield* belongsToStep(run)))
         ) {
           runs.push(run);

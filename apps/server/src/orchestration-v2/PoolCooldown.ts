@@ -14,7 +14,8 @@ import * as DateTime from "effect/DateTime";
 const POOL_COOLDOWN_BACKOFF_SECONDS = [15, 30, 60] as const;
 const POOL_COOLDOWN_EXHAUSTED =
   /\b(?:auth_unavailable|no auth available|all (?:credentials|routes|accounts)\b[^.\r\n]*\bcooling down)\b/i;
-const POOL_COOLDOWN_REASON = /\b(?:cool(?:ing)?[- ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)\b/i;
+const POOL_COOLDOWN_REASON =
+  /\b(?:cool(?:ing)?[-_ ]?down|quota|rate[-_ ]?limit(?:ed|ing)?)(?:$|[^a-z0-9]|_)/i;
 
 function isExplicitPoolCooldownFailure(
   failure: ReturnType<typeof latestRootProviderFailure>,
@@ -73,8 +74,9 @@ export function poolCooldownBackoffUntil(
 }
 
 /**
- * Whether a queued run is an automatic notification that arrived after `latest` failed with a pool
- * cooldown. It waits for the cooldown, not for a person, so the failure must not hold it.
+ * Whether an unheld queued run is an automatic notification waiting on `latest`'s provider
+ * after a pool cooldown. It waits for the cooldown, not for a person, so the failure must not
+ * hold it and a restart must not drop it.
  */
 export function waitsOutPoolCooldown(
   run: OrchestrationV2Run,
@@ -86,8 +88,7 @@ export function waitsOutPoolCooldown(
     run.queueHeld !== true &&
     isAutomaticNotificationPrompt(message) &&
     latest !== null &&
-    latest.completedAt !== null &&
-    DateTime.isGreaterThan(run.requestedAt, latest.completedAt) &&
+    run.providerInstanceId === latest.providerInstanceId &&
     isExplicitPoolCooldownFailure(latestRootProviderFailure(latest, turnItems))
   );
 }

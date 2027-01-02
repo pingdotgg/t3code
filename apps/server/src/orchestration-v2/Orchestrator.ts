@@ -11021,9 +11021,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
     const incomingMessage = { ...command, delegatedCompletion };
+    const priorQueueRun =
+      activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
     const cooldownUntil =
-      activeRun === undefined &&
-      limitedRun === undefined &&
+      priorQueueRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
       pendingMergeBackTransfers.length === 0 &&
       isAutomaticNotificationPrompt(incomingMessage)
@@ -11035,13 +11036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         : undefined;
     const cooldownRun = cooldownUntil === undefined ? undefined : (latestRun ?? undefined);
-    const queueBehindRun =
-      activeRun ??
-      worktreeMissingRun ??
-      steerFollowUpSource ??
-      deferredRun ??
-      limitedRun ??
-      cooldownRun;
+    const queueBehindRun = priorQueueRun ?? cooldownRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -11099,9 +11094,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     if (shouldQueue) {
-      if (cooldownUntil !== undefined) {
-        yield* startQueueAfterCooldown(command.threadId, cooldownUntil);
-      }
       if (pendingMergeBackTransfers.length > 0) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -11110,7 +11102,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (notification?.source.kind === "monitor") {
-        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
+        const combined = combineQueuedCheckNotice(
+          queueBehindRun === cooldownRun
+            ? { ...projection, runs: projection.runs.filter((run) => run.queueHeld !== true) }
+            : projection,
+          { text: dispatchText, notification },
+        );
         if (
           combined &&
           expandAssistantCitationsForProvider(combined.text).length <=
@@ -11128,6 +11125,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: { ...combined, updatedAt: now },
           });
+          if (cooldownUntil !== undefined) {
+            yield* startQueueAfterCooldown(command.threadId, cooldownUntil);
+          }
           return;
         }
       }
@@ -11501,6 +11501,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: queuedRunStop.reason,
           now,
         });
+      }
+      if (cooldownUntil !== undefined) {
+        yield* startQueueAfterCooldown(command.threadId, cooldownUntil);
       }
       return;
     }

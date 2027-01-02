@@ -610,6 +610,21 @@ describe("Spec: Queue and Holds", () => {
     class: "provider_error" as const,
     code: "api_error_503",
   };
+  const poolCooldownCode503 = {
+    message:
+      'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available (reasons: quota_exceeded, rate_limit_error)"}}',
+    class: "provider_error" as const,
+    code: "api_error_503",
+  };
+  const monitorWake = {
+    createdBy: "agent" as const,
+    creationSource: "server" as const,
+    notification: {
+      source: { kind: "monitor" as const },
+      outcome: "updated" as const,
+      summary: "Checks failed",
+    },
+  };
 
   it.effect("[#66166] backs off background wakes after a 503 pool cooldown, then delivers", () => {
     const story = Story.make({
@@ -619,26 +634,34 @@ describe("Spec: Queue and Holds", () => {
     });
     const t1 = Thread.ref("pool-cooldown-backoff");
     const plain = Thread.ref("plain-503");
+    const bareAuth = Thread.ref("bare-auth-503");
     return story(
       Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "wake-1", backgroundWake)),
+      Story.when(Thread.queue(t1, "wake-1", monitorWake)),
+      Story.when(Thread.queue(t1, "wake-2", monitorWake)),
       Story.emit(Provider.turnFailed(t1, poolCooldown503)),
       Story.advance("14 seconds"),
-      Story.runs(t1, ["failed", "queued"]),
+      Story.runs(t1, ["failed", "queued", "queued"]),
       Story.advance("1 second"),
       Story.turnStarts(t1, "wake-1"),
-      Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-
-      // The second failure in a row waits longer, also for a lone wake that arrives during the wait.
-      Story.advance("1 second"),
-      Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
-      Story.advance("28 seconds"),
+      // Second consecutive 503 (with underscore error codes) keeps already-queued wake-2 unheld for 30 s.
+      Story.emit(Provider.turnFailed(t1, poolCooldownCode503)),
+      Story.advance("29 seconds"),
       Story.runs(t1, ["failed", "failed", "queued"]),
       Story.advance("1 second"),
       Story.turnStarts(t1, "wake-2"),
-      Story.emit(Provider.turnCompleted(t1)),
+      Story.emit(Provider.turnFailed(t1, poolCooldownCode503)),
+
+      // Third consecutive 503 caps at 60 s, also for a lone wake arriving during the cooldown.
+      Story.advance("1 second"),
       Story.when(Thread.queue(t1, "wake-3", backgroundWake)),
+      Story.advance("58 seconds"),
+      Story.runs(t1, ["failed", "failed", "failed", "queued"]),
+      Story.advance("1 second"),
       Story.turnStarts(t1, "wake-3"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.when(Thread.queue(t1, "wake-4", backgroundWake)),
+      Story.turnStarts(t1, "wake-4"),
       Story.emit(Provider.turnCompleted(t1)),
 
       // A 503 that names no cooldown does not delay the next wake.
@@ -652,6 +675,19 @@ describe("Spec: Queue and Holds", () => {
       Story.when(Thread.queue(plain, "wake-now", backgroundWake)),
       Story.turnStarts(plain, "wake-now"),
       Story.emit(Provider.turnCompleted(plain)),
+
+      // Bare auth_unavailable without a cooldown/quota/rate-limit reason does not delay either.
+      Story.runningTurn(bareAuth, "active"),
+      Story.emit(
+        Provider.turnFailed(bareAuth, {
+          ...poolCooldown503,
+          message:
+            'API Error: 503 {"error":{"type":"auth_unavailable","message":"no auth available"}}',
+        }),
+      ),
+      Story.when(Thread.queue(bareAuth, "wake-bare", backgroundWake)),
+      Story.turnStarts(bareAuth, "wake-bare"),
+      Story.emit(Provider.turnCompleted(bareAuth)),
     );
   });
 
@@ -688,42 +724,67 @@ describe("Spec: Queue and Holds", () => {
   });
 
   it.effect("[#66166] a wake waiting out a pool cooldown survives a restart", () => {
-    const story = Story.make({
+    const autoStory = Story.make({
       name: "pool-cooldown-restart",
       continueThreadsAfterServerUpdate: true,
       defaultModel: claudeModel,
       providers: { claude: { driver: "claudeAgent" } },
     });
+    const manualStory = Story.make({
+      name: "pool-cooldown-restart-held",
+      continueThreadsAfterServerUpdate: false,
+      defaultModel: claudeModel,
+      providers: { claude: { driver: "claudeAgent" } },
+    });
     const t1 = Thread.ref("pool-cooldown-restart");
-    const monitorWake = {
-      createdBy: "agent" as const,
-      creationSource: "server" as const,
-      notification: {
-        source: { kind: "monitor" as const },
-        outcome: "updated" as const,
-        summary: "Checks failed",
-      },
-    };
-    return story(
-      Story.runningTurn(t1, "active"),
-      Story.when(Thread.queue(t1, "user message")),
-      Story.emit(Provider.turnFailed(t1, poolCooldown503)),
-      Story.advance("1 second"),
-      // Neither the hold on the user's message nor a second wake's arrival holds the first wake.
-      Story.when(Thread.queue(t1, "wake-1", monitorWake)),
-      Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
-      Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
+    const preQueued = Thread.ref("pool-cooldown-restart-prequeued");
+    const heldOnRestart = Thread.ref("pool-cooldown-restart-held");
+    return Effect.gen(function* () {
+      yield* autoStory(
+        Story.runningTurn(t1, "active"),
+        Story.when(Thread.queue(t1, "user message")),
+        Story.emit(Provider.turnFailed(t1, poolCooldown503)),
+        Story.advance("1 second"),
+        // Neither the hold on the user's message nor a second wake's arrival holds the first wake.
+        Story.when(Thread.queue(t1, "wake-1", monitorWake)),
+        Story.when(Thread.queue(t1, "wake-2", backgroundWake)),
+        Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
 
-      Story.reconcile("shutdown"),
-      Story.reconcile("startup"),
-      Story.resumeQueuedRuns(),
-      Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
-      Story.advance("14 seconds"),
-      Story.turnStarts(t1, "wake-1"),
-      Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "wake-2"),
-      Story.emit(Provider.turnCompleted(t1)),
-    );
+        // A provider wake queued before the 503 also survives a restart during its cooldown.
+        Story.runningTurn(preQueued, "active"),
+        Story.when(Thread.queue(preQueued, "pre-wake", backgroundWake)),
+        Story.emit(Provider.turnFailed(preQueued, poolCooldown503)),
+        Story.advance("5 seconds"),
+        Story.runs(preQueued, ["failed", "queued"]),
+
+        Story.reconcile("shutdown"),
+        Story.reconcile("startup"),
+        Story.resumeQueuedRuns(),
+        Story.runs(t1, ["failed", "queued:held", "queued", "queued"]),
+        Story.runs(preQueued, ["failed", "queued"]),
+        Story.advance("10 seconds"),
+        Story.turnStarts(preQueued, "pre-wake"),
+        Story.emit(Provider.turnCompleted(preQueued)),
+        Story.advance("4 seconds"),
+        Story.turnStarts(t1, "wake-1"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, "wake-2"),
+        Story.emit(Provider.turnCompleted(t1)),
+      );
+
+      // Without automatic continuation, shutdown holds the wake and startup must not cancel it.
+      yield* manualStory(
+        Story.runningTurn(heldOnRestart, "active"),
+        Story.when(Thread.queue(heldOnRestart, "pre-wake", backgroundWake)),
+        Story.emit(Provider.turnFailed(heldOnRestart, poolCooldown503)),
+        Story.runs(heldOnRestart, ["failed", "queued"]),
+
+        Story.reconcile("shutdown"),
+        Story.runs(heldOnRestart, ["failed", "queued:held"]),
+        Story.reconcile("startup"),
+        Story.runs(heldOnRestart, ["failed", "queued:held"]),
+      );
+    });
   });
 
   it.effect("[#66166] user actions do not wait for a pool cooldown", () => {
