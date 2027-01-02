@@ -298,9 +298,14 @@ const make = Effect.gen(function* () {
     const prompts = promptRows
       .map((row): WrappedHistory["prompts"][number] => {
         const named = model(row.driver, row.model);
+        const answer = row.messageId.startsWith("async-answer:");
+        // Clients do not say where an answer came from, so "web" on one is only the default.
+        const serverReply = answer
+          ? row.source !== "mobile"
+          : row.source === "server" && row.messageId.startsWith("approval-feedback:");
         const typed =
           !isSlashCommand({ text: row.opening ?? "", attachments: [] }) &&
-          !row.messageId.startsWith("async-answer:") &&
+          !answer &&
           (row.source !== "server" || row.runId === null);
         return {
           t: thread(row.threadId),
@@ -312,6 +317,7 @@ const make = Effect.gen(function* () {
           // A thread without stored runs only knows the last model it used.
           ...(row.runId === null || named === undefined ? {} : { m: named }),
           ...(row.source === "mobile" ? { phone: 1 } : {}),
+          ...(serverReply ? { serverReply: 1 } : {}),
           ...(typed ? {} : { untyped: 1 }),
         };
       })
@@ -336,6 +342,7 @@ const make = Effect.gen(function* () {
       models,
       namesRetired: 1,
       countsPaths: 1,
+      marksServerReplies: 1,
     } satisfies WrappedHistory;
   });
 

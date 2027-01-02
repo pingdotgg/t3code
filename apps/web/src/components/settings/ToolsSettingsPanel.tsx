@@ -14,7 +14,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { T3_TOOLS_TITLE, alwaysAllowedCount } from "@t3tools/client-runtime/state/shared-settings";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { agentMcpServerOffPatch } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff } from "@t3tools/shared/agentTools";
 import { useNavigate } from "@tanstack/react-router";
 import { T, useGT, useMessages } from "gt-react";
@@ -81,6 +81,7 @@ import {
   type McpServerNoteTone,
   type McpServerSource,
 } from "@t3tools/client-runtime/tools-settings";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const TOOLS_GRID_ACTIONS =
   "@min-[42rem]/tools-table:grid @min-[42rem]/tools-table:grid-cols-[13rem_minmax(0,1fr)_max-content_max-content]";
@@ -157,7 +158,6 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
     },
   });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const canChange = canManage && canWriteSettings && settings !== null;
   // The environment's servers are environment-wide, like the other settings a project can't change.
   const canEdit = canChange && !projectScoped;
@@ -350,10 +350,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
                     disabled={!canWriteSettings}
                     aria-label={`${gt`Revoke approval for ${{ tool: approval.tool }}`} · ${detail}`}
                     onClick={() =>
-                      void updateSettings({
+                      void saveEnvironmentSettings(
                         environmentId,
-                        input: { patch: { revokeCodexMcpToolApprovals: [approval] } },
-                      })
+                        { revokeCodexMcpToolApprovals: [approval] },
+                        m,
+                      )
                     }
                   >
                     <T>Revoke</T>
@@ -368,10 +369,11 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
               size="sm"
               disabled={!canWriteSettings}
               onClick={() =>
-                void updateSettings({
+                void saveEnvironmentSettings(
                   environmentId,
-                  input: { patch: { revokeCodexMcpToolApprovals: rememberedApprovals } },
-                })
+                  { revokeCodexMcpToolApprovals: rememberedApprovals },
+                  m,
+                )
               }
             >
               <T>Reset all</T>
@@ -588,13 +590,12 @@ function RemoveMcpServer({
   const gt = useGT();
   const m = useMessages();
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
-  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
   const remove = async () => {
     setRemoving("busy");
     const result = await removeMcpServer(name, source, {
       signOut: (input) => signOut({ environmentId, input }),
-      save: (patch) => save({ environmentId, input: { patch } }),
+      save: (change) => saveEnvironmentSettings(environmentId, change, m),
     });
     setRemoving(null);
     toastManager.add(
@@ -701,7 +702,6 @@ function McpGatewayServerRow({
     reportFailure: false,
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
-  const save = useAtomCommand(serverEnvironment.updateSettings);
   const [signingOut, setSigningOut] = useState(false);
   const projectId = project?.id;
   const input = { server: server.name, ...(projectId === undefined ? {} : { projectId }) };
@@ -797,12 +797,11 @@ function McpGatewayServerRow({
               disabled={!canEdit}
               aria-label={gt`Turn ${{ server: server.name }} back on for agents in T3 Code`}
               onClick={() =>
-                void save({
+                void saveEnvironmentSettings(
                   environmentId,
-                  input: {
-                    patch: saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
-                  },
-                })
+                  saveMcpServerPatch(server.name, { ...config, enabled: true }, projectId),
+                  m,
+                )
               }
             >
               <T context="lets agents load an MCP server again">Turn on</T>
@@ -1011,12 +1010,12 @@ function AgentMcpServerRows({
   readonly onImport: (server: AgentMcpServer, name: string) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const query = useEnvironmentQuery(
     serverEnvironment.agentMcpServers({ environmentId, input: {} }),
-    useMessages(),
+    m,
   );
   const [agentFilter, setAgentFilter] = useState<string>(ALL_AGENTS);
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings);
   const perServerUpdates = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.environment.capabilities.agentMcpServerUpdates === true,
@@ -1033,18 +1032,17 @@ function AgentMcpServerRows({
         disabled={!canSwitch || switchLockedReason !== undefined}
         onClick={() => {
           if (perServerUpdates) {
-            void updateSettings({
+            void saveEnvironmentSettings(
               environmentId,
-              input: { patch: { setAgentMcpServerOff: { name, off: false } } },
-            });
+              { setAgentMcpServerOff: { name, off: false } },
+              m,
+            );
             return;
           }
-          void writeAgentMcpServerOff(
+          void saveEnvironmentSettings(
             environmentId,
-            ownSettings.disabledAgentMcpServers,
-            { server: name, off: false },
-            (disabledAgentMcpServers) =>
-              updateSettings({ environmentId, input: { patch: { disabledAgentMcpServers } } }),
+            (latest) => agentMcpServerOffPatch(latest, { server: name, off: false }),
+            m,
           );
         }}
       >
