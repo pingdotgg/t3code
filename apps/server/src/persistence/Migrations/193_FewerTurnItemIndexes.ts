@@ -13,8 +13,8 @@ export default Effect.gen(function* () {
   yield* sql`DROP INDEX IF EXISTS orchestration_v2_projection_turn_items_recovery_idx`;
 
   // Items may arrive before their run. Seek by run even when it has no items yet.
-  yield* sql`DROP TRIGGER orchestration_v2_thread_item_counts_run_insert`;
-  yield* sql`DROP TRIGGER orchestration_v2_thread_item_counts_run_delete`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_thread_item_counts_run_insert`;
+  yield* sql`DROP TRIGGER IF EXISTS orchestration_v2_thread_item_counts_run_delete`;
   yield* sql`
     CREATE TRIGGER orchestration_v2_thread_item_counts_run_insert
     AFTER INSERT ON orchestration_v2_projection_runs

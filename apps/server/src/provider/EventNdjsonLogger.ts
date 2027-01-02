@@ -47,7 +47,11 @@ const LOG_SCOPE = "provider-observability";
 const encodeUnknownJsonString = Schema.encodeUnknownEffect(
   Schema.fromJsonString(Schema.Unknown, {
     replacer: (_key, value: unknown) => {
-      if (typeof value !== "string" || value.length <= 1024 / 3 || Buffer.byteLength(value) <= 1024)
+      if (
+        typeof value !== "string" ||
+        value.length <= 1024 / 3 ||
+        (value.length <= 1024 && Buffer.byteLength(value) <= 1024)
+      )
         return value;
       // Buffer.write ends at a whole UTF-8 character.
       const prefix = Buffer.allocUnsafe(1024 - 3);

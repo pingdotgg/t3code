@@ -658,7 +658,18 @@ describe("EventSinkV2 batching and isolation", () => {
           }),
         );
         assert.equal(committed[0]?.event.type, "node.updated");
-        assert.isFalse(yield* store.isNodeStored(node));
+        const sql = yield* SqlClient.SqlClient;
+        const stored = sql`SELECT node_id FROM orchestration_v2_projection_nodes WHERE node_id = ${nodeId}`;
+        assert.isEmpty(yield* stored);
+        assert.deepEqual(
+          yield* sink.withProviderBatch(
+            sink.write({
+              skipUnchangedNode: true,
+              events: [nodeUpdatedEvent("step:repeat", node)],
+            }),
+          ),
+          [],
+        );
         assert.deepEqual(
           (yield* store.getThreadRecords(threadId, ["nodes"], { nodeIds: [nodeId] })).nodes,
           [node],
@@ -676,7 +687,7 @@ describe("EventSinkV2 batching and isolation", () => {
             },
           ],
         });
-        assert.isTrue(yield* store.isNodeStored(node));
+        assert.lengthOf(yield* stored, 1);
       }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 

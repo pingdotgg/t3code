@@ -5765,6 +5765,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ${filter?.turnItemRunIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, filter.turnItemRunIds)}
       `;
 
+    // Both covering indexes require inline_work_output >= 0 (migration 139). Seek by
+    // thread for runless items, since the run index groups all imported threads together.
     // For a few runs, the unary + keeps SQLite on the run index. It rates the type index as good,
     // and that one visits every item of the type in the thread.
     const turnItemWhere = (threadId: ThreadId, filter: ProjectionRecordFilter | undefined) => {
@@ -5784,10 +5786,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${turnItemPredicates(threadId, rest)}
         `;
       }
+      // Type and status filters already have a narrower covering index.
+      const byRun = filter?.turnItemRunId !== undefined || fewRuns;
+      const byOrdinal =
+        !filter?.turnItemTypes && !filter?.turnItemStatuses && !filter?.turnItemNodeIds;
       return sql`
-        ${filter?.turnItemRunId !== undefined || (runIds !== undefined && runIds.length > 0 && (fewRuns || runIds.length === 1)) ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql``}
+        ${byRun ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql``}
         WHERE ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}
-          ${runIds !== undefined || filter?.turnItemRunId !== undefined ? sql`AND inline_work_output >= 0` : sql``}
+          ${byRun || byOrdinal ? sql`AND inline_work_output >= 0` : sql``}
           ${turnItemPredicates(threadId, filter, fewRuns ? "+type" : "type")}
       `;
     };
@@ -5798,13 +5804,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       const ids = runIds.filter((id): id is RunId => id !== null);
       const inRuns = sql`run_id IN (SELECT value FROM json_each(${encodeIdList(ids)}))`;
       if (!runIds.includes(null)) return sql`AND ${inRuns}`;
-      if (ids.length === 0) return sql`AND run_id IS NULL`;
+      if (ids.length === 0) return sql`AND +run_id IS NULL`;
       return sql`AND rowid IN (
         SELECT rowid FROM orchestration_v2_projection_turn_items
         INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx WHERE thread_id = ${threadId} AND inline_work_output >= 0 AND ${inRuns}
         UNION ALL
         SELECT rowid FROM orchestration_v2_projection_turn_items
-        INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx WHERE thread_id = ${threadId} AND inline_work_output >= 0 AND run_id IS NULL
+        INDEXED BY orchestration_v2_projection_turn_items_window_ordinal_idx WHERE thread_id = ${threadId} AND inline_work_output >= 0 AND run_id IS NULL
       )`;
     };
 
@@ -7905,8 +7911,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       (
                         SELECT ordinal
                         FROM orchestration_v2_projection_turn_items
-                        WHERE thread_id = ${forkedFrom.threadId}
-                          AND run_id IS NULL
+                        WHERE thread_id = ${forkedFrom.threadId} AND inline_work_output >= 0
+                          AND +run_id IS NULL
                           AND json_extract(payload_json, '$.historyOrigin') = 'v1_import'
                         ORDER BY ordinal DESC, turn_item_id DESC
                         LIMIT 1
@@ -9332,7 +9338,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const keys = yield* sql<{ readonly rowid: number; readonly bytes: number }>`
             SELECT rowid, octet_length(payload_json) AS bytes
             FROM orchestration_v2_projection_turn_items
-              ${mode === "turn-start" && runIds !== undefined ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql``}
+              ${mode === "turn-start" && runIds !== undefined && !runIds.includes(null) ? sql`INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx` : sql``}
             WHERE thread_id = ${threadId} AND inline_work_output >= 0
               ${mode === "turn-start" ? sql`AND ${eligible}` : sql``}
               ${runIds === undefined ? sql`` : turnItemRunIdsMatch(threadId, runIds)}
@@ -10122,7 +10128,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id = ${node.id}
         `;
         cache?.set(node.id, rows[0]?.payload_json);
-        return rows[0]?.payload_json === payloadJson;
+        if (rows[0] !== undefined) return rows[0].payload_json === payloadJson;
+        // Omitted steps can repeat on every text delta. Compare the same state clients
+        // receive without treating a reconstructed node as a physical row in nodeReads.
+        if (
+          node.runId === null ||
+          node.parentNodeId !== node.rootNodeId ||
+          (node.kind !== "tool_call" &&
+            node.kind !== "assistant_message" &&
+            node.kind !== "reasoning")
+        )
+          return false;
+        const [step] = yield* missingSteps(node.threadId, { nodeIds: [node.id] });
+        return step !== undefined && (yield* encodeNodePayload(step)) === payloadJson;
       },
       (effect, node) => effect.pipe(Effect.mapError(controlReadError(node.threadId))),
     );
@@ -14298,7 +14316,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (
                 SELECT secret.payload_json
                 -- Keep runs outermost and read only live items, so a running run's settled
-                -- history is never fetched. The status IN term must match active_run_idx exactly.
+                -- history is never fetched. The status IN term must match active_ordinal_idx exactly.
                 FROM orchestration_v2_projection_runs r
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 CROSS JOIN orchestration_v2_projection_turn_items secret
@@ -14571,7 +14589,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ? sql``
           : sql`
         -- Preserve the pending-item partial index; read other work only from running runs.
-        -- The run lookup supplies thread_id so live items seek active_run_idx instead of
+        -- The run lookup supplies thread_id so live items seek active_ordinal_idx instead of
         -- walking every settled item of the run. Its status IN term must match the index exactly.
         UNION ALL
         SELECT i.thread_id, i.payload_json, NULL AS owning_provider_instance_id,

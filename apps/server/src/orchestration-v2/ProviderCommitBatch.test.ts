@@ -99,7 +99,22 @@ it.effect("only flushes the due or requested thread and drains the rest on shutd
       return event;
     });
     const background = yield* send("background");
-    const viewed = yield* send("viewed");
+    const live = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+    yield* recorder
+      .consume(
+        Stream.fromQueue(live),
+        recorder.process,
+        Effect.succeed(false),
+        Effect.succeed(true),
+        { threadId: "viewed", delegated: false },
+      )
+      .pipe(Effect.forkScoped);
+    const first = snapshot("first", "first", "viewed");
+    yield* Queue.offer(live, first);
+    yield* TestClock.adjust(0);
+    assert.deepEqual(yield* Queue.takeAll(recorder.output), [[first]]);
+    const viewed = snapshot("viewed", "viewed", "viewed");
+    yield* Queue.offer(live, viewed);
     const stopped = yield* send("stopped");
     const opened = yield* send("opened");
     yield* TestClock.adjust(249);

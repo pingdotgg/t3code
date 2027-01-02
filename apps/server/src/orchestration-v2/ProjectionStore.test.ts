@@ -1114,12 +1114,15 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         statement.includes("FROM orchestration_v2_projection_turn_items"),
       );
       assert.isDefined(runQuery);
-      assert.include(
-        (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${runQuery}`))
-          .map((row) => row.detail)
-          .join("\n"),
-        "USING COVERING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
-      );
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${runQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      if (expectedIds.some((id) => id === rolledBackItem))
+        assert.include(plan, "turn_items_fold_run_idx (run_id=?)");
+      if (expectedIds.some((id) => id === runlessItem))
+        assert.include(plan, "turn_items_window_ordinal_idx (thread_id=?)");
     }
     assert.deepEqual(
       records.providerTurns.map((turn) => turn.id),

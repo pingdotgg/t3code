@@ -92,6 +92,7 @@ interface StreamState {
   readonly jobs: Array<Job>;
   unsettled: number;
   servedAt: number;
+  lastBatchAt: number;
   /** A control, failure or EOF of this stream waits for its queued snapshots. */
   finishing: boolean;
 }
@@ -267,7 +268,9 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     )
       return 0;
     for (const jobs of waitingWrites.keys()) if (stream.jobs.some((job) => jobs.has(job))) return 0;
-    return stream.jobs[0]!.queuedAt + (viewed(stream) ? Math.min(250, gatherMillis) : gatherMillis);
+    const due = stream.jobs[0]!.queuedAt + gatherMillis;
+    // Show first progress immediately after a quiet period. Pace subsequent updates.
+    return viewed(stream) ? Math.min(due, stream.lastBatchAt + 250) : due;
   };
   const rank = (stream: StreamState, now: number) => {
     // A command must see preceding snapshots of its thread, even for an
@@ -318,6 +321,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       dequeued += take;
       units.push(...coalesce(taken));
       stream.servedAt = ++servings;
+      stream.lastBatchAt = now;
       if (units.length >= MAX_EVENTS || bytes >= MAX_BYTES) break;
     }
     return { units, reason, dequeued };
@@ -519,6 +523,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       jobs: [],
       unsettled: 0,
       servedAt: 0,
+      lastBatchAt: -Infinity,
       finishing: false,
     };
     streams.add(stream);
@@ -604,6 +609,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     Queue.offerUnsafe(wake, undefined);
   };
   const drain = Effect.suspend(() => {
+    if (closed) return Effect.void;
     draining = true;
     return barrier(Effect.void);
   });
