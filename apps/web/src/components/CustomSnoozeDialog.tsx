@@ -15,6 +15,7 @@ import { weekStartsOn } from "../timestampFormat";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useFormattingLocale } from "../i18n/I18nProvider";
 import { Popover, PopoverTrigger, PopoverPopup } from "./ui/popover";
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
@@ -42,6 +43,51 @@ function startOfLocalDay(ms: number) {
   return day;
 }
 
+function clockPart(value: string, fallback: number) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) ? parsed : fallback;
+}
+
+function formatClock(hour: number, minute: number) {
+  return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
+}
+
+/** Native time inputs ignore Persian and Arabic-Indic digits, so apply those digits ourselves. */
+function applyTimeDigit(
+  time: string,
+  segment: "hour" | "minute",
+  digit: number,
+  pending: boolean,
+): { time: string; segment: "hour" | "minute"; pending: boolean } {
+  const [hourText = "0", minuteText = "0"] = time.split(":");
+  let hour = clockPart(hourText, 0);
+  let minute = clockPart(minuteText, 0);
+  if (segment === "hour") {
+    if (!pending) {
+      hour = digit;
+      return {
+        time: formatClock(hour, minute),
+        segment: digit > 2 ? "minute" : "hour",
+        pending: digit <= 2,
+      };
+    }
+    const next = hour * 10 + digit;
+    hour = next <= 23 ? next : digit;
+    return { time: formatClock(hour, minute), segment: "minute", pending: false };
+  }
+  if (!pending) {
+    minute = digit;
+    return {
+      time: formatClock(hour, minute),
+      segment: "minute",
+      pending: digit <= 5,
+    };
+  }
+  const next = minute * 10 + digit;
+  minute = next <= 59 ? next : digit;
+  return { time: formatClock(hour, minute), segment: "minute", pending: false };
+}
+
 export function CustomSnoozeDialog() {
   const gt = useGT();
   const locale = useFormattingLocale();
@@ -59,6 +105,9 @@ export function CustomSnoozeDialog() {
   const [unit, setUnit] = useState<"minutes" | "hours" | "days">("hours");
   const [error, setError] = useState<string | null>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const timeSegment = useRef<"hour" | "minute">("hour");
+  const timeDigitPending = useRef(false);
+  const timeRef = useRef(time);
   // Base UI reports no number for text it can't parse, so remember what was typed since the last one.
   const unparsedAmounts = useRef(new Set<string>());
   const input: CustomSnoozeInput =
@@ -168,7 +217,53 @@ export function CustomSnoozeDialog() {
                         type="time"
                         required
                         value={time}
+                        onClick={(event) => {
+                          const box = event.currentTarget.getBoundingClientRect();
+                          timeSegment.current =
+                            event.clientX - box.left < box.width * 0.4 ? "hour" : "minute";
+                          timeDigitPending.current = false;
+                        }}
+                        onKeyDown={(event) => {
+                          if (event.key === "ArrowLeft") {
+                            timeSegment.current = "hour";
+                            timeDigitPending.current = false;
+                          } else if (event.key === "ArrowRight") {
+                            timeSegment.current = "minute";
+                            timeDigitPending.current = false;
+                          } else if (/^\d$/.test(event.key)) {
+                            const next = applyTimeDigit(
+                              timeRef.current,
+                              timeSegment.current,
+                              Number(event.key),
+                              timeDigitPending.current,
+                            );
+                            timeSegment.current = next.segment;
+                            timeDigitPending.current = next.pending;
+                          }
+                        }}
+                        onBeforeInput={(event) => {
+                          const data = event.data;
+                          if (data === null) return;
+                          const ascii = toAsciiDigits(data);
+                          if (ascii === data || !/^\d+$/.test(ascii)) return;
+                          event.preventDefault();
+                          let nextTime = timeRef.current;
+                          let segment = timeSegment.current;
+                          let pending = timeDigitPending.current;
+                          for (const digit of ascii) {
+                            const next = applyTimeDigit(nextTime, segment, Number(digit), pending);
+                            nextTime = next.time;
+                            segment = next.segment;
+                            pending = next.pending;
+                          }
+                          timeSegment.current = segment;
+                          timeDigitPending.current = pending;
+                          timeRef.current = nextTime;
+                          setTime(nextTime);
+                          setError(null);
+                        }}
                         onChange={(event) => {
+                          timeRef.current = event.target.value;
                           setTime(event.target.value);
                           setError(null);
                         }}
