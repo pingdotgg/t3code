@@ -146,6 +146,7 @@ import {
   NetworkAccessDescription,
 } from "./AuthorizedClientsSettings";
 import { useSettingsScope } from "./SettingsScopeContext";
+import { validateSettingsRouteSearch } from "./settingsScopeNavigation";
 import { SharedThreadsSettings } from "./SharedThreadsSettings";
 import { ACCESS_SETTINGS_SECTION_ID, AccessSettingsSection } from "./AccessSettingsSection";
 import {
@@ -212,6 +213,12 @@ function AccessSettings() {
   const machine = search.machine === undefined ? null : EnvironmentId.make(search.machine);
   const { candidates, environment } = useAccessEnvironment(machine);
   const target = useLocation({ select: (location) => location.hash.replace(/^#/, "") });
+  // A pending navigation's hash targets the page or machine still loading, not the one on screen.
+  const targetSettled = useLocation({
+    select: (location) =>
+      location.pathname === "/settings/access" &&
+      validateSettingsRouteSearch(location.search).machine === search.machine,
+  });
   const several = candidates.length > 1;
   if (machine !== null && environment?.environmentId !== machine) {
     return (
@@ -238,6 +245,7 @@ function AccessSettings() {
   // Search and links name a section. All but the clients belong to one environment.
   const everyClient = target === ALL_CLIENTS_SECTION_ID;
   const needsEnvironment =
+    targetSettled &&
     target !== "" &&
     !everyClient &&
     target !== AUTHORIZED_CLIENTS_TARGET &&
@@ -270,7 +278,11 @@ function AccessSettings() {
   return (
     <SettingsPageContainer
       searchTargetFallbacks={
-        several && machine === null ? CLIENTS_FALLBACKS : ENVIRONMENT_FALLBACKS
+        !targetSettled
+          ? {}
+          : several && machine === null
+            ? CLIENTS_FALLBACKS
+            : ENVIRONMENT_FALLBACKS
       }
     >
       {several && machine === null ? (
