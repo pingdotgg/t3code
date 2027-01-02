@@ -1,5 +1,5 @@
 diff --git a/lib/coreBundle.js b/lib/coreBundle.js
-index 6893f1c..7247600 100644
+index 6893f1c..4de8142 100644
 --- a/lib/coreBundle.js
 +++ b/lib/coreBundle.js
 @@ -17891,7 +17891,8 @@ var init_validator = __esm({
@@ -53,7 +53,18 @@ index 6893f1c..7247600 100644
        }));
        if (!resolved) {
          if (selector)
-@@ -63549,7 +63576,7 @@ var init_page2 = __esm({
+@@ -36312,7 +36339,9 @@ var init_crConnection = __esm({
+         this._transport.onmessage = void 0;
+         this._transport.onclose = void 0;
+         this._browserDisconnectedLogs = helper.formatBrowserLogs(this._browserLogsCollector.recentLogs(), reason);
+-        this.rootSession.dispose();
++        // T3 Code: from Playwright 1.65 (#43221). A command still waiting on another session never settled.
++        for (const session of [...this._sessions.values()])
++          session.dispose();
+         Promise.resolve().then(() => this.emit(ConnectionEvents.Disconnected));
+       }
+       close() {
+@@ -63549,7 +63578,7 @@ var init_page2 = __esm({
          return result2.pdf;
        }
        async ariaSnapshot(options = {}) {
