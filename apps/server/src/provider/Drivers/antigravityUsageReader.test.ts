@@ -829,12 +829,12 @@ describe("readAntigravityUsage", () => {
             created_at: "2026-11-04T10:00:00Z",
             content: "inspect files",
           }),
+          // Missing created_at forces mtime fallback; a backup copy with a different mtime must still dedupe.
           JSON.stringify({
             step_index: 1,
             source: "MODEL",
             type: "PLANNER_RESPONSE",
             status: "DONE",
-            created_at: "2026-11-04T10:00:05Z",
             input_tokens: 1200,
             cache_read_tokens: 5000,
             output_tokens: 300,
@@ -970,6 +970,50 @@ describe("readAntigravityUsage", () => {
           }),
         ]);
 
+        // 4b. Keyless .db row matched by duplicate transcript response_id entries must be counted once.
+        const keylessUsage = [...protoNumber(2, 88), ...protoNumber(3, 22)];
+        yield* seedDatabase(path.join(conversationsDir, "keyless-db-dup.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+              0,
+              new Uint8Array(
+                protoBytes(1, [
+                  ...protoBytes(4, keylessUsage),
+                  ...protoText(19, "Gemini 4 Neon"),
+                  ...protoBytes(9, protoBytes(4, survivingStamp)),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        yield* writeBrainLog("keyless-db-dup", "transcript.jsonl", [
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:05:00Z",
+            model: "gemini-4-neon",
+            response_id: "resp-dup-keyless",
+            input_tokens: 88,
+            cache_read_tokens: 0,
+            output_tokens: 22,
+          }),
+          JSON.stringify({
+            step_index: 1,
+            source: "MODEL",
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            created_at: "2026-11-04T10:05:01Z",
+            model: "gemini-4-neon",
+            response_id: "resp-dup-keyless",
+            input_tokens: 88,
+            cache_read_tokens: 0,
+            output_tokens: 22,
+          }),
+        ]);
+
         // 5. Backup copy of the same data root must deduplicate both .db and transcript-only calls.
         const backupRoot = yield* fs.realPath(yield* tempDir);
         const backupConversationsDir = path.join(backupRoot, "conversations");
@@ -986,22 +1030,29 @@ describe("readAntigravityUsage", () => {
           path.join(conversationsDir, "rewound-session.db"),
           path.join(backupConversationsDir, "rewound-session.db"),
         );
-        yield* fs.copyFile(
-          path.join(
-            brainDir,
-            "subagent-only",
-            ".system_generated",
-            "logs",
-            "transcript_full.jsonl",
-          ),
-          path.join(backupSubagentLogs, "transcript_full.jsonl"),
+        const origSubagentLog = path.join(
+          brainDir,
+          "subagent-only",
+          ".system_generated",
+          "logs",
+          "transcript_full.jsonl",
         );
+        const backupSubagentLog = path.join(backupSubagentLogs, "transcript_full.jsonl");
+        yield* fs.copyFile(origSubagentLog, backupSubagentLog);
+        const origMtimeSec = Date.parse("2026-11-04T10:00:05Z") / 1000;
+        const backupMtimeSec = Date.parse("2026-11-05T00:00:00Z") / 1000;
+        yield* fs.utimes(origSubagentLog, origMtimeSec, origMtimeSec);
+        yield* fs.utimes(backupSubagentLog, backupMtimeSec, backupMtimeSec);
 
         const result = yield* readAntigravityUsage([conversationsDir, backupConversationsDir], 0);
         assert.deepStrictEqual(result.errors, []);
         const read = records(result);
-        // Expected: 1 surviving DB row + 2 unmatched rewound/unflushed calls + 2 subagent-only calls + 1 fallback-nonfile call = 6.
-        assert.strictEqual(read.length, 6);
+        // Expected: 1 surviving DB + 2 unmatched rewound/unflushed + 1 keyless DB + 2 subagent-only + 1 fallback-nonfile = 7.
+        assert.strictEqual(read.length, 7);
+        assert.strictEqual(
+          read.filter((record) => record.sessionId === "keyless-db-dup").length,
+          1,
+        );
 
         const surviving = read.find(
           (record) => record.dedupeKey === "antigravity:11:resp-surviving",

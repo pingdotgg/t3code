@@ -751,7 +751,7 @@ const readBrainTranscript = Effect.fn("readBrainTranscript")(function* (
             const stepPart = isNonNegativeSafeInt(obj["step_index"])
               ? String(obj["step_index"])
               : "x";
-            const baseKey = `antigravity:transcript:${sessionId}:${stepPart}:${timestampMs}:${uncachedInputTokens}:${cachedInputTokens}:${outputTokens}`;
+            const baseKey = `antigravity:transcript:${sessionId}:${stepPart}:${hasTimestamp ? timestampMs : "fallback"}:${uncachedInputTokens}:${cachedInputTokens}:${outputTokens}`;
             const occurrence = seenBaseKeys.get(baseKey) ?? 0;
             seenBaseKeys.set(baseKey, occurrence + 1);
             const syntheticKey = occurrence === 0 ? baseKey : `${baseKey}:${occurrence}`;
@@ -1353,6 +1353,7 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
       }
     }
 
+    const matchedProviderKeys = new Set<string>();
     if (availableRoots !== undefined && availableRoots.size > 0) {
       const keyedSigs = new Map<string, number>();
       const keylessSigs = new Map<string, number>();
@@ -1369,11 +1370,17 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
         const sig = tokenSignature(candidate.record.totals);
         // A keyed transcript call that missed exact matching must not be dropped against a
         // differently-keyed DB row (such as an omitted retry); it can only match a keyless DB row.
-        if (candidate.keys.some(isProviderKey)) {
+        const providerKeys = candidate.keys.filter(isProviderKey);
+        if (providerKeys.length > 0) {
+          if (providerKeys.some((key) => matchedProviderKeys.has(key))) {
+            matched[index] = 1;
+            continue;
+          }
           const remaining = keylessSigs.get(sig) ?? 0;
           if (remaining > 0) {
             keylessSigs.set(sig, remaining - 1);
             matched[index] = 1;
+            for (const key of providerKeys) matchedProviderKeys.add(key);
           }
           continue;
         }
@@ -1394,6 +1401,12 @@ const resolveCandidates = Effect.fn("readAntigravityUsage.resolveCandidates")(fu
     for (let index = 0; index < data.candidates.length; index += 1) {
       if (matched[index] === 1) continue;
       const candidate = data.candidates[index]!;
+      if (
+        matchedProviderKeys.size > 0 &&
+        candidate.keys.some((key) => matchedProviderKeys.has(key))
+      ) {
+        continue;
+      }
       const model = candidate.record.model || "antigravity-unknown";
       append(
         {
