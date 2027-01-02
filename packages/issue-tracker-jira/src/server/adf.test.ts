@@ -9,6 +9,10 @@ const MARKDOWN = [
   "```ts\nconst a = 1;\n```",
   "> quoted",
   "- [x] shipped\n- [ ] review",
+  // Neighbouring lists alternate markers, or markdown would join them.
+  "* after the tasks",
+  "1. one\n2. two",
+  "1) restarted\n   - inner\n   * separate",
   "## Release \\#",
   "Line one\\\nline two, [go](https://a.test/a\\)b) and [docs](<https://a.test/a\\\\) b>)",
   "- first\n\n  second\n\n  2. third",
