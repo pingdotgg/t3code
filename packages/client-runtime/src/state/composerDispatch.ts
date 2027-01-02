@@ -1,11 +1,13 @@
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import {
   isClearComposerCommand,
   isForkComposerCommand,
   parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
-import { modelSelectionsEqual } from "@t3tools/shared/model";
+import { draftModelPickMatchesThread } from "@t3tools/shared/model";
+import { followsCurrentConversation } from "@t3tools/shared/queuedMessageSelection";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { msg } from "gt-i18n";
 
@@ -19,62 +21,34 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
-type QueuedRunSelection = {
-  readonly status: string;
-  readonly userMessageId: string;
-  readonly modelSelection: ModelSelection;
-};
-
-type QueuedRunMessage = {
-  readonly id: string;
-  readonly createdBy?: string | undefined;
-  readonly creationSource?: string | undefined;
-  readonly notification?: { readonly source: { readonly kind: string } } | null | undefined;
-  readonly delegatedCompletion?: unknown;
-  readonly followsThreadSelection?: true | undefined;
-};
-
-function followsThreadSelectionMessage(message: QueuedRunMessage | undefined): boolean {
-  if (message === undefined) return false;
-  const bufferedProviderNotification =
-    message.createdBy === "agent" &&
-    message.creationSource === "provider" &&
-    message.notification != null &&
-    message.delegatedCompletion === undefined;
-  return (
-    message.delegatedCompletion !== undefined ||
-    message.followsThreadSelection === true ||
-    (message.notification?.source.kind === "monitor" && !bufferedProviderNotification)
-  );
-}
-
-/** Models queued runs ahead pin. Thread-following runs use the thread's model when they start. */
-export function queuedRunModelSelections(
-  runs: ReadonlyArray<QueuedRunSelection>,
-  messages: ReadonlyArray<QueuedRunMessage>,
-): ReadonlyArray<ModelSelection> {
-  return runs.flatMap((run) => {
-    if (run.status !== "queued") return [];
-    const message = messages.find((candidate) => candidate.id === run.userMessageId);
-    return followsThreadSelectionMessage(message) ? [] : [run.modelSelection];
-  });
-}
-
 /**
- * An omitted model lets the server use the thread's selection when a queued turn starts.
- * Keep the pick explicit when a queued run ahead selects a different model, because that run
- * changes the thread selection before this turn starts.
+ * The model a follow-up names, or undefined to run on the thread's selection when it starts.
+ * A pick that matches the thread stays explicit while a message ahead is pinned to another model,
+ * because that message moves the thread first.
  */
 export function composerModelSelectionOverride(
-  selection: ModelSelection | undefined,
+  pick: ModelSelection | undefined,
   threadSelection: ModelSelection,
-  queuedModelSelections: ReadonlyArray<ModelSelection> = [],
+  ahead?: Pick<OrchestrationV2ThreadProjection, "runs" | "messages"> & {
+    /** Picks of earlier messages the server does not have yet. */
+    readonly undelivered?: ReadonlyArray<ModelSelection | undefined>;
+  },
 ): ModelSelection | undefined {
-  if (!selection) return undefined;
-  if (!modelSelectionsEqual(selection, threadSelection)) return selection;
-  return queuedModelSelections.some((queued) => !modelSelectionsEqual(queued, threadSelection))
-    ? selection
-    : undefined;
+  if (pick === undefined || !draftModelPickMatchesThread(pick, threadSelection)) return pick;
+  if (ahead === undefined) return undefined;
+  const movesThread = (selection: ModelSelection | undefined) =>
+    selection !== undefined && !draftModelPickMatchesThread(selection, threadSelection);
+  const pinnedElsewhere =
+    ahead.undelivered?.some(movesThread) === true ||
+    ahead.runs.some(
+      (run) =>
+        run.status === "queued" &&
+        movesThread(run.modelSelection) &&
+        !followsCurrentConversation(
+          ahead.messages.find((message) => message.id === run.userMessageId),
+        ),
+    );
+  return pinnedElsewhere ? pick : undefined;
 }
 
 export function resolveComposerDispatchMode(input: {

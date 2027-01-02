@@ -121,7 +121,6 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import {
   compactionBlocksSteering,
   composerModelSelectionOverride,
-  queuedRunModelSelections,
   resolveComposerDispatchMode,
   type ActiveTurnComposerAction,
 } from "@t3tools/client-runtime/state/composer-dispatch";
@@ -995,22 +994,13 @@ export function useThreadComposerState(input: {
       followUpDispatchMode === null &&
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
-    const queuedModelSelections = [
-      ...queuedRunModelSelections(
-        selectedThreadProjection?.projection.runs ?? [],
-        selectedThreadProjection?.projection.messages ?? [],
-      ),
-      ...selectedThreadQueuedMessages.flatMap((queuedMessage) =>
-        queuedMessage.modelSelection === undefined ? [] : [queuedMessage.modelSelection],
-      ),
-    ];
     const queuedModelSelection =
       followUpDispatchMode === "queue"
-        ? composerModelSelectionOverride(
-            modelSelection,
-            thread.modelSelection,
-            queuedModelSelections,
-          )
+        ? composerModelSelectionOverride(modelSelection, thread.modelSelection, {
+            runs: selectedThreadProjection?.projection.runs ?? [],
+            messages: selectedThreadProjection?.projection.messages ?? [],
+            undelivered: selectedThreadQueuedMessages.map((message) => message.modelSelection),
+          })
         : modelSelection;
     const messageId = MessageId.make(metadata.messageId);
     onWillEnqueue?.();

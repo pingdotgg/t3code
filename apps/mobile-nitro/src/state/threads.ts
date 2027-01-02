@@ -1,7 +1,6 @@
 import {
   type ActiveTurnComposerAction,
   composerModelSelectionOverride,
-  queuedRunModelSelections,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -455,7 +454,7 @@ export function sendMessage(
   const modelSelection = composerModelSelectionOverride(
     pick,
     thread.projection.thread.modelSelection,
-    queuedRunModelSelections(thread.projection.runs, thread.projection.messages),
+    thread.projection,
   );
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.

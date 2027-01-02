@@ -114,7 +114,11 @@ import {
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { readEnvironmentCaptainsEnabled } from "../../state/entities";
-import { startComposerTurn, threadEnvironment } from "../../state/threads";
+import {
+  environmentThreadDetails,
+  startComposerTurn,
+  threadEnvironment,
+} from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -247,7 +251,6 @@ interface ComposerSendInput {
   readonly activeThread: EnvironmentThreadShell | undefined;
   readonly activeThreadKey: string | null;
   readonly activeThreadBranch: string | null;
-  readonly activeThreadQueuedModelSelections: ReadonlyArray<ModelSelection>;
   readonly activeProject: EnvironmentProject | null;
   readonly activeProjectIsScratch: boolean;
   readonly activeProjectDefaultModelSelection: ModelSelection | null;
@@ -357,7 +360,6 @@ export function useComposerSend(input: ComposerSendInput) {
     activeThread,
     activeThreadKey,
     activeThreadBranch,
-    activeThreadQueuedModelSelections,
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,
@@ -1779,11 +1781,16 @@ export function useComposerSend(input: ComposerSendInput) {
           ? beginWorktreeSetup({ environmentId, threadId: threadIdForSend }, true)
           : undefined;
       const modelSelection =
-        isServerThread && turnDispatchMode === "queue" && !compactBeforeSend
+        isServerThread &&
+        turnDispatchMode === "queue" &&
+        !compactBeforeSend &&
+        bootstrap === undefined
           ? composerModelSelectionOverride(
               ctxSelectedModelSelection,
               activeThread.modelSelection,
-              activeThreadQueuedModelSelections,
+              appAtomRegistry.get(
+                environmentThreadDetails.threadAtom(scopeThreadRef(environmentId, threadIdForSend)),
+              )?.projection,
             )
           : ctxSelectedModelSelection;
       const launch = startThreadTurn({

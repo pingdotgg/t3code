@@ -1070,8 +1070,8 @@ export function createThreadOutboxDelivery(): {
       if (!isQueuedMessagePayloadCurrent(persistedMessage, deliveryRevision)) return;
     }
     if (!hasAccess()) return;
-    // Preserve an omitted follow-up model across delivery. Catalog-required option adjustments
-    // still need to reach the provider, as do explicit picks stored in older outbox records.
+    // A follow-up queued without a model keeps following the thread, unless the catalog no longer
+    // offers the thread's saved options.
     const modelSelection =
       queuedMessage.dispatchMode === "queue" &&
       !queuedMessage.compactBeforeSend &&

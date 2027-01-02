@@ -338,10 +338,7 @@ import {
 } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import {
-  FORK_UNAVAILABLE,
-  queuedRunModelSelections,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
 import {
   captainRequestThreadsAtom,
   environmentThreadDetails,
@@ -3825,10 +3822,6 @@ export default function ChatView(props: ChatViewProps) {
     activeThread,
     activeThreadKey,
     activeThreadBranch,
-    activeThreadQueuedModelSelections: queuedRunModelSelections(
-      serverProjection?.runs ?? [],
-      serverProjection?.messages ?? [],
-    ),
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,

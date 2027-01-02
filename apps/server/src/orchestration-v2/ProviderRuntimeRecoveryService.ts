@@ -1,5 +1,6 @@
 import * as ProgressBuffer from "./ProgressBuffer.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { isBufferedProviderNotification } from "@t3tools/shared/queuedMessageSelection";
 import {
   CommandId,
   ThreadId,
@@ -40,11 +41,7 @@ import {
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
-import {
-  isBufferedProviderNotification,
-  isDelegatedResultItem,
-  isUnreadSteer,
-} from "./NotificationMailbox.ts";
+import { isDelegatedResultItem, isUnreadSteer } from "./NotificationMailbox.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isStepNodeItem, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import {

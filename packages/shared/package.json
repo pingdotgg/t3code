@@ -162,6 +162,7 @@
     "./t3McpToolPresentationCopy": "./src/t3McpToolPresentationCopy.ts",
     "./Array": "./src/Array.ts",
     "./orchestrationV2PendingBackgroundWork": "./src/orchestrationV2PendingBackgroundWork.ts",
+    "./queuedMessageSelection": "./src/queuedMessageSelection.ts",
     "./orchestrationV2ManualContinuation": "./src/orchestrationV2ManualContinuation.ts",
     "./hostClassification": "./src/hostClassification.ts",
     "./cliRelease": "./src/cliRelease.ts",

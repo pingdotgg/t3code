@@ -1,3 +1,8 @@
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { expect, it } from "vite-plus/test";
 
@@ -5,7 +10,6 @@ import {
   compactionBlocksSteering,
   composerModelSelectionOverride,
   composerRunsDraftLocally,
-  queuedRunModelSelections,
 } from "./composerDispatch.ts";
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
@@ -90,51 +94,42 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
 });
 
-it("keeps a queued pick when a queued run ahead selects another model", () => {
-  const threadModel = {
-    instanceId: ProviderInstanceId.make("codex"),
-    model: "gpt-5.4",
-  };
-  const aheadModel = {
-    instanceId: ProviderInstanceId.make("claude"),
-    model: "claude-sonnet",
-  };
+it("names a follow-up's model only when the thread would not be on it", () => {
+  const thread = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+  const other = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
+  const queuedOn = (
+    modelSelection: ModelSelection,
+    message: Partial<OrchestrationV2ConversationMessage> = {},
+    status = "queued",
+  ) =>
+    ({
+      runs: [{ status, userMessageId: "ahead", modelSelection }],
+      messages: [{ id: "ahead", ...message }],
+    }) as unknown as Pick<OrchestrationV2ThreadProjection, "runs" | "messages">;
 
-  expect(composerModelSelectionOverride(threadModel, threadModel)).toBeUndefined();
-  expect(composerModelSelectionOverride(aheadModel, threadModel)).toEqual(aheadModel);
-  expect(composerModelSelectionOverride(threadModel, threadModel, [threadModel])).toBeUndefined();
-  expect(composerModelSelectionOverride(threadModel, threadModel, [aheadModel])).toEqual(
-    threadModel,
-  );
-});
+  expect(composerModelSelectionOverride(thread, thread)).toBeUndefined();
+  expect(composerModelSelectionOverride(other, thread)).toEqual(other);
+  // Web adds `fastMode: false` to a pick for a thread that another client started without it.
+  const fastOff = { ...thread, options: [{ id: "fastMode", value: false }] };
+  expect(composerModelSelectionOverride(fastOff, thread)).toBeUndefined();
 
-it("collects only queued runs with a pinned model when checking models ahead", () => {
-  const queued = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
-  const running = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
-
+  expect(composerModelSelectionOverride(thread, thread, queuedOn(thread))).toBeUndefined();
+  expect(composerModelSelectionOverride(thread, thread, queuedOn(other))).toEqual(thread);
   expect(
-    queuedRunModelSelections(
-      [
-        { status: "completed", userMessageId: "completed", modelSelection: running },
-        { status: "running", userMessageId: "running", modelSelection: running },
-        { status: "queued", userMessageId: "pinned", modelSelection: queued },
-        { status: "queued", userMessageId: "follows", modelSelection: running },
-        { status: "queued", userMessageId: "delegated", modelSelection: running },
-        { status: "queued", userMessageId: "monitor", modelSelection: running },
-        { status: "queued", userMessageId: "buffered", modelSelection: queued },
-      ],
-      [
-        { id: "pinned" },
-        { id: "follows", followsThreadSelection: true },
-        { id: "delegated", delegatedCompletion: {} },
-        { id: "monitor", notification: { source: { kind: "monitor" } } },
-        {
-          id: "buffered",
-          createdBy: "agent",
-          creationSource: "provider",
-          notification: { source: { kind: "monitor" } },
-        },
-      ],
+    composerModelSelectionOverride(thread, thread, queuedOn(other, {}, "completed")),
+  ).toBeUndefined();
+  expect(
+    composerModelSelectionOverride(
+      thread,
+      thread,
+      queuedOn(other, { followsThreadSelection: true }),
     ),
-  ).toEqual([queued, queued]);
+  ).toBeUndefined();
+  expect(
+    composerModelSelectionOverride(thread, thread, {
+      runs: [],
+      messages: [],
+      undelivered: [undefined, other],
+    }),
+  ).toEqual(thread);
 });

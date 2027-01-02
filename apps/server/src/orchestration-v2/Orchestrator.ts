@@ -1,4 +1,8 @@
 import { graphemeSegmenter } from "@t3tools/shared/graphemes";
+import {
+  followsCurrentConversation,
+  isBufferedProviderNotification,
+} from "@t3tools/shared/queuedMessageSelection";
 
 import {
   type GuestShareId,
@@ -240,7 +244,6 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import {
-  isBufferedProviderNotification,
   isDelegatedResultItem,
   isLaunchCompletion,
   refusedMessageNotice,
@@ -1505,27 +1508,6 @@ function nextQueuedRun(
 ): OrchestrationV2Run | undefined {
   return queuedRunsInDeliveryOrder(projection).find(
     (run) => run.queueHeld !== true && !pullRequestWatchWakeAwaitsRead(projection, run),
-  );
-}
-
-// Delegated completions, monitor notifications and queued messages that name no model never choose a
-// model, so a queued one runs on the thread's current pick rather than the one frozen at queue time.
-function followsCurrentConversation(
-  message:
-    | Pick<
-        OrchestrationV2ConversationMessage,
-        | "createdBy"
-        | "creationSource"
-        | "notification"
-        | "delegatedCompletion"
-        | "followsThreadSelection"
-      >
-    | undefined,
-): boolean {
-  return (
-    message?.delegatedCompletion !== undefined ||
-    message?.followsThreadSelection === true ||
-    (message?.notification?.source.kind === "monitor" && !isBufferedProviderNotification(message))
   );
 }
 
