@@ -6,7 +6,7 @@ Choose **New thread** and a project. On web or desktop, Shift-click to use the c
 
 Threads in one checkout share files and a branch. Choose **New worktree** for isolation, or **New thread in this worktree** in the branch toolbar to share one. On web and desktop, Shift-click several models in a new Git thread to give each the same prompt in its own worktree.
 
-Press `Cmd/Ctrl+Enter` to send and open another draft or, from an idle thread, advance to the next thread. Add Shift if that's already your send shortcut.
+Press `Cmd/Ctrl+Enter` to send and open another draft or, from an idle thread, advance to the next thread. Add Shift if that's already your send shortcut or you're [inside a code block](./composer.md#send-code).
 
 ### Start without a project
 

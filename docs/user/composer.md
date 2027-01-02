@@ -17,6 +17,14 @@ Open a file chip to preview. **Unlock** uses the password on your device. Save a
 - Type `@` for a thread, project path or model. A mention leaves the workspace and model unchanged. Agents read referenced threads on demand. Dragging a thread from an unlinked environment attaches a transcript instead.
 - On web and desktop, type `#` and a PR number or search term.
 
+## Send code
+
+On web and desktop, type three backticks on their own line and press `Enter` to start or end a code block in the rich text composer. Inside the block, `Enter` starts a new line and keeps the indentation.
+
+Press `Cmd+Enter` (macOS) or `Ctrl+Enter` (Windows/Linux) to send and stay in the thread. Add `Shift` to advance to the next thread when idle or use the [opposite follow-up action](#send-while-the-agent-is-working) during a turn.
+
+If the queue is paused, the default shortcuts `Ctrl+Enter` and `Cmd/Ctrl+Shift+Enter` send the oldest queued message and keep your draft instead.
+
 ## Send while the agent is working
 
 Choose **Settings → Chat → Follow-up behavior → Queue** for the next turn or **Steer** to change the current one where supported. For the opposite action, press `Cmd/Ctrl+Enter` (add Shift if that's your send shortcut) or long-press Send on mobile.
