@@ -142,7 +142,9 @@ it("ticks only while running and refreshes once while stopped", async () => {
   useToolbox.setState({ ...useToolbox.getInitialState(), open: true });
   await using screen = await render(<ToolboxPanel overlay={false} />);
   using _clock = fakeTimers();
-  vi.setSystemTime(2000000000000);
+  // Each retried click moves the fake clock a little, which adds up to seconds on a slow machine.
+  const at = (seconds: number) => vi.setSystemTime(seconds * 1000);
+  at(2000000000);
   await screen.getByRole("button", { name: "Unix timestamp" }).click();
   const clock = (value: string) => screen.getByText(value, { exact: true });
   const tick = () => act(() => vi.advanceTimersByTimeAsync(1000));
@@ -151,9 +153,11 @@ it("ticks only while running and refreshes once while stopped", async () => {
   await screen.getByRole("button", { name: "Stop", exact: true }).click();
   await tick();
   await expect.element(clock("2000000001")).toBeVisible();
+  at(2000000002);
   await screen.getByRole("button", { name: "Refresh", exact: true }).click();
   await tick();
   await expect.element(clock("2000000002")).toBeVisible();
+  at(2000000003);
   await screen.getByRole("button", { name: "Start", exact: true }).click();
   await tick();
   await expect.element(clock("2000000004")).toBeVisible();
