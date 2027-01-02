@@ -108,20 +108,15 @@ export function pullRequestProjectChoices<
   );
 }
 
-/** The pull request a route or a row names, for marking the open row: a route carries no URL. */
-export function pullRequestRefKey(
-  ref: Pick<PullRequestListEntry, "host" | "repository" | "number">,
-) {
-  return `${ref.host.toLowerCase()}:${ref.repository.toLowerCase()}:${ref.number}`;
-}
-
 /** One key per listed pull request, however its host and repository are capitalized. */
 export function pullRequestListKey(
   entry: Pick<PullRequestListEntry, "provider" | "host" | "repository" | "number" | "url">,
 ) {
   // Azure rows carry a bare repository name, which repeats across organizations; the URL does not.
   // Keys are rebuilt for every row while typing a search, so the URL is not parsed here.
-  return entry.provider === "azure-devops" ? entry.url.toLowerCase() : pullRequestRefKey(entry);
+  return entry.provider === "azure-devops"
+    ? entry.url.toLowerCase()
+    : `${entry.host.toLowerCase()}:${entry.repository.toLowerCase()}:${entry.number}`;
 }
 
 const FILTER_CHOICE_LIMIT = 100;

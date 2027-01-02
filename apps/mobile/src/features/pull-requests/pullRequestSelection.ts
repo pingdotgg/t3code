@@ -1,30 +1,16 @@
 import type { NavigationState } from "@react-navigation/native";
-import type { PullRequestListEntry } from "@t3tools/contracts/pullRequest";
-import { pullRequestRefKey } from "./pullRequestList";
+import type { EnvironmentPullRequestListEntry } from "./pullRequestList";
 
-export const pullRequestSelectionKey = (
-  ref: Pick<PullRequestListEntry, "host" | "repository" | "number"> & {
-    readonly environmentId: string;
-  },
-) => `${ref.environmentId}:${pullRequestRefKey(ref)}`;
-
-export function selectedPullRequestKeyOf(params: object | undefined) {
-  return params &&
-    "environmentId" in params &&
-    "host" in params &&
-    "repository" in params &&
-    "number" in params &&
-    typeof params.environmentId === "string" &&
-    typeof params.host === "string" &&
-    typeof params.repository === "string" &&
-    typeof params.number === "number"
-    ? pullRequestSelectionKey({
-        environmentId: params.environmentId,
-        host: params.host,
-        repository: params.repository,
-        number: params.number,
-      })
-    : null;
+/** Whether a row is the one a selected key, spelled as its route spells it, names. */
+export function isSelectedPullRequest(
+  selectedKey: string | null | undefined,
+  row: EnvironmentPullRequestListEntry,
+) {
+  const key = `${row.environmentId}:${row.host}:${row.repository}:${row.number}`;
+  // Azure rows carry a bare repository name; two that differ only in case are two repositories.
+  return row.provider === "azure-devops"
+    ? selectedKey === key
+    : selectedKey?.toLowerCase() === key.toLowerCase();
 }
 
 export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "index">) {
@@ -33,8 +19,21 @@ export function selectedPullRequestKey(state: Pick<NavigationState, "routes" | "
     if (!route) continue;
     if (route.name === "Home" || route.name.startsWith("Thread")) return null;
     if (!route.name.startsWith("PullRequest")) continue;
-    const key = selectedPullRequestKeyOf(route.params);
-    if (key !== null || route.name === "PullRequest") return key;
+    const params = route.params;
+    if (
+      params &&
+      "environmentId" in params &&
+      "host" in params &&
+      "repository" in params &&
+      "number" in params &&
+      typeof params.environmentId === "string" &&
+      typeof params.host === "string" &&
+      typeof params.repository === "string" &&
+      typeof params.number === "number"
+    ) {
+      return `${params.environmentId}:${params.host}:${params.repository}:${params.number}`;
+    }
+    if (route.name === "PullRequest") return null;
   }
   return null;
 }

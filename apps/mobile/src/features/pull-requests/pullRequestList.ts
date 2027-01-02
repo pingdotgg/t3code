@@ -33,7 +33,6 @@ export {
   pullRequestListKey,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
-  pullRequestRefKey,
   toggledPullRequestLabels,
   withoutScratchProjectScope,
   type PullRequestListControls,

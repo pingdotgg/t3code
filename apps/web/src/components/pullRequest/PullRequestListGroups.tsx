@@ -126,7 +126,7 @@ export function PullRequestListGroups({
                     }
                     selected={
                       selected?.environmentId === entry.environmentId &&
-                      selected.repository.toLowerCase() === entry.repository.toLowerCase() &&
+                      selected.repository === entry.repository &&
                       selected.host?.toLowerCase() === entry.host.toLowerCase() &&
                       selected.number === entry.number
                     }

@@ -6,7 +6,6 @@ import {
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
   pullRequestProjectChoices,
-  pullRequestRefKey,
   pullRequestViewMatches,
   withoutScratchProjectScope,
 } from "@t3tools/client-runtime/pull-request-list";
@@ -186,18 +185,13 @@ export function PullRequestsScreen() {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const splitRole = useSplitRole();
   const selectedSplitDetail = useSelectedSplitDetail("PullRequests");
-  const selectedPr =
-    splitRole === "sidebar" && selectedSplitDetail?.name === "PullRequest"
-      ? selectedSplitDetail.params
-      : null;
   const selectedPrKey =
-    selectedPr !== null &&
-    typeof selectedPr.environmentId === "string" &&
-    typeof selectedPr.repository === "string" &&
-    typeof selectedPr.number === "number"
-      ? typeof selectedPr.host === "string"
-        ? `${selectedPr.environmentId}:${pullRequestRefKey({ host: selectedPr.host, repository: selectedPr.repository, number: selectedPr.number })}`
-        : `${selectedPr.environmentId}:${selectedPr.repository}:${selectedPr.number}`
+    splitRole === "sidebar" &&
+    selectedSplitDetail?.name === "PullRequest" &&
+    typeof selectedSplitDetail.params.environmentId === "string" &&
+    typeof selectedSplitDetail.params.repository === "string" &&
+    typeof selectedSplitDetail.params.number === "number"
+      ? `${selectedSplitDetail.params.environmentId}:${selectedSplitDetail.params.repository}:${selectedSplitDetail.params.number}`
       : null;
   const environments = useAtomValue(forgeEnvironmentsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
@@ -420,8 +414,6 @@ export function PullRequestsScreen() {
             data: {
               entry,
               selected:
-                selectedPrKey === `${entry.environmentId}:${pullRequestRefKey(entry)}` ||
-                // A link can open a pull request without naming its host.
                 selectedPrKey === `${entry.environmentId}:${entry.repository}:${entry.number}`,
             },
           }))),
