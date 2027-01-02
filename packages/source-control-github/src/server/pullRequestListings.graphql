@@ -69,6 +69,9 @@ fragment PullRequestRowPagesBase on PullRequest {
   reviewRequests(first: 20) @skip(if: $brief) {
     nodes {
       requestedReviewer {
+        ... on Bot {
+          login
+        }
         ... on User {
           login
         }

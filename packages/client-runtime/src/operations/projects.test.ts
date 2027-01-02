@@ -11,6 +11,7 @@ import {
   getCloneDestinationForPickedFolder,
   getCloneDestinationPath,
   getCloneDirectoryLeafName,
+  getNewProjectPublishTargets,
   getCloneDirectoryName,
   getCloneDirectoryPath,
   type KnownSourceControlHosts,
@@ -423,6 +424,39 @@ describe("add project shared logic", () => {
     ["/home/dev/monorepo", "/home/dev/Monorepo/apps/web", ""],
   ])("projectSubdirectory(%j, %j) is %j", (repositoryRoot, workspaceRoot, expected) => {
     expect(projectSubdirectory(repositoryRoot, workspaceRoot)).toBe(expected);
+  });
+});
+
+describe("new project publish targets", () => {
+  it("keeps human owners and leaves App publishing to an explicit destination", () => {
+    const targets = (account: string, host = "github.com") =>
+      getNewProjectPublishTargets(
+        {
+          versionControlSystems: [],
+          sourceControlProviders: [
+            {
+              kind: SourceControlProviderKind.make("github"),
+              label: "GitHub",
+              status: "available",
+              installHint: "",
+              version: Option.none(),
+              detail: Option.none(),
+              auth: {
+                status: "authenticated",
+                account: Option.some(account),
+                host: Option.some(host),
+                detail: Option.none(),
+              },
+            },
+          ],
+        },
+        undefined,
+      );
+    expect(targets("octocat").map(({ owner }) => owner)).toEqual(["octocat"]);
+    expect(targets("example[bot]")).toEqual([]);
+    expect(targets("enterprise-user", "enterprise.example").map(({ owner }) => owner)).toEqual([
+      "enterprise-user",
+    ]);
   });
 });
 
