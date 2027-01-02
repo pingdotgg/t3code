@@ -18,6 +18,19 @@ export type ZoomableImageEvent =
   | { readonly _tag: "failed" }
   | { readonly _tag: "navigate"; readonly direction: -1 | 1 };
 
+interface KeptView {
+  readonly src: string;
+  readonly zoom: number;
+  readonly left: number;
+  readonly top: number;
+}
+
+/**
+ * apps/web keeps the zoom and pan while an image is drawn on. Drawing unmounts this image, so a
+ * zoomed one leaves its view with its dialog, and the same image back in that dialog takes it.
+ */
+const keptViews = new WeakMap<Element, KeptView>();
+
 function viewerSize() {
   return { width: window.innerWidth, height: window.innerHeight };
 }
@@ -112,9 +125,14 @@ export function attachZoomableImage(
     return true;
   };
 
+  const dialog = node.closest<HTMLElement>('[role="dialog"]') ?? node;
+  const kept = keptViews.get(dialog);
+  keptViews.delete(dialog);
   img.addEventListener("load", () => {
     natural = { width: img.naturalWidth, height: img.naturalHeight };
+    if (kept?.src === item.src) zoom = kept.zoom;
     layout();
+    if (kept?.src === item.src) viewport.scrollTo({ left: kept.left, top: kept.top });
   });
   img.addEventListener("error", () => report({ _tag: "failed" }));
   // Trackpad pinch arrives as a ctrlKey wheel; plain wheels pan through native overflow.
@@ -195,7 +213,6 @@ export function attachZoomableImage(
   layout();
 
   // The lightbox's own arrow handler stands down while an image shows: panning comes first.
-  const dialog = node.closest<HTMLElement>('[role="dialog"]') ?? node;
   const onDialogKey = (event: KeyboardEvent) => {
     if (event.defaultPrevented) return;
     if (pan(event.key)) {
@@ -209,6 +226,14 @@ export function attachZoomableImage(
   dialog.addEventListener("keydown", onDialogKey);
   return () => {
     dialog.removeEventListener("keydown", onDialogKey);
+    if (zoom > 1) {
+      keptViews.set(dialog, {
+        src: item.src,
+        zoom,
+        left: viewport.scrollLeft,
+        top: viewport.scrollTop,
+      });
+    }
     // apps/web: leaving a slide cancels its unfinished download; the next slide replaces the img.
     if (!img.complete) img.removeAttribute("src");
   };
