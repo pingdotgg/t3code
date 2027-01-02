@@ -584,7 +584,7 @@ const make = Effect.gen(function* () {
         "--get-regexp",
         "^submodule\\..*\\.(path|url|update)$",
       ],
-      { allowNonZeroExit: true, outputMode: "error" },
+      { env: { GIT_CONFIG: undefined }, allowNonZeroExit: true, outputMode: "error" },
     );
     if (listed.exitCode === 1 && listed.stdout === "") {
       return new Map<string, SubmoduleDeclaration>();
@@ -1697,6 +1697,7 @@ const make = Effect.gen(function* () {
   ) {
     if (branch === null) return null;
     const configured = yield* git(repoRoot, ["config", "--get", `branch.${branch}.remote`], {
+      env: { GIT_CONFIG: undefined },
       allowNonZeroExit: true,
     });
     const name = configured.exitCode === 0 ? configured.stdout.trim() : "";
