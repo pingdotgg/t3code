@@ -118,7 +118,7 @@ import { Shimmer } from "../../ui/Shimmer.tsx";
 import { colorWithAlpha, type Theme, useTheme } from "../../ui/theme.ts";
 import { alert, prompt } from "../../ui/uikit.ts";
 import { AgentRequestCard, isAgentRequestActivityGroup } from "./AgentRequestCards.tsx";
-import { VoiceMessage } from "./AttachmentStrip.tsx";
+import { PendingAttachments, VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   goToCitedMessage,
@@ -154,7 +154,6 @@ import { ViewedImages } from "./ViewedImages.tsx";
 import {
   AttachmentFileCard,
   AttachmentImage,
-  FILE_CARD_WIDTH,
   isImageAttachment,
   isMediaAttachment,
   UserMessageMedia,
@@ -177,6 +176,8 @@ export interface TimelineActions {
     request: Omit<WorkRowCopyRequest, "fetchTurnItem">,
     onCopied?: (rowId: string) => void,
   ) => void;
+  /** Takes a waiting message back into the composer. */
+  readonly editPending: (messageId: MessageId) => void;
   readonly toggleRow: (rowId: string, groupId?: string) => void;
   readonly toggleGroup: (groupId: string) => void;
   readonly openAgents: () => void;
@@ -208,8 +209,7 @@ function useCiteSelection(messageId: MessageId) {
 export interface TimelineRow {
   readonly entry: ThreadFeedEntry & {
     readonly pendingRecordings?: ReadonlyArray<DraftAttachment>;
-    readonly pendingMediaLabel?: string;
-    readonly pendingFileLabel?: string;
+    readonly pendingFiles?: ReadonlyArray<DraftAttachment>;
   };
   /** Expanded work rows among this entry's activities, joined, so a toggle redraws the cell. */
   readonly expandedRowIds: ReadonlyArray<string>;
@@ -221,6 +221,10 @@ export interface TimelineRow {
   readonly worktreeSetupFold?: WorktreeSetupCardProps | null;
   /** The cached entry can be out of date while the thread checks in. */
   readonly dimmed?: boolean;
+  /** The user's message waits on this device to be sent. */
+  readonly waiting?: boolean;
+  /** It was certainly not sent yet and can be taken back. */
+  readonly editable?: boolean;
 }
 
 // toLocaleString builds a new ICU formatter per call, which is slow on Hermes.
@@ -854,11 +858,13 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 const UserMessage = memo(function UserMessage(props: {
   readonly entry: Extract<TimelineRow["entry"], { type: "message" }>;
   readonly continuesSteer: boolean;
+  readonly waiting: boolean;
+  readonly editable: boolean;
 }) {
   const theme = useTheme();
   const styles = getTimelineThemeStyles(theme);
   const m = useMessages();
-  const { threadRef } = useActions();
+  const { threadRef, editPending } = useActions();
   const { message } = props.entry;
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
@@ -927,7 +933,6 @@ const UserMessage = memo(function UserMessage(props: {
   const hasAttachments = recordings.length > 0 || bubbleAttachments.length > 0;
   const voiceOnly =
     standaloneMedia &&
-    !props.entry.pendingFileLabel &&
     !body.text.trim() &&
     body.quotes.length === 0 &&
     hasAttachments &&
@@ -947,10 +952,12 @@ const UserMessage = memo(function UserMessage(props: {
         ) : presentation.attribution === "guest" ? (
           <GuestMessageName name={presentation.guestName ?? m(msg("Guest"))} />
         ) : null}
-        {props.entry.pendingMediaLabel ? (
-          <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
-            {props.entry.pendingMediaLabel}
-          </Text>
+        {props.entry.pendingFiles?.length ? (
+          <PendingAttachments
+            environmentId={threadRef.environmentId}
+            attachments={props.entry.pendingFiles}
+            maxWidth={mediaWidth}
+          />
         ) : null}
         {media.length > 0 ? (
           <UserMessageMedia threadRef={threadRef} attachments={media} maxWidth={mediaWidth} />
@@ -971,16 +978,6 @@ const UserMessage = memo(function UserMessage(props: {
             style={voiceOnly ? undefined : styles.userBubble}
           >
             {presentation.attribution === "guest" ? <GuestBubbleTint /> : null}
-            {props.entry.pendingFileLabel ? (
-              <Text
-                layout={{ width: Math.min(FILE_CARD_WIDTH, mediaWidth - 28) }}
-                fontSize={16}
-                color={theme.userBubbleForeground}
-                numberOfLines={1}
-              >
-                {props.entry.pendingFileLabel}
-              </Text>
-            ) : null}
             {recordings.map((recording, index) => (
               <Pressable
                 key={recording.id}
@@ -1025,8 +1022,19 @@ const UserMessage = memo(function UserMessage(props: {
         <View layout={USER_META_LAYOUT}>
           <DeliveryBadge message={message} continuesSteer={props.continuesSteer} />
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
-            {formatMessageTime(message.createdAt)}
+            {props.waiting
+              ? m(msg({ context: "message not yet sent" })`Pending`)
+              : formatMessageTime(message.createdAt)}
           </Text>
+          {props.editable ? (
+            <Pressable
+              onPress={() => editPending(message.id)}
+              accessibilityTitle={m(msg("Edit pending message"))}
+              layout={COPY_LAYOUT_28}
+            >
+              <Icon name="square.and.pencil" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
           {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
@@ -2315,7 +2323,14 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
           />
         );
       }
-      return <UserMessage entry={entry} continuesSteer={props.row.continuesSteer === true} />;
+      return (
+        <UserMessage
+          entry={entry}
+          continuesSteer={props.row.continuesSteer === true}
+          waiting={props.row.waiting === true}
+          editable={props.row.editable === true}
+        />
+      );
     case "run-fold":
       return (
         <RunFold
