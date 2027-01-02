@@ -606,9 +606,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
   // Confirm through the same worker so tombstones cannot race live updates; recovery clears the deadline.
   const publishConfirmDeadlines = new Map<ThreadId, number>();
-  // Completions waiting to be confirmed or read, so a thread that settles meanwhile still alerts.
-  const pendingAlerts = new Map<ThreadId, { fromMs: number; latest: RelayAgentActivityState }>();
+  // A sibling request can bring an older alert back to the top. Keep the time range
+  // of all pending alerts separately from the identity of the last published row.
+  const pendingAlerts = new Map<
+    ThreadId,
+    { fromMs: number; throughMs: number; published: RelayAgentActivityState }
+  >();
   let publishingThreadId: ThreadId | undefined;
+  // Completions waiting to be confirmed or read, so a thread that settles meanwhile still alerts.
   const heldCompletions = new Map<ThreadId, HeldCompletion>();
   // Runs read before they alerted. Later updates to the thread must not alert for them. Kept across
   // links, like the read itself.
@@ -786,6 +791,7 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
             // The relay may have stored this update, so going back to work or ending has to be
             // published again.
             if (
+              input.state?.alertDisposition === "read" ||
               heartbeatDue ||
               (hasLivePublishedState(publishedStateByThread, threadId) &&
                 !heartbeatDueByWorkingThread.has(threadId))
@@ -808,11 +814,14 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
         !alert.alertDisposition &&
         (isWaitingPhase(alert.phase) || alert.phase === "completed" || alert.phase === "failed")
       ) {
-        const fromMs = Math.min(
-          pendingAlerts.get(threadId)?.fromMs ?? Infinity,
-          Date.parse(alert.resultAt ?? alert.updatedAt),
-        );
-        pendingAlerts.set(threadId, { fromMs, latest: alert });
+        const previous = pendingAlerts.get(threadId);
+        const at = Date.parse(alert.resultAt ?? alert.updatedAt);
+        const fromMs = Math.min(previous?.fromMs ?? at, at);
+        pendingAlerts.set(threadId, {
+          fromMs,
+          throughMs: Math.max(previous?.throughMs ?? at, at),
+          published: alert,
+        });
         if (visitedAt >= fromMs) yield* enqueueTopLevelPublish(threadId);
       }
       yield* Effect.logInfo("agent activity publish completed", {
@@ -825,19 +834,22 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
 
     const pending = pendingAlerts.get(threadId);
     if (pending && visitedAt >= pending.fromMs) {
-      const { latest } = pending;
-      const covered = visitedAt >= Date.parse(latest.resultAt ?? latest.updatedAt);
-      const cutoff = DateTime.formatIso(DateTime.makeUnsafe(visitedAt));
+      const { published, throughMs } = pending;
+      const cutoff = DateTime.formatIso(DateTime.makeUnsafe(Math.min(visitedAt, throughMs)));
       yield* publishState({
         projectId: threadShell?.projectId ?? null,
         state: {
-          ...latest,
-          ...(!covered && { updatedAt: cutoff, resultAt: cutoff }),
+          ...published,
+          updatedAt:
+            visitedAt >= Date.parse(published.resultAt ?? published.updatedAt)
+              ? published.updatedAt
+              : cutoff,
+          resultAt: cutoff,
           alertDisposition: "read",
         },
         reason: "read",
       }).pipe(withRelayClientTracing);
-      if (covered) pendingAlerts.delete(threadId);
+      if (visitedAt >= throughMs) pendingAlerts.delete(threadId);
       else pending.fromMs = visitedAt + 1;
     }
     if (!threadShell) pendingAlerts.delete(threadId);
@@ -1018,15 +1030,15 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
           yield* setPendingRemoval(threadId, true);
           return;
         }
-        const alert =
-          held.releasedAt === undefined
-            ? completion
-            : // Delivery freshness starts at release, but a visit covers the original result.
-              {
-                ...completion,
-                updatedAt: held.releasedAt,
-                resultAt: DateTime.formatIso(DateTime.makeUnsafe(held.resultAtMs)),
-              };
+        // Delivery freshness starts at release, but a visit covers the original result.
+        const alert = {
+          ...completion,
+          updatedAt: held.releasedAt ?? completion.updatedAt,
+          resultAt:
+            thread.value.latestRunCompletedAt == null && held.releasedAt === undefined
+              ? completion.updatedAt
+              : DateTime.formatIso(DateTime.makeUnsafe(held.resultAtMs)),
+        };
         if (snapshot.state === null) {
           // Alert the hidden completion, then clear the card on a new window.
           yield* setPendingRemoval(threadId, true);
