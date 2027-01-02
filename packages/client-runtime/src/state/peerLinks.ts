@@ -6,7 +6,11 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
 import type { PeerLinkSummary, PeerLinkThreadInput } from "@t3tools/contracts/peerLink";
-import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
+  THREAD_HANDOFF_NOT_ANSWERING,
+  type ThreadHandoffOption,
+  WS_METHODS,
+} from "@t3tools/contracts/rpc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -27,10 +31,11 @@ import {
   keepLinkedThreadView,
   type LinkedThreadView,
 } from "../linkedThread.ts";
-import { request, subscribe } from "../rpc/client.ts";
+import { type EnvironmentRpcInput, request, subscribe } from "../rpc/client.ts";
 import { type EnvironmentCatalogState, environmentTurnedOff } from "./connections.ts";
 import { type EnvironmentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import {
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   followStreamInEnvironment,
@@ -190,6 +195,37 @@ export function createPeerLinkEnvironmentAtoms<R, E>(
   };
 }
 
+/**
+ * Changes when `query` should ask again because a machine did not answer: one slow probe must not
+ * keep it disabled for as long as a view is open. Waits from the last answer, so a slow read is
+ * never cut off, and longer each time, since the machine may be switched off.
+ */
+const retryWhileNotAnswering = (
+  query: Atom.Atom<
+    AsyncResult.AsyncResult<{ readonly options: ReadonlyArray<ThreadHandoffOption> }, unknown>
+  >,
+) => {
+  let retries = 0;
+  let delayMs = 5_000;
+  return Atom.make((get) => {
+    const result = get(query);
+    if (result.waiting) return retries;
+    const options = AsyncResult.getOrElse(result, () => null)?.options ?? [];
+    if (!options.some((option) => option.reason === THREAD_HANDOFF_NOT_ANSWERING)) {
+      delayMs = 5_000;
+      return retries;
+    }
+    // oxlint-disable-next-line effecttsgo/global-timers -- Mirrors `Atom.withRefresh`, outside an Effect runtime.
+    const handle = setTimeout(() => {
+      retries += 1;
+      delayMs = Math.min(delayMs * 2, 30_000);
+      get.refreshSelf();
+    }, delayMs);
+    get.addFinalizer(() => clearTimeout(handle));
+    return retries;
+  });
+};
+
 /** Moving threads to linked environments, as one environment's server does it. */
 export function createThreadHandoffEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
@@ -208,11 +244,13 @@ export function createThreadHandoffEnvironmentAtoms<R, E>(
   });
   return {
     adopt,
-    options: createEnvironmentRpcQueryAtomFamily(runtime, {
+    options: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:thread-handoff:options",
-      tag: WS_METHODS.threadHandoffOptions,
+      execute: (input: EnvironmentRpcInput<typeof WS_METHODS.threadHandoffOptions>) =>
+        request(WS_METHODS.threadHandoffOptions, input),
       // Each read asks every linked environment for a matching project.
       staleTimeMs: 15_000,
+      refreshTrigger: (_target, query) => retryWhileNotAnswering(query),
     }),
     start: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:thread-handoff:start",
