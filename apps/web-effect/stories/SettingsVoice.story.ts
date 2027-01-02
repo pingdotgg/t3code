@@ -224,6 +224,22 @@ it.effect(
 );
 
 it.effect(
+  "settings search opens Cleanup model with All environments picked, as apps/web (#70981)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.click(HtmlLocator.role("switch", { name: "Clean up transcripts" }));
+      yield* play.type(search, "cleanup model");
+      yield* play.keydown(search, "Enter");
+      yield* play
+        .expect(Locator.text("Choose its owning scope to continue.", { exact: false }))
+        .toBeAbsent();
+      yield* play.expect(Locator.attr("id", "speech-post-processing-model")).toExist();
+    }).pipe(Effect.provide(voiceApp)),
+);
+
+it.effect(
   "settings search finds Cleanup instructions under Advanced, or Clean up transcripts while it is off, as apps/web (#68553)",
   () =>
     Effect.gen(function* () {
