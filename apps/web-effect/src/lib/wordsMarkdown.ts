@@ -640,8 +640,12 @@ export function markdownFileHtml(markdown: string): string {
   );
 }
 
-/** A piece of `markdownFileHtml`, safe to draw. */
-export const sanitizeMarkdownFileHtml = (html: string): string => sanitizeWordsHtml(html);
+/**
+ * A piece of `markdownFileHtml`, safe to draw. apps/web's file preview keeps a link with no
+ * address as a link; only its chat reads one as text.
+ */
+export const sanitizeMarkdownFileHtml = (html: string): string =>
+  DOMPurify.sanitize(html, sanitizeOptions);
 
 /** Words' HTML before sanitizing, or null when Words can't render it. */
 function unsanitizedWordsHtml(
