@@ -344,6 +344,8 @@ import {
   originalTaskId,
   readRunsForCaptain,
   readUntoldMoves,
+  movesOfRole,
+  untellMoves,
 } from "./captain.ts";
 import { hasReleasableDelegationClaim } from "./remoteDelegatedTask.ts";
 import { canShareGroup, newGroupFor } from "./threadGroups.ts";
@@ -4849,11 +4851,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.orElseSucceed(() => false),
   );
 
-  const stoppedSteerEvents = (
+  const stoppedSteerEvents = Effect.fn("Orchestrator.stoppedSteerEvents")(function* (
     run: OrchestrationV2Run,
     item: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
-    now: DateTime.Utc,
-  ) => {
+  ) {
+    const now = yield* DateTime.now;
     const base = {
       type: "turn-item.updated" as const,
       threadId: run.threadId,
@@ -4891,8 +4893,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       },
+      ...(yield* untellMoves(projectionStore, run.threadId, [item.id], now)),
     ];
-  };
+  });
 
   const sentSteer = Effect.fn("Orchestrator.sentSteer")(function* (
     threadId: ThreadId,
@@ -4927,7 +4930,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           continue;
         const run = yield* projectionStore.getRun(effect.threadId, steer.runId);
         if (run === undefined) continue;
-        yield* writeSystemEvents(stoppedSteerEvents(run, steer, yield* DateTime.now));
+        yield* writeSystemEvents(yield* stoppedSteerEvents(run, steer));
       }
     },
     // Stop has committed, so a failed notice must not fail it.
@@ -5008,7 +5011,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         item.type === "user_message" &&
         (yield* projectionStore.hasRunInterruptRequest(threadId, run.id))
       ) {
-        yield* writeSystemEvents(stoppedSteerEvents(run, item, yield* DateTime.now));
+        yield* writeSystemEvents(yield* stoppedSteerEvents(run, item));
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent.
@@ -9870,7 +9873,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
           if (steer?.runId === source.id) {
             yield* Effect.forEach(
-              stoppedSteerEvents(source, steer, yield* DateTime.now),
+              yield* stoppedSteerEvents(source, steer).pipe(mapDispatchError(command)),
               emit(events, command),
               { discard: true },
             );
@@ -14036,16 +14039,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     now: DateTime.Utc,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
   ) {
-    const { turnItems } = yield* projectionStore
+    const { thread: captain, turnItems } = yield* projectionStore
       .getThreadRecords(captainThreadId, ["turnItems"], { turnItemTypes: ["system_notice"] })
       .pipe(mapDispatchError(command));
-    const last = turnItems.findLast(
-      (item) =>
-        item.type === "system_notice" &&
-        item.captainThread?.threadId === thread.id &&
-        item.captainThread.environmentId === thread.environmentId &&
-        item.captainThread.said === undefined &&
-        item.status !== "cancelled",
+    const last = movesOfRole(captain, turnItems).findLast(
+      ({ captainThread }) =>
+        captainThread.threadId === thread.id &&
+        captainThread.environmentId === thread.environmentId &&
+        captainThread.said === undefined,
     );
     yield* emit(
       events,
@@ -14055,8 +14056,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: captainThreadId,
       occurredAt: now,
       payload:
-        last?.type === "system_notice" &&
-        last.captainThread?.told === false &&
+        last?.captainThread.told === false &&
+        // The agent may have read a message that Stop cancelled, so that move is not undone.
+        last.captainThread.toldBy === undefined &&
         last.captainThread.taken !== taken
           ? { ...last, status: "cancelled", updatedAt: now }
           : captainThreadNotice(command, captainThreadId, thread, taken, now),
@@ -21782,18 +21784,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       if (unread.length === 0) return;
       const now = yield* DateTime.now;
-      const settled = (entries: typeof unread, status: "interrupted" | "cancelled") =>
-        entries.map(({ item }) => ({
-          type: "turn-item.updated" as const,
-          threadId,
-          runId,
-          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-          occurredAt: now,
-          payload: { ...item, status, completedAt: now, updatedAt: now },
-        }));
+      const settled = Effect.fnUntraced(function* (
+        entries: typeof unread,
+        status: "interrupted" | "cancelled",
+      ) {
+        const itemIds = entries.map(({ item }) => item.id);
+        return [
+          ...entries.map(({ item }) => ({
+            type: "turn-item.updated" as const,
+            threadId,
+            runId,
+            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+            occurredAt: now,
+            payload: { ...item, status, completedAt: now, updatedAt: now },
+          })),
+          ...(yield* untellMoves(projectionStore, threadId, itemIds, now)),
+        ];
+      });
       // A pending item means its result is still owed, so none may stay pending past this.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, runId)) {
-        yield* writeSystemEvents(settled(unread, "cancelled"));
+        yield* writeSystemEvents(yield* settled(unread, "cancelled"));
         return;
       }
       for (const parentRunId of new Set(unread.map(({ ownership }) => ownership.parentRunId))) {
@@ -21806,7 +21816,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const cohort = parentRun?.delegatedCompletion;
         const ofParent = unread.filter(({ ownership }) => ownership.parentRunId === parentRunId);
         if (parentRun === undefined || cohort === undefined || cohort.disposition !== "open") {
-          yield* writeSystemEvents(settled(ofParent, "cancelled"));
+          yield* writeSystemEvents(yield* settled(ofParent, "cancelled"));
           continue;
         }
         // An unaccepted wake is still the cohort's delivery and is offered again as it is.
@@ -21814,7 +21824,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ({ message }) => cohort.delivery?.messageId === message.id,
         );
         if (unaccepted.length > 0) {
-          yield* writeSystemEvents(settled(unaccepted, "cancelled"));
+          yield* writeSystemEvents(yield* settled(unaccepted, "cancelled"));
           yield* offerDelegatedCompletionDelivery(threadId, parentRunId);
         }
         const accepted = ofParent.filter(
@@ -21838,7 +21848,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
         // Interrupted marks a dropped wake as handed to a new one, so it is reopened only once.
         // It commits with the tasks' reset, so neither can land without the other.
-        const markers = settled(accepted, "interrupted");
+        const markers = yield* settled(accepted, "interrupted");
         if (nextTaskStates.size === 0) {
           yield* writeSystemEvents(markers);
           continue;

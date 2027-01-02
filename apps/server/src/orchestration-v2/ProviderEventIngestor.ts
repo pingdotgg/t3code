@@ -41,6 +41,7 @@ import { countToolNames, toolNameKey } from "../telemetry/toolNames.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { UsageLimitResetFallback } from "../usage/UsageLimitSources.ts";
+import { untellMoves } from "./captain.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isDelegatedResultItem, isLaunchNoticeItem } from "./NotificationMailbox.ts";
@@ -955,7 +956,12 @@ export const layer: Layer.Layer<
                 return [];
               }
               const occurredAt = yield* DateTime.now;
+              const untold =
+                status === "cancelled"
+                  ? yield* untellMoves(projections, item.threadId, [item.id], occurredAt)
+                  : [];
               return [
+                ...(yield* Effect.forEach(untold, (event) => makeDomainEvent(input, event))),
                 yield* makeDomainEvent(input, {
                   type: "turn-item.updated",
                   threadId: item.threadId,

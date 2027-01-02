@@ -20,6 +20,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -539,7 +540,23 @@ export const layer: Layer.Layer<
           // The message is out. Saying it twice is better than sending the message again.
           yield* markMovesTold(projections, storedMessage, untoldMoves).pipe(
             Effect.flatMap((events) =>
-              events.length === 0 ? Effect.void : eventSink.write({ events }),
+              events.length === 0
+                ? Effect.void
+                : eventSink.write({
+                    events,
+                    // A Stop can cancel the message before this is recorded.
+                    onlyIf: projections
+                      .getTurnItem({
+                        threadId: input.threadId,
+                        itemId: IdAllocator.derive.userTurnItem({ messageId: storedMessage.id }),
+                      })
+                      .pipe(
+                        Effect.map(
+                          (item) => item?.status !== "cancelled" && item?.status !== "interrupted",
+                        ),
+                        Effect.orElseSucceed(() => true),
+                      ),
+                  }),
             ),
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record what a captain was told", {

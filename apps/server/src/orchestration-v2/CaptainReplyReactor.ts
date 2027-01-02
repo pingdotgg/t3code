@@ -32,6 +32,8 @@ const isUntoldMove = (
   event.payload.type === "system_notice" &&
   event.payload.status === "completed" &&
   event.payload.captainThread?.told === false &&
+  // One whose message went unread waits for the next message: Stop must not wake the captain.
+  event.payload.captainThread.toldBy === undefined &&
   event.payload.captainThread.said === undefined;
 
 /** Cards that wait for the user. A captain's chat also shows the ones of the threads it runs. */

@@ -231,4 +231,26 @@ describe("Spec: what a working captain hears of moved threads", () => {
       Story.turnStarts(captain, /are you there(?![\s\S]*assigned these threads)/),
     ),
   );
+
+  it.effect("a captain made one again hears of a thread its last role gave back unheard", () =>
+    story(
+      ...idleThread(login),
+      ...busyCaptain,
+      ...give(login),
+      ...turnEnds,
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+      Story.emit(sent("told", "I have it.")),
+      ...turnEnds,
+      // An idle captain is not woken for a thread that left, so this stays unheard.
+      Story.when(Thread.removeFromCaptain(login)),
+      Story.advance("3 seconds"),
+      ...reactorRuns,
+      Story.when(Thread.captain(captain, false)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.captain(captain, true)),
+      ...give(login),
+      Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
+    ),
+  );
 });
