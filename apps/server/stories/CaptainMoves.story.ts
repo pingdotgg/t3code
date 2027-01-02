@@ -153,6 +153,34 @@ describe("Spec: what a working captain hears of moved threads", () => {
   );
 
   it.effect(
+    "a captain stopped before it read about a move is not woken when a thread leaves it",
+    () =>
+      story(
+        ...idleThread(login),
+        ...busyCaptain,
+        ...give(login),
+        Story.when(Thread.steer(captain, "take care of the login thread")),
+        Story.call(Provider.steerTurn, {
+          threadId: captain,
+          text: /assigned these threads[\s\S]*login/,
+        }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.steerUpdated(captain, { status: "pending" })),
+        Story.when(Thread.stop(captain)),
+        Story.call(Provider.interruptTurn, { threadId: captain }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(captain)),
+        Story.advance("10 seconds"),
+        ...reactorRuns,
+        Story.when(Thread.removeFromCaptain(login)),
+        Story.advance("3 seconds"),
+        ...reactorRuns,
+        // The wake of the move itself was queued behind the turn, and Stop holds it.
+        Story.runs(captain, ["interrupted", "queued:held"]),
+      ),
+  );
+
+  it.effect(
     "a captain stopped after it gave a thread back does not hear that it still has it",
     () =>
       story(
