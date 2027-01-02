@@ -52,7 +52,12 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
       : params.field === "title"
         ? (pr?.title ?? null)
         : (pr?.body ?? null);
-  const [draft, setDraft] = useState<string | null>(null);
+  const [edit, setEdit] = useState<{ readonly text: string; readonly from: string | null } | null>(
+    null,
+  );
+  const setDraft = (text: string) =>
+    setEdit((current) => ({ text, from: current === null ? original : current.from }));
+  const draft = edit?.text ?? null;
   const value = draft ?? original ?? "";
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
@@ -114,7 +119,9 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             ...target,
             input: {
               ...target.input,
-              ...(params.field === "title" ? { title: value.trim() } : { body: value }),
+              ...(params.field === "title"
+                ? { title: value.trim() }
+                : { body: value, ...(edit?.from == null ? {} : { baseBody: edit.from }) }),
             },
           });
     inFlight.current = false;

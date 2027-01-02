@@ -943,6 +943,11 @@ export const PullRequestUpdateInput = Schema.Struct({
   ...PullRequestRef.fields,
   title: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(1024))),
   body: Schema.optional(Schema.String.check(Schema.isMaxLength(65_536))),
+  /**
+   * The description `body` was edited from. What the host's copy gained since is merged in, or the
+   * update fails where both changed the same lines. Without it `body` replaces the description.
+   */
+  baseBody: Schema.optional(Schema.String),
   maintainerCanModify: Schema.optional(Schema.Boolean),
 });
 export type PullRequestUpdateInput = typeof PullRequestUpdateInput.Type;

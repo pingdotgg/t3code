@@ -725,6 +725,13 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
+    getChangeRequestBody: (input) =>
+      forgetPull(input).pipe(
+        Effect.andThen(getPull(input)),
+        Effect.map((pullRequest) => pullRequest.body ?? ""),
+        Effect.mapError(fail("getChangeRequestBody")),
+      ),
+
     getChangeRequest: Effect.fn("OriginPullRequestProvider.getChangeRequest")(
       function* (input) {
         const [[pullRequest, [checkRead, avatars, mergeability]], repository] = yield* Effect.all(

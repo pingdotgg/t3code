@@ -148,7 +148,7 @@ async function render(value = detail) {
 
 it("keeps an unsaved description when collapsed and reopened, and after a failed save", async () => {
   setup();
-  state.update.mockResolvedValue({ _tag: "Failure", cause: new Error("offline") });
+  state.update.mockResolvedValue(AsyncResult.fail(new Error("offline")));
   await using screen = await render();
   await act(async () =>
     screen.container.querySelector<HTMLButtonElement>('[aria-label="Edit description"]')!.click(),
@@ -163,6 +163,10 @@ it("keeps an unsaved description when collapsed and reopened, and after a failed
 
   await userEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(state.update).toHaveBeenCalledTimes(1);
+  expect(state.update.mock.lastCall?.[0].input).toMatchObject({
+    body: "Unsaved description",
+    baseBody: "Original description",
+  });
   await expect.element(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   expect(screen.container.querySelector("textarea")!.value).toBe("Unsaved description");
 });
@@ -180,7 +184,7 @@ it("ticks a description checkbox placed after an attachment and edits from the t
   await userEvent.click(boxes()[1]!);
   expect(state.update).toHaveBeenCalledWith({
     environmentId: "environment",
-    input: expect.objectContaining({ number: 1, body: ticked }),
+    input: expect.objectContaining({ number: 1, body: ticked, baseBody: body }),
   });
   expect([...boxes()].map((box) => box.checked)).toEqual([false, true]);
   await act(async () => finishSave({ _tag: "Success", value: undefined }));

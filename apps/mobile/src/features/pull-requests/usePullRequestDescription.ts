@@ -34,12 +34,12 @@ export function usePullRequestDescription(
   const kept = descriptionDraftInForce(draft, pr?.url ?? "", reading);
   if (kept !== draft) setDraft(kept);
   const body = kept?.body ?? pr?.body ?? "";
-  const save = async (detail: PullRequestDetail, next: string) => {
+  const save = async (detail: PullRequestDetail, next: string, baseBody: string) => {
     setDraft((current) =>
       startDescriptionSave(current, { url: detail.url, observedAt: reading }, next),
     );
     savesRunning.current += 1;
-    const response = await update({ ...target, input: { ...target.input, body: next } });
+    const response = await update({ ...target, input: { ...target.input, body: next, baseBody } });
     savesRunning.current -= 1;
     const saved = !AsyncResult.isFailure(response);
     setDraft((current) => settleDescriptionSave(current, detail.url, saved));
@@ -61,7 +61,7 @@ export function usePullRequestDescription(
         ? ({ markerOffset, checked }: { markerOffset: number; checked: boolean }) => {
             const next = setMarkdownTaskChecked(body, markerOffset, checked);
             if (next === body) return false;
-            void save(pr, next);
+            void save(pr, next, body);
             return true;
           }
         : undefined,

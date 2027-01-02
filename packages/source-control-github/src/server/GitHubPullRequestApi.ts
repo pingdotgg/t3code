@@ -756,6 +756,13 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly number: number;
     }) => Effect.Effect<GitHubPullRequestChecksRead | null, GitHubPullRequestApiError>;
 
+    readonly getPullRequestBody: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<string, GitHubPullRequestApiError>;
+
     readonly getPullRequestPreview: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -1120,6 +1127,9 @@ interface LocatedCheckJob {
 const ARTIFACT_BODY_CHARS = 32_000;
 const ARTIFACT_HTML_BYTES = 2 * 1024 * 1024;
 const ARTIFACT_PAGE_BYTES = 64 * 1024 * 1024;
+const decodePullRequestBody = decodeJsonResult(
+  Schema.Struct({ body: Schema.NullOr(Schema.String) }),
+);
 const decodeArtifacts = decodeJsonResult(
   Schema.Array(
     Schema.Struct({
@@ -3043,6 +3053,16 @@ export const make = Effect.gen(function* () {
 
     getPullRequestDetail,
     getPullRequestChecks,
+    getPullRequestBody: Effect.fn("GitHubPullRequestApi.getPullRequestBody")(function (input) {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      return restRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "getPullRequestBody",
+        path: `repos/${owner}/${name}/pulls/${input.number}`,
+        decode: decodePullRequestBody,
+      }).pipe(Effect.map(({ body }) => body ?? ""));
+    }),
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);
