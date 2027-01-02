@@ -1,4 +1,5 @@
-import { helpSuggestionsTopic, isEmptyHelpDraft } from "@t3tools/client-runtime/help-draft";
+import { helpSuggestionsFor, withHelpSuggestion } from "@t3tools/client-runtime/help-draft";
+import { isTriagePromptOnly } from "@t3tools/shared/triagePrompt";
 import { updateNewChat } from "../../state/newChat.ts";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { useAtomValue } from "@effect/atom-react";
@@ -674,8 +675,8 @@ export function appendHelpSuggestion(ref: ScopedThreadRef, text: string) {
   if (!loader?.editable) return;
   const editor = loader.editor.current;
   const current = editor?.readDocument().text ?? readComposerDraft(loader.draftKey).text;
-  if (!helpSuggestionsTopic(current)) return;
-  loader.replace(current.trimEnd() + "\n" + text + " ");
+  if (!helpSuggestionsFor(current, true, false)) return;
+  loader.replace(withHelpSuggestion(current, text));
   editor?.focus();
 }
 
@@ -1296,7 +1297,7 @@ export const Composer = memo(function Composer(props: {
     props.run === undefined ? 0 : comments.length,
   );
   const hasContent =
-    (draft.trim() !== "" && (props.run !== undefined || !isEmptyHelpDraft(draft.trim()))) ||
+    (draft.trim() !== "" && (props.run !== undefined || !isTriagePromptOnly(draft.trim()))) ||
     attachments.length > 0 ||
     keptAttachments.length > 0 ||
     (queuedEdit === null && reviewCommentCount > 0);

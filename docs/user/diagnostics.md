@@ -5,7 +5,7 @@
 Configure under **Settings → Maintenance** (per environment):
 
 - **Background activity**: Choose **Balanced**, **Performance**, or **Battery saver**—or expand **Advanced** to customize pausing on host lock / low-power / battery, **Git fetch interval**, and provider health check intervals.
-- **Keep awake while agents work**: Prevents the host OS from sleeping while an agent turn or background agent is running, or while a pull request watch waits on running checks to resume its thread.
+- **Keep awake while agents work**: Prevents the host OS from sleeping while an agent turn or background agent is running, or while a pull request watch waits on running checks to resume its thread. Closing a laptop lid still puts it to sleep, and agents on that laptop pause until it wakes. To keep agents working with your laptop closed, run them on an always-on computer through [remote access](./remote-access.md).
 - **Continue threads after restarts**: Automatically resumes supported active threads after an update, crash, or reboot ([details](./updating.md#continue-threads-after-restarts)).
 - **Provider update checks**: Enables checking for newer provider CLIs and updated model catalogs.
 - **Artifacts and logs / Delete now**: Manage disk cleanup ([Storage cleanup](./project-settings.md#storage-cleanup)) and database compaction ([Reclaim database space](./background-service.md#reclaim-database-space)).
@@ -35,7 +35,7 @@ Pass `--base-dir <path>` (or set `T3CODE_HOME`) for a non-default data directory
 
 ## Ask about T3 Code
 
-Choose **Help → Ask about T3 Code**. On mobile, open **Settings → Help**. Pick a question about providers, remote machines or the mobile app, or type your own. To ask how to do something you like in another app, paste a screenshot and point out the part you want to use. Check the image for private details before you send it.
+Choose **Help → Ask about T3 Code**. On mobile, open **Settings → Help**. Pick a suggested question or type your own. Your agent answers from these docs. To ask how to do something you like in another app, paste a screenshot and point out the part you want to use. Check the image for private details before you send it.
 
 ## Debug with your agent
 

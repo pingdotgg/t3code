@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { helpDraftPrompt } from "@t3tools/client-runtime/help-draft";
+import { triageDraftPrompt } from "@t3tools/client-runtime/help-draft";
 import { type HelpTopic, TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import * as Function from "effect/Function";
 import {
@@ -17,6 +17,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import {
   createNewTaskDraft,
   setComposerDraftText,
+  updateComposerDraftSettings,
   waitForComposerDraftsLoaded,
 } from "../../state/use-composer-drafts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -115,7 +116,8 @@ export function useStartHelp() {
       environmentId,
       projectId: scratch.value.id,
     });
-    setComposerDraftText(draftId, helpDraftPrompt(playbook));
+    if (playbook === undefined) updateComposerDraftSettings(draftId, { ask: true });
+    else setComposerDraftText(draftId, triageDraftPrompt(playbook));
     selectDetail({
       name: "Thread",
       params: {

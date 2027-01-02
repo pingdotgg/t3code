@@ -1,4 +1,8 @@
-import { HELP_DRAFTS, helpSuggestionsTopic } from "@t3tools/client-runtime/help-draft";
+import {
+  HELP_DRAFTS,
+  HELP_SUGGESTIONS,
+  helpSuggestionsFor,
+} from "@t3tools/client-runtime/help-draft";
 import { type HelpTopic, TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import { ArrowUpLeftIcon } from "lucide-react";
 import type { ComposerHandleRef } from "~/composerHandleContext";
@@ -28,10 +32,14 @@ export function HelpDraftHero(props: {
   });
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
+      <h1 className="w-full text-center text-balance font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
         {m(topic.title)}
       </h1>
-      <p className="mt-2 text-center text-balance text-muted-foreground text-sm">{m(topic.hint)}</p>
+      {topic.hint === null ? null : (
+        <p className="mt-2 text-center text-balance text-muted-foreground text-sm">
+          {m(topic.hint)}
+        </p>
+      )}
       {props.topic === "triage" ? (
         <p className="mt-2 flex h-6 w-full items-center justify-center gap-1.5 text-sm">
           <SharedTooltipTrigger
@@ -98,15 +106,19 @@ export function HelpDraftSuggestions({
   composerRef: ComposerHandleRef;
 }) {
   const m = useMessages();
-  const topic = useComposerDraftStore((store) => {
-    const prompt = store.getComposerDraft(draftId)?.prompt ?? "";
-    return helpSuggestionsTopic(prompt);
+  const suggestions = useComposerDraftStore((store) => {
+    const draft = store.getComposerDraft(draftId);
+    return helpSuggestionsFor(
+      draft?.prompt ?? "",
+      store.getDraftSession(draftId)?.ask,
+      (draft?.images.length ?? 0) > 0,
+    );
   });
-  if (!topic) return null;
+  if (!suggestions) return null;
 
   return (
     <div className="mx-auto grid w-fit max-w-full gap-0.5 pt-3">
-      {HELP_DRAFTS[topic].suggestions.map((suggestion) => {
+      {HELP_SUGGESTIONS[suggestions].map((suggestion) => {
         const text = m(suggestion);
         return (
           <Button

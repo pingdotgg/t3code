@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import type { ChatAttachment, ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
 import type {
@@ -197,8 +198,8 @@ export function resolveUserMessagePresentation(message: {
     };
   }
   return {
-    // The agent needs words to start a turn; people sent only the attachments.
-    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+    // The agent needs words to start a turn; people sent only the attachments or their question.
+    text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : withoutAskInstruction(message.text),
     attribution:
       message.createdBy !== "agent"
         ? null

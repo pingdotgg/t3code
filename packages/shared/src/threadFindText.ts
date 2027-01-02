@@ -1,5 +1,6 @@
 import { shouldPreserveAssistantLineBreaks } from "./assistantInsights.ts";
 import { THREAD_FIND_BLOCK_TAGS } from "./threadFindBlockTags.ts";
+import { withoutAskInstruction } from "./askPrompt.ts";
 import {
   matchInlineSkills,
   formatProviderSkillDisplayName,
@@ -411,7 +412,9 @@ export function searchableMessageSegments(
   if (message.role === "user") {
     // Clients hide this prompt, so find must not match text nobody can see.
     if (isAttachmentOnlyBootstrapPrompt(message.text)) return [];
-    const text = message.context ? message.text : upgradeLegacyContextMessage(message.text).text;
+    const text = withoutAskInstruction(
+      message.context ? message.text : upgradeLegacyContextMessage(message.text).text,
+    );
     return markdownThreadFindText(text, {
       userMessage: true,
       cwd,

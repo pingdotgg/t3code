@@ -1,7 +1,9 @@
 import {
+  MOBILE_ASK_PLACEHOLDER,
   HELP_DRAFTS,
   helpDraftTopic,
-  helpSuggestionsTopic,
+  helpSuggestionsFor,
+  MOBILE_HELP_SUGGESTIONS,
 } from "@t3tools/client-runtime/help-draft";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
@@ -219,17 +221,19 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
   const helpTopic = useAtomValue(composerDraftsAtom, (drafts) =>
-    isScratchDraft ? helpDraftTopic(drafts[draftKey]?.text ?? "") : null,
+    isScratchDraft ? helpDraftTopic(drafts[draftKey]?.text ?? "", draft.ask) : null,
   );
   const help = helpTopic && HELP_DRAFTS[helpTopic];
-  const showSuggestions = useAtomValue(
-    composerDraftsAtom,
-    (drafts) => helpTopic !== null && helpSuggestionsTopic(drafts[draftKey]?.text ?? "") !== null,
-  );
   const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
     Boolean(drafts[draftKey]?.text.trim()),
   );
   const attachments = useAtomValue(draftAttachmentsAtom(draftKey));
+  const hasImage = attachments.some((attachment) => attachment.kind === "image");
+  const helpSuggestions = useAtomValue(composerDraftsAtom, (drafts) =>
+    helpTopic === null
+      ? null
+      : helpSuggestionsFor(drafts[draftKey]?.text ?? "", draft.ask, hasImage),
+  );
   const settings = useAtomValue(
     environmentId === null
       ? NO_SETTINGS
@@ -650,7 +654,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         ) : editing ? null : isScratchDraft ? (
           <View layout={{ alignItems: "center", gap: 8 }}>
             <Text {...headingText}>{help ? m(help.title) : m(msg("What should we work on?"))}</Text>
-            {help ? (
+            {help?.hint ? (
               <Text fontSize={14} color={theme.muted} numberOfLines={0} textAlign="center">
                 {m(help.hint)}
               </Text>
@@ -664,9 +668,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
-            {help && showSuggestions && threadRef ? (
+            {helpSuggestions && threadRef ? (
               <View layout={{ alignItems: "center" }}>
-                {help.suggestions.map((suggestion) => {
+                {MOBILE_HELP_SUGGESTIONS[helpSuggestions].map((suggestion) => {
                   const text = m(suggestion);
                   return (
                     <Pressable
@@ -714,7 +718,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <Composer
           threadRef={threadRef}
           bottomInset={bottomInset}
-          placeholder={m(msg("Ask anything"))}
+          placeholder={m(helpTopic === "ask" ? MOBILE_ASK_PLACEHOLDER : msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
           onEdit={prepareWorktree}

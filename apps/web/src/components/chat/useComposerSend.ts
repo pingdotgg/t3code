@@ -1,3 +1,4 @@
+import { withAskInstruction } from "@t3tools/shared/askPrompt";
 import * as Equal from "effect/Equal";
 import { type M, useMessages, msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1265,12 +1266,19 @@ export function useComposerSend(input: ComposerSendInput) {
     );
     const messageIdForSend = newMessageId();
     const messageCreatedAt = new Date().toISOString();
+    const asksAboutT3 =
+      isLocalDraftThread &&
+      activeProjectIsScratch &&
+      draftId !== null &&
+      useComposerDraftStore.getState().getDraftSession(draftId)?.ask === true;
     const outgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+      text: asksAboutT3
+        ? withAskInstruction(messageTextForSend)
+        : messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
     if (
       isCurrentRouteThread() &&

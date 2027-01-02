@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import type { ChatAttachment } from "@t3tools/contracts/chatAttachment";
 import {
   isCompactionCommandMessage,
@@ -44,7 +45,10 @@ export function limitTitleMessage(text: string, budget: number): string {
 
 export function formatThreadTitleContext(messages: ReadonlyArray<ThreadTitleMessage>) {
   const sections = messages.flatMap((source, index) => {
-    const message = isAttachmentOnlyBootstrapPrompt(source.text) ? { ...source, text: "" } : source;
+    const text = isAttachmentOnlyBootstrapPrompt(source.text)
+      ? ""
+      : withoutAskInstruction(source.text);
+    const message = text === source.text ? source : { ...source, text };
     // Thinking traces dwarf answers without identifying the thread subject.
     if (
       message.role === "system" ||

@@ -1,8 +1,10 @@
+import { withAskInstruction } from "@t3tools/shared/askPrompt";
 import { describe, expect, it } from "vite-plus/test";
 
 import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
 import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
+import { deriveThreadTitleSeed } from "./operations/threadTitle.ts";
 import {
   resolveUserMessageDelivery,
   resolveUserMessageFileCards,
@@ -136,5 +138,21 @@ describe("withLiteralBareMarkers", () => {
 
   it.each(["1. a\n2.", "# Title", "---"])("leaves %j as Markdown", (text) => {
     expect(withLiteralBareMarkers(text)).toBe(text);
+  });
+});
+
+describe("Ask about T3 Code", () => {
+  it("sends the docs instruction and shows only the question", () => {
+    const text = withAskInstruction("What does settling a thread do?");
+    expect(text).toContain("https://t3.codes/docs/llms.txt");
+    expect(resolveUserMessagePresentation({ role: "user", text }).text).toBe(
+      "What does settling a thread do?",
+    );
+    expect(deriveThreadTitleSeed({ text, attachments: [] })).toBe(
+      "What does settling a thread do?",
+    );
+    expect(
+      resolveUserMessagePresentation({ role: "user", text: withAskInstruction("") }).text,
+    ).toBe("");
   });
 });

@@ -1,5 +1,7 @@
 # Subagents and delegation
 
+An agent can hand part of its work to another model, including one from a different provider. Ask in plain words, for example "Have Codex review these changes and fix anything real" or "Plan this with Claude, then have Codex build it." The other model runs as a subagent and reports back to the same thread. A reviewer shares your files by default, so it sees uncommitted edits.
+
 For parallel edits, ask the agent to delegate each task in a separate Git worktree. **Uncommitted edits stay behind.** Without isolation, agents can edit the same files.
 
 - **Same project**. The worktree starts at the parent thread's commit. Commit any required edits first.

@@ -1,6 +1,6 @@
 # Remote access
 
-On the host, [install and sign in to an agent](./install.md#providers) and keep the computer awake. Install the [mobile app](./install.md#mobile-app), use [app.t3.codes](https://app.t3.codes) or open T3 Code on another desktop.
+On the host, [install and sign in to an agent](./install.md#providers) and keep the computer awake. Install the [mobile app](./install.md#mobile-app), use [app.t3.codes](https://app.t3.codes) or open T3 Code on another desktop. Agents run only on the host. Closing the laptop you control them from does not stop them, but [closing the host laptop's lid](./diagnostics.md#background-activity-and-power) does.
 
 ## T3 Connect
 

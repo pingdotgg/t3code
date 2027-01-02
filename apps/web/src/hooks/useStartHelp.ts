@@ -1,6 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { helpDraftPrompt } from "@t3tools/client-runtime/help-draft";
+import { triageDraftPrompt } from "@t3tools/client-runtime/help-draft";
 import { type HelpTopic, TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import {
   type AtomCommandResult,
@@ -120,9 +120,10 @@ export function useStartHelp() {
       if (project._tag === "Failure") return failWith(project);
       if (routeChanged()) return;
       // A null result means the user went elsewhere; only a throw is a failure.
-      await handleNewThread(scopeProjectRef(project.value.environmentId, project.value.id), {
-        prompt: helpDraftPrompt(playbook),
-      }).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
+      await handleNewThread(
+        scopeProjectRef(project.value.environmentId, project.value.id),
+        playbook === undefined ? { ask: true } : { prompt: triageDraftPrompt(playbook) },
+      ).catch(() => fail(m(msg("T3 Code could not open a new thread."))));
     };
     await openHelpDraft().finally(() => {
       clearTimeout(pendingTimer);

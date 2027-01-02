@@ -3162,7 +3162,7 @@ function renderFeedEntry(
                   onCopy={
                     message.context && presentation.attribution !== "guest"
                       ? () =>
-                          writeComposerContextClipboard(message.text, {
+                          writeComposerContextClipboard(presentation.text, {
                             version: 1,
                             source: { environmentId: props.environmentId, messageId: message.id },
                             records: message.context!.records,

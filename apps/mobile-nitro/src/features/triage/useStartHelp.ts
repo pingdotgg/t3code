@@ -1,5 +1,5 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { helpDraftPrompt } from "@t3tools/client-runtime/help-draft";
+import { triageDraftPrompt } from "@t3tools/client-runtime/help-draft";
 import { type HelpTopic, TRIAGE_CLI_COMMAND } from "@t3tools/client-runtime/help";
 import {
   isAtomCommandInterrupted,
@@ -15,7 +15,12 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { openNewChatWithDraft } from "../../navigation/rootNavigation.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { setComposerDraftText } from "../../state/composerDrafts.ts";
-import { beginNewChat, newChatDraftAtom, selectNewChatProject } from "../../state/newChat.ts";
+import {
+  beginNewChat,
+  newChatDraftAtom,
+  selectNewChatProject,
+  updateNewChat,
+} from "../../state/newChat.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { serverEnvironment } from "../../state/server.ts";
@@ -116,7 +121,8 @@ export async function startHelp(
   selectNewChatProject(environmentId, scratch.value.id);
   const draft = appAtomRegistry.get(newChatDraftAtom);
   if (draft !== null) {
-    setComposerDraftText(`${environmentId}:${draft.threadId}`, helpDraftPrompt(playbook));
+    if (playbook === undefined) updateNewChat({ ask: true });
+    else setComposerDraftText(`${environmentId}:${draft.threadId}`, triageDraftPrompt(playbook));
   }
   openNewChatWithDraft();
 }

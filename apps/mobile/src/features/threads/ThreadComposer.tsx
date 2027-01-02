@@ -1,4 +1,4 @@
-import { isEmptyHelpDraft } from "@t3tools/client-runtime/help-draft";
+import { isTriagePromptOnly } from "@t3tools/shared/triagePrompt";
 import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -357,7 +357,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     queuedEdit === null ? [] : keptQueuedEditAttachments(queuedEdit.edit, draftContext);
   const hasContent =
     (draftMessage.trim().length > 0 &&
-      (!props.isDraft || !isEmptyHelpDraft(draftMessage.trim()))) ||
+      (!props.isDraft || !isTriagePromptOnly(draftMessage.trim()))) ||
     draftAttachments.length > 0 ||
     queuedEditAttachments.length > 0;
   const showStopAction = !hasContent && props.canStopThread && queuedEdit === null;
@@ -813,6 +813,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       return;
     }
     const draftAtSend = getComposerDraftSnapshot(composerDraftKey);
+    // A hardware keyboard's send shortcut gets here while the Send button is disabled.
+    if (
+      props.isDraft &&
+      draftAtSend.attachments.length === 0 &&
+      isTriagePromptOnly(draftAtSend.text.trim())
+    ) {
+      inFlightThreadIdsRef.current.delete(threadKey);
+      return;
+    }
     if (
       handlesFork &&
       draftAtSend.attachments.length === 0 &&

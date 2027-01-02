@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
@@ -53,7 +54,9 @@ export function deriveTimelineMinimapItems(
     items.push({
       id: row.id,
       rowIndex: index,
-      userText: isAttachmentOnlyBootstrapPrompt(row.message.text) ? "" : row.message.text,
+      userText: isAttachmentOnlyBootstrapPrompt(row.message.text)
+        ? ""
+        : withoutAskInstruction(row.message.text),
       assistantText: resolveFinalAssistantTextForTurn(rows, index),
     });
   }

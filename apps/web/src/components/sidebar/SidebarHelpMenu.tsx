@@ -96,7 +96,7 @@ function HelpThreadItems({ onNavigate }: { onNavigate: () => void }) {
           <HelpMenuRow
             icon={<MessageCircleQuestionIcon />}
             title={<T>Ask about T3 Code</T>}
-            description={<T>Get setup help or show your agent a screenshot from another app.</T>}
+            description={<T>Learn how to set up and use T3 Code.</T>}
             trailing={<ChevronRightIcon />}
           />
         </MenuItem>

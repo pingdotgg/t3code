@@ -106,6 +106,7 @@
     "./threadPullRequests": "./src/threadPullRequests.ts",
     "./composerTrigger": "./src/composerTrigger.ts",
     "./triagePrompt": "./src/triagePrompt.ts",
+    "./askPrompt": "./src/askPrompt.ts",
     "./pullRequestComposerTrigger": "./src/pullRequestComposerTrigger.ts",
     "./composerCodeFence": "./src/composerCodeFence.ts",
     "./composerInlineTokens": "./src/composerInlineTokens.ts",

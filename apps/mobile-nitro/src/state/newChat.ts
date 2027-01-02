@@ -1,3 +1,4 @@
+import { withAskInstruction, withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { rememberModelOptions } from "@t3tools/client-runtime/model-option-memory";
@@ -94,6 +95,8 @@ export type NewChatDraft = {
   readonly pullRequestReference?: string;
   /** `/captain` armed this draft: its thread starts as a captain. */
   readonly captain?: boolean;
+  /** Opened from "Ask about T3 Code": its first message carries the docs instruction. */
+  readonly ask?: boolean;
   /** The group the thread joins; it stays when the draft moves to another project. */
   readonly group?: ThreadGroup;
 };
@@ -222,7 +225,10 @@ export async function restoreUnsentNewChats(): Promise<void> {
     if (appAtomRegistry.get(creationStartedAtom(newChat))) {
       forgetNewChatTarget(key);
       // A kill during the send can leave its text here too; anything else is a follow-up.
-      if (appAtomRegistry.get(threadPendingMessageAtom(key))?.text === trimMessageText(text)) {
+      if (
+        withoutAskInstruction(appAtomRegistry.get(threadPendingMessageAtom(key))?.text ?? "") ===
+        trimMessageText(text)
+      ) {
         clearComposerDraft(key);
       }
       continue;
@@ -544,12 +550,13 @@ export async function startNewChat(input: {
   );
   const records = [...(input.mentions?.records ?? []), ...(chips.context?.records ?? [])];
   const title = newChatTitle(text, input.attachments);
+  const isScratch = isScratchProject(project, config?.scratchWorkspaceRoot);
   const outcome = await enqueueNewChat({
     environmentId,
     threadId: draft.threadId,
     messageId: MessageId.make(randomUUID()),
     commandId: CommandId.make(randomUUID()),
-    text: chips.text,
+    text: draft.ask && isScratch ? withAskInstruction(chips.text) : chips.text,
     ...(records.length > 0 ? { context: { version: 1 as const, records } } : {}),
     ...(workspaceMode === "worktree" && draft.pullRequestReference
       ? { pullRequestReference: draft.pullRequestReference }
@@ -594,7 +601,7 @@ export async function startNewChat(input: {
   if (picked && !(lastModel && modelSelectionsEqual(lastModel, picked))) {
     void savePreferences({ lastModelSelection: picked });
   }
-  if (!isScratchProject(project, config?.scratchWorkspaceRoot)) {
+  if (!isScratch) {
     const last = readPreferences().lastThreadProject;
     if (last?.environmentId !== environmentId || last?.projectId !== project.id) {
       void savePreferences({ lastThreadProject: { environmentId, projectId: project.id } });

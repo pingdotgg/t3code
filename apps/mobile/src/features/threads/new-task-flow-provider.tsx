@@ -1,3 +1,4 @@
+import { withAskInstruction } from "@t3tools/shared/askPrompt";
 import { ActiveNewTaskContext, ActiveNewTaskEnvironmentContext } from "../../state/active-new-task";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
@@ -849,7 +850,7 @@ export function NewTaskFlowProvider(
       threadId: ThreadId.make(metadata.threadId),
       messageId: MessageId.make(metadata.messageId),
       commandId: CommandId.make(metadata.commandId),
-      text,
+      text: draft.ask && isScratchDraft ? withAskInstruction(text) : text,
       attachments: draft.attachments,
       context: draft.context,
       modelSelection: draftModelSelection,

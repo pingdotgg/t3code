@@ -87,7 +87,12 @@ export function DraftHeroHeadline({
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   // Select only the topic so typing does not re-render the hero.
   const helpTopic = useComposerDraftStore((store) =>
-    draftId ? helpDraftTopic(store.getComposerDraft(draftId)?.prompt ?? "") : null,
+    draftId
+      ? helpDraftTopic(
+          store.getComposerDraft(draftId)?.prompt ?? "",
+          store.getDraftSession(draftId)?.ask,
+        )
+      : null,
   );
   const groupName = useComposerDraftStore((store) =>
     draftId ? (store.getDraftSession(draftId)?.group?.name ?? null) : null,
