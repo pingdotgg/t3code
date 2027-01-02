@@ -133,7 +133,7 @@ it("retains all PCM until stop, retries batch audio, and captures preferences be
     hasAudioConsent: () => true,
     getStreamingEnabled: () => streaming,
     getTranscriptionOptions: () => options,
-    getMicrophoneId: () => "",
+    getMicrophoneIds: () => [],
     onLevel() {},
     onText() {},
     onError,
@@ -224,7 +224,7 @@ it.each(["has no connection", "answers as it is cancelled"])(
       hasAudioConsent: () => true,
       getStreamingEnabled: () => true,
       getTranscriptionOptions: () => DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
-      getMicrophoneId: () => "",
+      getMicrophoneIds: () => [],
       onLevel() {},
       onText() {},
       onError,
@@ -255,7 +255,7 @@ it("streams the opening audio in order when the destination becomes ready during
   const ready = Promise.withResolvers<void>();
   const platform = createBrowserPcmCapture(
     {
-      getMicrophoneId: () => "",
+      getMicrophoneIds: () => [],
       onLevel() {},
       onError() {},
     },
@@ -346,7 +346,7 @@ it.each([
         speechTranslateToEnglish: true,
         speechLanguage: "fr",
       }),
-      getMicrophoneId: () => "",
+      getMicrophoneIds: () => [],
       onLevel() {},
       onText() {},
       onError() {},

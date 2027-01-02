@@ -33,7 +33,7 @@ import { useEffect, useSyncExternalStore } from "react";
 
 import { toastManager } from "../components/ui/toast";
 import { readPreparedConnection } from "../state/session";
-import { chooseRecordingMicrophone } from "./browserMicrophones";
+import { recordingMicrophoneIds } from "./browserMicrophones";
 import {
   createAppleSpeechVoiceInputPlatform,
   createBrowserVoiceInputPlatform,
@@ -209,7 +209,7 @@ export class VoiceInputSession {
           speechSilenceFiltering: settings.speechSilenceFiltering,
         };
       },
-      getMicrophoneId: chooseRecordingMicrophone,
+      getMicrophoneIds: recordingMicrophoneIds,
       onLevel: (level: number) => {
         this.levelHistory.copyWithin(0, 1);
         this.levelHistory[VOICE_LEVEL_HISTORY - 1] = level;
