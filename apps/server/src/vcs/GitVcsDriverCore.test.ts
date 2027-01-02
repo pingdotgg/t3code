@@ -55,6 +55,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import { settleCheckout, startedOnlyGit } from "./settleCheckout.ts";
 import { removeRebuildableFolders, removeWorktreeContents } from "./worktreeContentsWorker.ts";
 import { REMOVAL_MARK, undoStoppedRemoval } from "./worktreeRemoval.ts";
 
@@ -1046,6 +1047,112 @@ it.effect("starts a worktree from a branch that shares its name with a tag", () 
     }),
   ).pipe(Effect.provide(layerTest)),
 );
+
+describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("settling new worktrees", () => {
+  it.effect("shows an edit in a new worktree's first second without Git re-reading its files", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* writeTextFile(cwd, "same-size.txt", "before\n");
+        yield* fileSystem.symlink("same-size.txt", path.join(cwd, "link"));
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "files"]);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const worktreePath = path.join(yield* makeTmpDir("git-worktrees-"), "new");
+
+        yield* driver.createWorktree({
+          cwd,
+          path: worktreePath,
+          refName: initialBranch,
+          newRefName: "new",
+        });
+
+        // Git re-reads every file stamped in its index's own second or later.
+        const index = yield* git(worktreePath, ["rev-parse", "--git-path", "index"]);
+        const indexSecond = Math.floor(NodeFS.statSync(index).mtimeMs / 1000);
+        const entries = yield* git(worktreePath, ["ls-files", "--debug"]);
+        const seconds = [...entries.matchAll(/mtime: (\d+):/g)].map((match) => Number(match[1]));
+        assert.lengthOf(seconds, 3);
+        assert.isBelow(Math.max(...seconds), indexSecond);
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
+
+        yield* writeTextFile(worktreePath, "same-size.txt", "edited\n");
+        assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "M same-size.txt");
+      }),
+    ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each(["post-checkout", "post-index-change"])(
+    "leaves a new worktree's file times to Git when it ran a %s hook",
+    (hook) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const worktrees = yield* makeTmpDir("git-worktrees-");
+          // Settled files carry a whole second. Git's own times do not.
+          const nanoseconds = (name: string) =>
+            NodeFS.statSync(path.join(worktrees, name, "README.md"), { bigint: true }).mtimeNs %
+            1_000_000_000n;
+          const create = (name: string) =>
+            driver.createWorktree({
+              cwd,
+              path: path.join(worktrees, name),
+              refName: initialBranch,
+              newRefName: name,
+            });
+
+          yield* create("without-hook");
+          const hookPath = path.join(cwd, ".git", "hooks", hook);
+          yield* fileSystem.makeDirectory(path.dirname(hookPath), { recursive: true });
+          yield* fileSystem.writeFileString(hookPath, "#!/bin/sh\nexit 0\n");
+          yield* fileSystem.chmod(hookPath, 0o755);
+          yield* create("with-hook");
+
+          assert.equal(nanoseconds("without-hook"), 0n);
+          assert.notEqual(nanoseconds("with-hook"), 0n);
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "settles a new worktree only on a whole Git trace, and leaves Git right when cancelled",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const root = path.join(yield* makeTmpDir("git-worktrees-"), "new");
+          const tracePath = path.join(path.dirname(root), "trace");
+          yield* git(cwd, ["worktree", "add", "--detach", root], { GIT_TRACE2_EVENT: tracePath });
+
+          const lines = (yield* fileSystem.readFileString(tracePath)).trimEnd().split("\n");
+          const accepted = (end: number) => startedOnlyGit(lines.slice(0, end).join("\n"), 1);
+          assert.isTrue(accepted(lines.length));
+          for (let end = 0; end < lines.length; end++) assert.isFalse(accepted(end));
+
+          const indexPath = yield* git(root, ["rev-parse", "--git-path", "index"]);
+          const copyPath = `${indexPath}.copy`;
+          const indexSecond = Math.floor(NodeFS.statSync(indexPath).mtimeMs / 1000);
+          const settling = yield* settleCheckout({ root, indexPath, indexSecond, copyPath }).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Fiber.interrupt(settling);
+
+          assert.isFalse(yield* fileSystem.exists(copyPath));
+          assert.equal(yield* git(root, ["status", "--porcelain"]), "");
+        }),
+      ).pipe(Effect.provide(layerTest)),
+  );
+});
 
 it.effect(
   "follows a checkout of an existing branch made outside the driver after refs were cached",
@@ -3414,13 +3521,15 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         label: "a refused key",
         sshMessage: "git@example.invalid: Permission denied (publickey).",
         expectedReason: "authentication_failed" as const,
-        expectedText: "(authentication_failed)",
+        expectedText:
+          "Git could not authenticate with the remote. Check Git credentials or SSH access on the server, then retry. (authentication_failed)",
       },
       {
         label: "an untrusted host key",
         sshMessage: "Host key verification failed.",
         expectedReason: "host_key_unverified" as const,
-        expectedText: "(host_key_unverified)",
+        expectedText:
+          "Git could not verify the remote host's SSH key. Connect with ssh on the server to check the key, then retry. (host_key_unverified)",
       },
     ])(
       "names $label rather than an unreachable remote",
@@ -12897,6 +13006,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           })
           .pipe(Effect.flip);
         assert.deepInclude(error, { reason: "push_rejected_non_fast_forward" });
+      }),
+    );
+
+    it.effect("says a push could not reach the remote repository", () =>
+      Effect.gen(function* () {
+        const repo = yield* repoToPush();
+        const missing = NodePath.join(repo.cwd, "missing-remote");
+        yield* git(repo.cwd, ["remote", "set-url", "origin", missing]);
+
+        const error = yield* repo.driver.pushCurrentBranch(repo.cwd, null).pipe(Effect.flip);
+
+        assert.deepInclude(error, { reason: "remote_unreachable" });
+        assert.include(error.detail, "Git could not access the remote repository.");
+        assert.notInclude(error.detail, "missing-remote");
       }),
     );
 

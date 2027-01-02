@@ -586,6 +586,125 @@ const isLiveStreamBufferError = Schema.is(LiveStreamBufferError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
 describe("EventSinkV2 batching and isolation", () => {
+  it.effect(
+    "publishes an active step, rebuilds it from its item and pins its root on restart",
+    () =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:step");
+        const runId = RunId.make("run:step");
+        const rootNodeId = NodeId.make("node:step-root");
+        const nodeId = NodeId.make("node:step");
+        const attempt = {
+          id: RunAttemptId.make("attempt:step"),
+          runId,
+          rootNodeId,
+          attemptOrdinal: 1,
+          reason: "initial",
+          status: "running",
+          startedAt: now,
+          completedAt: null,
+          providerInstanceId: TEST_PROVIDER_INSTANCE_ID,
+          providerThreadId: ProviderThreadId.make("provider-thread:step"),
+          providerTurnId: null,
+        } as const;
+        yield* sink.write({
+          events: [
+            threadCreatedEvent("step:thread", makeThread(threadId, now)),
+            runEvent(
+              "step:run",
+              "run.created",
+              makeRun(threadId, runId, now, {
+                rootNodeId,
+                activeAttemptId: attempt.id,
+                status: "running",
+              }),
+            ),
+            {
+              id: EventId.make("step:attempt"),
+              type: "run-attempt.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: attempt,
+            },
+          ],
+        });
+        const node = makeNode(threadId, nodeId, now, {
+          runId,
+          rootNodeId,
+          parentNodeId: rootNodeId,
+          kind: "tool_call",
+        });
+        const item = makeTurnItem(threadId, TurnItemId.make("item:step"), now, {
+          type: "command_execution",
+          runId,
+          nodeId,
+          status: "running",
+          title: "Test",
+          input: "pwd",
+          completedAt: null,
+        });
+        const committed = yield* sink.withProviderBatch(
+          Effect.gen(function* () {
+            const events = yield* sink.write({
+              skipUnchangedNode: true,
+              events: [nodeUpdatedEvent("step:node", node)],
+            });
+            yield* sink.write({ events: [turnItemUpdatedEvent("step:item", item)] });
+            return events;
+          }),
+        );
+        assert.equal(committed[0]?.event.type, "node.updated");
+        const sql = yield* SqlClient.SqlClient;
+        const stored = sql`SELECT node_id FROM orchestration_v2_projection_nodes WHERE node_id = ${nodeId}`;
+        assert.isEmpty(yield* stored);
+        assert.deepEqual(
+          yield* sink.withProviderBatch(
+            sink.write({
+              skipUnchangedNode: true,
+              events: [nodeUpdatedEvent("step:repeat", node)],
+            }),
+          ),
+          [],
+        );
+        assert.deepEqual(
+          (yield* store.getThreadRecords(threadId, ["nodes"], { nodeIds: [nodeId] })).nodes,
+          [node],
+        );
+        assert.deepEqual((yield* store.getThreadProjection(threadId)).nodes, [node]);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("step:restart"),
+              type: "run-attempt.updated",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: { ...attempt, status: "superseded", completedAt: now },
+            },
+            {
+              id: EventId.make("step:replacement"),
+              type: "run-attempt.created",
+              threadId,
+              runId,
+              occurredAt: now,
+              payload: {
+                ...attempt,
+                id: RunAttemptId.make("attempt:replacement"),
+                rootNodeId: NodeId.make("node:replacement-root"),
+                attemptOrdinal: 2,
+              },
+            },
+          ],
+        });
+        assert.lengthOf(yield* stored, 1);
+        assert.deepEqual((yield* store.getThreadProjection(threadId)).nodes, [node]);
+      }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("does not start a provider batch while another process locks the database", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
