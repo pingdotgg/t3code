@@ -11,6 +11,7 @@ import {
   remoteWebOrigin,
   repositoryUrlFromPagePath,
 } from "@t3tools/source-control-core/shared/definition";
+import { azureDevOpsAttachment } from "./azureDevOpsMedia.ts";
 import { icon } from "./icon.ts";
 
 // Azure DevOps Server runs on any hostname; its `_git` route identifies it.
@@ -65,6 +66,8 @@ function canonicalRepositoryKey(key: string): string | null {
       /^([^./]+)\.visualstudio\.com\/(?:defaultcollection\/)?((?:[^/]+\/)?_git\/[^/]+)$/u,
       "dev.azure.com/$1/$2",
     )
+    // A path copied from `dev.azure.com` repeats the organization a legacy hostname already names.
+    .replace(/^([^./]+)\.visualstudio\.com\/\1\/([^/]+\/_git\/[^/]+)$/u, "dev.azure.com/$1/$2")
     // Shorthand URLs omit a project named like its repository; DefaultCollection is reserved.
     .replace(/^(dev\.azure\.com\/[^/]+)\/(?:defaultcollection\/)?_git\/([^/]+)$/u, "$1/$2/_git/$2");
   return canonical.startsWith("dev.azure.com/") ? canonical : null;
@@ -219,4 +222,8 @@ export const definition = defineSourceControl({
     );
   },
   canReadChangeRequestOnHost: () => false,
+  mediaUrl: (url) => {
+    const attachment = azureDevOpsAttachment(url);
+    return attachment && { fetchUrl: attachment.fetchUrl, fileName: attachment.fileName };
+  },
 });

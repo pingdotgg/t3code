@@ -32,6 +32,8 @@ export interface ShellSnapshotOptions {
   readonly eventLogId?: string;
   readonly compactShell?: boolean;
   readonly compactIds?: boolean;
+  /** Runs once HTTP 200 response headers arrive, before the response body finishes reading. */
+  readonly onResponse?: Effect.Effect<void>;
 }
 
 /** `projectIdentities` names the repository identities the snapshot carried. */
@@ -61,7 +63,9 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
   const endpoint = {
     query: {
       ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
-      ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
+      ...(input.omitOlderSettled === true
+        ? { omitOlderSettled: "1", omitOlderDelegatedTasks: "1" }
+        : {}),
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
       ...(input.eventLogId === undefined ? {} : { eventLogId: input.eventLogId }),
       ...(input.compactShell === false ? {} : { compactShell: "1" }),
@@ -81,7 +85,9 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
           ...endpoint,
           responseMode: "response-only",
         })
-        .pipe(Effect.flatMap(decodeShellSnapshotResponse)),
+        .pipe(
+          Effect.flatMap((response) => decodeShellSnapshotResponse(response, input.onResponse)),
+        ),
   });
 });
 
@@ -93,12 +99,14 @@ const isShellResumable = Schema.is(OrchestrationV2ShellResumable);
 
 const decodeShellSnapshotResponse = (
   response: HttpClientResponse.HttpClientResponse,
+  onResponse?: Effect.Effect<void>,
 ): Effect.Effect<
   ShellHttpAnswer,
   HttpClientError.HttpClientError | Schema.SchemaError | EnvironmentHttpCommonError
 > => {
   if (response.status === 200) {
-    return response.json.pipe(
+    return (onResponse ?? Effect.void).pipe(
+      Effect.andThen(response.json),
       Effect.flatMap((json): Effect.Effect<ShellHttpAnswer, Schema.SchemaError> => {
         if (isShellResumable(json)) return Effect.succeed(json);
         const projectIdentities =

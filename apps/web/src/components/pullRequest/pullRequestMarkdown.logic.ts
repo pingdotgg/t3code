@@ -28,8 +28,11 @@ const FOOTNOTE_PREFIX_MAX_ADDED_LENGTH = 256 * 1024;
  * leads with one-line stubs and the citations before it, so numbers and ids match the whole body,
  * and one trailing segment renders the body's notes.
  */
-export function splitPullRequestBody(body: string): ReadonlyArray<PullRequestBodySegment> {
-  const segments = splitBody(body, markdownReferenceDefinitions);
+export function splitPullRequestBody(
+  body: string,
+  mediaHost?: string,
+): ReadonlyArray<PullRequestBodySegment> {
+  const segments = splitBody(body, markdownReferenceDefinitions, undefined, mediaHost);
   if (
     segments.length === 0 ||
     (segments.length === 1 && segments[0]?.kind === "markdown") ||

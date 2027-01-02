@@ -34,6 +34,18 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<ul class="contains-task-list" dir="ltr">\n<li class="task-list-item"><input type="checkbox" disabled> open</li>\n<li class="task-list-item"><input type="checkbox" checked disabled> done</li>\n<li class="task-list-item"><input type="checkbox" checked disabled>   spaced</li>\n</ul>',
   ],
   [
+    "See t3-thread://v2/env/thread:1 and `t3-thread://v1/example`",
+    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:1">t3-thread://v2/env/thread:1</a> and <code data-inline-code="" dir="ltr">t3-thread://v1/example</code></p>',
+  ],
+  [
+    "See t3-thread://v2/env/thread:_review_ for _details_.",
+    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:_review_">t3-thread://v2/env/thread:_review_</a> for <em>details</em>.</p>',
+  ],
+  [
+    "See t3-thread&#58;//v2/env/thread:1",
+    '<p dir="ltr">See <a href="t3-thread://v2/env/thread:1">t3-thread://v2/env/thread:1</a></p>',
+  ],
+  [
     "See www.example.com/a_(b), https://x.dev/path?q=1. and me@example.com!",
     '<p dir="ltr">See <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="http://www.example.com/a_(b)">www.example.com/a_(b)</a>,</span> <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="https://x.dev/path?q=1">https://x.dev/path?q=1</a>.</span> and <span class="has-[[data-slot=context-chip-label]]:whitespace-nowrap"><a href="mailto:me@example.com">me@example.com</a>!</span></p>',
   ],
@@ -335,6 +347,21 @@ describe("wordsHast", () => {
     );
   });
 
+  it("keeps emphasis local to the thread URI that contains it", () => {
+    const uri = "t3-thread://v2/env/thread:_review_";
+    const markdown = `\`${uri}\`\n\nSee t3-thread://v2/env/thread:*review*.\n\n${uri} [next](url)`;
+    const tree = wordsHast(markdown, ASSISTANT);
+    const html = toHtml(tree);
+    expect(html).toContain("<em>review</em>");
+    expect(html).toContain(`>${uri}</code>`);
+    expect(html).toContain(`href="${uri}"`);
+    const paragraph = tree.children.at(-1);
+    const next = paragraph?.type === "element" && paragraph.children.at(-1);
+    expect(next && markdown.slice(next.position?.start.offset, next.position?.end.offset)).toBe(
+      "[next](url)",
+    );
+  });
+
   it("gives elements the source positions components read", () => {
     // A wide item's text is parsed again on its own, so its link has no place in the message.
     const markdown =
@@ -434,13 +461,13 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> ![g](attachment:g.png) [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
     ).toBe(
-      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+      '<p dir="ltr">a b c  <img alt="g" data-local-src="attachment:g.png"> <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
     );
   });
 

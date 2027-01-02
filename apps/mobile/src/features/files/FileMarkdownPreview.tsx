@@ -11,6 +11,7 @@ import { LegendList } from "@legendapp/list/react-native";
 import { splitMarkdown, withMarkdownDefinitions } from "@t3tools/shared/markdownChunks";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { useUnadjustedBottomInset } from "../../components/ui/useBarInset";
 
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
 import { resolveNativeMarkdownTypography } from "../../lib/appearancePreferences";
@@ -21,7 +22,11 @@ import {
   ThreadMarkdownImageUnavailable,
 } from "../threads/ThreadMarkdownImage";
 import { ThreadMarkdownVideo } from "../threads/ThreadMarkdownVideo";
-import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "../../lib/markdownMedia";
+import {
+  markdownFileEmbedLabel,
+  resolveMarkdownMediaPreview,
+  retargetMarkdownMediaPreview,
+} from "../../lib/markdownMedia";
 import {
   normalizeNativeMarkdownUrl,
   resolveMarkdownLinkPresentation,
@@ -126,6 +131,7 @@ export function FileMarkdownPreview(props: {
 }) {
   const navigation = useNavigation();
   const gt = useGT();
+  const bottomInset = useUnadjustedBottomInset();
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [expandedFile, setExpandedFile] = useState<FilePreviewSource | null>(null);
   const [expandedVideo, setExpandedVideo] = useState<VideoPreviewSource | null>(null);
@@ -141,19 +147,26 @@ export function FileMarkdownPreview(props: {
   const markdownDirectory = getBrowseDirectoryPath(
     resolveWorkspaceFilePath(props.cwd, props.relativePath),
   );
+  const mediaContext = {
+    environmentId: props.environmentId,
+    threadId: props.threadId ?? undefined,
+    workspaceRoot: markdownDirectory,
+    captured: props.captured,
+  };
+  const resolvePreview = (href: string, imageEmbed: boolean) => {
+    const preview = resolveMarkdownMediaPreview(href, { ...mediaContext, imageEmbed });
+    const reference = preview?.source.actionsSource?.reference;
+    // Links start at the document, but file actions use paths relative to the workspace.
+    return preview && reference?.kind === "file"
+      ? retargetMarkdownMediaPreview(preview, reference.path, props.cwd)
+      : preview;
+  };
   const renderImage: MarkdownImageRenderer = (image) => {
     const media = resolveMobileMarkdownMediaSource(image.href, {
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
+      ...mediaContext,
       imageEmbed: true,
     });
-    const preview = resolveMarkdownMediaPreview(image.href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
-      captured: props.captured,
-      imageEmbed: true,
-    });
+    const preview = resolvePreview(image.href, true);
     const fileLink = resolveMarkdownLinkPresentation(image.href);
     if (
       (preview && preview.kind !== "image" && preview.kind !== "video") ||
@@ -228,13 +241,7 @@ export function FileMarkdownPreview(props: {
     captured: props.captured,
   });
   const openMedia = (href: string, imageEmbed = false) => {
-    const media = resolveMarkdownMediaPreview(href, {
-      environmentId: props.environmentId,
-      threadId: props.threadId ?? undefined,
-      workspaceRoot: markdownDirectory,
-      captured: props.captured,
-      imageEmbed,
-    });
+    const media = resolvePreview(href, imageEmbed);
     if (!media || media.kind === "file") {
       const fileLink = resolveMarkdownLinkPresentation(href);
       if (props.captured || fileLink.kind !== "file") return false;
@@ -274,18 +281,10 @@ export function FileMarkdownPreview(props: {
   const renderMarkdown = (markdown: string) => (
     <SelectableMarkdownText
       markdown={markdown}
-      fileEmbedLabel={(href) =>
-        markdownFileEmbedLabel(
-          href,
-          {
-            environmentId: props.environmentId,
-            threadId: props.threadId ?? undefined,
-            workspaceRoot: markdownDirectory,
-            captured: props.captured,
-          },
-          false,
-        )
-      }
+      {...(props.captured
+        ? {}
+        : { appLinkContext: { environmentId: props.environmentId, cwd: markdownDirectory } })}
+      fileEmbedLabel={(href) => markdownFileEmbedLabel(href, mediaContext, false)}
       onLinkPress={onLinkPress}
       renderImage={renderImage}
       resolveImageSource={resolveImageSource}
@@ -328,7 +327,11 @@ export function FileMarkdownPreview(props: {
           pieces.length
         }
         recycleItems={false}
-        contentContainerStyle={{ paddingHorizontal: 18, paddingVertical: 18 }}
+        contentContainerStyle={{
+          paddingHorizontal: 18,
+          paddingTop: 18,
+          paddingBottom: 18 + bottomInset,
+        }}
         ItemSeparatorComponent={PieceSeparator}
         renderItem={({ item }) => (
           <View className="mx-auto w-full max-w-[760px]">

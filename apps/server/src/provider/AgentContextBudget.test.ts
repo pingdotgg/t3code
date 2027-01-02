@@ -33,6 +33,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as IssueService from "../issue/IssueService.ts";
 import * as IssueTrackerConnections from "../issue/IssueTrackerConnections.ts";
 import * as IssueTrackerRegistry from "../issue/IssueTrackerRegistry.ts";
+import * as LaunchNotices from "../mcp/LaunchNotices.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
@@ -302,6 +303,7 @@ const layerPeerForwarding = PeerForwarding.layer.pipe(Layer.provideMerge(layerPe
 const layerPeersAndHandoff = Layer.mergeAll(
   PeerLinkRequests.layer,
   RemoteDelegation.layer,
+  LaunchNotices.layer,
   ThreadHandoff.layer,
   HandoffImport.layer,
   ThreadIssueService.layer,
@@ -342,7 +344,7 @@ const codexAdditionalContext = () =>
 it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
   // Claude Code loads these tools up front instead of behind ToolSearch, outside this budget.
   it.effect(
-    "only t3_background_wait, request_secret, and send_to_user ask Claude Code to load them up front",
+    "only t3_background_wait, request_secret, and the message and status tools ask Claude Code to load them up front",
     () =>
       Effect.gen(function* () {
         const mcp = yield* McpServer.McpServer;
@@ -353,6 +355,8 @@ it.layer(layerAdvertisedTools)("AgentContextBudget", (it) => {
           ["t3_background_wait", { "anthropic/alwaysLoad": true }],
           ["request_secret", { "anthropic/alwaysLoad": true }],
           ["send_to_user", { "anthropic/alwaysLoad": true }],
+          ["message_user", { "anthropic/alwaysLoad": true }],
+          ["user_status_update", { "anthropic/alwaysLoad": true }],
         ]);
       }),
   );

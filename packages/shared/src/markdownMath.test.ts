@@ -1,7 +1,8 @@
 import type { Nodes } from "mdast";
 import { describe, expect, it } from "vite-plus/test";
 
-import { mathKind, mayContainMath } from "./markdownMath.ts";
+import { mayContainMath } from "./markdownDisplayMath.ts";
+import { mathKind } from "./markdownMath.ts";
 import { markdownMathRanges, parseMarkdownWithMath } from "./markdownMath.ts";
 
 const parse = parseMarkdownWithMath;
@@ -47,10 +48,11 @@ describe("chat math parsing", () => {
   });
 
   it("reads bracket math past a line Markdown would take for block syntax", () => {
-    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]";
+    const source = "\\[ x_a\n=\ny_b \\]\n\n\\[ x\n-\nb \\]\n\nWe obtain \\[\nx_a\n=\ny_b \\]";
     expect(markdownMathRanges(source).map((range) => range.source)).toEqual([
       "\\[ x_a\n=\ny_b \\]",
       "\\[ x\n-\nb \\]",
+      "\\[\nx_a\n=\ny_b \\]",
     ]);
   });
 

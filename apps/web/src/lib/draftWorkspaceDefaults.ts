@@ -10,6 +10,7 @@ interface PendingWorkspaceDefault {
   readonly workspace: DraftWorkspaceDefault;
   readonly openedManual: boolean;
   readonly settled: Promise<void>;
+  readonly awaitsConnection: (() => boolean) | undefined;
 }
 
 const pendingDefaults = new Map<DraftId, PendingWorkspaceDefault>();
@@ -59,10 +60,14 @@ export function trackPendingDraftCheckout(
     if (isCurrent()) pendingCheckouts.delete(draftId);
     resolve(outcome);
   };
-  const unsubscribe = useComposerDraftStore.subscribe((state) => {
-    if (!isInProject(state.getDraftSession(draftId), projectRef)) release("moved");
-  });
+  const releaseIfMoved = () => {
+    const draft = useComposerDraftStore.getState().getDraftSession(draftId);
+    if (!isInProject(draft, projectRef)) release("moved");
+  };
+  const unsubscribe = useComposerDraftStore.subscribe(releaseIfMoved);
   pendingCheckouts.set(draftId, settled);
+  // The draft can move while its page opens, before this subscribes.
+  releaseIfMoved();
   checkoutReady.then(release, () => release(false));
   return isCurrent;
 }
@@ -74,7 +79,8 @@ export function readPendingWorkspaceDefault(
   const checkout = pendingCheckouts.get(draftId);
   if (checkout) return checkout;
   const pending = pendingDefaults.get(draftId);
-  if (!pending) return null;
+  // A send before the connection gets the usual "not connected" answer at once.
+  if (!pending || pending.awaitsConnection?.()) return null;
   const draft = useComposerDraftStore.getState().getDraftSession(draftId);
   return acceptsWorkspaceDefault(draft, pending) ? pending.settled : null;
 }
@@ -85,6 +91,7 @@ export function trackPendingWorkspaceDefault(
   projectRef: ScopedProjectRef,
   workspace: DraftWorkspaceDefault,
   resolution: Promise<DraftWorkspaceDefault>,
+  awaitsConnection?: () => boolean,
 ) {
   const { getDraftSession, setDraftThreadContext } = useComposerDraftStore.getState();
   const settled = resolution
@@ -117,6 +124,7 @@ export function trackPendingWorkspaceDefault(
     workspace,
     openedManual: getDraftSession(draftId)?.environmentSelection === "manual",
     settled,
+    awaitsConnection,
   };
   pendingDefaults.set(draftId, pending);
 }

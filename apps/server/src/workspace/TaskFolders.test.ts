@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a clone needs a remote that never answers.
 import * as NodeHttp from "node:http";
@@ -440,13 +441,18 @@ it.live("adopts the checkouts a project's own layout command makes, and runs its
       assert.equal(yield* worktreeCount(web), 1);
 
       // Storage cleanup inspects each checkout; the teardown runs once all of them may go.
+      const headSaved: Array<boolean> = [];
       yield* (yield* TaskFolders.TaskFolders).remove({
         root: taskFolder.root,
         force: true,
         forget: true,
+        resumeBranch: "feature",
         projectCommands: "permitted",
-        inspect: () => Effect.succeed({ keep: null, force: true }),
+        inspect: (_checkout, _phase, savesHead) =>
+          Effect.sync(() => headSaved.push(savesHead)).pipe(Effect.as({ keep: null, force: true })),
       });
+      // A layout rebuilds on the thread's branch, so cleanup may not count on a saved commit.
+      assert.deepEqual(new Set(headSaved), new Set([false]));
       assert.isTrue(yield* fileSystem.exists(path.join(shop, "torn-down")));
       // What the teardown left is removed as usual.
       assert.equal(yield* worktreeCount(api), 1);
@@ -1662,6 +1668,50 @@ const layoutProject = Effect.gen(function* () {
   return { fileSystem, path, run, project, ran, writeLayout, createFor, approved };
 });
 
+it.live("keeps a detached layout checkout while its thread's branch is in use elsewhere", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, run, project, ran, writeLayout, createFor } = yield* layoutProject;
+      yield* writeLayout("create", "remove");
+      state.workspaceRoot = project;
+      yield* approveLayoutCommands;
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const created = yield* createFor("task");
+      const taskFolder = (yield* taskFolders.find(created!.worktree.path))!;
+      const { root, projectPath } = taskFolder;
+      yield* run(projectPath, "switch", "--detach");
+      yield* run(project, "switch", "task");
+      const cleanup = taskFolders.remove({
+        root,
+        force: false,
+        forget: false,
+        resumeBranch: "task",
+        projectCommands: "permitted",
+      });
+
+      const { kept } = yield* cleanup;
+      assert.deepEqual(
+        kept.map((entry) => entry.path),
+        [projectPath],
+      );
+      assert.isFalse(yield* ran("remove"));
+      assert.isTrue(yield* fileSystem.exists(projectPath));
+
+      yield* run(project, "switch", "main");
+      assert.deepEqual((yield* cleanup).kept, []);
+      assert.isTrue(yield* ran("remove"));
+      assert.isFalse(yield* fileSystem.exists(projectPath));
+      yield* taskFolders.restore({
+        taskFolder,
+        branch: "task",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("the layout command rebuilds the folder"),
+      });
+      assert.equal(yield* run(projectPath, "symbolic-ref", "--short", "HEAD"), "task");
+    }),
+  ),
+);
+
 it.live("runs a project's layout command only once its exact text is approved", () =>
   withState((state) =>
     Effect.gen(function* () {
@@ -1979,6 +2029,104 @@ it.live.each([
           Effect.die(`nothing to recreate from ${path.relative(project, repositoryPath)}`),
       });
       assert.deepEqual((yield* taskFolders.find(taskFolder.root))?.repositories, []);
+    }),
+  ),
+);
+
+/** The service under Windows path rules: `C:\\` is a temporary folder that ignores letter case. */
+const withWindowsPaths = <A, E>(
+  state: TaskFoldersTestState,
+  test: Effect.Effect<A, E, TaskFolders.TaskFolders | TaskFolderStore.TaskFolderStore>,
+) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const hostPath = yield* Path.Path;
+    const drive = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-task-folders-drive-" });
+    const onDrive = (target: string) =>
+      /^c:\\/i.test(target)
+        ? hostPath.join(drive, ...target.slice(3).toLowerCase().split("\\"))
+        : target;
+    for (const name of ["shop", "shared"]) {
+      const gitDirectory = hostPath.join(drive, "demo", name, ".git");
+      yield* fileSystem.makeDirectory(gitDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        hostPath.join(gitDirectory, "head"),
+        "ref: refs/heads/main\n",
+      );
+    }
+    const windows = Layer.merge(
+      NodePath.layerWin32,
+      Layer.succeed(
+        FileSystem.FileSystem,
+        FileSystem.FileSystem.of({
+          ...fileSystem,
+          exists: (target) => fileSystem.exists(onDrive(target)),
+          stat: (target) => fileSystem.stat(onDrive(target)),
+          readDirectory: (target, options) => fileSystem.readDirectory(onDrive(target), options),
+          readFileString: (target, encoding) =>
+            fileSystem.readFileString(onDrive(target), encoding),
+        }),
+      ),
+    );
+    return yield* test.pipe(
+      Effect.provide(layerTaskFoldersWithGit(state).pipe(Layer.provide(windows))),
+    );
+  }).pipe(
+    Effect.provide(
+      GitVcsDriver.layer.pipe(
+        Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-task-folders-" })),
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+    Effect.scoped,
+  );
+
+it.live("plans a worktree for a tracked repository spelled in another case on Windows", () =>
+  withWindowsPaths(
+    { workspaceRoot: "C:\\demo\\Shop", trackedFolders: tracked("C:\\demo\\Shared"), thread: null },
+    Effect.gen(function* () {
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      const plan = yield* taskFolders.plan({
+        projectId,
+        repositories: [{ path: "C:\\demo\\shared" }],
+      });
+      assert.deepEqual(plan?.repositories, [{ name: "Shared", path: "C:\\demo\\Shared" }]);
+    }),
+  ),
+);
+
+it.live("recognises a thread's repository spelled in another case on Windows", () =>
+  withWindowsPaths(
+    {
+      workspaceRoot: "C:\\demo\\Shop",
+      trackedFolders: tracked("C:\\demo\\Shared"),
+      thread: { worktreePath: "C:\\worktrees\\task\\Shop", branch: "feature" },
+    },
+    Effect.gen(function* () {
+      const taskFolders = yield* TaskFolders.TaskFolders;
+      yield* (yield* TaskFolderStore.TaskFolderStore).put({
+        root: "C:\\worktrees\\task",
+        projectId,
+        projectRoot: "C:\\demo\\Shop",
+        anchor: "C:\\demo",
+        projectPath: "C:\\worktrees\\task\\Shop",
+        projectIsWorktree: true,
+        repositories: [
+          {
+            name: "Shared",
+            repositoryPath: "C:\\demo\\Shared",
+            worktreePath: "C:\\worktrees\\task\\Shared",
+          },
+        ],
+      });
+      const add = (repositoryPath: string) =>
+        taskFolders.addRepository({ threadId, repositoryPath, startFromOrigin: false }).pipe(
+          Effect.flip,
+          Effect.map((error) => error.detail),
+        );
+      const saved = yield* add("C:\\demo\\Shared");
+      assert.equal(saved, "Shared already has a worktree in this thread.");
+      assert.equal(yield* add("C:\\demo\\shared"), saved);
     }),
   ),
 );
