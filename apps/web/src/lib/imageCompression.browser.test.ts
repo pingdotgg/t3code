@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createComposerImageThumbnail, prepareImageForAttachment } from "./imageCompression";
+import {
+  createComposerImageThumbnail,
+  prepareImageForAttachment,
+  startImageResize,
+} from "./imageCompression";
 
 async function makeImage(
   colorSpace: PredefinedColorSpace,
@@ -57,6 +61,26 @@ describe("prepareImageForAttachment encoding", () => {
     } finally {
       convertToBlob.mockRestore();
       decode.mockRestore();
+    }
+  });
+});
+
+describe("startImageResize", () => {
+  it("gives the worker one task for an attached photo's tile thumbnail and its resize", async () => {
+    const source = await makeImage("srgb", "#ff0000", "image/jpeg");
+    const postMessage = vi.spyOn(Worker.prototype, "postMessage");
+    try {
+      startImageResize(source);
+      const [result, thumbnail] = await Promise.all([
+        prepareImageForAttachment(source, 20 * 1024 * 1024),
+        createComposerImageThumbnail(source),
+      ]);
+      if (!result.ok) throw new Error(result.reason);
+      expect(result.imageSize).toEqual({ width: 2000, height: 1333 });
+      expect(thumbnail).toMatch(/^data:image\/png;base64,/);
+      expect(postMessage.mock.calls.map(([message]) => message.task.kind)).toEqual(["fit"]);
+    } finally {
+      postMessage.mockRestore();
     }
   });
 });

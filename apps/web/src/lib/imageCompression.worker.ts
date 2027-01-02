@@ -13,7 +13,7 @@ export type ImageWorkerTask =
       mimeType: string;
       quality: number;
     }
-  | { kind: "fit"; file: Blob; mimeType: string; quality: number }
+  | { kind: "fit"; file: Blob; mimeType: string; quality: number; thumbnail: boolean }
   | { kind: "thumbnail"; file: Blob }
   | { kind: "decode"; file: Blob };
 
@@ -25,6 +25,8 @@ export interface ImageWorkerResults {
 }
 
 export type ImageWorkerResponse =
+  /** A fit's tile thumbnail, sent ahead of its result. */
+  | { id: number; thumbnail: string | null }
   | { id: number; value: ImageWorkerResults[ImageWorkerTask["kind"]] }
   | { id: number; failed: true };
 
@@ -50,14 +52,28 @@ async function encodeBitmap(task: Extract<ImageWorkerTask, { kind: "encode" }>) 
   }
 }
 
-async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorkerTask["kind"]]> {
+async function run(
+  id: number,
+  task: ImageWorkerTask,
+): Promise<ImageWorkerResults[ImageWorkerTask["kind"]]> {
   // Without a canvas here the shared helpers report "nothing to do"; the page must draw instead.
   if (typeof OffscreenCanvas !== "function") throw new Error("OffscreenCanvas unavailable");
   switch (task.kind) {
     case "encode":
       return encodeBitmap(task);
     case "fit":
-      return fitImageToMaxEdge(task.file, task.mimeType, task.quality, encodeCanvasOnThisThread);
+      return fitImageToMaxEdge(
+        task.file,
+        task.mimeType,
+        task.quality,
+        encodeCanvasOnThisThread,
+        task.thumbnail
+          ? async (blob) => {
+              const thumbnail = blob && (await readAsDataUrl(blob).catch(() => null));
+              self.postMessage({ id, thumbnail } satisfies ImageWorkerResponse, { transfer: [] });
+            }
+          : undefined,
+      );
     case "thumbnail": {
       const blob = await renderThumbnail(task.file, encodeCanvasOnThisThread);
       return blob ? readAsDataUrl(blob) : null;
@@ -72,7 +88,7 @@ async function run(task: ImageWorkerTask): Promise<ImageWorkerResults[ImageWorke
 
 self.addEventListener("message", (event: MessageEvent<{ id: number; task: ImageWorkerTask }>) => {
   const { id, task } = event.data;
-  void run(task).then(
+  void run(id, task).then(
     (value) => self.postMessage({ id, value } satisfies ImageWorkerResponse, { transfer: [] }),
     () => self.postMessage({ id, failed: true } satisfies ImageWorkerResponse, { transfer: [] }),
   );

@@ -4,9 +4,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 import {
   compressImageForStash,
   compressImageToByteLimit,
+  createComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   MAX_STASH_IMAGE_DATA_URL_CHARS,
   prepareImageForAttachment,
+  startImageResize,
 } from "./imageCompression";
 
 import type { SnapShotSource } from "@t3tools/contracts/chatAttachment";
@@ -323,6 +325,33 @@ describe("attachment max edge", () => {
     expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1299 });
     expect(result.ok && result.file.name).toBe("shot.png");
     expect(result.ok && result.file.type).toBe("image/png");
+  });
+
+  it("decodes an attached photo once for its tile thumbnail and its resize", async () => {
+    const { decode, canvases } = stubDecoder({ width: 4032, height: 3024 });
+    const original = image(jpegHeader(4032, 3024), "photo.jpg", "image/jpeg");
+
+    startImageResize(original);
+    const thumbnail = createComposerImageThumbnail(original);
+    const result = await prepareImageForAttachment(original, 10 * 1024 * 1024);
+
+    expect(await thumbnail).toMatch(/^data:image\/png;base64,/);
+    expect(result.ok && result.imageSize).toEqual({ width: 2000, height: 1500 });
+    expect(canvases).toEqual([
+      { width: 256, height: 256 },
+      { width: 2000, height: 1500 },
+    ]);
+    expect(decode).toHaveBeenCalledOnce();
+  });
+
+  it("renders the tile thumbnail of a photo that needs no resize from the same decode", async () => {
+    const { decode } = stubDecoder({ width: 1200, height: 900 });
+    const original = image(jpegHeader(1200, 900), "photo.jpg", "image/jpeg");
+
+    startImageResize(original);
+
+    expect(await createComposerImageThumbnail(original)).toMatch(/^data:image\/png;base64,/);
+    expect(decode).toHaveBeenCalledOnce();
   });
 
   it("scales a rotated JPEG by its displayed size and keeps it a JPEG", async () => {

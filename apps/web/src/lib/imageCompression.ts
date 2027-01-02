@@ -214,10 +214,17 @@ function canRecompress(): boolean {
 let imageWorker: Worker | null = null;
 let imageWorkerUnavailable = false;
 let nextImageWorkerId = 0;
-const pendingImageWorkerTasks = new Map<number, (response: ImageWorkerResponse | null) => void>();
+type ImageWorkerResult = Exclude<ImageWorkerResponse, { thumbnail: unknown }>;
+const pendingImageWorkerTasks = new Map<
+  number,
+  {
+    settle: (response: ImageWorkerResult | null) => void;
+    onThumbnail: ((thumbnail: string | null) => void) | undefined;
+  }
+>();
 
-function settleImageWorkerTask(id: number, response: ImageWorkerResponse | null) {
-  pendingImageWorkerTasks.get(id)?.(response);
+function settleImageWorkerTask(id: number, response: ImageWorkerResult | null) {
+  pendingImageWorkerTasks.get(id)?.settle(response);
   pendingImageWorkerTasks.delete(id);
 }
 
@@ -231,9 +238,10 @@ function startImageWorker(): Worker | null {
     imageWorkerUnavailable = true;
     return null;
   }
-  imageWorker.addEventListener("message", (event: MessageEvent<ImageWorkerResponse>) =>
-    settleImageWorkerTask(event.data.id, event.data),
-  );
+  imageWorker.addEventListener("message", ({ data }: MessageEvent<ImageWorkerResponse>) => {
+    if ("thumbnail" in data) pendingImageWorkerTasks.get(data.id)?.onThumbnail?.(data.thumbnail);
+    else settleImageWorkerTask(data.id, data);
+  });
   imageWorker.addEventListener("error", () => {
     imageWorkerUnavailable = true;
     imageWorker?.terminate();
@@ -251,12 +259,13 @@ function startImageWorker(): Worker | null {
 async function runInImageWorker<Task extends ImageWorkerTask>(
   task: Task,
   transfer: Transferable[] = [],
+  onThumbnail?: (thumbnail: string | null) => void,
 ): Promise<{ value: ImageWorkerResults[Task["kind"]] } | null> {
   const worker = startImageWorker();
   if (!worker) return null;
   const id = nextImageWorkerId++;
-  const response = await new Promise<ImageWorkerResponse | null>((resolve) => {
-    pendingImageWorkerTasks.set(id, resolve);
+  const response = await new Promise<ImageWorkerResult | null>((settle) => {
+    pendingImageWorkerTasks.set(id, { settle, onThumbnail });
     worker.postMessage({ id, task }, transfer);
   });
   return response && "value" in response
@@ -330,6 +339,8 @@ async function renderComposerImageThumbnail(file: File, resize = true): Promise<
   if (isHeicImageFile(file)) return prepareHeicImage(file, resize).thumbnail;
   // Placeholders thumbnail the uncompressed source, which can be big enough to OOM the decode.
   if (!canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
+  const shared = await startedImageResizes.get(file)?.thumbnail;
+  if (shared) return shared;
   try {
     const inWorker = await runInImageWorker({ kind: "thumbnail", file });
     if (inWorker) return inWorker.value;
@@ -500,13 +511,29 @@ export async function compressImageForStash(
 
 async function fitImageFileToMaxEdge(
   file: File,
+  onThumbnail?: (thumbnail: string | null) => void,
 ): Promise<{ file: File; imageSize: ImageSize } | null> {
   const mimeType = downscalableImageMimeType(file.type);
   if (!mimeType || !canRecompress() || file.size > MAX_COMPRESSIBLE_SOURCE_BYTES) return null;
   try {
+    const quality = QUALITY_STEPS[0];
     const fitted =
-      (await runInImageWorker({ kind: "fit", file, mimeType, quality: QUALITY_STEPS[0] })) ??
-      ({ value: await fitImageToMaxEdge(file, mimeType, QUALITY_STEPS[0], encodeCanvas) } as const);
+      (await runInImageWorker(
+        { kind: "fit", file, mimeType, quality, thumbnail: onThumbnail !== undefined },
+        [],
+        onThumbnail,
+      )) ??
+      ({
+        value: await fitImageToMaxEdge(
+          file,
+          mimeType,
+          quality,
+          encodeCanvas,
+          onThumbnail &&
+            (async (blob) =>
+              onThumbnail(blob && (await readFileAsDataUrl(blob).catch(() => null)))),
+        ),
+      } as const);
     if (!fitted.value) return null;
     return {
       file: new File([fitted.value.blob], file.name, {
@@ -518,6 +545,30 @@ async function fitImageFileToMaxEdge(
   } catch {
     return null;
   }
+}
+
+const startedImageResizes = new WeakMap<
+  File,
+  {
+    fitted: ReturnType<typeof fitImageFileToMaxEdge>;
+    thumbnail: Promise<string | null>;
+  }
+>();
+
+/**
+ * A tile asks for its thumbnail before its image is resized, and each used to decode the source.
+ * Called before the tile mounts, this decodes once for both.
+ */
+export function startImageResize(file: File): void {
+  if (isHeicImageFile(file) || startedImageResizes.has(file)) return;
+  let resolveThumbnail!: (src: string | null) => void;
+  const thumbnail = new Promise<string | null>((resolve) => {
+    resolveThumbnail = resolve;
+  });
+  const fitted = fitImageFileToMaxEdge(file, resolveThumbnail).finally(() =>
+    resolveThumbnail(null),
+  );
+  startedImageResizes.set(file, { fitted, thumbnail });
 }
 
 /** A readable header is not proof: a truncated file keeps its dimensions but fails to decode. */
@@ -540,7 +591,9 @@ export async function compressImageToByteLimit(
 ): Promise<CompressImageFileResult> {
   if (file.size === 0) return { ok: false, reason: "unreadable" };
   const resize = options?.resize ?? true;
-  const fitted = resize ? await fitImageFileToMaxEdge(file) : null;
+  const fitted = resize
+    ? await (startedImageResizes.get(file)?.fitted ?? fitImageFileToMaxEdge(file))
+    : null;
   if (fitted && fitted.file.size <= maxBytes) {
     return { ok: true, file: fitted.file, recompressed: true, imageSize: fitted.imageSize };
   }

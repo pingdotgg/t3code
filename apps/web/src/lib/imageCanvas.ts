@@ -242,22 +242,33 @@ export const encodeCanvasOnThisThread: EncodeCanvas = async (
   return blob?.type === mimeType ? blob : null;
 };
 
-/** `null` when the image already fits, or the browser cannot draw or encode it. */
+/**
+ * `null` when the image already fits, or the browser cannot draw or encode it. With `onThumbnail`
+ * the same decode also renders the tile's thumbnail, whether or not the image needs resizing.
+ */
 export async function fitImageToMaxEdge(
   file: Blob,
   mimeType: string,
   quality: number,
   encode: EncodeCanvas,
+  onThumbnail?: (thumbnail: Blob | null) => void | Promise<void>,
 ): Promise<{ blob: Blob; imageSize: ImageSize } | null> {
   const header = readImageDimensions(
     new Uint8Array(await file.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer()),
   );
-  if (!header || !fitImageAttachmentSize(header)) return null;
+  const oversized = header !== null && fitImageAttachmentSize(header) !== null;
+  if (!oversized && !onThumbnail) return null;
   const bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
-    const imageSize = fitImageAttachmentSize(bitmap);
-    if (!imageSize) return null;
     const colorSpace = await readImageColorSpace(file);
+    // Finished first: the resize's draw and encode would hold the tile back behind them.
+    if (onThumbnail) {
+      await onThumbnail(
+        await renderThumbnailFromBitmap(bitmap, colorSpace, encode).catch(() => null),
+      );
+    }
+    const imageSize = oversized ? fitImageAttachmentSize(bitmap) : null;
+    if (!imageSize) return null;
     const target = createCanvas(imageSize.width, imageSize.height, colorSpace);
     if (!target) return null;
     target.context.imageSmoothingQuality = "high";

@@ -59,6 +59,7 @@ import {
   inheritComposerImageThumbnail,
   MAX_COMPRESSIBLE_SOURCE_BYTES,
   prepareImageForAttachment,
+  startImageResize,
 } from "../../lib/imageCompression";
 import { toastManager } from "../ui/toast";
 import type { RefObject } from "react";
@@ -557,6 +558,7 @@ export function useComposerAttachmentIntake(input: {
         addition,
       };
     });
+    if (readResizeImageAttachments()) acceptedImages.forEach(startImageResize);
     addPreparingComposerImages(attachmentTargetKey, preparingImages);
     if (questionAttachmentTarget)
       changeQuestionAttachmentPreparation(questionAttachmentTarget, acceptedImages.length);
