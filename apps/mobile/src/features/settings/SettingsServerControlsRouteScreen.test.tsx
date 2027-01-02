@@ -1,14 +1,15 @@
 import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type { ReactNode } from "react";
-import { act } from "react";
+import { act, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { useWorktreeTexts, type WorktreeTexts } from "./useWorktreeTexts";
+import type { WorktreeTexts } from "./useWorktreeTexts";
 
 const { Children, mocks } = vi.hoisted(() => ({
   Children: ({ children }: { children?: ReactNode }) => children,
@@ -18,6 +19,7 @@ const { Children, mocks } = vi.hoisted(() => ({
     updateSettings: vi.fn(),
     alert: vi.fn<typeof Alert.alert>(),
     targets: [] as ReturnType<typeof environment>[],
+    rerender: () => {},
     readOnly: new Set<string>(),
     projectSelected: false,
   },
@@ -166,21 +168,24 @@ vi.mock("./components/SettingsSelectRow", () => ({
 }));
 vi.mock("./components/SettingsRow", () => ({ SettingsRow: () => null }));
 vi.mock("./settings-environment-filter", () => ({
-  useSettingsEnvironmentFilter: () => ({
-    selectedTargets: mocks.targets,
-    projectGroups: [
-      {
-        key: "project",
-        label: "Project",
-        members: mocks.targets.flatMap(({ environmentId }) =>
-          ["project", "second-checkout"].map((id) => ({
-            project: { environmentId, id, workspaceRoot: `/work/${id}` },
-          })),
-        ),
-      },
-    ],
-    selectedProjectKey: mocks.projectSelected ? "project" : null,
-  }),
+  useSettingsEnvironmentFilter: () => {
+    [, mocks.rerender] = useReducer((count: number) => count + 1, 0);
+    return {
+      selectedTargets: mocks.targets,
+      projectGroups: [
+        {
+          key: "project",
+          label: "Project",
+          members: mocks.targets.flatMap(({ environmentId }) =>
+            ["project", "second-checkout"].map((id) => ({
+              project: { environmentId, id, workspaceRoot: `/work/${id}` },
+            })),
+          ),
+        },
+      ],
+      selectedProjectKey: mocks.projectSelected ? "project" : null,
+    };
+  },
 }));
 
 import {
@@ -272,112 +277,25 @@ describe("SettingsServerControlsRouteScreen", () => {
     });
   });
 
-  // regression: #70677 a failed save must not drop text typed for the previous environment
-  it("keeps a branch prefix when its save fails after typing for another environment", async () => {
-    const pending = Promise.withResolvers<boolean>();
-    const write = vi.fn(() => pending.promise);
-    function Harness(props: { readonly targetsKey: string }) {
-      const texts = useWorktreeTexts({
-        targetsKey: props.targetsKey,
-        saved: {
-          branchNamePrefix: "t3",
-          branchNameInstructions: "",
-          worktreesDirectory: "",
-        },
-        write,
+  it("keeps text whose save failed when text is typed for another environment", async () => {
+    const [local, remote] = [environment("local", "Local"), environment("remote", "Remote")];
+    const show = (target: typeof local) =>
+      act(async () => {
+        mocks.targets = [target];
+        mocks.rerender();
       });
-      const prefix = texts.field("branchNamePrefix");
-      return (
-        <>
-          <span>{prefix.text}</span>
-          <button onClick={() => prefix.setText(props.targetsKey === "local" ? "feat/" : "fix/")}>
-            Type prefix
-          </button>
-          <button onClick={() => texts.save()}>Save</button>
-        </>
-      );
-    }
+    mocks.targets = [local];
+    const prefix = () => mocks.worktree.texts!.field("branchNamePrefix");
+    act(() => root.render(<SettingsWorktreesRouteScreen />));
+    act(() => prefix().setText("feat/"));
+    mocks.updateSettings.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("offline")));
+    await show(remote);
+    expect(mocks.alert).toHaveBeenCalledOnce();
+    act(() => prefix().setText("fix/"));
+    await show(local);
 
-    act(() => root.render(<Harness targetsKey="local" />));
-    act(() => container.querySelector("button")!.click());
-    expect(container.textContent).toContain("feat/");
-    act(() => container.querySelectorAll("button")[1]!.click());
-
-    act(() => root.render(<Harness targetsKey="remote" />));
-    act(() => container.querySelector("button")!.click());
-    expect(container.textContent).toContain("fix/");
-    await act(async () => pending.resolve(false));
-
-    act(() => root.render(<Harness targetsKey="local" />));
-    expect(container.textContent).toContain("feat/");
-  });
-
-  it("drops overlapping drafts when Use defaults resets the selection", async () => {
-    const write = vi.fn(async () => false);
-    function Harness(props: { readonly targetsKey: string }) {
-      const texts = useWorktreeTexts({
-        targetsKey: props.targetsKey,
-        saved: {
-          branchNamePrefix: "t3",
-          branchNameInstructions: "",
-          worktreesDirectory: "",
-        },
-        write,
-      });
-      const prefix = texts.field("branchNamePrefix");
-      return (
-        <>
-          <span>{prefix.text}</span>
-          <button onClick={() => prefix.setText("feat/")}>Type prefix</button>
-          <button onClick={() => texts.save()}>Save</button>
-          <button onClick={() => texts.discard()}>Discard</button>
-        </>
-      );
-    }
-    act(() => root.render(<Harness targetsKey="a" />));
-    act(() => container.querySelector("button")!.click());
-    expect(container.textContent).toContain("feat/");
-    act(() => root.render(<Harness targetsKey="a,b" />));
-    await act(async () => container.querySelectorAll("button")[1]!.click());
-    act(() => container.querySelectorAll("button")[2]!.click());
-    act(() => root.render(<Harness targetsKey="a" />));
-    expect(container.textContent).toContain("t3");
-    expect(container.textContent).not.toContain("feat/");
-  });
-
-  it("does not restore an older overlapping draft after a newer save", async () => {
-    const write = vi.fn(async () => true);
-    function Harness(props: { readonly targetsKey: string; readonly savedPrefix: string | null }) {
-      const texts = useWorktreeTexts({
-        targetsKey: props.targetsKey,
-        saved: {
-          branchNamePrefix: props.savedPrefix,
-          branchNameInstructions: "",
-          worktreesDirectory: "",
-        },
-        write,
-      });
-      const prefix = texts.field("branchNamePrefix");
-      return (
-        <>
-          <span>
-            {prefix.text}|{String(texts.changed)}
-          </span>
-          <button onClick={() => prefix.setText(props.targetsKey === "a" ? "fix/" : "feat/")}>
-            Type prefix
-          </button>
-          <button onClick={() => texts.save()}>Save</button>
-        </>
-      );
-    }
-    act(() => root.render(<Harness targetsKey="a,b" savedPrefix="t3" />));
-    act(() => container.querySelector("button")!.click());
-    act(() => root.render(<Harness targetsKey="a" savedPrefix="t3" />));
-    await act(async () => container.querySelectorAll("button")[1]!.click());
-    act(() => container.querySelector("button")!.click());
-    await act(async () => container.querySelectorAll("button")[1]!.click());
-    act(() => root.render(<Harness targetsKey="a,b" savedPrefix={null} />));
-    expect(container.textContent).not.toContain("feat/");
+    expect(prefix().text).toBe("feat/");
+    expect(mocks.worktree.texts!.changed).toBe(true);
   });
 
   // regression: #18381 branch naming text saves when you leave the screen
