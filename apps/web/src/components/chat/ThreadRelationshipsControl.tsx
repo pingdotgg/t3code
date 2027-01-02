@@ -17,6 +17,7 @@ import {
   deriveThreadRelationshipGraph,
   immediateThreadRelationships,
   isParentThreadRelationship,
+  isRunningCaptainRow,
   threadRelationshipRowStatus,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
@@ -706,6 +707,11 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
   })
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
     .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
+    .filter(
+      (row) =>
+        row.threadId === mergeTargetThreadId ||
+        !isRunningCaptainRow(row, currentThread, relationshipShells),
+    )
     .map((row) => {
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)

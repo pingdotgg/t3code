@@ -1,6 +1,7 @@
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   isOrchestrationV2WorkActive,
+  isProviderNativeSubagentThread,
   orchestrationV2SubagentDisplayStatus,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts/orchestrationV2";
@@ -191,6 +192,26 @@ export function isParentThreadRelationship(
   currentThreadId: ThreadId,
 ): boolean {
   return edge.kind !== "transfer" && edge.targetThreadId === currentThreadId;
+}
+
+/**
+ * Whether a row is the captain that runs the current thread, which the bar on its composer names.
+ * An archived captain and a provider's own subagent have no such bar, and a fork's row is the
+ * thread it came from, not the captain it was moved to.
+ */
+export function isRunningCaptainRow(
+  { threadId, edge }: ThreadRelationshipWalkRow,
+  current: Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "creationSource"> | undefined,
+  liveThreads: ReadonlyArray<OrchestrationV2ThreadShell>,
+): boolean {
+  return (
+    current !== undefined &&
+    !isProviderNativeSubagentThread(current) &&
+    threadId === current.lineage.parentThreadId &&
+    edge.kind === "subagent" &&
+    isParentThreadRelationship(edge, current.id) &&
+    liveThreads.some((thread) => thread.id === threadId && thread.captain != null)
+  );
 }
 
 export function threadRelationshipRowStatus(

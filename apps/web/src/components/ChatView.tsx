@@ -3154,9 +3154,18 @@ export default function ChatView(props: ChatViewProps) {
     if (besideCaptain) parentPanel.focusComposer();
     else onOpenRelatedThreadStable(runningCaptain.id, runningCaptain.environmentId);
   });
-  // A fork names its source where it branched off, and a launch in its first message.
+  const captainBarNamesParent =
+    composerMounted &&
+    runningCaptain !== null &&
+    runningCaptain.environmentId === environmentId &&
+    runningCaptain.id === activeThread?.source.lineage.parentThreadId;
+  // A fork names its source where it branched off, a launch in its first message, and a captain's
+  // thread in the bar on its composer.
   const timelineOriginLink =
-    originLink === null || originLink.kind === "fork" || originLink.kind === "launched"
+    originLink === null ||
+    originLink.kind === "fork" ||
+    originLink.kind === "launched" ||
+    captainBarNamesParent
       ? null
       : {
           title: originLink.title,
