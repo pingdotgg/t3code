@@ -1106,6 +1106,33 @@ describe("v2 thread shell lists", () => {
     registry.dispose();
   });
 
+  it("lists a taken thread on its own once its captain on another machine is none any more", () => {
+    const { registry, threads, snapshotAtom } = makeHarness([environmentId, remoteEnvironmentId]);
+    const captain = { ...v2ThreadShell, captain: { promotedAt: "2026-04-10T12:00:00.000Z" } };
+    const from = { environmentId, threadId: captain.id, title: captain.title };
+    const taken = {
+      ...v2ThreadShell,
+      id: ThreadId.make("taken"),
+      delegatedFrom: { ...from, claimId: "claim" },
+    };
+    const started = { ...v2ThreadShell, id: ThreadId.make("started"), delegatedFrom: from };
+    registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: [captain] });
+    registry.set(snapshotAtom(remoteEnvironmentId), {
+      ...v2ShellSnapshot,
+      threads: [taken, started],
+    });
+    const dispose = registry.mount(threads.navigationThreadShellsAtom);
+    const listed = () => registry.get(threads.navigationThreadShellsAtom).map(({ id }) => id);
+    expect(listed()).toEqual([captain.id]);
+    registry.set(snapshotAtom(environmentId), {
+      ...v2ShellSnapshot,
+      threads: [{ ...captain, captain: null }],
+    });
+    expect(listed().toSorted()).toEqual([captain.id, taken.id].toSorted());
+    dispose();
+    registry.dispose();
+  });
+
   it("lists a task a linked environment runs for a listed thread under that thread", () => {
     const { registry, threads, snapshotAtom, shellStateAtom, catalogValueAtom } = makeHarness([
       environmentId,
