@@ -424,7 +424,7 @@ export class BitbucketApi extends Context.Service<
       readonly target?: SourceControlProvider.SourceControlRefSelector;
       readonly title: string;
       readonly bodyFile: string;
-    }) => Effect.Effect<void, BitbucketApiError>;
+    }) => Effect.Effect<NormalizedBitbucketPullRequestRecord, BitbucketApiError>;
     readonly getDefaultBranch: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProvider.SourceControlProviderContext;
@@ -1255,7 +1255,7 @@ export const make = Effect.gen(function* () {
         },
       };
 
-      yield* executeJson(
+      const created = yield* executeJson(
         "createPullRequest",
         HttpClientRequest.post(
           apiUrl(
@@ -1264,6 +1264,8 @@ export const make = Effect.gen(function* () {
         ).pipe(HttpClientRequest.bodyJsonUnsafe(body)),
         BitbucketPullRequestSchema,
       );
+
+      return normalizeBitbucketPullRequestRecord(created);
     }),
     getDefaultBranch: Effect.fn("BitbucketApi.getDefaultBranch")(function (input) {
       return resolveRepository(input).pipe(
