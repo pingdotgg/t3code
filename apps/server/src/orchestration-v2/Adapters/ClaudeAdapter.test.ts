@@ -13575,6 +13575,122 @@ describe("ClaudeAdapter subagents, workflows & native goals", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each(["resumes", "is stopped", "loses its process"] as const)(
+    "keeps a background subagent running while it waits for its own timer or monitor, until it %s",
+    (end) =>
+      Effect.gen(function* () {
+        const TASK_ID = "task-waiting";
+        const LAUNCH = "toolu-waiting";
+        const SHELL = { taskId: "waited-shell", toolUseId: "toolu-waited-shell" };
+        const stopRequested = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          query: { onStopTask: () => Deferred.succeed(stopRequested, undefined) },
+        });
+        const updates = () => h.harness.eventsOf("subagent.updated").map((e) => e.subagent);
+
+        yield* h.startTurn("Launch a background agent.");
+        const started = subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-1" });
+        // A start that arrives after the turn ended is replayed by the wake, after the notice.
+        if (end !== "loses its process") yield* h.claude.emitAndWait(started);
+        yield* h.finishTurn("LAUNCHED");
+        if (end === "loses its process") yield* h.claude.emitAndWait(started);
+        for (const frame of [
+          F.assistantToolUse(
+            {
+              id: SHELL.toolUseId,
+              name: end === "loses its process" ? "Monitor" : "Bash",
+              input: { command: "sleep 20" },
+            },
+            { parentToolUseId: LAUNCH },
+          ),
+          // The list can name the owner and the start leave it out.
+          F.bgTasksChanged([
+            { task_id: SHELL.taskId, task_type: "local_bash", parent_task_id: TASK_ID },
+          ]),
+          F.taskStarted({ ...SHELL, taskType: "local_bash", isBackgrounded: true }),
+          F.taskNotification({
+            taskId: TASK_ID,
+            toolUseId: LAUNCH,
+            summary: "WAITING",
+            runId: "run-1",
+          }),
+          // A monitor event can resume it for a second wait before the wake replays the first.
+          ...(end === "loses its process"
+            ? [
+                subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-2" }),
+                F.taskNotification({
+                  taskId: TASK_ID,
+                  toolUseId: LAUNCH,
+                  summary: "STILL WAITING",
+                  runId: "run-2",
+                }),
+              ]
+            : []),
+          wakeTurnInit,
+        ]) {
+          yield* h.claude.emitAndWait(frame);
+        }
+        assert.equal((yield* h.awaitContinuation(1)).notification?.outcome, "updated");
+        // The command ends before the wake replays the subagent's notice.
+        if (end === "resumes") {
+          yield* h.claude.emitAndWait(F.taskNotification({ ...SHELL, ownedBySubagent: true }));
+        }
+        yield* h.startWakeTurn("Background task completed.", { providerTurnOrdinal: 2 });
+        yield* h.finishTurn("NOTED");
+        const launchRunId = updates()[0]?.runId;
+        assert.isTrue(updates().every((subagent) => subagent.status === "running"));
+
+        if (end === "resumes") {
+          for (const frame of [
+            subagentStarted({ taskId: TASK_ID, toolUseId: LAUNCH, runId: "run-2" }),
+            ...subagentAssistant({ parentToolUseId: LAUNCH, text: "Reading the output." }),
+          ]) {
+            yield* h.claude.emitAndWait(frame);
+          }
+          yield* h.harness.awaitEventOf(
+            "message.updated",
+            (e) => e.message.text === "Reading the output.",
+          );
+          yield* h.claude.emitAndWait(
+            F.taskNotification({
+              taskId: TASK_ID,
+              toolUseId: LAUNCH,
+              summary: "DONE",
+              runId: "run-2",
+            }),
+          );
+        } else if (end === "is stopped") {
+          const stopping = yield* h.runtime.stopSubagent!({
+            providerThread: h.providerThread,
+            nativeTaskId: TASK_ID,
+          }).pipe(Effect.forkScoped);
+          yield* Deferred.await(stopRequested);
+          yield* h.claude.emitAndWait(
+            F.raw({
+              type: "system",
+              subtype: "task_updated",
+              task_id: TASK_ID,
+              patch: { status: "killed" },
+            }),
+          );
+          yield* Fiber.join(stopping);
+        } else {
+          yield* h.claude.endStream;
+        }
+        yield* h.harness.awaitEventOf("subagent.updated", (e) => e.subagent.status !== "running");
+        assert.deepInclude(
+          updates().at(-1),
+          {
+            resumes: { status: "completed" as const, result: "DONE" },
+            "is stopped": { status: "cancelled" as const },
+            "loses its process": { status: "completed" as const, result: "STILL WAITING" },
+          }[end],
+        );
+        // Another run may have stopped listening for this subagent by now.
+        assert.isTrue(updates().every((subagent) => subagent.runId === launchRunId));
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect(
     "reopens a completed background subagent that resumes under a new run_id while root is idle",
     () =>
