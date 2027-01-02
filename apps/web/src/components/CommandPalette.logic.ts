@@ -2,6 +2,7 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   foldSearchQuery,
+  foldTypedQuery,
   isMessagePhraseMatch,
   isNamePhraseMatch,
   PALETTE_SECONDARY_LIMIT,
@@ -802,7 +803,7 @@ export function buildNestedSearchItems(
     if (parent.kind !== "submenu" || typeof parent.title !== "string") return [];
     const stem = parent.title.replace(/(\.\.\.|…)$/u, "");
     // A query that only names the submenu ("new thread in") wants the submenu row itself.
-    if (foldSearchQuery(stem).startsWith(foldedQuery)) return [];
+    if (foldTypedQuery(stem).startsWith(foldedQuery)) return [];
     const prefix = stem === parent.title ? `${stem}: ` : `${stem.trimEnd()} `;
     return parent.groups.flatMap((group) =>
       group.items.flatMap((child) => {

@@ -376,17 +376,24 @@ function foldQueryWords(query: string): string {
   return foldWords(unwrapQuery(query));
 }
 
+let lastSearchQuery: { readonly input: string; readonly value: string } | undefined;
+
 /**
  * Folded, whitespace-collapsed query; empty when there is nothing to match.
  * An exact query keeps straight double quotes around its words, so scoring sees it.
  */
 export function foldSearchQuery(query: string): string {
-  return foldTypedQuery(withoutDictatedSentenceEnd(query));
+  // Search rows each fold the one query being typed.
+  if (lastSearchQuery?.input === query) return lastSearchQuery.value;
+  const value = foldTypedQuery(withoutDictatedSentenceEnd(query));
+  lastSearchQuery = { input: query, value };
+  return value;
 }
 
 /**
  * `foldSearchQuery` with the punctuation at its end kept, for text typed into a message: the
- * period in "ask @acme." ends the mention, so its menu must not go on matching.
+ * period in "ask @acme." ends the mention, so its menu must not go on matching. Also for a name
+ * a query is compared with: "?" finds "Ready to ship?".
  */
 export function foldTypedQuery(query: string): string {
   const words = foldQueryWords(query);

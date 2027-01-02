@@ -27,7 +27,7 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
-import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import { foldSearchQuery, foldTypedQuery } from "@t3tools/shared/paletteSearch";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
@@ -289,7 +289,7 @@ export function CaptainThreadsPanel({ threadRef }: { readonly threadRef: ScopedT
   const sharedModel = sharedCaptainModel([...models.values()]);
   const folded = foldSearchQuery(query ?? "");
   const groups = groupCaptainThreads(
-    folded === "" ? rows : rows.filter((row) => foldSearchQuery(rowTitle(row)).includes(folded)),
+    folded === "" ? rows : rows.filter((row) => foldTypedQuery(rowTitle(row)).includes(folded)),
     requestThreads,
     environmentId,
   );
