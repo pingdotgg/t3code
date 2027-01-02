@@ -19,7 +19,13 @@ import {
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
-import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
+import {
+  isAbsolutePath,
+  isHostPath,
+  isWindowsAbsolutePath,
+  isWindowsDrivePath,
+  resolveWorkspaceFilePath,
+} from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { AssetWorkspaceAssetNotFoundError } from "@t3tools/contracts/assets";
 import {
@@ -72,7 +78,7 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
-import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { AttachedImagesContext, HostImageUrlContext } from "./chat/hostImageUrl";
@@ -1554,6 +1560,12 @@ function MarkdownCode({
   );
 }
 
+// Collapsing `..` client-side changes which file a symlinked segment resolves to on the host.
+function hasParentPathSegment(path: string): boolean {
+  const separator = isWindowsAbsolutePath(path) || path.startsWith("//") ? /[\\/]/ : "/";
+  return path.split(separator).includes("..");
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -2186,7 +2198,25 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   threadId: threadRef.threadId,
                   path: filePath,
                 },
-                onOpen: () => useRightPanelStore.getState().openFile(threadRef, filePath),
+                onOpen: () => {
+                  const relativePath =
+                    hasParentPathSegment(filePath) ||
+                    (cwd !== undefined && hasParentPathSegment(cwd))
+                      ? undefined
+                      : mediaFileReference(filePath, cwd).relativePath;
+                  useRightPanelStore
+                    .getState()
+                    .openFile(
+                      threadRef,
+                      resolvePanelFilePath(
+                        threadRef,
+                        relativePath !== undefined && !isAbsolutePath(relativePath)
+                          ? projectPanelPath(relativePath)
+                          : filePath,
+                        cwd,
+                      ),
+                    );
+                },
                 workspaceMutationId,
               }
             : imageSource._tag === "Direct"
