@@ -705,13 +705,12 @@ export function applyServerSettingsPatch(
           textGenerators: mergeSettingsEntries(
             current.textGenerators,
             Object.fromEntries(
-              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) =>
-                entry === null || !("update" in entry)
-                  ? [[id, entry]]
-                  : Object.hasOwn(current.textGenerators, id)
-                    ? [[id, entry.update]]
-                    : [],
-              ),
+              Object.entries(textGeneratorsPatch).flatMap(([id, entry]) => {
+                const exists = Object.hasOwn(current.textGenerators, id);
+                if (entry !== null && "update" in entry) return exists ? [[id, entry.update]] : [];
+                if (entry !== null && "add" in entry) return exists ? [] : [[id, entry.add]];
+                return [[id, entry]];
+              }),
             ),
           ),
         }

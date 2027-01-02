@@ -12,11 +12,7 @@ import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { SecretReference } from "@t3tools/contracts/secretReference";
 import type { ServerProvider } from "@t3tools/contracts/server";
-import {
-  TextGeneratorConfig,
-  type TextGeneratorModel,
-  type TextGeneratorUpdate,
-} from "@t3tools/contracts/settings";
+import { TextGeneratorConfig, type TextGeneratorModel } from "@t3tools/contracts/settings";
 import { isSecretReference } from "@t3tools/contracts/settingsSecretValue";
 import { pickModelSelection } from "@t3tools/shared/model";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -33,6 +29,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useServerConfigs } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
+  addTextGenerator,
   checkTextGeneratorConfig,
   rereadTextGeneratorModels,
   refreshTextGeneratorModels,
@@ -164,12 +161,10 @@ export function TextGeneratorsSettings({
           generators={settings.textGenerators}
           providers={providers}
           onClose={() => setEditing((current) => (current === editing ? null : current))}
-          onSave={async (id, entry) => {
+          onUpdate={async (id, config) => {
             const saved = await saveSettings({
               // Older servers reject `{ update }`; they keep the plain upsert they always took.
-              textGenerators: {
-                [id]: "update" in entry && !acceptsUpdates ? entry.update : entry,
-              },
+              textGenerators: { [id]: acceptsUpdates ? { update: config } : config },
             });
             if (saved) rereadTextGeneratorModels(environmentId, id);
             return saved;
@@ -224,7 +219,7 @@ function TextGeneratorWizard({
   generators,
   providers,
   onClose,
-  onSave,
+  onUpdate,
   newId,
 }: {
   readonly environmentId: EnvironmentId;
@@ -232,10 +227,8 @@ function TextGeneratorWizard({
   readonly generators: Readonly<Record<ProviderInstanceId, TextGeneratorConfig>>;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly onClose: () => void;
-  readonly onSave: (
-    id: ProviderInstanceId,
-    entry: TextGeneratorConfig | TextGeneratorUpdate,
-  ) => Promise<boolean>;
+  readonly onUpdate: (id: ProviderInstanceId, config: TextGeneratorConfig) => Promise<boolean>;
+  /** Only to check a new one with. Saving picks its id again, in case this one is taken by then. */
   readonly newId: (preset: TextGeneratorPreset) => ProviderInstanceId;
 }) {
   const messages = useMessages();
@@ -296,11 +289,14 @@ function TextGeneratorWizard({
   const connect = async () => {
     setAttempted(true);
     if (Option.isNone(config) || keyProblem !== null || checking || removed) return;
-    const id = savedId ?? newId(preset);
     setChecking(true);
     setCheckError(null);
     // The form is disabled while this runs, so the checked config is the one saved below.
-    const result = await checkTextGeneratorConfig(environmentId, id, config.value);
+    const result = await checkTextGeneratorConfig(
+      environmentId,
+      savedId ?? newId(preset),
+      config.value,
+    );
     if ("error" in result) {
       setChecking(false);
       setCheckError(result.error);
@@ -312,16 +308,25 @@ function TextGeneratorWizard({
       setChecking(false);
       return;
     }
-    const saved = await onSave(id, savedId === null ? config.value : { update: config.value });
-    setChecking(false);
-    if (!saved) return;
+    if (savedId === null) {
+      const added = await addTextGenerator(environmentId, preset.id, config.value, providers);
+      setChecking(false);
+      if ("error" in added) {
+        setCheckError(added.error);
+        return;
+      }
+      setSavedId(added.id);
+    } else {
+      const saved = await onUpdate(savedId, config.value);
+      setChecking(false);
+      if (!saved) return;
+    }
     if (!config.value.enabled) {
       // Pickers leave out a generator that is off, so there is nothing to switch to it.
       onClose();
       toastManager.add({ type: "success", title: gt`Saved ${{ name }}` });
       return;
     }
-    setSavedId(id);
     setModelCount(result.models.length);
     setStep(1);
   };

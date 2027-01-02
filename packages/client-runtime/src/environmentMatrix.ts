@@ -94,20 +94,51 @@ export function sortMatrixRows<Row extends MatrixRow>(rows: ReadonlyArray<Row>):
   );
 }
 
+/**
+ * The cells of each row, by its key: what `keyOf` calls the same thing is one row on every
+ * environment. An environment can have it twice, such as with two keys. Saved IDs then tell the
+ * rows apart, so nothing done to a row reaches an entry it doesn't show, now or once one is gone.
+ */
+export function matrixCells<
+  Cell extends { readonly environment: MatrixEnvironment; readonly id: string },
+>(
+  cells: ReadonlyArray<Cell>,
+  keyOf: (cell: Cell) => string,
+): ReadonlyMap<string, ReadonlyArray<Cell>> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  const keyed = cells.map((cell) => {
+    const key = keyOf(cell);
+    const here = JSON.stringify([cell.environment.environmentId, key]);
+    if (seen.has(here)) repeated.add(key);
+    seen.add(here);
+    return { key, cell };
+  });
+  const rows = new Map<string, Cell[]>();
+  for (const { key, cell } of keyed) {
+    const rowKey = repeated.has(key) ? JSON.stringify([key, cell.id]) : key;
+    const row = rows.get(rowKey);
+    if (row === undefined) rows.set(rowKey, [cell]);
+    else row.push(cell);
+  }
+  return rows;
+}
+
 /** What a row's own page remembers of it. */
 export interface MatrixPage {
   readonly key: string;
-  /** Its first environment and ID, once it was found. */
-  readonly place: string;
+  /** The environment and ID of each entry it showed last. Empty until it was found. */
+  readonly places: ReadonlyArray<string>;
   /** Kept for the title while the page slides away after Remove. */
   readonly name: string;
 }
 
-export const matrixPage = (key: string): MatrixPage => ({ key, place: "", name: "" });
+export const matrixPage = (key: string): MatrixPage => ({ key, places: [], name: "" });
 
 /**
  * The row a page shows, and what to remember of it, which is `page` itself while nothing changed.
- * An edit changes the row's key, so the page then follows it by its place.
+ * An edit changes the row's key, and another entry can get the key of one that is gone, so once
+ * found the page only shows a row that has an entry it showed before.
  */
 export function followMatrixRow<
   Row extends MatrixRow & {
@@ -120,17 +151,19 @@ export function followMatrixRow<
   rows: ReadonlyArray<Row>,
   page: MatrixPage,
 ): { readonly row: Row | undefined; readonly page: MatrixPage } {
-  const placeOf = ({ environment, id }: Row["cells"][number]) =>
-    `${environment.environmentId}:${id}`;
+  const placesOf = ({ cells }: Row) =>
+    cells.map(({ environment, id }) => `${environment.environmentId}:${id}`);
+  const shown =
+    page.places.length === 0
+      ? rows
+      : page.places.flatMap((place) => rows.filter((row) => placesOf(row).includes(place)));
   const row =
-    rows.find(({ key }) => key === page.key) ??
-    rows.find(({ cells }) => cells.some((cell) => placeOf(cell) === page.place));
+    shown.find(({ key }) => key === page.key) ?? (page.places.length === 0 ? undefined : shown[0]);
   if (row === undefined) return { row, page };
-  const next = { key: row.key, place: placeOf(row.cells[0]!), name: row.name };
+  const next = { key: row.key, places: placesOf(row), name: row.name };
   return {
     row,
-    page:
-      next.key === page.key && next.place === page.place && next.name === page.name ? page : next,
+    page: JSON.stringify(next) === JSON.stringify(page) ? page : next,
   };
 }
 

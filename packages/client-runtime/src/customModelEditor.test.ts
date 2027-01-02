@@ -68,6 +68,28 @@ describe("custom model editor", () => {
     ]);
   });
 
+  it("leaves saved options as they were when only the name changes", () => {
+    const capabilities = {
+      optionDescriptors: [
+        {
+          id: "level",
+          label: "Level",
+          type: "select" as const,
+          role: "reasoning" as const,
+          options: [
+            { id: "low", label: "Low" },
+            { id: "high", label: "High", isDefault: true },
+            { id: "ultrathink", label: "Ultrathink" },
+          ],
+          currentValue: "low",
+          promptInjectedValues: ["ultrathink"],
+        },
+      ],
+    };
+    const opened = draftFromDefinition({ slug: "my-model", name: "Old", capabilities });
+    expect(definitionFromDraft({ ...opened, name: "New" }).capabilities).toEqual(capabilities);
+  });
+
   it("keeps editing the model a lost reply had added", () => {
     const sent = definitionFromDraft(draft({}));
     const settle = (next: CustomModelDraft, stored = [sent]) =>

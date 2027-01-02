@@ -4,9 +4,11 @@ import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
+import { followMatrixRow, matrixPage } from "./environmentMatrix.ts";
 import type { ProvidersEnvironment } from "./providersMatrix.ts";
 import {
   buildUsageSourceRows,
+  removeUsageSource,
   saveUsageSource,
   usageSourceForm,
   usageSourceId,
@@ -44,24 +46,83 @@ describe("adding usage limit sources", () => {
   );
 });
 
+const environmentWith = (id: string, usageLimitSources: object) =>
+  ({
+    environmentId: EnvironmentId.make(id),
+    label: id,
+    machine: "laptop",
+    online: true,
+    canManage: true,
+    canWriteSettings: true,
+    providers: [],
+    config: { settings: { ...DEFAULT_SERVER_SETTINGS, usageLimitSources } },
+  }) as unknown as ProvidersEnvironment;
+
+it("removes one of two sources at the same address, and only its namesake elsewhere", async () => {
+  const source = (label: string) => ({
+    kind: "http",
+    url: "https://hub.test",
+    label,
+    managementKey: "marker",
+    enabled: true,
+  });
+  const rows = buildUsageSourceRows([
+    environmentWith("a", { "a-personal": source("Personal"), "a-team": source("Team") }),
+    environmentWith("b", { "b-team": source("Team") }),
+  ]);
+  const written: unknown[] = [];
+  await removeUsageSource(
+    rows.find(({ name }) => name === "Personal")!.cells,
+    async (environmentId, patch) => {
+      written.push([environmentId, patch]);
+      return AsyncResult.success(null);
+    },
+  );
+  expect(written).toEqual([["a", { usageLimitSources: { "a-personal": null } }]]);
+  expect(rows.find(({ name }) => name === "Team")!.cells.map(({ id }) => id)).toEqual([
+    "a-team",
+    "b-team",
+  ]);
+});
+
+describe("a source's open page while another client removes one at its address", () => {
+  const source = { kind: "http", url: "https://hub.test", managementKey: "marker", enabled: true };
+  const rowsWith = (saved: Record<string, ReadonlyArray<string>>) =>
+    buildUsageSourceRows(
+      Object.entries(saved).map(([environment, ids]) =>
+        environmentWith(environment, Object.fromEntries(ids.map((id) => [id, source]))),
+      ),
+    );
+  const placesOf = (row: ReturnType<typeof rowsWith>[number] | undefined) =>
+    row?.cells.map(({ environment, id }) => `${environment.environmentId}:${id}`);
+
+  it.each([
+    {
+      name: "keeps its source when an earlier one goes",
+      before: { a: ["hub", "hub-2", "hub-3"], b: ["hub", "hub-2", "hub-3"] },
+      open: "a:hub-2",
+      after: { a: ["hub-2", "hub-3"], b: ["hub", "hub-2", "hub-3"] },
+      shows: ["a:hub-2", "b:hub-2"],
+    },
+    {
+      name: "doesn't switch to the one that replaced its own",
+      before: { a: ["hub"] },
+      open: "a:hub",
+      after: { a: ["hub-2"] },
+      shows: undefined,
+    },
+  ])("$name", ({ before, open, after, shows }) => {
+    const rows = rowsWith(before);
+    const { key } = rows.find((row) => placesOf(row)!.includes(open))!;
+    const { page } = followMatrixRow(rows, matrixPage(key));
+    expect(placesOf(followMatrixRow(rowsWith(after), page).row)).toEqual(shows);
+  });
+});
+
 describe("editing a usage limit source", () => {
   const url = "https://hub.test";
   const environment = (id: string, managementKey: string, enabled: boolean) =>
-    ({
-      environmentId: EnvironmentId.make(id),
-      label: id,
-      machine: "laptop",
-      online: true,
-      canManage: true,
-      canWriteSettings: true,
-      providers: [],
-      config: {
-        settings: {
-          ...DEFAULT_SERVER_SETTINGS,
-          usageLimitSources: { [`${id}-hub`]: { kind: "http", url, managementKey, enabled } },
-        },
-      },
-    }) as unknown as ProvidersEnvironment;
+    environmentWith(id, { [`${id}-hub`]: { kind: "http", url, managementKey, enabled } });
   const environments = [environment("a", "marker-a", false), environment("b", "marker-b", true)];
   const [row] = buildUsageSourceRows(environments);
 

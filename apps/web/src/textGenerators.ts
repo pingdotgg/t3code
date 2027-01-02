@@ -1,10 +1,12 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { useAtomValue } from "@effect/atom-react";
 import {
+  addTextGenerator as addTextGeneratorTo,
   createTextGeneratorModelAtoms,
   textGeneratorBrand,
   textGeneratorDisplayName,
   textGeneratorModelsKey,
+  type TextGeneratorPreset,
 } from "@t3tools/client-runtime/text-generators";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
@@ -71,6 +73,40 @@ export async function checkTextGeneratorConfig(
   return result._tag === "Success"
     ? { models: result.value.models }
     : { error: formatEnvironmentQueryError(result.cause, await getMessages()) };
+}
+
+/** Saves a new generator. Resolves to the id it got, or the error to show. */
+export async function addTextGenerator(
+  environmentId: EnvironmentId,
+  preset: TextGeneratorPreset["id"],
+  config: TextGeneratorConfig,
+  providers: ReadonlyArray<ServerProvider>,
+): Promise<{ readonly id: ProviderInstanceId } | { readonly error: string }> {
+  const { id, result } = await addTextGeneratorTo(
+    {
+      environmentId,
+      config: appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      providers,
+    },
+    preset,
+    config,
+    {
+      settings: (target) => appAtomRegistry.get(serverEnvironment.settingsValueAtom(target)),
+      update: (target, patch) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.updateSettings,
+          { environmentId: target, input: { patch } },
+          // A failure's cause can hold the key, so it's shown and not logged.
+          { reportFailure: false, reportDefect: false },
+        ),
+    },
+  );
+  if (result._tag === "Failure") {
+    return { error: formatEnvironmentQueryError(result.cause, await getMessages()) };
+  }
+  rereadTextGeneratorModels(environmentId, id);
+  return { id };
 }
 
 /**

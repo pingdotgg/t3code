@@ -1120,6 +1120,10 @@ export type TextGeneratorConfig = typeof TextGeneratorConfig.Type;
 export const TextGeneratorUpdate = Schema.Struct({ update: TextGeneratorConfig });
 export type TextGeneratorUpdate = typeof TextGeneratorUpdate.Type;
 
+/** Saves a generator only under a free ID, so two clients adding one at once both keep theirs. */
+export const TextGeneratorAdd = Schema.Struct({ add: TextGeneratorConfig });
+export type TextGeneratorAdd = typeof TextGeneratorAdd.Type;
+
 export const TextGeneratorModel = Schema.Struct({
   id: TrimmedNonEmptyString,
   name: TrimmedNonEmptyString,
@@ -2283,6 +2287,7 @@ export const ServerSettingsOperation = Schema.Literals([
   "normalize",
   "check-exists",
   "create-provider-instance",
+  "create-text-generator",
   "read-file",
   "read-provider-history",
   "read-project-settings",
@@ -2553,7 +2558,7 @@ export const ServerSettingsPatch = Schema.Struct({
   textGenerators: Schema.optionalKey(
     Schema.Record(
       ProviderInstanceId,
-      Schema.NullOr(Schema.Union([TextGeneratorConfig, TextGeneratorUpdate])),
+      Schema.NullOr(Schema.Union([TextGeneratorConfig, TextGeneratorUpdate, TextGeneratorAdd])),
     ),
   ),
   secretProviders: Schema.optionalKey(
