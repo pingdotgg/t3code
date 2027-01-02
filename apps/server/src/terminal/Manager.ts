@@ -139,6 +139,7 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 // Bounds how late a steady command's silent exit or new child is seen.
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
+const QUERY_OWNER_REPLY_TIMEOUT = Duration.seconds(1);
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
 const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
@@ -364,7 +365,12 @@ interface TerminalSessionState {
   outputDeltaTrailingHighSurrogate: boolean;
   pendingHistoryControlSequence: PendingHistorySequence;
   /** Recent queries history omits, by output sequence, for a viewer that missed them. */
-  omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
+  omittedQueries: Array<{
+    readonly sequence: number;
+    readonly data: string;
+    /** Nothing followed it in its chunk. */
+    readonly endsOutput: boolean;
+  }>;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -402,6 +408,8 @@ interface TerminalViewer {
   behindStreams: number;
   /** Where its output stream left off; a reply from it answers the queries up to there. */
   delivered?: DeliveredOutput | undefined;
+  /** Its last reply held for a silent owner; `alone` until it sends another for that query. */
+  heldReply?: { readonly query: TerminalSessionState["omittedQueries"][number]; alone: boolean };
 }
 
 interface PersistHistoryRequest {
@@ -667,8 +675,11 @@ function advanceEventSequence(session: TerminalSessionState): {
   return { updatedAt, sequence: session.eventSequence };
 }
 
-function recordOmittedQueries(session: TerminalSessionState, sequence: number, data: string) {
-  const queries = [...session.omittedQueries, { sequence, data }];
+function recordOmittedQueries(
+  session: TerminalSessionState,
+  query: TerminalSessionState["omittedQueries"][number],
+) {
+  const queries = [...session.omittedQueries, query];
   let length = queries.reduce((total, query) => total + query.data.length, 0);
   while (length > MAX_OMITTED_QUERIES_LENGTH) length -= queries.shift()!.data.length;
   session.omittedQueries = queries;
@@ -3516,7 +3527,12 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           }
           const eventStamp = advanceEventSequence(session);
           if (omitted.length > 0) {
-            recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+            const data = omitted.join("");
+            recordOmittedQueries(session, {
+              sequence: eventStamp.sequence,
+              data,
+              endsOutput: nextEvent.data.endsWith(data),
+            });
           }
           // PowerShell on Linux and macOS waits for the cursor position before every prompt. A viewer
           // that attaches later never gets the query, so without one the server answers it.
@@ -4968,7 +4984,52 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       });
     }
     const sessionKey = toSessionKey(input.threadId, terminalId);
-    if (input.reply && !acceptsQueryReply(sessionKey, viewerId)) return;
+    if (input.reply) {
+      const currentViewer = () =>
+        viewerId === undefined ? undefined : terminalViewers.get(sessionKey)?.get(viewerId);
+      const viewer = currentViewer();
+      const through = viewer?.delivered?.sequence ?? -1;
+      const query = session.omittedQueries.findLast((omitted) => omitted.sequence <= through);
+      if (!acceptsQueryReply(sessionKey, viewerId)) {
+        if (!viewer || !query) return;
+        if (viewer.heldReply?.query === query) {
+          viewer.heldReply.alone = false;
+          return;
+        }
+        const held = { query, alone: true };
+        viewer.heldReply = held;
+        // A sleeping client stays attached until its socket dies, so this viewer takes over a query
+        // the owner leaves unanswered. A second reply may belong to an earlier query, and output
+        // after the query may be the shell's prompt; either could end up typed into the shell.
+        yield* Effect.gen(function* () {
+          yield* Effect.sleep(QUERY_OWNER_REPLY_TIMEOUT);
+          if (
+            viewer.heldReply !== held ||
+            !held.alone ||
+            session.process !== process ||
+            currentViewer() !== viewer ||
+            viewer.behindStreams > 0 ||
+            !session.omittedQueries.includes(query) ||
+            !query.endsOutput ||
+            session.outputDeltas.at(-1)?.sequence !== query.sequence ||
+            activePastes.has(process)
+          ) {
+            return;
+          }
+          for (const other of terminalViewers.get(sessionKey)?.values() ?? []) {
+            other.answersQueries = false;
+          }
+          viewer.answersQueries = true;
+          yield* write(input, viewerId);
+        }).pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(workerScope));
+        return;
+      }
+      if (viewer?.heldReply) {
+        // Its held reply already answered this query.
+        if (!query) return;
+        if (viewer.heldReply.query !== query) delete viewer.heldReply;
+      }
+    }
     // Every viewer's emulator answers the queries it was handed, and native mobile replies are
     // unmarked writes, so any write retires them; a viewer that missed them must not answer again.
     const delivered =
