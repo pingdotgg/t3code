@@ -128,7 +128,7 @@ const GitCafeComment = Schema.Struct({
   body: Schema.NullOr(Schema.String),
   createdAt: IsoDateTime,
   path: Schema.NullOr(Schema.String),
-  // Only positive lines anchor review threads; the API allows any integer.
+  // The API allows any integer, and only a positive one is a line. A whole-file comment has none.
   line: Schema.NullOr(Schema.Int),
   side: Schema.NullOr(Schema.Literals(["left", "right"])),
   commitOid: Schema.NullOr(Schema.String),
@@ -501,21 +501,23 @@ export function toActivity(input: {
   const live = ordered.filter((comment) => !comment.deletedAt);
   const groups = new Map<string, Array<GitCafeComment>>();
   for (const comment of live) {
-    if (!comment.path || comment.line === null || comment.line < 1 || comment.side === null)
-      continue;
+    if (!comment.path) continue;
     groups.set(comment.threadId, [...(groups.get(comment.threadId) ?? []), comment]);
   }
   const reviewThreads = [...groups.values()].map((group): PullRequestReviewThread => {
     const first = group[0]!;
     const latest = group.at(-1)!;
     const root = ordered.find((comment) => comment.id === first.threadId);
+    const line = first.line !== null && first.line > 0 ? first.line : null;
     return {
       id: first.threadId,
       path: first.path!,
-      line: first.line,
-      side: first.side!,
+      line,
+      side: first.side ?? "right",
       isResolved: root?.resolvedAt != null,
+      // A file comment keeps the commit it was written on, and a later push does not outdate it.
       isOutdated:
+        line !== null &&
         input.headOid !== undefined &&
         latest.commitOid !== null &&
         latest.commitOid !== input.headOid,

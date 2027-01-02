@@ -65,6 +65,32 @@ describe("toActivity", () => {
     assert.isTrue(result.commentsTruncated);
   });
 
+  it("keeps a thread for a comment on a whole file, which names no line or side", () => {
+    const whole = { ...lineComment, line: null, side: null, commitOid: "123456" };
+    const result = activity([
+      { ...whole, id: "root", threadId: "root" },
+      { ...whole, id: "reply", threadId: "root" },
+    ]);
+    assert.deepStrictEqual(
+      result.reviewThreads.map((thread) => ({
+        path: thread.path,
+        line: thread.line,
+        side: thread.side,
+        isOutdated: thread.isOutdated,
+        comments: thread.comments.map((comment) => comment.id),
+      })),
+      [
+        {
+          path: "file.ts",
+          line: null,
+          side: "right",
+          isOutdated: false,
+          comments: ["root", "reply"],
+        },
+      ],
+    );
+  });
+
   it.each([timestamp])("takes the thread's resolution from its root: %s", (resolvedAt) => {
     const result = activity([
       { ...lineComment, id: "root", threadId: "root", resolvedAt },
