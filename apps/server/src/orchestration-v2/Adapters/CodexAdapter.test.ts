@@ -232,6 +232,18 @@ describe("CodexAdapter assistant message streaming", () => {
       yield* TestClock.adjust("50 millis");
       yield* Effect.yieldNow;
       assert.equal((yield* Ref.get(updates)).length, 2);
+
+      // If interrupted, the final snapshot must include text received after the first flush.
+      const held = { turnId: "turn-2", itemId: "message-3", onlyFirstSnapshot: true };
+      for (const delta of ["first", " and last"]) {
+        yield* coalescer.append({ ...held, delta });
+        yield* TestClock.adjust("50 millis");
+      }
+      yield* coalescer.flushTurn(held.turnId);
+      assert.deepEqual((yield* Ref.get(updates)).slice(2), [
+        { turnId: "turn-2", itemId: "message-3", text: "first", completed: false },
+        { turnId: "turn-2", itemId: "message-3", text: "first and last", completed: true },
+      ]);
     }),
   );
 });

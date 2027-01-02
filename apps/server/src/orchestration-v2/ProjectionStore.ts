@@ -939,6 +939,8 @@ export interface ActiveThreadPage {
 export interface OlderSettledThreadsQuery {
   readonly before: OrchestrationV2OlderSettledCursor;
   readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  /** Also the tasks these environments delegated here. */
+  readonly delegatedFromEnvironmentIds?: ReadonlyArray<EnvironmentId> | undefined;
   readonly limit: number;
 }
 
@@ -16139,7 +16141,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
-    )(function* ({ before, projectIds, limit }) {
+    )(function* ({ before, projectIds, delegatedFromEnvironmentIds, limit }) {
       // Both indexes cover every field read here, so neither path seeks thread payloads.
       const index =
         projectIds === undefined
@@ -16173,7 +16175,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           : sql`(older.settled_at < ${before.settledAt}
               OR (older.settled_at = ${before.settledAt} AND older.thread_id > ${before.threadId}))`;
       const listed = sql`${belowCursor}
-        AND (older.delegated_from_environment_id IS NULL OR older.delegated_from_thread_id IS NULL)`;
+        AND (older.delegated_from_environment_id IS NULL OR older.delegated_from_thread_id IS NULL${
+          delegatedFromEnvironmentIds === undefined || delegatedFromEnvironmentIds.length === 0
+            ? sql``
+            : sql` OR older.delegated_from_environment_id IN ${sql.in(delegatedFromEnvironmentIds)}`
+        })`;
       const pageRows =
         limit === 0
           ? []

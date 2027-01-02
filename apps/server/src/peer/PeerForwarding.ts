@@ -68,11 +68,12 @@ export class PeerForwarding extends Context.Service<
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadReadInput,
     ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
-    /** `t3_thread_interrupt` there. */
+    /** `t3_thread_interrupt` there, only while the thread is under `captainClaimId` if given. */
     readonly interruptThread: (
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadInterruptInput,
+      captainClaimId?: string,
     ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
     /** `t3_thread_wait` there, bounded like a local wait. */
     readonly waitForThread: (
@@ -190,7 +191,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
-    questionCursor?: string,
+    headers?: { readonly questionCursor?: string; readonly captainClaimId?: string },
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -231,7 +232,7 @@ const make = Effect.gen(function* () {
       tool: toolName,
       launchGroup,
       membership,
-      questionCursor,
+      ...headers,
       arguments: args,
       limits,
       ...(sender === undefined ? {} : { sender }),
@@ -267,6 +268,7 @@ const make = Effect.gen(function* () {
     scope,
     environmentId,
     input,
+    captainClaimId,
   ) =>
     forward<OrchestratorMcpThreadInterruptResult>(
       scope,
@@ -275,6 +277,7 @@ const make = Effect.gen(function* () {
       OrchestratorMcpThreadInterruptResult,
       environmentId,
       input,
+      captainClaimId === undefined ? undefined : { captainClaimId },
     );
 
   const waitForThread: PeerForwarding["Service"]["waitForThread"] = (
@@ -296,7 +299,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
-      questionCursor,
+      questionCursor === undefined ? undefined : { questionCursor },
     );
 
   // While a policy turns links off, agents start nothing over them. Tasks already running there
@@ -339,6 +342,8 @@ const make = Effect.gen(function* () {
               Effect.flatMap(Option.match({ onNone: () => wait(1), onSome: Effect.succeed })),
             );
           }),
+          // For this server's own followers, which wait without an agent.
+          Effect.map(({ captainClaimId: _, ...answer }) => answer),
         ) as Effect.Effect<Tool.Success<typeof tool>, OrchestratorMcpFailure>)
       : newest === undefined
         ? forwardTool(params)
