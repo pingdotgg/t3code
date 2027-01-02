@@ -157,7 +157,8 @@ export const layer = Layer.effect(
     const electronWindow = yield* ElectronWindow.ElectronWindow;
     const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
+    const { primaryBackendStartup, databaseMigrationProgress, quitting } =
+      yield* DesktopState.DesktopState;
     const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
@@ -280,7 +281,18 @@ export const layer = Layer.effect(
       ) {
         let message: string;
         if (run.runningDistro === undefined) {
+          const wasLocked = yield* DesktopHomeOwner.isHomeOwnershipLocked();
           const owner = yield* DesktopHomeOwner.awaitLiveHomeOwner();
+          // A `t3` command holds the lock only while it runs. An older background service is refused
+          // without the lock, so starting again for that one would loop.
+          if (
+            wasLocked &&
+            Option.isNone(owner) &&
+            !(yield* DesktopHomeOwner.isHomeOwnershipLocked())
+          ) {
+            if (!(yield* Ref.get(quitting))) yield* primary.start;
+            return;
+          }
           // Services older than 0.1.0 do not hold the lock, and only uninstalling them helps.
           if (
             Option.isSome(owner) &&
@@ -308,7 +320,7 @@ export const layer = Layer.effect(
       Effect.provideContext(homeOwnerContext),
     );
 
-    const primary = yield* DesktopBackendManager.makeBackendInstance({
+    const primary: DesktopBackendInstance = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
       // Resolve lazily: startup loads persisted settings after pool initialization.
       label: configuration.resolvePrimaryLabel,
