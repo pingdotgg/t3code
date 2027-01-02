@@ -573,7 +573,8 @@ const PULL_REQUEST_FALLBACK_MAX_ROWS = 1_000;
 // Larger pages make GitHub drop patches and report those files as 0/0.
 const DIFF_FILES_PAGE_SIZE = 30;
 const FILES_VIEWED_MAX_PAGES = 5;
-const FILES_VIEWED_PER_REQUEST = 100;
+// GitHub stops a mutation with RESOURCE_LIMITS_EXCEEDED after about 60 of these.
+const FILES_VIEWED_PER_REQUEST = 25;
 
 const NODE_ID_CACHE_CAPACITY = 128;
 const SEARCH_SEEN_ROWS_TO_ABSORB = 10;
