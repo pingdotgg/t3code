@@ -40,6 +40,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
         focusWhereLeft: vi.fn(),
         pasteAtCodeBlockEnd: () => false,
         readSelectionRange: () => ({ start: prompt.length, end: prompt.length }),
+        endLiveTranscript: () => false,
         captureAttachmentInsertion: () => undefined,
         waitForComposition: () => undefined,
         requestSelectionRange: vi.fn(),

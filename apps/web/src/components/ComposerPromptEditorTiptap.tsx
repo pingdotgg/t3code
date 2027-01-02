@@ -72,6 +72,8 @@ import {
 } from "react";
 import { EditorContent, useEditor } from "@tiptap/react";
 
+import { voicePreviewText } from "../speech/voiceLivePreview";
+import { readVoicePreview, subscribeVoicePreview } from "../speech/voiceInputSession";
 import {
   clampCollapsedComposerCursor,
   collapseExpandedComposerCursor,
@@ -97,6 +99,11 @@ import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
 } from "@t3tools/client-runtime/composer-editor/mentions";
+import {
+  resolveTranscriptRange,
+  transcriptRanges,
+  TRANSCRIPT_WORD_PATTERN,
+} from "@t3tools/client-runtime/voice-input";
 import {
   buildDocJson,
   ComposerBlockExtensions,
@@ -139,6 +146,7 @@ import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
+  isPasteTransaction,
   markAsClipboardEdit,
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
@@ -212,6 +220,8 @@ export interface ComposerPromptEditorHandle {
   focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
   readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
+  /** Removes provisional speech before the final text is applied. Returns whether everything was selected. */
+  endLiveTranscript: () => boolean;
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
@@ -277,6 +287,8 @@ export interface ComposerPromptEditorProps {
   onCitationDraftSave?: (replacedValue: string, savedValue: string, draftKey: string) => void;
   /** Stored draft accessors so citation-comment dictation survives switching threads. */
   citationVoiceDraft?: ComposerCitationVoiceDraft | undefined;
+  /** Active dictation owner whose streaming words preview inline in this editor. */
+  voiceLivePreviewOwnerKey?: string | null | undefined;
   onPaste: (
     event: React.ClipboardEvent<HTMLElement>,
     readClipboard: (plainTextOnly: boolean) => PastedComposerClipboard,
@@ -1340,6 +1352,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
     ComposerImeSelectAll,
+    ComposerVoiceLivePreviewExtension,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
@@ -1421,6 +1434,360 @@ function createComposerExtensions(richText: boolean) {
   ];
 }
 
+type VoiceRange = {
+  readonly from: number;
+  readonly to: number;
+  readonly replaced: Slice;
+  readonly typedAfterPreview: boolean;
+  readonly edited: boolean;
+  /** The first words below a closing code block brought this line with them. */
+  readonly ownLine: boolean;
+  readonly words: ReturnType<typeof voicePreviewText>["words"];
+};
+
+const voiceLivePreviewPluginKey = new PluginKey<readonly VoiceRange[] | null>(
+  "composerVoiceLivePreview",
+);
+
+function clampInlinePos(doc: ProseMirrorNode, pos: number): number {
+  const bounded = Math.max(0, Math.min(pos, doc.content.size));
+  const $pos = doc.resolve(bounded);
+  if ($pos.parent.isTextblock) return bounded;
+  const near = Selection.near($pos, 1);
+  return near.$from.parent.isTextblock ? near.from : TextSelection.atEnd(doc).to;
+}
+
+/** Native Select All spans editable text, skipping Markdown prefixes and leading rules. */
+function selectsWholeDoc({ doc, selection }: EditorState): boolean {
+  if (selection instanceof AllSelection) return true;
+  const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+  return (
+    selection instanceof TextSelection &&
+    !selection.empty &&
+    selection.from === range.from &&
+    selection.to === range.to
+  );
+}
+
+// The text belongs to the editor. Decorations supply only the word fades.
+// Once the user edits a range, its contents belong to the draft and can no
+// longer be overwritten by recognizer corrections or inserted again on stop.
+const ComposerVoiceLivePreviewExtension = Extension.create({
+  name: "composerVoiceLivePreview",
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<readonly VoiceRange[] | null>({
+        key: voiceLivePreviewPluginKey,
+        state: {
+          init: () => null,
+          apply(tr, ranges) {
+            const meta = tr.getMeta(voiceLivePreviewPluginKey) as
+              | readonly VoiceRange[]
+              | null
+              | undefined;
+            if (meta !== undefined) return meta;
+            if (!ranges || !tr.docChanged) return ranges;
+            return ranges.map((range) => {
+              const from = tr.mapping.map(range.from, 1);
+              const right = tr.mapping.map(range.to, 1);
+              if (range.from === range.to) return { ...range, from, to: from };
+              const to = tr.mapping.map(range.to, -1);
+              if (
+                to - from !== range.to - range.from ||
+                !tr.before.slice(range.from, range.to).eq(tr.doc.slice(from, to))
+              ) {
+                return {
+                  ...range,
+                  from: right,
+                  to: right,
+                  replaced: Slice.empty,
+                  edited: true,
+                  words: [],
+                };
+              }
+              return {
+                ...range,
+                from,
+                to,
+                typedAfterPreview: range.typedAfterPreview || right > to,
+              };
+            });
+          },
+        },
+        props: {
+          decorations(state) {
+            const ranges = voiceLivePreviewPluginKey.getState(state);
+            if (!ranges) return DecorationSet.empty;
+            return DecorationSet.create(
+              state.doc,
+              ranges.flatMap((range) =>
+                range.words.map((word) =>
+                  Decoration.inline(range.from + word.from, range.from + word.to, {
+                    class: "composer-voice-live-word",
+                    "data-voice-word": word.kind,
+                    ...(word.animate ? { "data-voice-animate": "true" } : {}),
+                  }),
+                ),
+              ),
+            );
+          },
+        },
+      }),
+    ];
+  },
+});
+
+// Project out only untouched speech for persistence, cancellation and the
+// final transcript. Native selection, copy and cut use the full document.
+function voiceDraft(state: EditorState) {
+  const ranges = voiceLivePreviewPluginKey.getState(state);
+  if (!ranges) return null;
+  const tr = state.tr
+    .setMeta(voiceLivePreviewPluginKey, null)
+    .setMeta("addToHistory", false)
+    .setMeta(SILENT_SELECTION_META, true);
+  for (const range of ranges) {
+    if (range.from !== range.to || range.replaced.size) {
+      tr.replace(tr.mapping.map(range.from), tr.mapping.map(range.to), range.replaced);
+    }
+  }
+  // Their own line goes with the words unless the user put something on, above or below it.
+  for (const range of ranges) {
+    const $line = tr.doc.resolve(tr.mapping.map(range.from));
+    if (!range.ownLine || !$line.parent.isTextblock || $line.parent.content.size) continue;
+    const [start, end] = [$line.before(), $line.after()];
+    if (tr.doc.resolve(start).nodeBefore?.type.spec.code && !tr.doc.resolve(end).nodeAfter) {
+      tr.delete(start, end);
+    }
+  }
+  return tr;
+}
+
+/** The draft without live words, and where an editor position lands in its Markdown. */
+function voiceDraftMap(state: EditorState) {
+  const draft = voiceDraft(state);
+  const { doc } = draft ?? state;
+  const map = serializeEditorDoc(doc);
+  const offsetAt = (pos: number) => {
+    const at = draft?.mapping.map(pos) ?? pos;
+    // A removed line below a code block leaves its caret past the closing fence, not in the code.
+    if (draft && at === doc.content.size) return map.value.length;
+    return flatToMarkdown(map, pmToFlat(map, at));
+  };
+  return { map, offsetAt };
+}
+
+function stripVoiceLivePreviewState(state: EditorState): EditorState {
+  const draft = voiceDraft(state);
+  return draft ? state.apply(draft) : state;
+}
+
+function attachVoiceLivePreview(
+  editor: TiptapEditor,
+  container: HTMLDivElement | null,
+  ownerKey: string | null,
+  applyingControlledUpdate: RefObject<boolean>,
+): (() => void) | undefined {
+  if (editor.isDestroyed || !ownerKey) return;
+  const clear = () => {
+    if (container) delete container.dataset.voiceLivePreview;
+    if (editor.isDestroyed) return;
+    const draft = voiceDraft(editor.state);
+    if (draft) editor.view.dispatch(draft);
+  };
+
+  const sync = (animate: boolean) => {
+    if (editor.isDestroyed || editor.view.composing) return;
+    const { preview, locale, anchors } = readVoicePreview(ownerKey);
+    if (!preview || !(preview.committed + preview.tentative).trim() || !anchors.length) {
+      clear();
+      return;
+    }
+    const previous = voiceLivePreviewPluginKey.getState(editor.state);
+    // A select-all from before the first words would grow over them, and the next key would erase both.
+    if (!previous && selectsWholeDoc(editor.state)) {
+      const { tr } = editor.state;
+      tr.setSelection(TextSelection.atEnd(tr.doc)).setMeta(SILENT_SELECTION_META, true);
+      editor.view.dispatch(tr);
+    }
+    const state = editor.state;
+    const draft = voiceDraft(state);
+    const map = serializeEditorDoc(draft?.doc ?? state.doc);
+    const text = preview.committed + preview.tentative;
+    const scroller = editor.view.dom;
+    const box = scroller.getBoundingClientRect();
+    const before = editor.view.coordsAtPos(state.selection.head);
+    const wasVisible = before.bottom > box.top && before.top < box.bottom;
+    const tr = state.tr.setMeta("addToHistory", false).setMeta(SILENT_SELECTION_META, true);
+    const positions = draft?.mapping.invert();
+    // An offset past the closing fence maps into the code, so point it at the words' line instead.
+    const lineBelowCode =
+      draft?.doc.lastChild?.type.spec.code && !state.doc.lastChild?.type.spec.code;
+    const editorPos = (offset: number) => {
+      if (lineBelowCode && offset === map.value.length) return TextSelection.atEnd(state.doc).to;
+      const pos = flatToPm(map, markdownToFlat(map, offset));
+      return clampInlinePos(state.doc, positions?.map(pos) ?? pos);
+    };
+    const occupied = new Set<number>();
+    const ranges = transcriptRanges(text, anchors).map(({ anchor, start, end }, i) => {
+      const old = previous?.[i];
+      const { start: left, end: offset } = resolveTranscriptRange(anchor, map.value);
+      const existing =
+        old && (old.from !== old.to || old.replaced.size || old.ownLine) ? old : null;
+      let from = tr.mapping.map(existing?.from ?? editorPos(left));
+      let to = tr.mapping.map(existing?.to ?? editorPos(offset));
+      const replaced = existing?.replaced ?? tr.doc.slice(from, to);
+      const shared = occupied.has(offset);
+      if (!anchor.edited && start !== end) occupied.add(offset);
+      const startsLine =
+        !existing &&
+        !replaced.size &&
+        !shared &&
+        start !== end &&
+        offset === map.value.length &&
+        tr.doc.resolve(from).parent.type.spec.code &&
+        anchor.appendBoundary?.(map.value, text.slice(start, end)) === "line";
+      if (startsLine) {
+        const { head } = tr.selection;
+        const line = tr.doc.resolve(from).after();
+        tr.insert(line, state.schema.nodes.paragraph!.create());
+        if (head === from) tr.setSelection(TextSelection.create(tr.doc, line + 1));
+        from = to = line + 1;
+      }
+      const split = Math.max(start, Math.min(end, preview.committed.length));
+      const next = voicePreviewText(
+        anchor.edited
+          ? null
+          : { committed: text.slice(start, split), tentative: text.slice(split, end) },
+        {
+          before:
+            replaced.size || shared
+              ? ""
+              : map.value.slice(anchor.appendBoundary ? 0 : Math.max(0, offset - 16), offset),
+          after: replaced.size || shared ? "" : map.value.slice(offset, offset + 16),
+          separator: shared && start !== end ? text.slice(0, start).match(/\s+$/u)?.[0] : undefined,
+          typedAfterPreview: !!anchor.typedAfterPreview,
+          appendBoundary: anchor.appendBoundary,
+          locale,
+        },
+        animate ? (old?.words.length ?? 0) : Infinity,
+      );
+      // Keep the unmodified prefix in place. ProseMirror maps the real caret
+      // and any selection through just the updated suffix.
+      const current = tr.doc.textBetween(from, to);
+      if (!existing && replaced.size) {
+        tr.insertText(next.text, from, to);
+        tr.setSelection(TextSelection.create(tr.doc, from + next.text.length));
+      } else if (current !== next.text) {
+        let prefix = 0;
+        while (prefix < current.length && current[prefix] === next.text[prefix]) prefix++;
+        if (prefix > 0 && /[\uD800-\uDBFF]/u.test(current[prefix - 1]!)) prefix--;
+        tr.insertText(next.text.slice(prefix), from + prefix, to);
+      }
+      return {
+        from,
+        to: from + next.text.length,
+        replaced,
+        words: next.words,
+        typedAfterPreview: !!anchor.typedAfterPreview,
+        edited: !!anchor.edited,
+        ownLine: startsLine || !!existing?.ownLine,
+        step: tr.steps.length,
+      };
+    });
+    // Later speech may be placed earlier in the same document.
+    const mapped = ranges.map((range) => {
+      const tail = tr.mapping.slice(range.step);
+      const from = tail.map(range.from);
+      return { ...range, from, to: from + range.to - range.from };
+    });
+    if (container) container.dataset.voiceLivePreview = "true";
+    editor.view.dispatch(tr.setMeta(voiceLivePreviewPluginKey, mapped));
+    const active = mapped.at(-1);
+    if (
+      active &&
+      wasVisible &&
+      editor.state.selection.empty &&
+      editor.state.selection.head === active.to &&
+      scroller.scrollHeight > scroller.clientHeight
+    ) {
+      const bottom =
+        scroller.getBoundingClientRect().bottom -
+        parseFloat(getComputedStyle(scroller).paddingBottom);
+      const overflow = editor.view.coordsAtPos(active.to).bottom - bottom;
+      if (overflow > 0) scroller.scrollTop += Math.ceil(overflow);
+    }
+  };
+
+  const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
+    if (
+      applyingControlledUpdate.current ||
+      transaction.getMeta(SILENT_SELECTION_META) ||
+      transaction.getMeta(voiceLivePreviewPluginKey) !== undefined
+    )
+      return;
+    const { doc, selection } = editor.state;
+    const ranges = voiceLivePreviewPluginKey.getState(editor.state);
+    const last = ranges?.at(-1);
+    const newLine =
+      transaction.docChanged &&
+      selection.$head.parentOffset === 0 &&
+      last &&
+      !selection.$head.sameParent(doc.resolve(last.to)) &&
+      !isPasteTransaction(transaction) &&
+      !isHistoryTransaction(transaction);
+    const moved =
+      selection.empty &&
+      selection.head !== last?.to &&
+      (newLine || (!transaction.docChanged && transaction.selectionSet)) &&
+      editor.view.hasFocus() &&
+      !editor.view.composing;
+    if (!moved && (!transaction.docChanged || !ranges)) return;
+    const { anchors, preview, setAnchors } = readVoicePreview(ownerKey);
+    if (!anchors.length || !setAnchors) return;
+    const { map, offsetAt } = voiceDraftMap(editor.state);
+    const next = anchors.map((anchor, i) => {
+      const range = ranges?.[i];
+      if (!range || !transaction.docChanged) return anchor;
+      const offset = offsetAt(range.from);
+      return {
+        ...anchor,
+        text: map.value,
+        selection: { start: offset, end: range.replaced.size ? offsetAt(range.to) : offset },
+        typedAfterPreview: range.typedAfterPreview,
+        edited: range.edited,
+      };
+    });
+    if (moved || last?.edited) {
+      const offset = offsetAt(selection.head);
+      const words = preview
+        ? Array.from((preview.committed + preview.tentative).matchAll(TRANSCRIPT_WORD_PATTERN))
+            .length
+        : 0;
+      const active = next.at(-1)!;
+      if (words <= active.firstWord && !active.edited) next.pop();
+      next.push({
+        ownerKey,
+        text: map.value,
+        selection: { start: offset, end: offset },
+        appendBoundary: active.appendBoundary,
+        firstWord: Math.max(words, active.firstWord),
+      });
+    }
+    setAnchors(next);
+    sync(false);
+  };
+
+  const unsubscribe = subscribeVoicePreview(ownerKey, () => sync(true));
+  editor.on("transaction", handleTransaction);
+  sync(false);
+  return () => {
+    unsubscribe();
+    editor.off("transaction", handleTransaction);
+    clear();
+  };
+}
+
 const RICH_TEXT_EXTENSIONS = createComposerExtensions(true);
 const PLAIN_TEXT_EXTENSIONS = createComposerExtensions(false);
 
@@ -1460,6 +1827,7 @@ function ComposerPromptEditorTiptapInner(
     onCitationSubmitAndSend,
     onCitationDraftSave,
     citationVoiceDraft,
+    voiceLivePreviewOwnerKey = null,
     onPaste,
     editorRef,
     restoreFocusRef,
@@ -1505,6 +1873,7 @@ function ComposerPromptEditorTiptapInner(
   const requestedRangeRef = useRef<{ value: string; start: number; end: number } | null>(null);
   const compositionWaits = useRef(new Set<() => void>());
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const [openCitation, setOpenCitation] = useState<OpenCitationComment | null>(null);
   const citationDraftRef = useRef<{ key: string; comment: string } | null>(null);
   const [isEmpty, setIsEmpty] = useState(value.length === 0);
@@ -1550,19 +1919,15 @@ function ComposerPromptEditorTiptapInner(
   };
 
   const handleEditorChange = (updated: TiptapEditor, transaction: Transaction) => {
-    const map = serializeEditorDoc(updated.state.doc);
+    if (transaction.getMeta(voiceLivePreviewPluginKey) !== undefined) return;
+    const { map, offsetAt } = voiceDraftMap(updated.state);
     const contextIds = literalText ? [] : [...map.contextIds];
     const { from, to } = updated.state.selection;
-    const fromFlat = pmToFlat(map, from);
-    const toFlat = pmToFlat(map, to);
     const nextValue = map.value;
-    const nextExpandedCursor = Math.max(
-      0,
-      Math.min(map.value.length, flatToMarkdown(map, fromFlat)),
-    );
+    const nextExpandedCursor = Math.max(0, Math.min(map.value.length, offsetAt(from)));
     const nextSelectionRange = {
-      start: Math.min(nextExpandedCursor, flatToMarkdown(map, toFlat)),
-      end: Math.max(nextExpandedCursor, flatToMarkdown(map, toFlat)),
+      start: Math.min(nextExpandedCursor, offsetAt(to)),
+      end: Math.max(nextExpandedCursor, offsetAt(to)),
     };
     const previousSelectionRange = selectionRangeRef.current;
     selectionRangeRef.current = nextSelectionRange;
@@ -2342,10 +2707,9 @@ function ComposerPromptEditorTiptapInner(
   const readSnapshot = () => {
     const snapshot = snapshotRef.current;
     if (!editor) return snapshot;
-    const map = serializeEditorDoc(editor.state.doc);
+    const { map, offsetAt } = voiceDraftMap(editor.state);
     const { from, to } = editor.state.selection;
-    const fromFlat = pmToFlat(map, from);
-    const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
+    const expandedCursor = Math.max(0, Math.min(map.value.length, offsetAt(from)));
     const next: typeof snapshot = {
       value: map.value,
       cursor: collapseExpandedComposerCursor(
@@ -2357,10 +2721,9 @@ function ComposerPromptEditorTiptapInner(
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };
-    const toFlat = pmToFlat(map, to);
     selectionRangeRef.current = {
-      start: Math.min(next.expandedCursor, flatToMarkdown(map, toFlat)),
-      end: Math.max(next.expandedCursor, flatToMarkdown(map, toFlat)),
+      start: Math.min(next.expandedCursor, offsetAt(to)),
+      end: Math.max(next.expandedCursor, offsetAt(to)),
     };
     snapshotRef.current = next;
     return next;
@@ -2398,10 +2761,14 @@ function ComposerPromptEditorTiptapInner(
           source: serializeAssistantCitation(next),
         })
         .setMeta("addToHistory", false);
-      const nextState = applyMode === "state" ? current.state.apply(tr) : current.state;
       if (applyMode === "view") current.view.dispatch(tr);
-      onCitationDraftSave(replaced, serializeEditorDoc(tr.doc).value, key);
-      return applyMode === "view" ? current.state : nextState;
+      const saved = applyMode === "view" ? current.state : current.state.apply(tr);
+      onCitationDraftSave(
+        replaced,
+        serializeEditorDoc(voiceDraft(saved)?.doc ?? saved.doc).value,
+        key,
+      );
+      return applyMode === "none" ? current.state : saved;
     },
   );
 
@@ -2481,7 +2848,7 @@ function ComposerPromptEditorTiptapInner(
     const applyRestoredHistoryState = (restoredState: EditorState) => {
       editor.view.updateState(restoredState);
       // Edits from another draft or answer were grouped last, so the next edit starts its own step.
-      editor.view.dispatch(closeHistory(editor.state.tr));
+      editor.view.dispatch(closeHistory(editor.state.tr).setMeta(voiceLivePreviewPluginKey, null));
       const replacements = skillChipReplacements(editor.state.doc, skillLabelFor, isKnownModel);
       if (replacements.length > 0) replaceSkillChips(editor, replacements);
     };
@@ -2497,11 +2864,13 @@ function ComposerPromptEditorTiptapInner(
       citationRequestRef.current = null;
       const keepsLocalSetAside =
         !isPersistentDraftKey(previousDraftKey) && draftKey === questionAnswerKey(previousDraftKey);
-      const outgoingState = saveCitationDraft(
-        editor,
-        previousSnapshot.value,
-        previousDraftKey,
-        isPersistentDraftKey(previousDraftKey) || keepsLocalSetAside ? "state" : "none",
+      const outgoingState = stripVoiceLivePreviewState(
+        saveCitationDraft(
+          editor,
+          previousSnapshot.value,
+          previousDraftKey,
+          isPersistentDraftKey(previousDraftKey) || keepsLocalSetAside ? "state" : "none",
+        ),
       );
       if (isPersistentDraftKey(previousDraftKey)) {
         saveComposerDraftEditorState(previousDraftKey, outgoingState, editorMode);
@@ -2617,11 +2986,13 @@ function ComposerPromptEditorTiptapInner(
 
   const saveOutgoingDraftOnUnmount = useEffectEvent((current: TiptapEditor) => {
     const outgoingKey = appliedDraftKeyRef.current;
-    const outgoingState = saveCitationDraft(
-      current,
-      snapshotRef.current.value,
-      outgoingKey,
-      isPersistentDraftKey(outgoingKey) ? "state" : "none",
+    const outgoingState = stripVoiceLivePreviewState(
+      saveCitationDraft(
+        current,
+        snapshotRef.current.value,
+        outgoingKey,
+        isPersistentDraftKey(outgoingKey) ? "state" : "none",
+      ),
     );
     if (isPersistentDraftKey(outgoingKey)) {
       saveComposerDraftEditorState(outgoingKey, outgoingState, editorMode);
@@ -2656,6 +3027,17 @@ function ComposerPromptEditorTiptapInner(
   useLayoutEffect(() => {
     if (editor) return preserveReadingPosition(editor.view.dom);
   }, [editor]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes the mounted editor to streaming dictation and removes provisional text on teardown
+  useEffect(() => {
+    if (editor)
+      return attachVoiceLivePreview(
+        editor,
+        containerRef.current,
+        voiceLivePreviewOwnerKey,
+        isApplyingControlledUpdateRef,
+      );
+  }, [editor, voiceLivePreviewOwnerKey]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- restores ProseMirror focus and caret scroll when the keyed editor remounts, capturing focus on teardown
   useLayoutEffect(() => {
@@ -2751,21 +3133,17 @@ function ComposerPromptEditorTiptapInner(
       },
       readSelectionRange: (purpose) => {
         const { value } = readSnapshot();
-        if (purpose === "dictation" && richText && editor) {
-          const { doc, selection } = editor.state;
-          // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
-          const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
-          const fullSelection =
-            selection instanceof AllSelection ||
-            (selection instanceof TextSelection &&
-              !selection.empty &&
-              selection.from === range.from &&
-              selection.to === range.to);
-          if (fullSelection) {
-            return { start: 0, end: value.length };
-          }
+        if (purpose === "dictation" && richText && editor && selectsWholeDoc(editor.state)) {
+          return { start: 0, end: value.length };
         }
         return selectionRangeRef.current;
+      },
+      endLiveTranscript: () => {
+        const draft = editor && voiceDraft(editor.state);
+        if (!draft) return false;
+        const selectedAll = selectsWholeDoc(editor.state);
+        editor.view.dispatch(draft);
+        return selectedAll;
       },
       captureAttachmentInsertion: () =>
         editor
@@ -2884,6 +3262,7 @@ function ComposerPromptEditorTiptapInner(
       <ComposerContextRecordsContext value={contextRecords}>
         <ComposerCitationCommentContext value={citationCommentActions}>
           <div
+            ref={containerRef}
             className={cn(
               "relative grid grid-cols-[minmax(0,1fr)] font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) max-sm:pointer-coarse:text-(length:--font-size-prompt-touch)",
               containerClassName,
@@ -2910,6 +3289,7 @@ function ComposerPromptEditorTiptapInner(
             />
             {(isEmpty || keepsOfferSpace) && contextRecords.size === 0 && placeholder ? (
               <div
+                data-composer-placeholder=""
                 dir="auto"
                 className={cn(
                   "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder",

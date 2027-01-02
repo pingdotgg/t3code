@@ -2,6 +2,8 @@
 
 Press the microphone or `mod+shift+d` on web or desktop. **Stop** lets you review the draft. **Send** finishes and submits immediately. Escape discards. Browser recording needs HTTPS or localhost. Use desktop for remote HTTP hosts.
 
+On web and desktop, models that transcribe while you speak show words in the draft right away, and you can edit them. Turn off **Settings → Voice → Show words while dictating** to see text only after you stop. Reduce Motion turns it off too.
+
 ## Choose where audio goes
 
 Open **Settings → Voice → Transcribe with** (**Transcribe on** on mobile).

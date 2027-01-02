@@ -822,6 +822,14 @@ const SETTINGS_ROWS = [
     ],
   },
   {
+    id: "voice-live-preview",
+    title: msg("Show words while dictating"),
+    to: "/settings/voice",
+    searchTerms: [
+      msg("Show words in the composer as you speak with a streaming model live transcript preview"),
+    ],
+  },
+  {
     id: "voice-raw-audio",
     title: msg("Raw audio"),
     to: "/settings/voice",
