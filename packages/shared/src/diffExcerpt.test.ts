@@ -30,6 +30,19 @@ describe("findDiffExcerpt", () => {
     expect(find(80)).toBe(0);
   });
 
+  it("ignores a deletion's old line number when the base file changed", () => {
+    const lines = [78, 80].map((oldLineNumber) => ({
+      change: "delete" as const,
+      content: "dup",
+      oldLineNumber,
+      baseFileId: "2222222",
+    }));
+    const find = (baseFileId: string) =>
+      findDiffExcerpt(lines, "@@ -78,1 +77,0 @@\n-dup", 1, 1, { baseFileId })?.startIndex;
+    expect(find("1111111")).toBe(1);
+    expect(find("22222222")).toBe(0);
+  });
+
   it("does not take a copy from another insertion point", () => {
     const line = (oldPosition: number, newLineNumber: number) => ({
       change: "add" as const,

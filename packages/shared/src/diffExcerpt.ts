@@ -112,9 +112,10 @@ export function findDiffExcerpt(
           : lines.findIndex((line) => line[side] === number);
       return index >= 0 && fitsSpan(index) && matchesAt(index) ? index : null;
     };
-    if (marker === "-") return atLine("oldLineNumber", Number(oldStart));
+    const baseChanged = baseFileChanged(anchor?.baseFileId, lines[0]?.baseFileId);
+    if (marker === "-") return baseChanged ? null : atLine("oldLineNumber", Number(oldStart));
     const atNewLine = atLine("newLineNumber", Number(newStart));
-    if (baseFileChanged(anchor?.baseFileId, lines[0]?.baseFileId)) return atNewLine;
+    if (baseChanged) return atNewLine;
     if (marker === " ") return atLine("oldLineNumber", Number(oldStart)) ?? atNewLine;
 
     // A zero-length old range names the line before the insertion.
