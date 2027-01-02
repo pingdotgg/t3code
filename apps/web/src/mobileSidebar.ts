@@ -20,7 +20,8 @@ let stopWatching: (() => void) | null = null;
 /** Closes it at the next navigation, which some commands start only after their promise settles. */
 export function closeMobileSidebarOnNavigation(router: AnyRouter): void {
   stopWatching?.();
-  stopWatching = router.subscribe("onBeforeNavigate", () => {
+  // Not onBeforeNavigate: the router stops emitting that one after a redirect.
+  stopWatching = router.subscribe("onBeforeLoad", () => {
     stopWatching?.();
     stopWatching = null;
     closeMobileSidebar();
