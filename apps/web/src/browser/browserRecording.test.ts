@@ -94,6 +94,7 @@ import {
   stopBrowserRecording,
 } from "./browserRecording";
 import { useBrowserSurfaceStore } from "./browserSurfaceStore";
+import { previewBridge } from "~/components/preview/previewBridge";
 
 class FakeMediaRecorder {
   static readonly instances: FakeMediaRecorder[] = [];
@@ -126,6 +127,13 @@ class FakeMediaRecorder {
 
   start(): void {
     this.state = "recording";
+  }
+
+  record(data: Blob): void {
+    for (const listener of this.listeners.get("dataavailable") ?? []) {
+      if (typeof listener === "function")
+        listener(Object.assign(new Event("dataavailable"), { data }));
+    }
   }
 
   stop(): void {
@@ -317,6 +325,37 @@ describe("browser recording", () => {
     await expect(startBrowserRecording("later-recording-tab")).resolves.toEqual(expect.any(String));
     await expect(stopBrowserRecording("later-recording-tab")).resolves.not.toBeNull();
     expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("saves a long recording in ordered parts and cancels the save when one fails", async () => {
+    const saved: Uint8Array[] = [];
+    const parts = {
+      begin: vi.fn(async () => "save-1"),
+      append: vi.fn(async (_saveId: string, data: Uint8Array) => void saved.push(data)),
+      finish: vi.fn(() => save("parts-tab")),
+      cancel: vi.fn(async () => undefined),
+    };
+    previewBridge!.recording.saveInParts = parts;
+    try {
+      const bytes = new Uint8Array(2.5 * 1024 * 1024).map((_, index) => index % 251);
+      const record = async () => {
+        await startBrowserRecording("parts-tab");
+        FakeMediaRecorder.instances.at(-1)!.record(new Blob([bytes]));
+        return stopBrowserRecording("parts-tab");
+      };
+      await expect(record()).resolves.toMatchObject({ id: "recording-test" });
+      expect(saved.length).toBeGreaterThan(1);
+      expect(Buffer.concat(saved).equals(bytes)).toBe(true);
+      expect(parts.cancel).not.toHaveBeenCalled();
+
+      parts.finish.mockClear();
+      parts.append.mockRejectedValueOnce(new Error("Disk full"));
+      await expect(record()).rejects.toMatchObject({ operation: "save-artifact" });
+      expect(parts.cancel).toHaveBeenCalledWith("save-1");
+      expect(parts.finish).not.toHaveBeenCalled();
+    } finally {
+      delete previewBridge!.recording.saveInParts;
+    }
   });
 
   it("cancels a queued tab without waiting for the active grant", async () => {

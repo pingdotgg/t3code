@@ -214,6 +214,12 @@ const artifactSiteSlug = (rawUrl: string): string => {
   }
 };
 
+interface RecordingSave {
+  readonly artifact: Omit<DesktopPreviewRecordingArtifact, "sizeBytes">;
+  readonly file: FileSystem.File;
+  readonly scope: Scope.Closeable;
+}
+
 interface PreviewOperationContext {
   readonly operation: string;
   readonly tabId?: string;
@@ -585,6 +591,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     string,
     { readonly path: string; readonly dev: bigint; readonly ino: bigint; readonly size: bigint }
   >();
+  const registerSavedArtifact = (id: string, artifactPath: string, info: FileSystem.File.Info) => {
+    if (info.type !== "File" || Option.isNone(info.ino)) return;
+    savedArtifacts.set(id, {
+      path: artifactPath,
+      dev: info.dev,
+      ino: info.ino.value,
+      size: info.size,
+    });
+  };
   // Creates the capture exclusively and takes its identity from the writing handle, so a file
   // swapped in after the write is never registered. It registers only once that handle closed.
   const writeSavedArtifact = (
@@ -604,17 +619,29 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.catchDefect((cause) =>
         Effect.fail(new PreviewOperationError({ ...errorContext, cause })),
       ),
-      Effect.map((info) => {
-        if (info.type === "File" && Option.isSome(info.ino)) {
-          savedArtifacts.set(id, {
-            path: errorContext.artifactPath,
-            dev: info.dev,
-            ino: info.ino.value,
-            size: info.size,
-          });
-        }
-      }),
+      Effect.map((info) => registerSavedArtifact(id, errorContext.artifactPath, info)),
     );
+
+  // Recordings still being written, by artifact id. Each call takes its entry out while it runs, so
+  // overlapping calls for one save fail instead of mixing parts.
+  const recordingSaves = new Map<string, RecordingSave>();
+  const takeRecordingSave = (saveId: string) =>
+    Effect.suspend(() => {
+      const save = recordingSaves.get(saveId);
+      if (save === undefined) {
+        return Effect.fail(new PreviewArtifactUnavailableError({ artifactId: saveId }));
+      }
+      recordingSaves.delete(saveId);
+      return Effect.succeed(save);
+    });
+  // Windows cannot remove an open file, so the handle closes first.
+  const discardRecordingSave = ({ scope, artifact }: RecordingSave) =>
+    Scope.close(scope, Exit.void).pipe(
+      Effect.ignoreCause,
+      Effect.andThen(fileSystem.remove(artifact.path, { force: true })),
+      Effect.ignore,
+    );
+  yield* Effect.addFinalizer(() => Effect.forEach(recordingSaves.values(), discardRecordingSave));
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
@@ -3732,11 +3759,26 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
   });
 
-  const saveRecording = Effect.fn("PreviewManager.saveRecording")(function* (
+  const recordingWriteError =
+    ({ tabId, path: artifactPath }: RecordingSave["artifact"]) =>
+    (cause: unknown) =>
+      new PreviewOperationError({
+        operation: "saveRecording.writeFile",
+        tabId,
+        artifactPath,
+        cause,
+      });
+
+  const beginRecordingSave = Effect.fn("PreviewManager.beginRecordingSave")(function* (
     tabId: string,
     mimeType: string,
-    data: Uint8Array,
   ) {
+    // A reloaded window never finishes its save. A tab saves one recording at a time.
+    for (const [saveId, save] of recordingSaves) {
+      if (save.artifact.tabId !== tabId) continue;
+      recordingSaves.delete(saveId);
+      yield* discardRecordingSave(save);
+    }
     const [createdAt, millis] = yield* Effect.all([currentIso, currentMillis]);
     const uuid = yield* random.uuidV4();
     const id = `browser-recording-${millis.toString(36)}-${uuid.slice(0, 8)}`;
@@ -3753,19 +3795,58 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           }),
       ),
     );
-    yield* writeSavedArtifact(id, data, {
-      operation: "saveRecording.writeFile",
-      tabId,
-      artifactPath,
-    });
-    return {
-      id,
-      tabId,
-      path: artifactPath,
-      mimeType,
-      sizeBytes: data.byteLength,
-      createdAt,
-    };
+    const artifact = { id, tabId, path: artifactPath, mimeType, createdAt };
+    const scope = yield* Scope.fork(parentScope, "sequential");
+    const file = yield* fileSystem.open(artifactPath, { flag: "wx" }).pipe(
+      Scope.provide(scope),
+      Effect.mapError(recordingWriteError(artifact)),
+      Effect.onError(() => Scope.close(scope, Exit.void)),
+    );
+    recordingSaves.set(id, { artifact, file, scope });
+    return id;
+  });
+
+  const appendRecordingSave = Effect.fn("PreviewManager.appendRecordingSave")(function* (
+    saveId: string,
+    data: Uint8Array,
+  ) {
+    const save = yield* takeRecordingSave(saveId);
+    yield* save.file.writeAll(data).pipe(
+      Effect.mapError(recordingWriteError(save.artifact)),
+      Effect.onError(() => discardRecordingSave(save)),
+    );
+    recordingSaves.set(saveId, save);
+  });
+
+  const finishRecordingSave = Effect.fn("PreviewManager.finishRecordingSave")(function* (
+    saveId: string,
+  ) {
+    const save = yield* takeRecordingSave(saveId);
+    const info = yield* save.file.stat.pipe(
+      Effect.tap(() => Scope.close(save.scope, Exit.void)),
+      Effect.mapError(recordingWriteError(save.artifact)),
+      // As in writeSavedArtifact, a failed close is a defect.
+      Effect.catchDefect((cause) => Effect.fail(recordingWriteError(save.artifact)(cause))),
+      Effect.onError(() => discardRecordingSave(save)),
+    );
+    registerSavedArtifact(saveId, save.artifact.path, info);
+    return { ...save.artifact, sizeBytes: Number(info.size) };
+  });
+
+  const cancelRecordingSave = Effect.fn("PreviewManager.cancelRecordingSave")(function* (
+    saveId: string,
+  ) {
+    yield* discardRecordingSave(yield* takeRecordingSave(saveId));
+  });
+
+  const saveRecording = Effect.fn("PreviewManager.saveRecording")(function* (
+    tabId: string,
+    mimeType: string,
+    data: Uint8Array,
+  ) {
+    const saveId = yield* beginRecordingSave(tabId, mimeType);
+    yield* appendRecordingSave(saveId, data);
+    return yield* finishRecordingSave(saveId);
   });
 
   const revealArtifact = Effect.fn("PreviewManager.revealArtifact")(function* (
@@ -4041,6 +4122,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       applyZoom(tabId, () => normalizeZoomFactor(zoomFactor)),
     revealArtifact,
     saveRecording,
+    beginRecordingSave,
+    appendRecordingSave,
+    finishRecordingSave,
+    cancelRecordingSave,
     setAnnotationTheme,
     setAnnotationSendEnabled,
     setAudioMuted,
@@ -4329,6 +4414,19 @@ export class PreviewManager extends Context.Service<
       mimeType: string,
       data: Uint8Array,
     ) => Effect.Effect<DesktopPreviewRecordingArtifact, PreviewManagerError>;
+    /** Starts an unregistered file for a recording that arrives in parts, and returns its save id. */
+    readonly beginRecordingSave: (
+      tabId: string,
+      mimeType: string,
+    ) => Effect.Effect<string, PreviewManagerError>;
+    readonly appendRecordingSave: (
+      saveId: string,
+      data: Uint8Array,
+    ) => Effect.Effect<void, PreviewManagerError>;
+    readonly finishRecordingSave: (
+      saveId: string,
+    ) => Effect.Effect<DesktopPreviewRecordingArtifact, PreviewManagerError>;
+    readonly cancelRecordingSave: (saveId: string) => Effect.Effect<void, PreviewManagerError>;
     readonly subscribeStateChanges: (listener: Listener) => Effect.Effect<void, never, Scope.Scope>;
     readonly subscribePointerEvents: (
       listener: PointerEventListener,
@@ -4489,6 +4587,10 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     startRecording: operations.startRecording,
     stopRecording: operations.stopRecording,
     saveRecording: operations.saveRecording,
+    beginRecordingSave: operations.beginRecordingSave,
+    appendRecordingSave: operations.appendRecordingSave,
+    finishRecordingSave: operations.finishRecordingSave,
+    cancelRecordingSave: operations.cancelRecordingSave,
     subscribeStateChanges: operations.subscribeStateChanges,
     subscribePointerEvents: operations.subscribePointerEvents,
     subscribeOpenLinks: operations.subscribeOpenLinks,

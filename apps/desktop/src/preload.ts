@@ -589,6 +589,16 @@ contextBridge.exposeInMainWorld("desktopBridge", {
           mimeType,
           data,
         }),
+      saveInParts: {
+        begin: (tabId, mimeType) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_BEGIN_SAVE_CHANNEL, { tabId, mimeType }),
+        append: (saveId, data) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_APPEND_SAVE_CHANNEL, { saveId, data }),
+        finish: (saveId) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_FINISH_SAVE_CHANNEL, saveId),
+        cancel: (saveId) =>
+          ipcRenderer.invoke(IpcChannels.PREVIEW_RECORDING_CANCEL_SAVE_CHANNEL, saveId),
+      },
     },
     onStateChange: (listener) => {
       const wrappedListener = (

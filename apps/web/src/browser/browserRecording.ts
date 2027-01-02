@@ -739,6 +739,30 @@ export async function startBrowserRecording(
   }
 }
 
+// One message per part keeps main responsive; a single message also cannot carry 2 GiB.
+const RECORDING_SAVE_PART_BYTES = 1024 * 1024;
+
+const saveRecordingBlob = async (
+  bridge: NonNullable<typeof previewBridge>,
+  tabId: string,
+  mimeType: string,
+  blob: Blob,
+): Promise<DesktopPreviewRecordingArtifact> => {
+  const { save, saveInParts } = bridge.recording;
+  if (!saveInParts) return save(tabId, mimeType, new Uint8Array(await blob.arrayBuffer()));
+  const saveId = await saveInParts.begin(tabId, mimeType);
+  try {
+    for (let start = 0; start < blob.size; start += RECORDING_SAVE_PART_BYTES) {
+      const part = blob.slice(start, start + RECORDING_SAVE_PART_BYTES);
+      await saveInParts.append(saveId, new Uint8Array(await part.arrayBuffer()));
+    }
+    return await saveInParts.finish(saveId);
+  } catch (cause) {
+    await saveInParts.cancel(saveId).catch(() => undefined);
+    throw cause;
+  }
+};
+
 const finalizeBrowserRecording = async (
   bridge: NonNullable<typeof previewBridge>,
   recording: ActiveRecording,
@@ -784,11 +808,7 @@ const finalizeBrowserRecording = async (
       }
       try {
         const blob = new Blob(recording.chunks, { type: mimeType });
-        const artifact = await bridge.recording.save(
-          tabId,
-          mimeType,
-          new Uint8Array(await blob.arrayBuffer()),
-        );
+        const artifact = await saveRecordingBlob(bridge, tabId, mimeType, blob);
         result = {
           _tag: "Success",
           artifact:

@@ -16,7 +16,10 @@ import {
   DesktopPreviewConfigInputSchema,
   DesktopPreviewFindInPageInputSchema,
   DesktopPreviewNavigateInputSchema,
+  DesktopPreviewRecordingAppendSaveInputSchema,
   DesktopPreviewRecordingArtifactSchema,
+  DesktopPreviewRecordingBeginSaveInputSchema,
+  DesktopPreviewRecordingSaveIdSchema,
   DesktopPreviewReadArtifactInputSchema,
   DesktopPreviewRecordingSaveInputSchema,
   DesktopPreviewRegisterWebviewInputSchema,
@@ -564,6 +567,46 @@ const saveRecording = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const beginRecordingSave = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_BEGIN_SAVE_CHANNEL,
+  payload: DesktopPreviewRecordingBeginSaveInputSchema,
+  result: DesktopPreviewRecordingSaveIdSchema,
+  handler: Effect.fn("desktop.ipc.preview.beginRecordingSave")(function* ({ tabId, mimeType }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.beginRecordingSave(tabId, mimeType);
+  }),
+});
+
+const appendRecordingSave = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_APPEND_SAVE_CHANNEL,
+  payload: DesktopPreviewRecordingAppendSaveInputSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.appendRecordingSave")(function* ({ saveId, data }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.appendRecordingSave(saveId, data);
+  }),
+});
+
+const finishRecordingSave = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_FINISH_SAVE_CHANNEL,
+  payload: DesktopPreviewRecordingSaveIdSchema,
+  result: DesktopPreviewRecordingArtifactSchema,
+  handler: Effect.fn("desktop.ipc.preview.finishRecordingSave")(function* (saveId) {
+    const manager = yield* PreviewManager.PreviewManager;
+    return yield* manager.finishRecordingSave(saveId);
+  }),
+});
+
+const cancelRecordingSave = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_RECORDING_CANCEL_SAVE_CHANNEL,
+  payload: DesktopPreviewRecordingSaveIdSchema,
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.cancelRecordingSave")(function* (saveId) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.cancelRecordingSave(saveId);
+  }),
+});
+
 export const methods = [
   setForwardedShortcuts,
   updateAnnotationVoice,
@@ -609,4 +652,8 @@ export const methods = [
   startRecording,
   stopRecording,
   saveRecording,
+  beginRecordingSave,
+  appendRecordingSave,
+  finishRecordingSave,
+  cancelRecordingSave,
 ] as const;

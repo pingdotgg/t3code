@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import * as Struct from "effect/Struct";
 import type { DatabaseMigrationProgress } from "./server.ts";
 import type { PreviewCaptureFailureEncoded } from "./previewCapture.ts";
 
@@ -1070,6 +1071,18 @@ export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   data: Schema.Uint8Array,
 });
 
+export const DesktopPreviewRecordingBeginSaveInputSchema =
+  DesktopPreviewRecordingSaveInputSchema.mapFields(Struct.omit(["data"]));
+
+export const DesktopPreviewRecordingSaveIdSchema = Schema.String.check(Schema.isTrimmed()).check(
+  Schema.isNonEmpty(),
+);
+
+export const DesktopPreviewRecordingAppendSaveInputSchema = Schema.Struct({
+  saveId: DesktopPreviewRecordingSaveIdSchema,
+  data: Schema.Uint8Array,
+});
+
 export const DesktopMediaReadSchema = Schema.Struct({
   status: Schema.Number,
   mimeType: Schema.String,
@@ -1498,6 +1511,16 @@ export interface DesktopPreviewBridge {
       mimeType: string,
       data: Uint8Array,
     ) => Promise<DesktopPreviewRecordingArtifact>;
+    /**
+     * Saves a recording of any length in order, part by part. It is an artifact only once finished.
+     * Older desktop builds running a custom frontend have only `save`.
+     */
+    saveInParts?: {
+      begin: (tabId: string, mimeType: string) => Promise<string>;
+      append: (saveId: string, data: Uint8Array) => Promise<void>;
+      finish: (saveId: string) => Promise<DesktopPreviewRecordingArtifact>;
+      cancel: (saveId: string) => Promise<void>;
+    };
   };
   onStateChange: (listener: (tabId: string, state: DesktopPreviewTabState) => void) => () => void;
   onPointerEvent: (listener: (event: DesktopPreviewPointerEvent) => void) => () => void;

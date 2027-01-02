@@ -17,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as PlatformError from "effect/PlatformError";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -2704,6 +2705,68 @@ describe("PreviewManager", () => {
           expect(yield* failureOf(manager.readArtifact(recording.path, 1024))).toMatchObject({
             _tag: "PreviewArtifactUnavailableError",
           });
+        }),
+      ),
+    );
+
+    effectIt.effect("registers a recording saved in parts only once it is complete", () =>
+      withArtifactManager((manager, dir, fs) =>
+        Effect.gen(function* () {
+          const files = fs.readDirectory(`${dir}/artifacts`);
+          const unavailable = { _tag: "PreviewArtifactUnavailableError" };
+          const saveId = yield* manager.beginRecordingSave("tab_a", "video/webm");
+          yield* manager.appendRecordingSave(saveId, new Uint8Array([1, 2]));
+          expect(yield* failureOf(manager.readArtifact(saveId, 1024))).toMatchObject(unavailable);
+          yield* manager.appendRecordingSave(saveId, new Uint8Array([3]));
+          const recording = yield* manager.finishRecordingSave(saveId);
+          expect(recording.sizeBytes).toBe(3);
+          expect(yield* manager.readArtifact(recording.id, 1024)).toEqual(
+            new Uint8Array([1, 2, 3]),
+          );
+          expect(
+            yield* failureOf(manager.appendRecordingSave(saveId, new Uint8Array([4]))),
+          ).toMatchObject(unavailable);
+
+          // Cancelled, or left behind by a window that reloaded and recorded the tab again.
+          const cancelled = yield* manager.beginRecordingSave("tab_a", "video/webm");
+          yield* manager.cancelRecordingSave(cancelled);
+          const abandoned = yield* manager.beginRecordingSave("tab_b", "video/webm");
+          yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([5]));
+          expect(yield* failureOf(manager.finishRecordingSave(abandoned))).toMatchObject(
+            unavailable,
+          );
+          expect(yield* files).toHaveLength(2);
+        }),
+      ),
+    );
+
+    effectIt.effect("removes a recording whose part could not be written", () =>
+      withArtifactManager(
+        (manager, dir, fs) =>
+          Effect.gen(function* () {
+            const saveId = yield* manager.beginRecordingSave("tab_a", "video/webm");
+            expect(
+              yield* failureOf(manager.appendRecordingSave(saveId, new Uint8Array([1]))),
+            ).toMatchObject({ _tag: "PreviewOperationError" });
+            expect(yield* fs.readDirectory(`${dir}/artifacts`)).toEqual([]);
+          }),
+        (fs) => ({
+          ...fs,
+          open: (path, options) =>
+            fs.open(path, options).pipe(
+              Effect.map((file) =>
+                Object.assign(Object.create(file), {
+                  writeAll: () =>
+                    Effect.fail(
+                      PlatformError.systemError({
+                        _tag: "Unknown",
+                        module: "FileSystem",
+                        method: "writeAll",
+                      }),
+                    ),
+                }),
+              ),
+            ),
         }),
       ),
     );
