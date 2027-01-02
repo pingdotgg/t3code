@@ -18,10 +18,7 @@ import {
   pickableProjectGroups,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import {
-  findCachedScratchProject,
-  openScratchProjectOrCached,
-} from "@t3tools/client-runtime/state/scratch-project";
+import { openScratchProjectOrCached } from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -37,7 +34,12 @@ import { Button } from "../../components/ui/Button";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
-import { useProjects, useServerConfigs } from "../../state/entities";
+import {
+  readCachedScratchProject,
+  useOfflineScratchProjects,
+  useProjects,
+  useServerConfigs,
+} from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
 import { projectEnvironment } from "../../state/projects";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -180,6 +182,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const gt = useGT();
   const m = useMessages();
   const projects = useProjects();
+  const offlineScratchProjects = useOfflineScratchProjects();
   const [searchText, setSearchText] = useState("");
   const { selectedEnvironmentId, setProject } = useNewTaskFlow();
   const projectScopes = useNewTaskProjectScopes();
@@ -250,7 +253,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           environments: connectedEnvironments,
           serverConfigs,
           selectedEnvironmentId,
-          projects,
+          offlineScratchProjects,
         })
       : null;
   const canStartScratch = scratchOption?.ready === true;
@@ -329,8 +332,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
     const request = new AbortController();
     pendingScratchRef.current = request;
     const result = await openScratchProjectOrCached({
-      connected: connectedEnvironmentIds.has(environmentId),
-      cached: findCachedScratchProject(projects, environmentId),
+      offlineProject: offlineScratchProjects.get(environmentId),
+      readCached: () => readCachedScratchProject(environmentId),
       open: () => openScratch({ environmentId, input: {} }),
     });
     if (request.signal.aborted) return;

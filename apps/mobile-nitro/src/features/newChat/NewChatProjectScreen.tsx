@@ -38,7 +38,7 @@ import { preferencesAtom } from "../../state/preferences.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { environmentServerConfigsAtom } from "../../state/threadList.ts";
-import { environmentThreadShells } from "../../state/threads.ts";
+import { environmentProjects, environmentThreadShells } from "../../state/threads.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
@@ -225,8 +225,9 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     const request = new AbortController();
     pendingScratchRef.current = request;
     const result = await openScratchProjectOrCached({
-      connected: context.target?.connected === true,
-      cached: context.cachedScratchProject,
+      offlineProject: context.offlineScratchProject,
+      readCached: () =>
+        appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
       open: () =>
         runAtomCommand(
           appAtomRegistry,

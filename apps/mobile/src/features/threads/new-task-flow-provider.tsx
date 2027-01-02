@@ -26,7 +26,12 @@ import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triag
 import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 
-import { useProjects, useServerConfigs } from "../../state/entities";
+import {
+  readCachedScratchProject,
+  useOfflineScratchProjects,
+  useProjects,
+  useServerConfigs,
+} from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
@@ -77,9 +82,8 @@ import {
   useSavedRemoteConnections,
 } from "../../state/use-remote-environment-registry";
 import {
-  canOpenScratchProject,
-  findCachedScratchProject,
   openScratchProjectOrCached,
+  scratchProjectAvailability,
 } from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
@@ -252,6 +256,7 @@ export function NewTaskFlowProvider(
   }>,
 ) {
   const projects = useProjects();
+  const offlineScratchProjects = useOfflineScratchProjects();
   const messages = useMessages();
   const { savedConnectionsById } = useSavedRemoteConnections();
 
@@ -687,12 +692,8 @@ export function NewTaskFlowProvider(
       triage?._tag === "Failure"
         ? triage
         : await openScratchProjectOrCached({
-            connected: connectedEnvironments.some(
-              (environment) =>
-                environment.environmentId === environmentId &&
-                environment.connectionState === "connected",
-            ),
-            cached: findCachedScratchProject(projects, environmentId),
+            offlineProject: offlineScratchProjects.get(environmentId),
+            readCached: () => readCachedScratchProject(environmentId),
             open: () => openScratch({ environmentId, input: {} }),
           });
     if (latestSwitchRef.current !== request) return false;
@@ -902,8 +903,13 @@ export function NewTaskFlowProvider(
     };
   };
 
-  const scratchEnvironments = connectedEnvironments.filter((environment) =>
-    canOpenScratchProject(environment, serverConfigs.get(environment.environmentId), projects),
+  const scratchEnvironments = connectedEnvironments.filter(
+    (environment) =>
+      scratchProjectAvailability({
+        connected: environment.connectionState === "connected",
+        serverConfig: serverConfigs.get(environment.environmentId),
+        offlineProject: offlineScratchProjects.get(environment.environmentId),
+      }).ready,
   );
 
   const selectedRepositoryKey = selectedProject?.repositoryIdentity

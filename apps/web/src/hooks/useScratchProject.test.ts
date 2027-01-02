@@ -30,7 +30,7 @@ function actions(
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primary,
-    projects: () => [],
+    offlineScratchProjects: () => new Map(),
     registry: AtomRegistry.make(),
     handleNewThread: async () => null,
   });
@@ -59,7 +59,7 @@ describe("scratchEnvironmentId", () => {
       createScratchProjectActions({
         environments: () => environments,
         primaryEnvironmentId: () => local,
-        projects: () => [cachedScratch],
+        offlineScratchProjects: () => new Map([[local, cachedScratch]]),
         registry: AtomRegistry.make(),
         handleNewThread: async () => null,
       });

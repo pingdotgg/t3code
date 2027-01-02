@@ -34,7 +34,7 @@ import {
   buildSidebarProjectSnapshots,
   resolveSidebarProjectScopeKeys,
 } from "../sidebarProjectGrouping";
-import { readProjects, readThreadShell } from "../state/entities";
+import { readOfflineScratchProjects, readProjects, readThreadShell } from "../state/entities";
 import { defaultProjectFallbackReadyAtom } from "../state/projects";
 import { readPagePanelRef } from "../state/pagePanel";
 import { environmentPresentations } from "../state/presentation";
@@ -61,7 +61,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         ([environmentId, presentation]) => ({ ...presentation, environmentId }),
       ),
     primaryEnvironmentId: () => appAtomRegistry.get(primaryEnvironmentIdAtom),
-    projects: readProjects,
+    offlineScratchProjects: readOfflineScratchProjects,
     registry: appAtomRegistry,
     handleNewThread,
   });

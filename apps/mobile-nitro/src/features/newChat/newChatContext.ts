@@ -1,7 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import { findCachedScratchProject } from "@t3tools/client-runtime/state/scratch-project";
+import { scratchProjectAvailability } from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   resolveWorktreeRepositorySelection,
@@ -155,14 +155,14 @@ export function useNewChatContext(draft: NewChatDraft) {
             (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
           ),
         )?.title ?? project.title);
-  const cachedScratchProject =
-    environmentId === null ? null : findCachedScratchProject(environmentAllProjects, environmentId);
-  const scratchOffered =
-    (config?.scratchWorkspaceRoot ?? null) !== null || cachedScratchProject !== null;
-  const scratchReady =
-    target?.connected === true
-      ? (config?.scratchWorkspaceRoot ?? null) !== null
-      : cachedScratchProject !== null;
+  const offlineScratchProjects = useAtomValue(environmentProjects.offlineScratchProjectsAtom);
+  const offlineScratchProject =
+    environmentId === null ? undefined : offlineScratchProjects.get(environmentId);
+  const scratch = scratchProjectAvailability({
+    connected: target?.connected === true,
+    serverConfig: config,
+    offlineProject: offlineScratchProject,
+  });
 
   const branchesResult = useAtomValue(
     environmentId !== null && project !== null && !isScratchDraft && project.workspaceRoot !== ""
@@ -207,9 +207,9 @@ export function useNewChatContext(draft: NewChatDraft) {
     environmentId,
     config,
     projects,
-    scratchOffered,
-    scratchReady,
-    cachedScratchProject,
+    scratchOffered: scratch.offered,
+    scratchReady: scratch.ready,
+    offlineScratchProject,
     isScratchDraft,
     fallbackProject,
     project,

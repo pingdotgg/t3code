@@ -1,7 +1,7 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
-  findCachedScratchProject,
-  scratchReadyEnvironments,
+  type OfflineScratchProjects,
+  scratchEnvironments,
 } from "@t3tools/client-runtime/state/scratch-project";
 import {
   findSameRepositoryFolderProject,
@@ -96,17 +96,12 @@ export function resolveNewTaskScratchOption(input: {
   }>;
   readonly serverConfigs: ReadonlyMap<EnvironmentId, Pick<ServerConfig, "scratchWorkspaceRoot">>;
   readonly selectedEnvironmentId: EnvironmentId | null;
-  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly offlineScratchProjects: OfflineScratchProjects;
 }) {
-  const offering = input.environments.filter(
-    (environment) =>
-      (input.serverConfigs.get(environment.environmentId)?.scratchWorkspaceRoot ?? null) !== null ||
-      findCachedScratchProject(input.projects, environment.environmentId) !== null,
-  );
-  const ready = scratchReadyEnvironments(
-    offering,
+  const { offering, ready } = scratchEnvironments(
+    input.environments,
     (environmentId) => input.serverConfigs.get(environmentId),
-    input.projects,
+    input.offlineScratchProjects,
   );
   const candidates = ready.length > 0 ? ready : offering;
   const environment =

@@ -3,10 +3,6 @@ import type { ServerConfig } from "@t3tools/contracts/server";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import {
-  availableScratchWorkspaceRoot,
-  canCreateProjectInEnvironment,
-} from "../operations/projects.ts";
 import type { EnvironmentProject } from "./models.ts";
 import {
   type AtomCommandResult,
@@ -17,64 +13,71 @@ import { shouldRetryThreadOutboxDelivery } from "./threadOutbox.ts";
 
 type ScratchServerConfig = Pick<ServerConfig, "scratchWorkspaceRoot"> | null | undefined;
 
-interface ScratchEnvironment {
-  readonly environmentId: EnvironmentId;
-  readonly connectionState: EnvironmentConnectionPhase;
+/** Cached scratch projects of disconnected environments (`offlineScratchProjectsAtom`). */
+export type OfflineScratchProjects = ReadonlyMap<EnvironmentId, EnvironmentProject>;
+
+/**
+ * Whether an environment shows "No project" and can start on it now. A connected one creates the
+ * project on demand; a disconnected one needs it cached.
+ */
+export function scratchProjectAvailability(input: {
+  readonly connected: boolean;
+  readonly serverConfig: ScratchServerConfig;
+  readonly offlineProject: EnvironmentProject | null | undefined;
+}): { readonly offered: boolean; readonly ready: boolean } {
+  const hasRoot = (input.serverConfig?.scratchWorkspaceRoot ?? null) !== null;
+  const cached = input.offlineProject != null;
+  return { offered: hasRoot || cached, ready: input.connected ? hasRoot : cached };
 }
 
-export function findCachedScratchProject(
-  projects: ReadonlyArray<EnvironmentProject>,
-  environmentId: EnvironmentId,
-): EnvironmentProject | null {
-  return (
-    projects.find(
-      (project) =>
-        project.environmentId === environmentId &&
-        project.isScratch === true &&
-        project.archivedAt == null,
-    ) ?? null
-  );
-}
-
-/** A connected environment creates its scratch project on demand; a disconnected one needs it cached. */
-export function canOpenScratchProject(
-  environment: ScratchEnvironment,
-  serverConfig: ScratchServerConfig,
-  projects: ReadonlyArray<EnvironmentProject>,
-): boolean {
-  return canCreateProjectInEnvironment(environment.connectionState)
-    ? availableScratchWorkspaceRoot(environment.connectionState, serverConfig) !== null
-    : findCachedScratchProject(projects, environment.environmentId) !== null;
-}
-
-/** Environments to start without a project on: the connected ones, else those with it cached. */
-export function scratchReadyEnvironments<T extends ScratchEnvironment>(
+/**
+ * The environments that offer "No project", and those to start it on: the connected ones, else
+ * those with the project cached.
+ */
+export function scratchEnvironments<
+  T extends {
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: EnvironmentConnectionPhase;
+  },
+>(
   environments: ReadonlyArray<T>,
   serverConfigOf: (environmentId: EnvironmentId) => ScratchServerConfig,
-  projects: ReadonlyArray<EnvironmentProject>,
-): ReadonlyArray<T> {
-  const ready = environments.filter((environment) =>
-    canOpenScratchProject(environment, serverConfigOf(environment.environmentId), projects),
-  );
-  const connected = ready.filter((environment) =>
-    canCreateProjectInEnvironment(environment.connectionState),
-  );
-  return connected.length > 0 ? connected : ready;
+  offlineProjects: OfflineScratchProjects,
+): { readonly offering: ReadonlyArray<T>; readonly ready: ReadonlyArray<T> } {
+  const offering: T[] = [];
+  const connected: T[] = [];
+  const cached: T[] = [];
+  for (const environment of environments) {
+    const isConnected = environment.connectionState === "connected";
+    const { offered, ready } = scratchProjectAvailability({
+      connected: isConnected,
+      serverConfig: serverConfigOf(environment.environmentId),
+      offlineProject: offlineProjects.get(environment.environmentId),
+    });
+    if (offered) offering.push(environment);
+    if (ready) (isConnected ? connected : cached).push(environment);
+  }
+  return { offering, ready: connected.length > 0 ? connected : cached };
 }
 
-/** Runs `open`, or uses the cached project while disconnected or when the transport fails. */
+/**
+ * Uses the disconnected environment's cached project, else runs `open`. `readCached` is read only
+ * when `open` fails on the transport.
+ */
 export async function openScratchProjectOrCached<E>(input: {
-  readonly connected: boolean;
-  readonly cached: EnvironmentProject | null;
+  readonly offlineProject: EnvironmentProject | null | undefined;
+  readonly readCached: () => EnvironmentProject | null;
   readonly open: () => Promise<AtomCommandResult<EnvironmentProject, E>>;
 }): Promise<AtomCommandResult<EnvironmentProject, E>> {
-  const { cached } = input;
-  if (cached !== null && !input.connected) return AsyncResult.success(cached);
+  if (input.offlineProject != null) return AsyncResult.success(input.offlineProject);
   const result = await input.open();
-  return cached !== null &&
-    result._tag === "Failure" &&
-    !isAtomCommandInterrupted(result) &&
-    shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(result))
-    ? AsyncResult.success(cached)
-    : result;
+  if (
+    result._tag === "Success" ||
+    isAtomCommandInterrupted(result) ||
+    !shouldRetryThreadOutboxDelivery(squashAtomCommandFailure(result))
+  ) {
+    return result;
+  }
+  const cached = input.readCached();
+  return cached === null ? result : AsyncResult.success(cached);
 }

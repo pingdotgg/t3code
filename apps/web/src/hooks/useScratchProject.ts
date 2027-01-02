@@ -3,9 +3,9 @@ import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
-  canOpenScratchProject,
-  findCachedScratchProject,
+  type OfflineScratchProjects,
   openScratchProjectOrCached,
+  scratchProjectAvailability,
 } from "@t3tools/client-runtime/state/scratch-project";
 import {
   isAtomCommandInterrupted,
@@ -19,13 +19,13 @@ import { getMessages, msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { useProjects } from "~/state/entities";
+import { useOfflineScratchProjects } from "~/state/entities";
 import {
   type EnvironmentPresentation,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
-import { projectEnvironment } from "~/state/projects";
+import { environmentProjects, projectEnvironment } from "~/state/projects";
 import { type NewThreadHandler, useNewThreadHandler } from "./useHandleNewThread";
 
 async function reportScratchFailure(error: unknown, title?: string) {
@@ -46,7 +46,7 @@ type ScratchEnvironment = Pick<EnvironmentPresentation, "connection" | "serverCo
 export function createScratchProjectActions(input: {
   readonly environments: () => Iterable<ScratchEnvironment>;
   readonly primaryEnvironmentId: () => EnvironmentId | null;
-  readonly projects: () => ReadonlyArray<EnvironmentProject>;
+  readonly offlineScratchProjects: () => OfflineScratchProjects;
   readonly registry: AtomRegistry.AtomRegistry;
   readonly handleNewThread: NewThreadHandler;
 }) {
@@ -64,36 +64,30 @@ export function createScratchProjectActions(input: {
   };
 
   // The primary (local) environment wins; `fallback` only applies when it offers no scratch root.
-  const pickScratchEnvironment = (
+  const pickEnvironment = (
     fallback: EnvironmentId | null,
-    offers: (environment: ScratchEnvironment) => boolean,
+    offers: (environmentId: EnvironmentId) => boolean,
   ): EnvironmentId | null => {
-    const offering = new Set(
-      [...input.environments()].filter(offers).map((environment) => environment.environmentId),
-    );
     const primary = input.primaryEnvironmentId();
-    if (primary !== null && offering.has(primary)) return primary;
-    if (fallback !== null && offering.has(fallback)) return fallback;
-    return offering.size === 1 ? ([...offering][0] ?? null) : null;
+    if (primary !== null && offers(primary)) return primary;
+    if (fallback !== null && offers(fallback)) return fallback;
+    const offering = [...input.environments()].filter((entry) => offers(entry.environmentId));
+    return offering.length === 1 ? (offering[0]?.environmentId ?? null) : null;
   };
 
-  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null =>
-    pickScratchEnvironment(
-      fallback,
-      (environment) =>
-        availableScratchWorkspaceRoot(environment.connection.phase, environment.serverConfig) !==
-        null,
-    ) ??
-    pickScratchEnvironment(fallback, (environment) =>
-      canOpenScratchProject(
-        {
-          environmentId: environment.environmentId,
-          connectionState: environment.connection.phase,
-        },
-        environment.serverConfig,
-        input.projects(),
-      ),
-    );
+  const scratchEnvironmentId = (fallback: EnvironmentId | null): EnvironmentId | null => {
+    const connected = pickEnvironment(fallback, (id) => scratchWorkspaceRootFor(id) !== null);
+    const offlineProjects = input.offlineScratchProjects();
+    if (connected !== null || offlineProjects.size === 0) return connected;
+    return pickEnvironment(fallback, (id) => {
+      const environment = findEnvironment(id);
+      return scratchProjectAvailability({
+        connected: environment?.connection.phase === "connected",
+        serverConfig: environment?.serverConfig,
+        offlineProject: offlineProjects.get(id),
+      }).ready;
+    });
+  };
 
   const openScratchProject = async (
     environmentId: EnvironmentId,
@@ -101,8 +95,9 @@ export function createScratchProjectActions(input: {
   ): Promise<EnvironmentProject | null> => {
     const command = projectEnvironment.openScratch;
     const result = await openScratchProjectOrCached({
-      connected: findEnvironment(environmentId)?.connection.phase === "connected",
-      cached: findCachedScratchProject(input.projects(), environmentId),
+      offlineProject: input.offlineScratchProjects().get(environmentId),
+      readCached: () =>
+        input.registry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
       open: () =>
         runAtomCommand(
           input.registry,
@@ -133,13 +128,13 @@ export function createScratchProjectActions(input: {
 export function useScratchProject() {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const projects = useProjects();
+  const offlineScratchProjects = useOfflineScratchProjects();
   const registry = useContext(RegistryContext);
   const handleNewThread = useNewThreadHandler();
   return createScratchProjectActions({
     environments: () => environments,
     primaryEnvironmentId: () => primaryEnvironmentId,
-    projects: () => projects,
+    offlineScratchProjects: () => offlineScratchProjects,
     registry,
     handleNewThread,
   });

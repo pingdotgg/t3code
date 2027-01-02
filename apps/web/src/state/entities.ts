@@ -113,6 +113,10 @@ export function useEnvironmentThreadRefs(
   );
 }
 
+export function useOfflineScratchProjects() {
+  return useAtomValue(environmentProjects.offlineScratchProjectsAtom);
+}
+
 export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
@@ -490,6 +494,10 @@ export function subscribeProject(
   listener: (project: EnvironmentProject | null) => void,
 ): () => void {
   return appAtomRegistry.subscribe(environmentProjects.projectAtom(ref), listener);
+}
+
+export function readOfflineScratchProjects() {
+  return appAtomRegistry.get(environmentProjects.offlineScratchProjectsAtom);
 }
 
 export function readProjects(): ReadonlyArray<EnvironmentProject> {

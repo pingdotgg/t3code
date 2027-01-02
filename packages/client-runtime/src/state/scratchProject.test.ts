@@ -4,11 +4,7 @@ import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "./models.ts";
-import {
-  findCachedScratchProject,
-  openScratchProjectOrCached,
-  scratchReadyEnvironments,
-} from "./scratchProject.ts";
+import { openScratchProjectOrCached, scratchEnvironments } from "./scratchProject.ts";
 
 const a = EnvironmentId.make("a");
 const b = EnvironmentId.make("b");
@@ -30,28 +26,25 @@ function scratch(environmentId: EnvironmentId, extra: Partial<EnvironmentProject
 }
 
 describe("scratch projects while offline", () => {
-  it("does not reuse an archived scratch project or another environment's", () => {
-    const archived = scratch(a, { archivedAt: "2026-02-01T00:00:00.000Z" });
-    expect(findCachedScratchProject([archived, scratch(b)], a)).toBeNull();
-  });
-
   it("offers a cached environment only when no connected one can start", () => {
     const offline = { environmentId: a, connectionState: "reconnecting" as const };
     const connected = { environmentId: b, connectionState: "connected" as const };
     const config = () => ({ scratchWorkspaceRoot: "/scratch" });
-    expect(scratchReadyEnvironments([offline, connected], config, [scratch(a)])).toEqual([
-      connected,
-    ]);
-    expect(scratchReadyEnvironments([offline], config, [scratch(a)])).toEqual([offline]);
-    expect(scratchReadyEnvironments([offline], config, [])).toEqual([]);
+    const cached = new Map([[a, scratch(a)]]);
+    expect(scratchEnvironments([offline, connected], config, cached).ready).toEqual([connected]);
+    expect(scratchEnvironments([offline], config, cached).ready).toEqual([offline]);
+    expect(scratchEnvironments([offline], config, new Map())).toEqual({
+      offering: [offline],
+      ready: [],
+    });
   });
 
   it("falls back to the cached project on transport failures, not on rejections", async () => {
     const cached = scratch(a);
     const openFailing = (error: Error) =>
       openScratchProjectOrCached({
-        connected: true,
-        cached,
+        offlineProject: null,
+        readCached: () => cached,
         open: async () => AsyncResult.failure(Cause.fail(error)),
       });
     expect(await openFailing(new Error("Socket is not connected"))).toMatchObject({

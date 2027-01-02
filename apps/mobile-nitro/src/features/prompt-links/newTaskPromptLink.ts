@@ -13,9 +13,8 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  findCachedScratchProject,
   openScratchProjectOrCached,
-  scratchReadyEnvironments,
+  scratchEnvironments,
 } from "@t3tools/client-runtime/state/scratch-project";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -258,11 +257,11 @@ async function openProjectDraft(project: EnvironmentProject, request: LinkedDraf
 }
 
 async function openScratchDraft(request: LinkedDraftRequest) {
-  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  const ready = scratchReadyEnvironments(
+  const offlineProjects = appAtomRegistry.get(environmentProjects.offlineScratchProjectsAtom);
+  const { ready } = scratchEnvironments(
     appAtomRegistry.get(workspaceConnections.environmentsAtom),
     (environmentId) => appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
-    projects,
+    offlineProjects,
   );
   const environmentId = promptLinkScratchEnvironmentId(
     latestThreadEnvironmentIds(appAtomRegistry.get(environmentThreadShells.threadShellsAtom)),
@@ -276,11 +275,9 @@ async function openScratchDraft(request: LinkedDraftRequest) {
     return;
   }
   const result = await openScratchProjectOrCached({
-    connected: ready.some(
-      (environment) =>
-        environment.environmentId === environmentId && environment.connectionState === "connected",
-    ),
-    cached: findCachedScratchProject(projects, environmentId),
+    offlineProject: offlineProjects.get(environmentId),
+    readCached: () =>
+      appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
     open: () =>
       runAtomCommand(
         appAtomRegistry,

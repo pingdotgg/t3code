@@ -259,7 +259,7 @@ describe("resolveNewTaskScratchOption", () => {
           [otherId, { scratchWorkspaceRoot: "/other-scratch" }],
         ]),
         selectedEnvironmentId: environmentId,
-        projects: [],
+        offlineScratchProjects: new Map(),
       }),
     ).toEqual({ environmentId, ready: true });
   });
@@ -274,7 +274,7 @@ describe("resolveNewTaskScratchOption", () => {
         environments: [{ environmentId, connectionState: "reconnecting" }],
         serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
         selectedEnvironmentId: environmentId,
-        projects: [cachedScratch],
+        offlineScratchProjects: new Map([[environmentId, cachedScratch]]),
       }),
     ).toEqual({ environmentId, ready: true });
     expect(
@@ -282,7 +282,7 @@ describe("resolveNewTaskScratchOption", () => {
         environments: [{ environmentId, connectionState: "reconnecting" }],
         serverConfigs: new Map([[environmentId, { scratchWorkspaceRoot: "/scratch" }]]),
         selectedEnvironmentId: environmentId,
-        projects: [],
+        offlineScratchProjects: new Map(),
       }),
     ).toEqual({ environmentId, ready: false });
   });

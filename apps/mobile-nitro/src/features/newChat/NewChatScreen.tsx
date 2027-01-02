@@ -50,6 +50,7 @@ import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope } from "../../state/server.ts";
 import {
+  environmentProjects,
   type ComposerSettings,
   composerSettingsAtom,
   shownConnectionPhaseAtom,
@@ -303,8 +304,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     pendingScratchRef.current = request;
     setOpeningScratch(true);
     const result = await openScratchProjectOrCached({
-      connected: context.target?.connected === true,
-      cached: context.cachedScratchProject,
+      offlineProject: context.offlineScratchProject,
+      readCached: () =>
+        appAtomRegistry.get(environmentProjects.cachedScratchProjectAtom(environmentId)),
       open: () =>
         runAtomCommand(
           appAtomRegistry,

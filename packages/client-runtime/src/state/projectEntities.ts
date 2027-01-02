@@ -18,6 +18,7 @@ import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connectio
 import { arrayElementsEqual, parseProjectKey, projectKey, projectRefsEqual } from "./entities.ts";
 
 const EMPTY_PROJECTS: ReadonlyArray<OrchestrationProjectShell> = Object.freeze([]);
+const NO_SCRATCH_PROJECTS: ReadonlyMap<EnvironmentId, EnvironmentProject> = new Map();
 const EMPTY_PROJECT_INDEX: ReadonlyMap<ProjectId, OrchestrationProjectShell> = new Map();
 
 /** Trouble on this device, in T3 Connect or with an outdated server has its own message. */
@@ -151,6 +152,47 @@ export function createEnvironmentProjectAtoms(input: {
     return previousProjects;
   }).pipe(Atom.withLabel("environment-project-list"));
 
+  const cachedScratchProjectAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): EnvironmentProject | null => {
+      const root = input.serverConfigValueAtom
+        ? get(input.serverConfigValueAtom(environmentId))?.scratchWorkspaceRoot
+        : null;
+      if (root == null) return null;
+      const source = get(environmentProjectsAtom(environmentId)).find(
+        (project) => project.archivedAt == null && isScratchProject(project, root),
+      );
+      return source === undefined
+        ? null
+        : get(projectAtomFamily(projectKey({ environmentId, projectId: source.id })));
+    }).pipe(Atom.withLabel(`environment-cached-scratch-project:${environmentId}`)),
+  );
+
+  const disconnectedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make(
+      (get) =>
+        input.connectionStateAtom !== undefined &&
+        AsyncResult.getOrElse(
+          get(input.connectionStateAtom(environmentId)),
+          () => AVAILABLE_CONNECTION_STATE,
+        ).phase !== "connected",
+    ).pipe(Atom.withLabel(`environment-disconnected:${environmentId}`)),
+  );
+
+  let previousOfflineScratch = NO_SCRATCH_PROJECTS;
+  /** Cached scratch projects of disconnected environments only, so connected ones cost no search. */
+  const offlineScratchProjectsAtom = Atom.make((get) => {
+    const next = new Map<EnvironmentId, EnvironmentProject>();
+    for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
+      if (!get(disconnectedAtom(environmentId))) continue;
+      const project = get(cachedScratchProjectAtom(environmentId));
+      if (project !== null) next.set(environmentId, project);
+    }
+    if (!arrayElementsEqual([...previousOfflineScratch.values()], [...next.values()])) {
+      previousOfflineScratch = next;
+    }
+    return previousOfflineScratch;
+  }).pipe(Atom.withLabel("environment-offline-scratch-projects"));
+
   const projectConfigsReadyAtom = Atom.make((get) => {
     const catalog = get(input.catalogValueAtom);
     if (!catalog.isReady) return false;
@@ -169,6 +211,8 @@ export function createEnvironmentProjectAtoms(input: {
     projectRefsAtom,
     projectsAtom,
     projectConfigsReadyAtom,
+    cachedScratchProjectAtom,
+    offlineScratchProjectsAtom,
     projectAtom: (ref: ScopedProjectRef) => projectAtomFamily(projectKey(ref)),
   };
 }
