@@ -22,6 +22,7 @@ import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import {
   isAbsolutePath,
   isHostPath,
+  isWindowsAbsolutePath,
   isWindowsDrivePath,
   resolveWorkspaceFilePath,
 } from "@t3tools/shared/path";
@@ -1559,6 +1560,12 @@ function MarkdownCode({
   );
 }
 
+// Collapsing `..` client-side changes which file a symlinked segment resolves to on the host.
+function hasParentPathSegment(path: string): boolean {
+  const separator = isWindowsAbsolutePath(path) || path.startsWith("//") ? /[\\/]/ : "/";
+  return path.split(separator).includes("..");
+}
+
 const CHAT_MARKDOWN_COMPONENTS = {
   h1: markdownHeadingRenderer(1),
   h2: markdownHeadingRenderer(2),
@@ -2192,7 +2199,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   path: filePath,
                 },
                 onOpen: () => {
-                  const relativePath = mediaFileReference(filePath, cwd).relativePath;
+                  const relativePath =
+                    hasParentPathSegment(filePath) ||
+                    (cwd !== undefined && hasParentPathSegment(cwd))
+                      ? undefined
+                      : mediaFileReference(filePath, cwd).relativePath;
                   useRightPanelStore
                     .getState()
                     .openFile(

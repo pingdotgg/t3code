@@ -1066,7 +1066,7 @@ describe("ChatMarkdown workspace file opens", () => {
       useRightPanelStore.setState({ byThreadKey: {} });
     });
     await using screen = await renderText(
-      "![demo](assets/demo.mp3)\n\n![tilde](./~/demo.mp3)\n\n![outside](/tmp/outside.mp3)",
+      "![demo](assets/demo.mp3)\n\n![tilde](./~/demo.mp3)\n\n![outside](/tmp/outside.mp3)\n\n![traversal](/repo/link/../traversal.mp3)",
       { cwd: "/repo", threadRef: audioThread },
     );
 
@@ -1083,11 +1083,17 @@ describe("ChatMarkdown workspace file opens", () => {
 
     await screen.getByRole("button", { name: "Preview outside.mp3" }).click();
     await vi.waitFor(() => expect(panel()?.activeSurfaceId).toBe("file:/tmp/outside.mp3"));
+
+    await screen.getByRole("button", { name: "Preview traversal.mp3" }).click();
+    await vi.waitFor(() =>
+      expect(panel()?.activeSurfaceId).toBe("file:/repo/link/../traversal.mp3"),
+    );
     expect(panel()?.surfaces.map((surface) => surface.id)).toEqual([
       "file:assets/demo.mp3",
       "file:assets/other.mp3",
       "file:./~/demo.mp3",
       "file:/tmp/outside.mp3",
+      "file:/repo/link/../traversal.mp3",
     ]);
 
     threadWorktrees.set(audioThread.threadId, "/other");
