@@ -135,6 +135,7 @@ import { composerPromptLink, copyPromptLink } from "./promptLinks/copyPromptLink
 import { updateClientSettings, useClientSettings } from "../hooks/useSettings";
 import { useStableCallback } from "../hooks/useStableCallback";
 import { readLocalApi } from "../localApi";
+import { closeMobileSidebar, closeMobileSidebarOnNavigation } from "../mobileSidebar";
 import { desktopLocalBackendId } from "../connection/desktopLocal";
 import { filesystemEnvironment, useFilesystemReadAccess } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
@@ -1687,6 +1688,7 @@ function OpenCommandPaletteDialog(props: {
       icon: <TextSearchIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.find",
       run: async () => {
+        closeMobileSidebar();
         openThreadFind(activeThreadKey);
       },
     });
@@ -1702,6 +1704,7 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "preview.find",
       shortcutContext: { previewFocus: true },
       run: async () => {
+        closeMobileSidebar();
         dispatchPreviewAction("find");
       },
     });
@@ -1817,6 +1820,7 @@ function OpenCommandPaletteDialog(props: {
         !activeThread.issues?.length,
       icon: <PullRequestGlyph.link className={ITEM_ICON_CLASS} />,
       run: async () => {
+        closeMobileSidebar();
         useRightPanelStore.getState().open(threadRef, "pull-requests");
       },
     });
@@ -1836,6 +1840,7 @@ function OpenCommandPaletteDialog(props: {
       disabled: !hasSubagents,
       icon: <BotIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
+        closeMobileSidebar();
         useRightPanelStore.getState().open(threadRef, "subagents");
       },
     });
@@ -3329,8 +3334,10 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-      if (supportsThreadFind) openThreadFind(activeThreadKey);
-      else
+      if (supportsThreadFind) {
+        closeMobileSidebar();
+        openThreadFind(activeThreadKey);
+      } else
         toastManager.add({
           id: "thread-find-unavailable",
           title: gt`Thread search is unavailable on this server.`,
@@ -3448,6 +3455,8 @@ function OpenCommandPaletteDialog(props: {
       setOpen(false);
     }
 
+    // Not closed right away: a command like Unpin stays on the page and shows Undo in the sidebar.
+    closeMobileSidebarOnNavigation(router);
     void item.run().catch((error: unknown) => {
       toastManager.add(
         stackedThreadToast({

@@ -45,6 +45,7 @@ import {
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
+import { closeMobileSidebar } from "../mobileSidebar";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSummaries } from "../state/presentation";
@@ -404,6 +405,7 @@ export function createNewThreadHandler(router: AnyRouter) {
           routeTargetAfterWrites?.kind === "draft" &&
           routeTargetAfterWrites.draftId === emptyStoredDraftThread.draftId
         ) {
+          closeMobileSidebar();
           return opened;
         }
         await router.navigate({
@@ -442,6 +444,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
       seedPrompt(currentRouteTarget.draftId);
       seedCaptain(currentRouteTarget.draftId, true);
+      closeMobileSidebar();
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
