@@ -1314,12 +1314,13 @@ export function inlineCodeRanges(text: string): ReadonlyMap<number, number> {
   return ranges;
 }
 
-export function markdownImageDestinations(text: string) {
-  const images = new Map<number, string>();
-  visitLinkTails(normalizeLoneCarriageReturns(text), (href, _from, _to, start, image) => {
-    if (image) images.set(start, href);
+/** Where each inline image starts, leaving out escaped ones and those in code. */
+export function markdownImageStarts(text: string): ReadonlySet<number> {
+  const starts = new Set<number>();
+  visitLinkTails(normalizeLoneCarriageReturns(text), (_href, _from, _to, start, image) => {
+    if (image) starts.add(start);
   });
-  return images;
+  return starts;
 }
 
 /** Blank code blocks, code spans and HTML block comments, keeping every offset. */

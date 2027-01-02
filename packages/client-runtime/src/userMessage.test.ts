@@ -132,6 +132,8 @@ describe("withLiteralBareMarkers", () => {
     expect(withLiteralBareMarkers(mixed)).toBe(
       `Look!\\!${thread} ${image} \\!${thread} \`!${thread}\``,
     );
+    const imageLink = "[shot](t3-context://v1/image/image_1)";
+    expect(withLiteralBareMarkers(`!${imageLink}`, true)).toBe(`\\!${imageLink}`);
   });
 
   it.each([
