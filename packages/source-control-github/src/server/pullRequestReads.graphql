@@ -501,6 +501,7 @@ fragment HeadChecks on PullRequest {
   commits(last: 1) {
     nodes {
       commit {
+        oid @include(if: $workflowRuns)
         # A run has no check runs until its jobs start, so the rollup can lack it. 15368 is GitHub
         # Actions on github.com; unfiltered, other apps' suites can triple the time of this read.
         checkSuites(first: 100, filterBy: { appId: 15368 }) @include(if: $workflowRuns) {
@@ -510,6 +511,7 @@ fragment HeadChecks on PullRequest {
             conclusion
             workflowRun {
               id
+              event
               url
               workflow {
                 name

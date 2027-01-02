@@ -283,10 +283,14 @@ export function toNamedReactions(
 }
 
 const RawWorkflowRunsSchema = Schema.Struct({
+  total_count: Schema.optional(Schema.Int),
   workflow_runs: Schema.Array(
     Schema.Struct({
       id: Schema.Int,
       node_id: Schema.optional(Schema.String),
+      head_sha: Schema.optional(Schema.String),
+      event: Schema.optional(Schema.String),
+      conclusion: Schema.optional(Schema.NullOr(Schema.String)),
       pull_requests: Schema.optional(Schema.Array(Schema.Struct({ number: Schema.Int }))),
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
@@ -467,12 +471,12 @@ export interface GitHubWorkflowRunApproval {
   readonly url: string | null;
 }
 
-export type GitHubUnfinishedWorkflowRun = GitHubWorkflowRunApproval & {
-  readonly status: "pending" | "action-required";
+export type GitHubSupplementalWorkflowRun = GitHubWorkflowRunApproval & {
+  readonly status: "pending" | "action-required" | "success" | "failure" | "cancelled";
 };
 
 /** `waitingNodeId` names a run that may only wait for an environment's reviewers. */
-export type UnfinishedWorkflowRunRead = GitHubUnfinishedWorkflowRun & {
+export type SupplementalWorkflowRunRead = GitHubSupplementalWorkflowRun & {
   readonly waitingNodeId?: string;
 };
 
@@ -1311,7 +1315,7 @@ export interface GitHubPullRequestCore extends GitHubPullRequestDetail {
 
 export interface GitHubHeadWorkflowRuns {
   readonly awaitingApproval: boolean;
-  readonly unfinished: ReadonlyArray<UnfinishedWorkflowRunRead>;
+  readonly supplemental: ReadonlyArray<SupplementalWorkflowRunRead>;
 }
 
 type CoreResult = PullRequestCore.Result | PullRequestCoreLegacy.Result;
@@ -1484,23 +1488,45 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
 export const workflowRunIdOf = (url: string | null) =>
   url?.match(/\/actions\/runs\/(\d+)(?:\/|$)/)?.[1] ?? null;
 
-/** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
-export function decodeUnfinishedWorkflowRunsJson(
+// A dispatch may never appear in the PR rollup. Only an explicit outcome on this head
+// can replace its pending placeholder.
+function supplementalStatus(
+  status: string,
+  event: string | undefined,
+  conclusion: string | null | undefined,
+) {
+  if (UNFINISHED_WORKFLOW_RUN_STATUSES.has(status)) return "pending";
+  if (event !== "workflow_dispatch" || status !== "completed") return null;
+  const outcome = toCheckStatus({ conclusion });
+  return outcome === "success" || outcome === "failure" || outcome === "cancelled" ? outcome : null;
+}
+
+export function decodeSupplementalWorkflowRunsJson(
   raw: string,
-): Result.Result<ReadonlyArray<UnfinishedWorkflowRunRead>, DecodeFailure> {
+  headSha: string,
+): Result.Result<ReadonlyArray<SupplementalWorkflowRunRead>, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
+  const { workflow_runs: runs, total_count } = decoded.success;
   return Result.succeed(
-    decoded.success.workflow_runs
-      .filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? ""))
-      .map((run) => ({
-        pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
-        id: run.id,
-        name: trimmed(run.name) ?? `Workflow run ${run.id}`,
-        url: trimmed(run.html_url),
-        status: "pending" as const,
-        ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
-      })),
+    runs.flatMap((run): SupplementalWorkflowRunRead[] => {
+      const status = supplementalStatus(run.status ?? "", run.event, run.conclusion);
+      if (
+        !status ||
+        (status !== "pending" && (run.head_sha !== headSha || total_count !== runs.length))
+      )
+        return [];
+      return [
+        {
+          pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
+          id: run.id,
+          name: trimmed(run.name) ?? `Workflow run ${run.id}`,
+          url: trimmed(run.html_url),
+          status,
+          ...(run.status === "waiting" && run.node_id ? { waitingNodeId: run.node_id } : {}),
+        },
+      ];
+    }),
   );
 }
 
@@ -1511,27 +1537,31 @@ export function decodeUnfinishedWorkflowRunsJson(
 export function toHeadWorkflowRuns(
   result: PullRequestCheckContexts.Result,
 ): GitHubHeadWorkflowRuns | undefined {
-  const suites = nodesOf(result.repository?.pullRequest?.commits)[0]?.commit.checkSuites;
+  const pr = result.repository?.pullRequest;
+  const commit = nodesOf(pr?.commits)[0]?.commit;
+  if (!commit?.oid || commit.oid !== pr?.headRefOid) return undefined;
+  const suites = commit.checkSuites;
   const nodes = nodesOf(suites);
   if (suites == null || nodes.length !== suites.totalCount) return undefined;
-  const unfinished: UnfinishedWorkflowRunRead[] = [];
+  const supplemental: SupplementalWorkflowRunRead[] = [];
   let awaitingApproval = false;
   for (const { status, conclusion, workflowRun: run } of nodes) {
     if (run === null) return undefined;
     awaitingApproval ||= conclusion === "ACTION_REQUIRED";
-    if (!UNFINISHED_WORKFLOW_RUN_STATUSES.has(status.toLowerCase())) continue;
+    const outcome = supplementalStatus(status.toLowerCase(), run.event, conclusion);
+    if (!outcome) continue;
     const id = Number(workflowRunIdOf(run.url));
     if (!Number.isSafeInteger(id) || id <= 0) return undefined;
-    unfinished.push({
+    supplemental.push({
       pullRequestNumbers: [],
       id,
       name: trimmed(run.workflow.name) ?? `Workflow run ${id}`,
       url: run.url,
-      status: "pending",
+      status: outcome,
       ...(status === "WAITING" ? { waitingNodeId: run.id } : {}),
     });
   }
-  return { awaitingApproval, unfinished };
+  return { awaitingApproval, supplemental };
 }
 
 export interface GitHubPullRequestChecksRead extends Pick<
