@@ -13386,7 +13386,7 @@
   "12b67c94ee91927f": "スレッドを確認中",
   "1e62ea68cb8cf5e3": "スレッドを停止中",
   "0a6db18e8078b3ff": [["count", "plural", { "other": [["count"], " 件のスレッドが作業中"] }]],
-  "55d6aa32ef532cab": [["count", "plural", { "one": "対応待ち", "other": [["count"], "件が対応待ち"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "=1": "対応待ち", "other": [["count"], "件が対応待ち"] }]],
   "ff51aeec265dfb4d": [["source"], " を ", ["target"], " にリンクしますか？"],
   "20faa5a7b9fb8c6b": [
     "このキャプテンは ",

@@ -1716,11 +1716,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (threads) => threads.has(thread.id),
   );
   const pendingSync = !props.preview && livePendingSync;
-  // Only a card shows its status in words.
+  // Only a card, which a grouped row is too, shows its status in words.
   const captainLine = captainRowLine(
     thread,
     captainNeeds,
-    needs !== null && variant === "card" && !pendingSync,
+    needs !== null && (variant === "card" || grouped) && !pendingSync,
     m,
   );
   // Busy rows already fade, and rows that ask for something or wait to send stay clear.
@@ -1761,6 +1761,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
   );
   const rowAccessibilityLabel = [
     baseAccessibilityLabel,
+    // The label of a slim row leaves its status out.
+    needs !== null && !pendingSync && variant === "slim" ? needs.spoken : null,
     needs === null || pendingSync ? captainLine?.text : thread.captain?.status,
     hostPressure?.title,
   ]

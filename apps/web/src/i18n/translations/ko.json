@@ -12550,7 +12550,7 @@
   "12b67c94ee91927f": "스레드 확인 중",
   "1e62ea68cb8cf5e3": "스레드 중지 중",
   "0a6db18e8078b3ff": [["count", "plural", { "other": [["count"], "개 스레드 작업 중"] }]],
-  "55d6aa32ef532cab": [["count", "plural", { "one": "답변 필요", "other": [["count"], "개 답변 필요"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "=1": "답변 필요", "other": [["count"], "개 답변 필요"] }]],
   "ff51aeec265dfb4d": [["source"], "에서 ", ["target"], "(으)로 연결할까요?"],
   "20faa5a7b9fb8c6b": [
     "이 캡틴은 ",

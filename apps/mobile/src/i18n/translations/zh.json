@@ -7682,7 +7682,7 @@
   "4f1819c14a3f6d80": "需要你处理",
   "665b9889b01ecdbf": "从队长处收回",
   "0a6db18e8078b3ff": [["count", "plural", { "other": [["count"], " 个会话进行中"] }]],
-  "55d6aa32ef532cab": [["count", "plural", { "one": "需要你处理", "other": [["count"], " 个需要你处理"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "=1": "需要你处理", "other": [["count"], " 个需要你处理"] }]],
   "ff51aeec265dfb4d": ["将 ", ["source"], " 关联到 ", ["target"], "？"],
   "20faa5a7b9fb8c6b": ["此队长在 ", ["source"], " 上运行，而会话在 ", ["target"], " 上。要在那里运行会话，", ["source"], " 需要具有完全访问权限的关联：", ["source"], " 上的每个代理都能以你的身份在 ", ["target"], " 上工作。你可以在 ", ["target"], " 的设置中撤销。"],
   "45bc45aa0ab0e41e": "用其他方式关联",

@@ -7903,7 +7903,7 @@
   "4f1819c14a3f6d80": "답변 필요",
   "665b9889b01ecdbf": "캡틴에게서 가져오기",
   "0a6db18e8078b3ff": [["count", "plural", { "other": [["count"], "개 스레드 작업 중"] }]],
-  "55d6aa32ef532cab": [["count", "plural", { "one": "답변 필요", "other": [["count"], "개 답변 필요"] }]],
+  "55d6aa32ef532cab": [["count", "plural", { "=1": "답변 필요", "other": [["count"], "개 답변 필요"] }]],
   "ff51aeec265dfb4d": [["source"], "에서 ", ["target"], "(으)로 연결할까요?"],
   "20faa5a7b9fb8c6b": [
     "이 캡틴은 ",
