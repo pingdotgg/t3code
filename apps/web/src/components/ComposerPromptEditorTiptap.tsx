@@ -1,6 +1,6 @@
 import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
-import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
+import { resolveLiteralFilePath } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
+  commands,
   Extension,
   findChildren,
   InputRule,
@@ -22,7 +23,7 @@ import { Paragraph } from "@tiptap/extension-paragraph";
 import StarterKit from "@tiptap/starter-kit";
 import { useGT } from "gt-react";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import { closeHistory, isHistoryTransaction } from "@tiptap/pm/history";
+import { closeHistory, isHistoryTransaction, redoDepth } from "@tiptap/pm/history";
 import {
   AllSelection,
   EditorState,
@@ -83,6 +84,7 @@ import {
   caretLineDirection,
   ComposerTextDirectionExtension,
 } from "@t3tools/client-runtime/composer-editor/text-direction";
+import { listToPaste, pasteList } from "@t3tools/client-runtime/composer-editor/list-paste";
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
@@ -112,7 +114,6 @@ import {
   flatToPm,
   markdownToFlat,
   pmToFlat,
-  renumberFollowingItems,
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
@@ -191,7 +192,11 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
+import {
+  didComposerSelectionChangeVisibly,
+  readDraftSelection,
+  saveDraftSelection,
+} from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
   type ComposerAttachmentInsertion,
@@ -203,8 +208,10 @@ export interface ComposerPromptEditorHandle {
   focus: () => void;
   focusAt: (cursor: number) => void;
   focusAtEnd: () => void;
+  /** Focuses where this draft's caret or selection was last, or its end. */
+  focusWhereLeft: () => void;
   pasteAtCodeBlockEnd: (text: string) => boolean;
-  readSelectionRange: () => { start: number; end: number };
+  readSelectionRange: (purpose?: "dictation") => { start: number; end: number };
   captureAttachmentInsertion: () => ComposerAttachmentInsertion | undefined;
   /** Skips the wait when `draftKey` is given and the editor shows another draft. */
   waitForComposition: (signal: AbortSignal, draftKey?: string) => Promise<void> | undefined;
@@ -240,6 +247,8 @@ export interface ComposerPromptEditorProps {
   placeholder: string;
   /** Rendered after the placeholder text, such as a key hint. */
   placeholderSuffix?: ReactNode;
+  /** Set while the placeholder is an offer the user can take, and different for each offer. */
+  offerId?: string | null;
   ariaLabel?: string | undefined;
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
@@ -430,8 +439,10 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
   const gt = useGT();
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
-  const nativeDrag = useNativeFileDrag(actions.environmentId, () =>
-    resolvePathLinkTarget(path, actions.cwd ?? ""),
+  const nativeDrag = useNativeFileDrag(
+    actions.environmentId,
+    () => resolveLiteralFilePath(path, actions.cwd ?? ""),
+    { mayEndInPosition: true },
   );
   const chip = (
     <ContextChip
@@ -620,6 +631,7 @@ const ComposerCitationExtension = Node.create({
 
 function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
   const commentContext = use(ComposerCitationCommentContext);
+  const { threadRef } = use(ComposerContextActionsContext);
   const citation = node.attrs.citation as AssistantCitation;
   const citeKey = node.attrs.citeKey as string;
   const commentTarget =
@@ -755,6 +767,7 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
     >
       <AssistantCitationChip
         citation={citation}
+        threadRef={threadRef}
         commentEditor={{
           open: commentTarget !== null,
           sourceAnchor: commentTarget?.sourceAnchor,
@@ -1277,6 +1290,19 @@ const ComposerUndoGroupingExtension = Extension.create<
   },
 });
 
+const ComposerForwardDelete = Extension.create({
+  name: "composer-forward-delete",
+  addCommands() {
+    return {
+      // Tiptap removes the empty block itself, even when there is nothing after the caret.
+      deleteCurrentNode: () => (props) => {
+        const { doc, selection } = props.tr;
+        return !selection.eq(Selection.atEnd(doc)) && commands.deleteCurrentNode()(props);
+      },
+    };
+  },
+});
+
 // Module scope keeps extension identity stable; Tiptap hooks read config through this.
 function createComposerExtensions(richText: boolean) {
   return [
@@ -1303,6 +1329,7 @@ function createComposerExtensions(richText: boolean) {
     }),
     // Ctrl/Cmd+click would node-select and outline the whole line (Wispr Flow holds Ctrl to dictate).
     Paragraph.extend({ selectable: false }),
+    ComposerForwardDelete,
     ComposerUndoGroupingExtension,
     ComposerTextDirectionExtension,
     ComposerMentionExtension,
@@ -1423,6 +1450,7 @@ function ComposerPromptEditorTiptapInner(
     className,
     placeholderClassName,
     placeholderSuffix,
+    offerId = null,
     onChange,
     onVisibleSelectionChange,
     onCommandKeyDown,
@@ -1483,12 +1511,16 @@ function ComposerPromptEditorTiptapInner(
   const draftKey = props.answeringQuestion
     ? questionAnswerKey(props.draftKey ?? "")
     : (props.draftKey ?? "");
+  const [replacedOfferId, setReplacedOfferId] = useState<string | null>(null);
   const [renderedDraftKey, setRenderedDraftKey] = useState(draftKey);
   if (renderedDraftKey !== draftKey) {
     setRenderedDraftKey(draftKey);
     setOpenCitation(null);
     setIsEmpty(value.length === 0);
+    setReplacedOfferId(null);
   }
+  // Typing over a wrapped offer keeps its space, so the composer does not shrink under the caret.
+  const keepsOfferSpace = !isEmpty && offerId !== null && replacedOfferId === offerId;
   const hiddenThread = use(HiddenThreadContext);
   const appliedDraftKeyRef = useRef(draftKey);
   const draftSetAsideRef = useRef<{ key: string; state: EditorState } | null>(null);
@@ -1536,6 +1568,7 @@ function ComposerPromptEditorTiptapInner(
     selectionRangeRef.current = nextSelectionRange;
     setIsEmpty(nextValue.length === 0);
     const previousSnapshot = snapshotRef.current;
+    if (previousSnapshot.value.length === 0 && nextValue.length > 0) setReplacedOfferId(offerId);
     const snapshotChanged = !(
       previousSnapshot.value === nextValue &&
       previousSnapshot.expandedCursor === nextExpandedCursor &&
@@ -1543,6 +1576,7 @@ function ComposerPromptEditorTiptapInner(
       previousSnapshot.contextIds.every((id, index) => id === contextIds[index])
     );
     if (isApplyingControlledUpdateRef.current || transaction.getMeta(SILENT_SELECTION_META)) return;
+    saveDraftSelection(appliedDraftKeyRef.current, nextValue, nextSelectionRange);
     if (!snapshotChanged) {
       if (didComposerSelectionChangeVisibly(previousSelectionRange, nextSelectionRange)) {
         readCallbacks().onVisibleSelectionChange?.();
@@ -1726,16 +1760,7 @@ function ComposerPromptEditorTiptapInner(
             .command(collapseShownMarkdownSource)
             .command(({ tr, commands }) => {
               if (pastedList) {
-                // Open edges join the first item to the caret's item and the last to the rest of it.
-                const $at = tr.selection.$from;
-                const listPos = $at.before(-2);
-                const list = tr.doc.type.schema.nodeFromJSON(pastedList);
-                tr.replaceSelection(Slice.maxOpen(Fragment.from(list)));
-                if (list.type.name === "orderedList") {
-                  // Number pasted items too: a wider marker (`10.`) moves their nested items.
-                  const marker = String($at.node(-1).attrs.marker);
-                  renumberFollowingItems(tr, listPos, $at.index(-2), marker);
-                }
+                pasteList(tr, pastedList);
                 return true;
               }
               if (pastedCode) {
@@ -1807,6 +1832,28 @@ function ComposerPromptEditorTiptapInner(
               event.preventDefault();
               return true;
             }
+            // Chromium leaves the caret one character early per newline when a dictation tool inserts
+            // several lines at once, so insert them one by one. ProseMirror still reads a single edit.
+            // It reads a lone newline as Enter, so that stays native.
+            const { data } = event;
+            if (
+              event.inputType === "insertText" &&
+              data?.includes("\n") &&
+              /\S/.test(data) &&
+              !view.composing
+            ) {
+              const { ownerDocument } = view.dom;
+              let replayed = false;
+              data.split(/\r\n?|\n/).forEach((line, index) => {
+                if (index > 0) replayed = ownerDocument.execCommand("insertParagraph") || replayed;
+                if (line)
+                  replayed = ownerDocument.execCommand("insertText", false, line) || replayed;
+              });
+              // Firefox refuses these while a script's own execCommand runs; its native edit goes ahead.
+              if (!replayed) return false;
+              event.preventDefault();
+              return true;
+            }
             return false;
           },
           // Composer commands keep precedence; otherwise true skips the editor's keymaps without
@@ -1828,13 +1875,20 @@ function ComposerPromptEditorTiptapInner(
               }
               return true;
             }
-            if (!isRichTextFormattingShortcut(event)) return false;
+            // With Caps Lock on, Shift+Z arrives as a lowercase z. ProseMirror retries a redo with
+            // nothing left to redo without Shift, which would undo.
+            const isEmptyRedo =
+              event.shiftKey &&
+              (event.ctrlKey || event.metaKey) &&
+              (event.key === "z" || event.key === "я") &&
+              redoDepth(view.state) === 0;
+            if (!isEmptyRedo && !isRichTextFormattingShortcut(event)) return false;
             if (readCallbacks().onCommandKeyDown?.(event.key, event)) {
               event.preventDefault();
               event.stopPropagation();
               return true;
             }
-            return hasCommandForKeyDown(event);
+            return isEmptyRedo || hasCommandForKeyDown(event);
           },
         },
         handleKeyDown: (view, event) => {
@@ -2088,12 +2142,17 @@ function ComposerPromptEditorTiptapInner(
             }
             // Parse shown Markdown first, or the split leaves each half with one delimiter.
             if (instance) {
-              return instance
-                .chain()
-                .command(collapseShownMarkdownSource)
-                .command(({ state, dispatch }) => splitBlockKeepMarks(state, dispatch))
-                .scrollIntoView()
-                .run();
+              return (
+                instance
+                  .chain()
+                  .command(collapseShownMarkdownSource)
+                  .command(({ state, dispatch }) => splitBlockKeepMarks(state, dispatch))
+                  .scrollIntoView()
+                  .run() ||
+                // An empty bullet under a checkbox can do neither. Leave the list here, or the
+                // keymap does it for Enter only and adds a line break for Shift+Enter.
+                instance.chain().liftEmptyBlock().scrollIntoView().run()
+              );
             }
             return splitBlockKeepMarks(view.state, (tr) => {
               view.dispatch(tr.scrollIntoView());
@@ -2346,6 +2405,7 @@ function ComposerPromptEditorTiptapInner(
     },
   );
 
+  const rememberReplacedOffer = useEffectEvent(() => setReplacedOfferId(offerId));
   // The one place the controlled value reaches the editor. Imperative handlers compare against
   // the committed value, so it is recorded here even before the editor exists.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the controlled value and cursor into the Tiptap document before paint
@@ -2371,7 +2431,12 @@ function ComposerPromptEditorTiptapInner(
     }
     const requested = requestedRangeRef.current;
     requestedRangeRef.current = null;
-    const range = !draftChanged && requested?.value === value ? requested : null;
+    // A side chat's tab focuses the DOM node, so the editor itself has to open at the saved place.
+    const saved =
+      initialSelection && isPersistentDraftKey(draftKey)
+        ? readDraftSelection(draftKey, value)
+        : null;
+    const range = !draftChanged && requested?.value === value ? requested : saved;
     const start =
       range?.start ??
       (initialSelection ? initialExpandedCursor : expandEditorCursor(value, cursor));
@@ -2383,7 +2448,12 @@ function ComposerPromptEditorTiptapInner(
       contextIds: collectInlineContextIds(value),
     };
     selectionRangeRef.current = { start, end };
+    // Sending or recalling a prompt moves the caret without a user edit.
+    if (!initialSelection) saveDraftSelection(draftKey, value, { start, end });
     setIsEmpty(value.length === 0);
+    if (!initialSelection && previousSnapshot.value.length === 0 && value.length > 0) {
+      rememberReplacedOffer();
+    }
     const rootElement = editor.view.dom;
     const isFocused = rootElement.ownerDocument.activeElement === rootElement;
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
@@ -2602,7 +2672,7 @@ function ComposerPromptEditorTiptapInner(
     };
   }, [editor, restoreFocusRef]);
 
-  const focusAt = (nextCursor: number, exactExpandedCursor?: number) => {
+  const focusAt = (nextCursor: number, exactExpandedCursor?: number, exactEnd?: number) => {
     if (!editor) return;
     // view.focus() writes selection immediately; bare DOM focus waits 20ms and can misplace fast dictation.
     editor.view.focus();
@@ -2614,7 +2684,7 @@ function ComposerPromptEditorTiptapInner(
     );
     const expandedCursor =
       exactExpandedCursor ?? expandEditorCursor(snapshotRef.current.value, boundedCursor);
-    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor);
+    selectMarkdownOffset(editor, snapshotRef.current.value, expandedCursor, exactEnd);
     scrollTiptapCaretIntoView(editor);
     if (boundedCursor === snapshotRef.current.cursor) return;
     snapshotRef.current = {
@@ -2625,7 +2695,7 @@ function ComposerPromptEditorTiptapInner(
     };
     selectionRangeRef.current = {
       start: snapshotRef.current.expandedCursor,
-      end: snapshotRef.current.expandedCursor,
+      end: exactEnd ?? snapshotRef.current.expandedCursor,
     };
     readCallbacks().onChange(
       snapshotRef.current.value,
@@ -2656,6 +2726,14 @@ function ComposerPromptEditorTiptapInner(
               ),
         );
       },
+      focusWhereLeft: () => {
+        const { value } = snapshotRef.current;
+        const { start, end } = readDraftSelection(draftKey, value) ?? {
+          start: value.length,
+          end: value.length,
+        };
+        focusAt(collapseExpandedComposerCursor(value, start, literalText), start, end);
+      },
       pasteAtCodeBlockEnd: (text) => {
         if (!editor?.isEditable) return false;
         const { view } = editor;
@@ -2671,8 +2749,22 @@ function ComposerPromptEditorTiptapInner(
         );
         return true;
       },
-      readSelectionRange: () => {
-        readSnapshot();
+      readSelectionRange: (purpose) => {
+        const { value } = readSnapshot();
+        if (purpose === "dictation" && richText && editor) {
+          const { doc, selection } = editor.state;
+          // Native Select All spans editable text, skipping Markdown prefixes and leading rules.
+          const range = TextSelection.between(doc.resolve(0), doc.resolve(doc.content.size));
+          const fullSelection =
+            selection instanceof AllSelection ||
+            (selection instanceof TextSelection &&
+              !selection.empty &&
+              selection.from === range.from &&
+              selection.to === range.to);
+          if (fullSelection) {
+            return { start: 0, end: value.length };
+          }
+        }
         return selectionRangeRef.current;
       },
       captureAttachmentInsertion: () =>
@@ -2756,7 +2848,7 @@ function ComposerPromptEditorTiptapInner(
           : edgeRect.bottom - caretRect.bottom < threshold;
       },
     }),
-    [editor, focusAt, literalText, props.draftKey, readSnapshot],
+    [editor, focusAt, literalText, props.draftKey, readSnapshot, richText],
   );
 
   const handleCopyCut = (event: React.ClipboardEvent, cut: boolean) => {
@@ -2816,12 +2908,13 @@ function ComposerPromptEditorTiptapInner(
               onCopyCapture={(event) => handleCopyCut(event, false)}
               onCutCapture={(event) => handleCopyCut(event, true)}
             />
-            {isEmpty && contextRecords.size === 0 && placeholder ? (
+            {(isEmpty || keepsOfferSpace) && contextRecords.size === 0 && placeholder ? (
               <div
                 dir="auto"
                 className={cn(
                   "pointer-events-none relative col-start-1 row-start-1 select-none text-start leading-relaxed wrap-break-word text-placeholder",
                   placeholderClassName,
+                  keepsOfferSpace && "invisible",
                 )}
               >
                 {placeholder}
@@ -2856,56 +2949,6 @@ function insertMarkdownParagraphs(
     return;
   }
   insertContent(blocks as JSONContent[]);
-}
-
-/**
- * Several lines pasted at the start of a list item continue its list: a pasted list of the same
- * kind gives its items, and plain lines become one item each. Single lines stay inline edits.
- */
-function listToPaste(
-  blocks: JSONContent[],
-  list: ProseMirrorNode,
-  item: ProseMirrorNode,
-): JSONContent | undefined {
-  const lineItem = (paragraph: JSONContent, index: number): JSONContent => ({
-    type: item.type.name,
-    attrs:
-      index > 0 && item.type.name === "taskItem" ? { ...item.attrs, checked: false } : item.attrs,
-    content: [paragraph],
-  });
-  const [first, ...lines] = blocks;
-  let pasted: JSONContent | undefined;
-  // Final newlines parse as empty lines after the list; each becomes an item, as after plain lines.
-  if (
-    first?.type === list.type.name &&
-    lines.every((line) => line.type === "paragraph" && !line.content?.length)
-  ) {
-    const items = indentListItems(first, String(item.attrs.indent ?? "")).content ?? [];
-    pasted = { ...first, content: [...items, ...lines.map((line, i) => lineItem(line, i + 1))] };
-  } else if (blocks.every((block) => block.type === "paragraph")) {
-    pasted = { type: list.type.name, content: blocks.map(lineItem) };
-  }
-  if (!pasted?.content || pasted.content.length < 2) return undefined;
-  if (list.type.name !== "orderedList") return pasted;
-  // The first item joins the caret's item; the paste numbers the rest and moves their nested items.
-  const [head, ...rest] = pasted.content;
-  return {
-    ...pasted,
-    content: [{ ...head, attrs: { ...head?.attrs, marker: item.attrs.marker } }, ...rest],
-  };
-}
-
-/** Item indents are absolute source whitespace, so items pasted into a nested list take its indent. */
-function indentListItems(node: JSONContent, indent: string): JSONContent {
-  if (!indent) return node;
-  const isItem = node.type === "listItem" || node.type === "taskItem";
-  return {
-    ...node,
-    ...(isItem ? { attrs: { ...node.attrs, indent: `${indent}${node.attrs?.indent ?? ""}` } } : {}),
-    ...(node.content
-      ? { content: node.content.map((child) => indentListItems(child, indent)) }
-      : {}),
-  };
 }
 
 /** Placing the caret can show Markdown markers, so place it again in the shown source. */

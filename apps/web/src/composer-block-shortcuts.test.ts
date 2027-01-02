@@ -131,6 +131,19 @@ describe("composer list normalization", () => {
     expect(editor.state.doc.textContent).toBe(text);
   });
 
+  it("keeps a changed line below an empty context line literal", () => {
+    const editor = createEditor("@@ -1,3 +1,3 @@\n fn\n\n-before\n+after");
+    let position = 0;
+    editor.state.doc.descendants((node, pos) => {
+      if (node.text === "-before") position = pos + 1;
+    });
+    editor.view.dispatch(editor.state.tr.insertText("  ", position));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "@@ -1,3 +1,3 @@\n fn\n\n-  before\n+after",
+    );
+    expectViewMatchesMarkdown(editor);
+  });
+
   it("keeps the dash gesture available until a task marker is complete", () => {
     const editor = createEditor("");
     for (const ch of "- [x]") {

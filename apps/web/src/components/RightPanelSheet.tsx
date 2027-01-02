@@ -3,12 +3,15 @@ import { type ReactNode } from "react";
 
 import { useOwnerWindow } from "~/lib/ownerWindow";
 
+import { isCodeSearchEscape } from "./files/fileEditorDismissal";
 import { Sheet, SheetHeader, SheetPopup, SheetTitle } from "./ui/sheet";
 import { useCloseMobileSidebarOnOpen } from "./ui/sidebar";
 
 export function RightPanelSheet(props: {
   animationDurationMs: number;
   children: ReactNode;
+  /** Replaces the sheet's own first focus. Return false after placing focus elsewhere. */
+  initialFocus?: (() => boolean) | undefined;
   open: boolean;
   onClose: () => void;
 }) {
@@ -20,8 +23,14 @@ export function RightPanelSheet(props: {
       open={props.open}
       onOpenChange={(open, eventDetails) => {
         if (open) return;
-        // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
-        if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
+        if (eventDetails.reason === "escape-key" && isCodeSearchEscape(eventDetails.event)) {
+          return eventDetails.cancel();
+        }
+        // Some IMEs cancel composition with an Escape that reports keyCode 229.
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.isComposing || eventDetails.event.keyCode === 229)
+        ) {
           return eventDetails.cancel();
         }
         props.onClose();
@@ -30,6 +39,7 @@ export function RightPanelSheet(props: {
       <SheetPopup
         transitionDurationMs={props.animationDurationMs}
         side="right"
+        initialFocus={props.initialFocus}
         showCloseButton={false}
         keepMounted
         className="w-[min(42vw,28rem)] min-w-80 max-w-[28rem] max-[760px]:w-[min(88vw,24rem)] max-[760px]:min-w-0 wco:mt-(--workspace-topbar-height) wco:h-[calc(100%-var(--workspace-topbar-height))] wco:max-h-[calc(100%-var(--workspace-topbar-height))]"

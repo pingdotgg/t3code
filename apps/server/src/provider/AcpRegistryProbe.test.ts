@@ -642,6 +642,17 @@ describe("ACP Registry probe", () => {
       expect(requests.filter((request) => request.method === "session/delete")).toEqual([
         expect.objectContaining({ params: { sessionId: "mock-session-1" } }),
       ]);
+
+      // A picked provider the agent no longer offers must not hand the prompt to another one.
+      const refused = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Private text",
+          modelSelection: { instanceId, model, options: [{ id: "provider", value: "lmstudio" }] },
+        })
+        .pipe(Effect.flip);
+      expect(refused.detail).toContain('the provider "lmstudio"');
+      expect(yield* fs.readFileString(requestLogPath)).not.toContain("Private text");
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 
@@ -679,6 +690,48 @@ describe("ACP Registry probe", () => {
         _tag: "Failure",
         failure: { detail: "Timed out after 300 millis." },
       });
+    }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
+  );
+
+  it.live.each([
+    {
+      name: "a billing refusal behind a generic message",
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: { message: "API error (status 402 Payment Required): token demo-secret" },
+      },
+      detail: "Payment required. Check the balance or billing of the ACP agent's account.",
+    },
+    {
+      name: "a quota check that failed, which a retry can survive",
+      error: {
+        code: -32603,
+        message: "Internal error",
+        data: "Failed to fetch quota: HTTP 503 Service Unavailable",
+      },
+      detail: "The ACP text generation request failed.",
+    },
+  ])("names $name without the agent's text", ({ error, detail }) =>
+    Effect.gen(function* () {
+      const textGeneration = yield* makeAcpRegistryTextGeneration({
+        instanceId,
+        settings: localMockSettings,
+        environment: {
+          ...process.env,
+          T3_ACP_SESSION_LIFECYCLE: "1",
+          T3_ACP_V2_MANAGEMENT: "1",
+          T3_ACP_PROMPT_ERROR: JSON.stringify(error),
+        },
+      });
+      const failure = yield* textGeneration
+        .generateThreadTitle({
+          cwd: process.cwd(),
+          message: "Investigate title generation failures",
+          modelSelection: { instanceId, model: "default" },
+        })
+        .pipe(Effect.flip);
+      expect(failure.detail).toBe(detail);
     }).pipe(Effect.scoped, Effect.provide(layerCatalog)),
   );
 

@@ -33,13 +33,30 @@ export type { DiffFileTreeEntry } from "./diffFileTree.logic";
 // Session-only: a remounted tree with the same expansionKey collapses the folders it left collapsed,
 // including folders from later diff pages once they load again.
 const collapsedDirectoriesByExpansionKey = new Map<string, ReadonlyArray<string>>();
+const handledRevealsByExpansionKey = new Map<
+  string,
+  { path: string; revealRequestId: number | string }
+>();
+const MAX_HANDLED_REVEALS = 128;
+
+function rememberHandledReveal(
+  expansionKey: string,
+  reveal: { path: string; revealRequestId: number | string },
+) {
+  handledRevealsByExpansionKey.delete(expansionKey);
+  handledRevealsByExpansionKey.set(expansionKey, reveal);
+  const [oldest] = handledRevealsByExpansionKey.keys();
+  if (handledRevealsByExpansionKey.size > MAX_HANDLED_REVEALS && oldest !== undefined) {
+    handledRevealsByExpansionKey.delete(oldest);
+  }
+}
 
 interface DiffFileTreeProps {
   readonly entries: ReadonlyArray<DiffFileTreeEntry>;
   readonly expansionKey?: string | undefined;
   readonly onSelectFile: (path: string) => void;
   readonly selectedPath?: string | null;
-  readonly revealRequestId?: number;
+  readonly revealRequestId?: number | string;
   readonly ariaLabel: string;
   readonly headerAccessory?: ReactNode;
   readonly footer?: ReactNode;
@@ -81,7 +98,7 @@ export function DiffFileTree({
   const syncingSelectionRef = useRef(false);
   const handledRevealRef = useRef<{
     path: string;
-    revealRequestId: number;
+    revealRequestId: number | string;
   } | null>(null);
   const mountedPresentationRef = useRef<ReturnType<typeof diffFileTreeModel> | null>(null);
 
@@ -105,6 +122,7 @@ export function DiffFileTree({
     sort: ordering.sort,
     unsafeCSS: PIERRE_TREE_UNSAFE_CSS,
   });
+  const syncedSelectionModelRef = useRef<typeof model | null>(null);
   // The folders shown under expansionKey that already have their saved state applied.
   const appliedDirectories = useRef<{ key: string; paths: ReadonlySet<string> } | null>(null);
   const rememberCollapsedDirectories = useStableCallback(() => {
@@ -201,20 +219,42 @@ export function DiffFileTree({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands ancestors, selects and scrolls to the requested file in the Pierre tree model
   useEffect(() => {
     if (selectedPath === null) {
-      handledRevealRef.current = null;
+      syncedSelectionModelRef.current = null;
+      if (expansionKey === undefined) handledRevealRef.current = null;
+      else handledRevealsByExpansionKey.delete(expansionKey);
       return;
     }
     const modelPath = presented.modelPath(selectedPath);
     const item = model.getItem(modelPath);
     if (item === null || item.isDirectory()) {
-      handledRevealRef.current = null;
+      syncedSelectionModelRef.current = null;
+      if (expansionKey === undefined) handledRevealRef.current = null;
+      else handledRevealsByExpansionKey.delete(expansionKey);
       return;
     }
-    const handled = handledRevealRef.current;
+    const handled =
+      expansionKey === undefined
+        ? handledRevealRef.current
+        : handledRevealsByExpansionKey.get(expansionKey);
     if (handled?.path === selectedPath && handled.revealRequestId === revealRequestId) {
+      if (syncedSelectionModelRef.current !== model) {
+        syncedSelectionModelRef.current = model;
+        if (model.getSelectedPaths().length === 0) {
+          syncingSelectionRef.current = true;
+          item.select();
+          // Does nothing while a folder above the file is collapsed.
+          model.scrollToPath(modelPath, { offset: "nearest" });
+          queueMicrotask(() => {
+            syncingSelectionRef.current = false;
+          });
+        }
+      }
       return;
     }
-    handledRevealRef.current = { path: selectedPath, revealRequestId };
+    const nextHandled = { path: selectedPath, revealRequestId };
+    if (expansionKey === undefined) handledRevealRef.current = nextHandled;
+    else rememberHandledReveal(expansionKey, nextHandled);
+    syncedSelectionModelRef.current = model;
     syncingSelectionRef.current = true;
     for (const path of model.getSelectedPaths()) {
       if (path !== modelPath) model.getItem(path)?.deselect();
@@ -230,7 +270,7 @@ export function DiffFileTree({
     queueMicrotask(() => {
       syncingSelectionRef.current = false;
     });
-  }, [model, presented, revealRequestId, selectedPath]);
+  }, [expansionKey, model, presented, revealRequestId, selectedPath]);
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col bg-background", className)}>
