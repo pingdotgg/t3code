@@ -1167,6 +1167,24 @@ describe("extractMcpToolCallIdentity", () => {
     });
   });
 
+  it.each([
+    "mcp-t3_code --help",
+    "mcp-t3_code message_user --help",
+    'mcp-notes message_user "hi"',
+    'echo mcp-t3_code message_user "hi"',
+  ])("leaves the shell command %s unidentified", (command) => {
+    const toolCall = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "grouped-command",
+      kind: "execute",
+      title: `$ ${command}`,
+      status: "pending",
+      rawInput: { command },
+    });
+
+    expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
+  });
+
   it("unwraps fx tool_call proxy calls to the T3 tool they run", () => {
     // Captured from fx 0.0.20 when it loads T3's tools lazily through tool_search.
     const toolCall = toolCallFromUpdate({
