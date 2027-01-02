@@ -100,16 +100,19 @@ it("re-clamps an open menu and closes submenus on window resize, then removes it
   const addListener = vi.spyOn(window, "addEventListener");
   const removeListener = vi.spyOn(window, "removeEventListener");
   try {
-    const result = showContextMenuFallback([...items, { id: "close-all", label: "Close all" }], {
-      x: 1100,
-      y: 700,
-    });
+    const result = showContextMenuFallback(
+      [...items, { id: "close-all", label: "Open in default browser" }],
+      {
+        x: 1100,
+        y: 700,
+      },
+    );
     const menu = document.querySelector<HTMLElement>("[data-context-menu='true']");
     await expect
       .poll(() => menu?.getBoundingClientRect().right ?? Infinity)
       .toBeLessThanOrEqual(1280);
     expect(menu?.getBoundingClientRect().left).toBeGreaterThan(600);
-    expect(menu?.getBoundingClientRect().top).toBeGreaterThan(260);
+    expect(menu?.getBoundingClientRect().top).toBeGreaterThan(400);
 
     // Open the Copy submenu before resizing so we verify submenus close cleanly.
     press("End");
@@ -121,7 +124,7 @@ it("re-clamps an open menu and closes submenus on window resize, then removes it
     expect(document.querySelector("[data-level='1']")).not.toBeNull();
     expect(submenuTrigger.getAttribute("aria-expanded")).toBe("true");
 
-    await setViewportAndWait(600, 260);
+    await setViewportAndWait(600, 400);
     expect(isContextMenuOpen()).toBe(true);
     expect(document.querySelector("[data-level='1']")).toBeNull();
     expect(submenuTrigger.getAttribute("aria-expanded")).toBe("false");
@@ -130,10 +133,15 @@ it("re-clamps an open menu and closes submenus on window resize, then removes it
     expect(rect.left).toBeGreaterThanOrEqual(4);
     expect(rect.right).toBeLessThanOrEqual(600);
     expect(rect.top).toBeGreaterThanOrEqual(4);
-    expect(rect.bottom).toBeLessThanOrEqual(260);
+    expect(rect.bottom).toBeLessThanOrEqual(400);
+    const wideButton = [...menu!.querySelectorAll("button")].find(
+      (button) => button.textContent === "Open in default browser",
+    )!;
+    expect(rect.width).toBeGreaterThan(150);
+    expect(wideButton.getBoundingClientRect().height).toBeLessThanOrEqual(32);
 
     press("End");
-    expect(label()).toBe("Close all");
+    expect(label()).toBe("Open in default browser");
     press("Enter");
     await expect(result).resolves.toBe("close-all");
 

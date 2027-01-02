@@ -436,11 +436,25 @@ export function showContextMenuFallback<T extends string>(
     const onFocusIn = (event: FocusEvent) => {
       if (!isNodeWithinMenuStack(event.target, menuStack)) cleanup(null, false);
     };
+    const rootLeft = position?.x ?? 0;
+    const rootTop = position?.y ?? 0;
     const onWindowBlur = () => cleanup(null, false);
     const onWindowResize = () => {
       closeMenusFromLevel(1);
       const rootMenu = menuStack[0];
-      if (rootMenu) clampMenuPosition(rootMenu, rootLeft, rootTop, view);
+      if (!rootMenu) return;
+      // Reset left so shrink-to-fit width isn't squished by the previous edge position.
+      rootMenu.style.left = "4px";
+      clampMenuPosition(rootMenu, rootLeft, rootTop, view);
+      const focused = ownerDocument.activeElement;
+      if (
+        focused &&
+        focused !== rootMenu &&
+        typeof (focused as { scrollIntoView?: unknown }).scrollIntoView === "function" &&
+        isNodeWithinMenuStack(focused, [rootMenu])
+      ) {
+        (focused as HTMLElement).scrollIntoView({ block: "nearest" });
+      }
     };
 
     const onPointerDown = (event: PointerEvent) => {
@@ -836,8 +850,6 @@ export function showContextMenuFallback<T extends string>(
     ownerDocument.addEventListener("keydown", onKeyDown, true);
     ownerDocument.addEventListener("pointerdown", onPointerDown, true);
     ownerDocument.addEventListener("contextmenu", onContextMenu, true);
-    const rootLeft = position?.x ?? 0;
-    const rootTop = position?.y ?? 0;
     openMenu(items, rootLeft, rootTop, 0);
     menuButton?.setAttribute("aria-expanded", "true");
     activeContextMenuDismiss = dismiss;
