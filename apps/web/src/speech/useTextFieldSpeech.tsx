@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 
 import {
@@ -27,6 +27,8 @@ export function useTextFieldSpeech(input: {
   readonly textareaRef: RefObject<HTMLTextAreaElement | null>;
   readonly onTextChange: (text: string) => void;
   readonly disabled?: boolean | undefined;
+  /** `disabled` may only mean the connection is down, which must not end a recording. */
+  readonly disconnected?: boolean | undefined;
 }) {
   const latest = useRef(input);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed field callbacks to the asynchronous recording controller
@@ -41,6 +43,7 @@ export function useTextFieldSpeech(input: {
     label: input.label,
     persistentDraft: input.persistentDraft,
     disabled: input.disabled,
+    disconnected: input.disconnected,
     offerSetup: false,
     readsActivity: false,
     readDraft: () => {
@@ -66,7 +69,6 @@ export function useTextFieldSpeech(input: {
     speech,
     disabled: input.disabled ?? false,
     terminalOpen: false,
-    modelPickerOpen: false,
     targetRef: input.textareaRef,
   });
   return { ...speech, ownerKey: input.ownerKey, shortcutLabel };

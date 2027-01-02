@@ -1,10 +1,8 @@
 import type { InteractionUpdate, RunResult } from "@cursor/sdk";
-import {
-  type ModelSelection,
-  ProviderInstanceId,
-  ProviderSessionId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import type { OrchestrationV2ProviderThread } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -14,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 
-import { makeCursorAdapter } from "./adapter.ts";
+import { type CursorAdapterOptions, makeCursorAdapter } from "./adapter.ts";
 import * as CursorAgentSdk from "./CursorAgentSdk.ts";
 
 export const CURSOR_PLATFORM_LAYER = Layer.mergeAll(
@@ -41,7 +39,7 @@ export const cursorRunResult = (
 
 export interface CursorSendContext {
   readonly input: Omit<CursorAgentSdk.CursorAgentSdkSendInput<never>, "onDelta">;
-  readonly emitDelta: (update: InteractionUpdate) => Effect.Effect<void>;
+  readonly emitDelta: (update: CursorAgentSdk.CursorAgentSdkUpdate) => Effect.Effect<void>;
   readonly agentId: string;
   readonly runId: string;
   readonly sendIndex: number;
@@ -56,6 +54,8 @@ export interface FakeCursorRunnerOptions {
   readonly readContextUsage?: CursorAgentSdk.CursorAgentSdkSession["readContextUsage"];
   readonly runCheckpointed?: CursorAgentSdk.CursorAgentSdkSession["runCheckpointed"];
   readonly rewindAfterRun?: CursorAgentSdk.CursorAgentSdkSession["rewindAfterRun"];
+  readonly readGoal?: CursorAgentSdk.CursorAgentSdkSession["readGoal"];
+  readonly clearGoal?: CursorAgentSdk.CursorAgentSdkSession["clearGoal"];
 }
 
 export const makeCursorRunner = (
@@ -83,10 +83,12 @@ export const makeCursorRunner = (
             ...(options.rewindAfterRun === undefined
               ? {}
               : { rewindAfterRun: options.rewindAfterRun }),
+            ...(options.readGoal === undefined ? {} : { readGoal: options.readGoal }),
+            ...(options.clearGoal === undefined ? {} : { clearGoal: options.clearGoal }),
             send: Effect.fn("CursorFake.send")(function* (sendInput) {
               const sendIndex = ++runCounter;
               const runId = `native-cursor-run-${sendIndex}`;
-              const emitDelta = (update: InteractionUpdate) =>
+              const emitDelta = (update: CursorAgentSdk.CursorAgentSdkUpdate) =>
                 sendInput.onDelta === undefined
                   ? Effect.void
                   : sendInput.onDelta(update).pipe(Effect.ignore);
@@ -98,6 +100,14 @@ export const makeCursorRunner = (
                   runId,
                   sendIndex,
                 });
+              }
+              if (sendInput.onPromptReady !== undefined) {
+                yield* sendInput.onPromptReady.pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new CursorAgentSdk.CursorAgentSdkRunnerError({ method: "run.start", cause }),
+                  ),
+                );
               }
               const promptText =
                 typeof sendInput.message === "string" ? sendInput.message : sendInput.message.text;
@@ -125,6 +135,7 @@ export const openCursorHarness = Effect.fn("CursorTest.openHarness")(function* (
     readonly model?: string;
     readonly modelSelection?: ModelSelection;
     readonly cwd?: string;
+    readonly readUsageLimits?: CursorAdapterOptions["readUsageLimits"];
     readonly environment?: Record<string, string>;
     readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
     readonly continuationRequests?: ReturnType<
@@ -151,6 +162,7 @@ export const openCursorHarness = Effect.fn("CursorTest.openHarness")(function* (
   let adapterEffect = makeCursorAdapter({
     instanceId,
     environment: { HOME: workspace, ...options.environment },
+    ...(options.readUsageLimits ? { readUsageLimits: options.readUsageLimits } : {}),
   }).pipe(
     Effect.provideService(CursorAgentSdk.CursorAgentSdkRunner, runner),
     Effect.provide(TestProviderHost.layer({ cwd: workspace })),
@@ -176,4 +188,28 @@ export const openCursorHarness = Effect.fn("CursorTest.openHarness")(function* (
     runtimePolicy,
   });
   return { workspace, instanceId, threadId, modelSelection, adapter, harness, thread };
+});
+
+/** Opens a new session on a stored thread, as T3 does after it released an idle one. */
+export const reopenCursorHarness = Effect.fn("CursorTest.reopenHarness")(function* (
+  previous: AdapterHarness.AdapterHarness,
+  stored: OrchestrationV2ProviderThread,
+) {
+  const harness = yield* AdapterHarness.open(
+    {
+      ...previous.adapter,
+      openSession: (input) =>
+        Effect.map(previous.adapter.openSession(input), (session) => ({
+          ...session,
+          ensureThread: () => session.resumeThread({ providerThread: stored }),
+        })),
+    },
+    {
+      threadId: previous.defaultThreadId,
+      providerSessionId: previous.session.providerSessionId,
+      modelSelection: previous.defaultModelSelection,
+      runtimePolicy: previous.defaultRuntimePolicy,
+    },
+  );
+  return { harness, thread: yield* harness.ensureThread() };
 });

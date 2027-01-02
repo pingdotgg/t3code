@@ -1,13 +1,12 @@
 import { msg } from "gt-i18n";
 import { translatableMessage } from "../errors/translatable.ts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationGetTurnDiffResult } from "@t3tools/contracts/checkpointDiff";
 import {
   ORCHESTRATION_V2_WS_METHODS,
-  type EnvironmentId,
-  type ThreadId,
   type OrchestrationV2ThreadLinkMetadata,
-  type OrchestrationGetTurnDiffResult,
   type OrchestrationV2GetTurnItemInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -17,8 +16,8 @@ import * as RequestResolver from "effect/RequestResolver";
 import * as Stream from "effect/Stream";
 import * as Struct from "effect/Struct";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import type { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import type * as HttpClient from "effect/http/HttpClient";
+import * as Atom from "effect/reactivity/Atom";
 
 import {
   applyCommandOutputFrame,
@@ -38,7 +37,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import * as ManagedRelayDpopSigner from "../relay/managedRelay.ts";
-import { yieldToHostTimer } from "../platform/hostYield.ts";
+import { yieldToHost } from "../platform/hostYield.ts";
 import {
   currentSession,
   EnvironmentRpcUnavailableError,
@@ -85,8 +84,8 @@ class ThreadLinkRequest extends Request.Class<
 // links again once instead of once per link.
 const threadLinkResolver = RequestResolver.makeWith<ThreadLinkRequest>({
   batchKey: ({ request }) => request.session,
-  // A reconnect starts the lookups over several microtasks. A timer waits for all of them.
-  delay: yieldToHostTimer,
+  // A reconnect starts the lookups over several microtasks. A host turn waits for all of them.
+  delay: yieldToHost,
   collectWhile: () => true,
   runAll: Effect.fnUntraced(function* (entries) {
     const { session, supervisor } = entries[0].request;

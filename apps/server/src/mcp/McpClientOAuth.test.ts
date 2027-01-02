@@ -4,12 +4,12 @@ import * as NodeHttp from "node:http";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -71,6 +71,7 @@ const oauthServer = (
               const resourceDocument = {
                 resource: `${base}/mcp`,
                 authorization_servers: [options.authorizationServer ?? issuer],
+                scopes_supported: ["mcp"],
               };
               if (path.startsWith("/.well-known/oauth-protected-resource")) {
                 return discovery === "challenge" ? json(404, {}) : json(200, resourceDocument);
@@ -96,6 +97,7 @@ const oauthServer = (
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
                   registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
+                  scopes_supported: ["mcp", "offline_access"],
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -176,6 +178,8 @@ it.effect("signs a server in, hands sessions its token and refreshes it before i
     const { authorizationUrl } = yield* oauth.start(server);
     const approved = new URL(authorizationUrl);
     assert.strictEqual(approved.searchParams.get("client_id"), "registered");
+    // Only the issuer lists offline access; without it an OpenID Connect issuer sends no refresh token.
+    assert.strictEqual(approved.searchParams.get("scope"), "mcp offline_access");
     const callback = new URL(approved.searchParams.get("redirect_uri")!);
     callback.searchParams.set("code", "c");
     callback.searchParams.set("state", approved.searchParams.get("state")!);

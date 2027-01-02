@@ -1,18 +1,23 @@
 import { errorDisplayMessage } from "./errors/translatable.ts";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import { SecretReference, type SecretProviderId } from "@t3tools/contracts/secretReference";
 import {
-  SecretReference,
   secretRequestPageUrl,
-  type OrchestrationV2TurnItem,
-  type SecretProviderId,
   type SecretRequestAnswerInput,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/secretRequest";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import type { ServerSettings } from "@t3tools/contracts/settings";
+import {
+  isSecretReference,
+  type SettingsSecretValue,
+} from "@t3tools/contracts/settingsSecretValue";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import {
   formatComposerContextHref,
   markdownLinkExclusionRanges,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
+import { textDirection, type TextDirection } from "@t3tools/shared/textDirection";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type Msg } from "gt-i18n";
@@ -51,6 +56,8 @@ export interface SecretRequestInput {
   /** Key in the card's values: the field name, or "" for a request without fields. */
   readonly key: string;
   readonly label: string;
+  /** Read from the agent's own words: "(optional)" would count towards the interface language. */
+  readonly labelDirection: TextDirection | undefined;
   readonly placeholder: string;
   /** Masked, with a toggle to show it. */
   readonly secret: boolean;
@@ -67,6 +74,7 @@ export function secretRequestInputs(
       {
         key: "",
         label: item.label,
+        labelDirection: textDirection(item.label),
         placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
         secret: true,
         optional: false,
@@ -78,6 +86,7 @@ export function secretRequestInputs(
     return {
       key: field.name,
       label: optional ? resolve(msg`${{ label: field.label }} (optional)`) : field.label,
+      labelDirection: textDirection(field.label),
       placeholder: field.placeholder ?? "",
       secret: field.secret !== false,
       optional,
@@ -151,6 +160,11 @@ function requestLink(url: string | undefined, links: ReturnType<typeof reasonLin
 
 export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason">) {
   return requestLink(item.url, item.url === undefined ? reasonLinks(item.reason) : []);
+}
+
+/** Every distinct link a reason shows, in order. */
+export function secretRequestReasonLinks(reason: string): ReadonlyArray<string> {
+  return [...new Set(reasonLinks(reason).map((link) => link.href))];
 }
 
 /** Match normalized destinations, but split at the original spelling in the reason. */
@@ -291,6 +305,117 @@ export function secretRequestReference(
     ? decoded.value
     : undefined;
 }
+
+/** Whether a setting on this environment can name a secret provider reference instead of a value. */
+export const supportsSecretReferences = (
+  config: Pick<ServerConfig, "featureFlags" | "secretReferences"> | null | undefined,
+): boolean => config?.featureFlags?.secretProviders === true && config.secretReferences === true;
+
+/** Sources a secret setting can pick; a saved reference whose provider is gone keeps its own entry. */
+export function settingSecretSources(
+  config: Pick<ServerConfig, "featureFlags" | "secretReferences" | "settings"> | null | undefined,
+  saved: string | SecretReference | undefined,
+  resolve: M = mSource,
+): ReadonlyArray<SecretRequestSource> {
+  const sources =
+    config && supportsSecretReferences(config)
+      ? configuredSecretSources(config.settings.secretProviders, resolve)
+      : [];
+  if (!isSecretReference(saved) || sources.some((source) => source.id === saved.provider)) {
+    return sources;
+  }
+  return [
+    ...sources,
+    {
+      id: saved.provider,
+      label: saved.provider,
+      isReference: () => true,
+      referencePlaceholder: "",
+      invalidReferenceMessage: resolve(msg("Enter a valid secret reference.")),
+    },
+  ];
+}
+
+/** A secret setting's form. A stored value never fills it: the client does not have one. */
+export interface SecretSettingDraft {
+  /** Null types the value in directly. */
+  readonly sourceId: SecretProviderId | null;
+  readonly text: string;
+}
+
+export const secretSettingDraft = (
+  saved: string | SecretReference | undefined,
+): SecretSettingDraft =>
+  isSecretReference(saved)
+    ? { sourceId: saved.provider, text: saved.reference }
+    : { sourceId: null, text: "" };
+
+/** Nothing was typed, so a stored value stays. Only spaces count as nothing. */
+export const isBlankSecretDraft = (draft: SecretSettingDraft): boolean =>
+  draft.sourceId === null && draft.text.trim() === "";
+
+/** What the draft saves, or undefined when its text is not the picked source's syntax. */
+export function secretSettingDraftValue(
+  draft: SecretSettingDraft,
+  sources: ReadonlyArray<SecretRequestSource>,
+): string | SecretReference | undefined {
+  if (draft.sourceId === null) return draft.text;
+  const source = sources.find((candidate) => candidate.id === draft.sourceId);
+  return source && secretRequestReference(source, draft.text);
+}
+
+interface SavedSecret {
+  readonly url: string;
+  readonly secret: SettingsSecretValue;
+}
+
+/** What a form sends for an entry's secret, which is bound to the entry's address. */
+export interface SecretForUrl {
+  readonly value: SettingsSecretValue;
+  /** A stored value is kept unless another is entered. */
+  readonly stored: boolean;
+  /** A secret is saved for another address, so it isn't sent to this one. */
+  readonly leftBehind: boolean;
+  /** `entered` is the saved reference, which the server would clear. */
+  readonly refused: boolean;
+}
+
+/**
+ * The secret to send when an entry is saved with `url`, given what was entered in its form. The
+ * server sends a saved secret only to the address it was saved for and clears it when that
+ * changes, so the form asks again instead of losing it silently.
+ */
+export function secretForUrl(
+  saved: SavedSecret | null,
+  url: string,
+  entered: SettingsSecretValue,
+): SecretForUrl {
+  const moved = saved !== null && saved.url !== url;
+  // A stored value arrives as a marker, and sending the marker back keeps it.
+  const kept = saved !== null && !moved && typeof saved.secret === "string" ? saved.secret : "";
+  return {
+    value: entered === "" ? kept : entered,
+    stored: kept !== "",
+    leftBehind: moved && saved.secret !== "",
+    refused:
+      moved &&
+      isSecretReference(entered) &&
+      isSecretReference(saved.secret) &&
+      entered.provider === saved.secret.provider &&
+      entered.reference === saved.secret.reference,
+  };
+}
+
+/**
+ * `secretForUrl` for a form that saves to several environments. It can't show the reference each
+ * one has, so entering nothing keeps that too.
+ */
+export const secretForUrlOrSaved = (
+  saved: SavedSecret | null,
+  url: string,
+  entered: SettingsSecretValue,
+): SecretForUrl =>
+  secretForUrl(saved, url, entered === "" && saved?.url === url ? saved.secret : entered);
 
 /** A card value by input key. Own keys only: a field may be named `constructor`. */
 export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
@@ -578,4 +703,39 @@ export function pastedSecretsInEdit(previous: string, next: string) {
   if (word(end - 1)) while (word(end)) end += 1;
   const paste = detectPastedSecrets(next.slice(start, end));
   return paste === null ? null : { start, end, ...paste };
+}
+
+/**
+ * The draft without any copy of a paste's keys, or null when one of them is not in it or is part
+ * of other text. `next` is the draft right after the paste; `text` is the draft now, which may
+ * have changed since.
+ */
+export function removePastedSecrets(
+  text: string,
+  next: string,
+  paste: NonNullable<ReturnType<typeof pastedSecretsInEdit>>,
+) {
+  // Whole tokens only: a key can be the start of a longer one.
+  const find = (draft: string, part: string, from = 0): number => {
+    const index = draft.indexOf(part, from);
+    const joined = [index, index + part.length].some((edge) =>
+      /\S{2}/.test(draft.slice(Math.max(0, edge - 1), edge + 1)),
+    );
+    return index >= 0 && joined ? find(draft, part, index + 1) : index;
+  };
+  const parts = paste.secrets.map((secret) => [secret.text.trim(), secret.value]);
+  // Checked before anything comes out: a longer key must not stand in for a deleted one.
+  if (!parts.every((own) => own.some((part) => find(text, part) >= 0))) return null;
+  const pasted = next.slice(paste.start, paste.end);
+  const at = text === next ? paste.start : find(text, pasted);
+  let caret = at < 0 ? -1 : at + paste.text.length;
+  let rest = at < 0 ? text : text.slice(0, at) + paste.text + text.slice(at + pasted.length);
+  for (const part of parts.flat()) {
+    for (let index = find(rest, part); index >= 0; index = find(rest, part)) {
+      rest = rest.slice(0, index) + rest.slice(index + part.length);
+      if (caret < 0) caret = index;
+      else if (caret > index) caret = Math.max(index, caret - part.length);
+    }
+  }
+  return paste.secrets.some((secret) => rest.includes(secret.value)) ? null : { text: rest, caret };
 }

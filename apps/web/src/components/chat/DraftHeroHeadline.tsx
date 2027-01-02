@@ -2,13 +2,10 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
-import {
-  resolveEnvironmentMachineKind,
-  type EnvironmentId,
-  type EnvironmentMachineKind,
-  type ResolvedKeybindingsConfig,
-  type ScopedProjectRef,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { EnvironmentMachineKind, ScopedProjectRef } from "@t3tools/contracts/environment";
+import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { T, useGT, Var } from "gt-react";
@@ -43,7 +40,7 @@ import {
 } from "~/sidebarProjectGrouping";
 import { useProjects } from "~/state/entities";
 import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
-import { ProjectEnvironmentBadge } from "../ProjectEnvironmentBadge";
+import { ProjectEnvironmentBadge, ProjectOfflineLabel } from "../ProjectEnvironmentBadge";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { isProjectPinShortcut, ProjectPinButton } from "../ProjectPinButton";
 import { useSortedProjectGroups } from "../CommandPaletteLookups";
@@ -246,6 +243,7 @@ export function DraftHeroHeadline({
       <TriageDraftHero
         machineLabel={environment?.label ?? null}
         serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
+        connected={environment?.connection.phase === "connected"}
       />
     );
   }
@@ -459,7 +457,7 @@ function DraftHeroProjectPicker({
             if (group && canPinProjectGroup(group) && isProjectPinShortcut(event, keybindings)) {
               event.preventDefault();
               event.stopPropagation();
-              toggleProjectGroupPin(group);
+              if (!event.repeat) toggleProjectGroupPin(group);
             }
           }}
         />
@@ -497,6 +495,7 @@ function DraftHeroProjectPicker({
                 <SharedTooltipTrigger
                   render={<span className="min-w-0 flex-1 text-sm" />}
                   label={label}
+                  clickThrough
                 >
                   <DraftProjectName value={label} />
                 </SharedTooltipTrigger>
@@ -508,6 +507,7 @@ function DraftHeroProjectPicker({
                     onToggle={() => toggleProjectGroupPin(entry.group)}
                   />
                 ) : null}
+                {entry?.group.offline ? <ProjectOfflineLabel /> : null}
                 {entry && showProjectEnvironments ? (
                   <ProjectEnvironmentBadge
                     group={entry.group}

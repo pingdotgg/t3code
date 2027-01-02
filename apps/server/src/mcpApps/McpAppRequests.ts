@@ -1,3 +1,4 @@
+import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
   McpAppRequestError,
   type McpAppCallToolInput,
@@ -7,10 +8,8 @@ import {
   type McpAppToolInfo,
   type McpAppToolInfoInput,
   type McpAppUpdateModelContextInput,
-  type OrchestrationV2AppThread,
-  type ThreadId,
-  type TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/mcpApps";
+import type { OrchestrationV2AppThread } from "@t3tools/contracts/orchestrationV2";
 import { mcpAppToolCallableByApp, type McpAppReference } from "@t3tools/shared/mcpApp";
 import { mcpAppFromToolItem } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
@@ -80,7 +79,7 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
     const app: McpAppReference | undefined =
       item?.type === "dynamic_tool" ? mcpAppFromToolItem(item) : undefined;
-    if (item === null || app === undefined || item.providerThreadId === null) {
+    if (item === null || app === undefined || item.providerThreadId == null) {
       return yield* fail(input.threadId, "not-an-app");
     }
     return { app, providerThreadId: item.providerThreadId };
@@ -92,7 +91,9 @@ const make = Effect.gen(function* () {
   }) {
     const { app, providerThreadId } = yield* resolveApp(input);
     const projection = yield* threadManagement
-      .getThreadRecords(input.threadId, ["providerThreads"])
+      .getThreadRecords(input.threadId, ["providerThreads"], {
+        providerThreadIds: [providerThreadId],
+      })
       .pipe(Effect.mapError((cause) => fail(input.threadId, "request-failed", cause)));
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === providerThreadId,

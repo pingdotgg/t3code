@@ -1,12 +1,12 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
-  type EnvironmentId,
+  UsageSummary,
   type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
-  UsageSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/usage";
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 
@@ -128,6 +128,40 @@ describe("mergeUsage", () => {
     expect(merged.sessions).toBe(1);
     expect(merged.duplicateSources).toHaveLength(1);
     expect(merged.contributingEnvironments).toEqual(["env-a"]);
+  });
+
+  it("counts a shared account once without listing it as a shared directory", () => {
+    const account = {
+      provider: "cursor" as const,
+      hostId: "cursor.com",
+      homePath: "cursor-account:0123abcd",
+      volumeId: "0123abcd",
+    };
+    const unreadAccount = {
+      provider: "cursor" as const,
+      hostId: "mac",
+      homePath: "cursor-account",
+    };
+    const directory = {
+      provider: "claude" as const,
+      hostId: "mac",
+      homePath: "/home/theo/.claude",
+    };
+    const usage = () =>
+      summary(
+        [
+          bucket({ provider: "cursor", sourcePath: account.homePath, costUsd: 3 }),
+          bucket({ sourcePath: directory.homePath }),
+        ],
+        [account, unreadAccount, directory],
+      );
+    const merged = mergeUsage(
+      [environment("env-a", usage()), environment("env-b", usage())],
+      USAGE_CONTRACT_VERSION,
+    );
+
+    expect(merged.costUsd).toBe(13);
+    expect(merged.duplicateSources).toEqual(["env-b: /home/theo/.claude"]);
   });
 
   it("drops only the duplicated provider, keeping the environment's other one", () => {

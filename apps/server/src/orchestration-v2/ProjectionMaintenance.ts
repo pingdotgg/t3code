@@ -1,4 +1,4 @@
-import type { ThreadId } from "@t3tools/contracts";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -13,6 +13,7 @@ import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
+import { isMissingIndexEntry } from "../persistence/Sqlite.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { expiredOutputMark, makeStepRetention, shownThreads } from "./StepRetention.ts";
 
@@ -87,7 +88,6 @@ export const DELETED_THREAD_TITLE = "Deleted thread";
 // provider turns, run attempts, context transfers) stays with it. Storage cleanup removes the
 // checkpoint rows itself, once the refs they name are gone.
 export const DELETED_THREAD_CONTENT_TABLES = [
-  "orchestration_v2_turn_item_positions",
   "orchestration_v2_projection_turn_items",
   "orchestration_v2_projection_messages",
   "orchestration_v2_projection_nodes",
@@ -111,6 +111,16 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
   ProjectionMaintenanceV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+
+    // Database recovery can leave blank payloads, and one malformed read fails the whole statement.
+    // Only CASE guarantees that json_valid is checked first.
+    const promptSequence = sql`CASE WHEN json_valid(payload_json) THEN
+      CASE WHEN json_type(payload_json, '$.promptSequence') = 'integer'
+        THEN json_extract(payload_json, '$.promptSequence') END
+    END`;
+    const isRunning = sql`(
+      CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.status') END
+    ) IS 'running'`;
 
     const writeMetadata = (name: string, sequence: number, at: DateTime.Utc) => sql`
       INSERT INTO orchestration_v2_projection_metadata (
@@ -137,12 +147,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       for (let cursor = afterSequence; cursor < throughSequence;) {
         const windowEnd = Math.min(cursor + REFERENCE_SCAN_WINDOW, throughSequence);
         const rows = yield* sql<{ readonly prompt_sequence: number }>`
-          SELECT json_extract(payload_json, '$.promptSequence') AS prompt_sequence
+          SELECT ${promptSequence} AS prompt_sequence
           FROM orchestration_events
           WHERE sequence > ${cursor}
             AND sequence <= ${windowEnd}
             AND event_type IN ('subagent.updated', 'turn-item.updated')
-            AND json_type(payload_json, '$.promptSequence') = 'integer'
+            AND ${promptSequence} IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
         for (const row of rows) referenced.add(row.prompt_sequence);
         cursor = windowEnd;
@@ -150,6 +160,55 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       }
       return referenced;
     });
+
+    // One row missing from an index fails the whole page, so delete such a page row by row and keep
+    // that row. Repairing the index here would hold the writer for minutes on a large database.
+    // Pass sequences newest first: a kept row adds the older anchor it borrows from to `referenced`.
+    const deleteEvents = Effect.fnUntraced(function* (
+      sequences: ReadonlyArray<number>,
+      referenced: Set<number>,
+    ) {
+      const obsolete = sequences.filter((sequence) => !referenced.has(sequence));
+      if (obsolete.length === 0) return 0;
+      // The failed statement may already have changed other indexes, so each attempt rolls back.
+      const remove = (batch: ReadonlyArray<number>) =>
+        sql
+          .withTransaction(sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(batch)}`)
+          .pipe(Effect.as(batch.length));
+      const removeEach = Effect.gen(function* () {
+        let deleted = 0;
+        for (const sequence of obsolete) {
+          if (referenced.has(sequence)) continue;
+          deleted += yield* remove([sequence]).pipe(
+            Effect.catchIf(isMissingIndexEntry, () =>
+              sql<{ readonly prompt_sequence: number | null }>`
+                SELECT ${promptSequence} AS prompt_sequence
+                FROM orchestration_events WHERE sequence = ${sequence}
+              `.pipe(
+                Effect.map(([row]) => {
+                  if (row && row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
+                  return 0;
+                }),
+              ),
+            ),
+          );
+        }
+        yield* Effect.logWarning(
+          "Kept history events that a damaged database index cannot delete.",
+          { keptEventCount: obsolete.length - deleted },
+        );
+        return deleted;
+      });
+      return yield* remove(obsolete).pipe(Effect.catchIf(isMissingIndexEntry, () => removeEach));
+    });
+
+    // Each offline phase is one transaction, so retrying only the failed one keeps earlier counts.
+    const repairIndexesOnce = <A, E, R>(phase: Effect.Effect<A, E, R>) =>
+      phase.pipe(
+        Effect.catchIf(isMissingIndexEntry, () =>
+          sql`REINDEX orchestration_events`.pipe(Effect.andThen(phase)),
+        ),
+      );
 
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
@@ -168,7 +227,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           : sql`
               SELECT aggregate_kind, stream_id, sequence, 1 FROM (
                 SELECT aggregate_kind, stream_id, sequence FROM orchestration_events
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             `;
@@ -186,13 +245,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind = heads.aggregate_kind AND stream_id < heads.stream_id
-                ORDER BY stream_id DESC, sequence DESC
+                ORDER BY stream_id DESC, stream_version DESC
                 LIMIT 1
               ),
               (
                 SELECT sequence FROM orchestration_events
                 WHERE aggregate_kind < heads.aggregate_kind
-                ORDER BY aggregate_kind DESC, stream_id DESC, sequence DESC
+                ORDER BY aggregate_kind DESC, stream_id DESC, stream_version DESC
                 LIMIT 1
               )
             )
@@ -204,8 +263,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             CASE
               WHEN event.sequence <= ${throughSequence}
                 AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-                AND json_type(event.payload_json, '$.promptSequence') = 'integer'
-              THEN json_extract(event.payload_json, '$.promptSequence')
+              THEN ${promptSequence}
             END AS prompt_sequence
           FROM heads
           JOIN orchestration_events AS event ON event.sequence = heads.sequence
@@ -232,10 +290,10 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN event.event_type = 'thread.created' THEN 0
               -- Codex usage history reads the selection a run attempt started with.
               WHEN event.event_type = 'run.updated'
-                AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
+                AND ${isRunning} THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
-              WHEN event.sequence = (
-                SELECT MAX(newer.sequence) FROM orchestration_events AS newer
+              WHEN event.stream_version = (
+                SELECT MAX(newer.stream_version) FROM orchestration_events AS newer
                 WHERE newer.aggregate_kind = event.aggregate_kind
                   AND newer.stream_id = event.stream_id
               ) THEN 0
@@ -262,8 +320,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                   sequence,
                   CASE
                     WHEN event_type IN ('subagent.updated', 'turn-item.updated')
-                      AND json_type(payload_json, '$.promptSequence') = 'integer'
-                    THEN json_extract(payload_json, '$.promptSequence')
+                    THEN ${promptSequence}
                   END AS prompt_sequence
                 FROM orchestration_events
                 WHERE sequence > ${referencesThrough}
@@ -272,10 +329,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 if (row.prompt_sequence !== null) referenced.add(row.prompt_sequence);
                 referencesThrough = Math.max(referencesThrough, row.sequence);
               }
-              const obsolete = candidates.filter((sequence) => !referenced.has(sequence));
-              if (obsolete.length === 0) return 0;
-              yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-              return obsolete.length;
+              return yield* deleteEvents(candidates, referenced);
             }),
           );
           yield* Effect.yieldNow;
@@ -314,21 +368,21 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT json_extract(event.payload_json, '$.promptSequence')
+              SELECT ${promptSequence}
               FROM _prune_stream_heads AS heads
               JOIN orchestration_events AS event ON event.sequence = heads.sequence
               WHERE heads.sequence <= ${throughSequence}
                 AND event.event_type IN ('subagent.updated', 'turn-item.updated')
-                AND json_type(event.payload_json, '$.promptSequence') = 'integer'
+                AND ${promptSequence} IS NOT NULL
             `;
             yield* sql`
               INSERT OR IGNORE INTO _prune_keep_sequences (sequence)
-              SELECT json_extract(payload_json, '$.promptSequence')
+              SELECT ${promptSequence}
               FROM orchestration_events
               WHERE sequence > ${throughSequence}
                 AND sequence <= ${head}
                 AND event_type IN ('subagent.updated', 'turn-item.updated')
-                AND json_type(payload_json, '$.promptSequence') = 'integer'
+                AND ${promptSequence} IS NOT NULL
             `;
             yield* sql`
               DELETE FROM orchestration_events
@@ -337,7 +391,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND event_type <> 'thread.created'
                 AND NOT (
                   event_type = 'run.updated'
-                  AND json_extract(payload_json, '$.status') = 'running'
+                  AND ${isRunning}
                 )
                 AND NOT EXISTS (
                   SELECT 1 FROM _prune_keep_sequences AS keep
@@ -386,8 +440,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const obsolete = rows.filter((row) => row.imported === 1).map((row) => row.sequence);
         yield* Effect.yieldNow;
         if (obsolete.length > 0) {
-          yield* sql`DELETE FROM orchestration_events WHERE sequence IN ${sql.in(obsolete)}`;
-          deletedEventCount += obsolete.length;
+          deletedEventCount += yield* deleteEvents(obsolete, new Set());
           yield* Effect.yieldNow;
         }
         yield* betweenPages;
@@ -502,17 +555,21 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             sql`
               SELECT ${deletedThreadId}
               UNION
-              SELECT json_extract(fork.payload_json, '$.forkedFrom.threadId')
+              SELECT CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.threadId') END
               FROM candidate
               JOIN orchestration_v2_projection_threads AS fork
                 ON fork.thread_id = candidate.thread_id
-              WHERE json_extract(fork.payload_json, '$.forkedFrom.type') = 'run'
+              WHERE (CASE WHEN json_valid(fork.payload_json)
+                THEN json_extract(fork.payload_json, '$.forkedFrom.type') END) = 'run'
             `
       })
       SELECT thread.thread_id
       FROM candidate
       JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = candidate.thread_id
       WHERE thread.deleted_at IS NOT NULL
+        -- A damaged thread row has no valid tombstone to leave, so its thread stays as it is.
+        AND json_valid(thread.payload_json)
         AND thread.thread_id NOT IN (SELECT thread_id FROM shown WHERE thread_id IS NOT NULL)
         -- Earlier effects still read the thread; a later purge or sweep takes it.
         AND NOT EXISTS (
@@ -544,9 +601,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               AND aggregate_kind = 'thread'
               AND stream_id = thread.thread_id
               AND event_type IN ('thread.created', 'thread.deleted')
-              AND json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE}
+              AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.title') IS NOT ${DELETED_THREAD_TITLE} END
           )`,
-                sql`json_type(thread.payload_json, '$.guestShare') IS NOT NULL`,
+                sql`(CASE WHEN json_valid(thread.payload_json)
+                  THEN json_type(thread.payload_json, '$.guestShare') END) IS NOT NULL`,
                 // An interrupted pass leaves events the purge does not keep.
                 sql`EXISTS (
                   SELECT 1 FROM orchestration_events
@@ -557,7 +616,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                     AND event_type NOT IN ('thread.created', 'thread.deleted')
                     AND NOT (
                       event_type = 'run.updated'
-                      AND json_extract(payload_json, '$.status') = 'running'
+                      AND ${isRunning}
                     )
                 )`,
                 // The purge deletes settled requests and clears a failed one's error.
@@ -618,6 +677,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             AND aggregate_kind = 'thread'
             AND stream_id = ${threadId}
             AND event_type IN ('thread.created', 'thread.deleted')
+            AND json_valid(payload_json)
             AND ${stillDeleted}
         `;
         // The head row only holds the stream's position, so any other head becomes the tombstone.
@@ -633,7 +693,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             )
             AND event_type NOT IN ('thread.created', 'thread.deleted')
             AND NOT (
-              event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+              event_type = 'run.updated' AND ${isRunning}
             )
             AND ${stillDeleted}
         `;
@@ -648,31 +708,41 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           `);
         }
         // Keep only what the pruner keeps for any stream: replay still delivers the deletion.
-        yield* drain(sql`
-          DELETE FROM orchestration_events
-          WHERE sequence IN (
-            SELECT sequence FROM orchestration_events
-              INDEXED BY idx_orchestration_events_agent_stream_sequence
-            WHERE application_event_version = 2
-              AND aggregate_kind = 'thread'
-              AND stream_id = ${threadId}
-              AND event_type NOT IN ('thread.created', 'thread.deleted')
-              AND NOT (
-                event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
-              )
-              AND sequence < (
-                SELECT MAX(sequence) FROM orchestration_events
+        const referenced = new Set<number>();
+        for (let cursor = Number.MAX_SAFE_INTEGER; ;) {
+          const page = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const rows = yield* sql<{ readonly sequence: number }>`
+                SELECT sequence FROM orchestration_events
+                  INDEXED BY idx_orchestration_events_agent_stream_sequence
                 WHERE application_event_version = 2
                   AND aggregate_kind = 'thread'
                   AND stream_id = ${threadId}
-              )
-            -- Newest first: a row borrowing its prompt goes before the anchor it borrows from.
-            ORDER BY sequence DESC
-            LIMIT ${PURGE_BATCH_SIZE}
-          )
-            AND ${stillDeleted}
-          RETURNING 1 AS purged
-        `);
+                  AND event_type NOT IN ('thread.created', 'thread.deleted')
+                  AND NOT (
+                    event_type = 'run.updated' AND ${isRunning}
+                  )
+                  AND sequence < ${cursor}
+                  AND sequence < (
+                    SELECT MAX(sequence) FROM orchestration_events
+                    WHERE application_event_version = 2
+                      AND aggregate_kind = 'thread'
+                      AND stream_id = ${threadId}
+                  )
+                  AND ${stillDeleted}
+                ORDER BY sequence DESC
+                LIMIT ${PURGE_BATCH_SIZE}
+              `;
+              const sequences = rows.map((row) => row.sequence);
+              return { sequences, deleted: yield* deleteEvents(sequences, referenced) };
+            }),
+          );
+          purged += page.deleted;
+          yield* Effect.yieldNow;
+          yield* betweenPages;
+          if (page.sequences.length < PURGE_BATCH_SIZE) break;
+          cursor = page.sequences.at(-1) ?? 0;
+        }
         // Settled requests can hold answers, feedback, and titles. A failed one stays as the
         // marker that keeps a deleted thread's worktree, so only its text goes.
         yield* sql`
@@ -683,6 +753,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         yield* sql`
           UPDATE orchestration_v2_effect_outbox
           SET payload_json = CASE
+            WHEN NOT json_valid(payload_json) THEN payload_json
             WHEN json_type(payload_json, '$.title') = 'text'
               THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
             ELSE json_remove(payload_json, '$.feedback', '$.answers')
@@ -736,6 +807,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
                 AND event_type IN ('thread.created', 'thread.deleted')
+                AND json_valid(payload_json)
             `;
             yield* sql`
               UPDATE orchestration_events
@@ -748,7 +820,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 )
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
-                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                  event_type = 'run.updated' AND ${isRunning}
                 )
             `;
             for (const table of DELETED_THREAD_CONTENT_TABLES) {
@@ -762,7 +834,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 AND stream_id = ${threadId}
                 AND event_type NOT IN ('thread.created', 'thread.deleted')
                 AND NOT (
-                  event_type = 'run.updated' AND json_extract(payload_json, '$.status') = 'running'
+                  event_type = 'run.updated' AND ${isRunning}
                 )
                 AND sequence < (
                   SELECT MAX(sequence) FROM orchestration_events
@@ -779,6 +851,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             yield* sql`
               UPDATE orchestration_v2_effect_outbox
               SET payload_json = CASE
+                WHEN NOT json_valid(payload_json) THEN payload_json
                 WHEN json_type(payload_json, '$.title') = 'text'
                   THEN json_set(payload_json, '$.title', ${DELETED_THREAD_TITLE})
                 ELSE json_remove(payload_json, '$.feedback', '$.answers')
@@ -831,12 +904,11 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           SELECT projection_name, last_sequence, updated_at
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
-            'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
+            ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
             ${LEGACY_RECEIPTS_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
-        const projected = read("thread-projections")?.last_sequence ?? 0;
         const mark = read(EVENT_LOG_PRUNE_MARK);
         const prunedThrough = read(EVENT_LOG_PRUNED_THROUGH)?.last_sequence ?? 0;
         // Fixed bounds: foreground commits during the pass wait for the next one.
@@ -853,13 +925,13 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           DateTime.toEpochMillis(now) - Date.parse(mark.updated_at) >=
             Duration.toMillis(RETAINED_EVENT_HISTORY);
         if (mark !== undefined && markIsDue) {
-          const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+          const throughSequence = Math.max(mark.last_sequence, prunedThrough);
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
           deletedEventCount += offline
-            ? yield* pruneEventsOffline(throughSequence, head)
+            ? yield* repairIndexesOnce(pruneEventsOffline(throughSequence, head))
             : yield* pruneEvents(throughSequence, head, betweenPages);
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
@@ -867,14 +939,14 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         // Catches threads deleted before purging existed, and any purge a crash interrupted.
         // It runs first so the legacy prune below takes the v1 events of threads it marks.
         const purgedRowCount = offline
-          ? yield* purgeThreadsOffline()
+          ? yield* repairIndexesOnce(purgeThreadsOffline())
           : yield* purgeThreads(undefined, betweenPages);
 
         const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const legacyReceiptsThrough = read(LEGACY_RECEIPTS_THROUGH)?.last_sequence;
         const throughReceiptRowId = Math.min(receiptRowId, legacyReceiptsThrough ?? receiptRowId);
         const legacy = offline
-          ? yield* pruneImportedLegacyHistoryOffline(head, throughReceiptRowId)
+          ? yield* repairIndexesOnce(pruneImportedLegacyHistoryOffline(head, throughReceiptRowId))
           : yield* pruneImportedLegacyHistory(head, throughReceiptRowId, betweenPages);
         deletedEventCount += legacy.deletedEventCount;
         if (legacy.legacyReceiptsThrough !== legacyReceiptsThrough) {

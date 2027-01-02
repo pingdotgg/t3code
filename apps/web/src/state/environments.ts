@@ -5,9 +5,10 @@ import {
   type EnvironmentPresentation as BaseEnvironmentPresentation,
 } from "@t3tools/client-runtime/connection";
 import { Discovery } from "@t3tools/client-runtime/relay";
-import { resolveEnvironmentMachineKind, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import * as Option from "effect/Option";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
@@ -20,8 +21,10 @@ import {
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
 import {
+  environmentsWithInstanceBadgeAtom,
   providerUpdateCandidatesByEnvironmentAtom,
   providersByEnvironmentIgnoringCheckedAtAtom,
+  uncheckedProvidersByEnvironmentAtom,
 } from "./server";
 import { usePreparedConnection } from "./session";
 
@@ -72,9 +75,18 @@ export function useEnvironmentProvidersIgnoringCheckedAt() {
   return useAtomValue(providersByEnvironmentIgnoringCheckedAtAtom);
 }
 
+export function useEnvironmentsWithInstanceBadge() {
+  return useAtomValue(environmentsWithInstanceBadgeAtom);
+}
+
 /** One-click provider update targets per environment, ignoring checkedAt-only refreshes. */
 export function useProviderUpdateCandidates() {
   return useAtomValue(providerUpdateCandidatesByEnvironmentAtom);
+}
+
+/** Providers T3 Code could update, by environment, whose latest version it could not look up. */
+export function useUncheckedProviders() {
+  return useAtomValue(uncheckedProvidersByEnvironmentAtom);
 }
 
 export function readEnvironmentProviders(environmentId: EnvironmentId) {

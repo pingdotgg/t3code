@@ -1,15 +1,23 @@
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
+import type { AssetResource } from "@t3tools/contracts/assets";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { useRoute } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { platformFetch } from "../../platform/globals.ts";
-import { openUrl, randomUUID, t3Platform } from "../../platform/native.ts";
+import {
+  notifyClipboardWriteStart,
+  openUrl,
+  randomUUID,
+  subscribeClipboardWriteStart,
+  t3Platform,
+} from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
 import { Button } from "../../ui/Button.tsx";
@@ -216,7 +224,6 @@ export interface UrlMediaInfo {
 
 const SHARE_FILE_MAX_BYTES = 50 * 1024 * 1024;
 const SAVED_TOAST_MS = 2_500;
-let savedToastTimer: ReturnType<typeof setTimeout> | undefined;
 let androidShareSequence = 0;
 
 const SHARE_EXTENSION_BY_MIME_TYPE: Readonly<Record<string, string>> = {
@@ -284,16 +291,13 @@ export async function saveMediaUrlToLibrary(
     );
     impactHaptic();
     if (Platform.OS === "ios") {
-      clearTimeout(savedToastTimer);
       const dismiss = showToast({
         message: resolve(msg("Saved to Photos")),
         actionTitle: "",
         onAction: () => {},
-        onDismiss: () => {
-          clearTimeout(savedToastTimer);
-        },
+        onDismiss: () => {},
       });
-      savedToastTimer = setTimeout(dismiss, SAVED_TOAST_MS);
+      setTimeout(dismiss, SAVED_TOAST_MS);
     }
     return true;
   } catch (error: unknown) {
@@ -410,8 +414,31 @@ export async function shareMediaUrl(
   }
 }
 
+async function copyVideoFrame(player: NativeVideoPlayerView, resolve: MessageResolver) {
+  notifyClipboardWriteStart();
+  let superseded = false;
+  const unsubscribe = subscribeClipboardWriteStart(() => {
+    superseded = true;
+    unsubscribe();
+    player.cancelVideoFrameCopy();
+  });
+  try {
+    await player.copyVideoFrame();
+    if (!superseded) impactHaptic();
+  } catch {
+    if (!superseded) alert(resolve(msg("Could not copy video frame")), resolve(msg("Try again.")));
+  } finally {
+    unsubscribe();
+  }
+}
+
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
-export function urlMenuItems(url: string | null, resolve: MessageResolver, media?: UrlMediaInfo) {
+export function urlMenuItems(
+  url: string | null,
+  resolve: MessageResolver,
+  media?: UrlMediaInfo,
+  player?: NativeVideoPlayerView | null,
+) {
   if (url === null) return [];
   const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
   const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
@@ -431,6 +458,18 @@ export function urlMenuItems(url: string | null, resolve: MessageResolver, media
         ]
       : [];
   return [
+    ...(player
+      ? [
+          {
+            id: "copy-video-frame",
+            title: resolve(msg("Copy video frame")),
+            icon: "doc.on.doc",
+            onPress: () => {
+              void copyVideoFrame(player, resolve);
+            },
+          },
+        ]
+      : []),
     ...saveItem,
     {
       id: "share",
@@ -504,11 +543,14 @@ export function MediaMenu(props: {
   readonly url: string;
   readonly media: UrlMediaInfo;
   readonly children: ReactNode;
+  readonly player?: NativeVideoPlayerView | null;
+  readonly fill?: boolean;
 }) {
   const m = useMessages();
-  const actions = () => urlMenuItems(props.url, m, props.media);
+  const actions = () => urlMenuItems(props.url, m, props.media, props.player);
   return (
     <ContextMenu
+      layout={props.fill ? { flex: 1 } : undefined}
       items={() =>
         actions().map((action) => ({
           id: action.id,
@@ -527,14 +569,26 @@ export function MediaMenu(props: {
   );
 }
 
+// A modal's first screen gets no back button from Android's bar.
+function useCloseAction() {
+  const navigation = useNavigation();
+  const m = useMessages();
+  return {
+    items: [{ id: "close", title: m(msg("Close")), systemImage: "xmark" }],
+    onSelect: () => navigation.goBack(),
+  };
+}
+
 function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
   const theme = useTheme();
   const m = useMessages();
+  const close = useCloseAction();
   const { url } = params;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: params.title }}
+        actions={close}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(url, m, {
@@ -571,6 +625,7 @@ function GalleryPreview(props: {
   const m = useMessages();
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
+  const close = useCloseAction();
   const clampedInitial = Math.max(0, Math.min(props.items.length - 1, props.initialIndex));
   const [page, setPage] = useState(clampedInitial);
   const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
@@ -607,6 +662,7 @@ function GalleryPreview(props: {
           text: currentItem?.title ?? m(msg("Image")),
           ...(subtitle === undefined ? {} : { subtitle }),
         }}
+        actions={close}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(

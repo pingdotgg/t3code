@@ -1,19 +1,19 @@
+import type { EnvironmentId, ThreadId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type {
-  EnvironmentId,
-  ModelSelection,
-  ScopedThreadRef,
-  ThreadId,
   OrchestrationV2ThreadProjection,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2UserInputQuestion,
+} from "@t3tools/contracts/orchestrationV2";
+import type {
   ProviderApprovalFullAccessOverride,
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
   ProviderApprovalDecision,
   ProviderRequestKind,
-  RuntimeRequestId,
-} from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
+} from "@t3tools/contracts/providerPolicy";
+import * as Atom from "effect/reactivity/Atom";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
   getProjectionArrayReplacementIndex,
@@ -55,6 +55,17 @@ export async function declinePendingApprovals(
     if ((await respond(approval.requestId, "decline"))?._tag !== "Success") return false;
   }
   return true;
+}
+
+/**
+ * True when an approval arrived after a send was asked for, such as while dictation was being
+ * transcribed. Sending would decline a request the user never saw, so the draft stays unsent.
+ */
+export function hasNewApproval(
+  atSend: ReadonlyArray<Pick<ThreadPendingApproval, "requestId">>,
+  now: ReadonlyArray<Pick<ThreadPendingApproval, "requestId">>,
+): boolean {
+  return now.some((approval) => !atSend.some((seen) => seen.requestId === approval.requestId));
 }
 
 export interface ThreadPendingApproval {

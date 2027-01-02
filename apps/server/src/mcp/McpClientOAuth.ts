@@ -1,7 +1,7 @@
 // T3 Code signs agents' MCP servers in itself and keeps the tokens in its secret store.
 // Only the MCP gateway reads them, to add them to the upstream request; they never reach
 // provider config, logs, transcripts or tool output.
-import type { ResolvedMcpServer } from "@t3tools/contracts";
+import type { ResolvedMcpServer } from "@t3tools/contracts/agentTools";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -10,7 +10,9 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Base64Url from "effect/encoding/Base64Url";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -113,6 +115,8 @@ const TERMINAL_OAUTH_ERRORS: ReadonlySet<string> = new Set(["invalid_grant"]);
 const REQUEST_TIMEOUT = "15 seconds";
 
 const stringOf = (value: unknown) => (typeof value === "string" ? value : undefined);
+const strings = (value: unknown): ReadonlyArray<string> =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
 /** The body as text, or undefined once it passes `MAX_RESPONSE_BYTES`; it is read no further. */
 const readCapped = <E>(body: Stream.Stream<Uint8Array, E>) =>
@@ -220,7 +224,14 @@ function discoveryFrom(
   const authorizationEndpoint = endpoint(authServer?.authorization_endpoint);
   const tokenEndpoint = endpoint(authServer?.token_endpoint);
   if (authorizationEndpoint === undefined || tokenEndpoint === undefined) return null;
-  const scopes = protectedResource?.scopes_supported;
+  const scopes = strings(protectedResource?.scopes_supported);
+  // A resource leaves `offline_access` out of its own scopes (it isn't one of its permissions),
+  // yet an OpenID Connect issuer gives a refresh token only to a sign-in that asks for it. Added
+  // only next to scopes already asked for: sent alone, it would replace the issuer's defaults.
+  const offlineAccess =
+    scopes.length > 0 &&
+    !scopes.includes("offline_access") &&
+    strings(authServer?.scopes_supported).includes("offline_access");
   const methods = authServer?.token_endpoint_auth_methods_supported;
   return {
     issuer,
@@ -229,9 +240,7 @@ function discoveryFrom(
     // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
     // sends no secret, and any secret it issues is the issuer's own.
     registrationEndpoint: endpoint(authServer?.registration_endpoint),
-    scopes: Array.isArray(scopes)
-      ? scopes.filter((scope): scope is string => typeof scope === "string")
-      : [],
+    scopes: offlineAccess ? [...scopes, "offline_access"] : scopes,
     // RFC 8414 §2: without the list, the server takes `client_secret_basic`.
     basicAuthOnly:
       methods === undefined ||

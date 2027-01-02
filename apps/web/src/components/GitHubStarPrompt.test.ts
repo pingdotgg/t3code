@@ -1,16 +1,20 @@
 import {
   AuthOrchestrationReadScope,
   AuthSettingsWriteScope,
-  DEFAULT_CLIENT_SETTINGS,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
   type AuthEnvironmentScope,
   type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   type ClientSettings,
   type ServerSettings,
   type ServerSettingsPatch,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/settings";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import type { toastManager } from "./ui/toast";
@@ -30,7 +34,6 @@ const {
   toastCallbacks,
   openExternal,
   sourceControlCommands,
-  serverCommands,
   starred,
   page,
   registryState,
@@ -43,7 +46,6 @@ const {
   toastCallbacks: new Map<string, (() => void) | undefined>(),
   openExternal: vi.fn(async (_url: string) => {}),
   sourceControlCommands: { checkStarred: Symbol("checkStarred"), star: Symbol("star") },
-  serverCommands: { updateSettings: Symbol("updateSettings") },
   starred: {
     value: false,
     failed: false,
@@ -143,11 +145,22 @@ vi.mock("../connection/catalog", () => ({
 vi.mock("../state/server", () => ({
   serverEnvironment: {
     settingsValueAtom: (environmentId: EnvironmentId) => getSettingsAtom(environmentId),
-    updateSettings: serverCommands.updateSettings,
+  },
+}));
+vi.mock("../state/settingsWriter", () => ({
+  saveEnvironmentSettings: async (environmentId: EnvironmentId, patch: ServerSettingsPatch) => {
+    serverUpdateCalls.push({ environmentId, patch });
+    const env = registryState.envs.get(environmentId);
+    if (!env || env.settings === null) return { _tag: "Failure" };
+    // An older server accepts the patch and drops the field it does not know.
+    if (env.legacyServer) return { _tag: "Success", value: env.settings };
+    env.settings = { ...env.settings, ...patch } as ServerSettings;
+    registryState.registry!.set(getSettingsAtom(environmentId), env.settings);
+    return { _tag: "Success", value: env.settings };
   },
 }));
 vi.mock("../state/session", async () => {
-  const { sessionGrantsScope } = await import("@t3tools/contracts");
+  const { sessionGrantsScope } = await import("@t3tools/contracts/auth");
   return {
     environmentSession: {
       sessionStateAtom: (environmentId: EnvironmentId) => getSessionAtom(environmentId),
@@ -197,14 +210,7 @@ vi.mock("../hooks/useSettings", () => ({
 }));
 vi.mock("../state/sourceControl", () => ({ sourceControlEnvironment: sourceControlCommands }));
 vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  runAtomCommand: async (
-    _registry: unknown,
-    command: unknown,
-    request: {
-      readonly environmentId: EnvironmentId;
-      readonly input: { readonly patch?: ServerSettingsPatch };
-    },
-  ) => {
+  runAtomCommand: async (_registry: unknown, command: unknown) => {
     if (command === sourceControlCommands.star) {
       if (starred.deferStar) await starred.deferStar;
       return { _tag: "Success", value: starred.starWorks };
@@ -212,18 +218,6 @@ vi.mock("@t3tools/client-runtime/state/runtime", () => ({
     if (command === sourceControlCommands.checkStarred) {
       starred.duringCheck();
       return starred.failed ? { _tag: "Failure" } : { _tag: "Success", value: starred.value };
-    }
-    if (command === serverCommands.updateSettings) {
-      const patch = request.input.patch ?? {};
-      serverUpdateCalls.push({ environmentId: request.environmentId, patch });
-      const env = registryState.envs.get(request.environmentId);
-      if (!env || env.settings === null) return { _tag: "Failure" };
-      // An older server accepts the patch and drops the field it does not know.
-      if (env.legacyServer) return { _tag: "Success", value: env.settings };
-      const next: ServerSettings = { ...env.settings, ...patch } as ServerSettings;
-      env.settings = next;
-      registryState.registry!.set(getSettingsAtom(request.environmentId), next);
-      return { _tag: "Success", value: next };
     }
     return { _tag: "Failure" };
   },

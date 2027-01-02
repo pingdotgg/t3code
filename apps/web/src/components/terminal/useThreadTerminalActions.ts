@@ -1,8 +1,5 @@
-import {
-  AuthTerminalOperateScope,
-  AuthTerminalReadScope,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthTerminalOperateScope, AuthTerminalReadScope } from "@t3tools/contracts/auth";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
@@ -10,7 +7,11 @@ import { nextTerminalId } from "@t3tools/shared/terminalLabels";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
-import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import {
+  reservedPanelTerminalIds,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "../../rightPanelStore";
 import { useProject, useThreadWorkspace } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
@@ -62,9 +63,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     const ids = new Set([
       ...(knownSessions ?? []).map((session) => session.target.terminalId),
       ...drawerTerminalIds,
-      ...panelSurfaces.flatMap((surface) =>
-        surface.kind === "terminal" ? surface.terminalIds : [],
-      ),
+      ...panelSurfaces.flatMap(reservedPanelTerminalIds),
       ...(threadRef ? closingTerminalIds(threadRef) : []),
     ]);
     const canReuse =

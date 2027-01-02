@@ -6,13 +6,12 @@ import {
   getQuestionTextPreview,
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
-  type EnvironmentId,
   type OrchestrationV2ThreadReference,
   type OrchestrationV2TurnItem,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { splitThreadNames } from "@t3tools/client-runtime/thread-origin";
 import { useSyncLayout } from "@legendapp/list/react";
@@ -63,7 +62,7 @@ import { useAssetUrls } from "../../assets/assetUrls";
 import { observeResize } from "../../lib/observeResize";
 import { useThreadTitle } from "../../state/threadTitles";
 import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { environmentPresentations } from "../../state/presentation";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useTurnItemDetail } from "../../state/queries";
@@ -203,9 +202,7 @@ export function ThreadReadLabel({
     children: label.title,
   };
   const title = !linked ? (
-    // Not `truncate`: the live row's `background-clip: text` shine paints a right-to-left
-    // scroll container's text at the wrong offset, so this clips without scrolling.
-    <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
+    <span className="min-w-0 truncate" dir={dir}>
       {label.title}
     </span>
   ) : label.useLinkedRoute || links.has(label.environmentId) ? (
@@ -452,12 +449,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";
+  const thinking = workEntry.toolLifecycleStatus === "inProgress" && !ctx.stale;
   const questionHeading = workEntry.questionAnswer
     ? getQuestionTextPreview(workEntry.questionAnswer)
     : "";
   const previewText =
     isReasoning && expanded
-      ? workEntry.toolLifecycleStatus === "inProgress"
+      ? thinking
         ? gt`Thinking`
         : gt`Thought`
       : questionHeading || (displayLabel ?? workEntryDisplayLabel(workEntry, workspaceRoot, m));
@@ -673,7 +671,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           )
       : null;
   const plainBody = expandedBody ? (
-    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+    <pre aria-keyshortcuts="Space Shift+Space" className={toolCallExpandedBodyClassName}>
+      {expandedBody}
+    </pre>
   ) : null;
   const showsPlainToolOutput =
     plainOutput !== undefined &&
@@ -804,7 +804,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}
                   extensions={
-                    workEntry.toolLifecycleStatus === "inProgress"
+                    thinking
                       ? thoughtPreviewMarkdown(gt`Thinking`)
                       : thoughtPreviewMarkdown(gt`Thought`)
                   }
@@ -870,7 +870,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               className="leading-6"
             />
           ) : null}
-          {createdThread ? (
+          {createdThread && canOpenThreads ? (
             <button
               type="button"
               className="shrink-0 rounded-sm text-sm text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
@@ -888,7 +888,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               <T>Open chat</T>
             </button>
           ) : null}
-          {notifiedSubagentThreadId ? (
+          {notifiedSubagentThreadId && canOpenThreads ? (
             <NotifiedSubagentOpenButton
               threadId={notifiedSubagentThreadId}
               onOpenThread={ctx.onOpenThread}
@@ -993,7 +993,7 @@ function QuestionAnswerHistory({
   hidden,
   revealRef,
 }: {
-  answer: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
+  answer: import("@t3tools/contracts/providerPolicy").UserInputAttachmentAnswerPayload;
   questions: ReturnType<typeof userInputRequestQuestions>;
   hidden: boolean;
   revealRef: ReturnType<typeof findRevealRef>;
@@ -1026,7 +1026,7 @@ function QuestionAnswerHistory({
             {entry.text ? (
               <p className="ms-3 whitespace-pre-wrap text-sm text-muted-foreground">{entry.text}</p>
             ) : null}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap gap-2" data-thread-find-ignore>
               {entry.attachments.map((attachment) => {
                 const url = urls[attachments.indexOf(attachment)];
                 return (

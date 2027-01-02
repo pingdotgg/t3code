@@ -1,26 +1,32 @@
+import { AgentToolsList } from "@t3tools/contracts/agentTools";
 import {
-  AgentToolsList,
-  DEFAULT_SERVER_SETTINGS,
-  HostResourcesSnapshot,
   McpGatewayServers,
   McpServerIcons,
-  ProviderInstanceId,
   ProviderMcpSignInCompleteResult,
+} from "@t3tools/contracts/provider";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  HostResourcesSnapshot,
   ResourceTelemetryHistory,
   ResourceTelemetryHistoryInput,
+} from "@t3tools/contracts/resourceTelemetry";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import {
   ServerProcessResourceHistoryInput,
   ServerProcessResourceHistoryResult,
   ServerProviderUpdatedPayload,
   ServerSelfUpdateError,
-  UsageLimitSourceId,
-  WS_METHODS,
   type ServerConfig,
   type ServerLifecycleLegacyThreadMigrationPayload,
   type ServerSelfUpdateOutcome,
-  type ServerSettings,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts/settings";
+import { UsageLimitSourceId } from "@t3tools/contracts/usageLimitSourceId";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -91,7 +97,6 @@ const mcpFixture = () => {
     ...DEFAULT_SERVER_SETTINGS,
     defaultAutoPull: false,
     disabledSkills: [],
-    mcpGatewayEnabled: false,
     projectSettingsOverrides: {},
     secretProviders: {},
     mcpServers: {
@@ -228,6 +233,16 @@ describe("Spec: Server Self-Update Recovery", () => {
       Server.connect(host),
       Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
       Server.cancelUpdate(host),
+    );
+  });
+
+  it.effect("sends a settings save while a server update is still running", () => {
+    const host = Server.updateHost("env-update-settings-save", "boot-service");
+
+    return Story.make({ name: "update-settings-save", hosts: [host] })(
+      Server.connect(host),
+      Server.startUpdate(host, "0.0.31", { mode: "loss", loss: "cancel", awaitInstalling: true }),
+      Server.expectSettingsSaveSent(host),
     );
   });
 
@@ -463,6 +478,18 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
     },
   );
 
+  it.effect("counts a machine's config cache as read also when it holds none", () => {
+    const host = Server.host("env-config-none-saved");
+    const unregistered = Server.host("env-config-unregistered");
+
+    return Story.make({ name: "config-cache-read", hosts: [host, unregistered] })(
+      Server.connect(host, { holdConfig: true }),
+      Server.expectConfigCacheRead(host, true),
+      Server.expectConfigCacheRead(unregistered, false),
+      Server.releaseConfig(host),
+    );
+  });
+
   it.effect("hydrates from cached config and persists once when live config differs", () => {
     const host = Server.host("env-config-dirty", {
       label: "Dirty Cache Host",
@@ -690,6 +717,59 @@ describe("Spec: Server Config Cache and Provider Catalog Digests", () => {
       Server.expectSkillMentions(host, [...retained, { instanceId: "codex", skills: ["review"] }]),
     );
   });
+
+  it.effect(
+    "does not save skill names for an environment removed while the saved ones load",
+    () => {
+      const host = Server.host("env-skill-mentions-removed", {
+        serverConfig: { providers: [Server.provider("claudeAgent", "claudeAgent")] },
+      });
+      const loading = Deferred.makeUnsafe<void>();
+      const release = Deferred.makeUnsafe<void>();
+      const [reply, refresh] = refreshProviderSteps(
+        host,
+        { instanceId: "claudeAgent", cwd: "/repo" },
+        Server.provider("claudeAgent", "claudeAgent", {
+          workspaceSnapshots: [
+            {
+              cwd: "/repo",
+              checkedAt: "2026-04-10T00:02:00.000Z",
+              slashCommands: [],
+              skills: [{ name: "land", path: "/user/land/SKILL.md", scope: "user", enabled: true }],
+            },
+          ],
+        }),
+      );
+      return Story.make({
+        name: "provider-skill-mentions-removed",
+        hosts: [host],
+        seedStorage: (storage) => {
+          storage.beforeLoadQuery = () =>
+            Deferred.succeed(loading, undefined).pipe(Effect.andThen(Deferred.await(release)));
+        },
+      })(
+        Server.connect(host),
+        reply,
+        Story.do("remove the environment during the load", (state) =>
+          Effect.gen(function* () {
+            const refreshed = yield* refresh
+              .run(state)
+              .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+            yield* Deferred.await(loading);
+            const removed = yield* Story.Client.remove(host)
+              .run(state)
+              .pipe(Effect.forkChild({ startImmediately: true }));
+            yield* Story.advance("1 millis").run(state);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(removed);
+            yield* Fiber.join(refreshed);
+            yield* Story.advance("1 second").run(state);
+            expect([...state.storage.queryCache.keys()]).toEqual([]);
+          }),
+        ),
+      );
+    },
+  );
 });
 
 describe("Spec: Server Lifecycle Stream and Host Resources", () => {
@@ -830,9 +910,8 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         defaultAutoPull: true,
         disabledSkills: ["skill-a"],
       };
-      const gatewayEnabled: ServerSettings = { ...skillToggled, mcpGatewayEnabled: true };
       const v2Settings: ServerSettings = {
-        ...gatewayEnabled,
+        ...skillToggled,
         mcpServers: {
           linear: {
             enabled: true,
@@ -900,15 +979,6 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
           [WS_METHODS.mcpServerIcons]: 1,
         }),
 
-        // Toggling mcpGatewayEnabled refetches only mcpGatewayServers.
-        Server.pushSettings(host, gatewayEnabled),
-        Server.expectAtom(host, "mcpGatewayServers"),
-        Server.expectRpc(host, {
-          [WS_METHODS.toolsList]: 2,
-          [WS_METHODS.mcpGatewayServers]: 2,
-          [WS_METHODS.mcpServerIcons]: 1,
-        }),
-
         // Changing an MCP HTTP URL refreshes gateway servers, server icons, and toolsList.
         Server.pushSettings(host, v2Settings),
         Server.expectAtom(host, "mcpGatewayServers"),
@@ -916,7 +986,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "toolsList"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 3,
+          [WS_METHODS.mcpGatewayServers]: 2,
           [WS_METHODS.mcpServerIcons]: 2,
         }),
 
@@ -929,7 +999,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "mcpServerIcons"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 4,
+          [WS_METHODS.mcpGatewayServers]: 3,
           [WS_METHODS.mcpServerIcons]: 3,
         }),
 
@@ -938,7 +1008,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
         Server.expectAtom(host, "mcpServerIcons"),
         Server.expectRpc(host, {
           [WS_METHODS.toolsList]: 3,
-          [WS_METHODS.mcpGatewayServers]: 5,
+          [WS_METHODS.mcpGatewayServers]: 4,
           [WS_METHODS.mcpServerIcons]: 4,
         }),
       );
@@ -970,7 +1040,7 @@ describe("Spec: Server MCP and Tools Selective Invalidation", () => {
 
         // Settings changing while unmounted stay quiet until remount, then refetch once.
         Server.unmountAtom(host, "mcpGatewayServers"),
-        Server.pushSettings(host, { ...baseSettings, mcpGatewayEnabled: true }),
+        Server.pushSettings(host, { ...baseSettings, mcpServers: {} }),
         Story.settle(1),
         Server.expectRpc(host, { [WS_METHODS.mcpGatewayServers]: 1 }),
 

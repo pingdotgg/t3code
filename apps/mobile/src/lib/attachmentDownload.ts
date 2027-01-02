@@ -1,7 +1,10 @@
-import type { ChatFileAttachment } from "@t3tools/contracts";
-import type { Directory } from "expo-file-system";
+import { externalFileMimeType } from "@t3tools/client-runtime/file-preview";
+import type { ChatFileAttachment } from "@t3tools/contracts/chatAttachment";
+import * as Schema from "effect/Schema";
+import type { Directory, File as ExpoFile } from "expo-file-system";
 import type { SharingOptions } from "expo-sharing";
 import { type M, getMessages, msg } from "gt-react-native";
+import { Platform } from "react-native";
 
 import { beginForegroundHandoff } from "./foreground-handoff";
 import { uuidv4 } from "./uuid";
@@ -148,8 +151,12 @@ async function createCachedAttachmentFile(attachment: AttachmentFileMetadata) {
         if (Sharing === null || disposed) return;
         const endHandoff = beginForegroundHandoff();
         try {
+          const reported = attachment.mimeType.split(";", 1)[0]?.trim();
+          const mimeType = externalFileMimeType(attachment);
           const options: SharingOptions = {
-            mimeType: attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
+            // expo-sharing on iOS appends the type's extension (SCAN.PDF.pdf), so a type that
+            // came from the name is left out there.
+            ...(Platform.OS === "ios" && mimeType !== reported ? {} : { mimeType }),
             dialogTitle: attachment.name,
           };
           if (sourceIdentifier) {
@@ -192,10 +199,58 @@ export function nativeViewerErrorMessage(cause: unknown, m: M): string {
     : m(msg("The file could not be opened. Check the connection and try again."));
 }
 
+/**
+ * The response is not the file its URL names: a forge's page about that file, or an HTTP error from
+ * a site that wants the browser's login.
+ */
+export class FileResponseMismatchError extends Schema.TaggedError<FileResponseMismatchError>()(
+  "FileResponseMismatchError",
+  { message: Schema.String },
+) {}
+
+const isFileResponseMismatchError = Schema.is(FileResponseMismatchError);
+
+/** Native code reports it by message: the iOS viewer, and expo-file-system for an HTTP error. */
+export function isFileResponseMismatch(cause: unknown): boolean {
+  return (
+    isFileResponseMismatchError(cause) ||
+    (cause instanceof Error &&
+      (/did not serve the file|response has status: \d/i.test(cause.message) ||
+        isFileResponseMismatch(cause.cause)))
+  );
+}
+
+/** Saves the file a web link names, unless the server answers with an error or a web page. */
+async function downloadWebLink(uri: string, file: ExpoFile, signal: AbortSignal): Promise<void> {
+  // expo/fetch, not File.downloadFileAsync: that one does not return the Content-Type.
+  const { fetch } = await import("expo/fetch");
+  const response = await fetch(uri, { signal });
+  const mimeType = response.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw new FileResponseMismatchError({ message: "The link did not serve the file." });
+  }
+  if (!response.body) throw new Error("The link returned no content.");
+  await response.body.pipeTo(file.writableStream(), { signal });
+  if (mimeType !== "text/html" && mimeType !== "application/xhtml+xml") return;
+  // Servers also label real documents text/html, so the bytes have to look like markup too.
+  const { FileMode } = await import("expo-file-system");
+  const handle = file.open(FileMode.ReadOnly);
+  try {
+    const start = String.fromCharCode(...(await handle.readBytes(1024)));
+    if (/^(?:\u00ef\u00bb\u00bf)?\s*(?:<|$)/.test(start)) {
+      throw new FileResponseMismatchError({ message: "The link did not serve the file." });
+    }
+  } finally {
+    handle.close();
+  }
+}
+
 export async function openAttachmentInViewer(input: {
   readonly uri: string;
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
+  readonly webLink?: boolean;
 }): Promise<void> {
   const { File } = await import("expo-file-system");
   const { requireNativeModule } = await import("expo");
@@ -204,6 +259,8 @@ export async function openAttachmentInViewer(input: {
   try {
     if (/^(file|content):/.test(input.uri)) {
       await new File(input.uri).copy(cached.file);
+    } else if (input.webLink) {
+      await downloadWebLink(input.uri, cached.file, input.signal);
     } else {
       await File.downloadFileAsync(input.uri, cached.file, { signal: input.signal });
     }
@@ -212,10 +269,7 @@ export async function openAttachmentInViewer(input: {
     try {
       await requireNativeModule<{ openFile(uri: string, mimeType: string): Promise<void> }>(
         "T3NativeControls",
-      ).openFile(
-        cached.file.uri,
-        input.attachment.mimeType.split(";", 1)[0]?.trim() || "application/octet-stream",
-      );
+      ).openFile(cached.file.uri, externalFileMimeType(input.attachment));
       cached.retainAfterHandoff();
     } finally {
       endHandoff();
@@ -231,15 +285,26 @@ export async function downloadAttachmentForPreview(input: {
   readonly attachment: AttachmentFileMetadata;
   readonly signal: AbortSignal;
   readonly allowInlineImage?: boolean;
+  /** Keeps the download going after the app leaves the screen, until the file is disposed. */
+  readonly background?: boolean;
 }): Promise<AttachmentPreviewFile | null> {
   if (input.signal.aborted) return null;
   const { File } = await import("expo-file-system");
   const cached = await createCachedAttachmentFile(input.attachment);
+  let endBackground = () => {};
+  const preview: AttachmentPreviewFile = {
+    ...cached.preview,
+    dispose: () => {
+      cached.preview.dispose();
+      endBackground();
+    },
+  };
   try {
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
+    if (input.background) endBackground = await beginBackgroundDownload(input.attachment.name);
     const inline = input.allowInlineImage && /^data:image\/([^,]+),([^#]*)/i.exec(input.url);
     if (inline) {
       const [, header = "", payload = ""] = inline;
@@ -261,13 +326,13 @@ export async function downloadAttachmentForPreview(input: {
       await File.downloadFileAsync(input.url, cached.file, { signal: input.signal });
     }
     if (input.signal.aborted) {
-      cached.preview.dispose();
+      preview.dispose();
       return null;
     }
-    return cached.preview;
+    return preview;
   } catch (cause) {
     // Android may leave a partial file after a failed or interrupted request.
-    cached.preview.dispose();
+    preview.dispose();
     if (input.signal.aborted) return null;
     throw new Error(
       (await getMessages())(
@@ -277,6 +342,27 @@ export async function downloadAttachmentForPreview(input: {
         cause,
       },
     );
+  }
+}
+
+/**
+ * Android 15 and later cut the app's network seconds after it leaves the screen. From Android 14 a
+ * user-initiated job keeps it, with a notification, until the returned function ends it.
+ */
+async function beginBackgroundDownload(name: string): Promise<() => void> {
+  if (Platform.OS !== "android") return () => {};
+  try {
+    const { requireNativeModule } = await import("expo");
+    const downloads = requireNativeModule<{
+      begin(name: string): Promise<number>;
+      end(id: number): Promise<void>;
+    }>("T3BackgroundDownloads");
+    const id = await downloads.begin(name);
+    return id === 0 ? () => {} : () => void downloads.end(id).catch(() => {});
+  } catch (error) {
+    // The download still works while the app stays on screen.
+    console.warn("[attachment-downloads] could not keep the network for a download", error);
+    return () => {};
   }
 }
 

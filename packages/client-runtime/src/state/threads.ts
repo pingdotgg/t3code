@@ -1,10 +1,10 @@
 import type {
   EnvironmentId as EnvironmentIdType,
   ThreadId as ThreadIdType,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 
 import { parseThreadKey, threadKey } from "./entities.ts";
 import * as EnvironmentThreads from "./environmentThreads.ts";
@@ -13,21 +13,29 @@ import { EMPTY_ENVIRONMENT_THREAD_STATE } from "./threadState.ts";
 export function createEnvironmentThreadStateAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentThreads.EnvironmentThreads | R, E>,
 ) {
-  const family = Atom.family((key: string) => {
-    const ref = parseThreadKey(key);
-    return runtime
-      .atom(
-        Stream.unwrap(
-          Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) => threads.changes(ref)),
-        ),
-        { initialValue: EMPTY_ENVIRONMENT_THREAD_STATE },
-      )
-      .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
-  });
+  const makeFamily = (label: string, options?: { readonly background: boolean }) =>
+    Atom.family((key: string) => {
+      const ref = parseThreadKey(key);
+      return runtime
+        .atom(
+          Stream.unwrap(
+            Effect.map(EnvironmentThreads.EnvironmentThreads, (threads) =>
+              threads.changes(ref, options),
+            ),
+          ),
+          { initialValue: EMPTY_ENVIRONMENT_THREAD_STATE },
+        )
+        .pipe(Atom.setIdleTTL(0), Atom.withLabel(`${label}:${key}`));
+    });
+  const family = makeFamily("environment-thread-state");
+  const backgroundFamily = makeFamily("environment-thread-background-state", { background: true });
 
   return {
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
+    /** The same state for a reader that shows it to nobody, such as a keep-alive. */
+    backgroundStateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+      backgroundFamily(threadKey({ environmentId, threadId })),
   };
 }
 

@@ -1,20 +1,23 @@
+import { AuthMcpClientAccess } from "@t3tools/contracts/auth";
 import {
   CommandId,
   EnvironmentId,
   EventId,
-  IssueTrackerKind,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  SourceControlProviderKind,
   ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  IssueTrackerKind,
   type IssueDetail,
   type IssueTrackerProjectBinding,
-  type OrchestrationProjectShell,
-  type OrchestrationV2DomainEvent,
   type ThreadIssueLink,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/issue";
+import type { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { describe, expect, it } from "@effect/vitest";
 import {
   IssueTrackerError,
@@ -26,7 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
-import type { Tool } from "effect/ai";
+import type * as Tool from "effect/ai/Tool";
 
 import * as McpToolkitSupport from "../../../../testkit/McpToolkitSupport.ts";
 import * as IssueService from "../../../issue/IssueService.ts";
@@ -324,6 +327,7 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
     name: Name,
     params: Parameters<typeof toolkit.handle<Name>>[1],
     capabilities: ReadonlyArray<McpInvocationContext.McpCapability> = ["issues"],
+    client?: McpInvocationContext.McpClientCaller,
   ) =>
     toolkit.handle(name, params).pipe(
       Stream.unwrap,
@@ -331,7 +335,10 @@ const makeHarness = Effect.fn("makeIssuesToolkitHarness")(function* (options: Ha
       Effect.map(
         (chunk) => chunk.at(-1)!.result as Tool.Success<(typeof IssuesToolkit.tools)[Name]>,
       ),
-      Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(capabilities)),
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...invocation(capabilities),
+        ...(client === undefined ? {} : { thread: undefined, client }),
+      }),
       Effect.provideContext(built),
     );
   return { links, call, threadIssues };
@@ -477,6 +484,47 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
+  it.effect("lets outside clients read issues, and change them only at full access", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const writes = yield* Ref.make<ReadonlyArray<string>>([]);
+        const wrote = (name: string) => Ref.update(writes, (names) => [...names, name]);
+        const harness = yield* makeHarness({
+          issueOverrides: {
+            ...defaultIssueOverrides,
+            create: () =>
+              wrote("create").pipe(Effect.as({ key: "8", url: detail.url, displayKey: "#8" })),
+            comment: () => wrote("comment"),
+            setState: () => wrote("setState"),
+          },
+        });
+        const target = { projectId: PROJECT_ID, key: "7" };
+        for (const access of AuthMcpClientAccess.literals) {
+          const client = { sessionId: "session-1", label: "Outside", access };
+          expect(yield* harness.call("read_issue", target, ["issues"], client)).toMatchObject({
+            title: "Seven",
+          });
+          const results = yield* Effect.all([
+            harness
+              .call("create_issue", { projectId: PROJECT_ID, title: "New" }, ["issues"], client)
+              .pipe(Effect.result),
+            harness
+              .call("comment_on_issue", { ...target, body: "Hi" }, ["issues"], client)
+              .pipe(Effect.result),
+            harness
+              .call("set_issue_state", { ...target, state: "closed" }, ["issues"], client)
+              .pipe(Effect.result),
+          ]);
+          for (const result of results) {
+            if (access === "full-access") expect(result._tag, access).toBe("Success");
+            else expect(result, access).toMatchObject({ failure: { code: "capability_denied" } });
+          }
+        }
+        expect(yield* Ref.get(writes)).toEqual(["create", "comment", "setState"]);
+      }),
+    ),
+  );
+
   it.effect("links by URL with source agent on the token's thread", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -545,7 +593,7 @@ describe("issue toolkit handlers", () => {
     ),
   );
 
-  it.effect("lists linked issues from the thread shell as they were named when linked", () =>
+  it.effect("lists linked issues as named when linked and unlinks by display key", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const harness = yield* makeHarness({
@@ -566,8 +614,8 @@ describe("issue toolkit handlers", () => {
         });
         const result = yield* harness.call("list_thread_issues", {});
         expect(result.issues).toMatchObject([{ key: "7", title: "Seven", displayKey: "#7" }]);
-        const unlinked = yield* harness.call("unlink_issue", { url: detail.url });
-        expect(unlinked.wasLinked).toBe(true);
+        const unlinked = yield* harness.call("unlink_issue", { key: "#7" });
+        expect(unlinked).toMatchObject({ key: "7", wasLinked: true });
       }),
     ),
   );

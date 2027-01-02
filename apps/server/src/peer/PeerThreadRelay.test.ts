@@ -5,15 +5,19 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   type OrchestrationV2DomainEvent,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type PeerLinkThreadReadError,
   PEER_LINK_THREAD_HISTORY_ROUTE,
   PEER_LINK_THREAD_STREAM_ROUTE,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
@@ -28,11 +32,13 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { boundedSnapshotProjection } from "@t3tools/shared/orchestrationV2BoundedSnapshot";
-import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import {
@@ -52,6 +58,7 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as LinkThreadHttp from "./linkThreadHttp.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
@@ -150,6 +157,7 @@ const serveBox = <E = never, R = never>(options?: {
       Effect.provide(
         Layer.mergeAll(
           Layer.succeedContext(coreContext),
+          ThreadViewers.layer,
           Layer.succeed(ThreadManagement.ThreadManagementService, wrappedThreads),
         ),
       ),

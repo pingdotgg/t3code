@@ -1,26 +1,25 @@
-import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
-import type {
-  CheckpointId,
-  MessageId,
-  NodeId,
-  OrchestrationV2Checkpoint,
-  OrchestrationV2CheckpointFileTotals,
-  OrchestrationV2DomainEvent,
-  OrchestrationV2ContextHandoff,
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2StoredEvent,
-  OrchestrationV2Subagent,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2ThreadStreamItem,
-  OrchestrationV2TurnItem,
-  OrchestrationV2TurnItemStatus,
-} from "@t3tools/contracts";
+import type { CheckpointId, MessageId, NodeId } from "@t3tools/contracts/baseSchemas";
+import {
+  isIntermediateCheckpointBaseline,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointFileTotals,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ContextHandoff,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2StoredEvent,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadStreamItem,
+  type OrchestrationV2TurnItem,
+  type OrchestrationV2TurnItemStatus,
+} from "@t3tools/contracts/orchestrationV2";
 import {
   dedupeSubagentBodies,
   dedupeTurnItemBodies,
 } from "@t3tools/shared/orchestrationV2DedupedBodies";
 import * as Predicate from "effect/Predicate";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { resolveT3McpSummaryAction } from "@t3tools/shared/t3McpToolPresentation";
 import {
   commandIndicatesFailure,
   compactDynamicToolOutput,
@@ -373,7 +372,7 @@ export function boundFileChangeForStorage(item: OrchestrationV2TurnItem): Orches
     : bounded;
 }
 
-function summarizeDynamicValue(value: unknown): unknown {
+function summarizeDynamicInput(value: unknown, toolName: string | null): unknown {
   let serialized: string;
   try {
     if (typeof value === "string" && value.length > MAX_DYNAMIC_VALUE_BYTES) {
@@ -408,6 +407,10 @@ function summarizeDynamicValue(value: unknown): unknown {
   return {
     summary: firstLine.length <= 160 ? firstLine : `${graphemePrefix(firstLine, 159).trimEnd()}…`,
     truncated: true,
+    // Creates and edits both return an ID, and the input ID can itself be too large to keep.
+    ...(resolveT3McpSummaryAction(toolName, value) === "schedule-update"
+      ? { scheduledTaskUpdate: true }
+      : {}),
   };
 }
 
@@ -485,14 +488,14 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       return projected;
     }
     case "command_execution": {
-      const { output, ...projected } = item;
+      const { output, savedOutputPath: _savedOutputPath, ...projected } = item;
       // A successful search can print "ENOENT" or "exit code 2", so output text
-      // decides only when the provider reported no exit code.
+      // decides only when the provider reported neither an exit code nor a result.
       const failed = commandIndicatesFailure(item);
       return {
         ...projected,
         ...(failed ? { outputIndicatesFailure: true } : {}),
-        ...(output?.trim() ? { outputOmitted: true } : {}),
+        ...(output?.trim() || item.savedOutputPath !== undefined ? { outputOmitted: true } : {}),
       };
     }
     case "file_change": {
@@ -513,7 +516,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
       return {
         ...projected,
-        input: summarizeDynamicValue(item.input),
+        input: summarizeDynamicInput(item.input, item.toolName),
         ...(output === undefined ? {} : { output }),
         ...(hasDynamicValue(rawOutput) || item.outputExpired ? { outputOmitted: true } : {}),
       };

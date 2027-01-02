@@ -1,4 +1,4 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "vite-plus/test";
 import { formatInlineContextReference } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { threadContextRecord } from "@t3tools/shared/composerContextReferences";
@@ -84,6 +84,10 @@ describe("projectPendingUserInputAnswer", () => {
     const options = [" first\t", "second"];
     expect(projectPendingUserInputAnswer(options, [record])).toBe(options);
     expect(projectPendingUserInputAnswer("  Edited answer\n", [record])).toBe("  Edited answer\n");
+    const answer = `Yes!${formatInlineContextReference(record)}`;
+    expect(projectPendingUserInputAnswer(answer, [record])).toBe(
+      "Yes![Reference work](t3-thread://v2/env-answer/reference-thread)",
+    );
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
-import type { EnvironmentId, ProjectId, RuntimeMode } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 
 const testState = vi.hoisted(() => {
   type ProjectFile = { readonly defaultThreadEnvMode?: "local" | "worktree" } | null;
@@ -14,6 +15,7 @@ const testState = vi.hoisted(() => {
     environmentSelection: undefined as "manual" | undefined,
   };
   let connectedEnvironmentIds = ["environment-primary", "environment-ssh"];
+  const connectionListeners = new Set<(ids: ReadonlyArray<string>) => void>();
   let targetSettings = {
     defaultThreadEnvMode: "local" as "local" | "worktree" | null,
     newWorktreesStartFromOrigin: false,
@@ -89,6 +91,11 @@ const testState = vi.hoisted(() => {
     disconnect(environmentId: string) {
       connectedEnvironmentIds = connectedEnvironmentIds.filter((id) => id !== environmentId);
     },
+    connect(environmentId: string) {
+      connectedEnvironmentIds = [...connectedEnvironmentIds, environmentId];
+      for (const listener of connectionListeners) listener(connectedEnvironmentIds);
+    },
+    connectionListeners,
     get draftHasExplicitModelPick() {
       return draftHasExplicitModelPick;
     },
@@ -166,6 +173,10 @@ vi.mock("../rpc/atomRegistry", () => ({
       atom === "connected-environment-ids"
         ? testState.connectedEnvironmentIds
         : testServerConfigs(),
+    subscribe: (_atom: unknown, listener: (ids: ReadonlyArray<string>) => void) => {
+      testState.connectionListeners.add(listener);
+      return () => testState.connectionListeners.delete(listener);
+    },
   },
 }));
 
@@ -278,6 +289,10 @@ vi.mock("../uiStateStore", () => ({
 }));
 vi.mock("./useSettings", () => ({ getClientSettings: () => ({}) }));
 
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { readPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { resolveDefaultProjectRef, useNewThreadHandler } from "./useHandleNewThread";
 
@@ -293,6 +308,22 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("pins a checkout draft to its initiating environment before navigation", async () => {
+    testState.reset(draft);
+    const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const opened = await useNewThreadHandler()(projectRef, { environmentSelection: "manual" });
+    const assigned = testState.draftStore.setLogicalProjectDraftThreadId;
+    expect(assigned).toHaveBeenCalledWith(
+      "remote-project",
+      projectRef,
+      opened?.draftId,
+      expect.objectContaining({ environmentSelection: "manual" }),
+    );
+    expect(assigned.mock.invocationCallOrder[0]).toBeLessThan(
+      testState.router.navigate.mock.invocationCallOrder[0]!,
+    );
+  });
+
   it("opens the draft before the project file is read, then applies its workspace default", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     const opened = await useNewThreadHandler()({
@@ -325,6 +356,52 @@ describe.each([
 });
 
 describe("useNewThreadHandler", () => {
+  it("applies the project file's workspace default to a draft opened before connecting", async () => {
+    testState.reset(null, { envMode: null, startFromOrigin: false });
+    testState.disconnect("environment-ssh");
+    testState.completeProjectFileRead({ defaultThreadEnvMode: "worktree" });
+    const opened = await useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    testState.draftStore.setDraftThreadContext.mockClear();
+    // A send now is refused at once, so nothing holds it.
+    expect(readPendingWorkspaceDefault(opened!.draftId)).toBeNull();
+
+    testState.connect("environment-ssh");
+    await readPendingWorkspaceDefault(opened!.draftId);
+
+    expect(testState.draftStore.setDraftThreadContext).toHaveBeenCalledExactlyOnceWith(
+      opened?.draftId,
+      { envMode: "worktree", startFromOrigin: false },
+    );
+  });
+
+  it("leaves a draft with a preparing screenshot on its original machine", async () => {
+    const draftId = "draft-image";
+    testState.reset({
+      draftId,
+      environmentId: "environment-primary",
+      promotedTo: null,
+      threadId: "thread-image",
+    });
+    const file = new File(["image"], "screenshot.png", { type: "image/png" });
+    addPreparingComposerImages(draftId, [{ id: "image", name: file.name, file, hidden: false }]);
+    try {
+      const opened = await useNewThreadHandler()(
+        { environmentId: "environment-ssh", projectId: "project-remote" } as never,
+        { prompt: "Review this issue" },
+      );
+      expect(opened?.draftId).toBe("draft-delayed");
+      expect(testState.draftStore.setPrompt).toHaveBeenCalledExactlyOnceWith(
+        "draft-delayed",
+        "Review this issue",
+      );
+    } finally {
+      cancelPreparingComposerImages(draftId);
+    }
+  });
+
   it("seeds the prompt into the empty draft that is already open", async () => {
     testState.reset(null);
     testState.openEmptyDraft("draft-open");

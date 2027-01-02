@@ -1,12 +1,15 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2ThreadHistoryPage,
+  OrchestrationV2ThreadStreamItem,
+} from "@t3tools/contracts/orchestrationV2";
 import {
-  EnvironmentId,
   PeerLinkThreadReadError,
-  WS_METHODS,
-  type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadStreamItem,
   type PeerLinkSubscribeThreadInput,
   type PeerLinkSummary,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/peerLink";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -16,14 +19,20 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { TestClock } from "effect/testing";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as TestClock from "effect/testing/TestClock";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { EnvironmentSupervisor } from "../connection/supervisor.ts";
 import type { LinkedThreadView } from "../linkedThread.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { v2MessageRow, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
-import { createPeerLinkEnvironmentAtoms, linkThroughRoutes } from "./peerLinks.ts";
+import {
+  createPeerLinkEnvironmentAtoms,
+  linkThroughRoutes,
+  scratchRecoverySupport,
+} from "./peerLinks.ts";
 
 // regression: #40544 earlier messages vanished when a linked thread's view opened again
 it.effect(
@@ -197,4 +206,16 @@ describe("linkThroughRoutes", () => {
       },
     ]);
   });
+});
+
+// regression: #71690 server 0.1.18 refuses the move for every side chat
+it("offers side chats the move to No project unless the server is known to refuse it", () => {
+  const support = (capabilities: Partial<ServerConfig["environment"]["capabilities"]>) =>
+    scratchRecoverySupport({
+      environment: { capabilities } as ServerConfig["environment"],
+    });
+  expect(support({})).toBe("none");
+  expect(support({ threadWorkspaceMoves: true })).toBe("except-side-chats");
+  // A source build from just after the move shipped accepts it and has no newer capability.
+  expect(support({ threadWorkspaceMoves: true, scratchHandoffGzip: true })).toBe("all");
 });

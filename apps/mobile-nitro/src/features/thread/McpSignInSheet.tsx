@@ -1,26 +1,26 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { agentMcpServerOffPatch } from "@t3tools/client-runtime/state/server";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type OrchestrationV2TurnItem,
-  type ProjectId,
-  type ProviderThreadId,
-  type ServerSettings,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ProviderThreadId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
+import type { ServerSettings } from "@t3tools/contracts/settings";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
 import { T3UIKit } from "app-t3uikit";
 import * as DateTime from "effect/DateTime";
 import { msg } from "gt-i18n";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useRef, useState } from "react";
 import { renderRoot, Text, ViewController } from "nitro-ui-renderer";
 
@@ -34,6 +34,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
 import { RequestError, RequestField } from "./RequestCards.tsx";
+import { saveEnvironmentSettings } from "../settings/settingsWrites.ts";
 
 type McpSignInTarget =
   | {
@@ -109,12 +110,15 @@ export function openMcpSignInSheet(target: SheetTarget) {
     sheet,
     mNow(msg`Sign in to ${{ server: target.target.server }}`),
     "",
+    true,
     () => {},
     () => {
       if (isOpen(session)) appAtomRegistry.set(sheetTargetAtom, null);
     },
   );
 }
+
+export const isMcpSignInSheetOpen = () => appAtomRegistry.get(sheetTargetAtom) !== null;
 
 const isOpen = (session: number) => appAtomRegistry.get(sheetTargetAtom)?.session === session;
 
@@ -299,20 +303,8 @@ function McpSignIn(props: {
           onPress={async () => {
             setBusy(true);
             setError(null);
-            const result = await writeAgentMcpServerOff(
-              props.environmentId,
-              settings.disabledAgentMcpServers,
-              { server: props.target.server, off: true },
-              (disabledAgentMcpServers) =>
-                runAtomCommand(
-                  appAtomRegistry,
-                  serverEnvironment.updateSettings,
-                  {
-                    environmentId: props.environmentId,
-                    input: { patch: { disabledAgentMcpServers } },
-                  },
-                  quiet,
-                ),
+            const result = await saveEnvironmentSettings(props.environmentId, (latest) =>
+              agentMcpServerOffPatch(latest, { server: props.target.server, off: true }),
             );
             if (closed()) return;
             setBusy(false);
@@ -332,17 +324,9 @@ function McpSignIn(props: {
           onPress={async () => {
             setBusy(true);
             setError(null);
-            const result = await runAtomCommand(
-              appAtomRegistry,
-              serverEnvironment.updateSettings,
-              {
-                environmentId: props.environmentId,
-                input: {
-                  patch: { dismissedMcpSignIns: [...dismissedServers, props.target.server] },
-                },
-              },
-              quiet,
-            );
+            const result = await saveEnvironmentSettings(props.environmentId, (latest) => ({
+              dismissedMcpSignIns: [...latest.dismissedMcpSignIns, props.target.server],
+            }));
             if (closed()) return;
             setBusy(false);
             if (result._tag === "Success") close();

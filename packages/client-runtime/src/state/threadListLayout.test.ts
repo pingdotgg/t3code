@@ -1,4 +1,5 @@
-import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { mSource, type M } from "gt-i18n";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
@@ -328,6 +329,20 @@ it("runs a group heading's Pin and Snooze on the group's current threads", () =>
       }),
     ),
   ).toEqual(["settle", [unpinned[0]!.id]]);
+  // The first snooze has expired, but the second thread moved to Snoozed while the picker was open.
+  expect(
+    ids(
+      resolveThreadGroupHeadingAction({
+        heading: activeHeading,
+        action: "snooze",
+        threads: [
+          { ...unpinned[0]!, snoozedUntil: NOW },
+          { ...unpinned[1]!, snoozedAt: NOW, snoozedUntil: "2026-06-03T00:00:00.000Z" },
+        ],
+        now: NOW,
+      }),
+    ),
+  ).toEqual(["snooze", [unpinned[0]!.id]]);
   expect(
     resolveThreadGroupHeadingAction({
       heading: activeHeading,

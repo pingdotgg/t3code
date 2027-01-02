@@ -4,14 +4,16 @@ import {
   createLinkedPullRequestSummaryAtomFamily,
   pullRequestDetailToVcsStatus,
 } from "@t3tools/client-runtime/state/pull-requests";
-import type { EnvironmentId, PullRequestSummary } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PullRequestSummary } from "@t3tools/contracts/pullRequest";
 import * as Effect from "effect/Effect";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useMessages } from "gt-react-native";
 import { use, useMemo } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "./atom-registry";
+import { useLaunchFresh } from "./launch-fresh";
 import {
   observePullRequestSummary,
   useReconciledThreadPullRequests,
@@ -122,8 +124,9 @@ export function useThreadPr(thread: EnvironmentThreadShell | null): ThreadPrPres
   const snapshot = useAtomValue(pullRequestSnapshotsAtom, (current) =>
     key === null ? undefined : current.get(key),
   );
+  const fresh = useLaunchFresh(pullRequestRef !== null);
   const pullRequestSummary = useEnvironmentQuery(
-    thread === null || pullRequestRef === null || !demand
+    thread === null || pullRequestRef === null || !demand || !fresh
       ? null
       : pullRequestSummaryAtom({
           environmentId: thread.environmentId,

@@ -1,9 +1,9 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
   ExecutionEnvironmentDescriptor,
-  WS_METHODS,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -205,6 +205,8 @@ describe("updateOutdatedHost", () => {
                   RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
                 ),
                 refresh: Effect.void,
+                relist: Effect.void,
+                check: () => Effect.void,
               }),
             ),
             Layer.succeed(HttpClient.HttpClient, httpClient),
@@ -321,6 +323,8 @@ describe("updateOutdatedHost", () => {
                   RelayEnvironmentDiscovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE,
                 ),
                 refresh: Effect.void,
+                relist: Effect.void,
+                check: () => Effect.void,
               }),
             ),
             Layer.succeed(HttpClient.HttpClient, httpClient),

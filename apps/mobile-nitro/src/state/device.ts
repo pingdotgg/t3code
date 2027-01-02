@@ -2,11 +2,12 @@ import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { createDeviceEnvironmentAtoms } from "@t3tools/client-runtime/state/device";
 import { resolveDeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { useMessages } from "../i18n/messages.ts";
@@ -51,8 +52,8 @@ export function useThreadDevicePreviewCount(input: {
 
 // Hub tickets are single use, so each viewer resolves its own access: a new viewer
 // (a reload, a device switch, a return to the screen) never reuses a spent ticket.
-const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.family((_viewer: string) =>
+const deviceHubAccessAtom = Atom.family(
+  ([environmentId]: readonly [environmentId: EnvironmentId, viewer: string]) =>
     connectionAtomRuntime
       .atom((get) => {
         const prepared = Option.getOrNull(
@@ -63,13 +64,12 @@ const deviceHubAccessAtom = Atom.family((environmentId: EnvironmentId) =>
           : resolveDeviceHubAccess({ prepared, hubBasePath: "/api/device-hub" });
       })
       .pipe(Atom.withLabel(`nitro-device-hub-access:${environmentId}`)),
-  ),
 );
 
 export function useDeviceHubAccess(environmentId: EnvironmentId, hostId: string, viewer: string) {
   const m = useMessages();
   const prepared = useAtomValue(environmentSession.preparedConnectionValueAtom(environmentId));
-  const atom = deviceHubAccessAtom(environmentId)(viewer);
+  const atom = deviceHubAccessAtom([environmentId, viewer]);
   const result = useAtomValue(atom);
   const refresh = useAtomRefresh(atom);
   const failure = result._tag === "Failure" ? Cause.squash(result.cause) : null;

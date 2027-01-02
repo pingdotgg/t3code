@@ -2,12 +2,12 @@ import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { minuteTick } from "@t3tools/client-runtime/clock";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
-  displayLimitWindows,
+  limitPageWindows,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
@@ -20,7 +20,7 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 import { memo, type ReactNode, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -30,13 +30,14 @@ import { Text, View } from "nitro-ui-renderer";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { UsageRoutes } from "../../routes.ts";
 import { environmentPresentations } from "../../state/environments.ts";
-import { preferencesAtom } from "../../state/preferences.ts";
+import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { OpenLink } from "../../ui/OpenLink.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { ProviderIcon } from "../modelPicker/ProviderIcon.tsx";
+import { EllipsisMenu } from "../settings/EllipsisMenu.tsx";
 import {
   accountHue,
   emailInitials,
@@ -137,22 +138,39 @@ function AccountChip(props: { readonly email: string }) {
 const FILL = { position: "absolute", top: 0, bottom: 0, left: 0, right: 0 } as const;
 
 /** Where the window would be at an even burn rate, with a card-colored gap so it reads on any fill. */
-function PaceTick(props: { readonly timeLeft: number | null }) {
+function PaceTick(props: { readonly timeLeft: number | null; readonly notched?: boolean }) {
   const theme = useTheme();
   const fraction = paceTickFraction(props.timeLeft);
   if (fraction === null) return null;
+  const mark = (
+    <View
+      layout={{ width: 2, flex: 1 }}
+      style={{ background: theme.foreground, cornerRadius: 1 }}
+    />
+  );
   return (
     <View layout={{ ...FILL, flexDirection: "row" }} isUserInteractionEnabled={false}>
       {fraction > 0 ? <View layout={{ flex: fraction }} /> : null}
-      <View
-        layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
-        style={{ background: theme.groupedCard }}
-      >
+      {props.notched ? (
+        <View layout={{ width: 6, justifyContent: "space-between" }}>
+          {[0, 1].map((edge) => (
+            <View
+              key={edge}
+              layout={{ height: 6, alignItems: "center", paddingTop: 1, paddingBottom: 1 }}
+              style={{ background: theme.groupedCard }}
+            >
+              {mark}
+            </View>
+          ))}
+        </View>
+      ) : (
         <View
-          layout={{ width: 2, flex: 1 }}
-          style={{ background: theme.foreground, cornerRadius: 1 }}
-        />
-      </View>
+          layout={{ width: 6, alignItems: "center", paddingTop: 2, paddingBottom: 2 }}
+          style={{ background: theme.groupedCard }}
+        >
+          {mark}
+        </View>
+      )}
       {fraction < 1 ? <View layout={{ flex: 1 - fraction }} /> : null}
     </View>
   );
@@ -271,6 +289,7 @@ function PoolWindowRow(props: {
               ) : null}
               <PaceTick
                 timeLeft={timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed)}
+                notched={!single}
               />
             </>
           );
@@ -407,6 +426,11 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
   const m = useMessages();
   const single = pool.accounts.length === 1 ? pool.accounts[0] : undefined;
   const label = providerClients.get(pool.driver)?.label ?? pool.driver;
+  const showOtherModels = useAtomValue(
+    preferencesAtom,
+    (preferences) => preferences.usageLimitsShowOtherModels,
+  );
+  const { windows, hasOtherModels } = limitPageWindows(pool, showOtherModels);
   const heading = (
     <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8 }}>
       <ProviderIcon driver={pool.driver} size={20} />
@@ -422,9 +446,18 @@ const LimitPoolCard = memo(function LimitPoolCard(props: {
       </View>
       {single?.email ? <AccountChip email={single.email} /> : null}
       {single ? <CreditCount account={single} /> : null}
+      {hasOtherModels ? (
+        <View layout={{ marginTop: -12, marginBottom: -12, marginRight: -12 }}>
+          <EllipsisMenu
+            accessibilityTitle={m(msg("More actions"))}
+            items={[{ id: "other-models", title: m(msg("Other models")), on: showOtherModels }]}
+            onSelect={() => void savePreferences({ usageLimitsShowOtherModels: !showOtherModels })}
+          />
+        </View>
+      ) : null}
     </View>
   );
-  const rows = displayLimitWindows(pool).map((window) => ({
+  const rows = windows.map((window) => ({
     window,
     details: pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined,
   }));
@@ -630,7 +663,7 @@ export function useUsageLimitBlocks(props: {
           : m(msg("No provider on the selected environments reports subscription limits."));
       blocks.push({
         key: "limits:empty",
-        signature: `empty:${emptyText}`,
+        signature: `empty:${emptyText}:${theme.secondary}`,
         node: (
           <View layout={CARD_SLOT_LAYOUT}>
             <Text

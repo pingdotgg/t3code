@@ -1,40 +1,37 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, ProjectId, SourceControlProviderAuth } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SourceControlProviderAuth } from "@t3tools/contracts/sourceControl";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  accountRuleChange,
+  hostAccountSettings,
+  hostAccountsUpdate,
+  newOverrideAccount,
+  projectAccountChoice,
+  ruledForge,
+} from "@t3tools/client-runtime/source-control-accounts";
 import { BookMarkedIcon, EyeIcon, EyeOffIcon, PlusIcon, UsersIcon, XIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { environmentProjects } from "../../state/projects";
 import { useEnvironmentQuery } from "../../state/query";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { serverEnvironment } from "../../state/server";
-import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
-import {
-  accountOverrides,
-  accountRuleCandidates,
-  effectiveHostAccount,
-  groupHostAccounts,
-  nextAccountRules,
-  emptyHostAccountGroup,
-  newOverrideAccount,
-  nextHostAccountChoices,
-  projectRepositoryOn,
-  withSavedRuleHosts,
-} from "./SourceControlAccountSettings.logic";
+
 import { SettingsInertControl, SettingsRow } from "./settingsLayout";
 import {
   readHostCredentialSettings,
-  sourceControlClients,
   type SourceControlDefinition,
   type SourceControlHostCredentials,
 } from "@t3tools/client-runtime/source-control-clients";
-import { redactedPlaceholder } from "./RedactedSensitiveText";
+import { redactedPlaceholder, type RevealControl } from "./RedactedSensitiveText";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 /** Sentinel select value for "follow the CLI's active login"; logins never contain spaces. */
 const ACTIVE_ACCOUNT = "active cli account";
@@ -249,12 +246,15 @@ export function SourceControlAccountSettings({
   definition,
   credentials,
   auth,
+  accountReveal,
   onSaved,
 }: {
   readonly environmentId: EnvironmentId;
   readonly definition: SourceControlDefinition;
   readonly credentials: SourceControlHostCredentials;
   readonly auth: SourceControlProviderAuth;
+  /** The account named above these settings; the eye button covers it as well. */
+  readonly accountReveal: RevealControl;
   readonly onSaved: () => void;
 }) {
   const gt = useGT();
@@ -263,32 +263,29 @@ export function SourceControlAccountSettings({
   );
   const { label } = definition;
   const { cliName } = credentials;
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: `save ${label} account settings`,
-  });
+  const m = useMessages();
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
-  const groups = withSavedRuleHosts(groupHostAccounts(auth.accounts ?? []), hosts);
+  const anyRevealed = revealed || accountReveal.revealed;
+
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const identities = credentials.accountRules
-    ? projects
-        .filter((project) => project.environmentId === environmentId)
-        .map((project) => project.repositoryIdentity)
-    : [];
+  const groups = hostAccountSettings(
+    definition,
+    hosts,
+    auth,
+    projects
+      .filter((project) => project.environmentId === environmentId)
+      .map((project) => project.repositoryIdentity),
+  );
 
-  const save = async (host: string, change: Parameters<typeof nextHostAccountChoices>[2]) => {
+  const save = async (host: string, change: Parameters<typeof hostAccountsUpdate>[3]) => {
     setSaving(true);
-    const result = await updateSettings({
+    const result = await saveEnvironmentSettings(
       environmentId,
-      input: {
-        patch: {
-          sourceControlHosts: {
-            [definition.kind]: { hosts: nextHostAccountChoices(hosts, host, change) },
-          },
-        },
-      },
-    });
+      (latest) => hostAccountsUpdate(latest, definition.kind, host, change),
+      m,
+    );
     setSaving(false);
     if (result._tag === "Success") onSaved();
   };
@@ -322,26 +319,22 @@ export function SourceControlAccountSettings({
         <Button
           size="icon-xs"
           variant="ghost-muted"
-          onClick={() => setRevealed((current) => !current)}
-          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
-          aria-pressed={revealed}
+          onClick={() => {
+            setRevealed(!anyRevealed);
+            accountReveal.onRevealedChange(!anyRevealed);
+          }}
+          aria-label={
+            anyRevealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`
+          }
+          aria-pressed={anyRevealed}
         >
-          {revealed ? <EyeOffIcon /> : <EyeIcon />}
+          {anyRevealed ? <EyeOffIcon /> : <EyeIcon />}
         </Button>
       </div>
-      {groups.map((group) => {
-        const choice = hosts[group.host];
-        const enabled = choice?.enabled ?? true;
-        const stalePin =
-          choice?.account !== undefined && !group.selectable.includes(choice.account);
-        const pinned = choice?.account !== undefined && !stalePin ? choice.account : ACTIVE_ACCOUNT;
+      {groups.map((entry) => {
+        const { group, choice, enabled, stalePin, overrides, showOverrides, candidates } = entry;
+        const pinned = entry.pinned ?? ACTIVE_ACCOUNT;
         const disabled = saving || !enabled || !writable;
-        const overrides = accountOverrides(choice);
-        // Overrides only matter where there is more than one login; saved ones stay visible.
-        const showOverrides =
-          credentials.accountRules === true &&
-          (group.selectable.length > 1 || overrides.length > 0);
-        const candidates = accountRuleCandidates(definition.kind, group.host, identities, choice);
         return (
           <div key={group.host} className="grid gap-2">
             <div className="flex items-center justify-between gap-3">
@@ -364,7 +357,7 @@ export function SourceControlAccountSettings({
                 checked={enabled}
                 disabled={saving}
                 aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
-                onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
+                onCheckedChange={(checked) => void save(group.host, () => ({ enabled: checked }))}
               />
             </div>
             {group.selectable.length > 1 ? (
@@ -378,9 +371,9 @@ export function SourceControlAccountSettings({
                     disabled={disabled}
                     onValueChange={(value) => {
                       if (typeof value !== "string") return;
-                      void save(group.host, {
+                      void save(group.host, () => ({
                         account: value === ACTIVE_ACCOUNT ? null : value,
-                      });
+                      }));
                     }}
                   >
                     <SelectTrigger
@@ -453,7 +446,7 @@ export function SourceControlAccountSettings({
                   size="xs"
                   variant="outline"
                   disabled={saving}
-                  onClick={() => void save(group.host, { account: null })}
+                  onClick={() => void save(group.host, () => ({ account: null }))}
                 >
                   <T>Use active login</T>
                 </Button>
@@ -502,13 +495,8 @@ export function SourceControlAccountSettings({
                     onAdd={(kind, name) => {
                       const account = newOverrideAccount(group, choice, kind, name);
                       if (account === null) return;
-                      void save(
-                        group.host,
-                        kind === "owner"
-                          ? { owners: nextAccountRules(choice?.owners, name, account) }
-                          : {
-                              repositories: nextAccountRules(choice?.repositories, name, account),
-                            },
+                      void save(group.host, (latest) =>
+                        accountRuleChange(latest, kind, name, account),
                       );
                     }}
                   />
@@ -530,17 +518,8 @@ export function SourceControlAccountSettings({
                             : gt`${{ label }} account for ${{ repository: override.name }} on ${{ host: group.host }}`
                         }
                         onChange={(account) =>
-                          void save(
-                            group.host,
-                            override.kind === "owner"
-                              ? { owners: nextAccountRules(choice?.owners, override.name, account) }
-                              : {
-                                  repositories: nextAccountRules(
-                                    choice?.repositories,
-                                    override.name,
-                                    account,
-                                  ),
-                                },
+                          void save(group.host, (latest) =>
+                            accountRuleChange(latest, override.kind, override.name, account),
                           )
                         }
                       />
@@ -585,62 +564,24 @@ export function ProjectSourceControlAccountRow({
   const project = useAtomValue(
     environmentProjects.projectAtom(scopeProjectRef(environmentId, projectId)),
   );
-  const definition =
-    project?.repositoryIdentity?.provider === undefined
-      ? undefined
-      : sourceControlClients.find(project.repositoryIdentity.provider);
-  const ruled = definition?.credentials?.accountRules === true ? definition : undefined;
+  const ruled = ruledForge(project?.repositoryIdentity);
   const discovery = useEnvironmentQuery(
     ruled === undefined ? null : sourceControlEnvironment.discovery({ environmentId, input: {} }),
   );
-  const settings = useEnvironmentSettings(environmentId, (value) =>
-    ruled === undefined ? null : readHostCredentialSettings(value, ruled.kind),
-  );
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "save repository account",
-  });
+  const settings = useEnvironmentSettings(environmentId);
+  const account = projectAccountChoice(settings, project?.repositoryIdentity, discovery.data);
+  const m = useMessages();
   const [saving, setSaving] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const writable = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
-  const target =
-    ruled === undefined ? null : projectRepositoryOn(ruled.kind, project?.repositoryIdentity);
-  const auth = discovery.data?.sourceControlProviders.find(
-    (provider) => provider.kind === ruled?.kind,
-  )?.auth;
-  // Until discovery answers nothing is known; after, a host it no longer lists keeps the row so a
-  // saved override can still be cleared.
-  const group =
-    target === null || discovery.data === null
-      ? undefined
-      : (groupHostAccounts(auth?.accounts ?? []).find((entry) => entry.host === target.host) ??
-        emptyHostAccountGroup(target.host));
-  if (ruled === undefined || settings === null || target === null || group === undefined) {
-    return null;
-  }
-  const choice = settings.hosts[target.host];
-  const rule = choice?.repositories?.[target.repository];
-  if (group.selectable.length < 2 && rule === undefined) return null;
-  const stale = rule !== undefined && !group.selectable.includes(rule);
-  const owner = target.repository.split("/")[0]!;
-  const save = async (account: string | null) => {
+  if (account === null) return null;
+  const { group, owner, repository, rule, stale } = account;
+  const save = async (next: string | null) => {
     setSaving(true);
-    await updateSettings({
-      environmentId,
-      input: {
-        patch: {
-          sourceControlHosts: {
-            [ruled.kind]: {
-              hosts: nextHostAccountChoices(settings.hosts, target.host, {
-                repositories: nextAccountRules(choice?.repositories, target.repository, account),
-              }),
-            },
-          },
-        },
-      },
-    });
+    await saveEnvironmentSettings(environmentId, (latest) => account.patch(latest, next), m);
     setSaving(false);
   };
-  const label = ruled.label;
+  const { label } = account.definition;
   const picker = (
     <div className="flex items-center gap-1">
       <Button
@@ -665,16 +606,11 @@ export function ProjectSourceControlAccountRow({
       <HostAccountSelect
         value={stale ? undefined : rule}
         accounts={group.selectable}
-        defaultLabel={
-          <DefaultAccountLabel
-            account={effectiveHostAccount(group, choice, owner)}
-            revealed={revealed}
-          />
-        }
+        defaultLabel={<DefaultAccountLabel account={account.defaultAccount} revealed={revealed} />}
         revealed={revealed}
-        disabled={saving || !writable || choice?.enabled === false}
-        ariaLabel={gt`${{ label }} account for ${{ repository: target.repository }}`}
-        onChange={(account) => void save(account)}
+        disabled={saving || !writable || !account.enabled}
+        ariaLabel={gt`${{ label }} account for ${{ repository }}`}
+        onChange={(next) => void save(next)}
       />
     </div>
   );
@@ -691,7 +627,7 @@ export function ProjectSourceControlAccountRow({
           ? gt`${{ variable: group.environmentVariable }} is set on the server, so it overrides this choice until it is unset.`
           : stale
             ? gt`The chosen login is no longer signed in, so the default account is used.`
-            : gt`The login pull requests in ${{ repository: target.repository }} are read and written as. Default follows the ${{ owner }} owner in Source control settings.`
+            : gt`The login pull requests in ${{ repository }} are read and written as. Default follows the ${{ owner }} owner in Source control settings.`
       }
       control={
         writable ? (

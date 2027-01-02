@@ -1,15 +1,17 @@
+import { TrimmedNonEmptyString, TrimmedString } from "@t3tools/contracts/baseSchemas";
+import type { RepositoryIdentity } from "@t3tools/contracts/environment";
+import type {
+  PullRequestAction,
+  PullRequestActor,
+  PullRequestReferenceSigil,
+  PullRequestReviewVerdict,
+} from "@t3tools/contracts/pullRequest";
+import { secretSetting } from "@t3tools/contracts/settings";
+import { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
 import {
-  type PullRequestAction,
-  type PullRequestActor,
-  type PullRequestReviewVerdict,
-  type RepositoryIdentity,
-  secretSetting,
-  SettingsSecretValue,
   SourceControlProviderKind,
   type SourceControlProviderInfo,
-  TrimmedNonEmptyString,
-  TrimmedString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/sourceControl";
 import {
   canonicalRepositoryPath,
   normalizeGitRemoteUrl,
@@ -306,6 +308,8 @@ export interface SourceControlDefinition {
   readonly kind: SourceControlProviderKind;
   readonly label: string;
   readonly pickerLabel: string;
+  /** Tells products of one name apart where a host is chosen or set up; `pickerLabel` ends with it. */
+  readonly edition?: string;
   /** Null for a host without a mark of its own; clients draw a generic change request glyph. */
   readonly icon: SourceControlIcon | null;
   /** Further words settings search finds this host by, besides its label. */
@@ -361,6 +365,8 @@ export interface SourceControlDefinition {
     author: Pick<PullRequestActor, "login" | "isBot">,
     repositoryUrl: string,
   ) => string | null;
+  /** The sigil that references a change request by number in text. Absent means `#`. */
+  readonly changeRequestSigil?: PullRequestReferenceSigil;
   /**
    * The references this host's own renderer links in plain text, such as `#12` or a commit SHA,
    * resolved against `repositoryUrl`, in the order they appear. Absent for a host whose grammar
@@ -386,7 +392,12 @@ export interface SourceControlDefinition {
    * repository's web URL rather than its origin.
    */
   readonly isRepositoryRelativePath?: (path: string) => boolean;
-  /** True when the host's change request activity carries no review verdicts, so who approved is unknown. */
+  /**
+   * True when the host leaves a `../` link in change request or issue text as written, so it
+   * resolves against the page's own URL.
+   */
+  readonly pageRelativeLinks?: boolean;
+  /** True when activity alone cannot reliably tell whether the viewer has approved. */
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;
@@ -441,14 +452,16 @@ export interface SourceControlDefinition {
   readonly repositoryKeyFromRemote?: (key: string) => string | null;
   /**
    * For a host with more than one spelling of a repository key: the one every spelling compares
-   * equal under. Null when the key is not this host's.
+   * equal under. Null when the key is not this host's. `known` is set when the caller already knows
+   * this host serves the repository.
    */
-  readonly canonicalRepositoryKey?: (key: string) => string | null;
+  readonly canonicalRepositoryKey?: (key: string, known?: boolean) => string | null;
   /**
    * Null when `url` is not media this host keeps behind a credential. A client cannot load such
-   * media itself, so it asks the server, whose driver for this host fetches it.
+   * media itself, so it asks the server, whose driver for this host fetches it. `knownHost` is the
+   * host of the change request the media is shown in, for a host this definition cannot name.
    */
-  readonly mediaUrl?: (url: URL) => SourceControlMediaUrl | null;
+  readonly mediaUrl?: (url: URL, knownHost?: string) => SourceControlMediaUrl | null;
   /**
    * A URL `mediaUrl` claims for the bytes of `path` at full commit `sha` in the repository at
    * `repositoryUrl`. Null or absent when the host cannot serve one.
@@ -771,8 +784,11 @@ export interface SourceControlDefinitionRegistry {
   readonly hostLabelForChangeRequestUrl: (url: string) => string;
   readonly isSameChangeRequest: (left: string, right: string) => boolean;
   readonly changeRequestUrlFromReferenceAutolink: (url: string) => string | null;
-  /** The repository a page URL copied from a browser is in, such as a branch or file view. */
-  readonly repositoryUrlFromPage: (url: string) => string | null;
+  /**
+   * The repository a page URL copied from a browser is in, such as a branch or file view. `kind` is
+   * the host known to serve the URL, for a server whose name does not say.
+   */
+  readonly repositoryUrlFromPage: (url: string, kind?: SourceControlProviderKind) => string | null;
   /**
    * The host a remote is on, from the first definition in recognition order that claims it, or an
    * unknown host. Null when the remote names no host.
@@ -800,7 +816,7 @@ export interface SourceControlDefinitionRegistry {
     kind: Kind,
   ) => string | Kind;
   /** The first host, in registry order, that keeps `url` behind a credential. */
-  readonly mediaUrl: (url: string) => SourceControlMedia | null;
+  readonly mediaUrl: (url: string, knownHost?: string) => SourceControlMedia | null;
 }
 
 function httpUrl(value: string): URL | null {
@@ -979,12 +995,14 @@ export function makeSourceControlDefinitionRegistry(
       }
       return null;
     },
-    repositoryUrlFromPage: (value) => {
+    repositoryUrlFromPage: (value, kind) => {
       const url = httpUrl(value);
       if (url === null) return null;
       // A recognized host's paths are its own, so another host's any-host route never rewrites them.
       const remote = parseGitRemoteHost(value);
-      const owner = remote === null ? undefined : remoteOwner(remote);
+      const owner =
+        (remote === null ? undefined : remoteOwner(remote)) ??
+        (kind === undefined ? undefined : byKind.get(kind));
       if (owner) return owner.repositoryUrlFromPage?.(url, true) ?? null;
       // Elsewhere a path ending in `.git` is already a clone URL, whatever routes it contains.
       if (url.pathname.replace(/\/$/u, "").endsWith(".git")) return null;
@@ -1022,11 +1040,11 @@ export function makeSourceControlDefinitionRegistry(
     issueScope,
     issueBindings,
     changeRequestHost,
-    mediaUrl: (value) => {
+    mediaUrl: (value, knownHost) => {
       const url = httpUrl(value);
       if (url === null) return null;
       for (const definition of definitions) {
-        const media = definition.mediaUrl?.(url);
+        const media = definition.mediaUrl?.(url, knownHost);
         if (media != null) return { ...media, definition };
       }
       return null;

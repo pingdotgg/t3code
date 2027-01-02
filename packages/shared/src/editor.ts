@@ -1,13 +1,20 @@
-import type { EDITORS } from "@t3tools/contracts";
+import type { EDITORS } from "@t3tools/contracts/editor";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as HostProcess from "./HostProcess.ts";
-import { isCommandAvailable, resolveCommandPath, resolveCommandPaths } from "./shell.ts";
+import {
+  isCommandAvailable,
+  missingFromInstallScan,
+  readInstallDirectory,
+  resolveCommandPath,
+  resolveCommandPaths,
+} from "./shell.ts";
 
 type Editor = (typeof EDITORS)[number];
 
@@ -209,15 +216,29 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     if (jetbrains) {
       if (env.LOCALAPPDATA) {
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
-        candidates.push(path.join(toolbox.dir, `${command}.cmd`));
+        const script = `${command}.cmd`;
+        if (!(yield* missingFromInstallScan(toolbox.dir, script))) {
+          candidates.push(path.join(toolbox.dir, script));
+        }
       }
       for (const directory of roots.flatMap((root) => [root, path.join(root, "JetBrains")])) {
-        const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
+        const entries = yield* readInstallDirectory(directory);
         for (const entry of entries) {
           if (names.some((name) => entry === name || entry.startsWith(`${name} `))) {
             candidates.push(path.join(directory, entry, "bin", `${command}64.exe`));
             candidates.push(path.join(directory, entry, "bin", `${command}.exe`));
           }
+        }
+      }
+    } else if (editor.id === "zed") {
+      // Channel before folder: a user-folder Preview must not shadow a system-wide stable Zed.
+      for (const name of names) {
+        for (const root of roots) {
+          if (yield* missingFromInstallScan(root, name)) continue;
+          const install = path.join(root, name);
+          // Each candidate costs several stats, so skip channels that are not installed.
+          if (!(yield* fs.exists(install).pipe(Effect.orElseSucceed(() => false)))) continue;
+          candidates.push(path.join(install, "bin", "zed.exe"), path.join(install, "zed.exe"));
         }
       }
     } else {
@@ -228,18 +249,13 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
             ? "Microsoft VS Code Insiders"
             : editor.label;
       for (const root of roots) {
+        if (yield* missingFromInstallScan(root, name)) continue;
         candidates.push(
           path.join(root, name, "resources/app/bin", `${command}.cmd`),
           path.join(root, name, "resources/app/bin/code.cmd"),
           path.join(root, name, "bin", `${command}.cmd`),
           path.join(root, name, "bin/code.cmd"),
         );
-        if (editor.id === "zed") {
-          candidates.push(
-            path.join(root, name, "bin", "zed.exe"),
-            path.join(root, name, "zed.exe"),
-          );
-        }
       }
     }
   } else if (platform === "linux") {
@@ -271,7 +287,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
     // Toolbox names a launch script `idea1`, `idea2`, ... while `idea` is taken, and keeps that
     // name after the other install is removed. Try these only after every canonical candidate.
     const { dir, suffix } = toolbox;
-    const entries = yield* fs.readDirectory(dir).pipe(Effect.orElseSucceed(() => []));
+    const entries = yield* readInstallDirectory(dir);
     candidates.push(
       ...entries
         .filter(

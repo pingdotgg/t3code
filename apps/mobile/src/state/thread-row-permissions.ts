@@ -2,12 +2,13 @@ import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { sessionDeniesScope } from "@t3tools/client-runtime/state/session";
 import {
   AuthOrchestrationOperateScope,
-  type AuthSessionState,
-  type EnvironmentId,
-  type ServerConfig,
   sessionGrantsScope,
-} from "@t3tools/contracts";
-import { AsyncResult, Atom } from "effect/reactivity";
+  type AuthSessionState,
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ServerConfig } from "@t3tools/contracts/server";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { canShareWithGuest } from "@t3tools/client-runtime/state/guest-share";
 
@@ -18,6 +19,8 @@ export interface ThreadRowPermissions {
   readonly canMoveThreads: boolean;
   /** The machine has Thread groups on and this connection may change its threads. */
   readonly canGroupThreads: boolean;
+  /** The machine has T3 Captains on, so its threads can become captains. */
+  readonly captainsEnabled: boolean;
 }
 
 export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
@@ -26,6 +29,7 @@ export const DEFAULT_THREAD_ROW_PERMISSIONS: ThreadRowPermissions = {
   canShareWithGuest: false,
   canMoveThreads: false,
   canGroupThreads: false,
+  captainsEnabled: false,
 };
 
 function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions): boolean {
@@ -34,7 +38,8 @@ function samePermissions(left: ThreadRowPermissions, right: ThreadRowPermissions
     left.triageOnly === right.triageOnly &&
     left.canShareWithGuest === right.canShareWithGuest &&
     left.canMoveThreads === right.canMoveThreads &&
-    left.canGroupThreads === right.canGroupThreads
+    left.canGroupThreads === right.canGroupThreads &&
+    left.captainsEnabled === right.captainsEnabled
   );
 }
 
@@ -48,6 +53,8 @@ function sessionHasOperateScope(result: AsyncResult.AsyncResult<AuthSessionState
 }
 
 export function createThreadRowPermissionsAtom(input: {
+  /** Until it is true every environment has the defaults, and no session is asked for. */
+  readonly launchFreshAtom: Atom.Atom<boolean>;
   readonly environmentIdsAtom: Atom.Atom<Iterable<EnvironmentId>>;
   readonly configsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, ServerConfig>>;
   readonly sessionStateAtom: (
@@ -58,17 +65,16 @@ export function createThreadRowPermissionsAtom(input: {
 }): Atom.Atom<ReadonlyMap<EnvironmentId, ThreadRowPermissions>> {
   let previous = new Map<EnvironmentId, ThreadRowPermissions>();
   return Atom.make((get) => {
-    const configs = get(input.configsAtom);
-    const next = new Map<EnvironmentId, ThreadRowPermissions>();
-    let changed = false;
-    for (const environmentId of get(input.environmentIdsAtom)) {
+    const configs = get(input.launchFreshAtom) ? get(input.configsAtom) : null;
+    const permissionsOf = (environmentId: EnvironmentId): ThreadRowPermissions => {
+      if (configs === null) return DEFAULT_THREAD_ROW_PERMISSIONS;
       const session = get(input.sessionStateAtom(environmentId));
       const config = configs.get(environmentId);
       const canOperateThread = sessionHasOperateScope(session);
       // Until the host answers, only settle, snooze and their undo are offered: they can queue.
       const triageOnly =
         !sessionDeniesScope(session, AuthOrchestrationOperateScope) && !canOperateThread;
-      const computed: ThreadRowPermissions = {
+      return {
         canOperateThread,
         triageOnly,
         canShareWithGuest: canShareWithGuest(
@@ -78,7 +84,13 @@ export function createThreadRowPermissionsAtom(input: {
         canMoveThreads:
           get(input.moveThreadPermissionAtom(environmentId)) && offersLinkedEnvironments(config),
         canGroupThreads: canOperateThread && config?.settings.threadGroupsEnabled === true,
+        captainsEnabled: config?.settings.captainsEnabled === true,
       };
+    };
+    const next = new Map<EnvironmentId, ThreadRowPermissions>();
+    let changed = false;
+    for (const environmentId of get(input.environmentIdsAtom)) {
+      const computed = permissionsOf(environmentId);
       const prior = previous.get(environmentId);
       if (prior !== undefined && samePermissions(prior, computed)) {
         next.set(environmentId, prior);

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   HANDOFF_LINK_DEFAULT_ACCESS,
   handoffLinkCandidates,
+  handoffOptionUnanswered,
   handoffRequestDisplay,
   type HandoffRequestItem,
   handoffRequestTarget,
@@ -14,13 +15,9 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthAccessWriteScope,
-  type AuthMcpClientAccess,
-  type EnvironmentId,
-  type OrchestrationV2ProjectedTurnItem,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, type AuthMcpClientAccess } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orchestrationV2";
 import * as Result from "effect/Result";
 import { T, msg, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -241,10 +238,17 @@ function PendingHandoffRequest(props: {
               separated={index > 0}
               disabled={
                 busy !== null ||
-                (option.reason !== null && !option.projectSelectionRequired) ||
-                !canMove
+                !canMove ||
+                (handoffOptionUnanswered(option)
+                  ? targets.isPending
+                  : option.reason !== null && !option.projectSelectionRequired)
               }
-              onPress={() => setPicked(option.environmentId)}
+              dimmed={handoffOptionUnanswered(option)}
+              onPress={() => {
+                // Asks again; once it answers, the row can be picked.
+                if (handoffOptionUnanswered(option)) targets.refresh();
+                else setPicked(option.environmentId);
+              }}
             />
           ))}
           {linkable.map((machine, index) => (

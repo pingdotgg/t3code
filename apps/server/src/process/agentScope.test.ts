@@ -7,24 +7,34 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, expect, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { makeCodexAppServerSpawnCommand } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
-import { make, ownedAgentSlice } from "./agentScope.ts";
+import {
+  isMacApp,
+  macTreesStartedSince,
+  make,
+  ownedAgentSlice,
+  selectMacJobs,
+} from "./agentScope.ts";
+import { parseMacProcessLaunch } from "./macProcessEnvironment.ts";
 
 const GiB = 1024 ** 3;
 
 interface FakeUnit {
   activeState: string;
   result: string;
+  loadState?: string;
   oomPolicy?: string;
   controlGroup?: string;
 }
@@ -33,8 +43,13 @@ const withFakeSystemd = <A, E>(
   body: (input: {
     readonly scope: Effect.Success<typeof make>;
     readonly units: Map<string, FakeUnit>;
+    readonly systemUnits: Map<string, FakeUnit>;
     readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+    /** The calls that have exited. */
+    readonly completed: ReadonlyArray<ReadonlyArray<string>>;
     readonly failingVerbs: Set<string>;
+    /** Verbs systemctl is still waiting on when its timeout ends. */
+    readonly timingOutVerbs: Set<string>;
     /** Units the journal records as killed by systemd-oomd. */
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
@@ -46,10 +61,17 @@ const withFakeSystemd = <A, E>(
     oomPolicy = true,
     leftovers = false,
     liveOwner = false,
+    userUnits,
+    systemUnits: initialSystemUnits,
+    slow = false,
   }: {
     readonly oomPolicy?: boolean;
     readonly leftovers?: boolean;
     readonly liveOwner?: boolean;
+    readonly userUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
+    readonly systemUnits?: ReadonlyArray<readonly [string, FakeUnit]>;
+    /** Every systemd call takes a second on the test clock, which runs alongside `body`. */
+    readonly slow?: boolean;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -58,9 +80,14 @@ const withFakeSystemd = <A, E>(
       NodeFS.writeFileSync(NodePath.join(bin, name), "", { mode: 0o755 });
     }
     const cgroupRoot = NodePath.join(bin, "cgroup");
-    const units = new Map<string, FakeUnit>();
+    const units = new Map<string, FakeUnit>(userUnits);
+    const systemUnits = new Map<string, FakeUnit>(initialSystemUnits);
     const calls: Array<ReadonlyArray<string>> = [];
     const failingVerbs = new Set<string>();
+    const completed: Array<ReadonlyArray<string>> = [];
+    const firstCall = yield* Deferred.make<void>();
+    const timingOutVerbs = new Set<string>();
+    let bodyDone = false;
     const oomdKills = new Set<string>();
     const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
@@ -74,34 +101,50 @@ const withFakeSystemd = <A, E>(
       stderrInvalidUtf8: false,
     });
     const runner = ProcessRunner.ProcessRunner.of({
-      run: ({ args }) =>
-        Effect.sync(() => {
+      run: ({ command, args }) =>
+        Effect.gen(function* () {
           calls.push(args);
+          if (timingOutVerbs.has(args[1]!)) {
+            return yield* new ProcessRunner.ProcessTimeoutError({
+              command,
+              argumentCount: args.length,
+              timeoutMs: 0,
+            });
+          }
           if (!oomPolicy && args.some((arg) => arg.startsWith("--property=OOMPolicy="))) {
             return output("", 1);
           }
-          const [, verb, unit = ""] = args;
+          const [manager, verb, unit = ""] = args;
           if (failingVerbs.has(verb!)) return output("", 1);
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
           }
-          if (verb === "reset-failed") units.delete(unit);
+          if (verb === "reset-failed" && manager === "--user") units.delete(unit);
           if (verb !== "show") return output("");
-          const state = units.get(unit);
+          const state =
+            manager === "--user"
+              ? units.get(unit)
+              : manager === "--system"
+                ? systemUnits.get(unit)
+                : undefined;
           return output(
             state === undefined
               ? "LoadState=not-found\nActiveState=inactive\nResult=success\n"
-              : `LoadState=loaded\nActiveState=${state.activeState}\nResult=${state.result}\n` +
+              : `LoadState=${state.loadState ?? "loaded"}\nActiveState=${state.activeState}\nResult=${state.result}\n` +
                   `OOMPolicy=${state.oomPolicy ?? ""}\nControlGroup=${state.controlGroup ?? ""}\n`,
           );
-        }),
+        }).pipe(
+          Effect.tap(() => Deferred.succeed(firstCall, undefined)),
+          Effect.tap(() => (slow && !bodyDone ? Effect.sleep("1 second") : Effect.void)),
+          Effect.tap(() => Effect.sync(() => completed.push(args))),
+        ),
     });
     const fileSystem = yield* FileSystem.FileSystem;
     const { stateDir } = yield* ServerConfig.ServerConfig;
     if (leftovers) {
       units.set(ownedAgentSlice(stateDir), { activeState: "active", result: "success" });
     }
-    const scope = yield* make.pipe(
+    const acquire = make.pipe(
       Effect.provideService(ProviderProcesses.ProviderProcesses, { hasOtherLiveOwner: liveOwner }),
       Effect.provideService(ProcessRunner.ProcessRunner, runner),
       Effect.provideService(HostProcess.Platform, "linux"),
@@ -127,18 +170,31 @@ const withFakeSystemd = <A, E>(
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
     );
-    return yield* body({
-      scope,
-      units,
-      calls,
-      failingVerbs,
-      oomdKills,
-      stateDir,
-      cgroupRoot,
-      memory,
-    }).pipe(
+    const running = acquire.pipe(
+      Effect.flatMap((scope) =>
+        body({
+          scope,
+          units,
+          systemUnits,
+          calls,
+          completed,
+          failingVerbs,
+          timingOutVerbs,
+          oomdKills,
+          stateDir,
+          cgroupRoot,
+          memory,
+        }),
+      ),
+      // The layer closes after the test clock has stopped advancing.
+      Effect.ensuring(Effect.sync(() => (bodyDone = true))),
       Effect.ensuring(Effect.sync(() => NodeFS.rmSync(bin, { recursive: true, force: true }))),
     );
+    if (!slow) return yield* running;
+    const fiber = yield* Effect.forkChild(running);
+    yield* Deferred.await(firstCall);
+    yield* TestClock.adjust("1 minute");
+    return yield* Fiber.join(fiber);
   }).pipe(
     Effect.scoped,
     Effect.provide(
@@ -248,6 +304,7 @@ describe("AgentScope service", () => {
         Effect.gen(function* () {
           const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
           expect(agent.args).toContain("--property=OOMPolicy=continue");
+          expect(agent.args).not.toContain("--property=ManagedOOMPreference=avoid");
           units.set(unitOf(agent), { activeState: "failed", result: "oom-kill" });
           expect(yield* scope.oomKilled("a")).toBe(true);
 
@@ -261,6 +318,7 @@ describe("AgentScope service", () => {
           expect(NodePath.resolve(anchored)).toBe(executable);
           expect(codex.args).toContain("--property=OOMPolicy=continue");
           expect(codex.args).not.toContain("--property=OOMPolicy=stop");
+          expect(codex.args).toContain("--property=ManagedOOMPreference=avoid");
           expect(codex.args).toContain("--property=TimeoutStopSec=10s");
           expect(codex.args).toContain("--collect");
           units.set(unitOf(codex), { activeState: "active", result: "success" });
@@ -499,6 +557,95 @@ describe("AgentScope service", () => {
     ),
   );
 
+  it.effect("stops agents still running when the server shuts down cleanly", () =>
+    Effect.gen(function* () {
+      const { unit, calls } = yield* withFakeSystemd(({ scope, units, calls, cgroupRoot }) =>
+        Effect.gen(function* () {
+          const unit = unitOf(
+            yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+          );
+          exitedAgent(units, cgroupRoot, unit, {
+            populated: true,
+            oomPolicy: "continue",
+            oomKills: 0,
+            procs: [200],
+          });
+          return { unit, calls };
+        }),
+      );
+      expect(stopsOf(calls).flat(), "units stopped once the layer has closed").toContain(unit);
+    }),
+  );
+
+  it.effect("kills agents that ignore the shutdown stop, but not a terminal", () =>
+    Effect.gen(function* () {
+      const running = yield* Deferred.make<{
+        readonly unit: string;
+        readonly calls: ReadonlyArray<ReadonlyArray<string>>;
+      }>();
+      const server = withFakeSystemd(({ scope, calls, timingOutVerbs }) =>
+        Effect.gen(function* () {
+          const agent = yield* scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
+          yield* scope.wrap({
+            command: "agent",
+            args: [],
+            name: "terminal",
+            survivesRestart: true,
+          });
+          timingOutVerbs.add("stop");
+          yield* Deferred.succeed(running, { unit: unitOf(agent), calls });
+          return yield* Effect.never;
+        }),
+      );
+      const fiber = yield* Effect.forkChild(server);
+      const { unit, calls } = yield* Deferred.await(running);
+      // A quit signal interrupts the server.
+      yield* Fiber.interrupt(fiber);
+      expect(calls.slice(-2)).toEqual([
+        ["--user", "stop", unit],
+        ["--user", "kill", "--signal=SIGKILL", unit],
+      ]);
+    }),
+  );
+
+  it.effect("startup waits only for the cleanup of leftover agents", () =>
+    withFakeSystemd(
+      ({ completed }) =>
+        Effect.sync(() =>
+          // The state check and the stop. The scope probe and slice limits can finish later.
+          expect(completed.length, "systemd calls awaited before startup").toBe(2),
+        ),
+      { leftovers: true, slow: true },
+    ),
+  );
+
+  it.effect("first uses share one scope setup, even when another waiter is interrupted", () =>
+    withFakeSystemd(
+      ({ scope, calls, completed }) =>
+        Effect.gen(function* () {
+          const setupOf = (from: ReadonlyArray<ReadonlyArray<string>>) =>
+            from.filter(([, verb]) => verb === "--scope" || verb === "set-property");
+          const interrupted = yield* Effect.forkChild(scope.controlGroups, {
+            startImmediately: true,
+          });
+          const reading = yield* Effect.forkChild(
+            scope.controlGroups.pipe(Effect.map(() => setupOf(completed).length)),
+            { startImmediately: true },
+          );
+          const launching = yield* Effect.forkChild(
+            scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" }),
+            { startImmediately: true },
+          );
+          yield* Fiber.interrupt(interrupted);
+
+          expect(yield* Fiber.join(reading)).toBe(3);
+          expect(unitOf(yield* Fiber.join(launching))).toMatch(/^t3code-t-/);
+          expect(setupOf(calls)).toHaveLength(3);
+        }),
+      { slow: true },
+    ),
+  );
+
   it.effect("leaves the slice to another live server sharing this home", () =>
     withFakeSystemd(({ calls }) => Effect.sync(() => expect(stopsOf(calls)).toEqual([])), {
       leftovers: true,
@@ -530,4 +677,176 @@ describe("AgentScope service", () => {
       }),
     ),
   );
+
+  it.effect("steers oomd away from shared scopes only when user uresourced is not loaded", () =>
+    Effect.gen(function* () {
+      yield* withFakeSystemd(
+        ({ scope, units, calls, failingVerbs }) =>
+          Effect.gen(function* () {
+            const masked = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(masked.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            units.set("uresourced.service", { activeState: "active", result: "success" });
+            const loaded = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(loaded.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            units.delete("uresourced.service");
+            const absent = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(absent.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            failingVerbs.add("show");
+            const failed = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(failed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+
+            const uresourcedQueries = calls.filter(
+              ([, verb, unit]) => verb === "show" && unit === "uresourced.service",
+            );
+            expect(uresourcedQueries).toHaveLength(4);
+            expect(uresourcedQueries.every(([manager]) => manager === "--user")).toBe(true);
+          }),
+        {
+          systemUnits: [["uresourced.service", { activeState: "active", result: "success" }]],
+          userUnits: [
+            [
+              "uresourced.service",
+              { loadState: "masked", activeState: "inactive", result: "success" },
+            ],
+          ],
+        },
+      );
+
+      yield* withFakeSystemd(
+        ({ scope, units, calls, failingVerbs }) =>
+          Effect.gen(function* () {
+            const shared = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(shared.args).not.toContain("--property=ManagedOOMPreference=avoid");
+            expect(
+              calls.some((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+            ).toBe(false);
+
+            units.set("uresourced.service", {
+              loadState: "masked",
+              activeState: "inactive",
+              result: "success",
+            });
+
+            failingVerbs.add("--scope");
+            const probeFailed = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(probeFailed.args).not.toContain("--property=ManagedOOMPreference=avoid");
+            failingVerbs.delete("--scope");
+
+            const recovered = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(recovered.args).toContain("--property=ManagedOOMPreference=avoid");
+
+            const repeated = yield* scope.wrap({
+              command: "agent",
+              args: [],
+              name: "codex",
+              shared: true,
+            });
+            expect(repeated.args).toContain("--property=ManagedOOMPreference=avoid");
+            expect(
+              calls.filter((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+            ).toHaveLength(2);
+          }),
+        {
+          userUnits: [["uresourced.service", { activeState: "active", result: "success" }]],
+        },
+      );
+    }),
+  );
+});
+
+describe("macOS launch marker", () => {
+  it.each([
+    ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", true],
+    ["/Applications/Visual Studio Code.app/Contents/MacOS/Electron", true],
+    [
+      "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/Versions/3.9/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    [
+      "/opt/homebrew/Cellar/python@3.13/3.13.1/Frameworks/Python.framework/Versions/3.13/Resources/Python.app/Contents/MacOS/Python",
+      false,
+    ],
+    ["/Applications/Xcode.app/Contents/Developer/usr/bin/python3", false],
+    ["/opt/homebrew/bin/node", false],
+  ])("tells an app from a job: %s", (executable, app) => {
+    expect(isMacApp(executable)).toBe(app);
+  });
+
+  it("stops a job and its children, but not an app a job launched or the app's helpers", () => {
+    const node = "/opt/homebrew/bin/node";
+    const editor = "/Applications/Visual Studio Code.app/Contents/MacOS/Electron";
+    const helper =
+      "/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper";
+    const row = (ppid: number, startedAt = 100) => ({ ppid, startedAt });
+    const table = new Map([
+      [10, row(1)], // launcher the agent detached, waiting for the editor
+      [11, row(10)], // editor
+      [12, row(11)], // editor helper, launched without the marker
+      [20, row(1)], // detached job
+      [21, row(20)], // its `/bin/sleep`, whose environment SIP hides
+      [30, row(1, 50)], // the user's shell, older than the agent
+      [31, row(30)],
+    ]);
+    const executables = new Map([
+      [10, node],
+      [11, editor],
+      [12, helper],
+      [20, node],
+      [21, "/bin/sleep"],
+    ]);
+    expect(macTreesStartedSince(table, 100)).toEqual([10, 11, 12, 20, 21]);
+    expect(selectMacJobs(table, [10, 11, 20], executables)).toEqual([10, 20, 21]);
+  });
+
+  it("reads the marker from the environment, never from an argument", () => {
+    const launch = (args: ReadonlyArray<string>, env: ReadonlyArray<string>) => {
+      const body = Buffer.from(["/usr/bin/job", "", "", ...args, ...env, ""].join("\0"));
+      const output = Buffer.concat([Buffer.alloc(4), body]);
+      output.writeInt32LE(args.length, 0);
+      return parseMacProcessLaunch(output, output.byteLength, "UNIT");
+    };
+    expect(launch(["job", "UNIT=argument"], ["HOME=/", "UNIT=marked"])).toEqual({
+      executable: "/usr/bin/job",
+      value: "marked",
+    });
+    expect(launch(["job", "UNIT=argument"], ["HOME=/"]).value).toBeUndefined();
+  });
 });

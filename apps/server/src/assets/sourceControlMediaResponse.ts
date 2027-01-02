@@ -2,7 +2,7 @@ import * as Mime from "effect/http/Mime";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as BuiltInDrivers from "../sourceControl/builtInDrivers.ts";
@@ -64,6 +64,7 @@ export const sourceControlMediaResponse = Effect.fn(
     readonly url: string;
     readonly cwd: string;
     readonly repository?: string;
+    readonly host?: string;
     readonly expiresAt: number;
   },
   requestHeaders: Record<string, string | undefined>,
@@ -73,7 +74,7 @@ export const sourceControlMediaResponse = Effect.fn(
     "cache-control": NO_STORE,
     "x-content-type-options": "nosniff",
   };
-  const media = sourceControlDefinitions.mediaUrl(asset.url);
+  const media = sourceControlDefinitions.mediaUrl(asset.url, asset.host);
   if (media === null) return HttpServerResponse.empty({ status: 404, headers });
   const drivers = yield* BuiltInDrivers.SourceControlDrivers;
   const fetchMedia = (yield* drivers.get(media.definition.kind))?.fetchMedia;
@@ -98,12 +99,16 @@ export const sourceControlMediaResponse = Effect.fn(
     url: asset.url,
     headers: forwarded,
     ...(repository === undefined ? {} : { repository }),
+    ...(asset.host === undefined ? {} : { host: asset.host }),
   });
   // Where the server holds no credential for it, the client loads the URL as it would unproxied.
   if (response === null) return HttpServerResponse.redirect(asset.url, { status: 302, headers });
   // It carries none of the upstream entity headers: a `content-length` with no body behind it
   // holds the connection open until the browser gives up on it.
   if (response.status >= 400) {
+    if (response.status === 416 && response.headers["content-range"] !== undefined) {
+      headers["content-range"] = response.headers["content-range"];
+    }
     return HttpServerResponse.empty({
       status: response.status >= 500 ? 502 : response.status,
       headers,

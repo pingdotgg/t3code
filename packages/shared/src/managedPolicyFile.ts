@@ -1,9 +1,9 @@
+import { SERVER_EXIT_CODE_MANAGED_POLICY } from "@t3tools/contracts/desktopBootstrap";
 import {
   ManagedPolicyClient,
   ManagedPolicyDocument,
   type ManagedPolicyRemote,
-  SERVER_EXIT_CODE_MANAGED_POLICY,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/managedPolicy";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -18,9 +18,11 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as Redacted from "effect/Redacted";
 import * as Runtime from "effect/Runtime";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { writeFileStringAtomically } from "./atomicWrite.ts";
 import * as HostProcess from "./HostProcess.ts";
@@ -288,6 +290,7 @@ export const WINDOWS_POLICY_VALUES = {
   PreviewTunnel: { type: "boolean", path: ["limits", "previewTunnel"] },
   WorktreeLayoutCommands: { type: "boolean", path: ["limits", "worktreeLayoutCommands"] },
   LinkedEnvironments: { type: "boolean", path: ["limits", "linkedEnvironments"] },
+  McpGateway: { type: "boolean", path: ["limits", "mcpGateway"] },
   ProviderInstances: { type: "json", path: ["limits", "providers", "instances"] },
   UpdatesMode: { type: "string", path: ["limits", "updates", "mode"] },
   UpdatesFeedUrl: { type: "string", path: ["limits", "updates", "feedUrl"] },
@@ -371,19 +374,21 @@ class Win32Failure extends Schema.TaggedError<Win32Failure>()("Win32Failure", {
 const isWin32Failure = Schema.is(Win32Failure);
 
 /**
- * Each app passes how it loads ffi-rs: a server single-executable resolves packages on disk only
- * through `require`, and the desktop's CommonJS bundle loads them with `import()`.
+ * Each app passes how it loads ffi-rs. Load it with `require`: `import()` remembers a failure, so a
+ * retry would fail until the app restarts, and a server single-executable resolves packages on disk
+ * only through `require`.
  */
 export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-rs")>) =>
   Layer.effect(
     WindowsRegistry,
     Effect.gen(function* () {
       const architecture = yield* HostProcess.Architecture;
+      const supported = architecture === "x64" || architecture === "arm64";
       const loadApi = yield* Effect.cached(
         Effect.tryPromise({
           try: async () => {
             // HKEY_LOCAL_MACHINE, key handles, and the null pointers below are 64-bit.
-            if (architecture !== "x64" && architecture !== "arm64") {
+            if (!supported) {
               throw new Error(`no registry access on ${architecture}`);
             }
             const { DataType, load, open } = await loadFfi();
@@ -432,7 +437,15 @@ export const layerWindowsRegistry = (loadFfi: () => Promise<typeof import("ffi-r
             };
           },
           catch: (cause) => new WindowsRegistryError({ cause }),
-        }),
+        }).pipe(
+          // The app can start while its installer is still writing the ffi-rs binding. A half-written
+          // file exists too, so only loading it tells whether it is ready.
+          Effect.retry({
+            while: () => supported,
+            schedule: Schedule.spaced("250 millis"),
+            times: 40,
+          }),
+        ),
       );
 
       const readKey = (api: Effect.Success<typeof loadApi>, subkey: string) => {

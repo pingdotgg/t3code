@@ -1,14 +1,12 @@
-import {
-  DEFAULT_SERVER_SETTINGS,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
 import {
   clearProjectSettingsOverrides,
   hasProjectSettingsOverrides,
+  namedProjectId,
   resolveNewThreadEnvMode,
   resolveProjectSettings,
   resolveSendEnvMode,
@@ -214,6 +212,7 @@ describe("resolveNewThreadEnvMode", () => {
     null,
   );
   const newProject = {
+    projectId,
     projectSettings: worktreeEnvironment,
     workspaceRoot: "/data/projects/pinball-stats",
     newProjectsRoot: "/data/projects/",
@@ -227,6 +226,13 @@ describe("resolveNewThreadEnvMode", () => {
         ...newProject,
         workspaceRoot: "C:\\Data\\Projects\\Pinball-Stats",
         newProjectsRoot: "c:/data/projects",
+      }),
+    ).toBe("local");
+    expect(
+      resolveNewThreadEnvMode({
+        ...newProject,
+        projectId: namedProjectId("1"),
+        workspaceRoot: "/home/me/code/pinball-stats",
       }),
     ).toBe("local");
   });

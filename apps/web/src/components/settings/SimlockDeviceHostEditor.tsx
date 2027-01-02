@@ -1,16 +1,18 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import { useId, useState, type ReactNode } from "react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SimlockDeviceHostConfig } from "@t3tools/contracts/device";
 import {
   isSecretReference,
-  type EnvironmentId,
   type SettingsSecretValue,
-  type SimlockDeviceHostConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settingsSecretValue";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { XIcon } from "lucide-react";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { type M, T, useGT, useMessages } from "gt-react";
 
 import { deviceSimlockIdentityCheck } from "../../state/device";
@@ -119,6 +121,7 @@ export function SimlockDeviceHostEditor(props: {
         max={max}
         value={Number.isNaN(draft[field]) ? "" : draft[field]}
         disabled={props.busy}
+        onBeforeInput={insertLocalizedDigits}
         onChange={(event) => {
           const value = event.target.valueAsNumber;
           setDraft((current) => ({ ...current, [field]: value }));

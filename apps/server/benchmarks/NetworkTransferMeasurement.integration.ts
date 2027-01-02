@@ -3,7 +3,12 @@ import * as NodeHttp from "node:http";
 import * as NodeZlib from "node:zlib";
 
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { WsRpcGroup } from "@t3tools/contracts";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
+import {
+  decodeSocketFrames,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+  SOCKET_ZSTD_CODEC,
+} from "@t3tools/shared/socketFrameCodec";
 import {
   joinSocketFrameParts,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
@@ -13,8 +18,11 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import { RpcClient, RpcSerialization } from "effect/rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
+
+import { openNodeZstdDecoder } from "../testkit/SocketFrameDecoders.ts";
 
 export class TransferHttpRequestError extends Schema.TaggedError<TransferHttpRequestError>()(
   "TransferHttpRequestError",
@@ -261,6 +269,7 @@ export interface WebSocketTransferRecorder {
     cookie: string,
   ) => globalThis.WebSocket;
   readonly totals: () => BidirectionalWebSocketTransferTotals;
+  readonly recordDecodedFrame: (bytes: number) => void;
   readonly negotiatedExtensions: () => string;
   /** Resolves after upgrade; later totals exclude the upgrade exchange. */
   readonly awaitOpen: Effect.Effect<void>;
@@ -456,12 +465,15 @@ function makeWebSocketTransferRecorder(options?: {
         }
         notifyFlushWaiters();
       });
-      nextSocket.on("message", (data) => {
-        const bytes = rawDataBytes(data);
-        rxDecodedBytes += bytes;
+      nextSocket.on("message", (data, isBinary) => {
+        // A binary frame is a frame codec's; its decoder reports the text it held.
+        if (!isBinary) rxDecodedBytes += rawDataBytes(data);
         rxMessages += 1;
       });
       return nextSocket as unknown as globalThis.WebSocket;
+    },
+    recordDecodedFrame: (bytes) => {
+      rxDecodedBytes += bytes;
     },
     totals: () => {
       const activeTransport = transport ?? socket?._socket ?? null;
@@ -518,10 +530,16 @@ function makeWebSocketTransferRecorder(options?: {
   };
 }
 
-function withFramePartsQueryParam(url: string): string {
+function withSocketOptIns(
+  url: string,
+  optIns: { readonly frameParts: boolean; readonly zstdFrames: boolean },
+): string {
   const parsed = new URL(url);
-  if (!parsed.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM)) {
+  if (optIns.frameParts && !parsed.searchParams.has(SOCKET_FRAME_PARTS_QUERY_PARAM)) {
     parsed.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+  }
+  if (optIns.zstdFrames) {
+    parsed.searchParams.set(SOCKET_FRAME_CODECS_QUERY_PARAM, SOCKET_ZSTD_CODEC);
   }
   return parsed.toString();
 }
@@ -531,20 +549,39 @@ function layerCountingWsRpcProtocol(input: {
   readonly cookie: string;
   readonly recorder: WebSocketTransferRecorder;
   readonly frameParts?: boolean;
+  readonly zstdFrames?: boolean;
 }) {
-  const socketUrl = input.frameParts === true ? withFramePartsQueryParam(input.url) : input.url;
+  const frameParts = input.frameParts === true;
+  const zstdFrames = input.zstdFrames === true;
+  const socketUrl = withSocketOptIns(input.url, { frameParts, zstdFrames });
   const layerWebSocketConstructor = Layer.succeed(Socket.WebSocketConstructor, (url, protocols) =>
     input.recorder.connect(url, protocols as string | string[] | undefined, input.cookie),
   );
   const baseSocketLayer = Socket.layerWebSocket(socketUrl, { openTimeout: "10 seconds" }).pipe(
     Layer.provide(layerWebSocketConstructor),
   );
+  const openCountingDecoder = () => {
+    const decoder = openNodeZstdDecoder();
+    return {
+      decode: (frame: Uint8Array) => {
+        const text = decoder.decode(frame);
+        input.recorder.recordDecodedFrame(Buffer.byteLength(text));
+        return text;
+      },
+      close: decoder.close,
+    };
+  };
+  const framed = (socket: Socket.Socket) => {
+    const decoded = zstdFrames
+      ? decodeSocketFrames(socket, openCountingDecoder, () => undefined)
+      : socket;
+    return frameParts ? joinSocketFrameParts(decoded) : decoded;
+  };
   const socketLayer =
-    input.frameParts === true
-      ? Layer.effect(
-          Socket.Socket,
-          Effect.map(Effect.service(Socket.Socket), joinSocketFrameParts),
-        ).pipe(Layer.provide(baseSocketLayer))
+    frameParts || zstdFrames
+      ? Layer.effect(Socket.Socket, Effect.map(Effect.service(Socket.Socket), framed)).pipe(
+          Layer.provide(baseSocketLayer),
+        )
       : baseSocketLayer;
   return RpcClient.layerProtocolSocket().pipe(
     Layer.provide(socketLayer),
@@ -568,6 +605,7 @@ export const openMeasuredWsClient = Effect.fn("TransferBudget.openMeasuredWsClie
     readonly cookie: string;
     readonly perMessageDeflate?: boolean;
     readonly frameParts?: boolean;
+    readonly zstdFrames?: boolean;
     readonly headers?: Readonly<Record<string, string>>;
   }) {
     const recorder = makeWebSocketTransferRecorder({
@@ -584,6 +622,7 @@ export const openMeasuredWsClient = Effect.fn("TransferBudget.openMeasuredWsClie
         cookie: input.cookie,
         recorder,
         ...(input.frameParts !== undefined ? { frameParts: input.frameParts } : {}),
+        ...(input.zstdFrames !== undefined ? { zstdFrames: input.zstdFrames } : {}),
       }),
       scope,
     );

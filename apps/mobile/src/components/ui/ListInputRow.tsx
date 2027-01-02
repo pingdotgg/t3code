@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { Pressable, useWindowDimensions, View } from "react-native";
 
 import { cn } from "../../lib/cn";
+import { SymbolView } from "./AppSymbol";
 import { AppText, AppTextInput, PLAIN_INPUT_CLASS_NAME, PLAIN_INPUT_LINE_STYLE } from "./AppText";
 import { SecretTextInput } from "./SecretTextInput";
 
@@ -11,6 +12,8 @@ type ListInputRowProps = {
   readonly value: string;
   readonly onChangeText: (value: string) => void;
   readonly placeholder?: string;
+  /** One line under the row, such as which environment can't change. */
+  readonly description?: string | undefined;
   readonly disabled?: boolean;
   /**
    * For names, paths and addresses: the keyboard doesn't capitalize, correct or restyle what is
@@ -21,7 +24,13 @@ type ListInputRowProps = {
   readonly secret?: boolean;
   /** The environment holds a value it doesn't send; typing replaces it. */
   readonly stored?: boolean;
+  /** The form is saving, after which a value that can be secret leaves the screen. */
+  readonly saving?: boolean;
   readonly multiline?: boolean;
+  /** Puts the cursor here as the row appears. Not for a value that can be secret. */
+  readonly autoFocus?: boolean;
+  /** Adds a remove button at the end of the row, for one of a list of values. */
+  readonly remove?: { readonly label: string; readonly onPress: () => void };
   readonly returnKeyType?: "next" | "done";
   readonly onSubmit?: (value: string) => void;
   /** Not called for a value that can be secret: its Android field doesn't report it. */
@@ -47,7 +56,7 @@ export function ListInputRow(props: ListInputRowProps) {
       verbatim && props.secret !== true ? plainTypedText(props.value, next) : next,
     );
   };
-  return (
+  const row = (
     <Pressable
       // The input is the accessible element; the rest of the row only focuses it.
       accessible={false}
@@ -76,9 +85,11 @@ export function ListInputRow(props: ListInputRowProps) {
             }}
             accessibilityLabel={accessibilityLabel}
             accessibilityState={{ disabled }}
+            accessibilityHint={props.description}
             value={props.value}
             onChangeText={change}
             placeholder={placeholder}
+            autoFocus={props.autoFocus}
             editable={!disabled}
             multiline={multiline}
             // The row grows with its text and the form scrolls.
@@ -115,6 +126,7 @@ export function ListInputRow(props: ListInputRowProps) {
             accessibilityLabel={accessibilityLabel}
             placeholder={placeholder}
             secret={props.secret}
+            saving={props.saving}
             value={props.value}
             onChangeText={change}
             editable={!disabled}
@@ -122,7 +134,35 @@ export function ListInputRow(props: ListInputRowProps) {
             onSubmitEditing={(value) => props.onSubmit?.(value)}
           />
         )}
+        {props.remove ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={props.remove.label}
+            disabled={disabled}
+            hitSlop={12}
+            // In a sheet, iOS reports a touch twice, and the row would take the second.
+            cancelable={false}
+            onPress={props.remove.onPress}
+            className="size-6 items-center justify-center active:opacity-70"
+          >
+            <SymbolView name="xmark" size={15} tintColorClassName="accent-icon-muted" />
+          </Pressable>
+        ) : null}
       </View>
     </Pressable>
+  );
+  return props.description === undefined ? (
+    row
+  ) : (
+    <View>
+      {row}
+      <AppText
+        textRole="footnote"
+        numberOfLines={1}
+        className="-mt-2 px-4 pb-3 text-foreground-muted"
+      >
+        {props.description}
+      </AppText>
+    </View>
   );
 }

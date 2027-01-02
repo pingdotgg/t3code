@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { ComposerContextId, GuestMessageId } from "@t3tools/contracts";
+import { GuestMessageId } from "@t3tools/contracts/baseSchemas";
+import { ComposerContextId } from "@t3tools/contracts/composerContext";
 
-import { resolveUserMessageFileCards, resolveUserMessagePresentation } from "./userMessage.ts";
+import {
+  resolveUserMessageDelivery,
+  resolveUserMessageFileCards,
+  resolveUserMessageGrouping,
+  resolveUserMessagePresentation,
+  withLiteralBareMarkers,
+} from "./userMessage.ts";
 
 describe("resolveUserMessageFileCards", () => {
   const file = {
@@ -89,5 +96,57 @@ describe("resolveUserMessagePresentation", () => {
         },
       }),
     ).toEqual({ text: "Why?", attribution: "guest", scheduledTaskId: undefined, guestName: "Sam" });
+  });
+});
+
+describe("resolveUserMessageDelivery", () => {
+  const steer = (status: "pending" | "completed") => ({
+    role: "user",
+    text: "steer",
+    inputIntent: "steer" as const,
+    projectedItem: { item: { status } },
+  });
+
+  it.each([
+    { previous: "completed", label: { isSteer: true, state: "unread" } },
+    { previous: "pending", label: null },
+  ] as const)("labels an unread steer below a $previous one: $label", ({ previous, label }) => {
+    const current = steer("pending");
+    expect(
+      resolveUserMessageDelivery({
+        intent: current.inputIntent,
+        status: current.projectedItem.item.status,
+        continuesSteer: resolveUserMessageGrouping(current, steer(previous), undefined)
+          .continuesSteer,
+      }),
+    ).toEqual(label);
+  });
+});
+
+describe("withLiteralBareMarkers", () => {
+  it("keeps an exclamation mark before a context link from turning it into an image", () => {
+    const thread = "[Plan](t3-context://v1/thread/thread_1)";
+    const image = "![shot](t3-context://v1/image/image_1)";
+    expect(withLiteralBareMarkers(`!${thread}`)).toBe(`\\!${thread}`);
+    const mixed = `Look!!${thread} ${image} \\!${thread} \`!${thread}\``;
+    expect(withLiteralBareMarkers(mixed)).toBe(
+      `Look!\\!${thread} ${image} \\!${thread} \`!${thread}\``,
+    );
+    const imageLink = "[shot](t3-context://v1/image/image_1)";
+    expect(withLiteralBareMarkers(`!${imageLink}`, true)).toBe(`\\!${imageLink}`);
+  });
+
+  it.each([
+    ["1.", "1\\."],
+    ["-", "\\-"],
+    ["##", "\\##"],
+    [">", "\\>"],
+    ["1.\r\n\n2)", "1\\.\r\n\n2\\)"],
+  ])("keeps the typed marker of %j visible", (text, literal) => {
+    expect(withLiteralBareMarkers(text)).toBe(literal);
+  });
+
+  it.each(["1. a\n2.", "# Title", "---"])("leaves %j as Markdown", (text) => {
+    expect(withLiteralBareMarkers(text)).toBe(text);
   });
 });
