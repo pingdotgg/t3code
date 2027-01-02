@@ -25,6 +25,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
@@ -435,8 +436,15 @@ const make = Effect.gen(function* () {
     });
     let removed = 0;
     for (const name of names) {
-      const stored = yield* store.get(name).pipe(Effect.orElseSucceed(Option.none));
-      const decoded = Option.flatMap(stored, (bytes) =>
+      const read = yield* Effect.result(store.get(name));
+      if (Result.isFailure(read)) {
+        // A failed read says nothing about the value's age, so a later sweep decides.
+        yield* Effect.logWarning("Could not read a secret request value", {
+          errorTag: read.failure._tag,
+        });
+        continue;
+      }
+      const decoded = Option.flatMap(read.success, (bytes) =>
         decodeStored(new TextDecoder().decode(bytes)),
       );
       if (Option.isSome(decoded) && now - decoded.value.savedAt <= SECRET_REF_TTL_MS) continue;

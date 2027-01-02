@@ -131,6 +131,8 @@ const withService = <A, E>(
     readonly directory?: string;
     readonly runStatus?: "running" | "completed";
     readonly failedRecords?: number;
+    /** Reading a saved value fails, as it does with too many files open. */
+    readonly failReads?: boolean;
     readonly resolver?: Layer.Layer<SecretResolver.SecretResolver>;
   } = {},
 ) =>
@@ -192,7 +194,24 @@ const withService = <A, E>(
       ),
     ).pipe(Layer.provide(layerRealThreads));
 
-    const layerSecretStore = ServerSecretStore.layer.pipe(
+    const layerSecretStore = Layer.effect(
+      ServerSecretStore.ServerSecretStore,
+      Effect.map(ServerSecretStore.ServerSecretStore, (real) =>
+        ServerSecretStore.ServerSecretStore.of({
+          ...real,
+          get: (name) =>
+            options.failReads === true
+              ? Effect.fail(
+                  new ServerSecretStore.SecretStoreReadError({
+                    resource: name,
+                    cause: new Error("EMFILE: too many open files"),
+                  }),
+                )
+              : real.get(name),
+        }),
+      ),
+    ).pipe(
+      Layer.provide(ServerSecretStore.layer),
       Layer.provide(layerServerConfig),
       Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
     );
@@ -523,6 +542,23 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer));
   },
+);
+
+it.effect("a start that cannot read a saved value keeps it, and a later one expires it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-sweep-test-" });
+    yield* withService(
+      ({ service }) =>
+        service.answer({ threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } }),
+      { directory },
+    );
+    const storedAfterStart = (failReads: boolean) =>
+      withService(({ storedNames }) => storedNames, { directory, failReads });
+    assert.lengthOf(yield* storedAfterStart(true), 1);
+    yield* TestClock.adjust("25 hours");
+    assert.deepEqual(yield* storedAfterStart(false), []);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("a ref only works in the project it was entered for", () =>
