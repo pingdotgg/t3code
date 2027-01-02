@@ -182,6 +182,7 @@ export function createThreadMovePlanner(input: {
       orderedIds: nextIds,
       keysById,
       movedId: step.movedId,
+      writableIds,
       // oxlint-disable-next-line effecttsgo/global-date -- Use the wall clock at drop time, as the web sidebar does.
       topKey: input.section === "active" ? activeOrderKeyAt(Date.now()) : null,
     });
@@ -302,6 +303,16 @@ export function computeThreadMoveAvailability(input: {
         fastPathKey(beforeKey, afterKey) !== null
       ) {
         return writableRow[from]!;
+      }
+      // Equal keys are rare, and only the planner knows whether it can split them.
+      if (beforeKey !== null && beforeKey === afterKey) {
+        const writes = planPinnedReorder({
+          orderedIds: threadOrderAfterMove(orderedIds, step.movedId, step.destination)!,
+          keysById,
+          movedId: step.movedId,
+          writableIds,
+        });
+        return writes.length > 0 && writes.every((write) => writableIds.has(write.id));
       }
       return rewriteViable(from, to);
     };

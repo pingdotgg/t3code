@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
+import { adjacentGroupMembers } from "@t3tools/client-runtime/state/thread-groups";
+import { sortPinnedThreadsByOrderKey } from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 
 import {
@@ -133,6 +135,61 @@ describe("computeThreadMoveAvailability matches the reference planner", () => {
         ).toEqual(answer);
       }
     }
+  });
+
+  it("moves a pin between two with the same key while another pin's machine is offline", () => {
+    const input = {
+      ordered: [
+        makeRow("a", "env-w", "g", true),
+        makeRow("b", "env-v", "g", true),
+        makeRow("moved", "env-w", "m", true),
+        makeRow("offline", "env-x", "t", true),
+      ],
+      section: "pinned" as const,
+      reorderableEnvironmentIds: new Set(["env-w", "env-v"] as EnvironmentId[]),
+    };
+    const assignments = createThreadMovePlanner(input)("env-w:moved", "up") ?? [];
+    const keys = new Map(assignments.map(({ id, orderKey }) => [id, orderKey]));
+    const saved = input.ordered.map((row) => ({
+      ...row,
+      pinOrderKey: keys.get(`${row.environmentId}:${row.id}`) ?? row.pinOrderKey ?? null,
+    }));
+    expect(sortPinnedThreadsByOrderKey(saved).map((row) => row.id)).toEqual([
+      "a",
+      "moved",
+      "b",
+      "offline",
+    ]);
+    expect(keys.has("env-x:offline")).toBe(false);
+    expect(computeThreadMoveAvailability(input).get("env-w:moved")?.canMoveUp).toBe(true);
+  });
+
+  it("moves a pin between two with the same key below a group with an unarranged member", () => {
+    const group = { id: "group", name: "Group" };
+    const ordered = [
+      { ...makeRow("lead", "env-w", "j", true), group },
+      { ...makeRow("member", "env-w", null, true), group },
+      makeRow("a", "env-w", "m", true),
+      makeRow("b", "env-v", "m", true),
+      makeRow("moved", "env-w", "t", true),
+    ];
+    const plan = createThreadMovePlanner({
+      ordered,
+      section: "pinned",
+      reorderableEnvironmentIds: new Set(["env-w", "env-v"] as EnvironmentId[]),
+    });
+    const keys = new Map(plan("env-w:moved", "up")?.map(({ id, orderKey }) => [id, orderKey]));
+    const saved = ordered.map((row) => ({
+      ...row,
+      pinOrderKey: keys.get(`${row.environmentId}:${row.id}`) ?? row.pinOrderKey ?? null,
+    }));
+    expect(adjacentGroupMembers(sortPinnedThreadsByOrderKey(saved)).map((row) => row.id)).toEqual([
+      "lead",
+      "member",
+      "a",
+      "moved",
+      "b",
+    ]);
   });
 
   it("locks every row while a pending reorder is in flight", () => {

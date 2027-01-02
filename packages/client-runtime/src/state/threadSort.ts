@@ -265,8 +265,15 @@ export function planPinnedReorder(input: {
     ];
     if (right - movedIndex < movedIndex - left) sides.reverse();
     for (const { start, end } of sides) {
-      let lower = start === 0 ? null : at(start - 1);
-      const upper = end + 1 === orderedIds.length ? null : at(end + 1);
+      // A group member lists beside its group whatever its own key, so neighbors can be keyless
+      // or sort after a later row.
+      let lower: string | null = null;
+      for (let i = start - 1; i >= 0 && lower === null; i--) lower = at(i);
+      let upper: string | null = null;
+      for (let i = end + 1; i < orderedIds.length; i++) {
+        const key = at(i);
+        if (key !== null && (upper === null || key < upper)) upper = key;
+      }
       const assignments = [];
       for (let i = start; i <= end; i++) {
         const id = orderedIds[i]!;
