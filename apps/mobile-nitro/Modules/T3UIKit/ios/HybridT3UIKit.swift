@@ -154,7 +154,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
 
   func alert(title: String, message: String, buttons: [AlertButton]) throws -> any Promise<Double> {
     return .async { @MainActor in
-      guard let presenter = topViewController() else { return -1 }
+      guard let presenter = await settledTopViewController() else { return -1 }
       return await withCheckedContinuation { (continuation: CheckedContinuation<Double, Never>) in
         let alert = UIAlertController(
           title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
@@ -176,7 +176,7 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
     -> any Promise<Bool>
   {
     return .async { @MainActor in
-      guard let presenter = topViewController() else { return false }
+      guard let presenter = await settledTopViewController() else { return false }
       return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
         let alert = UIAlertController(
           title: title, message: message.isEmpty ? nil : message, preferredStyle: .alert)
@@ -693,6 +693,26 @@ func topViewController() -> UIViewController? {
   var top = window?.rootViewController
   while let presented = top?.presentedViewController { top = presented }
   return top
+}
+
+/// The top screen once a sheet that is closing has gone. An alert shown on that sheet goes with it,
+/// and its caller never hears back.
+@MainActor
+private func settledTopViewController() async -> UIViewController? {
+  while let top = topViewController() {
+    let chain = sequence(first: top, next: \.presentingViewController)
+    guard let closing = chain.first(where: \.isBeingDismissed),
+      let coordinator = closing.transitionCoordinator
+    else { return top }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      let waits = coordinator.animate(alongsideTransition: nil) { _ in
+        // The sheet still counts as presented until this returns.
+        DispatchQueue.main.async { continuation.resume() }
+      }
+      if !waits { DispatchQueue.main.async { continuation.resume() } }
+    }
+  }
+  return nil
 }
 
 /// The sheet's bars stay horizontal on the iPhone Duo, like `HybridModalScreen`'s sheets: with the
