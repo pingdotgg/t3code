@@ -34,20 +34,20 @@
     const copy = copies.at(-1);
     if (copy) copy.text = String(text ?? "").slice(0, 1024 * 1024);
   };
-  // Capturing at window runs before page handlers can stop the event, and
-  // before cut removes the selection.
-  const snapshot = (event) => {
-    if (keying && event.isTrusted) record(selection());
-  };
   // Bubbling back to window picks up text a page handler set instead.
   const replace = (event) => {
     if (keying && event.isTrusted && event.defaultPrevented)
       record(event.clipboardData?.getData("text/plain"));
   };
-  for (const type of ["copy", "cut"]) {
-    addEventListener(type, snapshot, true);
-    addEventListener(type, replace);
-  }
+  // Capturing at window runs before page handlers can stop the event, and
+  // before cut removes the selection.
+  const snapshot = (event) => {
+    if (keying && event.isTrusted) record(selection());
+    // Listeners run in the order added; re-adding puts this one after the page's own on window.
+    removeEventListener(event.type, replace);
+    addEventListener(event.type, replace);
+  };
+  for (const type of ["copy", "cut"]) addEventListener(type, snapshot, true);
   // A key's copy was keyed between its dispatch and acknowledgement; older copies are stale.
   globalThis.takeCopy = (since, until) => {
     while (copies.length > 0 && copies[0].at < since) copies.shift();

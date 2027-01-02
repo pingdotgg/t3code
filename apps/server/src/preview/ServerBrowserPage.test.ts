@@ -20,6 +20,7 @@ import * as NodeEvents from "node:events";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A real browser loads its page from this server, outside the Effect runtime.
 import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
+import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -465,6 +466,22 @@ describe("server browser element refs", () => {
     expect(await page.evaluate("keys")).toBe("");
     await page.setContent(`<input id=a oninput="if(this.value==='xy')this.remove()">`);
     await ServerBrowserPage.type(page, { locator: "#a", text: "xy" });
+  });
+
+  it.each(["window", "document"])("records the text a page's %s copy handler sets", async (on) => {
+    await page.addInitScript({
+      path: NodeURL.fileURLToPath(new URL("./previewClipboard.raw.js", import.meta.url)),
+    });
+    await page.goto("data:text/html,<input value=selected>");
+    await page.evaluate(`${on}.addEventListener("copy", (event) => {
+      event.preventDefault();
+      event.clipboardData.setData("text/plain", "replaced");
+    })`);
+    await page.locator("input").selectText();
+    for (let copy = 0; copy < 2; copy++) {
+      await page.keyboard.press("Control+C");
+      expect(await page.evaluate("takeCopy(0, Infinity)")).toBe("replaced");
+    }
   });
 
   it("shows dotted fields as dots wherever their value appears, keeping text values and refs", async () => {
