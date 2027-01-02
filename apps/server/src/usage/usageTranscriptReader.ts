@@ -89,7 +89,12 @@ function fnv1a(buffer: Buffer): number {
 export async function listTranscriptFiles(
   roots: readonly string[],
   sinceMs: number,
-  options?: { readonly fileName?: string; readonly signal?: AbortSignal },
+  options?: {
+    readonly fileName?: string;
+    readonly signal?: AbortSignal;
+    /** Keeps a file whose mtime is before `sinceMs`. */
+    readonly includeStale?: (path: string, stats: NodeFS.Stats) => boolean;
+  },
 ): Promise<{
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
@@ -183,7 +188,10 @@ export async function listTranscriptFiles(
       try {
         const stats = await statFile(path);
         // Opening a FIFO or device for reading can block forever; stat still follows symlinks.
-        if (stats.isFile() && stats.mtimeMs >= sinceMs) {
+        if (
+          stats.isFile() &&
+          (stats.mtimeMs >= sinceMs || options?.includeStale?.(path, stats) === true)
+        ) {
           found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs, inode: stats.ino };
         }
       } catch (error) {
