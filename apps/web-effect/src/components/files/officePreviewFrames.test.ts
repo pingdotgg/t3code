@@ -41,7 +41,9 @@ it("shows OpenDocument all-caps text in capitals, as apps/web (#68345)", () => {
 it("shows RTF small caps, as apps/web (#68837)", () => {
   expect(DOCUMENT_ATTRIBUTES).toContain("data-rtf-small-caps");
   const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
-  expect(style).toContain("[data-rtf-small-caps]{font-variant-caps:small-caps}");
+  expect(style).toContain(
+    "[data-rtf-small-caps],[data-odf-small-caps]{font-variant-caps:small-caps}",
+  );
 });
 
 it("letters an OpenDocument list aa, bb, cc after z, as apps/web (#69537)", () => {
@@ -54,5 +56,13 @@ it("letters an OpenDocument list aa, bb, cc after z, as apps/web (#69537)", () =
   );
   expect(style).toContain(
     "ol[data-odf-format=AA]>li{--odf-counter:odf-doubled-upper-alpha;list-style-type:odf-doubled-upper-alpha}",
+  );
+});
+
+it("shows OpenDocument small-caps text in small capitals, as apps/web (#69848)", () => {
+  expect(DOCUMENT_ATTRIBUTES).toContain("data-odf-small-caps");
+  const style = documentStyle(["bg", "fg", "card", "border"], "light", 1, false);
+  expect(style).toContain(
+    "[data-rtf-small-caps],[data-odf-small-caps]{font-variant-caps:small-caps}",
   );
 });
