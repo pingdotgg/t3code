@@ -3867,6 +3867,7 @@
   "5906e2d9c2a37c35": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["size"], "."],
   "2aabcddd7a2b2a6b": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["limit"], " MB über T3 Connect. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ", ["directLimit"], " GB anzuhängen."],
   "41bbc658cf19dbe0": ["„", ["name"], "“ überschreitet das Anhanglimit von ", ["limit"], " MB für diese Verbindung. Verbinde dich über LAN oder Tailscale, um Dateien bis zu ", ["directLimit"], " GB anzuhängen."],
+  "0df54610153700bc": "Wird ein Captain gelöscht, werden auch die Threads gelöscht, die er auf demselben Rechner führt.",
   "fd1be0992d7f6424": "Den Rest der Gruppe auch übergeben?",
   "a7f86f22c967250b": [["count", "plural", { "one": ["Dieser Thread wird zum Captain. Der andere Thread in „", ["group"], "“ kann an ihn übergeben werden."], "other": ["Dieser Thread wird zum Captain. Die anderen ", ["count"], " Threads in „", ["group"], "“ können an ihn übergeben werden."] }]],
   "3329d8fa70ab9e51": "Threads übergeben",

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import { threadDeletionMessage } from "@t3tools/client-runtime/state/captain";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -1276,15 +1277,20 @@ export function useThreadActions() {
     const resolved = resolveThreadTarget(target);
 
     if (confirmThreadDelete && localApi) {
-      const title =
-        resolved?.thread.title ?? knownTitle ?? readArchivedThreadShell(target)?.title ?? null;
+      const archived = readArchivedThreadShell(target);
+      const thread = resolved?.thread ?? archived;
+      const title = resolved?.thread.title ?? knownTitle ?? archived?.title ?? null;
       const confirmationResult = await settlePromise(() =>
         localApi.dialogs.confirm(
           [
             title === null
               ? m(msg('Delete thread "this thread"?'))
               : m(msg`Delete thread "${{ title }}"?`),
-            m(msg("This permanently clears conversation history for this thread.")),
+            threadDeletionMessage(
+              m(msg("This permanently clears conversation history for this thread.")),
+              thread ? [thread] : [],
+              m,
+            ),
           ].join("\n"),
           { variant: "destructive" },
         ),

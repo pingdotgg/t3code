@@ -153,6 +153,7 @@ import {
   captainOfMenu,
   groupThreadsFor,
   linkedCaptainOf,
+  threadDeletionMessage,
 } from "@t3tools/client-runtime/state/captain";
 import {
   captainRefOf,
@@ -3494,7 +3495,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   other: part`Delete ${{ count }} threads?`,
                 },
               )}`,
-              gt`This permanently clears conversation history for these threads.`,
+              threadDeletionMessage(
+                gt`This permanently clears conversation history for these threads.`,
+                selectedThreads,
+                messages,
+              ),
             ].join("\n"),
             { variant: "destructive" },
           ),
@@ -3880,7 +3885,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 api.dialogs.confirm(
                   [
                     gt`Delete thread "${{ title: thread.title }}"?`,
-                    gt`This permanently clears conversation history for this thread.`,
+                    threadDeletionMessage(
+                      gt`This permanently clears conversation history for this thread.`,
+                      [thread],
+                      messages,
+                    ),
                   ].join("\n"),
                   { variant: "destructive" },
                 ),

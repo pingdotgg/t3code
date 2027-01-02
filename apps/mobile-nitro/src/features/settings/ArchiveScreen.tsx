@@ -2,6 +2,7 @@ import { readPreferences } from "../../state/preferences.ts";
 import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { threadDeletionMessage } from "@t3tools/client-runtime/state/captain";
 import { createOrchestrationEnvironmentAtoms } from "@t3tools/client-runtime/state/orchestration";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -182,8 +183,12 @@ async function confirmDelete(thread: EnvironmentThreadShell): Promise<boolean> {
   if (!readPreferences().confirmThreadDelete) return runThreadAction("delete", thread);
   const confirmed = await confirmAlert({
     title: mNow(msg("Delete thread?")),
-    message: mNow(
-      msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
+    message: threadDeletionMessage(
+      mNow(
+        msg`“${{ title: thread.title }}” will be permanently deleted, including its terminal history.`,
+      ),
+      [thread],
+      mNow,
     ),
     confirmTitle: mNow(msg({ context: "verb, confirms deleting a thread" })`Delete`),
     destructive: true,
