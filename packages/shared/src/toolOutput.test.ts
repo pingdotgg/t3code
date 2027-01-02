@@ -23,6 +23,7 @@ describe("compactDynamicToolOutput", () => {
       [{ type: "content", content: { type: "text", text: json } }],
       { structuredContent: {}, content: [{ type: "text", text: json }] },
       { content: [{ text: { text: json } }], isError: false },
+      { output: `Command exited with code 0.\r\n\r\nCommand output:\r\n${json}\r\n` },
       json,
       ` \t\n${json}`,
       JSON.stringify(json),

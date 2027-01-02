@@ -39,7 +39,7 @@ const encoder = new TextEncoder();
 const NON_ASCII = /[\u0080-\uffff]/;
 const JSON_ENVELOPE_START = /^[\t\n\r ]*[{["]/;
 // Antigravity's terminal tool prefixes an `acp-mcp-call` result's stdout with timestamps and exit status.
-const TERMINAL_OUTPUT_MARKER = "\nCommand output:\n";
+const TERMINAL_OUTPUT_MARKER = /\nCommand output:\r?\n/;
 
 interface ResultReadBudget {
   remainingBytes: number;
@@ -133,11 +133,11 @@ function readResult(value: unknown, budget: ResultReadBudget, depth = 0): Result
     value._tag === "OrchestratorMcpFailure" ||
     value.error != null;
   const terminal = typeof value.output === "string" ? value.output : "";
-  const marker = terminal.indexOf(TERMINAL_OUTPUT_MARKER);
+  const marker = TERMINAL_OUTPUT_MARKER.exec(terminal);
   const content =
     nonEmptyStructuredContent(value.structuredContent) ??
     value.content ??
-    (marker === -1 ? undefined : terminal.slice(marker + TERMINAL_OUTPUT_MARKER.length));
+    (marker === null ? undefined : terminal.slice(marker.index + marker[0].length));
   if (content !== undefined) {
     const nested = readResult(content, budget, depth + 1);
     return { ...nested, failed: failed || nested.failed };
