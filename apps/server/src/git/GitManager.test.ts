@@ -712,6 +712,9 @@ function makeManager(input?: {
   serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   setupScriptRunner?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"];
   defaultBranchRead?: Deferred.Deferred<void>;
+  wrapGitDriver?: (
+    service: GitVcsDriver.GitVcsDriver["Service"],
+  ) => GitVcsDriver.GitVcsDriver["Service"];
   gitCommands?: string[];
   gitSpawnGate?: {
     readonly matches: (args: ReadonlyArray<string>) => boolean;
@@ -768,22 +771,27 @@ function makeManager(input?: {
       ).pipe(Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)))
     : Layer.empty;
   const defaultBranchRead = input?.defaultBranchRead;
-  const gitVcsDriver = defaultBranchRead
-    ? Layer.effect(
-        GitVcsDriver.GitVcsDriver,
-        GitVcsDriver.make.pipe(
-          Effect.map((service) =>
-            GitVcsDriver.GitVcsDriver.of({
-              ...service,
-              resolveDefaultBranchName: (cwd, remote) =>
-                service
-                  .resolveDefaultBranchName(cwd, remote)
-                  .pipe(Effect.tap(Deferred.succeed(defaultBranchRead, undefined))),
+  const wrapGitDriver = input?.wrapGitDriver;
+  const gitVcsDriver =
+    defaultBranchRead || wrapGitDriver
+      ? Layer.effect(
+          GitVcsDriver.GitVcsDriver,
+          GitVcsDriver.make.pipe(
+            Effect.map((service) => {
+              const withDefaultBranchRead = defaultBranchRead
+                ? GitVcsDriver.GitVcsDriver.of({
+                    ...service,
+                    resolveDefaultBranchName: (cwd, remote) =>
+                      service
+                        .resolveDefaultBranchName(cwd, remote)
+                        .pipe(Effect.tap(Deferred.succeed(defaultBranchRead, undefined))),
+                  })
+                : service;
+              return wrapGitDriver ? wrapGitDriver(withDefaultBranchRead) : withDefaultBranchRead;
             }),
           ),
-        ),
-      )
-    : GitVcsDriver.layer;
+        )
+      : GitVcsDriver.layer;
   const layerVcsDriver = (watchesGitSpawns ? Layer.fresh(gitVcsDriver) : gitVcsDriver).pipe(
     Layer.provide(layerGitDriverSpawner),
     Layer.provideMerge(VcsProcess.layer),
@@ -2864,6 +2872,140 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
       expect((yield* runGit(cwd, ["status", "--porcelain"])).stdout).toContain("README.md");
     }),
+  );
+
+  it.effect(
+    "refuses to commit on main when a post-checkout hook switches back during new-branch checkout",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const startSha = (yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim();
+        yield* runGit(repoDir, ["config", "core.hooksPath", ".git/hooks"]);
+        NodeFS.mkdirSync(NodePath.join(repoDir, ".git/hooks"), { recursive: true });
+        const hookPath = NodePath.join(repoDir, ".git/hooks/post-checkout");
+        NodeFS.writeFileSync(
+          hookPath,
+          "#!/bin/sh\ngit -c core.hooksPath=/dev/null switch --quiet main\n",
+        );
+        NodeFS.chmodSync(hookPath, 0o755);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nfeature-change\n");
+        const { manager } = yield* makeManager();
+        const events: GitActionProgressEvent[] = [];
+
+        const error = yield* runStackedAction(
+          manager,
+          {
+            cwd: repoDir,
+            action: "commit",
+            featureBranch: true,
+            expectedBranch: "main",
+            commitMessage: "Add feature work",
+          },
+          {
+            progressReporter: {
+              publish: (event) =>
+                Effect.sync(() => {
+                  events.push(event);
+                }),
+            },
+          },
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain(
+          `feature/add-feature-work is no longer checked out at ${repoDir}.`,
+        );
+        expect((yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim()).toBe(startSha);
+        expect(
+          (yield* runGit(repoDir, ["rev-parse", "feature/add-feature-work"])).stdout.trim(),
+        ).toBe(startSha);
+        expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("main");
+        expect((yield* runGit(repoDir, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe(
+          "",
+        );
+        expect(events.find((event) => event.kind === "action_failed")).not.toMatchObject({
+          createdBranch: expect.any(String),
+        });
+      }),
+  );
+
+  it.effect(
+    "refuses to commit on main when checkout changes after a successful new-branch switchRef",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const startSha = (yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim();
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello\nfeature-change\n");
+        let driftAfterSwitch = true;
+        const { manager } = yield* makeManager({
+          wrapGitDriver: (service) =>
+            GitVcsDriver.GitVcsDriver.of({
+              ...service,
+              switchRef: (input) =>
+                service.switchRef(input).pipe(
+                  Effect.tap((result) =>
+                    Effect.sync(() => {
+                      if (driftAfterSwitch && result.refName === "feature/add-feature-work") {
+                        NodeChildProcess.execFileSync("git", ["switch", "--quiet", "main"], {
+                          cwd: repoDir,
+                        });
+                      }
+                    }),
+                  ),
+                ),
+            }),
+        });
+        const events: GitActionProgressEvent[] = [];
+
+        const error = yield* runStackedAction(
+          manager,
+          {
+            cwd: repoDir,
+            action: "commit",
+            featureBranch: true,
+            expectedBranch: "main",
+            commitMessage: "Add feature work",
+          },
+          {
+            progressReporter: {
+              publish: (event) =>
+                Effect.sync(() => {
+                  events.push(event);
+                }),
+            },
+          },
+        ).pipe(Effect.flip);
+
+        expect(error.message).toContain(
+          `feature/add-feature-work is no longer checked out at ${repoDir}.`,
+        );
+        expect((yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim()).toBe(startSha);
+        expect(
+          (yield* runGit(repoDir, ["rev-parse", "feature/add-feature-work"])).stdout.trim(),
+        ).toBe(startSha);
+        expect((yield* runGit(repoDir, ["diff", "--cached", "--name-only"])).stdout.trim()).toBe(
+          "",
+        );
+        expect(events.find((event) => event.kind === "action_failed")).toMatchObject({
+          createdBranch: "feature/add-feature-work",
+        });
+
+        driftAfterSwitch = false;
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          featureBranch: true,
+          expectedBranch: "main",
+          commitMessage: "Add feature work",
+        });
+        expect(result.branch).toEqual({ status: "created", name: "feature/add-feature-work-2" });
+        expect(result.commit.status).toBe("created");
+        expect((yield* runGit(repoDir, ["rev-parse", "main"])).stdout.trim()).toBe(startSha);
+        expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe(
+          "feature/add-feature-work-2",
+        );
+      }),
   );
 
   it.effect(
