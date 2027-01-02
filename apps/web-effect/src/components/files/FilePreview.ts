@@ -223,6 +223,8 @@ export const FilePreviewModel = Schema.Struct({
   readRevision: Schema.NullOr(Schema.String),
   /** The shown image's file revision: a new one reloads it, the same one keeps it loaded. */
   imageRevision: Schema.NullOr(Schema.String),
+  /** The explorer's Refresh presses, which reload an unchanged file's preview. */
+  refreshes: Schema.Number,
   /** apps/web's FileSelectionToolbar: the lines a text selection covers, and where it sits. */
   textSelection: Schema.NullOr(
     Schema.Struct({ start: Schema.Number, end: Schema.Number, placement: SelectionPlacement }),
@@ -255,6 +257,7 @@ export const FilePreviewMessage = UiSchema.TaggedEnum({
   SucceededCreateImageUrl: { url: Schema.String, fileRevision: Schema.NullOr(Schema.String) },
   FailedCreateFileUrl: { message: Schema.String },
   PressedRetry: {},
+  RefreshedExplorerFiles: {},
   ToggledWrap: {},
   ChangedWordWrap: { wordWrap: Schema.Boolean },
   ToggledSource: {},
@@ -707,6 +710,10 @@ const revisionedImageUrl = (url: string, fileRevision: string | null, workspace:
   return `${url}${url.includes("?") ? "&" : "?"}${name}=${encodeURIComponent(revision)}`;
 };
 
+/** A URL the explorer's Refresh minted again, made distinct so the browser loads it anew. */
+const refreshedUrl = (url: string, refreshes: number) =>
+  refreshes === 0 ? url : `${url}${url.includes("?") ? "&" : "?"}refresh=${refreshes}`;
+
 /** The file's text, or the last read while a newer one loads. */
 // A read the host rejected drops the kept contents, or the editor's autosave would write the file
 // the agent renamed or deleted back.
@@ -1068,6 +1075,7 @@ export const FilePreviewNoDeps = Html.component({
       explorerWidth: storedExplorerWidth.readOr(EXPLORER_DEFAULT_WIDTH),
       readRevision: $.props.workspaceRevision ?? null,
       imageRevision: null,
+      refreshes: 0,
       textSelection: null,
       clearTextSelection: 0,
       findRequest: 0,
@@ -1109,12 +1117,16 @@ export const FilePreviewNoDeps = Html.component({
           )
         : step;
     },
-    SucceededCreateFileUrl: ($, { url }) => $.evolve({ mediaUrl: url, urlError: null }),
+    SucceededCreateFileUrl: ($, { url }) =>
+      $.evolve({ mediaUrl: refreshedUrl(url, $.model.refreshes), urlError: null }),
     SucceededCreateImageUrl: ($, { url, fileRevision }) =>
       $.model.mediaUrl !== null && fileRevision !== null && fileRevision === $.model.imageRevision
         ? $.evolve({ urlError: null })
         : $.evolve({
-            mediaUrl: revisionedImageUrl(url, fileRevision, $.model.readRevision),
+            mediaUrl: refreshedUrl(
+              revisionedImageUrl(url, fileRevision, $.model.readRevision),
+              $.model.refreshes,
+            ),
             imageRevision: fileRevision,
             urlError: null,
           }),
@@ -1138,6 +1150,19 @@ export const FilePreviewNoDeps = Html.component({
               : []),
           )
         : $.evolve({ mediaUrl: null, urlError: null }).run(createMediaUrl($.props)),
+    // apps/web's onRefreshSelectedFile: a text file reads again, and a page, image or media
+    // preview loads again even when its file is unchanged.
+    RefreshedExplorerFiles: ($) => {
+      const next = $.evolve({ refreshes: $.model.refreshes + 1, imageRevision: null });
+      return previewKindOf($.props.relativePath) === "text"
+        ? next.run(
+            RereadFile.make(fileArgs($.props)),
+            ...(showsPage($.props.relativePath, sourceShownOf($.props, $.model))
+              ? [createMediaUrl($.props)]
+              : []),
+          )
+        : next.run(createMediaUrl($.props));
+    },
     ToggledWrap: ($) => $.evolve({ wrapOverride: !wrapOf($.model) }),
     ChangedWordWrap: ($, { wordWrap }) => $.evolve({ wordWrap }),
     ToggledSource: ($) => {
@@ -2378,6 +2403,8 @@ export const FilePreviewNoDeps = Html.component({
                           return FilePreviewMessage.ChangedExplorerSelection({
                             paths: event.paths,
                           });
+                        case "RefreshedFiles":
+                          return FilePreviewMessage.RefreshedExplorerFiles();
                       }
                     },
                   }),

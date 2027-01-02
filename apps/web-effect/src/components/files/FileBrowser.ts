@@ -207,6 +207,8 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
   RequestedOpenPreview: { path: Schema.String },
   /** apps/web's onSelectedFilesChange: the selected files, folders left out. */
   ChangedSelectedFiles: { paths: Schema.Array(Schema.String) },
+  /** Refresh was pressed, which also reloads the open file's preview. */
+  RefreshedFiles: {},
 });
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
@@ -764,7 +766,7 @@ export const FileBrowserNoDeps = Html.component({
           directories: ["", ...expandedList($.model.expanded)],
           query: $.model.search.trim(),
         }),
-      ),
+      ).emit(FileBrowserEvents.RefreshedFiles()),
     ScrolledTree: ($, { offset }) => $.evolve({ offset }),
     DoubleClickedFile: ($, { path }) =>
       $.evolve({ openedAt: 0 }).emit(
