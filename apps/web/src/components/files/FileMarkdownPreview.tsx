@@ -24,6 +24,7 @@ export function FileMarkdownPreview(props: {
   readonly relativePath: string;
   readonly piece: MarkdownPiece;
   readonly threadRef: ScopedThreadRef;
+  readonly draft?: boolean | undefined;
   readonly workspaceMutationId: string | null;
   readonly onTaskListChange?:
     | ((input: { readonly markerOffset: number; readonly checked: boolean }) => void)
@@ -43,6 +44,7 @@ export function FileMarkdownPreview(props: {
       cwd={props.cwd}
       imageBaseDir={fileMarkdownBaseDir(props.cwd, props.relativePath)}
       threadRef={props.threadRef}
+      draft={props.draft}
       workspaceMutationId={props.workspaceMutationId}
       className="mx-auto max-w-4xl px-6"
       onTaskListChange={

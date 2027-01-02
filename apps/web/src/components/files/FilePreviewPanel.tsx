@@ -1698,6 +1698,7 @@ function RenderedMarkdownSurface({
   relativePath,
   contents,
   threadRef,
+  draft,
   workspaceMutationId,
   readOnly,
   onPendingChange,
@@ -1712,6 +1713,7 @@ function RenderedMarkdownSurface({
   | "onEditorChange"
 > & {
   threadRef: ScopedThreadRef;
+  draft: boolean;
   readOnly: boolean;
   workspaceMutationId: string | null;
 }) {
@@ -1736,6 +1738,7 @@ function RenderedMarkdownSurface({
       cwd={cwd}
       relativePath={relativePath}
       threadRef={threadRef}
+      draft={draft}
       workspaceMutationId={workspaceMutationId}
       onTaskListChange={onTaskListChange}
     />
@@ -2182,6 +2185,7 @@ function FilePreviewPanelContent({
         threadRef,
         filePath: absolutePath,
         workspaceRoot: cwd,
+        draft,
         httpBaseUrl: environmentHttpBaseUrl,
         createAssetUrl,
         openPreview,
@@ -2627,6 +2631,7 @@ function FilePreviewPanelContent({
                 cwd={cwd}
                 relativePath={relativePath}
                 threadRef={threadRef}
+                draft={draft}
                 contents={file.data.contents}
                 // A refresh re-mints embedded images too; their cached URLs keep the old bytes.
                 workspaceMutationId={withRefreshRevision(workspaceMutationId, fileRefreshRevision)}
@@ -2893,6 +2898,7 @@ export function WorkspaceLargeTextPreview(props: {
       delimiter={props.delimiter}
       markdownCwd={props.markdownCwd}
       threadRef={props.threadRef}
+      draft={props.draftCwd !== null}
       isLocalFile={isLocalFile}
       workspaceMutationId={assetRevision}
       copyContents={props.copyContents}
