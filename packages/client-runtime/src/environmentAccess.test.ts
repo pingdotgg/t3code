@@ -1,4 +1,5 @@
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { createAdvertisedEndpoint } from "@t3tools/shared/advertisedEndpoint";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -7,8 +8,10 @@ import { BearerConnectionTarget, RelayConnectionTarget } from "./connection/mode
 import {
   canRevokeOtherClients,
   connectedPairingEndpoints,
+  endpointDefaultPreferenceKey,
   pairingShareOptions,
   resolveCurrentOriginPairingUrl,
+  selectPairingEndpoint,
   selectPairingShareOption,
   togglePairingScopeSelection,
 } from "./environmentAccess.ts";
@@ -79,6 +82,34 @@ describe("resolveCurrentOriginPairingUrl", () => {
   ])("from %s", (href, expected) => {
     expect(resolveCurrentOriginPairingUrl("abc", href)).toBe(expected);
   });
+});
+
+it("keeps the chosen LAN address for pairing and QR codes across port changes", () => {
+  const lan = (host: string, port: number, isDefault = false) =>
+    createAdvertisedEndpoint({
+      id: `desktop-lan:http://${host}:${port}`,
+      provider: { id: "desktop-core", label: "Desktop", kind: "core", isAddon: false },
+      label: "Local network",
+      source: "desktop-core",
+      reachability: "lan",
+      httpBaseUrl: `http://${host}:${port}`,
+      isDefault,
+    });
+
+  const saved = endpointDefaultPreferenceKey(lan("10.0.0.5", 4173));
+  const wifi = lan("192.168.1.20", 4780, true);
+  const ethernet = lan("10.0.0.5", 4780);
+  const endpoints = [wifi, ethernet];
+  expect(selectPairingEndpoint(endpoints, saved)).toBe(ethernet);
+  expect(selectPairingEndpoint([wifi], saved)).toBe(wifi);
+  expect(selectPairingEndpoint(endpoints, "desktop-core:lan:http")).toBe(wifi);
+  const options = pairingShareOptions({
+    endpoints,
+    credential: "pair",
+    hostedAppUrl: "https://app.t3.codes",
+  });
+  expect(selectPairingShareOption(options, null, saved)?.id).toBe(ethernet.id);
+  expect(options[1]?.detail).toContain("10.0.0.5");
 });
 
 describe("selectPairingShareOption", () => {
