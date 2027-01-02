@@ -11,6 +11,7 @@ import {
   type SettingsSecretValue,
 } from "@t3tools/contracts/settingsSecretValue";
 import { XIcon } from "lucide-react";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 
 import { deviceEasAccountCheck, deviceEnvironment } from "../../state/device";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -161,6 +162,7 @@ export function EasDeviceHostEditor(props: {
         max={max}
         value={Number.isNaN(draft[field]) ? "" : draft[field]}
         disabled={props.busy}
+        onBeforeInput={insertLocalizedDigits}
         onChange={(event) => {
           const value = event.target.valueAsNumber;
           setDraft((current) => ({ ...current, [field]: value }));

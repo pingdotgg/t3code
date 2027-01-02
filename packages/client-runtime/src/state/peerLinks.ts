@@ -305,6 +305,19 @@ export const threadCanChangeProject = (
   thread.lineage.relationshipToParent !== "subagent" &&
   threadCanStartHandoff(thread.handoff);
 
+/**
+ * Which threads with a missing folder the host lets continue in No project. Side chats got this
+ * without a capability of their own. `scratchHandoffGzip` came just before, so a host without it,
+ * such as 0.1.18, refuses them, and every host that accepts them has it.
+ */
+export const scratchRecoverySupport = (
+  config: Pick<ServerConfig, "environment"> | null | undefined,
+): "none" | "except-side-chats" | "all" => {
+  const capabilities = config?.environment.capabilities;
+  if (capabilities?.threadWorkspaceMoves !== true) return "none";
+  return capabilities.scratchHandoffGzip === true ? "all" : "except-side-chats";
+};
+
 /** Whether the host's thread shells say when a move is blocked, so `threadCanMoveNow` can be trusted. */
 export const hostReportsMoveBlockers = (
   config: Pick<ServerConfig, "environment"> | null | undefined,
