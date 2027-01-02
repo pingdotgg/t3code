@@ -125,15 +125,16 @@ const make = Effect.gen(function* () {
         { ...wait, timeoutMs: REMOTE_WAIT_MS },
       )
       .pipe(
-        Effect.repeat({
-          while: (waited) => waited.timedOut,
-          schedule: Schedule.spaced("1 second"),
-        }),
         // Every other code is a refusal no retry changes. This one is also how a machine that is
         // restarting or out of reach reads.
         Effect.retry({
           schedule: retryBackoff,
           while: (error) => error.code === "orchestration_error",
+        }),
+        // Outside the retry, so the back-off starts over once the machine has answered again.
+        Effect.repeat({
+          while: (waited) => waited.timedOut,
+          schedule: Schedule.spaced("1 second"),
         }),
         Effect.timeoutOption(remaining),
       );

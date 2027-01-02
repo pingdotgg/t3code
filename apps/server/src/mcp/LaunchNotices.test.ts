@@ -129,9 +129,18 @@ it.effect(
         ALTER TABLE orchestration_v2_projection_context_transfers RENAME TO hidden_transfers
       `;
       const refused = yield* Deferred.make<void>();
+      const stillRunning = yield* Deferred.make<void>();
+      const refusedAgain = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
-        for (const failed of [pendingReadFailed, refused, dispatchFailed]) {
-          yield* Deferred.await(failed);
+        // No wait outgrows the first: an answer in between starts the back-off over.
+        for (const reached of [
+          pendingReadFailed,
+          refused,
+          stillRunning,
+          refusedAgain,
+          dispatchFailed,
+        ]) {
+          yield* Deferred.await(reached);
           yield* TestClock.adjust("2 seconds");
         }
         yield* eventSink.stream({ afterSequence: 0 }).pipe(
@@ -149,7 +158,10 @@ it.effect(
         Effect.provide(
           server(
             Effect.gen(function* () {
-              if (yield* Deferred.succeed(refused, undefined))
+              const first = yield* Deferred.succeed(refused, undefined);
+              if (!first && (yield* Deferred.succeed(stillRunning, undefined)))
+                return { threadId, runId, status: "running", timedOut: true } as const;
+              if (first || (yield* Deferred.succeed(refusedAgain, undefined)))
                 return yield* new OrchestratorMcpFailure({
                   code: "orchestration_error",
                   message: "The linked environment did not answer.",
