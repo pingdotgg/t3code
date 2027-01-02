@@ -134,6 +134,21 @@ describe("relocateReviewComment", () => {
         ["@@ -1,4 +1,7 @@", " a", " x", " b", "+dup", "+dup", "+tail", " c"],
       ),
     ).toBe(4);
+    // Lines directly above join or leave the block while the commented line stays put.
+    expect(
+      rowAfterRefresh(
+        5,
+        ["@@ -1,4 +1,6 @@", " top", "-A", "+a", " B", "+dup", "+dup", " bottom"],
+        ["@@ -1,4 +1,6 @@", " top", " A", "-B", "+b", "+dup", "+dup", " bottom"],
+      ),
+    ).toBe(5);
+    expect(
+      rowAfterRefresh(
+        5,
+        ["@@ -1,3 +1,8 @@", " a", "-p", "+P", "+if", "+go", "+}", "+if", "+go", "+}", " z"],
+        ["@@ -1,3 +1,8 @@", " a", " p", "+if", "+go", "+}", "+if", "+go", "+}", " z"],
+      ),
+    ).toBe(4);
     // A partial commit moves only the old side: the other copy takes the saved old position.
     expect(
       rowAfterRefresh(

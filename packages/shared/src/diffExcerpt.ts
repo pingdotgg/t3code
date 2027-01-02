@@ -36,11 +36,11 @@ function firstRowAt(
 }
 
 /**
- * How many rows of its block sit above a changed row: added rows share an old position, deleted
- * rows a new one. An edit elsewhere can shift a repeated line onto the line numbers and row index
- * its other copy had, so a comment stores this to tell the copies apart.
+ * How many copies of a changed row sit above it in its block: added rows share an old position,
+ * deleted rows a new one. An edit elsewhere can shift a repeated line onto the line numbers and row
+ * index its other copy had, so a comment stores this to tell the copies apart.
  */
-export function diffExcerptBlockOffset(
+export function diffExcerptCopyIndex(
   lines: ReadonlyArray<PositionedLine>,
   index: number,
 ): number | undefined {
@@ -48,12 +48,17 @@ export function diffExcerptBlockOffset(
   if (line === undefined || line.change === "context") return undefined;
   const side = line.change === "add" ? "oldPosition" : "newPosition";
   const position = line[side];
-  return position === undefined ? undefined : index - firstRowAt(lines, side, position);
+  if (position === undefined) return undefined;
+  let copies = 0;
+  for (let above = firstRowAt(lines, side, position); above < index; above += 1) {
+    if (lines[above]!.content === line.content) copies += 1;
+  }
+  return copies;
 }
 
 /** What a comment saved to find its first row again, next to the refreshed diff's base. */
 export interface DiffExcerptAnchor {
-  readonly blockOffset?: number | undefined;
+  readonly copyIndex?: number | undefined;
   /** Git's id of the old file when the comment was saved, and now. */
   readonly savedBaseFileId?: string | undefined;
   readonly baseFileId?: string | undefined;
@@ -71,7 +76,7 @@ export function diffBaseChanged(saved: string | undefined, current: string | und
 
 /**
  * Finds the rows a formatted excerpt quotes after a refresh, or null when they are gone. With a hunk
- * header and `blockOffset`, the copy at the saved old line wins, then the one at the saved new line,
+ * header and `copyIndex`, the copy at the saved old line wins, then the one at the saved new line,
  * or the reverse when the base file changed. Otherwise `nearIndex`, then the copy nearest it. A
  * truncated excerpt spans `expectedLineCount` rows, and copies with room for all of them win.
  */
@@ -111,9 +116,10 @@ export function findDiffExcerpt(
     const header = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@\n([-+ ])/.exec(excerpt);
     if (!header || lines[0]?.oldPosition === undefined) return -1;
     const change = header[5] === "+" ? "add" : header[5] === "-" ? "delete" : "context";
-    // Comments saved before `blockOffset` existed keep the nearest-row search.
-    if (change !== "context" && anchor?.blockOffset === undefined) return -1;
-    const offset = anchor?.blockOffset ?? 0;
+    // Comments saved before `copyIndex` existed keep the nearest-row search, and so does a quote
+    // cut inside its first row, whose copies cannot be counted.
+    if (change !== "context" && (anchor?.copyIndex === undefined || partialIndex === 0)) return -1;
+    const copyIndex = anchor?.copyIndex ?? 0;
     // A side with no lines names the line before the change.
     const saved = {
       old: Number(header[1]) + (header[2] === "0" ? 1 : 0),
@@ -121,21 +127,24 @@ export function findDiffExcerpt(
     };
     const probe = (side: "old" | "new") => {
       const position = saved[side];
-      let index: number;
+      const positionKey = side === "old" ? "oldPosition" : "newPosition";
       if (change === (side === "old" ? "add" : "delete")) {
         // The row does not consume this side, so its block starts at the saved position.
-        index = firstRowAt(lines, `${side}Position`, position) + offset;
-        const line = lines[index];
-        if (line?.change !== change || line[`${side}Position`] !== position) return -1;
-      } else {
-        // The row that consumes a line is the last one at its position.
-        index = firstRowAt(lines, `${side}Position`, position + 1) - 1;
-        if (lines[index]?.change !== change || lines[index]![`${side}LineNumber`] !== position) {
-          return -1;
+        let copies = 0;
+        for (let index = firstRowAt(lines, positionKey, position); ; index += 1) {
+          const line = lines[index];
+          if (line?.change !== change || line[positionKey] !== position) return -1;
+          if (line.content !== contents[0]) continue;
+          if (copies === copyIndex) return fitsSpan(index) && matchesAt(index) ? index : -1;
+          copies += 1;
         }
-        if (change !== "context" && diffExcerptBlockOffset(lines, index) !== offset) return -1;
       }
-      return fitsSpan(index) && matchesAt(index) ? index : -1;
+      // The row that consumes a line is the last one at its position.
+      const index = firstRowAt(lines, positionKey, position + 1) - 1;
+      const line = lines[index];
+      if (line?.change !== change || line[`${side}LineNumber`] !== position) return -1;
+      if (!fitsSpan(index) || !matchesAt(index)) return -1;
+      return change === "context" || diffExcerptCopyIndex(lines, index) === copyIndex ? index : -1;
     };
     // An edit moves the numbers of the side it is on. A new base file means the old side moved.
     const [first, second] = diffBaseChanged(anchor?.savedBaseFileId, anchor?.baseFileId)
@@ -185,7 +194,7 @@ export function findDiffExcerptInRows<Line extends DiffExcerptLine & { readonly 
   }
   const lines = entry.lines as ReadonlyArray<Line>;
   const baseChanged = diffBaseChanged(anchor?.savedBaseFileId, anchor?.baseFileId);
-  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${anchor?.blockOffset ?? ""}\n${baseChanged}\n${excerpt}`;
+  const key = `${nearIndex}\n${expectedLineCount ?? ""}\n${anchor?.copyIndex ?? ""}\n${baseChanged}\n${excerpt}`;
   let found = entry.found.get(key);
   if (found === undefined) {
     found = findDiffExcerpt(lines, excerpt, nearIndex, expectedLineCount, anchor);

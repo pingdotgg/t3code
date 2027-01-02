@@ -35,7 +35,7 @@ export const ReviewCommentContextSchema = Schema.Struct({
   filePath: Schema.String,
   startIndex: Schema.Number,
   endIndex: Schema.Number,
-  blockOffset: Schema.optional(Schema.Number),
+  copyIndex: Schema.optional(Schema.Number),
   baseFileId: Schema.optional(Schema.String),
   rangeLabel: Schema.String,
   text: Schema.String,
@@ -52,8 +52,8 @@ export interface ReviewCommentContext {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
-  /** Rows of its added or deleted block above the first quoted row; tells repeated lines apart. */
-  readonly blockOffset?: number | undefined;
+  /** Copies of the first quoted row above it in its added or deleted block. */
+  readonly copyIndex?: number | undefined;
   /** Git's id of the diff's old file; its old line numbers hold only while this is the same. */
   readonly baseFileId?: string | undefined;
   readonly rangeLabel: string;
@@ -509,18 +509,29 @@ export function diffReviewSelectionId(fileKey: string, range: SelectedLineRange)
   return `${fileKey}:${range.side ?? "additions"}:${range.start}:${range.endSide ?? range.side ?? "additions"}:${range.end}`;
 }
 
-/** `diffExcerptBlockOffset` for one row, read from the hunks so no other row is built. */
-function diffReviewBlockOffset(fileDiff: FileDiffMetadata, line: DiffExcerptLine): number | null {
+/** `diffExcerptCopyIndex` for one row, read from the hunks so no other row is built. */
+function diffReviewCopyIndex(fileDiff: FileDiffMetadata, line: DiffExcerptLine): number | null {
   if (line.change === "context") return null;
+  const copiesAbove = (lines: ReadonlyArray<string>, index: number, blockRows: number) => {
+    let copies = 0;
+    for (let above = index - blockRows; above < index; above += 1) {
+      if (stripTrailingNewline(lines[above] ?? "") === line.content) copies += 1;
+    }
+    return copies;
+  };
   for (const hunk of fileDiff.hunks) {
     let oldLineNumber = hunk.deletionStart + (hunk.deletionCount === 0 ? 1 : 0);
     let newLineNumber = hunk.additionStart + (hunk.additionCount === 0 ? 1 : 0);
+    let deletionLineIndex = hunk.deletionLineIndex;
+    let additionLineIndex = hunk.additionLineIndex;
     let deletedBlockStart = oldLineNumber;
     let addedBlockStart = newLineNumber;
     for (const segment of hunk.hunkContent) {
       if (segment.type === "context") {
         oldLineNumber += segment.lines;
         newLineNumber += segment.lines;
+        deletionLineIndex += segment.lines;
+        additionLineIndex += segment.lines;
         deletedBlockStart = oldLineNumber;
         addedBlockStart = newLineNumber;
         continue;
@@ -528,17 +539,27 @@ function diffReviewBlockOffset(fileDiff: FileDiffMetadata, line: DiffExcerptLine
       if (segment.deletions > 0) {
         const offset = (line.oldLineNumber ?? -1) - oldLineNumber;
         if (line.change === "delete" && offset >= 0 && offset < segment.deletions) {
-          return line.oldPosition - deletedBlockStart;
+          return copiesAbove(
+            fileDiff.deletionLines,
+            deletionLineIndex + offset,
+            line.oldPosition - deletedBlockStart,
+          );
         }
         oldLineNumber += segment.deletions;
+        deletionLineIndex += segment.deletions;
         addedBlockStart = newLineNumber;
       }
       if (segment.additions > 0) {
         const offset = (line.newLineNumber ?? -1) - newLineNumber;
         if (line.change === "add" && offset >= 0 && offset < segment.additions) {
-          return line.newPosition - addedBlockStart;
+          return copiesAbove(
+            fileDiff.additionLines,
+            additionLineIndex + offset,
+            line.newPosition - addedBlockStart,
+          );
         }
         newLineNumber += segment.additions;
+        additionLineIndex += segment.additions;
         deletedBlockStart = oldLineNumber;
       }
     }
@@ -582,7 +603,7 @@ export function buildDiffReviewComment(input: {
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
   });
-  const blockOffset = selectedLines[0] && diffReviewBlockOffset(input.fileDiff, selectedLines[0]);
+  const copyIndex = selectedLines[0] && diffReviewCopyIndex(input.fileDiff, selectedLines[0]);
   return {
     id: input.id,
     sectionId: input.sectionId,
@@ -590,7 +611,7 @@ export function buildDiffReviewComment(input: {
     filePath: input.filePath,
     startIndex: normalizedStartIndex,
     endIndex: normalizedEndIndex,
-    ...(typeof blockOffset === "number" ? { blockOffset } : {}),
+    ...(typeof copyIndex === "number" ? { copyIndex } : {}),
     ...(input.fileDiff.prevObjectId ? { baseFileId: input.fileDiff.prevObjectId } : {}),
     rangeLabel: formatDiffReviewRangeLabel(selectedLines),
     text: input.text.trim(),
@@ -654,14 +675,13 @@ function relocateDiffReviewCommentUncached(
   if (inPlace && quoted(inPlace.diff) === quoted(comment.diff)) {
     // Matching text at the saved line can be another copy of a repeated line that an edit
     // elsewhere shifted there, so the row must also sit where it did on both sides. A new base
-    // file moves only the old side. A comment saved before `blockOffset` cannot tell.
-    const savedWithoutOffset =
-      comment.blockOffset === undefined && inPlace.blockOffset !== undefined;
-    const sameOffset = inPlace.blockOffset === comment.blockOffset;
+    // file moves only the old side. A comment saved before `copyIndex` cannot tell.
+    const savedWithoutCopy = comment.copyIndex === undefined && inPlace.copyIndex !== undefined;
+    const sameCopy = inPlace.copyIndex === comment.copyIndex;
     const baseMoved =
       comment.selection?.side === "additions" &&
       diffBaseChanged(comment.baseFileId, fileDiff.prevObjectId);
-    if (savedWithoutOffset || (sameOffset && (baseMoved || inPlace.diff === comment.diff))) {
+    if (savedWithoutCopy || (sameCopy && (baseMoved || inPlace.diff === comment.diff))) {
       return inPlace;
     }
   }
@@ -672,7 +692,7 @@ function relocateDiffReviewCommentUncached(
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
     {
-      blockOffset: comment.blockOffset,
+      copyIndex: comment.copyIndex,
       savedBaseFileId: comment.baseFileId,
       baseFileId: fileDiff.prevObjectId,
     },

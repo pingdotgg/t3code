@@ -222,7 +222,7 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
       comment.filePath,
       comment.startIndex,
       comment.endIndex,
-      comment.blockOffset,
+      comment.copyIndex,
       comment.baseFileId,
       comment.rangeLabel,
       comment.text,
@@ -570,7 +570,7 @@ function insertFileComments(
         comment.startIndex,
         comment.endIndex - comment.startIndex + 1,
         {
-          blockOffset: comment.blockOffset,
+          copyIndex: comment.copyIndex,
           savedBaseFileId: comment.baseFileId,
           baseFileId: file.baseFileId,
         },

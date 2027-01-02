@@ -384,6 +384,19 @@ describe("review comment context parsing", () => {
         after: ["@@ -1,2 +1,5 @@", "+new", " a", "+dup", "+dup", " c"],
       }),
     ).toBe(4);
+    // Lines directly above join or leave the block while the commented line stays put.
+    expect(
+      restored("additions", 5, "block-grows-above", {
+        before: ["@@ -1,4 +1,6 @@", " top", "-A", "+a", " B", "+dup", "+dup", " bottom"],
+        after: ["@@ -1,4 +1,6 @@", " top", " A", "-B", "+b", "+dup", "+dup", " bottom"],
+      }),
+    ).toBe(5);
+    expect(
+      restored("additions", 5, "block-shrinks-above", {
+        before: ["@@ -1,3 +1,8 @@", " a", "-p", "+P", "+if", "+go", "+}", "+if", "+go", "+}", " z"],
+        after: ["@@ -1,3 +1,8 @@", " a", " p", "+if", "+go", "+}", "+if", "+go", "+}", " z"],
+      }),
+    ).toBe(5);
     // A partial commit moves only the old side: the other copy takes the saved old position.
     expect(
       restored("additions", 5, "leading-line-committed", {

@@ -43,7 +43,7 @@ export interface ReviewInlineComment {
   readonly filePath: string;
   readonly startIndex: number;
   readonly endIndex: number;
-  readonly blockOffset?: number;
+  readonly copyIndex?: number;
   readonly baseFileId?: string;
   readonly rangeLabel: string;
   readonly text: string;
@@ -358,7 +358,7 @@ export function parseReviewInlineComments(
       filePath: record.filePath,
       startIndex: record.startIndex,
       endIndex: record.endIndex,
-      ...(record.blockOffset !== undefined ? { blockOffset: record.blockOffset } : {}),
+      ...(record.copyIndex !== undefined ? { copyIndex: record.copyIndex } : {}),
       ...(record.baseFileId !== undefined ? { baseFileId: record.baseFileId } : {}),
       rangeLabel: reviewCommentRangeText(record.rangeLabel, resolve),
       text: record.text,

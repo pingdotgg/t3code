@@ -10,7 +10,7 @@ import { sanitizeComposerContextLabel } from "./composerContextReferences.ts";
 import {
   DIFF_EXCERPT_TRUNCATION_MARKER,
   diffChangeMarker,
-  diffExcerptBlockOffset,
+  diffExcerptCopyIndex,
   findDiffExcerptInRows,
   formatDiffExcerpt,
   type DiffExcerptLine,
@@ -175,7 +175,7 @@ export function relocateReviewComment<
     readonly endIndex: number;
     readonly rangeLabel: string;
     readonly diff: string;
-    readonly blockOffset?: number;
+    readonly copyIndex?: number;
     readonly baseFileId?: string;
     readonly label?: string;
   },
@@ -189,7 +189,7 @@ export function relocateReviewComment<
     comment.diff,
     comment.startIndex,
     comment.endIndex - comment.startIndex + 1,
-    { blockOffset: comment.blockOffset, savedBaseFileId: comment.baseFileId, baseFileId },
+    { copyIndex: comment.copyIndex, savedBaseFileId: comment.baseFileId, baseFileId },
   );
   if (!found) return null;
   const target = { sectionId: "", sectionTitle: "", filePath: "", lines, ...found };
@@ -197,10 +197,10 @@ export function relocateReviewComment<
     formatDiffExcerpt(getSelectedReviewCommentLines(target)),
     COMPOSER_CONTEXT_REVIEW_DIFF_MAX_CHARS,
   );
-  const blockOffset = diffExcerptBlockOffset(lines, found.startIndex);
+  const copyIndex = diffExcerptCopyIndex(lines, found.startIndex);
   if (
     diff === comment.diff &&
-    blockOffset === comment.blockOffset &&
+    copyIndex === comment.copyIndex &&
     (baseFileId === undefined || baseFileId === comment.baseFileId) &&
     found.startIndex === comment.startIndex &&
     found.endIndex === comment.endIndex
@@ -214,7 +214,7 @@ export function relocateReviewComment<
     ...found,
     rangeLabel,
     diff,
-    ...(blockOffset !== undefined ? { blockOffset } : {}),
+    ...(copyIndex !== undefined ? { copyIndex } : {}),
     ...(baseFileId !== undefined ? { baseFileId } : {}),
     ...(comment.label?.endsWith(suffix)
       ? {
@@ -281,7 +281,7 @@ function buildReviewCommentFields<Line extends ReviewCommentLine>(
     filePath,
     startIndex,
     endIndex,
-    blockOffset: isFile ? undefined : diffExcerptBlockOffset(target.lines, startIndex),
+    copyIndex: isFile ? undefined : diffExcerptCopyIndex(target.lines, startIndex),
     baseFileId: isFile ? undefined : target.baseFileId?.slice(0, 64),
     rangeLabel,
     text,
@@ -310,7 +310,7 @@ export function buildReviewCommentContextRecord<Line extends ReviewCommentLine>(
     filePath: fields.filePath,
     startIndex: fields.startIndex,
     endIndex: fields.endIndex,
-    ...(fields.blockOffset !== undefined ? { blockOffset: fields.blockOffset } : {}),
+    ...(fields.copyIndex !== undefined ? { copyIndex: fields.copyIndex } : {}),
     ...(fields.baseFileId ? { baseFileId: fields.baseFileId } : {}),
     rangeLabel,
     text: fields.text,
