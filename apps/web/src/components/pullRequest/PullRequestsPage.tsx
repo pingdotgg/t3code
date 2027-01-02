@@ -1,4 +1,4 @@
-import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
+import { readHeldPullRequestListEntries } from "@t3tools/client-runtime/state/pull-requests";
 import {
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
@@ -7,7 +7,6 @@ import {
   resetPullRequestHosts,
   type PullRequestHostRead,
 } from "@t3tools/client-runtime/pull-request-list-merge";
-import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import {
   pullRequestAuthenticationSettingsProvider,
@@ -177,32 +176,16 @@ const EMPTY_PREVIEW_SESSIONS = {};
 const EMPTY_PREVIEW_DESKTOP_STATE = {};
 const EMPTY_TERMINAL_LABELS = new Map<string, string>();
 const EMPTY_PENDING_SURFACES = new Set<string>();
-const heldRowReaders = new WeakMap<
-  EnvironmentPullRequestEntry,
-  Map<string, ReturnType<typeof heldPullRequestListEntriesAtom<EnvironmentPullRequestEntry>>>
->();
 
 function usePendingListEntries(
   input: PullRequestListInput,
   entries: ReadonlyArray<EnvironmentPullRequestEntry> | undefined,
 ) {
-  const key = JSON.stringify(input);
   return useAtomValue(
     Atom.make((get) =>
-      (entries ?? []).flatMap((entry) => {
-        let readers = heldRowReaders.get(entry);
-        if (readers === undefined) {
-          readers = new Map();
-          heldRowReaders.set(entry, readers);
-        }
-        let reader = readers.get(key);
-        if (reader === undefined) {
-          reader = heldPullRequestListEntriesAtom(entry.environmentId, input, [entry]);
-          readers.set(key, reader);
-        }
-        const [row] = AsyncResult.getOrElse(get(reader), () => []);
-        return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
-      }),
+      readHeldPullRequestListEntries(get, input, entries ?? []).map((row) =>
+        withObservedMergeability(get, row.environmentId, row),
+      ),
     ).pipe(
       // A detail answer records an observation for its row; unchanged rows must not re-render the page.
       Atom.withEquality(

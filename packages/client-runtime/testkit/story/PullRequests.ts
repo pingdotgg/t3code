@@ -67,10 +67,10 @@ import {
   createPullRequestEnvironmentAtoms,
   createPullRequestStackAtomFamily,
   editHeldPullRequestListEntries,
-  heldPullRequestListEntriesAtom,
   pullRequestHostAnswer,
   pullRequestPendingEditsAtom,
   pullRequestPendingEditsFor,
+  readHeldPullRequestListEntries,
   type PullRequestAnswerHandlers,
 } from "../../src/state/pullRequests.ts";
 import { createPullRequestRouter } from "../../src/state/pullRequestRouting.ts";
@@ -1069,12 +1069,11 @@ const mountSpecEntry = (
         >;
         session.held.entries = valueOf(registry, pullRequestHostAnswer(listAtom)).entries;
       }
+      const rows = session.held.entries.map((entry) => ({ ...entry, environmentId }));
       return {
-        atom: heldPullRequestListEntriesAtom(
-          environmentId,
-          spec.input,
-          session.held.entries,
-        ) as unknown as Atom.Atom<AsyncResult.AsyncResult<unknown, unknown>>,
+        atom: Atom.make((get) =>
+          AsyncResult.success(readHeldPullRequestListEntries(get, spec.input, rows)),
+        ),
         awaitResult: () => Effect.void,
       };
     }
