@@ -16,12 +16,7 @@ import {
   createRunningCaptainAtom,
 } from "@t3tools/client-runtime/state/captain";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
-import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
-import {
-  createThreadVisitTracker,
-  createThreadVisitShellAtom,
-  subscribeReadNotifications,
-} from "@t3tools/client-runtime/state/thread-visits";
+import { subscribeReadNotifications } from "@t3tools/client-runtime/state/thread-visits";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -532,17 +527,6 @@ export function sendMessage(
     })
     .finally(() => appAtomRegistry.update(inFlight, (count) => count - 1));
 }
-
-export const threadVisitTracker = createThreadVisitTracker({
-  threadOpens: appThreadOpens,
-  threadShellAtom: createThreadVisitShellAtom(environmentThreadShells),
-  sessionGenerationAtom: environmentCatalog.sessionGenerationAtom,
-  visit: threadEnvironment.visit,
-  viewingAtom: Atom.make((get) => {
-    get.addFinalizer(onAppStateChange((state) => get.setSelf(state === "active")));
-    return currentAppState() === "active";
-  }),
-});
 
 export const installReadNotifications = () =>
   subscribeReadNotifications({

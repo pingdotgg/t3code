@@ -426,3 +426,33 @@ it("outlines a hovered element inside a display:contents wrapper that sets overf
   for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
   wrapper.remove();
 });
+
+it("erases a region under a selected element that is scrolled out of view", () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  let itemTop = 120;
+  const item = container.appendChild(document.createElement("button"));
+  item.getBoundingClientRect = () => new DOMRect(10, itemTop, 100, 80);
+  document.elementsFromPoint = () => [item, container];
+  const shadowRoot = startAnnotation();
+  const press = (clientX: number, clientY: number) =>
+    item.dispatchEvent(
+      new PointerEvent("pointerdown", { button: 0, clientX, clientY, bubbles: true }),
+    );
+  press(20, 140);
+
+  itemTop = 20;
+  document.elementsFromPoint = () => [container];
+  window.dispatchEvent(new Event("scroll"));
+  // The region overlaps the hidden button but not its center, so drawing it selects nothing.
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "r", code: "KeyR" }));
+  press(10, 20);
+  window.dispatchEvent(new PointerEvent("pointerup", { button: 0, clientX: 110, clientY: 50 }));
+  expect(shadowRoot.querySelector("[data-region-id]")).not.toBeNull();
+
+  window.dispatchEvent(new KeyboardEvent("keydown", { key: "e", code: "KeyE" }));
+  press(50, 35);
+
+  expect(shadowRoot.querySelector("[data-region-id]")).toBeNull();
+  for (const listener of ipcListeners.get(CANCEL_PICK_CHANNEL) ?? []) listener({});
+  container.remove();
+});
