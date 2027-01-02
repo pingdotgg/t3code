@@ -8793,6 +8793,63 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       }),
   );
 
+  it.effect("[#70640] a Stop during reconnect leaves the session's next owner alone", () =>
+    Effect.gen(function* () {
+      const [reached, resume] = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      let activeCalls = 0;
+      const { harness, session, thread } = yield* openResumed(
+        [
+          ...promptSeq("<any>", PROMPT_ID),
+          { type: "runtime_exit", status: "success" },
+          out("event.subscribe"),
+          ...req("rpc.call", "<any>", { output: null }),
+          ...req(
+            "job.list",
+            { sessionID: SESSION, kind: "shell", descendants: "true" },
+            { data: [] },
+          ),
+          ...activeSeq({ [SESSION]: { type: "running" }, [CHILD]: { type: "running" } }),
+          ...interruptSeq(),
+          ...reqData("session.get", { sessionID: SESSION }, sessionInfo({ permissions: t3Rules })),
+          ...req("session.update", "<any>"),
+          ...openRequests(),
+          ev("session.created", childCreated(CHILD)),
+          ...instructionsPut(CHILD),
+          ev("shell.created", { info: shellInfo("sh_late", { metadata: { sessionID: SESSION } }) }),
+          execInt(),
+          modelSel(SESSION, "after"),
+        ],
+        {
+          version: "2.2.6",
+          beforeResponse: (path) => {
+            if (!path.endsWith("/session/active")) return Effect.void;
+            activeCalls += 1;
+            return activeCalls === 2
+              ? Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+              : Effect.void;
+          },
+        },
+      );
+      const turn = yield* thread.startTurn("hi");
+      yield* Deferred.await(reached);
+      yield* turn.interrupt({ requestRuntimeRestart: true });
+      assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
+      yield* session.resumeThread({
+        providerThread: {
+          ...thread.currentProviderThread(),
+          appThreadId: ThreadId.make("thread-importer"),
+        },
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      yield* Deferred.succeed(resume, undefined);
+      yield* harness.awaitEventOf(
+        "provider_thread.updated",
+        (e) => e.providerThread.nativeMetadata?.modelSelection?.model === "opencode/after",
+      );
+    }),
+  );
+
   it.effect(
     "[#70640] stops nested children discovered on reconnect without touching unrelated active sessions",
     () =>
