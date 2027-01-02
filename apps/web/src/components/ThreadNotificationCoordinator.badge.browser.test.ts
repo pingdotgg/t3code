@@ -65,10 +65,10 @@ vi.mock(import("../state/threads"), async (original) => {
   const actual = await original();
   return {
     ...actual,
-    captainRequestThreadsAtom: (() => captainAsksAtom) as never,
     environmentThreadShells: {
       ...actual.environmentThreadShells,
       pendingSubagentRequestsAtom: (() => noRequestsAtom) as never,
+      subagentAsksAtom: (() => subagentAsksAtom) as never,
       get delegatedUnderParentAtom() {
         return noDelegatedAtom as never;
       },
@@ -118,7 +118,7 @@ let registry: AtomRegistry.AtomRegistry;
 const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make<ReadonlyMap<string, "approval" | "user_input">>(new Map());
-const captainAsksAtom = Atom.make<ReadonlyArray<unknown>>([]).pipe(Atom.keepAlive);
+const subagentAsksAtom = Atom.make<ReadonlyMap<string, unknown>>(new Map()).pipe(Atom.keepAlive);
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
@@ -361,18 +361,7 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
       // A question comes back once the captain's turn is over, an approval stays all the time.
       const request = approval ? "approval" : done ? "user_input" : null;
       Atom.batch(() => {
-        registry.set(
-          captainAsksAtom,
-          asks.map((ask) => ({
-            id: "worker",
-            source: {
-              pendingRuntimeRequest: ask === "command" ? null : { id: ask.split("+")[0] },
-              pendingBackgroundTasks: [
-                { taskId: "command", needsUserAction: ask.endsWith("command") },
-              ],
-            },
-          })),
-        );
+        registry.set(subagentAsksAtom, new Map(request ? [["thread", { askIds: asks }]] : []));
         registry.set(noRequestsAtom, new Map(request ? [["thread", request]] : []));
         state.shells.set("one", { status: "live", snapshot: Option.some({ threads }) });
       });
@@ -394,8 +383,7 @@ it("notifies once for what a captain's threads ask, not after its every quiet tu
   // The first one is named again once its thread's newer one is answered.
   turn("turn-5", ["question-1"]);
   await alerts(2);
-  // A command that waits for the user is no request, and the same thread can have both open.
-  turn("turn-6", ["question-1+command"]);
+  turn("turn-6", ["question-1", "command"]);
   await alerts(3);
   // A turn that told the user something still notifies.
   turn("turn-7", ["command"], { quiet: false });

@@ -25,6 +25,7 @@ import {
   type EnvironmentThreadShell,
   type EnvironmentThreadStructure,
   resolveThreadWorkingStartedAt,
+  terminalRunStatus,
 } from "./models.ts";
 import type {
   PendingThreadRequests,
@@ -823,16 +824,40 @@ export function captainRowRemoval(
     : { environmentId: remote.environmentId, threadId: remote.threadId };
 }
 
-/** What these threads wait on the user for, each by an id that stays the same over a captain's turns. */
-export const userAskIds = (
-  threads: ReadonlyArray<Pick<EnvironmentThreadShell, "id" | "source">>,
-): ReadonlyArray<string> =>
-  threads.flatMap(({ id, source }) => [
-    ...(source.pendingRuntimeRequest ? [source.pendingRuntimeRequest.id] : []),
-    ...(source.pendingBackgroundTasks ?? []).flatMap((task) =>
-      task.needsUserAction ? [`${id}:${task.taskId}:${task.needsUserActionAt}`] : [],
-    ),
-  ]);
+/** The asks an alerter has already told the user of, for one captain. */
+export interface CaptainAskMemory {
+  readonly known: ReadonlySet<string>;
+  readonly restedRunId: string | null;
+}
+
+/**
+ * Whether a captain has news in `asks`. Its next turn hides a thread's question and brings it back,
+ * so what was told is kept until a turn ends with nothing open. The run that told it is kept too:
+ * its id as an ask is news only from a later run.
+ */
+export function observeCaptainAsks(
+  before: CaptainAskMemory | undefined,
+  captain: Pick<OrchestrationV2ThreadShell, "latestRunId" | "status">,
+  asks: ReadonlyArray<string>,
+): { readonly news: boolean; readonly memory: CaptainAskMemory } {
+  const resting = captain.status === "idle" || terminalRunStatus(captain.status);
+  const restedRunId = resting ? captain.latestRunId : (before?.restedRunId ?? null);
+  const known = before?.known ?? new Set<string>();
+  const news = asks.some((id) => !known.has(id));
+  // A resting captain also hides a new question until it wakes for it, which ends no turn.
+  const turnEnded = resting && restedRunId !== before?.restedRunId;
+  return {
+    news,
+    memory: {
+      known: news
+        ? new Set([...known, ...asks, captain.latestRunId ?? ""])
+        : asks.length === 0 && turnEnded
+          ? new Set()
+          : known,
+      restedRunId,
+    },
+  };
+}
 
 /** What a request asks, for the one line its thread has in the captain's list. */
 export function captainRequestText(request: CaptainRequest, resolve: M): string {

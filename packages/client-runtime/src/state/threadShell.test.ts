@@ -682,12 +682,14 @@ describe("v2 thread shell lists", () => {
         needsUserAction: true as const,
         needsUserActionAt: at,
       }));
-      for (const count of [1, 2]) {
-        show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits.slice(0, count) });
-        expect(registry.get(asking).map((thread) => thread.pendingUserInputAt)).toEqual([
-          waits[count - 1]!.needsUserActionAt,
-        ]);
-      }
+      const asks = () => [
+        ...(registry.get(threads.subagentAsksAtom(environmentId)).get(captain.id)?.askIds ?? []),
+      ];
+      const [first, second] = waits.map((wait) => `waits:${wait.taskId}:${wait.needsUserActionAt}`);
+      show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits.slice(0, 1) });
+      expect(asks()).toEqual([first]);
+      show(captain, { ...worker("waits", null), pendingBackgroundTasks: waits }, approval);
+      expect(asks()).toEqual([first, second, "a"]);
       dispose();
     } finally {
       vi.useRealTimers();

@@ -20,6 +20,7 @@ function thread(
     title,
     request: null,
     requestId: null,
+    captain: null,
     runId: firstRun,
     runStatus: "running",
     activeRunId: null,
@@ -67,6 +68,25 @@ describe("nextBackgroundThreadAnnouncement", () => {
       "Failed: Fix login redirect",
       "Stopped: Fix login redirect",
     ]);
+  });
+
+  it("names a question of a captain's thread once, not after its every quiet turn", () => {
+    const turn = (latestRunId: RunId, status: "running" | "completed", ...asks: string[]) =>
+      login({
+        request: asks.length > 0 ? "input" : null,
+        captain: { shell: { latestRunId, status }, asks },
+        runId: latestRunId,
+        // A quiet run has no outcome.
+        runStatus: status === "running" ? status : null,
+      });
+    expect(
+      speak([
+        { threads: [turn(firstRun, "running")] },
+        { threads: [turn(firstRun, "completed", "question-1")] },
+        { threads: [turn(secondRun, "running")] },
+        { threads: [turn(secondRun, "completed", "question-1")] },
+      ]),
+    ).toEqual(["Needs your input: Fix login redirect"]);
   });
 
   it("announces each run's ending once", () => {
