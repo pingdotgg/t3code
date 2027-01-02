@@ -1,3 +1,4 @@
+import { isLocalEditorFileUrl } from "@t3tools/contracts/editor";
 import { inlineCodeDelimiters } from "./composerCodeFence.ts";
 import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
@@ -526,12 +527,15 @@ function serializeAnchor(
   if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
   // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
   const fragment = href.startsWith("#");
-  if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
+  const url = parseUrl(href);
+  const editorFile = url !== null && isLocalEditorFileUrl(url);
+  if (!fragment && !editorFile && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
   const label = content.trim();
   if (!label) return content;
   // Markdown keeps spaces inside a label, so a padded link pastes back as it rendered.
-  // GFM never autolinks a bare fragment.
-  if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
+  // GFM never autolinks a bare fragment or editor link.
+  if (fragment || editorFile || label !== content)
+    return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
   const bare =
