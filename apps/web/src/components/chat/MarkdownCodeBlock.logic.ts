@@ -72,6 +72,13 @@ export function extractFenceTitle(meta: string | undefined): string | null {
       const isFile = FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
       return isFile && (name.includes("/") || inlineCodeFilePathCandidate(token) !== null);
     }) ??
+    // VitePress and Nuxt write the name in brackets, as in `ts [nuxt.config.ts]`.
+    tokens
+      .map((token) => /^\[(.+)\]$/.exec(token)?.[1] ?? "")
+      .find((token) => {
+        const name = fencePathToken(token);
+        return FENCE_FILENAME_TOKEN_REGEX.test(name) || FENCE_DOTFILE_TOKEN_REGEX.test(name);
+      }) ??
     null
   );
 }

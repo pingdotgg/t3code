@@ -76,6 +76,11 @@ describe("extractFenceTitle", () => {
     ["C:\\repo\\src\\App.tsx {1,3}", "C:\\repo\\src\\App.tsx"],
     ["src/app.ts:12-20", "src/app.ts:12-20"],
     ["example.com:8080 src/app.ts:12", "src/app.ts:12"],
+    ["twoslash [nuxt.config.ts]", "nuxt.config.ts"],
+    ["[app/pages/[id].vue] {2}", "app/pages/[id].vue"],
+    ["[.env]", ".env"],
+    ["[Node.js] src/app.ts", "src/app.ts"],
+    ["[npm] [1,3-5] {1,3} [!code ++] [] [ ] [slug] [[...slug]] [id]/[slug]", null],
     ["key:12 12:30 127.0.0.1:3000 v1.2:3 {12:20} https://example.com/file.js:12", null],
   ])("labels %j as %j", (meta, title) => {
     expect(extractFenceTitle(meta)).toBe(title);
