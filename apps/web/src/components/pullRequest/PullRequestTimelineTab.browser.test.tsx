@@ -260,7 +260,7 @@ it("comes back with an opened conversation still open when remounted, as after a
   await vi.waitFor(() => expect(remounted!.scrollTop).toBe(122));
 });
 
-it("keeps an unsaved comment edit when its row scrolls out of view", async () => {
+it("keeps an unsaved comment edit when its row scrolls out of view or its group folds", async () => {
   const view: PullRequestDetailView = {
     ...detail,
     comments: [
@@ -306,4 +306,55 @@ it("keeps an unsaved comment edit when its row scrolls out of view", async () =>
   scroller!.scrollTop = 0;
 
   await expect.element(input).toHaveValue("Unsaved words");
+
+  await screen.getByText("1 comment", { exact: true }).click();
+  await expect.element(input).not.toBeInTheDocument();
+  await screen.getByText("1 comment", { exact: true }).click();
+  await expect.element(input).toHaveValue("Unsaved words");
+});
+
+it("keeps an unsaved reply edit when its review thread folds", async () => {
+  const view: PullRequestDetailView = {
+    ...detail,
+    commits: [],
+    reviewThreads: [
+      {
+        id: "thread",
+        path: "src/test.ts",
+        line: 5,
+        side: "right",
+        isResolved: false,
+        isOutdated: false,
+        comments: ["root", "reply"].map((id, index) => ({
+          id,
+          author: { login: index === 0 ? "teammate" : "author", name: null, avatarUrl: null },
+          body: `Original ${id}`,
+          createdAt: `2026-10-01T00:0${index}:00Z`,
+          url: `${detail.url}#discussion_${id}`,
+        })),
+      },
+    ],
+    capabilities: { ...detail.capabilities, edit: { changeRequest: false, comment: true } },
+  };
+  await using screen = await render(
+    <div style={{ height: 600 }}>
+      <PullRequestTimelineTab
+        scrollerRef={() => {}}
+        detail={view}
+        environmentId={EnvironmentId.make("thread-edit-environment")}
+        reference={detail}
+        order="oldest"
+        onOpenCommit={() => {}}
+        onRefresh={() => {}}
+      />
+    </div>,
+  );
+  await screen.getByRole("button", { name: "Edit comment", exact: true }).click();
+  const input = screen.getByRole("textbox", { name: "Edit comment" });
+  await input.fill("Unsaved reply");
+  const fold = screen.getByRole("button", { name: /src\/test\.ts:5/ });
+  await fold.click();
+  await expect.element(input).not.toBeInTheDocument();
+  await fold.click();
+  await expect.element(input).toHaveValue("Unsaved reply");
 });

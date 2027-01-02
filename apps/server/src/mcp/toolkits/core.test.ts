@@ -436,6 +436,27 @@ it.effect("reports the route and shape of failed thread reads without the suppli
         expect(JSON.stringify(event)).not.toMatch(/private|mcp-core-environment/);
       }
       expect(yield* read({ threadId })).toMatchObject({ outcome: "ok", delivery: "local" });
+      for (const [name, linked, callerOrigin] of [
+        ["t3-thread-cli", false, "cli"],
+        ["private-client", false, "mcp_client"],
+        ["private-client", true, "linked"],
+      ] as const) {
+        const event = yield* server
+          .callTool({ name: "t3_thread_read", arguments: { threadId: "private-unknown" } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, {
+              ...clientScope("full-access"),
+              client: { sessionId: "session-1", label: name, access: "full-access", linked },
+            }),
+            Effect.provideService(McpSchema.McpServerClient, {
+              ...client,
+              clientInfo: { name, version: "1" },
+            }),
+            Effect.andThen(Queue.take(events)),
+          );
+        expect(event).toMatchObject({ callerProvider: "unknown", callerOrigin });
+        expect(JSON.stringify(event)).not.toMatch(/private/);
+      }
       for (const [id, mode] of [
         ["remote", "environment_id"],
         ["t3-thread://v2/remote/private", "thread_link"],
@@ -581,6 +602,58 @@ it.effect("captures send_to_user results for providers that drop MCP outputs", (
   ),
 );
 
+it.effect("holds a captain's message until it has seen what the user just wrote", () => {
+  const captainScope = { ...scope, capabilities: new Set(["orchestration", "captain"] as const) };
+  const message = "Both PRs are ready to merge.";
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const say = (as: McpInvocationContext.McpInvocationScope) =>
+      server
+        .callTool({ name: "message_user", arguments: { message } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, as),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    const held = yield* say(captainScope);
+    expect(held.isError).toBe(true);
+    expect(JSON.stringify(held.content)).toContain("actually, don't ship the migration");
+    // The unread message is still on its way; refusing it twice would silence the captain.
+    const sent = yield* say(captainScope);
+    expect(sent.isError).not.toBe(true);
+    expect(sent.structuredContent).toMatchObject({ sentMessage: message });
+
+    // Every other thread's words are already on screen, so it is never offered the tool.
+    expect(yield* say(scope).pipe(Effect.flip)).toMatchObject({ _tag: "InvalidParams" });
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerMessageToolkit.pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provideMerge(McpProviderSessions.layer),
+        Layer.provide(
+          layerCoreSupport({
+            seedThreads: [McpToolAccessTestkit.liveThreadShell(threadId)],
+            wrapThreads: (real) => ({
+              getThreadRecords: ((id, fields, filter) =>
+                filter?.turnItemStatuses?.includes("pending") === true
+                  ? Effect.succeed({
+                      turnItems: [
+                        {
+                          type: "user_message",
+                          createdBy: "user",
+                          messageId: "message:unread",
+                          text: "actually, don't ship the migration",
+                        },
+                      ],
+                    } as never)
+                  : real.getThreadRecords(id, fields, filter)) as typeof real.getThreadRecords,
+            }),
+          }),
+        ),
+      ),
+    ),
+  );
+});
+
 it.effect("rejects an unknown organize target instead of archiving the calling thread", () => {
   const dispatched: Array<unknown> = [];
   return Effect.gen(function* () {
@@ -719,6 +792,22 @@ it.effect("resolves reused attachment references from stored metadata", () =>
       [stored],
     ).pipe(Effect.flip);
     expect(failure.code).toBe("invalid_request");
+  }),
+);
+
+it.effect("names the upload tool when an attachment belongs to another thread", () =>
+  Effect.gen(function* () {
+    const attachment = yield* decodeMcpAttachmentInput({
+      type: "file",
+      id: "sent-in-another-thread",
+      name: "note.txt",
+      mimeType: "text/plain",
+      sizeBytes: 12,
+    });
+    const failure = yield* AttachmentHandlers.resolveAttachmentReferences([attachment], []).pipe(
+      Effect.flip,
+    );
+    expect(failure.message).toContain("t3_attachment_prepare_upload");
   }),
 );
 

@@ -32,7 +32,9 @@ export function nextComposerTextSize(
       }
     : {
         height: measurable ? height : metrics.lineHeight,
-        expanded: draft !== "" && multiline,
+        // Dictated or pasted text is measured before its change event, while the draft still reads
+        // empty. The composer keeps an empty draft inline whatever this says.
+        expanded: multiline,
         inlineWidth: measurable ? viewWidth : size.inlineWidth,
       };
   return next.height === size.height &&

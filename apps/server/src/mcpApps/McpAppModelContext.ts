@@ -1,3 +1,4 @@
+import * as ProgressBuffer from "../orchestration-v2/ProgressBuffer.ts";
 import type { ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -93,6 +94,7 @@ export const layer = Layer.effect(
     });
 
     const forThread = Effect.fn("McpAppModelContext.forThread")(function* (threadId: ThreadId) {
+      yield* ProgressBuffer.flush(sql, threadId);
       // Match by id across fork lineage; later source rollbacks leave the fork's copy intact,
       // while a started, not rolled back, non-scheduled /clear (freshContext) run on this thread clears older notes.
       return yield* sql<McpAppModelContextEntry>`
@@ -116,15 +118,16 @@ export const layer = Layer.effect(
                 WHEN EXISTS (
                   SELECT 1
                   FROM orchestration_v2_projection_turn_items AS own
-                    INDEXED BY orchestration_v2_projection_turn_items_run_ordinal_idx
-                  WHERE own.thread_id = b.thread_id
+                    INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  WHERE own.inline_work_output >= 0 AND own.thread_id = b.thread_id
                     AND own.type = 'user_message'
                     AND own.run_id = b.run_id
                 )
                 THEN (
                   SELECT json_extract(ti.payload_json, '$.scheduledTaskId')
                   FROM orchestration_v2_projection_turn_items AS ti
-                  WHERE ti.thread_id = b.thread_id
+                    INDEXED BY orchestration_v2_projection_turn_items_fold_run_idx
+                  WHERE ti.inline_work_output >= 0 AND ti.thread_id = b.thread_id
                     AND ti.type = 'user_message'
                     AND ti.run_id = b.run_id
                   ORDER BY ti.ordinal
@@ -164,8 +167,8 @@ export const layer = Layer.effect(
             OR (run.thread_id = context.thread_id AND run.ordinal >= boundary.min_ordinal)
           )
         ORDER BY context.updated_at, context.item_id
-      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(fail));
-    });
+      `.pipe(NodeSqliteClient.readOnly);
+    }, Effect.mapError(fail));
 
     return McpAppModelContext.of({ set, forThread });
   }),
