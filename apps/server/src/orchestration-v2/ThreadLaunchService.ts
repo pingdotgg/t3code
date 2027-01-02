@@ -186,6 +186,7 @@ export interface ThreadLaunchResult {
   readonly projection: OrchestrationV2ThreadProjection;
   /** The launch's last write (the initial message, else the thread claim) was accepted before this call. */
   readonly resumed: boolean;
+  readonly replayedDifferentMessage?: boolean;
   readonly sequence?: number;
 }
 
@@ -1844,6 +1845,7 @@ const make = Effect.gen(function* () {
       let runId: RunId | null = null;
       let messageSequence: number | undefined;
       let messageWasAlreadyAccepted = false;
+      let replayedDifferentMessage = false;
       if (initialMessage !== undefined) {
         // A new thread's claim carries its first message. A reused thread, or a replayed
         // claim that carried none, takes it in a command of its own.
@@ -1879,6 +1881,15 @@ const make = Effect.gen(function* () {
         }
         // A concurrent retry can read no receipt and still replay the dispatch.
         messageWasAlreadyAccepted ||= accepted.replayed === true;
+        if (accepted.replayed) {
+          // The projection may contain a later edit. Compare retries against the original event.
+          const sent = accepted.storedEvents.find(
+            ({ event }) =>
+              event.type === "message.updated" && event.payload.id === initialMessage.messageId,
+          )?.event;
+          replayedDifferentMessage =
+            sent?.type === "message.updated" && sent.payload.text !== initialMessage.text;
+        }
         messageSequence = accepted.sequence;
         const runCreated = accepted.storedEvents.find(
           (stored) => stored.event.type === "run.created",
@@ -2005,6 +2016,7 @@ const make = Effect.gen(function* () {
           input.initialMessage === undefined
             ? Option.isSome(launchReceipt) || claimed.replayed === true
             : messageWasAlreadyAccepted,
+        ...(replayedDifferentMessage ? { replayedDifferentMessage } : {}),
         ...(messageSequence === undefined ? {} : { sequence: messageSequence }),
       };
     },

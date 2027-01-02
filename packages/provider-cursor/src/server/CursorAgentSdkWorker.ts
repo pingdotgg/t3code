@@ -369,6 +369,7 @@ const runCursorSdkWorkerWithStdio = Effect.fn("CursorAgentSdkWorker.run")(functi
               ? {
                   onBackgroundShell: (event: CursorAgentSdk.CursorBackgroundShellEvent) =>
                     Effect.sync(() => {
+                      if (event.type === "lost") return;
                       const key = `${req.sessionId}:${event.id}`;
                       if (event.type === "started") {
                         backgroundShellStops.set(key, event.stop);
