@@ -17,7 +17,10 @@ import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
 import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
-import type { PullRequestListInput } from "@t3tools/contracts/pullRequest";
+import type {
+  PullRequestListInput,
+  PullRequestReferenceSigil,
+} from "@t3tools/contracts/pullRequest";
 import type { ServerProvider } from "@t3tools/contracts/server";
 import type { ThreadPullRequestLink } from "@t3tools/contracts/threadPullRequest";
 import {
@@ -72,7 +75,7 @@ const WRAPPED_COMMAND_DESCRIPTION = msg("Open your T3 Code Wrapped 2026");
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
-/** Builds the @, /, $ and # suggestion lists, running the searches each trigger needs. */
+/** Builds the @, /, $ and change request suggestion lists, running the searches each trigger needs. */
 export function useComposerMenuItems({
   composerTrigger,
   environmentId,
@@ -81,6 +84,7 @@ export function useComposerMenuItems({
   activeThreadId,
   pullRequestProjectId,
   pullRequestRepository,
+  pullRequestSigil,
   threadPullRequests,
   sideChatAvailable,
   sideChatDisabledReason,
@@ -105,6 +109,7 @@ export function useComposerMenuItems({
   readonly activeThreadId: ThreadId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
+  readonly pullRequestSigil: PullRequestReferenceSigil;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
   readonly sideChatAvailable: boolean;
   readonly sideChatDisabledReason: string | null;
@@ -480,7 +485,7 @@ export function useComposerMenuItems({
           state: pullRequest.state,
           isDraft: pullRequest.isDraft,
         },
-        label: `#${pullRequest.number}`,
+        label: `${pullRequestSigil}${pullRequest.number}`,
         description:
           pullRequest.repository.trim().toLowerCase() === pullRequestRepository.trim().toLowerCase()
             ? pullRequest.title

@@ -38,7 +38,7 @@ describe("detectComposerMenuTrigger", () => {
     { text: "see #4 more", cursor: 6, suppressed: false },
     { text: "```c\n#4", cursor: 7, suppressed: true },
   ])("suppresses triggers inside code in $text", ({ text, cursor, suppressed }) => {
-    const trigger = detectComposerMenuTrigger(text, cursor);
+    const trigger = detectComposerMenuTrigger(text, cursor, "#");
     expect(trigger === null).toBe(suppressed);
     if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
   });

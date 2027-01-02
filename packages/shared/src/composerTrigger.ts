@@ -1,3 +1,5 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
+
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -112,14 +114,25 @@ export function isLineReferenceQuery(query: string): boolean {
 }
 
 // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
-const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
-  "u",
-);
+// The sigil is the host's: GitHub writes `#123`, GitLab writes merge requests as `!123` and `#` names an issue.
+const PULL_REQUEST_TRIGGER_PATTERNS: Record<PullRequestReferenceSigil, RegExp> = {
+  "#": new RegExp(
+    String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+    "u",
+  ),
+  "!": new RegExp(
+    String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})!([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+    "u",
+  ),
+};
 
-function detectComposerPullRequestTrigger(token: string, cursor: number) {
+function detectComposerPullRequestTrigger(
+  token: string,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
-  const match = PULL_REQUEST_TRIGGER_PATTERN.exec(token);
+  const match = PULL_REQUEST_TRIGGER_PATTERNS[sigil].exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   return {
@@ -187,6 +200,7 @@ export function detectComposerTrigger(
   text: string,
   cursorInput: number,
   isWhitespaceChar?: (char: string) => boolean,
+  pullRequestSigil: PullRequestReferenceSigil = "#",
 ): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
   const wsCheck = isWhitespaceChar ?? isWhitespace;
@@ -215,7 +229,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor, pullRequestSigil);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;

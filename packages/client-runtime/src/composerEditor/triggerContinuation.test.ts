@@ -12,7 +12,12 @@ function typeSequence(...texts: ReadonlyArray<string>) {
   let previous: ComposerTriggerSnapshot | null = null;
   const triggers: Array<ComposerTrigger | null> = [];
   for (const text of texts) {
-    const trigger = continueComposerTrigger({ previous, text, cursor: text.length });
+    const trigger = continueComposerTrigger({
+      previous,
+      text,
+      cursor: text.length,
+      pullRequestSigil: "#",
+    });
     triggers.push(trigger);
     previous = { text, cursor: text.length, trigger };
   }
@@ -34,15 +39,23 @@ describe("continueComposerTrigger", () => {
 
   it("does not reopen an old @ after the caret moves away", () => {
     const text = "Check @Foreign and more";
-    const trigger = continueComposerTrigger({ previous: null, text, cursor: 14 });
+    const trigger = continueComposerTrigger({
+      previous: null,
+      text,
+      cursor: 14,
+      pullRequestSigil: "#",
+    });
     expect(trigger).toMatchObject({ query: "Foreign", rangeStart: 6 });
     const previous = { text, cursor: 14, trigger };
-    expect(continueComposerTrigger({ previous, text, cursor: text.length })).toBeNull();
+    expect(
+      continueComposerTrigger({ previous, text, cursor: text.length, pullRequestSigil: "#" }),
+    ).toBeNull();
     expect(
       continueComposerTrigger({
         previous: { text, cursor: text.length, trigger: null },
         text: `${text}!`,
         cursor: text.length + 1,
+        pullRequestSigil: "#",
       }),
     ).toBeNull();
   });
@@ -65,8 +78,8 @@ describe("continueComposerTrigger", () => {
 it("resolves a continued search only while the caret stays at its end", () => {
   const text = "@Foreign Subsidiaries";
   const active = typeSequence("@Foreign", text)[1]!;
-  expect(resolveActiveComposerTrigger(active, text, text.length)).toEqual(active);
-  expect(resolveActiveComposerTrigger(active, text, 10)).toBeNull();
+  expect(resolveActiveComposerTrigger(active, text, text.length, "#")).toEqual(active);
+  expect(resolveActiveComposerTrigger(active, text, 10, "#")).toBeNull();
 });
 
 describe("settleComposerSearch", () => {
@@ -92,6 +105,7 @@ describe("settleComposerSearch", () => {
       previous: { text: "@Foreign can", cursor: 12, trigger: retried },
       text: "@Foreign can you",
       cursor: 16,
+      pullRequestSigil: "#",
     });
     expect(typedOn).toMatchObject({ query: "Foreign can you", searchQuery: "Foreign can" });
     expect(settleComposerSearch({ trigger: typedOn, results: [fuzzy], isPending: false })).toEqual({

@@ -117,7 +117,11 @@ export function reviewCommentContextLabel(
 ): string {
   const pullRequestNumber = pullRequestContextNumber(comment);
   if (isPullRequestSummaryContext(comment) && pullRequestNumber !== null) {
-    return `#${pullRequestNumber}`;
+    const url = comment.pullRequest?.url;
+    const sigil =
+      (url === undefined ? undefined : sourceControlClients.findByChangeRequestUrl(url))
+        ?.changeRequestSigil ?? "#";
+    return `${sigil}${pullRequestNumber}`;
   }
   const diffRange = /^([+-]?)(\d+)(?: to \1(\d+))?$/u.exec(comment.rangeLabel);
   const rangeLabel = diffRange

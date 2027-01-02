@@ -1,3 +1,4 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
@@ -48,10 +49,11 @@ export function resolveActiveComposerTrigger(
   active: ComposerTrigger | null,
   text: string,
   cursor: number,
+  pullRequestSigil: PullRequestReferenceSigil,
 ): ComposerTrigger | null {
   if (active === null) return null;
   const clampedCursor = clampCursor(text, cursor);
-  const direct = detectComposerTrigger(text, clampedCursor);
+  const direct = detectComposerTrigger(text, clampedCursor, undefined, pullRequestSigil);
   if (direct !== null && direct.kind === active.kind && direct.rangeStart === active.rangeStart) {
     return direct;
   }
@@ -71,9 +73,10 @@ export function continueComposerTrigger(input: {
   readonly previous: ComposerTriggerSnapshot | null;
   readonly text: string;
   readonly cursor: number;
+  readonly pullRequestSigil: PullRequestReferenceSigil;
 }): ComposerTrigger | null {
   const cursor = clampCursor(input.text, input.cursor);
-  const direct = detectComposerTrigger(input.text, cursor);
+  const direct = detectComposerTrigger(input.text, cursor, undefined, input.pullRequestSigil);
   if (direct !== null) {
     return direct.kind === "path" && direct.query.includes("\uFFFC") ? null : direct;
   }
