@@ -1196,3 +1196,342 @@ it.effect("fails with the statement error when SQLite already rolled the transac
     assert.isFalse(Exit.hasDies(exit), String(exit));
   }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
 );
+
+it.effect(
+  "atomicReadBatch reads one consistent snapshot on a reader worker and handles errors and writer transactions",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-read-batch-" });
+      const filename = `${directory}/state.sqlite`;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe("PRAGMA journal_mode = WAL");
+        yield* sql`CREATE TABLE items (id INTEGER PRIMARY KEY, bucket TEXT NOT NULL)`;
+        yield* sql`INSERT INTO items VALUES (1, 'a'), (2, 'b')`;
+
+        // Basic multi-statement atomic read batch returns typed tuples.
+        const [bucketA, bucketB] = yield* SqliteClient.atomicReadBatch(sql, [
+          sql<{ readonly id: number }>`SELECT id FROM items WHERE bucket = 'a'`,
+          sql<{ readonly id: number }>`SELECT id FROM items WHERE bucket = 'b'`,
+        ]);
+        assert.deepEqual(bucketA, [{ id: 1 }]);
+        assert.deepEqual(bucketB, [{ id: 2 }]);
+
+        // Empty batch succeeds with zero queries.
+        assert.deepEqual(yield* SqliteClient.atomicReadBatch(sql, []), []);
+
+        // Inside a writer transaction, inherits the transaction and sees uncommitted writes.
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* sql`UPDATE items SET bucket = 'b' WHERE id = 1`;
+            const [aDuring, bDuring] = yield* SqliteClient.atomicReadBatch(sql, [
+              sql<{ readonly id: number }>`SELECT id FROM items WHERE bucket = 'a'`,
+              sql<{ readonly id: number }>`SELECT id FROM items WHERE bucket = 'b' ORDER BY id`,
+            ]);
+            assert.deepEqual(aDuring, []);
+            assert.deepEqual(bDuring, [{ id: 1 }, { id: 2 }]);
+          }),
+        );
+
+        // A failing statement in atomicReadBatch rolls back cleanly without poisoning the reader.
+        const failed = yield* SqliteClient.atomicReadBatch(sql, [
+          sql<{ readonly id: number }>`SELECT id FROM items`,
+          sql`SELECT * FROM nonexistent_table_for_atomic_read`,
+        ]).pipe(Effect.exit);
+        assert.isTrue(Exit.hasFails(failed));
+
+        // A write statement is rejected on the read-only reader worker and rolls back cleanly.
+        const writeRejected = yield* SqliteClient.atomicReadBatch(sql, [
+          sql`INSERT INTO items VALUES (3, 'c')`,
+        ]).pipe(Effect.exit);
+        assert.isTrue(Exit.hasFails(writeRejected));
+
+        // Subsequent reads on the same pool continue cleanly.
+        const [after] = yield* SqliteClient.atomicReadBatch(sql, [
+          sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM items`,
+        ]);
+        assert.deepEqual(after, [{ count: 2 }]);
+      }).pipe(
+        Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("atomicReadBatch preserves snapshot atomicity on in-memory clients", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE counters (k TEXT PRIMARY KEY, v INTEGER NOT NULL)`;
+    yield* sql`INSERT INTO counters VALUES ('x', 1), ('y', 2)`;
+    const [x, y] = yield* SqliteClient.atomicReadBatch(sql, [
+      sql<{ readonly v: number }>`SELECT v FROM counters WHERE k = 'x'`,
+      sql<{ readonly v: number }>`SELECT v FROM counters WHERE k = 'y'`,
+    ]);
+    assert.deepEqual(x, [{ v: 1 }]);
+    assert.deepEqual(y, [{ v: 2 }]);
+  }).pipe(Effect.provide(SqliteClient.layer({ filename: ":memory:" }))),
+);
+
+it.effect(
+  "atomicReadBatch shares readers under event-loop load and releases capacity on cancellation",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-read-pipe-" });
+      const filename = `${directory}/state.sqlite`;
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql.unsafe("PRAGMA journal_mode = WAL");
+        yield* sql`CREATE TABLE nums (n INTEGER PRIMARY KEY)`;
+        yield* sql`WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM c WHERE x < 200) INSERT INTO nums SELECT x FROM c`;
+
+        // Warm the single reader worker.
+        yield* SqliteClient.atomicReadBatch(sql, [
+          sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM nums`,
+        ]);
+
+        // Create synthetic event-loop lag without touching wall-clock APIs.
+        const blocker = new Int32Array(new SharedArrayBuffer(4));
+        setImmediate(() => {
+          Atomics.wait(blocker, 0, 0, 15);
+        });
+
+        const results = yield* Effect.forEach(
+          Array.from({ length: 12 }, (_, i) => i),
+          (i) =>
+            SqliteClient.atomicReadBatch(sql, [
+              sql<{ readonly n: number }>`SELECT ${i} AS n`,
+              sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM nums`,
+            ]),
+          { concurrency: "unbounded" },
+        );
+        assert.strictEqual(results.length, 12);
+        assert.deepEqual(results[11], [[{ n: 11 }], [{ c: 200 }]]);
+
+        // Interrupt an in-flight slow atomicReadBatch and verify the reader remains usable.
+        const slow = yield* SqliteClient.atomicReadBatch(sql, [
+          sql<{ readonly s: number }>`
+          WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r WHERE x < 2000000)
+          SELECT SUM(x) AS s FROM r`,
+          sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM nums`,
+        ]).pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        yield* Fiber.interrupt(slow);
+
+        const [afterCancel] = yield* SqliteClient.atomicReadBatch(sql, [
+          sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM nums`,
+        ]);
+        assert.deepEqual(afterCancel, [{ c: 200 }]);
+      }).pipe(
+        Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("atomicReadBatch keeps one snapshot while an external writer moves a row mid-batch", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-read-snap-" });
+    const filename = `${directory}/state.sqlite`;
+    const outside = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+      (db) =>
+        Effect.sync(() => {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          db.close();
+        }),
+    );
+    outside.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE left_box (id INTEGER PRIMARY KEY);
+      CREATE TABLE right_box (id INTEGER PRIMARY KEY);
+      INSERT INTO left_box VALUES (1);
+    `);
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const workersBefore = startedWorkers.length;
+      // Warm reader worker before interleaving.
+      yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM left_box`,
+      ]);
+      const readerWorker = startedWorkers.slice(workersBefore).at(-1)!;
+
+      let moved = false;
+      const onMessage = (message: { readonly more?: unknown }) => {
+        if (moved || message?.more !== true) return;
+        moved = true;
+        outside.exec(
+          "BEGIN IMMEDIATE; DELETE FROM left_box WHERE id = 1; INSERT INTO right_box VALUES (1); COMMIT;",
+        );
+        readerWorker.off("message", onMessage);
+      };
+      // Prepend so the external commit finishes before the worker is released from statement 2's
+      // streaming chunk backpressure, strictly between statement 1 and statement 3.
+      readerWorker.prependListener("message", onMessage);
+
+      const [leftRows, streamedRows, rightRows] = yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM left_box`,
+        sql<{ readonly x: number }>`
+            WITH RECURSIVE r(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM r WHERE x < 35000)
+            SELECT x FROM r`,
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM right_box`,
+      ]).pipe(Effect.ensuring(Effect.sync(() => readerWorker.off("message", onMessage))));
+
+      assert.isTrue(moved);
+      assert.strictEqual(streamedRows.length, 35000);
+      // Statement 1 ran before the external commit; statement 3 must share the same snapshot.
+      assert.deepEqual([leftRows[0]?.c, rightRows[0]?.c], [1, 0]);
+      // A subsequent read sees the committed move.
+      const [afterLeft, afterRight] = yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM left_box`,
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM right_box`,
+      ]);
+      assert.deepEqual([afterLeft[0]?.c, afterRight[0]?.c], [0, 1]);
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("atomicReadBatch routes to reader workers when writerWorker is false", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-read-reader-only-" });
+    const filename = `${directory}/state.sqlite`;
+    const outside = yield* Effect.acquireRelease(
+      Effect.sync(() => new NodeSqlite.DatabaseSync(filename)),
+      (db) =>
+        Effect.sync(() => {
+          if (db.isTransaction) db.exec("ROLLBACK");
+          db.close();
+        }),
+    );
+    outside.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE entries (id INTEGER PRIMARY KEY);
+      INSERT INTO entries VALUES (1);
+    `);
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      outside.exec("BEGIN IMMEDIATE");
+      // Must succeed on the reader worker while another connection holds the write lock.
+      const [rows, countRows] = yield* SqliteClient.atomicReadBatch(sql, [
+        sql<{ readonly id: number }>`SELECT id FROM entries`,
+        sql<{ readonly c: number }>`SELECT COUNT(*) AS c FROM entries`,
+      ]);
+      assert.deepEqual(rows, [{ id: 1 }]);
+      assert.deepEqual(countRows, [{ c: 1 }]);
+
+      // Must reject writes on the read-only reader worker.
+      const writeExit = yield* SqliteClient.atomicReadBatch(sql, [
+        sql`INSERT INTO entries VALUES (2)`,
+      ]).pipe(Effect.exit);
+      assert.isTrue(Exit.hasFails(writeExit));
+      outside.exec("ROLLBACK");
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, writerWorker: false, readerWorker: true })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("atomicReadBatch relocates queued batches off a stalled reader onto a free reader", () =>
+  Effect.gen(function* () {
+    const { clock } = yield* makeSlowLoopClock;
+    yield* withReaderClient(
+      (sql) =>
+        Effect.gen(function* () {
+          const releases = yield* holdReaders(sql);
+          const worker = startedWorkers.at(-1)!;
+          const [slow, ...stuck] = yield* Effect.forEach(Array.from({ length: 8 }), () =>
+            Effect.forkChild(
+              SqliteClient.atomicReadBatch(sql, [
+                sql<{ readonly count: number }>`SELECT COUNT(*) AS count FROM entries`,
+                sql<{ readonly ok: number }>`SELECT 1 AS ok`,
+              ]),
+              { startImmediately: true },
+            ),
+          );
+          const post = worker.postMessage.bind(worker);
+          const undelivered: Array<Parameters<typeof post>> = [];
+          const assigned = yield* Deferred.make<void>();
+          using _posts = vi.spyOn(worker, "postMessage").mockImplementation((...message) => {
+            if (message[0].id === undefined) post(...message);
+            else if (undelivered.push(message) === 8) Deferred.doneUnsafe(assigned, Effect.void);
+          });
+          yield* releases[3]!;
+          yield* Deferred.await(assigned);
+          yield* releases[2]!;
+
+          // All 7 queued atomicReadBatches must relocate onto the freed reader while the first
+          // worker remains stalled.
+          const expected = [[{ count: 1 }], [{ ok: 1 }]] as const;
+          assert.deepEqual(
+            yield* Effect.forEach(stuck, Fiber.join),
+            Array.from({ length: 7 }, () => expected),
+          );
+          assert.isUndefined(slow!.pollUnsafe());
+          for (const message of undelivered) post(...message);
+          assert.deepEqual(yield* Fiber.join(slow!), expected);
+          yield* Effect.all(releases.slice(0, 2));
+        }),
+      clock,
+    );
+  }),
+);
+
+it.effect("atomicReadBatch stopIfFirstEmpty skips remaining statements in the same snapshot", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-read-stop-empty-" });
+    const filename = `${directory}/state.sqlite`;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql.unsafe("PRAGMA journal_mode = WAL");
+      yield* sql`CREATE TABLE roots (id INTEGER PRIMARY KEY)`;
+      yield* sql`INSERT INTO roots VALUES (1)`;
+
+      // First statement returns 0 rows -> broken second statement is never prepared or executed.
+      const [missingRoot, skippedChild] = yield* SqliteClient.atomicReadBatch(
+        sql,
+        [
+          sql<{ readonly id: number }>`SELECT id FROM roots WHERE id = 999`,
+          sql<{ readonly id: number }>`SELECT id FROM nonexistent_child_table`,
+        ],
+        { stopIfFirstEmpty: true },
+      );
+      assert.deepEqual(missingRoot, []);
+      assert.deepEqual(skippedChild, []);
+
+      // Also works when nested inside an outer transaction.
+      yield* sql.withTransaction(
+        Effect.gen(function* () {
+          const [nestedMissing, nestedSkipped] = yield* SqliteClient.atomicReadBatch(
+            sql,
+            [
+              sql<{ readonly id: number }>`SELECT id FROM roots WHERE id = 999`,
+              sql<{ readonly id: number }>`SELECT id FROM nonexistent_child_table`,
+            ],
+            { stopIfFirstEmpty: true },
+          );
+          assert.deepEqual(nestedMissing, []);
+          assert.deepEqual(nestedSkipped, []);
+        }),
+      );
+
+      // When first statement returns a row, the second statement runs and reports its SqlError.
+      const existingExit = yield* SqliteClient.atomicReadBatch(
+        sql,
+        [
+          sql<{ readonly id: number }>`SELECT id FROM roots WHERE id = 1`,
+          sql<{ readonly id: number }>`SELECT id FROM nonexistent_child_table`,
+        ],
+        { stopIfFirstEmpty: true },
+      ).pipe(Effect.exit);
+      assert.isTrue(Exit.hasFails(existingExit));
+    }).pipe(
+      Effect.provide(SqliteClient.layer({ filename, writerWorker: true, readerWorker: true })),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

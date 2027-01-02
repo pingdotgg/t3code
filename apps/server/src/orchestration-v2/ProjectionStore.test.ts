@@ -38,7 +38,9 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -124,12 +126,56 @@ const traceSqlStatements = () => {
         end(endTime, exit);
         const query = span.attributes.get("db.query.text");
         if (typeof query === "string") {
-          statements.push(query);
+          const splitBatchSql = (text: string): Array<string> => {
+            const parts: Array<string> = [];
+            let start = 0;
+            let inSingle = false;
+            let inLineComment = false;
+            for (let i = 0; i < text.length; i++) {
+              const ch = text[i];
+              if (inLineComment) {
+                if (ch === "\n") inLineComment = false;
+                continue;
+              }
+              if (inSingle) {
+                if (ch === "'" && text[i + 1] === "'") {
+                  i++;
+                } else if (ch === "'") {
+                  inSingle = false;
+                }
+                continue;
+              }
+              if (ch === "-" && text[i + 1] === "-") {
+                inLineComment = true;
+                i++;
+              } else if (ch === "'") {
+                inSingle = true;
+              } else if (ch === ";" && text[i + 1] === " ") {
+                parts.push(text.slice(start, i));
+                start = i + 2;
+                i++;
+              }
+            }
+            parts.push(text.slice(start));
+            return parts;
+          };
+          const queries =
+            span.attributes.get("effect.sql.method") === "executeBatch"
+              ? splitBatchSql(query)
+              : [query];
           let parent = Option.getOrUndefined(span.parent);
-          while (parent?._tag === "Span" && parent.name !== "sql.transaction") {
+          while (
+            parent?._tag === "Span" &&
+            parent.name !== "sql.transaction" &&
+            parent.name !== "SqliteClient.atomicReadBatch"
+          ) {
             parent = Option.getOrUndefined(parent.parent);
           }
-          queryTransactions.push(parent?._tag === "Span" ? parent.spanId : null);
+          const txId = parent?._tag === "Span" ? parent.spanId : null;
+          for (const item of queries) {
+            statements.push(item);
+            queryTransactions.push(txId);
+          }
         }
       };
       return span;
@@ -146,7 +192,8 @@ const countQueryWaits = <A, E, R>(read: Effect.Effect<A, E, R>) =>
     const tracer = Tracer.make({
       span(options) {
         const span = new Tracer.NativeSpan(options);
-        if (options.kind !== "client" || !/^SELECT\b|^sqlite\b/.test(options.name)) return span;
+        if (options.kind !== "client" || !/^SELECT\b|^sqlite\b|^BATCH\b/.test(options.name))
+          return span;
         if (open++ === 0) waits++;
         const end = span.end.bind(span);
         span.end = (endTime, exit) => {
@@ -543,9 +590,26 @@ it.effect("routes full projection reads to readers and retains uncommitted write
         ),
         countQueryWaits(store.getTurnStartContext(parentId, parent.runs[0]!.id)),
         countQueryWaits(store.getCheckpointContext(parentId)),
+        countQueryWaits(store.getThreadShell(parentId)),
+        countQueryWaits(store.getThreadShell(threadId)),
+        countQueryWaits(store.getShellSnapshot()),
+        countQueryWaits(store.getThreadSnapshot(parentId)),
+        countQueryWaits(store.getAgentAwarenessSnapshot()),
+        countQueryWaits(store.getPullRequestSnapshot({})),
+        countQueryWaits(store.getPendingGuestSnapshot()),
+        countQueryWaits(store.getPendingHandoffSnapshot()),
+        countQueryWaits(store.getPlan(parentId, PlanId.make("plan:missing"))),
+        countQueryWaits(store.getRunMessage(parentId, parent.runs[0]!.id)),
+        countQueryWaits(store.canStartQueuedRun(parentId)),
       ]),
-      [2, 4, 1],
+      [2, 4, 1, 1, 1, 2, 2, 2, 1, 1, 1, 1, 1, 1],
     );
+    // Single-thread atomic shell reads match the multi-thread snapshot shell for both roots and forks.
+    const snapshotById = new Map(
+      (yield* store.getShellSnapshot()).threads.map((shell) => [shell.id, shell]),
+    );
+    assert.deepEqual(yield* store.getThreadShell(parentId), snapshotById.get(parentId) ?? null);
+    assert.deepEqual(yield* store.getThreadShell(threadId), snapshotById.get(threadId) ?? null);
     const commitRequested = yield* Deferred.make<void>();
     const writer = yield* Deferred.await(commitRequested).pipe(
       Effect.andThen(
@@ -16086,3 +16150,89 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 });
+
+it.effect("atomic read batches preserve missing-thread precedence when a child table fails", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const missingId = ThreadId.make("thread:missing-atomic-batch");
+    const existingId = ThreadId.make("thread:existing-atomic-batch");
+    const now = DateTime.makeUnsafe("2027-01-01T00:00:00.000Z");
+    yield* store.apply(threadCreatedEvent("ev:existing-atomic", makeThread(existingId, now)));
+
+    yield* sql`DROP TABLE orchestration_v2_projection_provider_threads`;
+
+    // Missing thread shell still returns null when a child table fails.
+
+    assert.isNull(yield* store.getThreadShell(missingId));
+
+    yield* sql`DROP TABLE orchestration_v2_projection_runs`;
+
+    const missingCheckpoint = yield* store.getCheckpointContext(missingId).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(missingCheckpoint));
+    if (Exit.isFailure(missingCheckpoint)) {
+      assert.strictEqual(
+        (Cause.squash(missingCheckpoint.cause) as { readonly _tag?: string })?._tag,
+        "ProjectionStoreThreadNotFoundError",
+      );
+    }
+
+    const missingRun = yield* store.getRun(missingId, RunId.make("run:missing")).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(missingRun));
+    if (Exit.isFailure(missingRun)) {
+      assert.strictEqual(
+        (Cause.squash(missingRun.cause) as { readonly _tag?: string })?._tag,
+        "ProjectionStoreThreadNotFoundError",
+      );
+    }
+
+    const missingQueued = yield* store.canStartQueuedRun(missingId).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(missingQueued));
+    if (Exit.isFailure(missingQueued)) {
+      assert.strictEqual(
+        (Cause.squash(missingQueued.cause) as { readonly _tag?: string })?._tag,
+        "ProjectionStoreThreadNotFoundError",
+      );
+    }
+
+    const existingCheckpoint = yield* store.getCheckpointContext(existingId).pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(existingCheckpoint));
+    if (Exit.isFailure(existingCheckpoint)) {
+      assert.strictEqual(
+        (Cause.squash(existingCheckpoint.cause) as { readonly _tag?: string })?._tag,
+        "ProjectionStoreReadError",
+      );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "getThreadSnapshot preserves turn-item decode precedence over child-table SQL errors",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:turn-item-precedence");
+      const now = DateTime.makeUnsafe("2027-01-01T00:00:00.000Z");
+      yield* store.apply(threadCreatedEvent("ev:turn-item-prec", makeThread(threadId, now)));
+      yield* sql`
+      INSERT INTO orchestration_v2_projection_turn_items (
+        thread_id, turn_item_id, run_id, node_id, type, status, ordinal, updated_at, payload_json
+      ) VALUES (
+        ${threadId}, 'item:malformed', 'run:1', NULL, 'user_message', 'completed', 1, ${DateTime.formatIso(now)}, '{}'
+      )
+    `;
+      yield* sql`DROP TABLE orchestration_v2_projection_provider_threads`;
+
+      const exit = yield* store.getThreadSnapshot(threadId).pipe(Effect.exit);
+      assert.isTrue(Exit.isFailure(exit));
+      if (Exit.isFailure(exit)) {
+        type TaggedError = { readonly _tag?: string; readonly cause?: TaggedError };
+        const err = Cause.squash(exit.cause) as TaggedError;
+        assert.strictEqual(err?._tag, "ProjectionStoreReadError");
+        let root: TaggedError | undefined = err;
+        while (root?._tag === "ProjectionStoreReadError") root = root.cause;
+        assert.strictEqual(root?._tag, "SchemaError");
+      }
+    }).pipe(Effect.provide(layerTest)),
+);

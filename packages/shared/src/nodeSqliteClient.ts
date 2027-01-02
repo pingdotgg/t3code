@@ -296,7 +296,7 @@ parentPort.on("message", (request) => {
     if (db === undefined) throw new Error("database connection is unavailable");
     operation = "execute";
     if (request.atomic) {
-      db.exec("BEGIN IMMEDIATE");
+      db.exec(request.atomic === "read" || workerData.readOnly ? "BEGIN" : "BEGIN IMMEDIATE");
       atomic = true;
     }
     if (sql === "ROLLBACK") refused = undefined;
@@ -319,7 +319,10 @@ parentPort.on("message", (request) => {
     let bytes = 0;
     let pendingBatch = false;
     const counts = batch ? [] : undefined;
-    for (const query of batch ?? [request]) {
+    const queries = batch ?? [request];
+    for (let index = 0; index < queries.length; index++) {
+      const query = queries[index];
+      if (request.atomic === "read" && canceled()) break;
       sql = query.sql;
       operation = "prepare";
       const entry = prepare(sql, query.cached);
@@ -333,6 +336,10 @@ parentPort.on("message", (request) => {
         reportSetting(entry, sql);
         if (raw) rows = result;
         counts?.push(0);
+        if (request.stopIfFirstEmpty && index === 0 && counts) {
+          while (counts.length < queries.length) counts.push(0);
+          break;
+        }
         continue;
       }
       // A sort or aggregate can scan the entire table before yielding its first row.
@@ -365,13 +372,17 @@ parentPort.on("message", (request) => {
       }
       reportSetting(entry, sql);
       counts?.push(count);
+      if (request.stopIfFirstEmpty && index === 0 && count === 0 && counts) {
+        while (counts.length < queries.length) counts.push(0);
+        break;
+      }
     }
     if (pendingBatch) Atomics.wait(received, 0, 0);
     if (atomic) {
-      db.exec("COMMIT");
+      db.exec(canceled() ? "ROLLBACK" : "COMMIT");
       atomic = false;
     }
-    if (counts) parentPort.postMessage({ id, rows, counts });
+    if (counts) parentPort.postMessage({ id, rows: canceled() ? [] : rows, counts });
     else parentPort.postMessage({ id, rows: canceled() ? [] : rows });
   } catch (error) {
     // A step that throws leaves its statement active; an active write blocks every later COMMIT.
@@ -403,6 +414,7 @@ parentPort.on("message", (request) => {
 `;
 
 const workerClients = new WeakSet<Client.SqlClient>();
+const sqliteClients = new WeakSet<Client.SqlClient>();
 // Worker connections send BEGIN with the transaction's first statement. This is separate from
 // executeUnprepared because a BEGIN that a caller wrote has to run when it is called.
 const deferredBegins = new WeakMap<
@@ -415,6 +427,13 @@ const deferredBegins = new WeakMap<
 const AtomicWrite = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicWrite", {
   defaultValue: () => false,
 });
+const AtomicRead = Context.Reference<boolean>("@t3tools/shared/nodeSqliteClient/AtomicRead", {
+  defaultValue: () => false,
+});
+const StopIfFirstEmpty = Context.Reference<boolean>(
+  "@t3tools/shared/nodeSqliteClient/StopIfFirstEmpty",
+  { defaultValue: () => false },
+);
 
 /** Hold one writer reservation across a failed batch and any ordered retries. */
 export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(function* <A, E, R>(
@@ -446,6 +465,64 @@ export const withAtomicBatches = Effect.fn("SqliteClient.withAtomicBatches")(fun
   );
 });
 
+/** Run read-only SQL statements in one snapshot transaction and one worker round trip. */
+export const atomicReadBatch = Effect.fn("SqliteClient.atomicReadBatch")(function* <
+  const Statements extends ReadonlyArray<Statement.Statement<any>>,
+>(
+  sql: Client.SqlClient,
+  statements: Statements,
+  options?: { readonly stopIfFirstEmpty?: boolean },
+) {
+  if (statements.length === 0) {
+    return [] as unknown as { readonly [K in keyof Statements]: Effect.Success<Statements[K]> };
+  }
+  const stopIfFirstEmpty = options?.stopIfFirstEmpty === true;
+  if (Option.isSome(yield* Effect.serviceOption(sql.transactionService))) {
+    if (stopIfFirstEmpty && !sqliteClients.has(sql)) {
+      const first = yield* statements[0]!;
+      if (first.length === 0) {
+        return [first, ...statements.slice(1).map(() => [])] as unknown as {
+          readonly [K in keyof Statements]: Effect.Success<Statements[K]>;
+        };
+      }
+      const rest = yield* sql.batch(statements.slice(1));
+      return [first, ...rest] as unknown as {
+        readonly [K in keyof Statements]: Effect.Success<Statements[K]>;
+      };
+    }
+    return yield* sql
+      .batch(statements)
+      .pipe(
+        Effect.provideService(AtomicRead, false),
+        Effect.provideService(StopIfFirstEmpty, stopIfFirstEmpty),
+      );
+  }
+  if (!sqliteClients.has(sql)) {
+    return yield* readOnly(
+      sql.withTransaction(
+        stopIfFirstEmpty
+          ? Effect.gen(function* () {
+              const first = yield* statements[0]!;
+              if (first.length === 0) {
+                return [first, ...statements.slice(1).map(() => [])] as unknown as {
+                  readonly [K in keyof Statements]: Effect.Success<Statements[K]>;
+                };
+              }
+              const rest = yield* sql.batch(statements.slice(1));
+              return [first, ...rest] as unknown as {
+                readonly [K in keyof Statements]: Effect.Success<Statements[K]>;
+              };
+            })
+          : sql.batch(statements),
+      ),
+    );
+  }
+  return yield* readOnly(sql.batch(statements)).pipe(
+    Effect.provideService(AtomicRead, true),
+    Effect.provideService(StopIfFirstEmpty, stopIfFirstEmpty),
+  );
+});
+
 interface WorkerStatement {
   readonly sql: string;
   readonly params: ReadonlyArray<unknown>;
@@ -454,7 +531,11 @@ interface WorkerStatement {
 
 type WorkerRequest =
   | (WorkerStatement & { readonly values: boolean; readonly raw: boolean })
-  | { readonly batch: ReadonlyArray<WorkerStatement>; readonly atomic?: boolean };
+  | {
+      readonly batch: ReadonlyArray<WorkerStatement>;
+      readonly atomic?: boolean | "read";
+      readonly stopIfFirstEmpty?: boolean;
+    };
 
 interface WorkerFailure {
   readonly message: string;
@@ -813,13 +894,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: {
       },
       // SqlClient.batch already owns a span for the group.
       executeBatch: Effect.fnUntraced(function* (statements) {
-        if (yield* AtomicWrite) {
+        const atomicWrite = yield* AtomicWrite;
+        const atomicRead = !atomicWrite && (yield* AtomicRead);
+        const stopIfFirstEmpty = !atomicWrite && (yield* StopIfFirstEmpty);
+        if (atomicWrite || atomicRead || stopIfFirstEmpty) {
           const batch = statements.map(([sql, params]) => ({
             sql,
             params,
             cached: !hasLargeBinding(params),
           }));
-          return yield* request({ batch, atomic: true });
+          return yield* request({
+            batch,
+            ...(atomicWrite ? { atomic: true } : atomicRead ? { atomic: "read" } : {}),
+            ...(stopIfFirstEmpty ? { stopIfFirstEmpty: true } : {}),
+          });
         }
         let batch: WorkerStatement[] = [];
         const groups = [batch];
@@ -1310,6 +1398,46 @@ const make = Effect.fn("makeWithDatabase")(function* (
       execute(sql, params, rowTransform) {
         return rowTransform ? Effect.map(run(sql, params), rowTransform) : run(sql, params);
       },
+      executeBatch: Effect.fnUntraced(function* (statements) {
+        const atomicRead = !(yield* AtomicWrite) && (yield* AtomicRead);
+        const stopIfFirstEmpty = !(yield* AtomicWrite) && (yield* StopIfFirstEmpty);
+        const runAll = Effect.gen(function* () {
+          const results: Array<ReadonlyArray<any>> = [];
+          for (let index = 0; index < statements.length; index++) {
+            const [sql, params] = statements[index]!;
+            const rows = yield* run(sql, params);
+            results.push(rows);
+            if (stopIfFirstEmpty && index === 0 && rows.length === 0) {
+              while (results.length < statements.length) results.push([]);
+              break;
+            }
+          }
+          return results;
+        });
+        if (!atomicRead) return yield* runAll;
+        return yield* Effect.uninterruptibleMask((restore) =>
+          prepare("BEGIN").pipe(
+            Effect.flatMap((statement) => runStatement(statement, [])),
+            Effect.andThen(
+              restore(runAll).pipe(
+                Effect.tap(() =>
+                  prepare("COMMIT").pipe(
+                    Effect.flatMap((statement) => runStatement(statement, [])),
+                  ),
+                ),
+                Effect.onError(() =>
+                  quietRollback(
+                    "ROLLBACK",
+                    prepare("ROLLBACK").pipe(
+                      Effect.flatMap((statement) => runStatement(statement, [])),
+                    ),
+                  ).pipe(Effect.ignore),
+                ),
+              ),
+            ),
+          ),
+        );
+      }),
       executeRaw(sql, params) {
         return run(sql, params, true);
       },
@@ -1585,10 +1713,11 @@ const make = Effect.fn("makeWithDatabase")(function* (
               if (!claim?.follows || executeBatch === undefined) return use(connection);
               return use({
                 ...connection,
-                executeBatch: (statements) => {
-                  claim.batch = true;
-                  return executeBatch(statements);
-                },
+                executeBatch: (statements) =>
+                  Effect.withFiber((fiber) => {
+                    if (!Context.get(fiber.context, AtomicRead)) claim.batch = true;
+                    return executeBatch(statements);
+                  }),
               });
             },
             start,
@@ -1706,6 +1835,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     ],
   });
   if (writerWorker && !options.readonly) workerClients.add(client);
+  sqliteClients.add(client);
   const withTransaction = client.withTransaction;
   return Object.assign(client, {
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
