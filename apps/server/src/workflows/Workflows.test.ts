@@ -1323,6 +1323,30 @@ it.effect("a signal to a paused run is kept for the resume and does not run the 
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a signal to a run does not start its running step again", () =>
+  Effect.gen(function* () {
+    const { latch, boot } = yield* harness();
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("sibling", {}, { idempotencyKey: "beside" });
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting" && run.detail === "sib");
+        const bad = Effect.map(workflows.get(runId), ({ steps }) =>
+          steps.find((step) => step.name === "bad"),
+        );
+        const before = yield* bad;
+        assert.deepStrictEqual([before?.status, before?.attempts], ["running", 1]);
+        yield* workflows.signal({ runId, wait: "sib" }, "x", { id: "beside-x" });
+        yield* Effect.sleep("10 seconds");
+        yield* Deferred.succeed(latch.bad, undefined);
+        const done = yield* workflows.waitFor(runId, status("completed", "paused"));
+        assert.deepStrictEqual([done.status, done.result], ["completed", "1 x"]);
+        assert.equal((yield* bad)?.attempts, 1);
+      }),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a wait survives a restart, checks what it is signalled with, and steps run once", () =>
   Effect.gen(function* () {
     const { counts, boot } = yield* harness();
