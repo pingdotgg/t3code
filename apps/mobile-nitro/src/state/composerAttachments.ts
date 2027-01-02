@@ -831,18 +831,38 @@ async function saveWavRecording(buffer: ArrayBuffer, limit: number): Promise<Dra
   };
 }
 
-async function contentDigest(path: string): Promise<string> {
-  const bytes = await t3Platform().readCacheFileBytes(path);
-  return new Uint8Array(t3Platform().digest("SHA-256", bytes)).join();
+/** Null when the file cannot be read. */
+async function contentDigest(path: string): Promise<string | null> {
+  try {
+    const bytes = await t3Platform().readCacheFileBytes(path);
+    return new Uint8Array(t3Platform().digest("SHA-256", bytes)).join();
+  } catch {
+    return null;
+  }
+}
+
+let comparing: Promise<unknown> = Promise.resolve();
+
+/**
+ * {@link dropDuplicates}, one import at a time. The caller adds the result to the draft as soon as
+ * its await returns, which is before the next import's turn, so that one is compared with it too.
+ */
+function withoutDuplicates(
+  readTarget: () => { readonly key: string } | null,
+  picked: ReadonlyArray<PickedAttachment>,
+): Promise<ReadonlyArray<PickedAttachment>> {
+  const result = comparing.then(() => dropDuplicates(readTarget()?.key, picked));
+  comparing = result.catch(() => undefined);
+  return result;
 }
 
 /**
  * Drops the files already in the draft or earlier in `picked`. A different photo or an edited file
  * can share the name, type and size, so the bytes decide. They are read only when those match
- * and the file fits in memory: a direct upload can be gigabytes, and a repeat of one stays.
+ * and the file is within the size limit, which the caller applies later: a pick can be gigabytes.
  * An image's name is not compared, because native code names each pasted one anew.
  */
-async function withoutDuplicates(
+async function dropDuplicates(
   key: string | undefined,
   picked: ReadonlyArray<PickedAttachment>,
 ): Promise<ReadonlyArray<PickedAttachment>> {
@@ -857,12 +877,11 @@ async function withoutDuplicates(
         other.mimeType === file.mimeType &&
         other.sizeBytes === file.sizeBytes,
     );
+    // A file that cannot be compared stays: an extra one can be removed.
+    const digest = alike.length > 0 ? await contentDigest(file.path) : null;
     let duplicate = false;
-    try {
-      const digest = alike.length > 0 ? await contentDigest(file.path) : "";
-      for (const other of alike) duplicate ||= (await contentDigest(other.path)) === digest;
-    } catch {
-      // A file that cannot be compared stays: an extra one can be removed.
+    for (const other of digest === null ? [] : alike) {
+      duplicate ||= (await contentDigest(other.path)) === digest;
     }
     (duplicate ? duplicates : unique).push(file);
   }
@@ -922,7 +941,7 @@ async function importPastedImages(
     return;
   }
   const attachments = await withoutDuplicates(
-    readTarget()?.key,
+    readTarget,
     result.attachments.map((file) => ({ ...file, name: pastedFileName(file.name) ?? file.name })),
   );
   const target = readTarget();
@@ -1141,18 +1160,20 @@ async function importPickedAttachments(
     void showAlert(title, mNow(msg("This server does not support file attachments.")));
     return;
   }
-  const draftSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - readDraftAttachments(key).length;
-  const remaining = draftSlots - input.readExistingCount();
+  const remaining =
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS -
+    readDraftAttachments(key).length -
+    input.readExistingCount();
   if (remaining <= 0) {
     void showAlert(title, mNow(ATTACHMENT_LIMIT_MESSAGE));
     return;
   }
   picker ??= new T3UIKit();
   // Android truncates document URIs at this size, and the draft may move to a server that takes
-  // more, so only a camera recording stops at this server's limit. Keep the draft's import limit
-  // so an oversized file doesn't hide a later valid pick.
+  // more, so only a camera recording stops at this server's limit. Files are not cut to the free
+  // places, so an oversized file or a repeat doesn't hide a later valid pick.
   const options = pickerOptions(
-    source === "files" ? draftSlots : remaining,
+    source === "files" ? PROVIDER_SEND_TURN_MAX_ATTACHMENTS : remaining,
     maxUploadBytes === undefined
       ? 0
       : source === "camera"
@@ -1178,7 +1199,7 @@ async function importPickedAttachments(
     );
     return;
   }
-  const attachments = await withoutDuplicates(readTarget()?.key, result.attachments);
+  const attachments = await withoutDuplicates(readTarget, result.attachments);
   const target = readTarget();
   if (target === null) return discardAttachmentFiles(attachments);
   const current = readDraftAttachments(target.key);
@@ -1262,7 +1283,7 @@ async function importSharedAttachments(
     };
   }
   const attachments = await withoutDuplicates(
-    readTarget()?.key,
+    readTarget,
     // Native code stages a shared file as `<position>-<name>`.
     result.attachments.map((file) => ({ ...file, name: file.name.replace(/^\d+-/, "") })),
   );

@@ -88,8 +88,10 @@ vi.mock("../platform/native.ts", () => ({
     uploadCacheFile,
     cancelUpload: () => {},
     removeCacheFiles,
-    readCacheFileBytes: async (path: string) =>
-      new TextEncoder().encode(fileContents.get(path)).buffer,
+    readCacheFileBytes: async (path: string) => {
+      if (!fileContents.has(path)) throw new Error("missing");
+      return new TextEncoder().encode(fileContents.get(path)).buffer;
+    },
     digest: (_algorithm: string, data: ArrayBuffer) => data,
   }),
 }));
@@ -536,12 +538,28 @@ it("attaches a file once when it is picked, pasted or shared again, and keeps a 
   await share(file("shared-0", "sky", "0-IMG_0001.png"), file("shared-1", "pdf", "1-report.pdf"));
   expect(added()).toEqual(first);
   expect(removeCacheFiles.mock.calls.flat()).toHaveLength(6);
+  // Android cuts a pick to this limit, so a repeat must not count toward the free places.
+  expect(pickDocuments).toHaveBeenLastCalledWith(
+    expect.objectContaining({ selectionLimit: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }),
+  );
 
   // A repeat does not take the last free place from the file after it.
   const lastPlace = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - first.length - 1;
   const repeat = file("repeat", "red", `pasted-${uuid("3")}.png`);
   await paste(lastPlace, repeat, file("new", "new", `pasted-${uuid("4")}.png`));
   expect(added()).toEqual([...first, "new"]);
+
+  // Two imports at once are compared with each other, not only with the draft they began from.
+  await Promise.all([
+    share(file("late-share", "sun", "0-IMG_0001.png")),
+    paste(0, file("late-paste", "sun", `pasted-${uuid("5")}.png`)),
+  ]);
+  expect(added()).toEqual([...first, "new", "late-share"]);
+
+  // An attachment that cannot be read does not hide the copy behind it.
+  fileContents.delete("composer-attachments/red");
+  await pick(file("sky-again", "sky", "IMG_0001.png"));
+  expect(added()).toEqual([...first, "new", "late-share"]);
 });
 
 const threadRefsAtom = Atom.make<ReadonlyArray<ScopedThreadRef>>([]).pipe(Atom.keepAlive);
