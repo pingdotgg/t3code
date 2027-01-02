@@ -3,6 +3,7 @@
  * useless without it, even if its DPoP key is broken. Only the seed it is made from is kept,
  * encrypted like the connection catalog.
  */
+import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { E2EE_DEVICE_SEED_BYTES } from "@t3tools/shared/e2eeTunnel";
 import { type TunnelDeviceIdentity, tunnelDeviceIdentity } from "@t3tools/shared/e2eeTunnelNode";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -30,7 +31,9 @@ export const load = Effect.gen(function* () {
   const keyPath = path.join(environment.stateDir, "tunnel-device-key");
   if (yield* fileSystem.exists(keyPath)) {
     // A key that no longer decrypts lost its keyring entry, as the saved pairings did too.
-    const seed = yield* safeStorage.decryptString(yield* fileSystem.readFile(keyPath)).pipe(
+    const saved = yield* fileSystem.readFileString(keyPath);
+    const seed = yield* Effect.fromResult(Base64.decode(saved)).pipe(
+      Effect.flatMap(safeStorage.decryptString),
       Effect.flatMap((encoded) => Effect.fromResult(Base64.decode(encoded))),
       Effect.option,
     );
@@ -39,14 +42,10 @@ export const load = Effect.gen(function* () {
     }
   }
   const seed = yield* random.randomBytes(E2EE_DEVICE_SEED_BYTES);
-  const temporaryPath = `${keyPath}.tmp`;
-  yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-  yield* fileSystem.writeFile(
-    temporaryPath,
-    yield* safeStorage.encryptString(Base64.encode(seed)),
-    { mode: 0o600 },
-  );
-  yield* fileSystem.rename(temporaryPath, keyPath);
+  yield* writeFileStringAtomically({
+    filePath: keyPath,
+    contents: Base64.encode(yield* safeStorage.encryptString(Base64.encode(seed))),
+  });
   return Option.some(tunnelDeviceIdentity(seed));
 }).pipe(
   Effect.catch((cause) =>

@@ -518,18 +518,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
         const key = makeDpopKey();
-        const signIn = Effect.fnUntraced(function* (tunnelKey: string | undefined, ask = true) {
-          const { credential } = yield* serverAuth.issueConnectCredential({
+        const mint = (requireApproval = true) =>
+          serverAuth.issueConnectCredential({
             proofKeyThumbprint: key.thumbprint,
-            requireApproval: ask,
+            requireApproval,
           });
-          return yield* serverAuth.exchangeBootstrapCredentialForAccessToken(
+        const exchange = (credential: string, tunnelKey: string | undefined) =>
+          serverAuth.exchangeBootstrapCredentialForAccessToken(
             credential,
             undefined,
             requestMetadata,
             { proofKeyThumbprint: key.thumbprint, ...(tunnelKey ? { tunnelKey } : {}) },
           );
-        });
+        const signIn = (tunnelKey: string | undefined, ask = true) =>
+          Effect.flatMap(mint(ask), ({ credential }) => exchange(credential, tunnelKey));
         const waits = (tunnelKey: string | undefined) =>
           signIn(tunnelKey).pipe(
             Effect.flip,
@@ -547,8 +549,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         yield* signIn("device");
         yield* signIn("device");
 
+        const unspent = yield* mint();
         yield* waits("other");
         expect(yield* serverAuth.listConnectDevices()).toEqual([]);
+        // Or spending it would trust the DPoP key again, and let "other" in without approval.
+        yield* exchange(unspent.credential, "device").pipe(Effect.flip);
+        yield* waits("other");
         // The request is for "other": the key it replaced can't be let in by approving it.
         const swapped = yield* signIn("device").pipe(Effect.flip);
         expect(swapped._tag).toBe("ServerAuthInvalidCredentialError");

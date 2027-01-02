@@ -785,7 +785,13 @@ const make = Effect.gen(function* () {
         }
         // An approved device without the tunnel key it was approved with: an app that went back to
         // an older version or lost its key, or someone else with its DPoP key. Ask again.
-        yield* connectDevices.remove(proofKeyThumbprint).pipe(
+        yield* revokeUnspentLinks({
+          proofKeyThumbprint,
+          keepProofKeyThumbprint: null,
+          keepId: id,
+          includeUnbound: false,
+        }).pipe(
+          Effect.andThen(connectDevices.remove(proofKeyThumbprint)),
           Effect.andThen(
             pairingLinks.requireConnectApproval({
               id,

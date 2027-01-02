@@ -30,8 +30,8 @@ export function makeTunnelDeviceSeed<E>(storage: {
     const stored = yield* storage.read;
     if (stored && isSeed(stored)) return (known = stored);
     const seed = Base64Url.encode(storage.randomBytes(E2EE_DEVICE_SEED_BYTES));
-    yield* storage.write(seed);
-    return (known = seed);
+    // A cancelled connect must not leave a write running that the next one doesn't know about.
+    return yield* Effect.uninterruptible(Effect.map(storage.write(seed), () => (known = seed)));
     // Every host connects at launch, and they must all get the same new seed.
   }).pipe(Semaphore.makeUnsafe(1).withPermits(1));
 }

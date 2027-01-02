@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 
 import { makeTunnelDeviceSeed } from "./tunnelDeviceSeed.ts";
 
@@ -22,8 +23,11 @@ it.effect("keeps one seed across concurrent connects, failed reads and launches"
     const seed = launch();
     expect(yield* Effect.flip(seed)).toBe("locked");
     locked = false;
+    // Cancelled while it saves the first seed, which the next connects must then use.
+    yield* seed.pipe(Effect.forkChild({ startImmediately: true }), Effect.flatMap(Fiber.interrupt));
     const [first, second] = yield* Effect.all([seed, seed], { concurrency: 2 });
     expect(second).toBe(first);
     expect(yield* launch()).toBe(first);
+    expect(made).toBe(1);
   }),
 );

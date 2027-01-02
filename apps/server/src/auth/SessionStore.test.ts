@@ -150,6 +150,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       closesAtMinute: 60,
     },
     {
+      name: "a renewal under a tunnel key the socket may lack",
+      renewal: { tunnelKey: "device" },
+      closesAtMinute: 60,
+    },
+    {
       name: "a renewal with fewer scopes",
       renewal: { scopes: ["orchestration:read"] as const },
       closesAtMinute: 60,
@@ -222,6 +227,26 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       yield* TestClock.adjust(Duration.millis(120 * 60_000 - 1));
       expect(yield* Deferred.isDone(invalidated)).toBe(false);
       yield* TestClock.adjust(Duration.millis(1));
+      yield* Fiber.join(watcher);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
+
+  // Whoever opened it with a stolen token would otherwise stay connected for as long as the device
+  // keeps renewing.
+  it.effect("closes a socket opened before its session was bound to a tunnel key", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const renewable = { ttl: Duration.hours(1), renewalWindow: Duration.hours(2) };
+      const client = yield* sessions.issue({ ...relaySessionInput, ...renewable });
+      const watcher = yield* sessions
+        .awaitInvalidation(client.sessionId, relaySessionInput.proofKeyThumbprint)
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* sessions.renew(client.token, {
+        proofKeyThumbprint: relaySessionInput.proofKeyThumbprint,
+        tunnelKey: "device",
+        consumeProof: Effect.void,
+        ...renewable,
+      });
       yield* Fiber.join(watcher);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );

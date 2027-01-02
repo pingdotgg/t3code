@@ -113,6 +113,7 @@ export type FindPendingConnectPairingLinkInput = typeof FindPendingConnectPairin
 export const RevokeUnspentByProofKeyInput = Schema.Struct({
   proofKeyThumbprint: Schema.NullOr(Schema.String),
   keepProofKeyThumbprint: Schema.NullOr(Schema.String),
+  keepId: Schema.optionalKey(Schema.String),
   includeUnbound: Schema.Boolean,
   revokedAt: Schema.DateTimeUtcFromString,
 });
@@ -642,13 +643,14 @@ export const make = Effect.gen(function* () {
   const revokeUnspentByProofKeyRows = SqlSchema.findAll({
     Request: RevokeUnspentByProofKeyInput,
     Result: Schema.Struct({ id: Schema.String }),
-    execute: ({ proofKeyThumbprint, keepProofKeyThumbprint, includeUnbound, revokedAt }) =>
+    execute: ({ proofKeyThumbprint, keepProofKeyThumbprint, keepId, includeUnbound, revokedAt }) =>
       sql`
         -- Only T3 Connect mints bind a proof key, so bound links are that key's connect credentials.
         UPDATE auth_pairing_links
         SET revoked_at = ${revokedAt}
         WHERE revoked_at IS NULL
           AND consumed_at IS NULL
+          AND id IS NOT ${keepId ?? null}
           AND (
             (
               proof_key_thumbprint IS NOT NULL

@@ -68,13 +68,17 @@ the tunnel. DPoP proofs are ES256, which a quantum computer could forge from any
 - The DPoP key stays the device's identity: lists, approval and revocation name it. The tunnel key is
   a second requirement on the same session, never a replacement, so revoking by DPoP key reaches it.
 - Check the session row, not the token. A session made before the app had a key is bound when it
-  renews, and every token it already has must stop working outside the tunnel.
+  renews. Every token it already has must then stop working outside the tunnel, and sockets it opened
+  before that must close.
 - Take the key only from the TLS connection that carried the request. The certificate is a fixed
   envelope for it: names, dates and signature mean nothing, and no certificate is not an error.
 - With Connect approval on, an approved device that proves another tunnel key, or none, needs approval
   again. Without it any device of the account gets in, so a changed key proves nothing.
 - Devices keep only the 32-byte seed. All platforms must make the same key and certificate from it.
-  Never replace a seed because reading it failed: hosts would refuse the device's sessions.
+  Never replace a seed because reading it failed: hosts would refuse the device's sessions. Desktop
+  replaces one that no longer decrypts, because its saved pairings are lost in the same case.
+- The key proves the device, not the program. Any process on it can reach the loopback forwarder, but
+  still needs the token and the DPoP key.
 - Don't sign each request with ML-DSA instead. Such a proof is 8 KB, and two exceed Node's header limit.
 
 ## Non-standard principals

@@ -488,7 +488,10 @@ export class SessionStore extends Context.Service<
       SessionCredentialInternalError
     >;
     readonly streamChanges: Stream.Stream<SessionCredentialChange>;
-    /** Completes when a live socket's session is revoked or expires without a renewal for its DPoP key. */
+    /**
+     * Completes when a live socket's session is revoked, expires without a renewal for its DPoP
+     * key, or gets its first tunnel key, since the socket may have been opened without that key.
+     */
     readonly awaitInvalidation: (
       sessionId: AuthSessionId,
       proofKeyThumbprint?: string,
@@ -1388,23 +1391,35 @@ const make = Effect.gen(function* () {
         // and the rows decide: revocations are written before they are published, and
         // clientRemoved also reports an expired session losing its last socket.
         const chain = [sessionId];
-        const nextRemoval = Effect.gen(function* () {
+        const unbound = original.value.tunnelKey === null;
+        const nextChange = Effect.gen(function* () {
           while (true) {
             const change = yield* PubSub.take(subscription);
             if (change.type === "clientRemoved" && chain.includes(change.sessionId)) return;
+            if (
+              unbound &&
+              change.type === "clientUpserted" &&
+              chain.includes(change.clientSession.sessionId)
+            )
+              return;
           }
         });
         let current = original.value;
         while (true) {
           const rows = yield* Effect.forEach(chain, readRow);
           if (rows.some((row) => Option.isNone(row) || row.value.revokedAt !== null)) return;
+          if (
+            unbound &&
+            rows.some((row) => Option.exists(row, ({ tunnelKey }) => tunnelKey !== null))
+          )
+            return;
           // Renewal moves a session's expiry in place, so the snapshot can be stale.
           const currentRow = rows.at(-1);
           if (currentRow !== undefined && Option.isSome(currentRow)) current = currentRow.value;
           const now = yield* DateTime.now;
           const remaining = current.expiresAt.epochMilliseconds - now.epochMilliseconds;
           if (remaining > 0) {
-            yield* Effect.raceFirst(nextRemoval, Effect.sleep(Duration.millis(remaining)));
+            yield* Effect.raceFirst(nextChange, Effect.sleep(Duration.millis(remaining)));
             continue;
           }
           // A renewal can land between the read above and the clock sample.
@@ -1424,6 +1439,8 @@ const make = Effect.gen(function* () {
           if (
             Option.isNone(successor) ||
             successor.value.subject !== original.value.subject ||
+            (successor.value.tunnelKey !== null &&
+              successor.value.tunnelKey !== original.value.tunnelKey) ||
             !original.value.scopes.every((scope) => successor.value.scopes.includes(scope))
           ) {
             return;

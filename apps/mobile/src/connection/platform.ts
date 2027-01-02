@@ -56,7 +56,8 @@ const deviceSeed = makeTunnelDeviceSeed({
       try: () => SecureStore.setItemAsync(TUNNEL_DEVICE_SEED_STORAGE_KEY, seed),
       catch: storageError,
     }),
-  randomBytes: ExpoCrypto.getRandomBytes,
+  // `getRandomBytes` falls back to Math.random in some development builds.
+  randomBytes: (length) => ExpoCrypto.getRandomValues(new Uint8Array(length)),
 });
 
 const layerConnectivity = mobileNetworkState.layerConnectivity;
