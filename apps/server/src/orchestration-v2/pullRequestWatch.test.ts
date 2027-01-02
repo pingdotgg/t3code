@@ -766,7 +766,23 @@ describe("evaluatePullRequestWatch", () => {
       report,
     });
 
-  // regression: #30530 a failure told while other checks ran left the agent waiting for them forever
+  // regression: #71840 a linked task took an earlier reply as its answer
+  it("reports passed checks as completed when comments come with them", () => {
+    const passed = evaluatePullRequestWatch(
+      watch(),
+      detail({ checks: [check("test", "success")] }),
+      noRemarks,
+    );
+    const wake = checkNotice({
+      ...passed,
+      changes: [...passed.changes, { kind: "remarks", remarks: [] }],
+    });
+    assert.equal(wake.notification.summary, "#1: checks passed, new comments");
+    assert.equal(wake.notification.outcome, "completed");
+    const comments = checkNotice({ ...passed, changes: [{ kind: "remarks", remarks: [] }] });
+    assert.equal(comments.notification.outcome, "updated");
+  });
+
   it.each([
     ["failure", "failed", "1 passed, 1 still failing"],
     ["cancelled", "cancelled", "1 passed, 1 cancelled"],

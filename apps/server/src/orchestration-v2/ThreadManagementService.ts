@@ -59,6 +59,7 @@ import {
   delegatedTaskReportRuns,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  awaitsPullRequest,
   derivePendingBackgroundWork,
   turnItemUpdateCanEndBackgroundWork,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -1941,6 +1942,30 @@ const make = Effect.gen(function* () {
           resultRun: pending ? undefined : yield* reportingRun(resultRun),
           runs: records.runs,
         };
+      }
+      // A watch records when it was started and last asked for again, not by which run. It is
+      // this wait's when a kept run was working at either time.
+      const askedByKeptRun = (askedAt: string | undefined) => {
+        if (askedAt === undefined) return false;
+        const at = Date.parse(askedAt);
+        return records.runs.some(
+          (run) =>
+            run.startedAt !== null &&
+            DateTime.toEpochMillis(run.startedAt) <= at &&
+            (run.completedAt === null || at <= DateTime.toEpochMillis(run.completedAt)),
+        );
+      };
+      if (
+        resultRun.status === "completed" &&
+        isDelegatedAppThread(all.thread) &&
+        all.thread.pullRequests?.some(
+          (link) =>
+            link.watch !== undefined &&
+            awaitsPullRequest([link]) &&
+            (askedByKeptRun(link.watch.startedAt) || askedByKeptRun(link.watch.requestedAt)),
+        )
+      ) {
+        return { resultRun: undefined, runs: records.runs };
       }
       const pending = yield* Effect.findFirst(
         all.runs.filter(
