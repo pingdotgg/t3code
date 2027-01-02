@@ -212,7 +212,7 @@ const withPackagedWslHarness = <A, E, R>(
               isAvailable: true,
               distros: [{ name: "Ubuntu", isDefault: true, version: 2 }],
               windowsToWslPath: () => Option.some(mountedAppRoot),
-              getDistroIp: () => Option.some("172.27.0.99"),
+              getDistroNetwork: () => ({ networkingMode: null, ip: Option.some("172.27.0.99") }),
               ...input.wsl(context),
             }),
           ),
@@ -354,9 +354,9 @@ describe("DesktopBackendConfiguration", () => {
                     t3Home: null,
                   };
                 },
-                getDistroIp: (distro) => {
+                getDistroNetwork: (distro) => {
                   observedDistros.push(distro);
-                  return Option.some("172.27.0.99");
+                  return { networkingMode: null, ip: Option.some("172.27.0.99") };
                 },
               }),
             ),
@@ -553,9 +553,9 @@ describe("DesktopBackendConfiguration", () => {
             wslLaunches.push("wslpath");
             return Option.some("/mnt/c/app");
           },
-          getDistroIp: () => {
+          getDistroNetwork: () => {
             wslLaunches.push("hostname -I");
-            return Option.some("172.27.0.99");
+            return { networkingMode: null, ip: Option.some("172.27.0.99") };
           },
         }),
       },
@@ -645,7 +645,7 @@ describe("DesktopBackendConfiguration", () => {
               DesktopWslEnvironment.layerTest({
                 isAvailable: true,
                 windowsToWslPath: () => Option.some("/mnt/c/repo/apps/server/src/index.ts"),
-                getDistroIp: () => Option.some("172.27.0.99"),
+                getDistroNetwork: () => ({ networkingMode: null, ip: Option.some("172.27.0.99") }),
               }),
             ),
             Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
@@ -694,7 +694,7 @@ describe("DesktopBackendConfiguration", () => {
               DesktopWslEnvironment.layerTest({
                 isAvailable: true,
                 windowsToWslPath: () => Option.some("/mnt/c/repo/apps/server/src/index.ts"),
-                getDistroIp: () => Option.some("172.27.0.99"),
+                getDistroNetwork: () => ({ networkingMode: null, ip: Option.some("172.27.0.99") }),
               }),
             ),
             Layer.provideMerge(layerEnvironment(baseDir, { platform: "win32" })),
@@ -709,6 +709,72 @@ describe("DesktopBackendConfiguration", () => {
         }),
       );
     }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect(
+    "resolveWsl uses loopback for mirrored networking and keeps the distro IP in NAT or unknown modes",
+    () =>
+      Effect.gen(function* () {
+        const ipv4 = (address: string) => ({
+          address,
+          netmask: "255.255.255.0",
+          family: "IPv4" as const,
+          mac: "00:11:22:33:44:55",
+          internal: false,
+          cidr: `${address}/24`,
+        });
+        let interfaceReads = 0;
+        const hostInterfaces = () => {
+          interfaceReads += 1;
+          return {
+            "vEthernet (LAN-Bridge)": [ipv4("192.168.1.183")],
+            "vEthernet (Lab-Internal)": [ipv4("172.18.0.1")],
+          };
+        };
+        const resolveWith = (distroNetwork: DesktopWslEnvironment.WslDistroNetwork) =>
+          withPackagedWslHarness(
+            {
+              archiveHash: "d".repeat(64),
+              wsl: () => ({
+                prepareRuntime: () => ({ ok: true, linuxAppRoot: "/home/test/.t3/wsl-runtime/r" }),
+                probeRuntime: () => ({ ok: true, resolvedPath: "/usr/bin:/bin", t3Home: null }),
+                getDistroNetwork: () => distroNetwork,
+              }),
+            },
+            () =>
+              Effect.gen(function* () {
+                const configuration =
+                  yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
+                const config = yield* configuration.resolveWsl({ port: 5050, distro: "Ubuntu" });
+                assert.isTrue(Option.isNone(config.preflightFailure));
+                return config.httpBaseUrl.href;
+              }).pipe(Effect.provideService(HostProcess.NetworkInterfaces, hostInterfaces)),
+          );
+
+        assert.equal(
+          yield* resolveWith({ networkingMode: "mirrored", ip: Option.some("172.18.0.1") }),
+          "http://127.0.0.1:5050/",
+        );
+        assert.equal(
+          yield* resolveWith({ networkingMode: "nat", ip: Option.some("172.24.2.191") }),
+          "http://172.24.2.191:5050/",
+        );
+        assert.equal(
+          yield* resolveWith({ networkingMode: null, ip: Option.none() }),
+          "http://127.0.0.1:5050/",
+        );
+        assert.equal(interfaceReads, 0);
+
+        assert.equal(
+          yield* resolveWith({ networkingMode: null, ip: Option.some("192.168.1.183") }),
+          "http://127.0.0.1:5050/",
+        );
+        assert.equal(
+          yield* resolveWith({ networkingMode: null, ip: Option.some("172.24.2.191") }),
+          "http://172.24.2.191:5050/",
+        );
+        assert.equal(interfaceReads, 2);
+      }),
   );
 
   it("resolvePrimaryLabel is runSync-safe against the real WSL availability probe", async () => {

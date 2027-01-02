@@ -82,6 +82,11 @@ export type ProbeWslRuntimeResult =
     }
   | WslRuntimeFailure;
 
+export interface WslDistroNetwork {
+  readonly networkingMode: "mirrored" | "nat" | null;
+  readonly ip: Option.Option<string>;
+}
+
 export class DesktopWslDistroListError extends Schema.TaggedError<DesktopWslDistroListError>()(
   "DesktopWslDistroListError",
   { reason: Schema.String },
@@ -110,8 +115,8 @@ export class DesktopWslEnvironment extends Context.Service<
       windowsPath: string,
     ) => Effect.Effect<Option.Option<string>, Cause.TimeoutError>;
     readonly getUserHome: (distro: string | null) => Effect.Effect<Option.Option<string>>;
-    // Use the distro IP to avoid unreliable wslhost localhost forwarding.
-    readonly getDistroIp: (distro: string | null) => Effect.Effect<Option.Option<string>>;
+    // WSL networking mode (when wslinfo is available) plus the first hostname -I IPv4 address.
+    readonly getDistroNetwork: (distro: string | null) => Effect.Effect<WslDistroNetwork>;
     // A null t3Home means the distro's login shell has no absolute T3CODE_HOME, so ~/.t3 applies.
     readonly prepareRuntime: (
       distro: string | null,
@@ -1074,16 +1079,26 @@ export const windowsToWslPathImpl = (distro: string | null, windowsPath: string)
 
 const IPV4_PATTERN = /^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 
-const getDistroIpImpl = (
+const EMPTY_DISTRO_NETWORK: WslDistroNetwork = { networkingMode: null, ip: Option.none() };
+
+export const getDistroNetworkImpl = (
   distro: string | null,
-): Effect.Effect<Option.Option<string>, never, ChildProcessSpawner.ChildProcessSpawner> =>
+): Effect.Effect<WslDistroNetwork, never, ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.scoped(
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-      // WSL2's first hostname -I address is reachable directly from Windows without wslhost forwarding.
+      // Query wslinfo alongside hostname -I: hostname -I order varies by interface index
+      // (Docker bridges or VPN tuns can sort before mirrored NICs), while wslinfo (WSL 2.0.4+)
+      // reports mirrored vs NAT directly.
       const command = ChildProcess.make(
         "wsl.exe",
-        [...buildDistroArgs(distro), "--", "sh", "-c", "hostname -I"],
+        [
+          ...buildDistroArgs(distro),
+          "--",
+          "sh",
+          "-c",
+          'printf "mode=%s\\n" "$(wslinfo --networking-mode 2>/dev/null || true)"; hostname -I',
+        ],
         {
           stdin: "ignore",
           stdout: "pipe",
@@ -1095,15 +1110,28 @@ const getDistroIpImpl = (
       const handle = yield* spawner.spawn(command);
       const stdoutBytes = yield* Stream.runCollect(handle.stdout);
       const exitCode = yield* handle.exitCode;
-      if ((exitCode as unknown as number) !== 0) return Option.none<string>();
-      const raw = decodeUtf8(concatChunks(stdoutBytes)).trim();
-      const candidate = raw.split(/\s+/).find((part) => IPV4_PATTERN.test(part));
-      return candidate ? Option.some(candidate) : Option.none<string>();
+      if ((exitCode as unknown as number) !== 0) return EMPTY_DISTRO_NETWORK;
+      const raw = decodeUtf8(concatChunks(stdoutBytes));
+      const [firstLine = "", ...restLines] = raw.split(/\r?\n/);
+      const hasModeHeader = firstLine.startsWith("mode=");
+      const rawMode = hasModeHeader ? firstLine.slice("mode=".length).trim().toLowerCase() : "";
+      const networkingMode =
+        rawMode === "mirrored"
+          ? ("mirrored" as const)
+          : rawMode === "nat"
+            ? ("nat" as const)
+            : null;
+      const ipSource = hasModeHeader ? restLines.join(" ") : raw;
+      const candidate = ipSource
+        .trim()
+        .split(/\s+/)
+        .find((part) => IPV4_PATTERN.test(part));
+      return { networkingMode, ip: candidate ? Option.some(candidate) : Option.none() };
     }),
   ).pipe(
     Effect.timeoutOption(USER_HOME_TIMEOUT),
-    Effect.map(Option.flatten),
-    Effect.orElseSucceed(() => Option.none<string>()),
+    Effect.map(Option.getOrElse(() => EMPTY_DISTRO_NETWORK)),
+    Effect.orElseSucceed(() => EMPTY_DISTRO_NETWORK),
   );
 
 const getUserHomeImpl = (
@@ -1294,7 +1322,7 @@ export interface DesktopWslEnvironmentTestStub {
   readonly distroListError?: DesktopWslDistroListError;
   readonly windowsToWslPath?: (distro: string | null, windowsPath: string) => Option.Option<string>;
   readonly getUserHome?: (distro: string | null) => Option.Option<string>;
-  readonly getDistroIp?: (distro: string | null) => Option.Option<string>;
+  readonly getDistroNetwork?: (distro: string | null) => WslDistroNetwork;
   readonly prepareRuntime?: (
     distro: string | null,
     archive: WslRuntimeArchive,
@@ -1336,8 +1364,8 @@ export const layerTest = (stub: DesktopWslEnvironmentTestStub = {}) => {
       getUserHome: Effect.fn("DesktopWslEnvironment.getUserHome")(function (distro) {
         return Effect.succeed(stub.getUserHome?.(distro) ?? Option.none<string>());
       }),
-      getDistroIp: Effect.fn("DesktopWslEnvironment.getDistroIp")(function (distro) {
-        return Effect.succeed(stub.getDistroIp?.(distro) ?? Option.none<string>());
+      getDistroNetwork: Effect.fn("DesktopWslEnvironment.getDistroNetwork")(function (distro) {
+        return Effect.succeed(stub.getDistroNetwork?.(distro) ?? EMPTY_DISTRO_NETWORK);
       }),
       prepareRuntime: Effect.fn("DesktopWslEnvironment.prepareRuntime")(
         function (distro, archive, t3Home) {
@@ -1422,8 +1450,10 @@ export const layer = Layer.effect(
       return resolved;
     });
 
-    const getDistroIp = (distro: string | null) =>
-      provideSpawner(getDistroIpImpl(distro)).pipe(Effect.withSpan("desktop.wsl.getDistroIp"));
+    const getDistroNetwork = (distro: string | null) =>
+      provideSpawner(getDistroNetworkImpl(distro)).pipe(
+        Effect.withSpan("desktop.wsl.getDistroNetwork"),
+      );
 
     const probeDistros = provideSpawner(probeWslDistros).pipe(
       Effect.withSpan("desktop.wsl.probeDistros"),
@@ -1442,7 +1472,7 @@ export const layer = Layer.effect(
       }),
       windowsToWslPath,
       getUserHome,
-      getDistroIp,
+      getDistroNetwork,
       prepareRuntime: Effect.fn("desktop.wsl.prepareRuntime")(function (distro, archive, t3Home) {
         return provideSpawner(
           prepareWslRuntimeImpl(distro, archive, t3Home, windowsToWslPath).pipe(

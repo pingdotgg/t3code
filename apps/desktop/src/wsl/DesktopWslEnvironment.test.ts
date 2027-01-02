@@ -26,6 +26,7 @@ import {
   makeWslServiceRegistryReader,
   buildWslRuntimePruneScript,
   buildWslRuntimeProbeScript,
+  getDistroNetworkImpl,
   parseResolvedPath,
   parseWslRuntimeRoot,
   windowsToWslPathImpl,
@@ -560,6 +561,52 @@ describe("windowsToWslPathImpl", () => {
         "-u",
         "C:/a$b & c;(d)",
       ]);
+    }),
+  );
+});
+
+describe("getDistroNetworkImpl", () => {
+  it.effect("parses the WSL networking mode and first IPv4 from wslinfo + hostname -I", () =>
+    Effect.gen(function* () {
+      const runWithStdout = (text: string) => {
+        const stdout = Stream.make(new TextEncoder().encode(text));
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              stdout,
+              stderr: Stream.empty,
+              all: stdout,
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+              exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              stdin: Sink.drain,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+              unref: Effect.succeed(Effect.void),
+            }),
+          ),
+        );
+        return getDistroNetworkImpl("Ubuntu").pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+      };
+
+      assert.deepStrictEqual(
+        yield* runWithStdout(
+          "mode=mirrored\n100.77.6.37 172.18.0.1 fe80::1 192.168.1.183 240e::154\n",
+        ),
+        { networkingMode: "mirrored", ip: Option.some("100.77.6.37") },
+      );
+      assert.deepStrictEqual(yield* runWithStdout("mode=nat\n172.24.2.191 172.18.0.1\n"), {
+        networkingMode: "nat",
+        ip: Option.some("172.24.2.191"),
+      });
+      assert.deepStrictEqual(yield* runWithStdout("mode=\n172.27.0.99\n"), {
+        networkingMode: null,
+        ip: Option.some("172.27.0.99"),
+      });
     }),
   );
 });
