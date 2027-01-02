@@ -1,6 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- contained reads and writes open with O_NOFOLLOW and O_NONBLOCK, which Effect's FileSystem cannot pass
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 
 import type {
   FilesystemEntryMetadata,
@@ -27,9 +28,11 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Semaphore from "effect/Semaphore";
 
 import { makeIsServerInternalPath } from "../auth/serverInternalPaths.ts";
+import * as ServerConfig from "../config.ts";
 import * as KnownWorkspaces from "./KnownWorkspaces.ts";
 import * as WorkspaceEntries from "./WorkspaceEntries.ts";
 import * as WorkspacePaths from "./WorkspacePaths.ts";
@@ -216,25 +219,139 @@ async function readStart(handle: NodeFSP.FileHandle, length: number): Promise<Bu
 async function restoreStart(
   handle: NodeFSP.FileHandle,
   size: number,
-  start: string | Buffer,
+  bytes: Buffer,
 ): Promise<void> {
   // First, so that the space the failed write took is free again.
   await handle.truncate(size);
-  let bytes = Buffer.from(start);
-  // Reading a file as text decoded its BOM away.
-  if (typeof start === "string" && bytes.length < size) bytes = Buffer.from(UTF8_BOM + start);
   let offset = 0;
   while (offset < bytes.length) {
     offset += (await handle.write(bytes, offset, bytes.length - offset, offset)).bytesWritten;
   }
 }
 
-// Writes in place: a full disk still takes a save that does not grow the file, and hard links and
-// permissions stay. `compared` is the text just read from the file, which saves reading it again.
+class SaveRecoveryError extends Schema.TaggedError<SaveRecoveryError>()("SaveRecoveryError", {
+  recordPath: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `Failed to recover the save recorded in '${this.recordPath}'.`;
+  }
+}
+
+const SaveRecordHeader = Schema.fromJsonString(
+  Schema.Struct({
+    cwd: Schema.String,
+    relativePath: Schema.String,
+    filePath: Schema.String,
+    oldLength: Schema.Number,
+    newLength: Schema.Number,
+  }),
+);
+const encodeSaveRecordHeader = Schema.encodeSync(SaveRecordHeader);
+const decodeSaveRecordHeader = Schema.decodeUnknownSync(SaveRecordHeader);
+
+interface SaveRecordTarget {
+  readonly recordPath: string;
+  readonly cwd: string;
+  readonly relativePath: string;
+}
+
+// False means there is no record, and nothing of it is left on the disk.
+// Not synced: what a killed process wrote stays readable, and waiting for the disk would slow autosave.
+async function writeSaveRecord(
+  { recordPath, cwd, relativePath }: SaveRecordTarget,
+  filePath: string,
+  oldText: Buffer,
+  newText: Buffer,
+): Promise<boolean> {
+  const header = encodeSaveRecordHeader({
+    cwd,
+    relativePath,
+    filePath,
+    oldLength: oldText.length,
+    newLength: newText.length,
+  });
+  const parts = [Buffer.from(`${header}\n`), oldText, newText];
+  try {
+    const record = await NodeFSP.open(recordPath, "wx", 0o600).catch(
+      async (error: NodeJS.ErrnoException) => {
+        if (error.code !== "ENOENT") throw error;
+        await NodeFSP.mkdir(NodePath.dirname(recordPath), { recursive: true });
+        return NodeFSP.open(recordPath, "wx", 0o600);
+      },
+    );
+    let written: number;
+    try {
+      written = (await record.writev(parts)).bytesWritten;
+    } finally {
+      await record.close();
+    }
+    if (written === parts.reduce((total, part) => total + part.length, 0)) return true;
+  } catch {
+    // The save goes ahead without a record.
+  }
+  await NodeFSP.unlink(recordPath).catch(() => undefined);
+  return false;
+}
+
+async function readSaveRecord(recordPath: string) {
+  const bytes = await NodeFSP.readFile(recordPath);
+  const headerEnd = bytes.indexOf("\n");
+  // Cut off itself, so the save had not touched the file yet.
+  if (headerEnd < 0) return null;
+  const header = decodeSaveRecordHeader(bytes.toString("utf8", 0, headerEnd));
+  const texts = bytes.subarray(headerEnd + 1);
+  if (texts.length !== header.oldLength + header.newLength) return null;
+  return {
+    ...header,
+    oldText: texts.subarray(0, header.oldLength),
+    newText: texts.subarray(header.oldLength),
+  };
+}
+
+// Puts the old text back only where the file is exactly what a cut-off save leaves: the start of the
+// new text, then the rest of the old. Anything else is a finished save or somebody's later change.
+async function undoCutOffSave(
+  record: NonNullable<Awaited<ReturnType<typeof readSaveRecord>>>,
+): Promise<void> {
+  const { filePath, oldText, newText } = record;
+  const size = oldText.length;
+  const handle = await NodeFSP.open(
+    filePath,
+    NodeFS.constants.O_RDWR | (NodeFS.constants.O_NOFOLLOW ?? 0),
+  ).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!handle) return;
+  try {
+    const info = await handle.stat();
+    if (!info.isFile() || info.size < size || info.size > Math.max(size, newText.length)) return;
+    const current = await readStart(handle, info.size);
+    let written = 0;
+    while (written < newText.length && current[written] === newText[written]) written++;
+    const finished = written === newText.length && info.size === newText.length;
+    if (
+      finished ||
+      current.equals(oldText) ||
+      !current.subarray(written).equals(oldText.subarray(written))
+    ) {
+      return;
+    }
+    await restoreStart(handle, size, oldText);
+  } finally {
+    await handle.close();
+  }
+}
+
+// Writes in place: a full disk still takes a save that does not grow the file, and hard links,
+// permissions and mounts of the file stay. `compared` is the text just read from the file, which
+// saves reading it again. A server killed partway finds the old text in the record on its next start.
 async function replaceContents(
   filePath: string,
   contents: string | Uint8Array,
   compared: ProjectReadFileResult | null,
+  recordTarget: SaveRecordTarget | null,
 ): Promise<void> {
   const handle = await NodeFSP.open(
     filePath,
@@ -245,14 +362,29 @@ async function replaceContents(
   try {
     const { size } = await handle.stat();
     const length = Buffer.byteLength(contents);
-    const overwritten =
-      compared?.byteLength === size
-        ? compared.contents
-        : await readStart(handle, Math.min(size, length));
+    // Recovery needs the whole old text, to tell a cut-off save from a later change.
+    const recordable =
+      recordTarget !== null && size > 0 && Math.max(size, length) <= SAVE_COMPARE_MAX_BYTES;
+    let overwritten: Buffer;
+    if (compared?.byteLength === size) {
+      overwritten = Buffer.from(compared.contents);
+      // Reading a file as text decoded its BOM away.
+      if (overwritten.length < size) overwritten = Buffer.from(UTF8_BOM + compared.contents);
+    } else {
+      overwritten = await readStart(handle, recordable ? size : Math.min(size, length));
+    }
+    const recorded =
+      recordable &&
+      (await writeSaveRecord(recordTarget, filePath, overwritten, Buffer.from(contents)));
+    const removeRecord = async () => {
+      if (recorded) await NodeFSP.unlink(recordTarget.recordPath).catch(() => undefined);
+    };
     try {
       await NodeFSP.writeFile(handle, contents);
       if (size > length) await handle.truncate(length);
     } catch (error) {
+      // First, since it can hold the space that the old text or the save needs.
+      await removeRecord();
       // A copy-on-write file system can need free space for this too.
       await restoreStart(handle, size, overwritten).catch((restoreError) => {
         throw new AggregateError(
@@ -261,8 +393,13 @@ async function replaceContents(
           { cause: error },
         );
       });
+      const { code } = error as NodeJS.ErrnoException;
+      if (recorded && (code === "ENOSPC" || code === "EDQUOT")) {
+        return await replaceContents(filePath, contents, compared, null);
+      }
       throw error;
     }
+    await removeRecord();
   } finally {
     await handle.close();
   }
@@ -277,6 +414,9 @@ export const make = Effect.gen(function* () {
   const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
   const isServerInternalPath = yield* makeIsServerInternalPath;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const { stateDir } = yield* ServerConfig.ServerConfig;
+  const saveRecordsDir = path.join(stateDir, "unfinished-saves");
+  const runId = SecureRandom.uuidV4Unsafe();
 
   const toHostPath = (requestedPath: string) =>
     toHostDrivePath(requestedPath).pipe(
@@ -798,12 +938,17 @@ export const make = Effect.gen(function* () {
           }),
       ),
     );
+    const recordTarget = {
+      recordPath: path.join(saveRecordsDir, `${runId}.${SecureRandom.uuidV4Unsafe()}`),
+      cwd: input.cwd,
+      relativePath: input.relativePath,
+    };
     yield* Effect.tryPromise({
       try: () =>
         base64
           ? // `compared` holds base64 text here, not what is in the file.
-            replaceContents(realTargetPath, decodeBase64(input.contents), null)
-          : replaceContents(realTargetPath, contents, compared),
+            replaceContents(realTargetPath, decodeBase64(input.contents), null, recordTarget)
+          : replaceContents(realTargetPath, contents, compared, recordTarget),
       catch: (cause) =>
         new WorkspaceFileSystemOperationError({
           workspaceRoot: input.cwd,
@@ -858,6 +1003,51 @@ export const make = Effect.gen(function* () {
       ),
     );
   });
+
+  const recoverSave = Effect.fn("WorkspaceFileSystem.recoverSave")(function* (recordPath: string) {
+    const attempt = <A>(run: () => Promise<A>) =>
+      Effect.tryPromise({
+        try: run,
+        catch: (cause) => new SaveRecoveryError({ recordPath, cause }),
+      });
+    const record = yield* attempt(() => readSaveRecord(recordPath));
+    if (record) {
+      const { cwd, relativePath, filePath } = record;
+      yield* knownWorkspaces.assertContains(cwd);
+      // A link made since the save can lead somewhere else, where this write is not allowed.
+      const target = yield* resolveWriteTarget({ cwd, relativePath, contents: "" }).pipe(
+        Effect.catchTags({
+          WorkspaceFilePathEscapeError: () => Effect.succeed(null),
+          WorkspacePathOutsideRootError: () => Effect.succeed(null),
+        }),
+      );
+      if (target?.realTargetPath === filePath) {
+        yield* writeLocks.withLock(
+          filePath,
+          attempt(() => undoCutOffSave(record)).pipe(Effect.uninterruptible),
+        );
+      }
+    }
+    yield* attempt(() => NodeFSP.unlink(recordPath));
+  });
+  // Only one server runs on a state directory, so every record of another run is from a dead one.
+  // In the background: a file on a disk that hangs must not hold up the start.
+  yield* fileSystem.readDirectory(saveRecordsDir).pipe(
+    Effect.flatMap((names) =>
+      Effect.forEach(
+        names.filter((name) => !name.startsWith(runId)),
+        (name) =>
+          recoverSave(path.join(saveRecordsDir, name)).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not check a file whose save was cut off.", { cause }),
+            ),
+          ),
+        { discard: true },
+      ),
+    ),
+    Effect.ignore,
+    Effect.forkScoped,
+  );
 
   return WorkspaceFileSystem.of({ getMetadata, readFile, writeFile });
 });
