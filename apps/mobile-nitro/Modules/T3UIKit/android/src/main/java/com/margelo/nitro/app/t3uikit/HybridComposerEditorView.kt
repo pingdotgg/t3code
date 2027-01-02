@@ -226,8 +226,10 @@ private constructor(
     editor.setOnKeyListener { _, keyCode, event ->
       if (event.action == KeyEvent.ACTION_DOWN && keyCode == KeyEvent.KEYCODE_ENTER) {
         val submitOnEnter = enterBehavior == "send" || enterBehavior == "submit"
+        if (event.isAltPressed) return@setOnKeyListener false
         if (event.isCtrlPressed || event.isMetaPressed) {
-          onSubmit?.callAndForget(event.isShiftPressed)
+          // When Enter already sends, the modified key sends with the other follow-up mode, as on iOS.
+          onSubmit?.callAndForget(submitOnEnter || event.isShiftPressed)
           return@setOnKeyListener true
         }
         if (submitOnEnter && !event.isShiftPressed) {
