@@ -4,6 +4,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+/** What one environment's answers may take on a device, for the stores behind this service. */
+export const QUERY_MAX_ROWS = 256;
+export const QUERY_MAX_BYTES = 32 * 1024 * 1024;
+export const QUERY_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
+export const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
+
 export class EnvironmentQueryStore extends Context.Reference<{
   readonly load: (
     environmentId: EnvironmentId,

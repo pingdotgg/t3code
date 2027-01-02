@@ -42,7 +42,13 @@ import {
   pullRequestRoutingConnectionKey,
   pullRequestRoutingPermissionFor,
 } from "@t3tools/client-runtime/connection";
-import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
+import {
+  EnvironmentQueryStore,
+  QUERY_MAX_AGE_MS,
+  QUERY_MAX_BYTES,
+  QUERY_MAX_PAYLOAD_BYTES,
+  QUERY_MAX_ROWS,
+} from "@t3tools/client-runtime/state/query-persistence";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { VcsListRefsResult } from "@t3tools/contracts/git";
 import * as Clock from "effect/Clock";
@@ -67,10 +73,6 @@ const SERVER_CONFIG_STORE_NAME = "server-config";
 const VCS_REFS_STORE_NAME = "vcs-refs";
 const QUERY_STORE_NAME = "query";
 const QUERY_UPDATED_INDEX_NAME = "environment-updated";
-const QUERY_MAX_ROWS = 256;
-const QUERY_MAX_BYTES = 32 * 1024 * 1024;
-const QUERY_MAX_PAYLOAD_BYTES = 4 * 1024 * 1024;
-const QUERY_MAX_AGE_MS = 30 * 24 * 60 * 60_000;
 // A stats answer saves one row per listed PR, so the bounds index is walked once per batch of
 // saves. Each walk trims a batch below the caps, so the caps hold between walks. The batch count
 // lives in the database, so tabs sharing it share one count.
