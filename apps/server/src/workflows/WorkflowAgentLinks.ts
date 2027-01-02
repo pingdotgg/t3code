@@ -84,7 +84,11 @@ export const make = Effect.gen(function* () {
     callPeer(environment, tool, success, args).pipe(
       Effect.retry(retried),
       Effect.mapError(
-        (error) => new WorkflowAgentError({ reason: refused(environment, tool, error) }),
+        (error) =>
+          new WorkflowAgentError({
+            reason: refused(environment, tool, error),
+            final: isFinal(error),
+          }),
       ),
     );
 
@@ -288,13 +292,24 @@ export const make = Effect.gen(function* () {
         left = Duration.toMillis(quiet);
       }
     });
+    // Seeing the turn at work breaks a streak of lost reads, even if the next drop is
+    // while collecting the finished turn's activity, output or reply.
+    let reached = false;
+    const withProgress = Effect.mapError((error: WorkflowAgentError) =>
+      reached && error.final !== true
+        ? new WorkflowAgentError({ reason: error.reason, reached })
+        : error,
+    );
     while (true) {
       const waited = yield* call(environment, "t3_thread_wait", OrchestratorMcpThreadWaitResult, {
         threadId: turn.threadId,
         runId: turn.turnId,
         timeoutMs: Duration.toMillis(WAIT_PIECE),
-      });
-      if (waited.timedOut) continue;
+      }).pipe(withProgress);
+      if (waited.timedOut) {
+        reached = true;
+        continue;
+      }
       // The wait follows restart continuations, so the run it names may be a later one.
       const turnId = waited.runId ?? turn.turnId;
       // The newest activity carries a turn's error, so a failed turn needs no second read.
@@ -303,18 +318,18 @@ export const make = Effect.gen(function* () {
         view: "activity",
         limit: 10,
         runLimit: 50,
-      });
+      }).pipe(withProgress);
       // The read lists only the newest runs; an older turn's status is the one the wait gave.
       const status = read.recentRuns.find((run) => run.runId === turnId)?.status ?? waited.status;
       if (status === "completed") {
         const output =
           waited.output !== undefined || options?.quiet === undefined
             ? Option.fromUndefinedOr(waited.output)
-            : yield* owed(turnId, options.quiet);
+            : yield* owed(turnId, options.quiet).pipe(withProgress);
         return {
           ending: "completed",
           detail: "",
-          reply: yield* reply({ ...turn, turnId }, environment),
+          reply: yield* reply({ ...turn, turnId }, environment).pipe(withProgress),
           ...(Option.isNone(output) ? {} : { output: output.value }),
         };
       }
@@ -331,6 +346,12 @@ export const make = Effect.gen(function* () {
           ending: status === "failed" ? "failed" : "stopped",
           detail: error ? `${status}: ${error}` : status,
           reply: "",
+          // The thread's code is its latest run's, which may be a later turn than this one.
+          ...(status === "failed" &&
+          read.thread.latestRunId === turnId &&
+          read.thread.lastErrorCode === "refusal"
+            ? { refused: true }
+            : {}),
         };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.
@@ -348,7 +369,7 @@ export const make = Effect.gen(function* () {
     const request = callPeer(environment, tool, OrchestratorMcpThreadInterruptResult, {
       threadId,
       ...(runId === undefined ? {} : { runId }),
-      reason: "Its workflow run was cancelled",
+      reason: options?.reason ?? "Its workflow run was cancelled",
     });
     return (options?.once ? request : request.pipe(Effect.retry(retried))).pipe(
       Effect.map((stopped): "stopped" | "ended" =>

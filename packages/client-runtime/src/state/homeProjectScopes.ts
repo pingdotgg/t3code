@@ -13,6 +13,7 @@ import {
   buildProjectGroups,
   memberIconFallbacks,
   pickableProjectGroups,
+  projectDisplayNamesByKey,
   resolveScratchProjectScopeKey,
 } from "./projectGrouping.ts";
 import { getThreadSortTimestamp, toSortableTimestamp } from "./threadSort.ts";
@@ -28,6 +29,7 @@ export interface HomeProjectScope {
   readonly projectRefs: ReadonlyArray<ScopedProjectRef>;
   readonly pinned: boolean;
   readonly archived: boolean;
+  readonly offline?: boolean;
 }
 
 const projectKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
@@ -74,6 +76,7 @@ export function buildHomeProjectScopes(
       projectRefs: group.memberProjectRefs,
       pinned: group.pinned,
       archived: group.archived,
+      offline: group.offline,
     };
   });
 }
@@ -89,6 +92,20 @@ export function homeProjectIconFallbacksByKey(scopes: ReadonlyArray<HomeProjectS
           : [];
       }),
     ),
+  );
+}
+
+export function homeProjectDisplayNamesByKey(
+  projects: ReadonlyArray<EnvironmentProject>,
+  scopes: ReadonlyArray<HomeProjectScope>,
+) {
+  return projectDisplayNamesByKey(
+    projects,
+    scopes.map((scope) => ({
+      key: scope.key,
+      label: scope.title,
+      memberProjectRefs: scope.projectRefs,
+    })),
   );
 }
 

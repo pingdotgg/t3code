@@ -4,9 +4,14 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   OrchestrationV2ContextHandoff,
 } from "@t3tools/contracts/orchestrationV2";
+import type {
+  ElementContextDetails,
+  KnownComposerContextRecord,
+} from "@t3tools/contracts/composerContext";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -23,13 +28,17 @@ import {
   handoffTokenCapConfig,
   handoffByteCap,
   handoffCoverage,
+  type HistoricalAttachedContext,
   historicalMessage,
   limitCommandOutput,
   renderHistory,
   selectHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import {
+  collectComposerContextReferences,
+  formatComposerContextProviderPayload,
+} from "@t3tools/shared/composerContextReferences";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import { turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import type {
@@ -37,6 +46,16 @@ import type {
   ProjectionStoreV2Shape,
   ProviderSwitchHistoryItem,
 } from "./ProjectionStore.ts";
+
+export function isHandoffSourceRun(run: OrchestrationV2Run): boolean {
+  return (
+    run.status === "completed" ||
+    run.status === "failed" ||
+    run.status === "interrupted" ||
+    // A queued request cancelled before it started never reached any provider.
+    (run.status === "cancelled" && run.startedAt !== null)
+  );
+}
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -295,7 +314,7 @@ const SIDE_CHAT_CONTEXT_MAX_CHARS = 8_000;
 
 const SIDE_CHAT_DIGEST_PAGE_SIZE = 32;
 
-/** The item types `summarizeDeltaItem` renders. */
+/** The item types `summarizeDeltaItem` renders, and the wakes `readAgentReports` does. */
 const SIDE_CHAT_DIGEST_TYPES = [
   "user_message",
   "assistant_message",
@@ -303,6 +322,7 @@ const SIDE_CHAT_DIGEST_TYPES = [
   "file_change",
   "checkpoint",
   "handoff",
+  "notification",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
 export interface SideChatDigestLine {
@@ -311,42 +331,92 @@ export interface SideChatDigestLine {
 }
 
 /**
+ * Lines for the saved reports of the agents a wake is about that `reported` lacks, newest first.
+ * Delegated tasks go by task id: one in a linked environment has no child thread here.
+ */
+const readAgentReports = Effect.fn("orchestrationV2.contextHandoff.readAgentReports")(function* (
+  projectionStore: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  threadId: ThreadId,
+  wake: Extract<OrchestrationV2TurnItem, { readonly type: "notification" }>,
+  reported: Set<string | null>,
+) {
+  const { source, threads = [] } = wake;
+  // An update is a question or progress, not a report.
+  if (wake.outcome === "updated" || source.kind === "system") return [];
+  const delegated = source.kind === "delegated_task";
+  const child = "childThreadId" in source && source.childThreadId ? [source.childThreadId] : [];
+  const { subagents } = yield* projectionStore.getThreadRecords(
+    threadId,
+    ["subagents"],
+    delegated
+      ? { subagentIds: source.taskIds }
+      : { subagentChildThreadIds: [...child, ...threads.map((thread) => thread.threadId)] },
+  );
+  const lines: Array<string> = [];
+  for (const agent of subagents.toReversed()) {
+    const key = delegated ? agent.id : agent.childThreadId;
+    // A workflow saves only that it completed.
+    if (agent.workflow !== undefined || !agent.result?.trim() || reported.has(key)) continue;
+    reported.add(key);
+    const thread = agent.remoteChild
+      ? `${agent.remoteChild.threadId} (environmentId ${agent.remoteChild.environmentId})`
+      : agent.childThreadId;
+    lines.push(
+      `- Background agent "${compactText(agent.title ?? agent.prompt, 80)}" [${agent.status}] in child thread ${thread}: ${compactText(agent.result)}`,
+    );
+  }
+  return lines;
+});
+
+/**
  * Digest lines for the visible parent items of `runIds`, oldest first. Reads newest first and
  * stops once the lines fill the context cap, so parent history past the cap is never loaded.
+ * `summarizedForkRunId` is a fork point whose history reaches the side chat without its wake.
  */
 export const readSideChatDigest = Effect.fn("orchestrationV2.contextHandoff.readSideChatDigest")(
   function* (
-    projectionStore: Pick<ProjectionStoreV2Shape, "getTurnItemTail">,
+    projectionStore: Pick<ProjectionStoreV2Shape, "getTurnItemTail" | "getThreadRecords">,
     source: ForkHistorySource,
     runIds: ReadonlyArray<RunId | null>,
+    summarizedForkRunId?: RunId,
   ) {
     const lines: Array<SideChatDigestLine> = [];
+    const reported = new Set<string | null>();
     let size = 0;
-    let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
-    while (true) {
-      const page = yield* projectionStore.getTurnItemTail(source.thread.id, {
-        runIds,
-        types: SIDE_CHAT_DIGEST_TYPES,
-        limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
-        before,
-      });
-      for (const item of visibleConversationItems(source, page)) {
-        const line = summarizeDeltaItem(item);
-        if (line === null) continue;
-        // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets the
-        // page go, so large messages do not pile up across pages.
-        lines.push({
-          runId: item.runId,
-          line: Buffer.from(line, "utf16le").toString("utf16le"),
+    const forkWake = summarizedForkRunId === undefined ? [] : [summarizedForkRunId];
+    for (const selection of [
+      { runIds, types: SIDE_CHAT_DIGEST_TYPES },
+      { runIds: forkWake, types: ["notification"] as const },
+    ]) {
+      let before: Pick<OrchestrationV2TurnItem, "ordinal" | "id"> | undefined;
+      while (true) {
+        const page = yield* projectionStore.getTurnItemTail(source.thread.id, {
+          ...selection,
+          limit: SIDE_CHAT_DIGEST_PAGE_SIZE,
+          before,
         });
-        size += line.length + 1;
-        // The line that crosses the cap stays in, so the formatter still reports the truncation.
-        if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+        for (const item of visibleConversationItems(source, page)) {
+          for (const line of item.type === "notification"
+            ? yield* readAgentReports(projectionStore, source.thread.id, item, reported)
+            : [summarizeDeltaItem(item)]) {
+            if (line === null) continue;
+            // A truncated line is a V8 slice that keeps the item's whole text alive. The copy lets
+            // the page go, so large messages do not pile up across pages.
+            lines.push({
+              runId: item.runId,
+              line: Buffer.from(line, "utf16le").toString("utf16le"),
+            });
+            size += line.length + 1;
+            // The line that crosses the cap stays in, so the formatter still reports the truncation.
+            if (size >= SIDE_CHAT_CONTEXT_MAX_CHARS) return lines.reverse();
+          }
+        }
+        const oldest = page.at(-1);
+        if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) break;
+        before = { ordinal: oldest.ordinal, id: oldest.id };
       }
-      const oldest = page.at(-1);
-      if (oldest === undefined || page.length < SIDE_CHAT_DIGEST_PAGE_SIZE) return lines.reverse();
-      before = { ordinal: oldest.ordinal, id: oldest.id };
     }
+    return lines.reverse();
   },
 );
 
@@ -383,6 +453,27 @@ export function makeSideChatContext(input: {
     footer,
   ].join("\n");
 }
+
+/** The summary that moves a thread to a fresh session of the same provider after its own was lost. */
+export const isRecoverySummary = (handoff: OrchestrationV2ContextHandoff): boolean =>
+  handoff.strategy === "full_thread_summary" &&
+  handoff.fromProviderThreadIds.includes(handoff.toProviderThreadId);
+
+/** Whether the session a turn ran in was lost since, so the current one never held it natively. */
+export const ranInLostSession = (
+  attempt: Pick<OrchestrationV2RunAttempt, "providerThreadId" | "nativeThreadId">,
+  runOrdinal: number,
+  currentNativeThreadId: string | null | undefined,
+  handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>,
+): boolean =>
+  (attempt.nativeThreadId === undefined || attempt.nativeThreadId !== currentNativeThreadId) &&
+  handoffs.some(
+    (handoff) =>
+      handoff.toProviderThreadId === attempt.providerThreadId &&
+      isRecoverySummary(handoff) &&
+      handoff.coveredRunOrdinals.from <= runOrdinal &&
+      handoff.coveredRunOrdinals.to >= runOrdinal,
+  );
 
 /** Side chat context is prepended to the provider prompt, never replayed as budgeted history. */
 export const isSideChatContextHandoff = (handoff: OrchestrationV2ContextHandoff): boolean =>
@@ -486,6 +577,97 @@ function withContextSources(
   return text === item.text ? item : { ...item, text };
 }
 
+const ATTACHED_KINDS = {
+  "review-comment": "Review comment",
+  "preview-annotation": "Preview annotation",
+  element: "Element",
+  terminal: "Terminal",
+} as const;
+
+const withoutCapture = <Element extends ElementContextDetails>(element: Element): Element => ({
+  ...element,
+  htmlPreview: "",
+  styles: "",
+});
+
+/**
+ * What the user attached to a message and referenced in it: their comments and what they point at,
+ * and apart from those the captured diffs, terminal text, HTML and styles, which share
+ * `excerptChars` so one message cannot fill the history with them.
+ */
+export function attachedContext(
+  item: OrchestrationV2TurnItem,
+  excerptChars: number,
+): HistoricalAttachedContext | undefined {
+  if (item.type !== "user_message" || !item.context) return undefined;
+  const referenced = new Set(
+    collectComposerContextReferences(item.text).map((ref) => ref.contextId),
+  );
+  const comments: Array<string> = [];
+  const excerpts: Array<string> = [];
+  let room = excerptChars;
+  for (const record of item.context.records) {
+    if ("payload" in record || !(record.kind in ATTACHED_KINDS)) continue;
+    if (!referenced.delete(record.contextId)) continue;
+    const name = `${ATTACHED_KINDS[record.kind as keyof typeof ATTACHED_KINDS]} ${record.contextId}`;
+    const comment = (stripped: KnownComposerContextRecord) =>
+      comments.push(`[${name}]\n${formatComposerContextProviderPayload(stripped)}`);
+    const excerpt = (label: string, text: string) => {
+      if (room <= 0 || text.trim() === "") return;
+      const kept =
+        text.length <= room
+          ? text
+          : `${text.slice(0, room).replace(/[\uD800-\uDBFF]$/u, "")}\n[truncated]`;
+      room -= kept.length;
+      excerpts.push(`[${name} ${label}]\n${kept}`);
+    };
+    switch (record.kind) {
+      case "review-comment":
+        comment({ ...record, diff: "" });
+        excerpt(record.fenceLanguage ?? "diff", record.diff);
+        break;
+      case "preview-annotation":
+        comment({ ...record, elements: (record.elements ?? []).map(withoutCapture) });
+        for (const [index, element] of (record.elements ?? []).entries()) {
+          excerpt(`element ${index + 1} html`, element.htmlPreview);
+          excerpt(`element ${index + 1} styles`, element.styles);
+        }
+        break;
+      case "element":
+        comment(withoutCapture(record));
+        excerpt("html", record.htmlPreview);
+        excerpt("styles", record.styles);
+        break;
+      case "terminal":
+        excerpt(`${record.terminalLabel} lines ${record.lineStart}-${record.lineEnd}`, record.text);
+        break;
+    }
+  }
+  if (comments.length === 0 && excerpts.length === 0) return undefined;
+  return {
+    ...(comments.length === 0 ? {} : { attachedComments: comments.join("\n") }),
+    ...(excerpts.length === 0 ? {} : { attachedExcerpts: excerpts.join("\n") }),
+  };
+}
+
+const hasAttachedContext = (item: OrchestrationV2TurnItem) =>
+  item.type === "user_message" &&
+  item.context?.records.some((record) => record.kind in ATTACHED_KINDS) === true;
+
+/** History without attached context passes nothing, so selecting it does what it always did. */
+const attachedFrom = (
+  commented: ReadonlyMap<string, OrchestrationV2TurnItem>,
+  excerptChars: number,
+): Pick<Parameters<typeof selectHistory>[0], "attached"> =>
+  commented.size === 0
+    ? {}
+    : {
+        attached: (_, message) => {
+          const item = commented.get(message.itemId);
+          return item === undefined ? undefined : attachedContext(item, excerptChars);
+        },
+      };
+
 export function pastedTextSources(
   item: Extract<OrchestrationV2TurnItem, { type: "user_message" }>,
   attachmentsDir: string,
@@ -512,6 +694,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
     const historyBudget = handoffByteCap(
       yield* handoffTokenCapConfig.pipe(Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP)),
     );
+    const excerptChars = Math.floor(historyBudget / 8);
 
     const prepareLegacyImport = Effect.fn("orchestrationV2.contextHandoff.prepareLegacyImport")(
       function* (input: {
@@ -541,11 +724,15 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             ),
           );
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
+        const commented = new Map<string, OrchestrationV2TurnItem>();
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
             const message = historicalMessage(limitCommandOutput(item));
-            return message === null ? [] : [message];
+            if (message === null) return [];
+            if (hasAttachedContext(item)) commented.set(item.id, item);
+            return [message];
           }),
+          ...attachedFrom(commented, excerptChars),
           coverage,
           budget: historyBudget,
         });
@@ -612,13 +799,17 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
           coveredRunOrdinals: input.coveredRunOrdinals,
           items: input.deltaItems,
         });
+        const commented = new Map<string, OrchestrationV2TurnItem>();
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
             const message = historicalMessage(
               limitCommandOutput(withContextSources(item, attachmentsDir)),
             );
-            return message === null ? [] : [message];
+            if (message === null) return [];
+            if (hasAttachedContext(item)) commented.set(item.id, item);
+            return [message];
           }),
+          ...attachedFrom(commented, excerptChars),
           coverage,
           budget: historyBudget,
         });
@@ -692,6 +883,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         unread.flatMap((item) => (item.runId === null ? [] : [[item.runId, item.ordinal]])),
       );
       const coverage = handoffCoverage(input);
+      const commented = new Map<string, OrchestrationV2TurnItem>();
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
           if ("skipped" in item || "unread" in item) return [];
@@ -699,6 +891,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             limitCommandOutput(withContextSources(item, attachmentsDir)),
           );
           if (message === null) return [];
+          if (hasAttachedContext(item)) commented.set(item.id, item);
           const run = item.runId === null ? undefined : runsById.get(item.runId);
           if (!run) return [message];
           const usageLimitResume =
@@ -713,6 +906,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
             },
           ];
         }),
+        ...attachedFrom(commented, excerptChars),
         coverage,
         omittedItems: unread.length,
         budget: historyBudget,

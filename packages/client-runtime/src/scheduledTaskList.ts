@@ -18,10 +18,12 @@ export function scheduledTaskList<Environment extends { readonly environmentId: 
 ) {
   const sources = environments.map((environment) => {
     const result = live.find((entry) => entry.environmentId === environment.environmentId)?.result;
+    const data = result === undefined ? null : Option.getOrNull(AsyncResult.value(result));
+    // A dropped connection keeps the tasks it had, without a row that pushes them down.
     return {
       environment,
-      data: result === undefined ? null : Option.getOrNull(AsyncResult.value(result)),
-      failure: result?._tag === "Failure" ? result : null,
+      data,
+      failure: data === null && result?._tag === "Failure" ? result : null,
     };
   });
   return {

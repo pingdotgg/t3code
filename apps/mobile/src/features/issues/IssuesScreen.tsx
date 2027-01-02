@@ -46,6 +46,7 @@ import { useProjects } from "../../state/entities";
 import { issueEnvironment, useIssueList } from "../../state/issues";
 import { useDebouncedValue } from "../../state/queries";
 import { environmentPresentations } from "../../state/presentation";
+import { appReturningAtom } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useWorkspaceState } from "../../state/workspace";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
@@ -176,12 +177,18 @@ export function IssuesScreen(
     .map((environment) => ({ environmentId: environment.environmentId, input: listInput }))
     .sort((left, right) => left.environmentId.localeCompare(right.environmentId));
   const list = useIssueList(targets);
+  const listKey = JSON.stringify(targets);
+  // Only a pull may show the refresh control. A background read can start it before the bar inset
+  // settles, and iOS then ends the refresh with the list resting under the header.
+  const [pulledKey, setPulledKey] = useState<string | null>(null);
+  if (pulledKey !== null && (pulledKey !== listKey || !list.isPending)) setPulledKey(null);
+  const reconnecting =
+    useAtomValue(appReturningAtom) && scopedCapable.length > 0 && scopedConnected.length === 0;
 
   const [pagesAtom] = useState(() =>
     Atom.make<ReadonlyMap<EnvironmentId, HeldIssuePage>>(new Map()),
   );
   const [pages, setPages] = useAtom(pagesAtom);
-  const listKey = JSON.stringify(targets);
   const held = holdIssuePages(list.answers, pages, listKey);
   const activeListKey = useRef<string | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Tracks which listing is mounted when a continuation settles.
@@ -408,8 +415,11 @@ export function IssuesScreen(
         onEndReachedThreshold={0.5}
         refreshControl={
           <RefreshControl
-            refreshing={list.isPending && (list.answers.length > 0 || !list.awaitingFirstAnswer)}
-            onRefresh={list.refresh}
+            refreshing={pulledKey !== null}
+            onRefresh={() => {
+              setPulledKey(listKey);
+              list.refresh();
+            }}
             // The list already accounts for the navigation header in its content inset.
             progressViewOffset={Platform.OS === "ios" ? 60 : undefined}
           />
@@ -602,7 +612,7 @@ export function IssuesScreen(
           ) : undefined
         }
         ListEmptyComponent={
-          list.awaitingFirstAnswer && list.answers.length === 0 ? (
+          reconnecting || (list.awaitingFirstAnswer && list.answers.length === 0) ? (
             <View className="items-center py-12">
               <AppActivityIndicator colorClassName="accent-icon" />
             </View>

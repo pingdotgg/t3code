@@ -1,3 +1,4 @@
+import type { DesktopDiscoveredSshHost, DesktopSshEnvironmentTarget } from "@t3tools/contracts/ipc";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
@@ -150,6 +151,35 @@ export function connectionStatusTitle(
   return connectionStatusText({ ...connection, error: null }, resolve);
 }
 
+/** An environment's status in a list: one short line. Its own page says what went wrong. */
+export function connectionListStatus(
+  connection: Pick<EnvironmentConnectionPresentation, "phase"> & {
+    readonly error: string | null;
+    readonly awaitingApproval?: boolean | undefined;
+  },
+  enabled: boolean,
+  resolve: M = mSource,
+): string {
+  if (!enabled && connection.phase !== "unsupported") {
+    return resolve(msg({ context: "environment is switched off" })`Off`);
+  }
+  if (connection.error !== null && connection.awaitingApproval !== true) {
+    if (connection.phase === "connecting" || connection.phase === "reconnecting") {
+      return resolve(msg("Can't connect · trying again"));
+    }
+    if (connection.phase === "error") return resolve(msg("Can't connect"));
+  }
+  return connectionStatusTitle(
+    {
+      phase: connection.phase,
+      error: null,
+      traceId: null,
+      ...(connection.awaitingApproval === true ? { awaitingApproval: true } : {}),
+    },
+    resolve,
+  );
+}
+
 /**
  * The T3 Connect address wins whenever it is known: it works for agents anywhere, while the
  * connected route is often a LAN or loopback address. SSH routes ride a local forward that
@@ -219,4 +249,26 @@ export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): stri
         ? `${entry.profile.value.target.username}@${entry.profile.value.target.hostname}`
         : null;
   }
+}
+
+export function unsavedSshHosts(
+  hosts: ReadonlyArray<DesktopDiscoveredSshHost>,
+  saved: ReadonlyArray<DesktopSshEnvironmentTarget>,
+): ReadonlyArray<DesktopDiscoveredSshHost> {
+  const savedPorts = new Map<string, Set<number | null>>();
+  for (const { alias, port } of saved) {
+    const ports = savedPorts.get(alias);
+    if (ports) ports.add(port);
+    else savedPorts.set(alias, new Set([port]));
+  }
+  return hosts.filter((host) => {
+    const ports = savedPorts.get(host.alias);
+    if (ports === undefined) return true;
+    const { configuredPort } = host;
+    const port = host.port ?? configuredPort;
+    // With an unknown port, a save of this alias may be this host.
+    if (port === undefined || ports.has(port)) return false;
+    // A host saved without a port follows the configured one.
+    return !ports.has(null) || (configuredPort !== undefined && port !== configuredPort);
+  });
 }

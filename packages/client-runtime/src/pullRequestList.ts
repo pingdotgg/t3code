@@ -25,6 +25,19 @@ export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "update
     .map(({ entry }) => entry);
 }
 
+/**
+ * Rows to request line counts for next, out of those without any. Some hosts never supply counts,
+ * so rows no answer has covered go first; after them the rest repeat, which lets a refresh retry them.
+ */
+export function nextPullRequestStatsRows<Row>(
+  uncounted: ReadonlyArray<Row>,
+  wasAnswered: (row: Row) => boolean,
+  limit: number,
+): ReadonlyArray<Row> {
+  const unanswered = uncounted.filter((row) => !wasAnswered(row));
+  return (unanswered.length > 0 ? unanswered : uncounted).slice(0, limit);
+}
+
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
   state: PullRequestListState,
@@ -317,9 +330,7 @@ export function filterPullRequestList<
       const author = resolvePullRequestAuthorFilter(filters.author, viewer);
       if (normalize(entry.author?.login ?? "") !== normalize(author)) return false;
     }
-    if (filters.review && entry.reviewDecision && entry.reviewDecision !== filters.review)
-      return false;
-    if (filters.review === "none" && entry.reviewDecision) return false;
+    if (filters.review && (entry.reviewDecision ?? "none") !== filters.review) return false;
     if (filters.checks && entry.checksState && entry.checksState !== filters.checks) return false;
     if (hasLabelFilter) {
       const labels = new Set(entry.labels.map((label) => normalize(label.name)));
@@ -397,6 +408,21 @@ export function pullRequestViewMatches(
   return key(view) === key(scope);
 }
 
+export function forgeRowAuthorAndLabelsAreEqual(
+  previous: Pick<PullRequestListEntry, "author" | "labels">,
+  next: Pick<PullRequestListEntry, "author" | "labels">,
+) {
+  return (
+    previous.author?.login === next.author?.login &&
+    previous.author?.avatarUrl === next.author?.avatarUrl &&
+    previous.labels.length === next.labels.length &&
+    previous.labels.every(
+      (label, index) =>
+        label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
+    )
+  );
+}
+
 /** Whether a list row would draw the same; rows are rebuilt on every answer. */
 export function pullRequestListRowsAreEqual(
   previous: PullRequestListEntry & { readonly environmentId?: string },
@@ -422,14 +448,8 @@ export function pullRequestListRowsAreEqual(
       previous.checksState === next.checksState &&
       previous.reviewDecision === next.reviewDecision &&
       previous.viewerReviewRequested === next.viewerReviewRequested &&
-      previous.author?.login === next.author?.login &&
-      previous.author?.avatarUrl === next.author?.avatarUrl &&
       previous.stack?.position === next.stack?.position &&
       previous.stack?.size === next.stack?.size &&
-      previous.labels.length === next.labels.length &&
-      previous.labels.every(
-        (label, index) =>
-          label.name === next.labels[index]?.name && label.color === next.labels[index]?.color,
-      ))
+      forgeRowAuthorAndLabelsAreEqual(previous, next))
   );
 }

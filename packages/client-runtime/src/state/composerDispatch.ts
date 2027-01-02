@@ -1,6 +1,7 @@
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -15,6 +16,17 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
+
+const BUSY_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
+/** Whether a message sent now joins a run. A thread that is not loaded goes by its list entry. */
+export function composerThreadRunning(
+  runs: ReadonlyArray<{ readonly status: string }> | undefined,
+  shell: { readonly latestRun: { readonly status: string } | null } | null,
+): boolean {
+  if (runs !== undefined) return runs.some((run) => BUSY_RUN_STATUSES.has(run.status));
+  return shell?.latestRun != null && BUSY_RUN_STATUSES.has(shell.latestRun.status);
+}
 
 export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
@@ -65,6 +77,30 @@ export function alternateComposerDispatchAction(
   }) as ActiveTurnComposerAction;
 }
 
+const SEND_REPEAT_STOP_GUARD_MS = 500;
+// Wider than the jitter of a double click or double tap, narrower than the button Stop appears in.
+const SEND_REPEAT_STOP_GUARD_DISTANCE = 10;
+
+export interface ComposerPress {
+  readonly at: number;
+  readonly x: number;
+  readonly y: number;
+  /** The input that pressed, such as mouse, pen or touch. */
+  readonly source: string | null;
+}
+
+/**
+ * Stop takes Send's place once the draft is sent. A press on it repeats the send when the same
+ * input lands in the same spot this soon after; any other press was aimed at Stop.
+ */
+export function stopPressRepeatsSend(send: ComposerPress, stop: ComposerPress): boolean {
+  return (
+    stop.at - send.at < SEND_REPEAT_STOP_GUARD_MS &&
+    stop.source === send.source &&
+    Math.hypot(stop.x - send.x, stop.y - send.y) <= SEND_REPEAT_STOP_GUARD_DISTANCE
+  );
+}
+
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */
 export function composerRunsDraftLocally(input: {
   readonly text: string;
@@ -76,6 +112,7 @@ export function composerRunsDraftLocally(input: {
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
   readonly fork: boolean;
+  readonly captain: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
   if (!input.holdsOnlyText) return false;
@@ -84,6 +121,7 @@ export function composerRunsDraftLocally(input: {
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.fork && isForkComposerCommand(commandText)) ||
+    (input.captain && parseCaptainCommand(commandText)?.prompt === "") ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
 }

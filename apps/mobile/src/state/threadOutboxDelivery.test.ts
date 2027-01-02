@@ -66,6 +66,7 @@ const harness = vi.hoisted(() => ({
 }));
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("../lib/launchSettled", () => ({ whenLaunchFresh: () => Promise.resolve() }));
 
 vi.mock("expo-file-system", () => ({
   Directory: harness.draftFile.Directory,
@@ -168,6 +169,7 @@ import { recoverFailedThreadDraft } from "./recover-failed-thread-draft";
 import { editingQueuedMessageIdsAtom } from "./use-thread-outbox";
 import {
   completeQueuedMessageDelivery,
+  discardSentNewTaskDrafts,
   prepareQueuedMessageAttachments,
   restoreRejectedQueuedMessage,
 } from "./threadOutboxDelivery";
@@ -282,6 +284,26 @@ describe("thread outbox attachment preparation", () => {
 });
 
 describe("thread outbox drain delivery cleanup", () => {
+  it("drops the draft a queued task was sent from when a kill left both on disk", async () => {
+    const draft = { text: "Fix the build", attachments: [] };
+    const other = { text: "Not sent yet", attachments: [] };
+    appAtomRegistry.set(composerDrafts.composerDraftsAtom, {
+      "new-task:sent": draft,
+      "new-task:other": other,
+    });
+    await harness.manager.enqueue({
+      ...queuedMessage({ messageId: "message-sent", text: draft.text }),
+      sourceDraftKey: "new-task:sent",
+    });
+
+    await discardSentNewTaskDrafts();
+
+    expect(appAtomRegistry.get(composerDrafts.composerDraftsAtom)).toEqual({
+      "new-task:other": other,
+    });
+    expect(remainingMessages()).toHaveLength(1);
+  });
+
   it.effect(
     "drops an acknowledged row once the open thread catches up, so a reload cannot resurrect it",
     () =>
