@@ -99,7 +99,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { flushSync } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { useStore } from "zustand";
 import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
 
@@ -283,6 +283,7 @@ import { copyThreadReference } from "../lib/copyThreadReference";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/dispatcher";
 import { Button } from "./ui/button";
+import { TooltipScrollDismissArea } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import {
@@ -295,6 +296,7 @@ import {
   outlineGroupId,
   outlineSection,
   SidebarThreadGroup,
+  SidebarThreadGroupPreview,
   useSidebarOutlines,
 } from "./sidebar/SidebarThreadGroup";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
@@ -319,6 +321,7 @@ import {
   SidebarThreadSearchResults,
 } from "./sidebar/SidebarSearchResults";
 import {
+  SidebarThreadPreview,
   SortableThreadRow,
   type SidebarProviderEntry,
   type SidebarSweepAction,
@@ -1058,7 +1061,13 @@ function readRouteThreadKey(router: AnyRouter): string | null {
   return ref === null ? null : scopedThreadKey(ref);
 }
 
-export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
+export default function Sidebar({
+  routeReveal,
+  previewHost,
+}: {
+  routeReveal: SidebarRouteReveal;
+  previewHost?: HTMLElement | null;
+}) {
   const gt = useGT();
   const messages = useMessages();
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
@@ -4019,12 +4028,66 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     openCommandPalette({ open: "new-thread-in" });
   };
 
+  const activatePreview = useStableCallback(navigateToThread);
   const newThreadShortcutLabel =
     shortcutLabelForCommand(keybindings, "chat.new") ??
     (canReuseCurrentProject ? shortcutLabelForCommand(keybindings, "chat.newLocal") : undefined);
   const newThreadInProjectShortcutLabel = shortcutLabelForCommand(keybindings, "chat.newLocal");
+  const renderThreadPreview = (thread: EnvironmentThreadShell) => {
+    const key = threadShellKey(thread);
+    const projectKey = `${thread.environmentId}:${thread.projectId}` as const;
+    return (
+      <SidebarThreadPreview
+        key={key}
+        groupRowId={outlines.get(key)?.id}
+        thread={thread}
+        isActive={routeRowThreadKey === key}
+        wokeAt={threadWokeAt(thread, { now: snoozeNow })}
+        project={projectByKey.get(projectKey) ?? null}
+        projectDisplayName={projectDisplayNameByKey.get(projectKey) ?? null}
+        projectIconFallbacks={projectIconFallbacksByKey.get(projectKey)}
+        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+        environmentMachine={environmentMachineById.get(thread.environmentId) ?? "server"}
+        providerEntryByInstanceId={
+          providerEntriesByEnvironment.get(thread.environmentId) ?? EMPTY_PROVIDER_ENTRIES
+        }
+        onThreadActivate={activatePreview}
+      />
+    );
+  };
   return (
     <SidebarFolderDrop>
+      {previewHost &&
+        allOrderedThreadKeys.length > 0 &&
+        createPortal(
+          <TooltipScrollDismissArea
+            ref={attachSidebarTree}
+            className="flex flex-col items-center overflow-y-auto overscroll-contain [scrollbar-width:none]"
+          >
+            {allOrderedThreadKeys.map((key) => {
+              const thread = threadByKey.get(key);
+              if (!thread) return null;
+              const outline = outlines.get(key);
+              if (!outline) return renderThreadPreview(thread);
+              if (outline.members[0] !== thread) return null;
+              return (
+                <SidebarThreadGroupPreview
+                  key={outline.id}
+                  outline={outline}
+                  now={snoozeNow}
+                  onToggle={() => toggleGroup(outline.section, outline.group.id)}
+                >
+                  {outline.members.map((member) =>
+                    outline.collapsed && threadShellKey(member) !== routeRowThreadKey
+                      ? null
+                      : renderThreadPreview(member),
+                  )}
+                </SidebarThreadGroupPreview>
+              );
+            })}
+          </TooltipScrollDismissArea>,
+          previewHost,
+        )}
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}

@@ -70,6 +70,7 @@ import {
   type TabSplitController,
   unregisterTabSplitController,
 } from "./splitView.ts";
+import { ThreadPreviewDetail, ThreadPreviewProvider } from "../features/home/ThreadPreviewRail.tsx";
 
 export interface SheetSplitNavigationOptions extends SplitNavigationOptions {
   readonly presentation?: Presentation;
@@ -595,7 +596,15 @@ function SheetSplitNavigator({
         tabBarSFSymbol={undefined}
         tabBarBadge={undefined}
       >
-        <SplitRoleContext.Provider value={role}>{descriptor.render()}</SplitRoleContext.Provider>
+        <SplitRoleContext.Provider value={role}>
+          {tabName === "Chats" && role === "detail" ? (
+            <ThreadPreviewDetail active={index === base.length - 1}>
+              {descriptor.render()}
+            </ThreadPreviewDetail>
+          ) : (
+            descriptor.render()
+          )}
+        </SplitRoleContext.Provider>
       </StackScreen>
     );
   });
@@ -613,7 +622,13 @@ function SheetSplitNavigator({
           route={sidebarDescriptor.route}
           navigation={sidebarDescriptor.navigation}
         >
-          <SplitRoleContext.Provider value="detail">{placeholder}</SplitRoleContext.Provider>
+          <SplitRoleContext.Provider value="detail">
+            {tabName === "Chats" ? (
+              <ThreadPreviewDetail active={base.length === 1}>{placeholder}</ThreadPreviewDetail>
+            ) : (
+              placeholder
+            )}
+          </SplitRoleContext.Provider>
         </NavigationProvider>
       );
   }
@@ -707,7 +722,7 @@ function SheetSplitNavigator({
     </GroupStack>
   );
 
-  return render(
+  const content = (
     <SplitViewContext.Provider value={splitView}>
       <InspectorColumnSupportedContext.Provider value={inspectorColumnSupported}>
         <SplitInspectorRegistryContext.Provider value={inspectorRegistry}>
@@ -795,7 +810,18 @@ function SheetSplitNavigator({
           })}
         </SplitInspectorRegistryContext.Provider>
       </InspectorColumnSupportedContext.Provider>
-    </SplitViewContext.Provider>,
+    </SplitViewContext.Provider>
+  );
+  return render(
+    tabName === "Chats" ? (
+      <ThreadPreviewProvider
+        enabled={!splitLayout.isCollapsed && splitLayout.displayMode === "detailOnly"}
+      >
+        {content}
+      </ThreadPreviewProvider>
+    ) : (
+      content
+    ),
   );
 }
 

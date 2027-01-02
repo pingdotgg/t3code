@@ -11,7 +11,6 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
-import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
@@ -71,8 +70,9 @@ import {
   useThreadList,
   useThreadListSnoozePresets,
 } from "./useThreadList";
-import { useSidebarRowThreadKey } from "./useSidebarRowThreadKey";
+import { useSidebarRowSelection } from "./useSidebarRowThreadKey";
 import { ThreadJumpHintBadge } from "../keyboard/ThreadJumpHintBadge";
+import { useThreadPreviews, useThreadPreviewsEnabled } from "./ThreadPreviewRail";
 import { useThreadJumpShortcuts } from "../keyboard/threadKeyboardShortcuts";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
 import { useThreadListSearchMatches } from "./useThreadListSearchMatches";
@@ -189,12 +189,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const searching = props.searchQuery.trim().length > 0;
   // The workspace keeps a hidden sidebar mounted. Search results read live rows, so the held
   // list is off screen and catches up meanwhile.
-  useThreadListOnScreen(tabActive && props.visible && !searching);
+  const previews = useThreadPreviewsEnabled();
+  useThreadListOnScreen(tabActive && (props.visible || previews) && !searching);
   const threads = useAtomValueWhileVisible(
     searching ? searchThreadShellsAtom : steadyNavigationThreadShellsAtom,
     tabActive,
   );
-  const selectedThreadKey = useSidebarRowThreadKey(props.selectedThreadKey);
+  const { activeNewTask, selectedThreadKey, isPendingTaskSelected } = useSidebarRowSelection(
+    props.selectedThreadKey,
+  );
   const { environments: workspaceEnvironments, state: catalogState } = useWorkspaceState();
   const environmentLabelsById = useSavedEnvironmentLabels();
   const openSwipeableRef = useRef<SwipeableMethods | null>(null);
@@ -217,7 +220,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const [selection, setSelection] = useState<ThreadSelectionState>(IDLE_THREAD_SELECTION);
   const pendingTasks = usePendingNewTasks();
   const launchingThreads = useLaunchingThreads(threads);
-  const activeNewTask = useActiveNewTask();
   const queuedThreadKeys = useQueuedThreadKeys();
   const selectDetail = useSelectWorkspaceDetail();
   const { confirmDeletePendingTask } = usePendingTaskListActions((params) =>
@@ -533,10 +535,21 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   });
   const jumpHintByKey = useThreadJumpShortcuts(
     threadListItems,
-    listActive,
+    listActive || (previews && tabActive),
     handleSelectThread,
     props.onOpenPendingTask,
   );
+  useThreadPreviews(tabActive, {
+    items: threadListItems,
+    selectedThreadKey,
+    isPendingTaskSelected,
+    jumpHintByKey,
+    onOpen: (entry) => {
+      if (entry.type === "list-thread") handleSelectThread(entry.item.thread);
+      else props.onOpenPendingTask(entry.pendingTask);
+    },
+    onToggleGroup: toggleThreadGroup,
+  });
   // Recycle equality needs project/search data for titles and favicons; keep reorder support on items and the snooze minute in rows to limit updates.
   const listExtraData = {
     jumpHintByKey,
@@ -601,14 +614,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           <ThreadListPendingRow
             pendingTask={item.pendingTask}
             rowLayout={rowLayout}
-            selected={
-              activeNewTask?.pendingKey === item.pendingTask.key ||
-              (item.pendingTask.kind === "pending" &&
-                scopedThreadKey(
-                  item.pendingTask.environmentId,
-                  item.pendingTask.message.threadId,
-                ) === selectedThreadKey)
-            }
+            selected={isPendingTaskSelected(item.pendingTask)}
             project={projectByKey.get(pendingScopeKey) ?? null}
             projectDisplayName={projectDisplayNameByKey.get(pendingScopeKey) ?? null}
             projectIconFallbacks={projectIconFallbacksByKey.get(pendingScopeKey)}
@@ -684,10 +690,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             // Only rows that show the query get it, so a new one does not render the others.
             searchQuery={searchMatch ? threadSearch.query : ""}
             pane="sidebar"
-            selected={
-              !activeNewTask &&
-              scopedThreadKey(thread.environmentId, thread.id) === selectedThreadKey
-            }
+            selected={threadKey === selectedThreadKey}
             fullSwipeWidth={props.width - 20}
             onSelectThread={handleSelectThread}
             onOpenThreadPullRequests={handleOpenThreadPullRequests}

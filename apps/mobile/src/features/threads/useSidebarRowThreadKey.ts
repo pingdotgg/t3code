@@ -4,6 +4,8 @@ import { resolveListedAncestorThreadRef } from "@t3tools/client-runtime/state/th
 import * as Atom from "effect/reactivity/Atom";
 
 import { scopedThreadKey } from "../../lib/scopedEntities";
+import { useActiveNewTask } from "../../state/active-new-task";
+import type { PendingNewTask } from "../../state/pending-new-tasks-model";
 import { environmentThreadShells } from "../../state/threads";
 
 const NULL_ROW_KEY_ATOM = Atom.make<string | null>(null);
@@ -22,8 +24,19 @@ const sidebarRowThreadKeyAtom = Atom.family((openThreadKey: string) =>
 );
 
 /** An open subagent, side chat or delegated task has no row; its listed ancestor's row is selected. */
-export function useSidebarRowThreadKey(openThreadKey: string | null): string | null {
+function useSidebarRowThreadKey(openThreadKey: string | null): string | null {
   return useAtomValue(
     openThreadKey === null ? NULL_ROW_KEY_ATOM : sidebarRowThreadKeyAtom(openThreadKey),
   );
+}
+
+export function useSidebarRowSelection(openThreadKey: string | null) {
+  const activeNewTask = useActiveNewTask();
+  const selectedThreadKey = useSidebarRowThreadKey(activeNewTask ? null : openThreadKey);
+  const pendingKey = activeNewTask?.pendingKey;
+  const isPendingTaskSelected = (task: PendingNewTask) =>
+    task.key === pendingKey ||
+    (task.kind === "pending" &&
+      scopedThreadKey(task.environmentId, task.message.threadId) === selectedThreadKey);
+  return { activeNewTask, selectedThreadKey, isPendingTaskSelected };
 }

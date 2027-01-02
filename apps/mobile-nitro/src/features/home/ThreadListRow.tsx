@@ -571,6 +571,11 @@ const DONE_STATUS: StatusEntry = {
   icon: "checkmark.circle.fill",
   color: (theme) => theme.done,
 };
+const WOKE_STATUS: StatusEntry = {
+  label: msg({ context: "thread came back from snooze" })`Woke`,
+  icon: "alarm.fill",
+  color: (theme) => theme.working,
+};
 
 const preloadedTones = new WeakSet<ThreadRowTone>();
 
@@ -580,12 +585,11 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
   preloadedTones.add(tone);
   const attention = tone.status ?? theme.warningForeground;
   preloadIcons([
-    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS].map((entry) => ({
+    ...[...Object.values(STATUS_BY_STATUS), GOAL_STATUS, DONE_STATUS, WOKE_STATUS].map((entry) => ({
       name: entry.icon,
       size: 13,
       color: tone.status ?? entry.color(theme),
     })),
-    { name: "alarm.fill", size: 13, color: tone.status ?? theme.working },
     { name: "alarm", size: 12, color: tone.status === null ? theme.working : tone.muted },
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
@@ -608,6 +612,15 @@ const NO_REQUEST_THREADS_ATOM = Atom.make(NO_THREADS);
 const NO_CAPTAIN_WORKERS: ReadonlyArray<CaptainWorker> = [];
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make(NO_CAPTAIN_WORKERS);
 
+export function useCaptainRowContext(thread: EnvironmentThreadShell | undefined) {
+  const ref = thread?.captain ? { environmentId: thread.environmentId, threadId: thread.id } : null;
+  const captainNeeds = useAtomValue(ref ? captainRequestThreadsAtom(ref) : NO_REQUEST_THREADS_ATOM);
+  const captainWorkers = useAtomValue(
+    ref ? environmentThreadShells.captainWorkersAtom(ref) : NO_CAPTAIN_WORKERS_ATOM,
+  );
+  return ref ? { captainNeeds, captainWorkers } : null;
+}
+
 type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   Pick<
     EnvironmentThreadShell,
@@ -615,7 +628,7 @@ type StatusThread = Parameters<typeof resolveThreadListRowStatus>[0] &
   >;
 
 /** What a card shows of its thread's state; the list row and the Thread rows preview share it. */
-function threadCardStatus(
+export function threadCardStatus(
   thread: StatusThread,
   wokeAt: string | null,
   {
@@ -624,7 +637,10 @@ function threadCardStatus(
     multiSelected,
     captainNeeds = NO_THREADS,
     captainWorkers = NO_CAPTAIN_WORKERS,
-  }: CardContext,
+  }: Pick<
+    CardContext,
+    "selected" | "syncing" | "multiSelected" | "captainNeeds" | "captainWorkers"
+  >,
 ) {
   const ownStatus = resolveThreadListRowStatus(withCaptainRequests(thread, captainNeeds));
   const { status, workingSince } = thread.captain
@@ -646,8 +662,9 @@ function threadCardStatus(
   return {
     status,
     showsWoke,
-    entry:
-      status === "working" && thread.goal?.status === "active"
+    entry: showsWoke
+      ? WOKE_STATUS
+      : status === "working" && thread.goal?.status === "active"
         ? GOAL_STATUS
         : // A completion read from rows that are still checking in can be old news.
           (STATUS_BY_STATUS[status] ?? (isUnread && !syncing ? DONE_STATUS : undefined)),
@@ -938,8 +955,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
   const hostPressure = live?.hostPressure ?? null;
   const project = context.project;
   const tone = props.tone ?? themeRowStyles(theme).screenTone;
-  const statusColor =
-    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const statusColor = tone.status ?? card.entry?.color(theme) ?? tone.time;
   return (
     <ThreadRowLines
       layout={
@@ -986,7 +1002,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         timeLabel: props.timeLabel,
       }}
       status={
-        card.showsWoke || card.entry !== undefined ? (
+        card.entry ? (
           <Pressable
             isUserInteractionEnabled={card.showsWoke && live !== undefined}
             onPress={() => {
@@ -994,12 +1010,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
             }}
             layout={ROW_CENTER_LAYOUT}
           >
-            <Icon
-              name={card.showsWoke ? "alarm.fill" : card.entry!.icon}
-              size={13}
-              color={statusColor}
-              opacity={fadeOpacity}
-            />
+            <Icon name={card.entry.icon} size={13} color={statusColor} opacity={fadeOpacity} />
             <Text
               fontSize={13}
               fontWeight="bold"
@@ -1007,9 +1018,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
               layout={MARGIN_LEFT_4_LAYOUT}
               style={fadeStyle}
             >
-              {card.showsWoke
-                ? m(msg({ context: "thread came back from snooze" })`Woke`)
-                : m(card.entry!.label)}
+              {m(card.entry.label)}
             </Text>
             {card.showsTimer ? (
               <View layout={MARGIN_LEFT_4_LAYOUT}>
@@ -1073,9 +1082,8 @@ function renderStatusControl(input: {
   readonly onAcknowledgeWoke: () => void;
 }) {
   const { card, theme, tone, m } = input;
-  const hasStatus = card.showsWoke || card.entry !== undefined;
-  const color =
-    tone.status ?? (card.showsWoke ? theme.working : (card.entry?.color(theme) ?? tone.time));
+  const hasStatus = card.entry !== undefined;
+  const color = tone.status ?? card.entry?.color(theme) ?? tone.time;
   const fadeOpacity = card.fade ? FADE_OPACITY : 1;
   const fadeStyle = card.fade ? OPACITY_DIM_STYLE : OPACITY_FULL_STYLE;
   return (
@@ -1087,7 +1095,7 @@ function renderStatusControl(input: {
       layout={ROW_CENTER_LAYOUT}
     >
       <Icon
-        name={card.showsWoke ? "alarm.fill" : (card.entry?.icon ?? "")}
+        name={card.entry?.icon ?? ""}
         size={hasStatus ? 13 : 0}
         color={color}
         opacity={fadeOpacity}
@@ -1099,11 +1107,7 @@ function renderStatusControl(input: {
         layout={hasStatus ? MARGIN_LEFT_4_LAYOUT : undefined}
         style={fadeStyle}
       >
-        {card.showsWoke
-          ? m(msg({ context: "thread came back from snooze" })`Woke`)
-          : card.entry === undefined
-            ? input.timeLabel
-            : m(card.entry.label)}
+        {card.entry ? m(card.entry.label) : input.timeLabel}
       </Text>
       {card.showsTimer ? (
         <View layout={MARGIN_LEFT_4_LAYOUT}>
@@ -1383,22 +1387,8 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item } = props;
   const { thread, variant } = item.item;
-  const captainNeeds = useAtomValue(
-    thread.captain
-      ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
-      : NO_REQUEST_THREADS_ATOM,
-  );
-  const captainWorkers = useAtomValue(
-    thread.captain
-      ? environmentThreadShells.captainWorkersAtom({
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        })
-      : NO_CAPTAIN_WORKERS_ATOM,
-  );
-  const context = thread.captain
-    ? { ...props.context, captainNeeds, captainWorkers }
-    : props.context;
+  const captain = useCaptainRowContext(thread);
+  const context = captain ? { ...props.context, ...captain } : props.context;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
   const canOperate = context.canOperate;

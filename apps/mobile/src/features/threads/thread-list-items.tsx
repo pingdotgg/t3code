@@ -305,6 +305,12 @@ const DONE_STATUS_LABEL: StatusLabel = {
   className: "text-adaptive-emerald-700-300",
   iconTintClassName: "accent-adaptive-emerald-700-300",
 };
+const WOKE_STATUS_LABEL = {
+  label: msg({ context: "thread came back from snooze" })`Woke`,
+  icon: "alarm.fill",
+  className: "text-adaptive-sky-600-400",
+  iconTintClassName: "accent-adaptive-sky-600-400",
+} satisfies StatusLabel;
 
 // DM Sans has no tabular figures, so a ticking timer in it reflows the row every second.
 const TABULAR_DURATION_STYLE = {
@@ -347,6 +353,51 @@ export function threadRowStatusLabel(
   return label ?? (options.unread ? DONE_STATUS_LABEL : undefined);
 }
 
+export function useThreadRowStatus(
+  thread: EnvironmentThreadShell | undefined,
+  wokeAt: string | null,
+  preview = false,
+) {
+  const ref =
+    thread?.captain && !preview
+      ? { environmentId: thread.environmentId, threadId: thread.id }
+      : null;
+  const captainNeeds = useAtomValue(ref ? captainRequestThreadsAtom(ref) : NO_REQUEST_THREADS_ATOM);
+  const captainWorkers = useAtomValue(
+    ref ? environmentThreadShells.captainWorkersAtom(ref) : NO_CAPTAIN_WORKERS_ATOM,
+  );
+  const liveSyncing = useAtomValue(
+    staleThreadRowEnvironmentIdsAtom,
+    (ids) => thread !== undefined && ids.has(thread.environmentId),
+  );
+  if (!thread) return null;
+  const statusThread = withCaptainRequests(thread, captainNeeds);
+  const ownStatus = resolveThreadListRowStatus(statusThread);
+  const { status, workingSince } = thread.captain
+    ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
+    : { status: ownStatus, workingSince: null };
+  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const showsWoke = status === "ready" && wokeAt !== null;
+  const syncing = !preview && liveSyncing;
+  const statusEntry = showsWoke
+    ? WOKE_STATUS_LABEL
+    : threadRowStatusLabel(status, {
+        goalActive: thread.goal?.status === "active",
+        // A completion read from rows that are still checking in can be old news.
+        unread: isUnread && !syncing,
+      });
+  return {
+    captainNeeds,
+    statusThread,
+    status,
+    workingSince,
+    isUnread,
+    showsWoke,
+    syncing,
+    statusEntry,
+  };
+}
+
 export type ThreadRowStatusValue =
   | { readonly kind: "woke"; readonly onDismiss: () => void }
   | {
@@ -376,10 +427,12 @@ export function ThreadRowStatus(props: {
         style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
       >
         <SymbolView
-          name="alarm.fill"
+          name={WOKE_STATUS_LABEL.icon}
           size={WOKE_ICON_SIZE}
           tintColorClassName={
-            selected ? selectedThreadRowColors.iconTintClassName : "accent-adaptive-sky-600-400"
+            selected
+              ? selectedThreadRowColors.iconTintClassName
+              : WOKE_STATUS_LABEL.iconTintClassName
           }
           type="monochrome"
           weight="semibold"
@@ -387,10 +440,10 @@ export function ThreadRowStatus(props: {
         <Text
           className={cn(
             "text-xs font-t3-bold",
-            selected ? selectedThreadRowColors.foregroundClassName : "text-adaptive-sky-600-400",
+            selected ? selectedThreadRowColors.foregroundClassName : WOKE_STATUS_LABEL.className,
           )}
         >
-          {gt({ context: "thread came back from snooze" })`Woke`}
+          {m(WOKE_STATUS_LABEL.label)}
         </Text>
       </Pressable>
     );
@@ -617,7 +670,7 @@ export const ThreadListSettledShelfHeader = memo(function ThreadListSettledShelf
   return <ThreadListShelfHeader {...props} kind="settled" />;
 });
 
-const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
+export const FOLDER_DOT_CLASS_NAME: Record<ProjectFolderDot, string> = {
   attention: "bg-warning-foreground",
   failed: "bg-danger-foreground",
   unread: "bg-adaptive-emerald-600-400",
@@ -1654,41 +1707,18 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       ? { ...rowAppearance.swipeContainerStyle, marginVertical: 0 }
       : rowAppearance.swipeContainerStyle;
 
-  const captainNeeds = useAtomValue(
-    thread.captain && !props.preview
-      ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
-      : NO_REQUEST_THREADS_ATOM,
-  );
-  const statusThread = withCaptainRequests(thread, captainNeeds);
+  const {
+    captainNeeds,
+    statusThread,
+    status,
+    workingSince,
+    isUnread,
+    showsWoke,
+    syncing,
+    statusEntry,
+  } = useThreadRowStatus(thread, props.wokeAt, props.preview)!;
   const rawStatus = resolveThreadListStatus(statusThread);
-  const ownStatus = resolveThreadListRowStatus(statusThread);
-  const captainWorkers = useAtomValue(
-    thread.captain && !props.preview
-      ? environmentThreadShells.captainWorkersAtom({
-          environmentId: thread.environmentId,
-          threadId: thread.id,
-        })
-      : NO_CAPTAIN_WORKERS_ATOM,
-  );
-  const { status, workingSince } = thread.captain
-    ? captainRowStatus(ownStatus, thread, captainWork(captainWorkers, captainNeeds))
-    : { status: ownStatus, workingSince: null };
   const captainLine = captainRowLine(thread, captainNeeds, m);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
-  const showsWoke = status === "ready" && props.wokeAt !== null;
-  const liveSyncing = useAtomValue(staleThreadRowEnvironmentIdsAtom, (ids) =>
-    ids.has(thread.environmentId),
-  );
-  const syncing = !props.preview && liveSyncing;
-  const statusEntry = threadRowStatusLabel(status, {
-    goalActive: thread.goal?.status === "active",
-    // A completion read from rows that are still checking in can be old news.
-    unread: isUnread && !syncing,
-  });
-  const statusLabel = statusEntry && {
-    ...statusEntry,
-    label: statusEntry.label === null ? null : m(statusEntry.label),
-  };
   // A captain's line is there to be read while its threads work.
   const recede =
     !thread.captain &&
@@ -1732,7 +1762,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       title: thread.title,
       variant,
       woke: !pendingSync && showsWoke,
-      statusLabel: pendingSync ? undefined : (statusLabel?.label ?? undefined),
+      statusLabel:
+        pendingSync || showsWoke || statusEntry?.label == null ? undefined : m(statusEntry.label),
       timeLabel,
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
       providerNameLabel,

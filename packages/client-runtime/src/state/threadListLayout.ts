@@ -28,7 +28,7 @@ import { mSource, msg, type M } from "gt-i18n";
 import { formatCompactRelativeElapsed, relativeTimeElapsedMs } from "../relativeTime.ts";
 import { resolveThreadProviderStack, type EnvironmentThreadShell } from "./models.ts";
 import { createInboxReturnTracker } from "./threadInbox.ts";
-import { canMarkThreadUnread } from "./threadSelection.ts";
+import { canMarkThreadUnread, threadSelectionKey } from "./threadSelection.ts";
 import { threadLimitRecoveryOwnsSnooze } from "./threadExecution.ts";
 import { threadHandoffClosesComposer } from "./peerLinks.ts";
 import {
@@ -924,6 +924,65 @@ export type ThreadListRowItem<P extends ThreadListPendingTask = ThreadListPendin
   | ThreadListWorkingShelfListItem
   | ThreadListSnoozedShelfListItem
   | ThreadListSettledShelfListItem;
+
+export interface ThreadListPreview {
+  readonly key: string;
+  readonly title: string;
+  readonly selected: boolean;
+  readonly heading?: ThreadListGroupHeading;
+  readonly row?: ThreadListItem;
+  readonly hint?: string | undefined;
+  readonly onPress: () => void;
+}
+
+export interface ThreadListPreviewInput<
+  P extends ThreadListPendingTask & { readonly title: string },
+> {
+  readonly items: ReadonlyArray<ThreadListRowItem<P>>;
+  readonly selectedThreadKey: string | null;
+  readonly isPendingTaskSelected?: ((task: P) => boolean) | undefined;
+  readonly jumpHintByKey: ReadonlyMap<string, string> | null;
+  readonly onOpen: (entry: ThreadListThreadRow | ThreadListPendingListItem<P>) => void;
+  readonly onToggleGroup: (heading: ThreadListGroupHeading) => void;
+}
+
+/** Keep the list's order and the selected row it leaves in a folded group. */
+export function threadListPreviews<P extends ThreadListPendingTask & { readonly title: string }>(
+  input: ThreadListPreviewInput<P>,
+): ThreadListPreview[] {
+  const { items, selectedThreadKey, jumpHintByKey, onOpen, onToggleGroup } = input;
+  const previews: ThreadListPreview[] = [];
+  for (const entry of items) {
+    const { key } = entry;
+    if (entry.type === "list-group") {
+      const { heading } = entry;
+      previews.push({
+        key,
+        title: heading.group.name,
+        selected: false,
+        heading,
+        onPress: () => onToggleGroup(heading),
+      });
+    } else if (entry.type === "list-thread" || entry.type === "list-pending") {
+      previews.push({
+        key,
+        ...(entry.type === "list-thread"
+          ? {
+              row: entry.item,
+              title: entry.item.thread.title,
+              selected: threadSelectionKey(entry.item.thread) === selectedThreadKey,
+            }
+          : {
+              title: entry.pendingTask.title,
+              selected: input.isPendingTaskSelected?.(entry.pendingTask) ?? false,
+            }),
+        hint: jumpHintByKey?.get(key),
+        onPress: () => onOpen(entry),
+      });
+    }
+  }
+  return previews;
+}
 
 function spliceProjectFolderListItems<Item>(
   threadItems: ReadonlyArray<Item>,
