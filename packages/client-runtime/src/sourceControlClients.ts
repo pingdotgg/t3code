@@ -17,6 +17,7 @@ import type {
   SourceControlProviderKind,
 } from "@t3tools/contracts/sourceControl";
 import { decodeGitRemotePathSeparators, parseGitRemoteRepository } from "@t3tools/shared/git";
+import { parseUrl } from "@t3tools/shared/url";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { mSource, msg, type M } from "gt-i18n";
@@ -124,7 +125,7 @@ export function changeRequestMediaHost(
   changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
 ): string | undefined {
   if (changeRequest?.provider !== "github") return undefined;
-  const host = URL.parse(changeRequest.url)?.host;
+  const host = parseUrl(changeRequest.url)?.host;
   return host && host !== "github.com" ? host : undefined;
 }
 

@@ -66,6 +66,18 @@ describe("pullRequestMediaResource", () => {
     ).toBeNull();
   });
 
+  it("names a GitHub pull request's media host where URL.parse is missing", () => {
+    const parse = URL.parse;
+    Reflect.deleteProperty(URL, "parse");
+    try {
+      const host = (url: string) => changeRequestMediaHost({ provider: "github", url });
+      expect(host("https://github.com/owner/repo/pull/1")).toBeUndefined();
+      expect(host("https://ghe.example.com/owner/repo/pull/1")).toBe("ghe.example.com");
+    } finally {
+      URL.parse = parse;
+    }
+  });
+
   it("requests Azure DevOps attachments through the server, which holds the credential", () => {
     const url =
       "https://dev.azure.com/org/project/_apis/git/repositories/repo/pullRequests/42/attachments/demo.mp4";
