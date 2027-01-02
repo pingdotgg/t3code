@@ -10,8 +10,16 @@ import * as Schema from "effect/Schema";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 
 const requestKey = Schema.fromJsonString(Schema.Tuple([Schema.String, PullRequestListStatsInput]));
+// Hosts and repository names are case-insensitive, and a server answers in its project's
+// spelling, not the request's: one row per pull request, whichever spelling asks for it.
 const statKey = (ref: PullRequestRef) =>
-  JSON.stringify(["pull-request-stat", ref.projectId, ref.host ?? "", ref.repository, ref.number]);
+  JSON.stringify([
+    "pull-request-stat",
+    ref.projectId,
+    ref.host?.toLowerCase() ?? "",
+    ref.repository.toLowerCase(),
+    ref.number,
+  ]);
 
 export function persistPullRequestStats(): QueryPersistence<PullRequestListStatsResult> {
   const row = persistQuery(PullRequestDiffStat);
@@ -33,13 +41,14 @@ export function persistPullRequestStats(): QueryPersistence<PullRequestListStats
       function* (environmentId, key, result) {
         const [, input] = yield* Schema.decodeEffect(requestKey)(key);
         yield* Effect.forEach(result.stats, (stat) => {
+          const repository = stat.repository.toLowerCase();
           const ref = input.refs.find(
             (ref) =>
               ref.projectId === stat.projectId &&
               (stat.host === undefined ||
                 ref.host === undefined ||
                 ref.host.toLowerCase() === stat.host) &&
-              ref.repository === stat.repository &&
+              ref.repository.toLowerCase() === repository &&
               ref.number === stat.number,
           );
           return ref ? row.save(environmentId, statKey(ref), stat) : Effect.void;
