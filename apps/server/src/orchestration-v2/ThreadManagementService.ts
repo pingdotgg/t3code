@@ -2315,16 +2315,32 @@ const make = Effect.gen(function* () {
       .pipe(
         Stream.filter(({ event }) => {
           if (event.type === "run.updated") return true;
-          if (input.action !== "archive") return false;
-          if (event.type === "provider-thread.updated") return true;
+          if (event.type === "provider-thread.updated")
+            return input.action === "archive" || stopRequested;
           if (event.type !== "turn-item.updated") return false;
-          if (event.payload.type === "run_interrupt_request") stopRequested = true;
+          if (event.payload.type === "run_interrupt_request") return (stopRequested = true);
           return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
         }),
-        Stream.map(() => undefined),
+        Stream.map(() => tryAction),
       );
-    yield* Stream.merge(Stream.fromEffect(Deferred.await(ready)), changes).pipe(
-      Stream.mapEffect(() => tryAction),
+    const firstTry = Effect.gen(function* () {
+      if (yield* tryAction) return true;
+      // The subscription misses a Stop sent before it.
+      const { turnItems: stops } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
+      });
+      if (stops.length === 0) return false;
+      stopRequested = true;
+      // Work that ended before the line above was not watched for.
+      return yield* tryAction;
+    });
+    yield* Stream.merge(
+      Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(firstTry))),
+      changes,
+    ).pipe(
+      Stream.mapEffect((attempt) => attempt),
       Stream.filter((done) => done),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),

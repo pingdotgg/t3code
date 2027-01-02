@@ -510,7 +510,7 @@ export function chooseSeparateModel<Target>(input: {
 
 type ProviderInstanceUpsert = Extract<ProviderInstanceMutation, { readonly operation: "upsert" }>;
 
-/** The write that saves `next`. Turning off the text generation provider also resets that choice. */
+/** The write that saves `next`. Turning off the text generation provider resets the choice when editable. */
 export function planProviderInstanceUpdate(input: {
   readonly settings: Pick<ServerSettings, "textGenerators" | "textGenerationModelSelection">;
   readonly providers: ReadonlyArray<ServerProvider>;
@@ -518,6 +518,7 @@ export function planProviderInstanceUpdate(input: {
   readonly previous: ProviderInstanceConfig;
   readonly next: ProviderInstanceConfig;
   readonly canWriteSettings: boolean;
+  readonly managedPolicy: ManagedPolicySummary | undefined;
 }): {
   readonly patch: ServerSettingsPatch;
   readonly providerInstanceMutation: ProviderInstanceUpsert;
@@ -527,6 +528,7 @@ export function planProviderInstanceUpdate(input: {
   const resetsTextGeneration =
     input.canWriteSettings &&
     next.enabled === false &&
+    !isManagedSettingPath(input.managedPolicy, "textGenerationModelSelection") &&
     resolveProviderInstanceEnabled(previous) &&
     textGeneratorForSelection(settings, selectedId) === undefined &&
     resolveTextGenerationProvider(selectedId, providers)?.instanceId === instanceId;
