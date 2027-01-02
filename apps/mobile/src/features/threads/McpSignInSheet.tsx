@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
+import { agentMcpServerOffPatch } from "@t3tools/client-runtime/state/server";
 import { isT3McpServer } from "@t3tools/shared/agentTools";
 import {
   type AtomCommandResult,
@@ -28,6 +28,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { saveEnvironmentSettings } from "../settings/useSettingsWriter";
 
 export type McpSignInTarget =
   | {
@@ -86,11 +87,6 @@ export function McpSignInSheet(props: {
   // Codex config overrides split keys on every dot, so a dotted name cannot be turned off there.
   const ownServer =
     !gateway && settings != null && !isT3McpServer(settings, server) && !server.includes(".");
-  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
-    label: "stop MCP sign-in notices",
-    reportFailure: false,
-    reportDefect: false,
-  });
   const [url, setUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -236,15 +232,8 @@ export function McpSignInSheet(props: {
             onPress={async () => {
               setBusy(true);
               setError(null);
-              const result = await writeAgentMcpServerOff(
-                props.environmentId,
-                settings.disabledAgentMcpServers,
-                { server, off: true },
-                (disabledAgentMcpServers) =>
-                  updateSettings({
-                    environmentId: props.environmentId,
-                    input: { patch: { disabledAgentMcpServers } },
-                  }),
+              const result = await saveEnvironmentSettings(props.environmentId, (latest) =>
+                agentMcpServerOffPatch(latest, { server, off: true }),
               );
               if (closed.current) return;
               setBusy(false);
@@ -264,10 +253,9 @@ export function McpSignInSheet(props: {
             onPress={async () => {
               setBusy(true);
               setError(null);
-              const result = await updateSettings({
-                environmentId: props.environmentId,
-                input: { patch: { dismissedMcpSignIns: [...dismissedServers, server] } },
-              });
+              const result = await saveEnvironmentSettings(props.environmentId, (latest) => ({
+                dismissedMcpSignIns: [...latest.dismissedMcpSignIns, server],
+              }));
               if (closed.current) return;
               setBusy(false);
               if (result._tag === "Success") close();

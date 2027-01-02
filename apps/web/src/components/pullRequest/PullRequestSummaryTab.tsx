@@ -1040,7 +1040,8 @@ export const PullRequestSummaryTab = memo(function PullRequestSummaryTab({
       }}
       tabIndex={-1}
       data-workspace-focus-default
-      className="h-full scroll-pt-10 overflow-y-auto outline-none"
+      // The tab wrapper anchors the outline above sticky section headings as the summary scrolls.
+      className="h-full scroll-pt-10 overflow-y-auto outline-none after:pointer-events-none after:absolute after:inset-0 after:z-20 after:outline-inherit data-workspace-keyboard-focus:focus:after:outline-2"
       data-pull-request-summary-scroll
     >
       <section className="px-4 pt-2.5 pb-1">
