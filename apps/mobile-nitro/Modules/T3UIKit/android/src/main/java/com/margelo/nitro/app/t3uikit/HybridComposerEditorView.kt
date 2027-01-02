@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.Build
 import android.text.Editable
 import android.text.InputType
 import android.text.SpannableStringBuilder
@@ -25,9 +26,13 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.TextAttribute
 import android.webkit.MimeTypeMap
 import android.widget.EditText
+import androidx.annotation.RequiresApi
 import androidx.core.view.ViewCompat
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
@@ -658,6 +663,31 @@ class ComposerEditText(context: Context) : EditText(context) {
   // Touch drops a pending long press only if a drag scrolls, so at a scroll limit it would select.
   override fun performLongClick(): Boolean = !touchDragged && super.performLongClick()
 
+  // A keyboard's own clipboard button types its clip with commitText and never reaches
+  // onTextContextMenuItem. Nobody types this much in one commit, so it can only be a paste.
+  override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+    val connection = super.onCreateInputConnection(outAttrs) ?: return null
+    return object : InputConnectionWrapper(connection, false) {
+      override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean =
+        attachLargeCommit(text) || super.commitText(text, newCursorPosition)
+
+      // The wrapper sends this overload straight to its target, not through the one above.
+      @RequiresApi(Build.VERSION_CODES.TIRAMISU)
+      override fun commitText(
+        text: CharSequence,
+        newCursorPosition: Int,
+        textAttribute: TextAttribute?,
+      ): Boolean = attachLargeCommit(text) || super.commitText(text, newCursorPosition, textAttribute)
+
+      private fun attachLargeCommit(text: CharSequence?): Boolean {
+        if (text == null || !hasTextPasteHandler || !exceedsPasteThreshold(text.toString())) return false
+        finishComposingText()
+        onLargeTextPaste?.invoke(text.toString())
+        return true
+      }
+    }
+  }
+
   override fun onTextContextMenuItem(id: Int): Boolean {
     if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
       val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -676,11 +706,12 @@ class ComposerEditText(context: Context) : EditText(context) {
     return super.onTextContextMenuItem(id)
   }
 
+  private fun exceedsPasteThreshold(text: String): Boolean =
+    textPasteThresholdBytes > 0 && text.toByteArray(Charsets.UTF_8).size >= textPasteThresholdBytes
+
   private fun shouldInterceptLargeTextPaste(pasted: String): Boolean {
     if (pasted.isEmpty()) return false
-    if (textPasteThresholdBytes > 0 && pasted.toByteArray(Charsets.UTF_8).size >= textPasteThresholdBytes) {
-      return true
-    }
+    if (exceedsPasteThreshold(pasted)) return true
     if (maxInputChars > 0) {
       val currentLen = text?.length ?: 0
       val selectedLen = abs(selectionEnd - selectionStart)
