@@ -17,7 +17,10 @@ import {
   deriveThreadStructureRuntime,
   threadRuntimeHasInterruptibleRun,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
+import {
+  selectRunCompaction,
+  threadCanSteer,
+} from "@t3tools/client-runtime/state/thread-workflows";
 import {
   type EnvironmentId,
   type RunId,
@@ -144,11 +147,17 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
 }
 
 function canSteerRun(
-  projection: Parameters<typeof runStopRequested>[0],
+  projection: ThreadStructure,
   workflow: { readonly canPromoteToSteer: boolean } | null | undefined,
   activeRunId: RunId | null,
 ) {
-  return workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId);
+  if (workflow?.canPromoteToSteer !== true) return false;
+  const compaction = selectRunCompaction(activeRunId)(projection.visibleTurnItems);
+  return threadCanSteer(projection, {
+    compactCommandIsActive: compaction.commandActive,
+    compactionRunning: compaction.running,
+    activeRunId,
+  });
 }
 
 /** `useThreadRunControls().canSteer` outside React, for sends that bypass the composer. */

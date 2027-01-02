@@ -10,6 +10,7 @@ import {
   formatComposerContextReference,
   threadContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
@@ -339,6 +340,8 @@ vi.mock("./threads.ts", () => ({
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
+    threadAtom: () => compactingThread,
+    queueWorkflowAtom: () => Atom.make({ canPromoteToSteer: true }),
   },
 }));
 
@@ -347,12 +350,15 @@ const detail = Atom.make({ projection: { runs: [{ id: runId, status: "queued" }]
   Atom.keepAlive,
 );
 
+const compactingThread = Atom.make<unknown>(null).pipe(Atom.keepAlive);
+
 // Loading these inside a test would count their whole module graph against its timeout.
 const { appAtomRegistry } = await import("./registry.ts");
 const {
   beginQueuedRunEdit,
   composerDraftKey,
   installMovedThreadDrafts,
+  readThreadCanSteer,
   saveQueuedRunEdit,
   selectComposerModel,
 } = await import("./threadRun.ts");
@@ -483,4 +489,52 @@ it("returns the picked model with the edit's text when the run starts", () => {
 
   appAtomRegistry.set(detail, { projection: { runs: [{ id: runId, status: "running" }] } });
   expect(setComposerModelSelection).toHaveBeenCalledWith(target, pickedModel);
+});
+
+it.each([
+  ["no compaction", [], false, true],
+  ["automatic compaction", [{ type: "compaction", status: "running" }], false, false],
+  [
+    "automatic compaction on a provider that steers through it",
+    [{ type: "compaction", status: "running" }],
+    true,
+    true,
+  ],
+  ["/compact", [{ type: "user_message", text: "/compact", attachments: [] }], true, false],
+] as const)("steers a running turn only when it can take it: %s", (_, items, through, expected) => {
+  appAtomRegistry.set(compactingThread, {
+    projection: {
+      updatedAt: DateTime.makeUnsafe(0),
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        {
+          id: "active",
+          status: "running",
+          ordinal: 1,
+          providerThreadId: "provider-thread",
+          requestedAt: DateTime.makeUnsafe(0),
+          startedAt: DateTime.makeUnsafe(0),
+        },
+      ],
+      attempts: [],
+      nodes: [],
+      subagents: [],
+      providerTurns: [],
+      runtimeRequests: [],
+      providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: {
+            turns: { supportsActiveSteering: true, activeSteeringDuringCompaction: through },
+          },
+        },
+      ],
+      messages: [],
+      turnItems: [],
+      visibleTurnItems: items.map((item) => ({ item: { ...item, runId: "active" } })),
+    },
+  });
+  expect(readThreadCanSteer(ref)).toBe(expected);
 });

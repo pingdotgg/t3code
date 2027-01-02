@@ -171,6 +171,36 @@ export function runStopRequested(
   );
 }
 
+/** What the active run is compacting, in the shape `threadCanSteer` reads. */
+export function selectRunCompaction(activeRunId: string | null) {
+  return (rows: Projection["visibleTurnItems"]) => {
+    const compactMessage = rows.findLast(
+      ({ item }) =>
+        item.runId === activeRunId &&
+        item.type === "user_message" &&
+        item.text.trim().toLowerCase() === "/compact" &&
+        item.attachments.length === 0,
+    );
+    return {
+      commandActive:
+        compactMessage !== undefined &&
+        !rows.some(
+          ({ item }) =>
+            item.runId === activeRunId &&
+            item.type === "compaction" &&
+            (item.status === "completed" ||
+              item.status === "failed" ||
+              item.status === "interrupted" ||
+              item.status === "cancelled"),
+        ),
+      running: rows.some(
+        ({ item }) =>
+          item.runId === activeRunId && item.type === "compaction" && item.status === "running",
+      ),
+    };
+  };
+}
+
 interface ThreadSteerInput {
   readonly compactCommandIsActive: boolean;
   readonly compactionRunning: boolean;

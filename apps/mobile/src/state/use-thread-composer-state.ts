@@ -22,6 +22,7 @@ import { compactBeforeSendTokens } from "@t3tools/client-runtime/state/context-w
 import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
 import {
   runStopRequested,
+  selectRunCompaction,
   threadSteersDuringCompaction,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -52,7 +53,6 @@ import {
 import {
   resolveThreadWorkingStartedAt,
   type ThreadStructure,
-  type ThreadStructureVisibleTurnItem,
 } from "@t3tools/client-runtime/state/models";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import type { UpgradedLegacyContext } from "@t3tools/shared/composerContextLegacy";
@@ -183,35 +183,6 @@ const selectRunlessWorkStartedAt = (structure: ThreadStructure | null) =>
   structure === null ? null : deriveRunlessWorkStartedAt(structure);
 const selectProviderSubagentStatus = (structure: ThreadStructure | null) =>
   structure === null ? null : deriveProviderSubagentStatus(structure);
-
-function selectRunCompaction(activeRunId: string | null) {
-  return (rows: ReadonlyArray<ThreadStructureVisibleTurnItem>) => {
-    const compactMessage = rows.findLast(
-      ({ item }) =>
-        item.runId === activeRunId &&
-        item.type === "user_message" &&
-        item.text.trim().toLowerCase() === "/compact" &&
-        item.attachments.length === 0,
-    );
-    return {
-      commandActive:
-        compactMessage !== undefined &&
-        !rows.some(
-          ({ item }) =>
-            item.runId === activeRunId &&
-            item.type === "compaction" &&
-            (item.status === "completed" ||
-              item.status === "failed" ||
-              item.status === "interrupted" ||
-              item.status === "cancelled"),
-        ),
-      running: rows.some(
-        ({ item }) =>
-          item.runId === activeRunId && item.type === "compaction" && item.status === "running",
-      ),
-    };
-  };
-}
 
 export function appendReviewCommentToDraft(
   input: {
