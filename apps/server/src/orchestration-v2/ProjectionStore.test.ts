@@ -1029,6 +1029,35 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
         `${table} is not read through ${index}`,
       );
     }
+    // A full read takes its order from the index, so payloads never spill into a temporary sort.
+    // Filters with a narrower index keep it instead of walking every subagent for that order.
+    for (const [filter, index, sorts] of [
+      [undefined, "subagents_thread_idx (thread_id=?)", false],
+      [{ subagentStatuses: ["running"] }, "subagents_settled_idx (thread_id=? AND status=?)", true],
+      [
+        {
+          subagentRemoteResult: {
+            environmentId: EnvironmentId.make("env:idle-compaction"),
+            threadId,
+            runId: found.runs[0]!.id,
+          },
+        },
+        "subagents_remote_result_idx (thread_id=? AND <expr>=?",
+        true,
+      ],
+    ] as const) {
+      const traced = traceSqlStatements();
+      yield* store
+        .getThreadRecords(threadId, ["subagents"], filter)
+        .pipe(Effect.withTracer(traced.tracer));
+      const plan = (yield* queryPlan(
+        traced.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_subagents AS subagent"),
+        ),
+      )).join("\n");
+      assert.include(plan, index);
+      assert.equal(plan.includes("TEMP B-TREE"), sorts, plan);
+    }
     // The filters every command reads with seek the rows they keep, not every row of the thread.
     const command = traceSqlStatements();
     yield* store

@@ -7670,6 +7670,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? command.checksPending
                         : existing.snapshot?.checksState === "pending" ||
                           existing.endedWatch?.checksPending === true) && { checksPending: true }),
+                      ...(command.type === "thread.pull-request.watch" &&
+                        command.checksUnknown && { checksUnknown: true }),
                       ...(existing.endedWatch?.checksAwaitedSince !== undefined && {
                         checksAwaitedSince: existing.endedWatch.checksAwaitedSince,
                       }),

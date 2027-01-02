@@ -29,6 +29,7 @@ describe("appendTerminalOutput", () => {
       "installing\r\u001b[Kadded 3 packages\nold\u001b[2K\u001b[1Gnew",
       "added 3 packages\nnew",
     ],
+    ["zero-padded erase to the cursor", "FAIL 34 passed\u001b[4G\u001b[01K", "     34 passed"],
     ["stray return", "file.cpp\r|\nnext", "|ile.cpp\nnext"],
     ["trailing backspace", "[....]\b\nnext", "[....]\nnext"],
     ["bar that moves within its line", "[   ] 1/2\u001b[8D=\u001b[4C2\u001b[2G==", "[== ] 2/2"],
