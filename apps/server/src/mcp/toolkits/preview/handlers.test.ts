@@ -96,6 +96,17 @@ it.effect("preview_open navigates the opened tab to a dev server in one tool cal
     ]);
     expect(requests[1]?.tabId).toBe(tabId);
     expect(requests[1]?.tabIdExplicit).toBe(true);
+
+    // A test tab must validate the final origin before allocation, even when both inputs are set.
+    requests.length = 0;
+    yield* toolkit
+      .handle("preview_open", { url: "https://example.test", target, testPasskeys: true })
+      .pipe(Stream.unwrap, Stream.runDrain);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({
+      operation: "open",
+      input: { url: status.url, testPasskeys: true, reuseExistingTab: false },
+    });
   }).pipe(withPreviewScope),
 );
 

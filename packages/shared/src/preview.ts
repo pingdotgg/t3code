@@ -1,3 +1,4 @@
+import type { BrowserNavigationTarget } from "@t3tools/contracts/previewAutomation";
 import type { BrowserSearchEngine } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 
@@ -10,6 +11,14 @@ import {
 
 const TAB_ID_PREFIX = "tab_";
 let nextPreviewTabSequence = 0;
+
+/** Resolve a dev server on the machine that hosts the preview browser. */
+export function previewEnvironmentPortUrl(
+  target: Extract<BrowserNavigationTarget, { readonly kind: "environment-port" }>,
+): string {
+  const path = target.path ?? "";
+  return `${target.protocol ?? "http"}://localhost:${target.port}${path.startsWith("/") || path === "" ? path : `/${path}`}`;
+}
 
 export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): string | null {
   if (httpBaseUrl === null) return null;

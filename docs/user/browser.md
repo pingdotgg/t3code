@@ -8,6 +8,16 @@ Web and mobile stream tabs from the [host](./remote-access.md#browser-host-setup
 
 **Settings → Browser → Agent browser access** applies to the next agent session for the environment or project. Turning it off leaves explicit [Claude in Chrome](./providers-claude.md#claude-in-chrome) settings intact. Choose **Take control** before interacting with an agent's tab, then release it to resume.
 
+### Test passkeys
+
+Test passkeys are off by default. Use a disposable account. Chromium answers passkey prompts automatically in a fresh incognito tab. The keys disappear when you close the tab or the renderer crashes. The site can retain the registration.
+
+1. Enable test passkeys for one origin. Set `T3CODE_TEST_PASSKEY_ORIGIN=http://localhost:5173` on the server or in [`service.env`](./background-service.md#configure-the-service-environment) and restart the server. Use a hostname with HTTPS or `localhost` with HTTP. Leave out paths, queries and fragments.
+2. Ask your agent to call `preview_open({ url: "http://localhost:5173", testPasskeys: true })` with the matching origin. Register and sign in within that tab. Use the returned `tabId` for subsequent `preview_open` calls.
+3. Check `preview_status` for `testPasskeys: true`. Close the tab when done.
+
+Test tabs block popups and cross-origin documents, including redirects to another port. They bypass service workers and disable the HTTP cache.
+
 ## Import browser sessions
 
 Close the source browser. In desktop **Settings → Browser → Browser profiles → Add profile**, choose **Import from** and approve any keyring prompt. This copies cookies once. Some sites require another sign-in. Check agent access before importing signed-in sessions.

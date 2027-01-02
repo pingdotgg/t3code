@@ -22,6 +22,7 @@ import {
   type PreviewAutomationSnapshotPixels,
   type PreviewAutomationStatus,
 } from "@t3tools/contracts/previewAutomation";
+import { previewEnvironmentPortUrl } from "@t3tools/shared/preview";
 import type { ToolActivityIcon } from "@t3tools/contracts/providerRuntime";
 
 import {
@@ -47,7 +48,7 @@ function normalizePreviewOpenInput(input: PreviewAutomationOpenInput): PreviewAu
   return {
     ...input,
     ...(open === undefined ? {} : { open, show: open }),
-    reuseExistingTab: input.reuseExistingTab ?? true,
+    reuseExistingTab: input.reuseExistingTab ?? !input.testPasskeys,
   };
 }
 
@@ -200,6 +201,13 @@ const handlers = {
   // Models often pass a dev server as both `url` and `target`; the target knows the environment.
   preview_open: McpToolAccess.actsAsCaller(({ target, url, ...input }) =>
     Effect.gen(function* () {
+      // Validate the origin before creating a test tab, or a rejected target leaves its authenticator live.
+      if (target && input.testPasskeys) {
+        return yield* invokeTargeted<PreviewAutomationStatus>(
+          "open",
+          normalizePreviewOpenInput({ ...input, url: previewEnvironmentPortUrl(target) }),
+        );
+      }
       const opened = yield* invokeTargeted<PreviewAutomationStatus>(
         "open",
         normalizePreviewOpenInput(
