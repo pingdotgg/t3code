@@ -2,6 +2,7 @@
 import * as NodeFS from "node:fs";
 
 import { PositiveInt } from "@t3tools/contracts/baseSchemas";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch, type StructuredPatchHunk } from "diff";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -203,13 +204,16 @@ export function antigravityEditPatch(input: {
       for (const hunk of hunks) shift += hunk.newLines - hunk.oldLines;
       return shifted;
     });
+  const oldFileName = quoteGitPatchPath(`a/${input.path}`);
+  const newFileName = quoteGitPatchPath(`b/${input.path}`);
   const section = (hunks: StructuredPatchHunk[]) =>
     hunks.length === 0
       ? ""
-      : formatPatch(
+      : `diff --git ${oldFileName} ${newFileName}\n` +
+        formatPatch(
           {
-            oldFileName: input.path,
-            newFileName: input.path,
+            oldFileName,
+            newFileName,
             oldHeader: undefined,
             newHeader: undefined,
             hunks,

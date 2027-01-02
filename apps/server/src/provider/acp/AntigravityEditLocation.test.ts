@@ -11,7 +11,7 @@ const file = Array.from({ length: 20 }, (_, i) =>
       : `const line${i + 1} = ${i + 1};`,
 ).join("\n");
 const replace = { TargetContent: "const target = 10;", ReplacementContent: "const target = 100;" };
-const header = `--- ${path}\n+++ ${path}\n`;
+const header = `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n`;
 
 describe("antigravityEditPatch", () => {
   it("finds the target inside the announced search range, in either argument casing", () => {
@@ -143,5 +143,32 @@ describe("antigravityEditPatch", () => {
     expect(antigravityEditPatch({ path, rawInput: { ReplacementChunks: [chunk(1)] } })).toMatch(
       /^@@ -1,300 \+1,300 @@/m,
     );
+  });
+
+  it("emits Git-prefixed quoted file headers for special paths", () => {
+    for (const [specialPath, expectedOld, expectedNew] of [
+      [" leading.ts", "a/ leading.ts", "b/ leading.ts"],
+      [" ", "a/ ", "b/ "],
+      ["   ", "a/   ", "b/   "],
+      ["tab\tfile.ts", '"a/tab\\tfile.ts"', '"b/tab\\tfile.ts"'],
+      ["a\nb.ts", '"a/a\\nb.ts"', '"b/a\\nb.ts"'],
+      ['quote"file.ts', '"a/quote\\"file.ts"', '"b/quote\\"file.ts"'],
+    ] as const) {
+      const patch = antigravityEditPatch({
+        path: specialPath,
+        rawInput: { TargetContent: "old\n", ReplacementContent: "new\n" },
+      });
+      expect(patch).toBe(
+        [
+          `diff --git ${expectedOld} ${expectedNew}`,
+          `--- ${expectedOld}`,
+          `+++ ${expectedNew}`,
+          "@@ -1,1 +1,1 @@ snippet, line unknown",
+          "-old",
+          "+new",
+          "",
+        ].join("\n"),
+      );
+    }
   });
 });
