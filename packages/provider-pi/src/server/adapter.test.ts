@@ -1695,8 +1695,10 @@ describe("PiAdapter", () => {
         partial("123"),
       );
       assert.deepEqual(items(), ["running: ", "running: 1"]);
+      yield* TestClock.adjust(Duration.millis(999));
+      assert.equal(items().length, 2);
       // A tool that goes quiet still shows the last thing it said.
-      yield* TestClock.adjust(Duration.seconds(1));
+      yield* TestClock.adjust(Duration.millis(1));
       assert.deepEqual(items().slice(2), ["running: 123"]);
       yield* read("b", partial("1234"), {
         type: "tool_execution_end",
@@ -1704,8 +1706,9 @@ describe("PiAdapter", () => {
         result: textResult("12345"),
         isError: false,
       });
-      yield* TestClock.adjust(Duration.seconds(5));
       assert.deepEqual(items().slice(3), ["completed: 12345"]);
+      yield* TestClock.adjust(Duration.seconds(5));
+      assert.equal(items().length, 4);
       assert.deepEqual(
         harness
           .eventsOf("node.updated")
