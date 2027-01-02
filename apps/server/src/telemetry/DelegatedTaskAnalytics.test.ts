@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { makeTestAnalytics } from "../../testkit/AnalyticsFixtures.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
@@ -30,6 +31,23 @@ const finished = (i: number) =>
     },
   }) as never;
 
+const layerWith = (
+  events: Queue.Dequeue<never>,
+  analytics: AnalyticsService.AnalyticsService["Service"],
+) =>
+  DelegatedTaskAnalytics.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(Orchestrator.OrchestratorV2, {
+          streamReactorEvents: () => Stream.fromQueue(events),
+          getThreadShell: () => Effect.succeed(null),
+        } as unknown as Orchestrator.OrchestratorV2["Service"]),
+        ProviderRegistry.layerEmpty,
+        Layer.succeed(AnalyticsService.AnalyticsService, analytics),
+      ),
+    ),
+  );
+
 it.effect("remembers only recent finished tasks", () =>
   Effect.gen(function* () {
     const newest = 5_000;
@@ -39,27 +57,16 @@ it.effect("remembers only recent finished tasks", () =>
     const events = yield* Queue.unbounded<never>();
 
     yield* Layer.build(
-      DelegatedTaskAnalytics.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.succeed(Orchestrator.OrchestratorV2, {
-              streamReactorEvents: () => Stream.fromQueue(events),
-              getThreadShell: () => Effect.succeed(null),
-            } as unknown as Orchestrator.OrchestratorV2["Service"]),
-            ProviderRegistry.layerEmpty,
-            Layer.succeed(
-              AnalyticsService.AnalyticsService,
-              makeTestAnalytics((_event, properties) =>
-                Effect.gen(function* () {
-                  recorded.push(properties?.durationSeconds);
-                  if (properties?.durationSeconds === last) {
-                    yield* Deferred.succeed(lastRecorded, undefined);
-                  }
-                  return true;
-                }),
-              ),
-            ),
-          ),
+      layerWith(
+        events,
+        makeTestAnalytics((_event, properties) =>
+          Effect.gen(function* () {
+            recorded.push(properties?.durationSeconds);
+            if (properties?.durationSeconds === last) {
+              yield* Deferred.succeed(lastRecorded, undefined);
+            }
+            return true;
+          }),
         ),
       ),
     );
@@ -72,5 +79,41 @@ it.effect("remembers only recent finished tasks", () =>
     expect(recorded.slice(0, tasks.length)).toEqual(tasks);
     // The newest task stays deduped. Recording task 0 again shows its id was let go.
     expect(recorded.slice(tasks.length)).toEqual([0, last]);
+  }),
+);
+
+it.effect("retries a refused task unless it finished while telemetry was off", () =>
+  Effect.gen(function* () {
+    const attempts = yield* Queue.unbounded<unknown>();
+    const events = yield* Queue.unbounded<never>();
+    let tier: "off" | "minimal" = "minimal";
+    let accepts = false;
+
+    yield* Layer.build(
+      layerWith(events, {
+        ...makeTestAnalytics((_event, properties) =>
+          Queue.offer(attempts, properties?.durationSeconds).pipe(
+            Effect.map(() => accepts && tier !== "off"),
+          ),
+        ),
+        status: Effect.sync(() => ({ effectiveTier: tier, configuredTier: tier })),
+      }),
+    );
+    const attemptsFor = Effect.fnUntraced(function* (ids: ReadonlyArray<number>, count: number) {
+      yield* Queue.offerAll(events, ids.map(finished));
+      return yield* Queue.takeN(attempts, count);
+    });
+
+    // Refused while on: the next update tries again.
+    expect(yield* attemptsFor([1, 1], 2)).toEqual([1, 1]);
+    accepts = true;
+    expect(yield* attemptsFor([1, 1, 2], 2)).toEqual([1, 2]);
+
+    yield* TestClock.adjust("10 seconds");
+    tier = "off";
+    // Task 11 is later than the clock, so its second attempt shows the first was handled.
+    expect(yield* attemptsFor([9, 11, 11], 3)).toEqual([9, 11, 11]);
+    tier = "minimal";
+    expect(yield* attemptsFor([9, 12], 1)).toEqual([12]);
   }),
 );

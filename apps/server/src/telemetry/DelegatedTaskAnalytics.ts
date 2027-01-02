@@ -4,7 +4,9 @@
  * @module DelegatedTaskAnalytics
  */
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts/orchestrationV2";
+import { sendingTelemetryTier } from "@t3tools/contracts/server";
 import { scrubModelId } from "@t3tools/shared/telemetryScrub";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -25,12 +27,16 @@ const FINAL_STATUSES: ReadonlySet<string> = new Set([
   "interrupted",
 ]);
 
+const MAX_REPORTED_TASKS = 2_048;
+
 const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const analytics = yield* AnalyticsService.AnalyticsService;
   const registry = yield* ProviderRegistry.ProviderRegistry;
-  // A task can be re-reported with the same final status; count it once per process.
+  // A task can be re-reported with the same final status; count each recent task once.
   const reported = new Set<string>();
+  // When a task was last refused because telemetry was off. Tasks finished by then are never sent.
+  let offThrough: number | undefined;
 
   // Runs for every subagent update; most return early, so avoid a span per event.
   const onSubagent = Effect.fnUntraced(
@@ -38,6 +44,11 @@ const make = Effect.gen(function* () {
       const task = event.payload;
       if (task.origin !== "app_owned" || !FINAL_STATUSES.has(task.status)) return;
       if (reported.has(task.id)) return;
+      if (
+        offThrough !== undefined &&
+        (task.completedAt === null || DateTime.toEpochMillis(task.completedAt) <= offThrough)
+      )
+        return;
       const parent = yield* orchestrator.getThreadShell(task.threadId);
       const providers = yield* registry.getProviders;
       const parentDimensions =
@@ -60,7 +71,7 @@ const make = Effect.gen(function* () {
               ),
             )
           : undefined;
-      yield* analytics.record("mcp.delegated_task.finished", {
+      const queued = yield* analytics.record("mcp.delegated_task.finished", {
         status: task.status,
         callerProvider: parentDimensions.provider,
         ...(parentDimensions.model === undefined ? {} : { callerModel: parentDimensions.model }),
@@ -73,8 +84,14 @@ const make = Effect.gen(function* () {
         ...(task.completionWake === undefined ? {} : { completionWake: task.completionWake }),
         ...(durationSeconds === undefined ? {} : { durationSeconds }),
       });
-      // Only after recording: a failed lookup leaves the next final update to report it.
+      if (!queued) {
+        if (sendingTelemetryTier(yield* analytics.status) === "off")
+          offThrough = yield* Clock.currentTimeMillis;
+        return;
+      }
+      // Only once queued: a failed lookup or a refusal leaves the next final update to report it.
       reported.add(task.id);
+      if (reported.size > MAX_REPORTED_TASKS) reported.delete(reported.values().next().value!);
     },
     (effect) => effect.pipe(Effect.ignoreCause),
   );
