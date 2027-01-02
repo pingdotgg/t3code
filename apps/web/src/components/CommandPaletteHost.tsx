@@ -19,6 +19,35 @@ const LazyCommandPaletteDialog = lazy(() =>
   })),
 );
 
+/**
+ * Hands focus back when code focuses the page behind the open palette; the dialog holds the rest.
+ * `inert` would do this too, but Chromium restyles everything under it before the palette paints.
+ */
+function keepFocusInPalette(page: HTMLDivElement | null) {
+  if (!page) return;
+  const onFocusIn = (event: FocusEvent) => {
+    const from = event.relatedTarget;
+    if (from instanceof HTMLElement && !page.contains(from)) from.focus({ preventScroll: true });
+    if (event.target instanceof HTMLElement) event.target.blur();
+  };
+  page.addEventListener("focusin", onFocusIn);
+  // Keys typed while the palette's code loads must not reach the page.
+  const active = page.ownerDocument.activeElement;
+  if (active instanceof HTMLElement && page.contains(active)) active.blur();
+  return () => page.removeEventListener("focusin", onFocusIn);
+}
+
+/**
+ * Hides the page from screen readers until the dialog, which does this itself, has loaded.
+ * Only the first open shows the overlay, so later opens skip this.
+ */
+function hidePageWhileLoading(overlay: HTMLDivElement | null) {
+  const page = overlay?.previousElementSibling;
+  if (!page) return;
+  page.setAttribute("aria-hidden", "true");
+  return () => page.removeAttribute("aria-hidden");
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
@@ -70,11 +99,15 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           }
         }}
       >
-        <div className="contents" inert={state.open}>
+        <div ref={state.open ? keepFocusInPalette : undefined} className="contents">
           {children}
         </div>
         {dialogMounted ? (
-          <Suspense fallback={null}>
+          <Suspense
+            fallback={
+              state.open ? <div ref={hidePageWhileLoading} className="fixed inset-0 z-50" /> : null
+            }
+          >
             <LazyCommandPaletteDialog
               mode={state.mode}
               session={state.session}

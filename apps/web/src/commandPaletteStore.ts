@@ -23,7 +23,7 @@ export function dispatchCommandPalette(action: CommandPaletteUiAction): void {
   const state = useCommandPaletteStore.getState();
   const next = reduceCommandPaletteUiState(state, action);
   if (!state.open && next.open) {
-    // The workspace turns inert before the popup mounts, which blurs the opener.
+    // The opener is blurred before the popup mounts.
     returnFocus = {
       element: document.activeElement instanceof HTMLElement ? document.activeElement : null,
       href: window.location.href,
