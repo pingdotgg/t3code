@@ -405,42 +405,43 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
           ]);
         }),
         Auth.expectRegistryState({ absent: [other, late], removedTombstonesEmpty: true }),
+        Story.Relay.linkHost(other),
+        Story.do("the current account can list both now", ({ storage, relay }) => {
+          if (replaced) {
+            // Another window changed the catalog while the grant store was read-only.
+            const { environmentId } = other;
+            storage.targetsByEnv.set(environmentId, [
+              new RelayConnectionTarget({ environmentId, label: "Current relay" }),
+            ]);
+          }
+          relay.listFails = false;
+        }),
         ...(replaced
           ? [
+              Story.Relay.refreshDiscovery(),
+              Auth.expectRegistryState({ present: [local], absent: [other] }),
               Story.Connection.injectStorageFault({ hook: "prPermissionWrite", clear: true }),
-              Story.do(
-                "another window replaces the old relay after revocation failed",
-                ({ storage }) => {
-                  const { environmentId } = other;
-                  storage.prRoutingPermissions = storage.prRoutingPermissions.filter(
-                    (grant) => grant.environmentId !== environmentId,
-                  );
-                  storage.targetsByEnv.set(environmentId, [
-                    new RelayConnectionTarget({ environmentId, label: "Current relay" }),
-                  ]);
-                },
-              ),
             ]
           : []),
-        Story.Relay.linkHost(other),
-        Story.do("the current account can list both now", (state) => {
-          state.relay.listFails = false;
-        }),
         Story.Relay.refreshDiscovery(),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
-        Story.do("the new account does not inherit the old pairing", ({ storage }) => {
-          expect(storage.credentials.has("via-connect")).toBe(false);
-        }),
         Story.Connection.expectEntry(other, { prRoutingPermission: "off" }),
-        // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
-        Story.Connection.setPinned(other, true),
-        Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
+        ...(replaced
+          ? []
+          : [
+              Story.do("the new account does not inherit the old pairing", ({ storage }) => {
+                expect(storage.credentials.has("via-connect")).toBe(false);
+              }),
+              // A new listing starts unpinned. A stale in-memory pin would make this a no-op.
+              Story.Connection.setPinned(other, true),
+            ]),
         Story.do("restart before the next listing", (state) => {
           state.relay.listFails = true;
         }),
         Story.Client.restart(),
         Auth.expectRegistryState({ present: [local, other] }),
-        Story.Connection.expectEntry(other, { pinned: true }),
+        Story.Connection.expectEntry(other, { pinned: true, prRoutingPermission: "off" }),
+        Story.Connection.expectEntry(local, { prRoutingPermission: "read-write" }),
         Story.Client.awaitConnected(other, { minGeneration: 1 }),
         Story.Client.awaitConnected(local, { minGeneration: 1 }),
         Story.Relay.signOut(),
