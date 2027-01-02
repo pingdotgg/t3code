@@ -98,6 +98,7 @@ type SavedBackendListRowProps = {
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
+  /** The map's details open on a machine's routes; the list keeps them folded. */
   initialRoutesOpen?: boolean;
 };
 
@@ -1126,9 +1127,9 @@ export function CloudRemoteEnvironmentRows({
     <CloudEnvironmentConnectRows
       primaryEnvironmentId={primaryEnvironmentId}
       savedEnvironments={savedEnvironments}
-      empty={primaryEnvironmentId === null ? <EmptyRemoteEnvironments /> : null}
+      empty={<EmptyRemoteEnvironments />}
     />
-  ) : primaryEnvironmentId === null && savedEnvironments.length === 0 ? (
+  ) : savedEnvironments.length === 0 ? (
     <EmptyRemoteEnvironments cloudEnabled={false} />
   ) : null;
 }
