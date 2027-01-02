@@ -809,6 +809,10 @@ export interface ProviderAdapterRollbackThreadInput {
 }
 
 export interface ProviderAdapterForkThreadInput {
+  /** A later run is active, possibly in a different provider session. */
+  readonly sourceBusy?: boolean;
+  /** Recheck after copying an unbounded history outside the source's startup lease. */
+  readonly sourceAdvanced?: Effect.Effect<boolean>;
   readonly sourceProviderThread: OrchestrationV2ProviderThread;
   readonly sourceProviderTurns?: ReadonlyArray<OrchestrationV2ProviderTurn>;
   readonly providerTurnId?: ProviderTurnId;
@@ -816,7 +820,14 @@ export interface ProviderAdapterForkThreadInput {
   readonly sourceRunHasAssistantMessage?: Effect.Effect<boolean>;
   /** The message that started the run `providerTurnId` belongs to. */
   readonly message?: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments"> &
-    Partial<Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource">>;
+    Partial<
+      Pick<OrchestrationV2ConversationMessage, "createdBy" | "creationSource" | "notification">
+    >;
+  /** Reads the saved messages of an earlier source turn's run and the turn before it. */
+  readonly readEarlierTurn?: (turn: OrchestrationV2ProviderTurn) => Effect.Effect<{
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    readonly previous: OrchestrationV2ProviderTurn | undefined;
+  }>;
   readonly targetThreadId: ThreadId;
   readonly ownerNodeId?: NodeId;
   readonly modelSelection?: ModelSelection;
@@ -966,6 +977,11 @@ export interface ProviderAdapterSessionRuntime {
    */
   readonly backgroundTasksEndWithProcess?: true;
   /**
+   * Resolves once the process that runs this session's work has exited. Set only if T3 owns that
+   * process, so that its exit ends every tool call and task a released session left open.
+   */
+  readonly processExit?: Effect.Effect<void>;
+  /**
    * Whether a network change may now end an idle session before its timeout, or unload the idle
    * thread of a shared one. Set it only if that closes the connection to the model, the agent can
    * resume the conversation, and T3 sees the background work and dev servers it started.
@@ -1005,6 +1021,8 @@ export interface ProviderAdapterSessionRuntime {
     readonly runtimePolicy?: ProviderAdapterRuntimePolicy;
     /** The native session is the only copy of the thread's imported history: fail when it is gone. */
     readonly importedNativeSession?: boolean;
+    /** A kept turn reached this provider thread, so an empty native session lost the conversation. */
+    readonly hasDeliveredHistory?: boolean;
     /** The run this load is for, when it continues a run a server restart cut off. */
     readonly restartContinuationRunId?: RunId;
   }) => Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapterError>;
@@ -1071,7 +1089,8 @@ export interface ProviderAdapterSessionRuntime {
   /**
    * Called only while no turn runs on the provider thread. Adds what the source session gained
    * after the cut to the copy and returns the same provider thread on the copy, or null when the
-   * source moved on (its cut is gone, or work would be lost) and the caller compacts as before.
+   * source moved on (its cut is gone) and the caller compacts as before. A thread still on the
+   * source means it owns work a switch would end; the caller keeps the unchanged copy.
    */
   readonly applyPreparedCompaction?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
