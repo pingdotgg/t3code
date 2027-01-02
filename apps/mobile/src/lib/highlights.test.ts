@@ -1,7 +1,7 @@
 import { codeToTokens } from "@pierre/highlights";
 import { pierreDark, pierreLight } from "@pierre/highlights/themes";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { highlightCode, tokenizeCode } from "./highlights";
+import { highlightCode, highlightCommand, tokenizeCode } from "./highlights";
 
 vi.mock("react-native-nitro-modules", async () => {
   const { createWasmHighlightsModule } = await import("./highlights.testing");
@@ -47,4 +47,10 @@ it("normalizes only requested lines from full-source records, including CRLF and
   }
   expect(source.highlightLine(2, "dark")?.[0]?.color).toBe("#737373");
   expect(source.highlightLine(100, "dark")).toBeUndefined();
+});
+
+it("keeps ordinary commands highlighted but renders large heredocs as plain text", () => {
+  const script = (lines: number) => `python - <<'PY'\n${"print(42)\n".repeat(lines)}PY`;
+  expect(highlightCommand(script(1), "dark")?.flat().length).toBeGreaterThan(1);
+  expect(highlightCommand(script(600), "dark")).toBeNull();
 });

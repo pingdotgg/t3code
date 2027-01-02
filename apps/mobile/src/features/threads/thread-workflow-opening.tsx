@@ -23,7 +23,7 @@ import { useMarkdownCodeHighlight } from "./markdownCodeHighlightState";
 import { SubagentRow } from "./SubagentRow";
 import { WorkLogBlock } from "./work-log-layout";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
-import { withTokenStarts } from "../../lib/highlights";
+import { MAX_HIGHLIGHTED_DETAIL_LENGTH, withTokenStarts } from "../../lib/highlights";
 
 const FOLDED_SCRIPT_LINES = 10;
 
@@ -174,7 +174,7 @@ function WorkflowScript(props: { readonly script: string }) {
     code: script,
     language: "javascript",
     theme: themeAppearance,
-    enabled: true,
+    enabled: !expanded || script.length <= MAX_HIGHLIGHTED_DETAIL_LENGTH,
   });
   const lineCount = script.split("\n").length;
   const canFold = lineCount > FOLDED_SCRIPT_LINES;

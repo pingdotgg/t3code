@@ -1,3 +1,4 @@
+import { commandHighlightLanguage } from "@t3tools/client-runtime/work-log/command-label";
 import {
   embeddedScripts,
   withEmbeddedScripts,
@@ -23,6 +24,9 @@ const LINE_END = 0xffffffff;
 // Longer lines stay one plain token so a minified line does not become
 // thousands of native text runs.
 const MAX_HIGHLIGHTED_LINE_LENGTH = 1_000;
+// Expanded work log text mounts one native Text per token, even for lines outside the scroll
+// view, so thousands of short lines freeze the app where the line limit does not apply.
+export const MAX_HIGHLIGHTED_DETAIL_LENGTH = 2_048;
 
 // @pierre/highlights compiled to native code (modules/t3-highlights). Missing
 // from binaries built before it shipped, where code renders as plain text.
@@ -88,11 +92,10 @@ export function tokenizeCode(code: string, language: string): TokenizedCode {
 }
 
 /** Shell commands also color the scripts they embed, such as heredocs and `python -c`. */
-export function highlightCommand(
-  code: string,
-  language: "shellscript" | "powershell",
-  scheme: HighlightScheme,
-): HighlightedLines {
+export function highlightCommand(code: string, scheme: HighlightScheme): HighlightedLines | null {
+  if (code.length > MAX_HIGHLIGHTED_DETAIL_LENGTH) return null;
+
+  const language = commandHighlightLanguage(code);
   const tokenize = (text: string, lang: string) => {
     // A missing grammar keeps the shell colors, as on web.
     if (highlightLanguageId(lang) === 0) throw new Error(`No grammar for ${lang}`);
