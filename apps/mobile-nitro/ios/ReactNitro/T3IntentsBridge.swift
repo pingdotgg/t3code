@@ -6,6 +6,7 @@ import T3Platform
 /// Connects the shared intents to the JS runtime and keeps Siri and Spotlight in step with the catalog.
 enum T3IntentsBridge {
   private static var refresh: Task<Void, Never>?
+  private static var indexedThreads: [ThreadEntity]?
 
   static func install() {
     T3IntentDispatch.handler = { request in
@@ -34,8 +35,20 @@ enum T3IntentsBridge {
     T3AppShortcuts.updateAppShortcutParameters()
     if #available(iOS 18.0, *) {
       let threads = T3IntentCatalog.load().threads.map(ThreadEntity.init)
-      try? await CSSearchableIndex.default().deleteAppEntities(ofType: ThreadEntity.self)
-      try? await CSSearchableIndex.default().indexAppEntities(threads)
+      // Spotlight gives the whole batch one priority. Only the picker uses recency order.
+      let byID = threads.sorted { $0.id < $1.id }
+      if let indexedThreads, indexedThreads.elementsEqual(byID, by: sameSpotlightRecord) { return }
+
+      // A failed write can leave the index partly changed, so the next catalog change rebuilds it.
+      indexedThreads = nil
+      let index = CSSearchableIndex.default()
+      let deleted = (try? await index.deleteAppEntities(ofType: ThreadEntity.self)) != nil
+      let indexed = (try? await index.indexAppEntities(threads)) != nil
+      if deleted && indexed { indexedThreads = byID }
     }
+  }
+
+  private static func sameSpotlightRecord(_ lhs: ThreadEntity, _ rhs: ThreadEntity) -> Bool {
+    lhs.id == rhs.id && lhs.title == rhs.title && lhs.detail == rhs.detail
   }
 }
