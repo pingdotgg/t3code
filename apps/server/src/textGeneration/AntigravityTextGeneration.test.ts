@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL } from "@t3tools/contracts/model";
@@ -28,6 +30,7 @@ type TextRuntime = Effect.Success<ReturnType<AntigravityTextGenerationOptions["m
 
 const requestContext = { requestId: "test-request", method: "test" };
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
+const ERROR_STEP_TYPE = 17;
 const modelSelection = {
   instanceId: ProviderInstanceId.make("antigravity-test"),
   model: "gemini-test",
@@ -41,6 +44,7 @@ interface PromptContext {
     update: AcpSchema.SessionNotification["update"],
     sessionId?: string,
   ) => Effect.Effect<void, AcpError>;
+  readonly appendStep: (stepType: number, payload: Uint8Array) => Effect.Effect<void>;
   permission: Parameters<TextRuntime["handleRequestPermission"]>[0];
   readFile: Parameters<TextRuntime["handleReadTextFile"]>[0];
   createTerminal: Parameters<TextRuntime["handleCreateTerminal"]>[0];
@@ -84,7 +88,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     cancellations: 0,
   };
   const outputs = [...(options.outputs ?? ['{"title":"Repair login"}'])];
-  const incoming: Omit<PromptContext, "cwd" | "emit"> = {
+  const incoming: Omit<PromptContext, "cwd" | "emit" | "appendStep"> = {
     permission: () => Effect.die("No permission handler."),
     readFile: () => Effect.die("No file handler."),
     createTerminal: () => Effect.die("No terminal handler."),
@@ -116,7 +120,20 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               }
             }
             yield* fs.makeDirectory(brainDirectory, { recursive: true });
-            yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            if (options.sessionId !== undefined) {
+              yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            } else {
+              yield* Effect.sync(() => {
+                const db = new NodeSqlite.DatabaseSync(`${sessionBase}.db`);
+                try {
+                  db.exec(
+                    "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+                  );
+                } finally {
+                  db.close();
+                }
+              });
+            }
             yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal");
             const metadata = yield* encodeMetadata({ cwd });
             yield* fs.writeFileString(`${sessionBase}.meta`, metadata);
@@ -191,9 +208,21 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
             yield* Deferred.succeed(enteredPrompt, undefined);
             const emit: PromptContext["emit"] = (update, sessionId = nativeSessionId) =>
               sessionUpdate({ sessionId, update });
+            const appendStep: PromptContext["appendStep"] = (stepType, payload) =>
+              Effect.sync(() => {
+                const db = new NodeSqlite.DatabaseSync(`${sessionBase}.db`);
+                try {
+                  db.prepare(
+                    "INSERT INTO steps (step_type, status, step_payload) VALUES (?, 3, ?)",
+                  ).run(stepType, payload);
+                } finally {
+                  db.close();
+                }
+              });
             if (options.prompt) {
               return yield* options.prompt({
                 emit,
+                appendStep,
                 ...incoming,
                 cwd,
               });
@@ -550,6 +579,54 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
         "keep this session",
       );
       expect(yield* fixture.fs.readFileString(`${fixture.sessionBase}.meta`)).toBe(metadata);
+    }),
+  );
+
+  it.effect("reports the backend failure from the session log before cleaning it up", () =>
+    Effect.gen(function* () {
+      const disabled =
+        "PERMISSION_DENIED (code 403): This service has been disabled in this account for violation of Terms of Service.";
+      const quota = "RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 4m42s.";
+      const rateLimit =
+        "Error 429, Message: Quota exceeded for requests per minute., Status: RESOURCE_EXHAUSTED, Details: []";
+      for (const { logged, streamed, detail, retryable } of [
+        {
+          logged: disabled,
+          streamed: "⚠ This service has been disabled in this account.",
+          detail: "Antigravity is disabled for this account (PERMISSION_DENIED).",
+          retryable: false,
+        },
+        {
+          logged: quota,
+          streamed: "",
+          detail: "You have reached your Antigravity quota for this period.",
+          retryable: true,
+        },
+        {
+          logged: rateLimit,
+          streamed: "",
+          detail: "Antigravity rate limit reached. Try again shortly.",
+          retryable: true,
+        },
+      ]) {
+        const fixture = yield* makeFixture({
+          prompt: ({ emit, appendStep }) =>
+            Effect.gen(function* () {
+              yield* appendStep(ERROR_STEP_TYPE, Buffer.from(logged));
+              yield* emit({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: streamed },
+              });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        const error = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.flip);
+        expect(error.detail).toBe(detail);
+        expect(error.cause).toMatchObject({ retryable });
+        yield* fixture.assertCleaned;
+      }
     }),
   );
 });

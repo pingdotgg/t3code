@@ -748,15 +748,55 @@ describe("ThreadTitleRegenerationService", () => {
     }),
   );
 
-  it.effect("does not retry an initial title after a billing or sign-in refusal", () =>
+  it.effect("retries an initial title only after a transient failure", () =>
     Effect.gen(function* () {
-      for (const [key, detail] of [
-        ["billing", "Payment required. Check the balance or billing of the ACP agent's account."],
-        ["auth", "The ACP agent requires authentication."],
-      ] as const) {
+      const cases: ReadonlyArray<{
+        readonly key: string;
+        readonly detail: string;
+        readonly cause?: unknown;
+        readonly expectedCalls?: number;
+      }> = [
+        {
+          key: "billing",
+          detail: "Payment required. Check the balance or billing of the ACP agent's account.",
+        },
+        {
+          key: "auth",
+          detail: "The ACP agent requires authentication.",
+        },
+        {
+          key: "invalid-argument",
+          detail: "Antigravity failed the text generation request (INVALID_ARGUMENT).",
+          cause: {
+            class: "provider_error",
+            message: "Request contains an invalid argument.",
+            code: "INVALID_ARGUMENT",
+            retryable: false,
+          },
+        },
+        {
+          key: "rate-limit",
+          detail: "Antigravity rate limit reached. Try again shortly.",
+          cause: {
+            class: "usage_limit",
+            message: "Quota exceeded for requests per minute.",
+            code: "RESOURCE_EXHAUSTED",
+            retryable: true,
+          },
+          expectedCalls: 3,
+        },
+      ];
+
+      for (const { key, detail, cause, expectedCalls = 1 } of cases) {
         const harness = makeHarness({
           generateTitle: () =>
-            Effect.fail(new TextGenerationError({ operation: "generateThreadTitle", detail })),
+            Effect.fail(
+              new TextGenerationError({
+                operation: "generateThreadTitle",
+                detail,
+                ...(cause === undefined ? {} : { cause }),
+              }),
+            ),
         });
         yield* Effect.gen(function* () {
           const service = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
@@ -781,7 +821,7 @@ describe("ThreadTitleRegenerationService", () => {
           yield* TestClock.adjust("1 minute");
           yield* Fiber.join(fiber);
 
-          assert.equal(harness.generateThreadTitle.mock.calls.length, 1, key);
+          assert.equal(harness.generateThreadTitle.mock.calls.length, expectedCalls, key);
         }).pipe(Effect.provide(harness.layer));
       }
     }),

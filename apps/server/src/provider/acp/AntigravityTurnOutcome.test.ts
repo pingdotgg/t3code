@@ -126,6 +126,11 @@ const STATUS_NOT_FOUND_ERROR = Buffer.concat([
     'NOT_FOUND (code 404): Requested entity was not found.\u001a\u0080\u0001HTTP 404 Not Found\n\n{"error":{"code":404,"message":"Requested entity was not found.","status":"NOT_FOUND"}}',
   ),
 ]);
+// The length byte 0x4d is an ASCII 'M' directly before the status name.
+const STATUS_PERMISSION_DENIED_ERROR = Buffer.concat([
+  Buffer.from([0x12, 0x4d]),
+  Buffer.from("PERMISSION_DENIED (code 403): This service has been disabled in this account."),
+]);
 // Antigravity 1.5 states the quota reset only as a Go duration in its message.
 const STATUS_QUOTA_ERROR = Buffer.concat([
   Buffer.from([0x12, 0x6e]),
@@ -620,6 +625,13 @@ describe("watchAntigravityPromptOutcome", () => {
           }),
         );
       }
+      assert.deepInclude(
+        (yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, STATUS_PERMISSION_DENIED_ERROR],
+        ]))?.failure,
+        { code: "PERMISSION_DENIED", retryable: false },
+      );
       // The agent maps the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
       assert.deepEqual(
         yield* turn([], { stopReason: "refusal" }),

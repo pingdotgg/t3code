@@ -1,4 +1,5 @@
 import { TextGenerationError } from "@t3tools/contracts/git";
+import type { OrchestrationV2ProviderFailure } from "@t3tools/contracts/orchestrationV2";
 import { ProviderSetupError } from "@t3tools/contracts/providerSetup";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import * as Deferred from "effect/Deferred";
@@ -18,6 +19,7 @@ import {
   applyAntigravityThinkingLevel,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
+import { watchAntigravityPromptOutcome } from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -33,6 +35,32 @@ const MAX_OUTPUT_CHARS = 128_000;
 const isTextGenerationError = Schema.is(TextGenerationError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isNativeSessionId = Schema.is(Schema.String.check(Schema.isUUID(4)));
+const PERIOD_QUOTA = /\b(?:reached your antigravity quota|quota (?:reached|exhausted))\b/iu;
+const DISABLED_ACCOUNT = /\bdisabled in this account\b/iu;
+// A gateway failure's code is its whole HTTP status line; keep only the number.
+const FAILURE_CODE = /^(?:[A-Z_]{1,40}$|\d{3}\b)/;
+
+/** The upstream message can quote the request, so it stays in `cause`. */
+function failureDetail(failure: OrchestrationV2ProviderFailure): string {
+  if (failure.class === "usage_limit") {
+    return PERIOD_QUOTA.test(failure.message)
+      ? "You have reached your Antigravity quota for this period."
+      : "Antigravity rate limit reached. Try again shortly.";
+  }
+  if (failure.code === "UNAUTHENTICATED") {
+    return "Antigravity rejected your credentials. Sign in again or check your credentials in Settings.";
+  }
+  if (failure.code === "VALIDATION_REQUIRED") {
+    return "Antigravity needs you to verify your Google account.";
+  }
+  if (failure.code === "PERMISSION_DENIED" && DISABLED_ACCOUNT.test(failure.message)) {
+    return "Antigravity is disabled for this account (PERMISSION_DENIED).";
+  }
+  const code = FAILURE_CODE.exec(failure.code ?? "")?.[0];
+  return code === undefined
+    ? "Antigravity stopped text generation because of an error."
+    : `Antigravity failed the text generation request (${code}).`;
+}
 
 type AntigravityTextRuntime = Pick<
   AcpSessionRuntime.AcpSessionRuntime["Service"],
@@ -134,7 +162,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           ),
         );
 
-        const rawResult = yield* Effect.gen(function* () {
+        const reply = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
@@ -236,6 +264,10 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               models: yield* options.models ?? Effect.succeed([]),
             });
 
+            const checkOutcome = yield* watchAntigravityPromptOutcome(
+              options.profileDirectory,
+              sessionId,
+            );
             const prompt = runtime.prompt({
               prompt: [
                 {
@@ -265,7 +297,32 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
                 detail: "Antigravity text generation was cancelled.",
               });
             }
-            return (yield* Ref.get(output)).trim();
+            const rawResult = (yield* Ref.get(output)).trim();
+            const decoded = rawResult
+              ? TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult)
+              : Effect.fail(
+                  new TextGenerationError({
+                    operation,
+                    detail: "Antigravity returned empty text generation output.",
+                  }),
+                );
+            // agy streams a backend refusal as prose and ends the turn normally. Only its session
+            // log, which cleanup deletes, says what failed.
+            return yield* decoded.pipe(
+              Effect.catchTags({
+                TextGenerationError: Effect.fnUntraced(function* (error) {
+                  const outcome = yield* checkOutcome(result);
+                  if (outcome === undefined || outcome === "completed" || "blankReply" in outcome) {
+                    return yield* error;
+                  }
+                  return yield* new TextGenerationError({
+                    operation,
+                    detail: failureDetail(outcome.failure),
+                    cause: outcome.failure,
+                  });
+                }),
+              }),
+            );
           }).pipe(Effect.raceFirst(Deferred.await(rejected)));
         }).pipe(Effect.scoped);
 
@@ -275,13 +332,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             detail: "Antigravity wrote files during text generation.",
           });
         }
-        if (!rawResult) {
-          return yield* new TextGenerationError({
-            operation,
-            detail: "Antigravity returned empty text generation output.",
-          });
-        }
-        return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult);
+        return reply;
       }).pipe(
         Effect.scoped,
         Effect.timeoutOption(ANTIGRAVITY_TIMEOUT_MS),
