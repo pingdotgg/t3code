@@ -1013,6 +1013,8 @@ describe("pooled account columns", () => {
   // regression: #20349 sessions stay visible while the weekly quota is exhausted
   it.each([
     ["claudeAgent", "13:00", 40, "14:00", 100],
+    ["claudeAgent", "10:00", 53, "14:00", 100],
+    ["claudeAgent", undefined, 0, "14:00", 100],
     ["claudeAgent", "15:00", 100, "15:00", 100],
     ["codex", "15:00", 40, "14:00", 60],
   ] as const)(
@@ -1025,7 +1027,7 @@ describe("pooled account columns", () => {
             ...window,
             id: driver === "codex" ? "primary" : window.id,
             usedPercent,
-            resetsAt: at(sessionReset),
+            resetsAt: sessionReset ? at(sessionReset) : undefined,
           },
           {
             ...weekly,
