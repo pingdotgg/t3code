@@ -80,6 +80,8 @@ export function FilterMenuChip(props: {
   const tint = active ? theme.primaryForeground : theme.iconMuted;
   const icon = props.icon ? "line.3.horizontal.decrease" : props.selectionIcon;
   const { onSelect } = props;
+  // An unfiltered pill can show a placeholder such as "Project", so say the checked row instead.
+  const choice = (active ? undefined : props.items.find((item) => item.on)?.title) ?? props.label;
   return (
     <View layout={CHIP_LAYOUT} style={chipStyle(theme, active)}>
       {icon ? <Icon name={icon} size={15} color={tint} /> : null}
@@ -95,7 +97,9 @@ export function FilterMenuChip(props: {
       {props.icon === true ? null : <Icon name="chevron.down" size={11} color={tint} />}
       <MenuOverlay
         items={props.items}
-        accessibilityTitle={props.accessibilityTitle}
+        accessibilityTitle={
+          props.icon ? props.accessibilityTitle : `${props.accessibilityTitle}: ${choice}`
+        }
         onSelect={onSelect}
       />
     </View>
@@ -111,7 +115,7 @@ function MenuChip(props: { readonly group: FilterGroup }) {
     <FilterMenuChip
       label={label}
       selectionIcon={selected?.systemImage}
-      accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
+      accessibilityTitle={group.items[0]?.group ?? ""}
       items={group.items}
       onSelect={(id) => {
         group.select(id);
