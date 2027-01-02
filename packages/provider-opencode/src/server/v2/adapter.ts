@@ -58,6 +58,7 @@ import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Hex from "effect/encoding/Hex";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -463,6 +464,8 @@ interface PendingRequest {
   readonly turn: ActiveTurn;
   readonly sessionId: string;
   answering: boolean;
+  /** Set once OpenCode reports the request closed; the HTTP reply to an answer can be lost. */
+  closed?: { readonly answer?: EventOf<"form.replied">["data"]["answer"] };
   readonly native:
     | {
         readonly type: "permission";
@@ -5045,10 +5048,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       ) {
         const nativeId = event.type === "permission.replied" ? event.data.requestID : event.data.id;
         const entry = [...pending.values()].find((candidate) => candidate.native.id === nativeId);
-        if (entry === undefined || entry.answering) return;
+        if (entry === undefined) return;
         const answered =
           event.type === "form.replied" ||
           (event.type === "permission.replied" && event.data.reply !== "reject");
+        entry.closed = event.type === "form.replied" ? { answer: event.data.answer } : {};
         return yield* settleRequest(entry, answered ? "resolved" : "cancelled");
       }
       if (sessionId === undefined) return;
@@ -5780,6 +5784,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         Effect.gen(function* () {
           for (const entry of Array.from(pending.values())) {
             if (listed.get(entry.sessionId)?.has(entry.native.id) !== true) {
+              entry.closed = {};
               yield* settleRequest(entry, "cancelled");
             }
           }
@@ -8345,8 +8350,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
               );
           yield* forgetRequest(entry);
           if (!delivered) {
-            yield* abandonRequest(asker, "answer not delivered");
-            if (native.type === "form" && hasFormAnswer) {
+            if (entry.closed === undefined) yield* abandonRequest(asker, "answer not delivered");
+            // Another client of the same server can answer the form first.
+            if (
+              native.type === "form" &&
+              hasFormAnswer &&
+              !Equal.equals(entry.closed?.answer, formAnswer(native.form, answers))
+            ) {
               return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                 driver,
                 requestId: requestInput.requestId,

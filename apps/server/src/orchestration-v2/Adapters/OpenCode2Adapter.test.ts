@@ -8623,4 +8623,85 @@ it.layer(testLayer)("OpenCode2 adapter", (it) => {
       assert.deepEqual(stoppedEdits, [TOOL_STOPPED_AWAITING_APPROVAL, undefined]);
     }),
   );
+
+  it.effect.each([
+    {
+      name: "an approval",
+      asked: ev("permission.asked", shellAsk),
+      method: "permission.reply",
+      body: { sessionID: SESSION, requestID: shellAsk.id, decision: "once" },
+      response: { decision: "accept" as const },
+      confirmed: ev("permission.replied", {
+        sessionID: SESSION,
+        requestID: shellAsk.id,
+        reply: "once",
+      }),
+      outcome: "Success",
+    },
+    {
+      name: "a form answer",
+      asked: ev("form.created", { form: colorForm }),
+      method: "session.form.reply",
+      body: { sessionID: SESSION, formID: colorForm.id, answer: { q0: "Red" } },
+      response: { answers: { q0: "Red" } },
+      confirmed: ev("form.replied", {
+        sessionID: SESSION,
+        id: colorForm.id,
+        answer: { q0: "Red" },
+      }),
+      outcome: "Success",
+    },
+    {
+      name: "another client's form answer",
+      asked: ev("form.created", { form: colorForm }),
+      method: "session.form.reply",
+      body: { sessionID: SESSION, formID: colorForm.id, answer: { q0: "Red" } },
+      response: { answers: { q0: "Red" } },
+      confirmed: ev("form.replied", {
+        sessionID: SESSION,
+        id: colorForm.id,
+        answer: { q0: "Blue" },
+      }),
+      outcome: "Failure",
+    },
+  ] as const)("keeps the turn when OpenCode confirms $name but the HTTP reply is lost", (s) =>
+    Effect.gen(function* () {
+      const gate = makeProviderReplayGate(["after-timeout"]);
+      const call = toolOf(SESSION, "call_1");
+      const { thread } = yield* openResumed(
+        [
+          ...promptSeq(),
+          execStart(),
+          ev("session.tool.input.started", { ...call, name: "shell" }),
+          ev("session.tool.called", {
+            ...call,
+            name: "shell",
+            input: { command: "echo FIRST" },
+            executed: false,
+          }),
+          s.asked,
+          ...req(s.method, s.body, "<hang>"),
+          s.confirmed,
+          ev(
+            "session.tool.success",
+            { ...call, content: [{ type: "text", text: "FIRST" }], metadata: {}, executed: true },
+            undefined,
+            2,
+          ),
+          ev("session.execution.succeeded", { sessionID: "ses_unrelated" }, "after-timeout"),
+          execOk(),
+        ],
+        { supervised: true, replayGate: gate },
+      );
+      const turn = yield* thread.startTurn("hi", { runtimePolicy: policy("approval-required") });
+      const request = yield* turn.awaitRequest();
+      const response = yield* turn
+        .respond({ requestId: request.id, ...s.response })
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* TestClock.adjust("11 seconds");
+      gate.release("after-timeout");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.equal((yield* Fiber.join(response))._tag, s.outcome);
+    }),
+  );
 });
