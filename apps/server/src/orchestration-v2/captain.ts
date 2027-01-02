@@ -22,6 +22,7 @@ import {
   sentMessageFromToolItem,
   USER_STATUS_UPDATE_TOOL_NAME,
 } from "@t3tools/shared/toolOutput";
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -110,6 +111,7 @@ export const captainThreadNotice = (
   thread: Pick<OrchestrationV2AppThread, "id" | "title"> & {
     /** Set for a thread in a linked environment. */
     readonly environmentId?: EnvironmentId;
+    readonly workedUntil?: string | null | undefined;
   },
   taken: boolean,
   now: DateTime.Utc,
@@ -126,6 +128,7 @@ export const captainThreadNotice = (
     title: thread.title,
     taken,
     told: command.byCaptain === true,
+    ...(taken || thread.workedUntil === undefined ? {} : { workedUntil: thread.workedUntil }),
   },
 });
 
@@ -422,6 +425,19 @@ export const readRunsForCaptain = Effect.fn("Captain.readRunsForCaptain")(functi
       (a, b) =>
         Number(a.status === "queued") - Number(b.status === "queued") || a.ordinal - b.ordinal,
     );
+});
+
+/** When the thread's last turn ended, unless one runs. Idle compactions are no turn. */
+export const readLastRunEnd = Effect.fn("Captain.readLastRunEnd")(function* (
+  projections: ProjectionStoreV2["Service"],
+  threadId: ThreadId,
+) {
+  const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+    runStatuses: [],
+    includeLatestExecutedRun: true,
+    latestExecutedRunSkipsIdleCompactions: true,
+  });
+  return latestExecutedRun(runs)?.completedAt;
 });
 
 /** False for a thread that already lives inside another thread's view. */
