@@ -112,6 +112,7 @@ export const captainThreadNotice = (
     /** Set for a thread in a linked environment. */
     readonly environmentId?: EnvironmentId;
     readonly workedUntil?: string | null | undefined;
+    readonly droppedResult?: boolean;
   },
   taken: boolean,
   now: DateTime.Utc,
@@ -128,6 +129,7 @@ export const captainThreadNotice = (
     title: thread.title,
     taken,
     told: command.byCaptain === true,
+    ...(!taken && thread.droppedResult ? { droppedResult: true as const } : {}),
     ...(taken || thread.workedUntil === undefined ? {} : { workedUntil: thread.workedUntil }),
   },
 });

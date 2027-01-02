@@ -129,6 +129,25 @@ describe("Spec: what a working captain hears of moved threads", () => {
     ),
   );
 
+  it.effect("undo brings back a finished thread whose result was still queued", () =>
+    story(
+      ...busyCaptain,
+      Story.when(Thread.delegate(captain, "fix the login crash", { as: login })),
+      Story.turnStarts(login),
+      Story.emit(Provider.assistantMessage(login, "Fixed the crash.")),
+      Story.emit(Provider.turnCompleted(login)),
+      Story.call(Provider.steerTurn, { threadId: captain, text: /Fixed the crash/ }),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.when(Thread.removeFromCaptain(login)),
+      ...give(login),
+      ...turnEnds,
+      Story.turnStarts(captain, /assigned these threads[\s\S]*fix the login crash/),
+      Story.emit(sent("told", "The crash is fixed.")),
+      ...turnEnds,
+      ...turnsStarted(2),
+    ),
+  );
+
   const hearsOfLogin = [
     ...give(login),
     Story.turnStarts(captain, /assigned these threads[\s\S]*login/),
