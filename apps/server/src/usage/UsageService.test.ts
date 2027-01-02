@@ -1,6 +1,8 @@
 import * as CodexSampleUsage from "./CodexSampleUsage.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- the suite seeds and grows real
 // transcript trees on disk, outside the service's Effect FileSystem.
+import * as NodeBuffer from "node:buffer";
+import type * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
@@ -64,6 +66,7 @@ import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usa
 import * as UsageService from "./UsageService.ts";
 import { MuseUsageHome } from "@t3tools/provider-muse/server";
 import { SCAN_CACHE_FILE_NAME } from "./usageScanCache.ts";
+import { SCAN_INDEX_FILE_NAME } from "./usageScanIndex.ts";
 
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
@@ -369,6 +372,40 @@ const watchTranscripts = (beforeRead?: (name: string) => Promise<void>) =>
     ({ restore }) => Effect.sync(restore),
   );
 
+const watchSnapshot = (cachePath: string) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const fs: Pick<typeof NodeFS, "openSync" | "closeSync"> = NodeModule.createRequire(
+        import.meta.url,
+      )("node:fs");
+      const { openSync, closeSync } = fs;
+      const active = new Set<number>();
+      const watch = {
+        active,
+        opens: 0,
+        restore: () => {
+          Object.assign(fs, { openSync, closeSync });
+          NodeModule.syncBuiltinESMExports();
+        },
+      };
+      fs.openSync = (path, ...args) => {
+        const fd = openSync(path, ...args);
+        if (path === cachePath) {
+          active.add(fd);
+          watch.opens++;
+        }
+        return fd;
+      };
+      fs.closeSync = (fd) => {
+        closeSync(fd);
+        active.delete(fd);
+      };
+      NodeModule.syncBuiltinESMExports();
+      return watch;
+    }),
+    ({ restore }) => Effect.sync(restore),
+  );
+
 function totalOutputTokens(summary: { buckets: readonly { totals: { outputTokens: number } }[] }) {
   return summary.buckets.reduce((sum, bucket) => sum + bucket.totals.outputTokens, 0);
 }
@@ -499,6 +536,97 @@ const seedCodexHistory = (input: {
         metadata_json: "{}",
         application_event_version: 2,
         payload_json: encodeUnknownJsonString(payload),
+      })}`;
+    }
+  });
+
+/** A finished Grok Build turn with 1M input tokens. */
+const seedCursorTurn = (input: {
+  readonly id: string;
+  readonly sessionId: string;
+  readonly startedAtMs: number;
+  readonly outputTokens: number;
+  readonly instanceId?: string;
+  readonly deleted?: boolean;
+}) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const { id, instanceId = "cursor" } = input;
+    const at = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+    const owner = {
+      thread_id: `thread-${id}`,
+      provider: instanceId,
+      provider_instance_id: instanceId,
+    };
+    const providerThreadId = `provider-thread-${id}`;
+    const run = {
+      id: `run-${id}`,
+      activeAttemptId: `attempt-${id}`,
+      status: "running",
+      modelSelection: { instanceId, model: "grok-4.7" },
+    };
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_threads ${sql.insert({
+      ...owner,
+      provider_thread_id: providerThreadId,
+      driver: "cursor",
+      status: "idle",
+      updated_at: at(input.startedAtMs),
+      payload_json: encodeUnknownJsonString({ nativeThreadRef: { nativeId: input.sessionId } }),
+    })}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_run_attempts ${sql.insert({
+      ...owner,
+      attempt_id: run.activeAttemptId,
+      run_id: run.id,
+      attempt_ordinal: 1,
+      root_node_id: `node-${id}`,
+      provider_thread_id: providerThreadId,
+      status: "completed",
+      payload_json: encodeUnknownJsonString({ nativeThreadId: input.sessionId }),
+    })}`;
+    yield* sql`INSERT INTO orchestration_v2_projection_provider_turns ${sql.insert({
+      provider_turn_id: `turn-${id}`,
+      thread_id: owner.thread_id,
+      provider_thread_id: providerThreadId,
+      node_id: `node-${id}`,
+      run_attempt_id: run.activeAttemptId,
+      ordinal: 1,
+      status: "completed",
+      started_at: at(input.startedAtMs),
+      completed_at: at(input.startedAtMs + 60_000),
+      payload_json: encodeUnknownJsonString({
+        turnTokenUsage: {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 1_000_000,
+          cachedInputTokens: 800_000,
+          cacheCreationTokens: 0,
+          outputTokens: input.outputTokens,
+        },
+      }),
+    })}`;
+    if (input.deleted) {
+      yield* sql`INSERT INTO orchestration_events ${sql.insert({
+        event_id: `event-${id}`,
+        aggregate_kind: "thread",
+        stream_id: owner.thread_id,
+        stream_version: 1,
+        event_type: "run.updated",
+        occurred_at: at(input.startedAtMs),
+        actor_kind: "system",
+        metadata_json: "{}",
+        application_event_version: 2,
+        payload_json: encodeUnknownJsonString(run),
+      })}`;
+    } else {
+      yield* sql`INSERT INTO orchestration_v2_projection_runs ${sql.insert({
+        ...owner,
+        run_id: run.id,
+        ordinal: 1,
+        provider_thread_id: providerThreadId,
+        status: "completed",
+        requested_at: at(input.startedAtMs),
+        payload_json: encodeUnknownJsonString(run),
       })}`;
     }
   });
@@ -1176,14 +1304,44 @@ describe("UsageService", () => {
               },
             },
           }) + "\n";
-        const original = call("a", "parent", "claude-example-7.3");
+        const start = (sessionId: string) =>
+          encodeUnknownJsonString({ type: "session.start", data: { sessionId } }) + "\n";
+        const compaction = (id: string) =>
+          encodeUnknownJsonString({
+            type: "session.compaction_complete",
+            id,
+            timestamp: "2026-08-01T10:16:00Z",
+            data: {
+              model: "summary-model",
+              tokensRemoved: 50000,
+              compactionTokensUsed: {
+                ...(id === "summary" ? { model: "summary-model" } : {}),
+                requestCount: 2,
+                inputTokens: 300000,
+                cacheReadTokens: 30,
+                cacheWriteTokens: 5,
+                outputTokens: 7,
+              },
+            },
+          }) + "\n";
+        const original = call("a", "parent", "claude-example-7.3") + compaction("summary");
         const child = call("b", "child", "unknown-model");
         const fork = NodePath.join(root, "fork", "events.jsonl");
+        // Read before the parent, with no calls of its own.
+        const copy = NodePath.join(root, "a-copy", "events.jsonl");
         yield* Effect.promise(async () => {
           await NodeFSP.mkdir(NodePath.join(root, "parent"), { recursive: true });
           await NodeFSP.mkdir(NodePath.dirname(fork), { recursive: true });
-          await NodeFSP.writeFile(NodePath.join(root, "parent", "events.jsonl"), original + child);
-          await NodeFSP.writeFile(fork, original + child + call("c", "fork", "claude-example-7.3"));
+          await NodeFSP.mkdir(NodePath.dirname(copy), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(root, "parent", "events.jsonl"),
+            start("parent") + original + child,
+          );
+          await NodeFSP.writeFile(copy, start("copy") + original + child);
+          await NodeFSP.writeFile(
+            fork,
+            start("fork") + original + child + call("c", "fork", "claude-example-7.3"),
+          );
           await NodeFSP.writeFile(
             NodePath.join(root, "other.jsonl"),
             call("d", "other", "unexpected"),
@@ -1219,7 +1377,23 @@ describe("UsageService", () => {
           assert.isEmpty(pending.buckets);
           yield* setAccess("allowed");
           const first = yield* read(service);
-          assert.lengthOf(first.buckets, 2);
+          assert.lengthOf(first.buckets, 3);
+          // The parent, its subagent and the fork that made a call.
+          assert.strictEqual(
+            first.sources.find((s) => s.fingerprint.provider === "githubCopilot")?.distinctSessions,
+            3,
+          );
+          const summary = first.buckets.find((b) => b.model === "summary-model");
+          assert.strictEqual(summary?.records, 1);
+          // Two 150k prompts stay below the 200k premium threshold.
+          assert.closeTo(summary?.costUsd ?? NaN, 0.3, 1e-12);
+          assert.deepStrictEqual(summary?.totals, {
+            uncachedInputTokens: 299965,
+            cachedInputTokens: 30,
+            cacheCreationTokens: 5,
+            outputTokens: 7,
+            reasoningTokens: 0,
+          });
           const priced = first.buckets.find((b) => b.model === "claude-example-7.3");
           assert.strictEqual(priced?.provider, "githubCopilot");
           assert.strictEqual(priced?.records, 2);
@@ -1236,9 +1410,11 @@ describe("UsageService", () => {
             1,
           );
           yield* service.awaitPersisted;
-          yield* Effect.promise(() => NodeFSP.appendFile(fork, call("e", "fork", "unknown-model")));
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(fork, call("e", "fork", "unknown-model") + compaction("next")),
+          );
           const restarted = yield* UsageService.make;
-          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 80);
+          assert.strictEqual(totalOutputTokens(yield* read(restarted)), 94);
           yield* restarted.awaitPersisted;
           yield* setAccess("allowed", NodePath.join(home, "other-copilot"));
           const moved = yield* UsageService.make;
@@ -1252,6 +1428,13 @@ describe("UsageService", () => {
               home,
               settings,
               ratesDocument: {
+                "summary-model": {
+                  input_cost_per_token: 1e-6,
+                  cache_read_input_token_cost: 1e-6,
+                  cache_creation_input_token_cost: 1e-6,
+                  output_cost_per_token: 0,
+                  input_cost_per_token_above_200k_tokens: 2e-6,
+                },
                 "claude-example-7-3": {
                   input_cost_per_token: 0.000002,
                   output_cost_per_token: 0.000004,
@@ -1589,6 +1772,111 @@ describe("UsageService", () => {
           ),
         );
       }),
+  );
+
+  it.effect("fills gaps in Cursor account history with recorded turns, counting each once", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const cursor = makeFakeCursor();
+      const layer = (prefix: string) =>
+        layerService({
+          prefix,
+          home,
+          environment: { CURSOR_API_KEY: "test-key" },
+          settings: {
+            providerInstances: {
+              [ProviderInstanceId.make("cursor")]: { driver: ProviderDriverKind.make("cursor") },
+              [ProviderInstanceId.make("cursor-hidden")]: {
+                driver: ProviderDriverKind.make("cursor"),
+                usageAccess: "denied",
+              },
+            },
+          },
+          ratesDocument: {
+            "xai/grok-4.7": {
+              input_cost_per_token: 1e-6,
+              cache_read_input_token_cost: 1e-6,
+              output_cost_per_token: 0,
+              input_cost_per_token_above_200k_tokens: 2e-6,
+            },
+          },
+        });
+      const read = { ...WINDOW, awaitRefresh: true };
+      const reported = { timestampMs: CURSOR_NOW - HOUR_MS / 2 + 2_000, outputTokens: 20 };
+
+      const stale = yield* Effect.gen(function* () {
+        const sessionId = "conversation-1";
+        yield* seedCursorTurn({
+          id: "old",
+          sessionId,
+          startedAtMs: CURSOR_NOW - 30 * HOUR_MS,
+          outputTokens: 10,
+          deleted: true,
+        });
+        yield* seedCursorTurn({
+          id: "new",
+          sessionId,
+          startedAtMs: CURSOR_NOW - HOUR_MS / 2,
+          outputTokens: 20,
+        });
+        yield* seedCursorTurn({
+          id: "next",
+          sessionId,
+          startedAtMs: CURSOR_NOW - HOUR_MS / 2 + 3 * 60_000,
+          outputTokens: 40,
+        });
+        yield* seedCursorTurn({
+          id: "hidden",
+          sessionId: "conversation-2",
+          startedAtMs: CURSOR_NOW - 2 * HOUR_MS,
+          outputTokens: 500,
+          instanceId: "cursor-hidden",
+        });
+        const service = yield* makeWithCursor(cursor.read);
+        const empty = yield* service.readSummary(read);
+        assert.deepStrictEqual(
+          empty.buckets.map(({ model, totals }) => [model, totals.outputTokens]),
+          [
+            ["grok-4.7", 10],
+            ["grok-4.7", 60],
+          ],
+        );
+        // A turn sums many requests, so its total does not reach the long-context rate.
+        assert.closeTo(empty.buckets[0]!.costUsd, 1, 1e-9);
+        assert.strictEqual(empty.buckets[0]!.t3CostUsd, 1);
+
+        // The event replaces only its own turn, not the one that followed two minutes later.
+        cursor.state.events = [reported];
+        yield* TestClock.adjust(Duration.minutes(2));
+        const filled = yield* service.readSummary(read);
+        assert.strictEqual(totalOutputTokens(filled), 70);
+        assert.strictEqual(
+          filled.sources.reduce((sum, source) => sum + source.distinctSessions, 0),
+          1,
+        );
+        return empty;
+      }).pipe(Effect.provide(layer("cursor-turns-a")));
+
+      // Another machine already read the events for both newer turns.
+      cursor.state.events = [
+        reported,
+        { timestampMs: reported.timestampMs + 3 * 60_000, outputTokens: 40 },
+      ];
+      const fresh = yield* Effect.gen(function* () {
+        const service = yield* makeWithCursor(cursor.read);
+        return yield* service.readSummary(read);
+      }).pipe(Effect.provide(layer("cursor-turns-b")));
+      const merged = mergeUsage(
+        [
+          { environmentId: EnvironmentId.make("a"), label: "a", summary: stale },
+          { environmentId: EnvironmentId.make("b"), label: "b", summary: fresh },
+        ],
+        fresh.contractVersion,
+      );
+      assert.strictEqual(merged.outputTokens, 70);
+      assert.strictEqual(merged.sessions, 1);
+    }),
   );
 
   it.effect("reads the Cursor account of an API key or T3 sign-in instead of a CLI login", () =>
@@ -3225,11 +3513,194 @@ describe("UsageService", () => {
         }
         yield* Effect.forEach(paths, (file) => Effect.promise(() => NodeFSP.rm(file)));
         const restored = yield* UsageService.make;
-        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(WINDOW)), 20);
+        const index = NodePath.join(stateDir, SCAN_INDEX_FILE_NAME);
+        const scans: Tracer.NativeSpan[] = [];
+        const tracer = Tracer.make({
+          span: (options) => {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "UsageService.scanSummary") scans.push(span);
+            return span;
+          },
+        });
+        const summary = yield* restored.readSummary(WINDOW).pipe(Effect.withTracer(tracer));
+        assert.strictEqual(totalOutputTokens(summary), 20);
+        // Only the two files in .changes need pricing again.
+        assert.strictEqual(scans.at(-1)?.attributes.get("usage.rollups_built"), 2);
+        const snapshot = yield* watchSnapshot(cachePath);
+        assert.strictEqual(totalOutputTokens(yield* restored.readSummary(HOURLY)), 20);
+        assert.strictEqual(snapshot.opens, 1);
+        assert.strictEqual(snapshot.active.size, 0);
+
+        // An indexed request was copied with a larger total. It now needs cross-file dedupe.
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(15, 5)));
+        const copied = yield* restored.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(copied), 24);
         yield* restored.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        const restarted = yield* UsageService.make;
+        assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, copied.buckets);
+        yield* restarted.awaitPersisted;
+
+        // A truncated index must leave even deleted transcripts available and the base intact.
+        yield* Effect.promise(() => NodeFSP.truncate(index, 64));
+        const fs = yield* FileSystem.FileSystem;
+        let fail = true;
+        const fallback = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            rename: (from, to) => {
+              if (to === cachePath && (fail || snapshot.active.size))
+                return Effect.die("snapshot locked");
+              return fs.rename(from, to);
+            },
+          }),
+        );
+        assert.deepStrictEqual((yield* fallback.readSummary(WINDOW)).buckets, copied.buckets);
+
+        // A full save replaces the snapshot while the old offsets are still in use.
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            Array.from({ length: 24 }, (_, i) => claudeLine(i + 30, 1)).join(""),
+          ),
+        );
+        assert.strictEqual(totalOutputTokens(yield* fallback.readSummary(WINDOW)), 44);
+        yield* fallback.awaitPersisted;
+        assert.strictEqual(snapshot.active.size, 0);
+        yield* Effect.promise(() => checkScanDelta(cachePath, base));
+        assert.strictEqual((yield* Effect.promise(() => NodeFSP.stat(index))).size, 64);
+        fail = false;
+        const opens = snapshot.opens;
+        yield* fallback.awaitPersisted;
+        assert.strictEqual(snapshot.opens - opens, 1);
+        assert.strictEqual(snapshot.active.size, 0);
+        assert.strictEqual(totalOutputTokens(yield* fallback.readSummary(HOURLY)), 44);
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+        const replaced = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* replaced.readSummary(WINDOW)), 44);
+        yield* replaced.awaitPersisted;
       }).pipe(
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-incremental", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("deduplicates a copied request after a failed snapshot read", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const service = yield* UsageService.make;
+        const original = claudeLine(1, 1);
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, original));
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(transcript));
+
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 1);
+        yield* restarted.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(`${transcript}-copy.jsonl`, original + claudeLine(2, 37));
+          await NodeFSP.rename(cachePath, `${cachePath}.away`);
+        });
+        const failed = yield* Effect.exit(restarted.readSummary(WINDOW));
+        assert.ok(Exit.isFailure(failed));
+        assert.match(String(failed.cause), /ENOENT/);
+        yield* Effect.promise(() => NodeFSP.rename(`${cachePath}.away`, cachePath));
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 38);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-retry-copy", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("accepts a touched snapshot but rejects a new snapshot ID", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const next = `${transcript}-next.jsonl`;
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const cachePath = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+        const service = yield* UsageService.make;
+        const early = claudeLine(1, 3).replace("10:00:00", "09:30:00");
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, early + claudeLine(3, 4)));
+        yield* service.readSummary(WINDOW);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(transcript);
+          await NodeFSP.utimes(cachePath, 1, 1);
+        });
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(HOURLY)), 7);
+        // The saved UTC total spans midnight in Honolulu.
+        const local = yield* service.readSummary({ ...WINDOW, timeZone: "Pacific/Honolulu" });
+        assert.deepStrictEqual(
+          local.buckets.map((bucket) => [bucket.day, bucket.totals.outputTokens]),
+          [
+            ["2026-07-31", 3],
+            ["2026-08-01", 4],
+          ],
+        );
+        yield* Effect.promise(() => NodeFSP.writeFile(next, claudeLine(2, 5)));
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 12);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(() => NodeFSP.rm(next));
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(HOURLY)), 12);
+        yield* restarted.awaitPersisted;
+        yield* Effect.promise(async () => {
+          const snapshot = await NodeFSP.readFile(cachePath, "utf8");
+          const other = snapshot.replace(
+            /"baseId":"[^"]+"/,
+            '"baseId":"00000000-0000-0000-0000-000000000000"',
+          );
+          assert.strictEqual(other.length, snapshot.length);
+          await NodeFSP.writeFile(`${cachePath}.new`, other);
+          await NodeFSP.rename(`${cachePath}.new`, cachePath);
+        });
+        const rejected = yield* Effect.exit(restarted.readSummary(HOURLY));
+        assert.ok(Exit.isFailure(rejected));
+        assert.match(String(rejected.cause), /Usage snapshot changed/);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-touched-snapshot", home, settings })),
+      );
+    }),
+  );
+
+  it.effect("loads a saved scan larger than the maximum string length", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 7)));
+      yield* Effect.gen(function* () {
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const service = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 7);
+        yield* service.awaitPersisted;
+        yield* Effect.promise(async () => {
+          // Trailing whitespace keeps the document valid JSON.
+          const padding = Buffer.alloc(64 * 1024 * 1024, " ");
+          const cache = await NodeFSP.open(NodePath.join(stateDir, SCAN_CACHE_FILE_NAME), "a");
+          try {
+            for (let size = 0; size <= NodeBuffer.constants.MAX_STRING_LENGTH;) {
+              size += (await cache.write(padding)).bytesWritten;
+            }
+          } finally {
+            await cache.close();
+          }
+          // Only the saved scan still holds this usage.
+          await NodeFSP.rm(transcript);
+        });
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(totalOutputTokens(yield* restarted.readSummary(WINDOW)), 7);
+        yield* restarted.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-large-cache", home, settings })),
       );
     }),
   );
@@ -3387,6 +3858,27 @@ describe("UsageService", () => {
                 await NodeFSP.writeFile(path, text);
               }
             });
+          } else {
+            // A stop halfway through the first load must leave every older file for the next start.
+            const fileSystem = yield* FileSystem.FileSystem;
+            const older = yield* cacheFiles;
+            const held = yield* Deferred.make<void>();
+            const stopped = yield* UsageService.make.pipe(
+              Effect.provideService(FileSystem.FileSystem, {
+                ...fileSystem,
+                stat: (path) =>
+                  path.endsWith("usage-scan-cache-v22.json.changes")
+                    ? Deferred.succeed(held, undefined).pipe(Effect.andThen(Effect.never))
+                    : fileSystem.stat(path),
+              }),
+            );
+            const read = yield* Effect.forkChild(stopped.readSummary(WINDOW));
+            yield* Deferred.await(held);
+            yield* stopped.awaitPersisted;
+            assert.lengthOf(older, 6);
+            assert.deepStrictEqual(yield* cacheFiles, older);
+            assert.isFalse(yield* fileSystem.exists(cachePath));
+            yield* Fiber.interrupt(read);
           }
 
           const merged = yield* UsageService.make;
@@ -3512,7 +4004,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect("keeps daily rollups when a rates refresh returns the same prices", () =>
+  it.effect("keeps daily rollups when a rates refresh only changes an unused price", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-08-02T00:00:00Z"));
       const { transcript, settings, home } = yield* setup;
@@ -3522,10 +4014,10 @@ describe("UsageService", () => {
       );
       const fable = { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 };
       const other = { input_cost_per_token: 1e-6, output_cost_per_token: 2e-6 };
-      // Same prices in a different key order, then a real price change.
+      // Only the unused price changes first, then the price for this file.
       const documents = [
         { "claude-fable-5": fable, "other-model": other },
-        { "other-model": other, "claude-fable-5": fable },
+        { "other-model": { ...other, output_cost_per_token: 3e-6 }, "claude-fable-5": fable },
         { "claude-fable-5": { ...fable, output_cost_per_token: 1e-4 }, "other-model": other },
       ];
       let fetchCount = 0;
@@ -4252,6 +4744,36 @@ describe("UsageService", () => {
           Effect.provide(layerService({ prefix: "usage-service-revision-test", home, settings })),
         );
       }),
+  );
+
+  it.effect("re-reads a same-size replacement transcript that keeps its mtime", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-08-02T15:00:00Z"));
+      const { transcript, home, settings } = yield* setup;
+      yield* Effect.promise(() => seedOldTranscript(transcript, 1, 5));
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(first), 5);
+        yield* service.awaitPersisted;
+
+        const restarted = yield* UsageService.make;
+        const conditional = { ...WINDOW, ifRevision: first.revision };
+        assert.strictEqual((yield* restarted.readSummary(conditional)).notModified, true);
+
+        yield* Effect.promise(async () => {
+          const next = `${transcript}.next`;
+          await seedOldTranscript(next, 1, 9);
+          await NodeFSP.rename(next, transcript);
+        });
+        const replaced = yield* restarted.readSummary(conditional);
+        assert.isUndefined(replaced.notModified);
+        assert.strictEqual(totalOutputTokens(replaced), 9);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layerService({ prefix: "usage-same-size-replacement", home, settings })),
+      );
+    }),
   );
 
   it.effect("counts a Pi session as T3 Code's by its stored file, for Pi's records only", () =>

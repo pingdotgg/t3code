@@ -64,6 +64,9 @@ export const FeedbackSubmitResult = Schema.Struct({
 export const FEEDBACK_AWAITING_APPROVAL_NOTE =
   "The user sees this report in a card and chooses there whether to send it and whether to include the conversation. Nothing is sent until they do, and you will not learn their choice. Do not wait for it or send it another way. Call again only if the user asks to change it; that shows a new card.";
 
+/** Telemetry can resume before the user answers, so this does not promise either outcome. */
+export const FEEDBACK_AWAITING_APPROVAL_TELEMETRY_OFF_NOTE = `${FEEDBACK_AWAITING_APPROVAL_NOTE} Telemetry is off or paused right now. If it still is when they choose Send, the report stays on this machine and does not reach the T3 team.`;
+
 /** What `t3_feedback` answers for a requested report: shown to the user, not yet sent. */
 export const FeedbackAwaitingApproval = Schema.Struct({
   status: Schema.Literal("awaiting_approval"),
@@ -93,6 +96,9 @@ export const MAX_REPORTS_OUTSIDE_TURNS_PER_HOUR = 10;
 // One machine sends a problem (a subject and the failed call it follows) once in this long, so a
 // day's reports of a problem count machines. Repeats are kept here and not sent.
 export const REPEAT_REPORT_WINDOW_HOURS = 24;
+
+// Storing a report deletes those older than this. Must stay above the windows the limits read.
+export const REPORT_RETENTION_DAYS = 90;
 
 export class FeedbackLimitError extends Schema.TaggedError<FeedbackLimitError>()(
   "FeedbackLimitError",

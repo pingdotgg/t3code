@@ -1215,6 +1215,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
   // Each update lands in its own directory. Best effort: what stays is checked again on the next
   // start or update.
   const pruneNow = Effect.gen(function* () {
+    if (!(yield* fs.exists(activePath))) return;
     const superseded = yield* supersededReleases;
     const withInstallLock = (
       use: (remove: ReturnType<typeof removeSuperseded>) => Effect.Effect<void>,
@@ -1420,6 +1421,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           ),
           Stream.run(fs.sink(archivePath, { flag: resumed ? "a" : "w", mode: 0o600 })),
         );
+        yield* SubscriptionRef.update(state, (current) => ({
+          ...current,
+          downloadedBytes,
+          totalBytes: totalBytes ?? downloadedBytes,
+        }));
       });
       // A dropped connection resumes right away while bytes keep arriving; attempts
       // that make no progress back off and give up after DOWNLOAD_STALLED_RETRIES.
@@ -1874,6 +1880,9 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                       }
                     : {}),
                   phase: cancelled ? "cancelled" : "failed",
+                  canRemove: yield* holdsManagedRuntime.pipe(
+                    Effect.orElseSucceed(() => value.canRemove),
+                  ),
                   message: cancelled
                     ? "Installation cancelled. The previous runtime is unchanged."
                     : Option.isSome(error)

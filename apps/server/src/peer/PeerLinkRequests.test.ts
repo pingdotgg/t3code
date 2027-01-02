@@ -435,6 +435,21 @@ const withBoth = <A, E, R>(body: (a: Laptop, b: ServedPeer) => Effect.Effect<A, 
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest));
 
+it.effect("a link request skips finished runs when finding the active run", () =>
+  Effect.gen(function* () {
+    const a = yield* makeLaptop;
+    yield* seedThread(a);
+    // The request would fail if it tried to decode this finished run.
+    yield* a.sql`INSERT INTO orchestration_v2_projection_runs
+      (run_id, thread_id, ordinal, provider, status, requested_at, payload_json)
+      VALUES ('run:finished', ${threadId}, 0, 'codex', 'completed', '2026-01-01T00:00:00Z', '{}')`;
+
+    const asked = yield* a.call({});
+    expect(errorOf(asked)).toBeUndefined();
+    expect(asked.structuredContent).toMatchObject({ status: "pending" });
+  }),
+);
+
 it.effect("a link answer holds only the follow-up that requested it", () =>
   Effect.gen(function* () {
     const a = yield* makeLaptop;

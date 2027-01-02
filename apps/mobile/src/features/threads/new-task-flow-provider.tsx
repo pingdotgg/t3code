@@ -26,7 +26,7 @@ import { isTriagePrompt, replaceTriagePlaybookLink } from "@t3tools/shared/triag
 import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 
-import { useProjects, useServerConfigs, useThreadShells } from "../../state/entities";
+import { useProjects, useServerConfigs } from "../../state/entities";
 import type { TurnCommandMetadata } from "../../lib/commandMetadata";
 import type { DraftComposerAttachment } from "../../lib/composerImages";
 import type { ModelOption, ProviderGroup } from "../../lib/modelOptions";
@@ -84,12 +84,6 @@ import {
 import { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { readRefExists, type VcsRef } from "@t3tools/client-runtime/state/vcs";
 import {
-  buildHomeProjectScopes,
-  sortHomeProjectScopes,
-  type HomeProjectScope,
-} from "../home/homeThreadList";
-import { useMobileProjectGroupingSettings } from "../../state/project-grouping";
-import {
   resolveNewTaskDraftWorkspace,
   resolveNewTaskBranchWorktreePath,
   resolveNewTaskLocalWorkspaceSelection,
@@ -111,6 +105,7 @@ import {
   type RouteDraftResolution,
   updateNewTaskFlowState,
 } from "./new-task-flow-state";
+import { useLaunchFresh } from "../../state/launch-fresh";
 import { usePrepareTriage } from "../triage/usePrepareTriage";
 import { useEnvironmentProjectsLoading } from "./use-environment-projects-loading";
 import { useWorktreeRepositoryChoices } from "../../state/use-worktree-repository-choices";
@@ -146,7 +141,6 @@ export function branchBadgeLabel(
 
 type NewTaskFlowContextValue = {
   readonly activeNewTask: { readonly pendingKey: string | null } | null;
-  readonly projectScopes: ReadonlyArray<HomeProjectScope>;
   readonly selectedEnvironmentId: EnvironmentId | null;
   readonly selectedProjectKey: string | null;
   readonly selectedModelKey: string | null;
@@ -255,23 +249,7 @@ export function NewTaskFlowProvider(
 ) {
   const projects = useProjects();
   const messages = useMessages();
-  const threads = useThreadShells();
   const { savedConnectionsById } = useSavedRemoteConnections();
-  const groupingSettings = useMobileProjectGroupingSettings();
-
-  const projectScopes = sortHomeProjectScopes({
-    scopes: buildHomeProjectScopes(
-      {
-        projects,
-        environmentId: null,
-        projectGroupingMode: groupingSettings.sidebarProjectGroupingMode,
-      },
-      messages,
-    ),
-    threads,
-    pendingTasks: [],
-    projectSortOrder: "updated_at",
-  });
 
   const flowKey = props.flowKey ?? INACTIVE_FLOW_KEY;
   const storedFlowState = useAtomValue(newTaskFlowStateAtom(flowKey));
@@ -350,14 +328,18 @@ export function NewTaskFlowProvider(
   // its removed one, has no project: the fallback could send it somewhere else.
   const routeDraftAwaitsProject =
     routeDraftResolution.kind === "pending" || routeDraftResolution.kind === "pickProject";
-  const selectedProject = routeDraftAwaitsProject
-    ? null
-    : (stampedProject ??
-      projectsForEnvironment.find(
-        (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
-      ) ??
-      projectsForEnvironment[0] ??
-      null);
+  // Without a draft route nothing shows the fallback, so a launch does not load its branches yet.
+  const noDraft = props.flowKey === undefined;
+  const launchWaits = !useLaunchFresh(noDraft);
+  const selectedProject =
+    routeDraftAwaitsProject || launchWaits
+      ? null
+      : (stampedProject ??
+        projectsForEnvironment.find(
+          (project) => scopedProjectKey(project.environmentId, project.id) === selectedProjectKey,
+        ) ??
+        projectsForEnvironment[0] ??
+        null);
 
   const linkedEnvironments = useLinkedEnvironments(selectedProject?.environmentId ?? null);
   const storedStickyModelSelection = useStickyComposerModelSelection();
@@ -896,6 +878,9 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
+        ...(draft.captain && selectedEnvironmentServerConfig?.settings.captainsEnabled
+          ? { captain: true }
+          : {}),
         ...(draft.group ? { group: draft.group } : {}),
       },
       sourceDraftKey: selectedProjectDraftKey,
@@ -992,7 +977,6 @@ export function NewTaskFlowProvider(
 
   const value = {
     activeNewTask,
-    projectScopes,
     selectedEnvironmentId,
     selectedProjectKey,
     selectedModelKey,

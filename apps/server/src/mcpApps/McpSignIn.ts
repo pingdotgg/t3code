@@ -193,9 +193,11 @@ const make = Effect.gen(function* () {
     if (Option.isNone(gateway) || Option.isNone(oauth) || gatewayDenial !== undefined) {
       return undefined;
     }
-    const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-      "providerThreads",
-    ]);
+    const projection = yield* threadManagement.getThreadRecords(
+      input.threadId,
+      ["providerThreads"],
+      { providerThreadIds: [input.providerThreadId] },
+    );
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
@@ -235,9 +237,11 @@ const make = Effect.gen(function* () {
    */
   const reopenThroughGateway = Effect.fn("McpSignIn.reopenThroughGateway")(
     function* (input: ProviderMcpSignInStartInput) {
-      const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-        "providerThreads",
-      ]);
+      const projection = yield* threadManagement.getThreadRecords(
+        input.threadId,
+        ["providerThreads"],
+        { providerThreadIds: [input.providerThreadId] },
+      );
       const providerSessionId = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       )?.providerSessionId;
@@ -252,10 +256,16 @@ const make = Effect.gen(function* () {
         if (others.length > 0) return true;
         const records = yield* projections.getThreadRecords(
           input.threadId,
-          ["runtimeRequests", "providerThreads"],
-          { runtimeRequestStatuses: ["pending"] },
+          ["runs", "runtimeRequests", "providerThreads"],
+          {
+            runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+            runtimeRequestStatuses: ["pending"],
+          },
         );
         return (
+          // A turn still starting on the session has not marked it busy yet. One that opens the
+          // session after this read replaces its live entry, so the release checks again.
+          records.runs.length > 0 ||
           records.runtimeRequests.some(
             (request) =>
               request.responseCapability.type === "live" &&
@@ -299,9 +309,11 @@ const make = Effect.gen(function* () {
     fail(server, "The agent session has ended. Send a message, then sign in again.");
 
   const resolve = Effect.fn("McpSignIn.resolve")(function* (input: ProviderMcpSignInStartInput) {
-    const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-      "providerThreads",
-    ]);
+    const projection = yield* threadManagement.getThreadRecords(
+      input.threadId,
+      ["providerThreads"],
+      { providerThreadIds: [input.providerThreadId] },
+    );
     const providerThread = projection.providerThreads.find(
       (candidate) => candidate.id === input.providerThreadId,
     );
@@ -374,9 +386,11 @@ const make = Effect.gen(function* () {
   const routeCurrent = Effect.fn("McpSignIn.routeCurrent")(
     function* (input: ProviderMcpSignInStartInput) {
       if (Option.isNone(gateway) || Option.isNone(settings)) return false;
-      const projection = yield* threadManagement.getThreadRecords(input.threadId, [
-        "providerThreads",
-      ]);
+      const projection = yield* threadManagement.getThreadRecords(
+        input.threadId,
+        ["providerThreads"],
+        { providerThreadIds: [input.providerThreadId] },
+      );
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
       );

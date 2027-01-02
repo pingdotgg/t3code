@@ -1,3 +1,4 @@
+import * as ProgressBuffer from "./ProgressBuffer.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
@@ -836,8 +837,12 @@ export const make = Effect.gen(function* () {
           ),
         );
         captureReleases = captures && holdEnds && isSettledRun(latestRun);
+        // The next start skips a continuation while the thread is snoozed, which would strand a hold.
+        const snoozed =
+          projection.thread.snoozedUntil != null &&
+          DateTime.isGreaterThan(projection.thread.snoozedUntil, now);
         stepWaits =
-          captureReleases || (continues && continueAfterRestart)
+          captureReleases || (continues && continueAfterRestart && !snoozed)
             ? []
             : stepWaits.filter((run) => run.queueHeld !== true || holdEnds);
       }
@@ -1458,7 +1463,7 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-        retiredEffects = result.cancelledEffectCount;
+        retiredEffects = result.cancelledEffectIds.length;
       }
       return {
         terminalizedRuns: runs.length,
@@ -1474,6 +1479,12 @@ export const make = Effect.gen(function* () {
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
+    if (trigger === "shutdown")
+      yield* ProgressBuffer.flush(sql).pipe(
+        Effect.mapError(
+          (cause) => new ProviderRuntimeRecoveryError({ operation: "read-projections", cause }),
+        ),
+      );
     if (trigger === "startup" && Option.isSome(launches)) {
       // Check the current allowance before resending a parked child on this instance.
       const now = yield* DateTime.now;
@@ -1608,6 +1619,11 @@ export const make = Effect.gen(function* () {
   });
 
   const prepareForShutdown = Effect.gen(function* () {
+    yield* ProgressBuffer.flush(sql).pipe(
+      Effect.catch((cause) =>
+        Effect.logError("Could not save progress before shutdown recovery", cause),
+      ),
+    );
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     if (!enabled) return;
     const enabledProjects = Object.entries(enabled.projectSettingsOverrides)
@@ -1633,8 +1649,10 @@ export const make = Effect.gen(function* () {
               .continueThreadsAfterServerUpdate
           )
             return;
+          const recovered = yield* rewindUnacceptedRuns(projection);
           const run = restartContinuationRun(
-            yield* rewindUnacceptedRuns(projection),
+            // The snooze can end before the next start, which checks it again.
+            { ...recovered, thread: { ...recovered.thread, snoozedUntil: null } },
             yield* DateTime.now,
           );
           if (!run) return;
