@@ -512,21 +512,25 @@ export async function loadCursorPluginSkillNamer() {
   };
 }
 
-/** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
-export function hasCursorSkillMention(prompt: string): boolean {
-  return matchSkillMentions(prompt).length > 0;
+/** Skills the user named, as a `$name` chip or Cursor's own `/name`, in prompt order. */
+export function cursorInvokedSkillNames(prompt: string): ReadonlySet<string> {
+  // Read chips before rewriting: **$review** becomes **/review**, where the slash
+  // no longer follows whitespace. Don't relax slash matching and pick up ~/review.
+  const mentions = matchSkillMentions(prompt);
+  for (const match of prompt.matchAll(SLASH_SKILL_PATTERN)) {
+    const name = match[1]!;
+    const end = match.index + match[0].length;
+    mentions.push({ name, start: end - name.length - 1, end });
+  }
+  return new Set(mentions.sort((a, b) => a.start - b.start).map(({ name }) => name));
 }
 
+/** Cursor invokes Agent Skills with `/name`; T3 composers insert `$name`. */
 export function rewriteCursorSkillMentions(
   prompt: string,
   skillNames: ReadonlySet<string>,
 ): string {
   return replaceSkillMentions(prompt, (name) => (skillNames.has(name) ? `/${name}` : undefined));
-}
-
-/** Names invoked as `/name`, the form Cursor uses and `rewriteCursorSkillMentions` produces. */
-export function cursorSlashSkillNames(prompt: string): ReadonlySet<string> {
-  return new Set(Array.from(prompt.matchAll(SLASH_SKILL_PATTERN), (match) => match[1] ?? ""));
 }
 
 /** Carry the body only for skills the SDK omits from the model's catalog. */

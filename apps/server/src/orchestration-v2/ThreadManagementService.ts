@@ -1,3 +1,4 @@
+import * as Deferred from "effect/Deferred";
 import {
   CommandId,
   MessageId,
@@ -2194,11 +2195,10 @@ const make = Effect.gen(function* () {
     // Closing now would cancel a restart's rerun of an earlier run's work, which the wait skips.
     if (yield* orchestrator.restartContinuationPending(run))
       yield* orchestrator.awaitRestartContinuation(run);
-    const afterSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     // A message steered into this run and read after the request supersedes it.
     const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
       turnItemRunIds: [run.id],
-      turnItemTypes: ["user_message", "run_interrupt_request"],
+      turnItemTypes: ["user_message"],
     });
     if (
       turnItems.some(
@@ -2304,21 +2304,43 @@ const make = Effect.gen(function* () {
     });
     // Work that ends by itself can still owe a follow-up turn, which archiving now would drop.
     // Stop drops those, so only after it does an ended item leave nothing to wait for.
-    let stopRequested = turnItems.some((item) => item.type === "run_interrupt_request");
-    yield* Stream.fromEffect(tryAction).pipe(
-      Stream.concat(
-        orchestrator.streamStoredEventsFrom({ threadId: input.threadId, afterSequence }).pipe(
-          Stream.filter(({ event }) => {
-            if (event.type === "run.updated") return true;
-            if (event.type === "provider-thread.updated")
-              return input.action === "archive" || stopRequested;
-            if (event.type !== "turn-item.updated") return false;
-            if (event.payload.type === "run_interrupt_request") return (stopRequested = true);
-            return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
-          }),
-          Stream.mapEffect(() => tryAction),
-        ),
-      ),
+    let stopRequested = false;
+    const ready = yield* Deferred.make<void>();
+    // A busy thread may evict every event from the ring during the initial state read.
+    const changes = orchestrator
+      .streamStoredEventsFrom({
+        threadId: input.threadId,
+        liveOnly: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
+      })
+      .pipe(
+        Stream.filter(({ event }) => {
+          if (event.type === "run.updated") return true;
+          if (event.type === "provider-thread.updated")
+            return input.action === "archive" || stopRequested;
+          if (event.type !== "turn-item.updated") return false;
+          if (event.payload.type === "run_interrupt_request") return (stopRequested = true);
+          return stopRequested && turnItemUpdateCanEndBackgroundWork(event.payload);
+        }),
+        Stream.map(() => tryAction),
+      );
+    const firstTry = Effect.gen(function* () {
+      if (yield* tryAction) return true;
+      // The subscription misses a Stop sent before it.
+      const { turnItems: stops } = yield* getProjectThreadRecords(input, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["run_interrupt_request"],
+        turnItemStatuses: ["completed"],
+      });
+      if (stops.length === 0) return false;
+      stopRequested = true;
+      // Work that ended before the line above was not watched for.
+      return yield* tryAction;
+    });
+    yield* Stream.merge(
+      Stream.fromEffect(Deferred.await(ready).pipe(Effect.as(firstTry))),
+      changes,
+    ).pipe(
+      Stream.mapEffect((attempt) => attempt),
       Stream.filter((done) => done),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(AFTER_RUN_WAIT_MS)),
