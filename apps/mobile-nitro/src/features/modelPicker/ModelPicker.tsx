@@ -9,6 +9,11 @@ import {
   selectableProviderOptionChoices,
 } from "@t3tools/client-runtime/model-traits";
 import { textGenerationConfig } from "@t3tools/client-runtime/settings-models";
+import {
+  createModelFavoriteWrites,
+  favoriteModelPatch,
+  shownModelFavorites,
+} from "@t3tools/client-runtime/provider-models";
 import { pinnedQueuedEditModel } from "@t3tools/client-runtime/queued-run-edit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
@@ -25,11 +30,7 @@ import {
   normalizeSelectionOptions,
 } from "@t3tools/shared/model";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
-import {
-  modelFavoriteChanges,
-  resolveModelFavoriteSlug,
-  resolveModelPreferences,
-} from "@t3tools/shared/serverSettings";
+import { resolveModelFavoriteSlug, resolveModelPreferences } from "@t3tools/shared/serverSettings";
 import { T3UIKit } from "app-t3uikit";
 import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
@@ -42,6 +43,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
 import { Platform } from "nitro-ui-core";
 import {
@@ -816,7 +818,12 @@ function ModelPickerContent() {
   const current = draftTarget ? draftCurrent : threadPicks.current;
   const runtimeMode = draftTarget ? draftTarget.runtimeMode : threadPicks.runtimeMode;
 
-  const favorites = resolveModelPreferences(config?.settings ?? DEFAULT_SERVER_SETTINGS).favorites;
+  const [favoriteWrites] = useState(createModelFavoriteWrites);
+  const favorites = shownModelFavorites(
+    useSyncExternalStore(favoriteWrites.subscribe, favoriteWrites.read),
+    target?.environmentId ?? null,
+    config?.settings ?? DEFAULT_SERVER_SETTINGS,
+  );
   const providers = config?.providers ?? [];
   // A favorite saved under an alias sits on its catalog row.
   const favoriteKeys = new Set(
@@ -928,21 +935,33 @@ function ModelPickerContent() {
       toggleFavorite: (option) => {
         const settings = config?.settings;
         if (target === null || !settings) return;
+        const { environmentId } = target;
+        // Read now, not at render: a second tap can come before the first one shows.
+        const shown = shownModelFavorites(favoriteWrites.read(), environmentId, settings);
+        const row = { provider: option.selection.instanceId, model: option.selection.model };
+        const patch = favoriteModelPatch(
+          settings,
+          providers,
+          resolveModelPreferences(settings).favorites,
+          row.provider,
+          row.model,
+          !shown.some(
+            (favorite) =>
+              favorite.provider === row.provider &&
+              resolveModelFavoriteSlug(providers, favorite) === row.model,
+          ),
+        );
+        const settle = favoriteWrites.add(environmentId, patch, settings);
         void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
-          environmentId: target.environmentId,
-          input: {
-            patch: {
-              setModelFavorites: modelFavoriteChanges(
-                providers,
-                favorites,
-                { provider: option.selection.instanceId, model: option.selection.model },
-                !favoriteKeys.has(option.key),
-              ),
-              // A first write claims the list, as apps/mobile's migration does.
-              ...(settings.favorites === null ? { migrateModelPreferences: { favorites } } : {}),
-            },
-          },
-        });
+          environmentId,
+          input: { patch },
+        }).then((result) =>
+          settle(
+            result._tag === "Success"
+              ? appAtomRegistry.get(serverEnvironment.settingsValueAtom(environmentId))
+              : null,
+          ),
+        );
       },
       setOption: (id, value) => {
         if (selection) applySelection(withOption(current, selection, id, value));

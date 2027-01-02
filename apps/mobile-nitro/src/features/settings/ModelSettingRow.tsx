@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  pendingModelWritesAtom,
+  withPendingModelWrites,
+} from "@t3tools/client-runtime/settings-save-queue";
+import {
   describeModelSetting,
   type ModelSettingKey,
   offersPickedModel,
@@ -33,7 +37,7 @@ const providersAtom = Atom.family((environmentIds: string) =>
   ).pipe(Atom.withLabel(`nitro:settings-providers:${environmentIds}`)),
 );
 
-/** The model saved on every target, opening the picker. */
+/** The current model for the selected targets, opening the picker. */
 export function ModelSettingRow(props: {
   readonly icon: string;
   readonly setting: ModelSettingKey;
@@ -43,7 +47,8 @@ export function ModelSettingRow(props: {
   readonly onChange: (patch: ServerSettingsPatch, keeps?: KeepsSetting) => void;
 }) {
   const m = useMessages();
-  const { setting, targets } = props;
+  const { setting } = props;
+  const targets = withPendingModelWrites(props.targets, useAtomValue(pendingModelWritesAtom));
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );

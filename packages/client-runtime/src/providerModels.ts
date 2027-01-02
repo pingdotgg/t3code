@@ -1,3 +1,4 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { isManagedSettingPath, type ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
 import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProvider, ServerProviderModel } from "@t3tools/contracts/server";
@@ -263,6 +264,64 @@ export const settleModelWrite = (
   writes.flatMap((write) =>
     write.patch !== patch ? [write] : saved === null ? [] : [{ patch, saved }],
   );
+
+interface ModelFavoriteWrite extends ModelPreferenceWrite {
+  readonly environmentId: EnvironmentId;
+}
+
+/**
+ * A model picker's own star changes. Each shows at once and until the environment's settings
+ * report it, and one that fails is taken back. Nothing is sent again after a lost connection:
+ * the saved list shows instead.
+ */
+export function createModelFavoriteWrites() {
+  let writes: ReadonlyArray<ModelFavoriteWrite> = [];
+  const listeners = new Set<() => void>();
+  const set = (next: ReadonlyArray<ModelFavoriteWrite>) => {
+    writes = next;
+    for (const listener of listeners) listener();
+  };
+  return {
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    read: () => writes,
+    /** Shows `patch`. Call the result with the settings its reply found, or null when it failed. */
+    add: (environmentId: EnvironmentId, patch: ServerSettingsPatch, settings: SavedModelLists) => {
+      const write: ModelFavoriteWrite = { environmentId, patch, saved: null };
+      const kept = writes.filter(
+        (other) =>
+          other.environmentId !== environmentId ||
+          outstandingModelWrites([other], settings).length > 0,
+      );
+      set([...kept, write]);
+      return (saved: SavedModelLists | null) =>
+        set(
+          writes.flatMap((other) =>
+            other !== write ? [other] : saved === null ? [] : [{ ...write, saved }],
+          ),
+        );
+    },
+  };
+}
+
+/** The saved favorites with the picker's changes that `settings` don't show yet. */
+export function shownModelFavorites(
+  writes: ReadonlyArray<ModelFavoriteWrite>,
+  environmentId: EnvironmentId | null,
+  settings: ServerSettings,
+  legacy: Partial<ModelPreferences> = {},
+): ModelPreferences["favorites"] {
+  const own = outstandingModelWrites(
+    writes.filter((write) => write.environmentId === environmentId),
+    settings,
+  );
+  return resolveModelPreferences(
+    own.reduce((applied, { patch }) => applyServerSettingsPatch(applied, patch), settings),
+    legacy,
+  ).favorites;
+}
 
 export interface ProviderModelsInput {
   readonly description: ProviderInstanceDescription;

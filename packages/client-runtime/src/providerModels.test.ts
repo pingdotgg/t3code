@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ServerProviderModel } from "@t3tools/contracts/server";
 import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
@@ -6,6 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   bulkHideModels,
+  createModelFavoriteWrites,
   foldProviderModels,
   forgetModelPatch,
   hideModelsPatch,
@@ -13,6 +15,7 @@ import {
   moveProviderModel,
   outstandingModelWrites,
   settleModelWrite,
+  shownModelFavorites,
 } from "./providerModels.ts";
 
 const model = (slug: string, isCustom = false): ServerProviderModel => ({
@@ -93,6 +96,30 @@ describe("provider models", () => {
     const answered = settleModelWrite(sent, patch, settings);
     expect(outstandingModelWrites(answered, settings)).toBe(answered);
     expect(outstandingModelWrites(answered, applyServerSettingsPatch(settings, patch))).toEqual([]);
+  });
+
+  it("shows a picker's stars at once and ends on the saved list when a save is lost", () => {
+    const [environmentId, otherId] = [EnvironmentId.make("one"), EnvironmentId.make("two")];
+    const provider = ProviderInstanceId.make("codex");
+    const star = (favorite: boolean) => ({
+      setModelFavorites: [{ provider, model: "a", favorite }],
+    });
+    const writes = createModelFavoriteWrites();
+    const shown = (settings: typeof saved, id = environmentId) =>
+      shownModelFavorites(writes.read(), id, settings).map((favorite) => favorite.model);
+    const saved = { ...DEFAULT_SERVER_SETTINGS, favorites: [] };
+
+    const starred = writes.add(environmentId, star(true), saved);
+    expect(shown(saved)).toEqual(["a"]);
+    expect(shown(saved, otherId)).toEqual([]);
+    const unstarred = writes.add(environmentId, star(false), saved);
+    expect(shown(saved)).toEqual([]);
+    starred(saved);
+    // The connection drops under the second tap. It is not sent again: the first one shows.
+    unstarred(null);
+    expect(shown(saved)).toEqual(["a"]);
+    // Whatever the settings report next wins, here another client's removal.
+    expect(shown({ ...saved, favorites: [] })).toEqual([]);
   });
 
   it("keeps the other favorites a device saved when a custom model is removed first", () => {
