@@ -916,8 +916,16 @@ wait_for_new_server() {
   wait_ready "@@T3_READY_TIMEOUT_MS@@" && return 0
   server_migrating && wait_ready "@@T3_MIGRATION_GRACE_MS@@"
 }
-# An older client replacing a same-or-newer server would run below the database's migrations.
+# Pairing and other desktops also write the runner, so a matching runner does not
+# prove a published server is current. Starting the runner to compare versions is
+# slow, so look for this exact version first. Never downgrade: an older server
+# would run below the database's migrations.
 keeps_running_server() {
+  if [ "$T3_ARCHIVE_MODE" = "1" ] && [ "$DEFAULT_RUNTIME_PID" = "$REMOTE_PID" ]; then
+    grep -Fq '"serverVersion":"@@T3_ARCHIVE_VERSION@@"' "$DEFAULT_RUNTIME_FILE" 2>/dev/null && return 0
+  elif [ "$RUNNER_CHANGED" -eq 0 ]; then
+    return 0
+  fi
   [ "$T3_ARCHIVE_MODE" = "1" ] &&
     "$RUNNER_FILE" __ssh-helper keep-server "$DEFAULT_RUNTIME_FILE" "$REMOTE_PID" >/dev/null 2>&1
 }
@@ -1122,7 +1130,7 @@ return 1
 # adopted server may be one this desktop started under another key. Ownership
 # then moves here, leaving one managed record, so updates keep replacing it.
 # Another desktop's server stays external. Only this first adoption runs
-# before the replace decision, which the previous key's runner settles.
+# before the replace decision, so compare against the previous key's runner.
 if adopt_default_server && [ -n "$ADOPTED_PID" ] && [ -n "$LAUNCHER_ID" ]; then
   for SIBLING_DIR in "$DEFAULT_SERVER_HOME"/ssh-launch/*; do
     [ "$SIBLING_DIR" != "$STATE_DIR" ] && [ "$(cat "$SIBLING_DIR/managed" 2>/dev/null || true)" = "managed" ] || continue
@@ -1157,8 +1165,8 @@ if [ "$REMOTE_MANAGED" = "external" ]; then
   fi
 elif [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"; then
   # Reconnect owns the local tunnel, not the lifetime of an already running
-  # server. A changed runner is the update path and replaces an older server.
-  if [ "$RUNNER_CHANGED" -eq 1 ] && [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
+  # server. Only this desktop's own outdated server is replaced.
+  if [ "$FOREIGN_LAUNCHER" -eq 0 ] && ! keeps_running_server; then
     kill "$REMOTE_PID" 2>/dev/null || true
     wait_for_pid_exit "$REMOTE_PID"
     REMOTE_PID=""
@@ -1453,6 +1461,7 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     T3_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
     T3_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
+    T3_ARCHIVE_VERSION: input?.archiveVersion?.trim() ?? "",
     T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),
