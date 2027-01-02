@@ -108,15 +108,33 @@ it("keeps a queued pick when a queued run ahead selects another model", () => {
   );
 });
 
-it("collects only queued runs when checking models ahead", () => {
+it("collects only queued runs with a pinned model when checking models ahead", () => {
   const queued = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
   const running = { instanceId: ProviderInstanceId.make("claude"), model: "claude-sonnet" };
 
   expect(
-    queuedRunModelSelections([
-      { status: "completed", modelSelection: running },
-      { status: "running", modelSelection: running },
-      { status: "queued", modelSelection: queued },
-    ]),
-  ).toEqual([queued]);
+    queuedRunModelSelections(
+      [
+        { status: "completed", userMessageId: "completed", modelSelection: running },
+        { status: "running", userMessageId: "running", modelSelection: running },
+        { status: "queued", userMessageId: "pinned", modelSelection: queued },
+        { status: "queued", userMessageId: "follows", modelSelection: running },
+        { status: "queued", userMessageId: "delegated", modelSelection: running },
+        { status: "queued", userMessageId: "monitor", modelSelection: running },
+        { status: "queued", userMessageId: "buffered", modelSelection: queued },
+      ],
+      [
+        { id: "pinned" },
+        { id: "follows", followsThreadSelection: true },
+        { id: "delegated", delegatedCompletion: {} },
+        { id: "monitor", notification: { source: { kind: "monitor" } } },
+        {
+          id: "buffered",
+          createdBy: "agent",
+          creationSource: "provider",
+          notification: { source: { kind: "monitor" } },
+        },
+      ],
+    ),
+  ).toEqual([queued, queued]);
 });

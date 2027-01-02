@@ -455,7 +455,7 @@ export function sendMessage(
   const modelSelection = composerModelSelectionOverride(
     pick,
     thread.projection.thread.modelSelection,
-    queuedRunModelSelections(thread.projection.runs),
+    queuedRunModelSelections(thread.projection.runs, thread.projection.messages),
   );
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
   // Queued, since steering a running turn with a compaction is rejected.

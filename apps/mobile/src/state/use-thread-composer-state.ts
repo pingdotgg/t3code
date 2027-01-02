@@ -996,7 +996,10 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const queuedModelSelections = [
-      ...queuedRunModelSelections(selectedThreadProjection?.projection.runs ?? []),
+      ...queuedRunModelSelections(
+        selectedThreadProjection?.projection.runs ?? [],
+        selectedThreadProjection?.projection.messages ?? [],
+      ),
       ...selectedThreadQueuedMessages.flatMap((queuedMessage) =>
         queuedMessage.modelSelection === undefined ? [] : [queuedMessage.modelSelection],
       ),

@@ -3825,7 +3825,10 @@ export default function ChatView(props: ChatViewProps) {
     activeThread,
     activeThreadKey,
     activeThreadBranch,
-    activeThreadQueuedModelSelections: queuedRunModelSelections(serverProjection?.runs ?? []),
+    activeThreadQueuedModelSelections: queuedRunModelSelections(
+      serverProjection?.runs ?? [],
+      serverProjection?.messages ?? [],
+    ),
     activeProject,
     activeProjectIsScratch,
     activeProjectDefaultModelSelection,

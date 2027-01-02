@@ -19,11 +19,45 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
 
-/** A queued run can move the thread to its model before a turn queued behind it starts. */
+type QueuedRunSelection = {
+  readonly status: string;
+  readonly userMessageId: string;
+  readonly modelSelection: ModelSelection;
+};
+
+type QueuedRunMessage = {
+  readonly id: string;
+  readonly createdBy?: string | undefined;
+  readonly creationSource?: string | undefined;
+  readonly notification?: { readonly source: { readonly kind: string } } | null | undefined;
+  readonly delegatedCompletion?: unknown;
+  readonly followsThreadSelection?: true | undefined;
+};
+
+function followsThreadSelectionMessage(message: QueuedRunMessage | undefined): boolean {
+  if (message === undefined) return false;
+  const bufferedProviderNotification =
+    message.createdBy === "agent" &&
+    message.creationSource === "provider" &&
+    message.notification != null &&
+    message.delegatedCompletion === undefined;
+  return (
+    message.delegatedCompletion !== undefined ||
+    message.followsThreadSelection === true ||
+    (message.notification?.source.kind === "monitor" && !bufferedProviderNotification)
+  );
+}
+
+/** Models queued runs ahead pin. Thread-following runs use the thread's model when they start. */
 export function queuedRunModelSelections(
-  runs: ReadonlyArray<{ readonly status: string; readonly modelSelection: ModelSelection }>,
+  runs: ReadonlyArray<QueuedRunSelection>,
+  messages: ReadonlyArray<QueuedRunMessage>,
 ): ReadonlyArray<ModelSelection> {
-  return runs.flatMap((run) => (run.status === "queued" ? [run.modelSelection] : []));
+  return runs.flatMap((run) => {
+    if (run.status !== "queued") return [];
+    const message = messages.find((candidate) => candidate.id === run.userMessageId);
+    return followsThreadSelectionMessage(message) ? [] : [run.modelSelection];
+  });
 }
 
 /**
