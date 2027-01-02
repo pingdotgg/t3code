@@ -101,7 +101,6 @@ import {
   codexMcpToolApprovalKey,
   CodexSettings,
 } from "@t3tools/contracts/settings";
-import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { userTextOfExpandedCitations } from "@t3tools/shared/assistantCitations";
 import { matchSkillMentions, SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { trackAgentProcess, AgentScope } from "@t3tools/shared/AgentScope";
@@ -5192,7 +5191,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (attachmentPath === null) {
             return yield* toProtocolError(`Invalid attachment id '${attachment.id}'`);
           }
-          const bytes = yield* fileSystem.readFile(attachmentPath).pipe(
+          yield* fileSystem.open(attachmentPath).pipe(
+            Effect.scoped,
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterProtocolError({
@@ -5203,10 +5203,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 }),
             ),
           );
-          return {
-            type: "image" as const,
-            url: `data:${imageMimeTypeFromBytes(bytes) ?? attachment.mimeType};base64,${Buffer.from(bytes).toString("base64")}`,
-          } satisfies CodexSchema.V2UserInput;
+          return { type: "localImage", path: attachmentPath } satisfies CodexSchema.V2UserInput;
         });
 
         const codexEncodedAudioBudget = 50 * 1024 * 1024;
