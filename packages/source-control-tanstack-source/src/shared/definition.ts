@@ -142,6 +142,7 @@ export const definition = defineSourceControl({
   },
   repositoryPathHint: "owner/repo",
   publicHost: TANSTACK_SOURCE_HOST,
+  readsPublicHostWithoutCheckout: true,
   publishDescription: TANSTACK_SOURCE_HOST,
   publishHost: () => TANSTACK_SOURCE_HOST,
   newRepositoryOwner: (account) => ({ owner: account }),

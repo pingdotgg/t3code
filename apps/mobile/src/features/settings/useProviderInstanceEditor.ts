@@ -52,7 +52,7 @@ export function useProviderInstanceEditor(
   const gt = useGT();
   const m = useMessages();
   const { environmentId } = environment;
-  const { settings } = environment.serverConfig;
+  const { settings, managedPolicy } = environment.serverConfig;
   const providers =
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? NO_PROVIDERS;
   const mutate = useAtomCommand(serverEnvironment.mutateProviderInstance, COMMAND_OPTIONS);
@@ -102,6 +102,7 @@ export function useProviderInstanceEditor(
       async () => {
         const { patch, providerInstanceMutation } = planProviderInstanceUpdate({
           settings,
+          managedPolicy,
           providers,
           instanceId,
           previous: row.explicitInstance ?? { driver: row.driver },

@@ -54,7 +54,11 @@ const withFakeSystemd = <A, E>(
     readonly oomdKills: Set<string>;
     readonly stateDir: string;
     readonly cgroupRoot: string;
-    readonly memory: { total: number; swapKb: number };
+    readonly memory: { total: number; freeSwapKb: number };
+    /** Runs inside each successful set-property on the shared slice, before it takes effect. */
+    readonly onSetLimits: { current: Effect.Effect<void> };
+    /** A second server of the same user. */
+    readonly startAnother: Effect.Effect<Effect.Success<typeof make>>;
   }) => Effect.Effect<A, E>,
   // A user manager older than systemd 253 rejects OOMPolicy on scopes.
   {
@@ -89,7 +93,9 @@ const withFakeSystemd = <A, E>(
     const timingOutVerbs = new Set<string>();
     let bodyDone = false;
     const oomdKills = new Set<string>();
-    const memory = { total: 16 * GiB, swapKb: 2 * 1024 ** 2 };
+    let memoryHighDropIn = "";
+    const onSetLimits = { current: Effect.void };
+    const memory = { total: 16 * GiB, freeSwapKb: 2 * 1024 ** 2 };
     const output = (stdout: string, code = 0): ProcessRunner.ProcessRunOutput => ({
       stdout,
       stderr: "",
@@ -118,6 +124,10 @@ const withFakeSystemd = <A, E>(
           if (failingVerbs.has(verb!)) return output("", 1);
           if (verb?.startsWith("--user-unit=")) {
             return output(oomdKills.has(verb.slice("--user-unit=".length)) ? "killed\n" : "");
+          }
+          if (verb === "set-property" && args[3] === "app-t3code-agents.slice") {
+            yield* onSetLimits.current;
+            memoryHighDropIn = `[Slice]\n${args[4]}\n`;
           }
           if (verb === "reset-failed" && manager === "--user") units.delete(unit);
           if (verb !== "show") return output("");
@@ -159,7 +169,10 @@ const withFakeSystemd = <A, E>(
         readFileString: (path) =>
           Effect.sync(() => {
             if (path === "/proc/meminfo") {
-              return `MemTotal:       16384 kB\nSwapTotal:      ${memory.swapKb} kB\n`;
+              return `MemTotal:       16384 kB\nSwapTotal:      2097152 kB\nSwapFree:       ${memory.freeSwapKb} kB\n`;
+            }
+            if (path.endsWith("/app-t3code-agents.slice.d/50-MemoryHigh.conf")) {
+              return memoryHighDropIn;
             }
             const target = path.replace("/sys/fs/cgroup", cgroupRoot);
             return NodeFS.existsSync(target) ? NodeFS.readFileSync(target, "utf8") : "";
@@ -169,6 +182,9 @@ const withFakeSystemd = <A, E>(
         writeFileString: (path, data, options) =>
           fileSystem.writeFileString(path.replace("/sys/fs/cgroup", cgroupRoot), data, options),
       }),
+    );
+    const startAnother = acquire.pipe(
+      Effect.provideContext(yield* Effect.context<Effect.Services<typeof acquire>>()),
     );
     const running = acquire.pipe(
       Effect.flatMap((scope) =>
@@ -184,6 +200,8 @@ const withFakeSystemd = <A, E>(
           stateDir,
           cgroupRoot,
           memory,
+          onSetLimits,
+          startAnother,
         }),
       ),
       // The layer closes after the test clock has stopped advancing.
@@ -497,7 +515,7 @@ describe("AgentScope service", () => {
   );
 
   it.effect("follows a live memory or swap change at the next launch", () =>
-    withFakeSystemd(({ scope, calls, failingVerbs, memory }) =>
+    withFakeSystemd(({ scope, calls, failingVerbs, memory, onSetLimits }) =>
       Effect.gen(function* () {
         const launch = scope.wrap({ command: "agent", args: [], name: "t", threadId: "a" });
         const memoryLimits = () =>
@@ -526,10 +544,58 @@ describe("AgentScope service", () => {
           grown,
         ]);
 
-        // Without swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
-        memory.swapKb = 0;
+        // Without free swap, MemoryHigh only throttles; MemoryMax must OOM-kill the runaway.
+        memory.freeSwapKb = 124;
         yield* launch;
         expect(memoryLimits().at(-1)).toEqual(["MemoryHigh=infinity", `MemoryMax=${18 * GiB}`]);
+
+        memory.freeSwapKb = 1024 ** 2;
+        yield* launch;
+        expect(memoryLimits().at(-1)).toEqual(grown);
+
+        // A launch under the old MemoryMax could be OOM-killed, so it waits for the new one.
+        const entered = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        onSetLimits.current = Deferred.succeed(entered, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
+        memory.total = 30 * GiB;
+        const waiting = yield* Effect.forkChild(launch);
+        yield* Deferred.await(entered);
+        yield* Effect.yieldNow;
+        expect(waiting.pollUnsafe()).toBeUndefined();
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(waiting);
+      }),
+    ),
+  );
+
+  it.effect("corrects a limit another server set on the shared slice", () =>
+    withFakeSystemd(({ scope, calls, memory, startAnother }) =>
+      Effect.gen(function* () {
+        const launch = { command: "agent", args: [], name: "t", threadId: "a" };
+        const lastHigh = () =>
+          calls
+            .findLast(
+              ([, verb, , slice]) => verb === "set-property" && slice === "app-t3code-agents.slice",
+            )
+            ?.at(4);
+        const other = yield* startAnother;
+        yield* other.wrap(launch);
+
+        memory.freeSwapKb = 0;
+        yield* scope.wrap(launch);
+        expect(lastHigh()).toBe("MemoryHigh=infinity");
+
+        // The other server saw free swap before and sees it again now.
+        memory.freeSwapKb = 1024 ** 2;
+        yield* other.wrap(launch);
+        expect(lastHigh()).toBe(`MemoryHigh=${10 * GiB}`);
+
+        // This server last saw full swap and sees it again now.
+        memory.freeSwapKb = 0;
+        yield* scope.wrap(launch);
+        expect(lastHigh()).toBe("MemoryHigh=infinity");
       }),
     ),
   );
