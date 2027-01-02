@@ -81,6 +81,9 @@ describe("DesktopEnvironment", () => {
       const bare = yield* makeEnvironment({}, { T3CODE_HOME: "~" });
       const relative = yield* makeEnvironment({}, { T3CODE_HOME: "./work-profile" });
       const expectedRelative = relative.path.resolve("./work-profile");
+      const trailingSpace = yield* makeEnvironment({}, { T3CODE_HOME: "/work/profile /" });
+      const relativeTrailingSpace = yield* makeEnvironment({}, { T3CODE_HOME: "./work-profile /" });
+      const expectedRelativeTrailingSpace = `${relativeTrailingSpace.path.resolve("./work-profile /")}${relativeTrailingSpace.path.sep}`;
 
       assert.equal(nested.stateDir, "/Users/alice/t3-data/userdata");
       assert.equal(bare.stateDir, "/Users/alice/userdata");
@@ -89,6 +92,18 @@ describe("DesktopEnvironment", () => {
       assert.equal(relative.baseDir, expectedRelative);
       assert.equal(relative.stateDir, relative.path.join(expectedRelative, "userdata"));
       assert.deepEqual(relative.configuredT3Home, Option.some(expectedRelative));
+      assert.equal(trailingSpace.baseDir, "/work/profile /");
+      assert.equal(trailingSpace.stateDir, "/work/profile /userdata");
+      assert.deepEqual(trailingSpace.configuredT3Home, Option.some("/work/profile /"));
+      assert.equal(relativeTrailingSpace.baseDir, expectedRelativeTrailingSpace);
+      assert.equal(
+        relativeTrailingSpace.stateDir,
+        relativeTrailingSpace.path.join(expectedRelativeTrailingSpace, "userdata"),
+      );
+      assert.deepEqual(
+        relativeTrailingSpace.configuredT3Home,
+        Option.some(expectedRelativeTrailingSpace),
+      );
     }),
   );
 

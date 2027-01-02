@@ -27,7 +27,10 @@ export function resolveDesktopBaseDir(input: {
       : baseDir.startsWith("~/") || baseDir.startsWith("~\\")
         ? input.joinPath(input.homeDirectory, baseDir.slice(2))
         : baseDir;
-  return input.resolvePath(expanded);
+  const resolved = input.resolvePath(expanded);
+  // Keep a trailing separator when the directory name ends in whitespace so the server's trim() preserves it.
+  if (resolved.trimEnd() === resolved) return resolved;
+  return `${resolved}${input.joinPath("a", "b").slice(1, -1)}`;
 }
 
 export function resolveDesktopStateDir(input: {
