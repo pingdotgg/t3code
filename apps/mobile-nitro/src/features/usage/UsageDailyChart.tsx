@@ -1,5 +1,4 @@
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
-import { flattenThemeColor } from "@t3tools/shared/mobileTheme";
 import { useMemo } from "react";
 
 import { useTheme } from "../../ui/theme.ts";
@@ -41,7 +40,7 @@ export function UsageDailyChart(props: UsageDailyChartProps) {
   return (
     <UsageChartView
       dataJson={dataJson}
-      ruleColor={flattenThemeColor(theme.muted, theme.screen)}
+      ruleColor={theme.muted}
       onSelectIndex={(index) => props.onSelectIndex?.(index >= 0 ? index : null)}
       layout={{ height: props.height, width: "100%" }}
     />
