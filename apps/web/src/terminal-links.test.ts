@@ -71,6 +71,18 @@ describe("extractTerminalLinks", () => {
       String.raw`C:\My App\a.ts:3 bad`,
       [String.raw`C:\My App\a.ts:3`, String.raw`C:\My`, String.raw`App\a.ts:3`],
     ],
+    [
+      String.raw`C:\OneDrive - Company\a.ts:3 bad`,
+      [
+        String.raw`C:\OneDrive - Company\a.ts:3`,
+        String.raw`C:\OneDrive`,
+        String.raw`Company\a.ts:3`,
+      ],
+    ],
+    [
+      "/build - done (/My App/a.ts:3)",
+      ["/build - done (/My App/a.ts:3", "/My App/a.ts:3", "/build", "/My", "App/a.ts:3"],
+    ],
     ["cp /bin/foo src/b.ts", ["/bin/foo src/b.ts", "/bin/foo", "src/b.ts"]],
   ])("offers the spaced path in %j before the paths inside it", (line, paths) => {
     expect(extractTerminalLinks(line).map((link) => link.text)).toEqual(paths);
