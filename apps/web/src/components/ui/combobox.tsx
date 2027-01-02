@@ -370,6 +370,8 @@ function useComboboxFilter(
   };
 }
 
+const useComboboxFilteredItems = ComboboxPrimitive.useFilteredItems;
+
 export {
   Combobox,
   ComboboxInput,
@@ -383,4 +385,5 @@ export {
   ComboboxClear,
   ComboboxStatus,
   useComboboxFilter,
+  useComboboxFilteredItems,
 };

@@ -181,6 +181,7 @@ export const make = Effect.gen(function* () {
 
     if (linux !== null) {
       restoreAccessibilityBridgeAfterReady();
+      Electron.app.commandLine.appendSwitch("enable-speech-dispatcher");
       if (x11UrlLaunch) completeX11StartupOnFirstShow();
       if (linux.passwordStore !== null && linuxPasswordStoreCommandLine === null) {
         Electron.app.commandLine.appendSwitch("password-store", linux.passwordStore);
