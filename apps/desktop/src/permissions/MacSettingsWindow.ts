@@ -13,6 +13,7 @@ const SettingsWindow = Schema.NullOr(
     width: Schema.Finite,
     height: Schema.Finite,
     frontmost: Schema.Boolean,
+    dialogOpen: Schema.Boolean,
   }),
 );
 export type SettingsWindow = typeof SettingsWindow.Type;

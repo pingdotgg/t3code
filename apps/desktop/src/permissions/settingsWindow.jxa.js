@@ -21,6 +21,8 @@ function run() {
       if (list) {
         $.CFMakeCollectable(list);
         const count = $.CFArrayGetCount(list);
+        // The list runs front to back, so Settings windows before the last large one are its dialogs.
+        let windowInFront = false;
         for (let i = 0; i < count; i++) {
           const w = ObjC.castRefToObject($.CFArrayGetValueAtIndex(list, i));
           if (
@@ -29,6 +31,8 @@ function run() {
           )
             continue;
           const b = ObjC.deepUnwrap(w.objectForKey("kCGWindowBounds"));
+          const dialogOpen = windowInFront;
+          windowInFront = true;
           if (b.Width < 500 || b.Height < 350) continue;
           result = {
             x: b.X,
@@ -36,8 +40,8 @@ function run() {
             width: b.Width,
             height: b.Height,
             frontmost: !front.isNil() && front.processIdentifier === pid,
+            dialogOpen,
           };
-          break;
         }
       }
     }
