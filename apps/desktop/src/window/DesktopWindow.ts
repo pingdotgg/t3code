@@ -58,7 +58,7 @@ import { linuxTrayHostAvailable } from "./LinuxTrayHost.ts";
 import { watchMacKeyHold } from "./MacKeyHold.ts";
 import { makeStrayMacMouseMoveCheck } from "./StrayMacMouseMove.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
-import { copyContextMenuImage } from "./ContextMenuImage.ts";
+import { copyContextMenuImage, supersedeContextMenuImageCopy } from "./ContextMenuImage.ts";
 import { installMainWindowRemoteRequestHeaderPolicy } from "./RemoteRequestHeaders.ts";
 import { resolveSpellCheckerLanguages } from "./SpellCheckerLanguages.ts";
 import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
@@ -877,12 +877,17 @@ export const make = Effect.gen(function* () {
           menuTemplate.push({ type: "separator" });
         }
 
+        const copyText = (text: string) => {
+          supersedeContextMenuImageCopy();
+          void runPromise(electronShell.copyText(text));
+        };
+
         if (Option.isSome(ElectronShell.parseSafeExternalUrl(params.linkURL))) {
           menuTemplate.push(
             {
               label: m(msg("Copy Link")),
               click: () => {
-                void runPromise(electronShell.copyText(params.linkURL));
+                copyText(params.linkURL);
               },
             },
             { type: "separator" },
@@ -895,7 +900,7 @@ export const make = Effect.gen(function* () {
             {
               label: m(msg("Copy Email Address")),
               click: () => {
-                void runPromise(electronShell.copyText(mailtoAddress.value));
+                copyText(mailtoAddress.value);
               },
             },
             { type: "separator" },
