@@ -779,8 +779,9 @@ describe("V2 thread find", () => {
       const projection = yield* setup;
       yield* putItems([
         item("split", 1, "**Web**Socket and `re`connect"),
-        item("linked", 2, "[pre](https://example.com)fix, na&iuml;ve", "user_message"),
-        item("accents", 3, "Nai\u0308ve in `src/file.ts:12`"),
+        item("linked", 2, "**[pre](https://example.com)**_fix_", "user_message"),
+        item("entity", 3, "na&iuml;ve"),
+        item("accents", 4, "Nai\u0308ve in `src/file.ts:12`"),
       ]);
       const find = (query: string) =>
         projection

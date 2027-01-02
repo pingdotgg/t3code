@@ -382,7 +382,7 @@ function markdownThreadFindText(
 // Markup that joins words the source keeps apart (`foo[bar](url)`, `<b>`, a path chip after a
 // letter) or stands for other text (entities, percent escapes, footnote numbers, citations).
 const SOURCE_HIDES_TEXT =
-  /[\p{L}\p{N}](?:!?\[|<|`[^`\s]*\/)|[)>\]][\p{L}\p{N}]|&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:/iu;
+  /[\p{L}\p{N}][*_~]*(?:!?\[|<|`+[^`\s]*\/)|[)>\]][*_~`]*[\p{L}\p{N}]|&(?:#|[a-z])|%[0-9a-f]{2}|\[\^|t3-citation:/iu;
 const foldMarks = (text: string) =>
   foldThreadSearchCase(text.normalize("NFD")).replace(/\p{M}+/gu, "");
 // Joined, so dropped markup between two parts of a word (`**foo**bar`) cannot split it.
