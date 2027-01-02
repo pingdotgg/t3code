@@ -6,6 +6,7 @@ import { SettingsIcon } from "lucide-react";
 
 import { useClientSettings } from "../hooks/useSettings";
 import { shortcutContextForCommand } from "../keybindings";
+import { closeMobileSidebar } from "../mobileSidebar";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
 import {
@@ -58,6 +59,7 @@ export function useCommandPaletteSettingsItems(
       : {}),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {
+      closeMobileSidebar();
       await navigate({
         to: item.to,
         hash: item.targetId ?? item.id,

@@ -10,6 +10,8 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NodeEvents from "node:events";
 import { vi } from "vite-plus/test";
 
+import * as HostProcess from "@t3tools/shared/HostProcess";
+
 import * as DesktopBrowserHost from "./DesktopBrowserHost.ts";
 
 const decodeEvent = Schema.decodeUnknownSync(Schema.fromJsonString(DesktopBrowserEvent));
@@ -120,6 +122,8 @@ const makeDebuggee = (
   });
   let destroyed = false;
   let nativeCaptures = 0;
+  let frameProds = 0;
+  let frameProd: (() => void) | null = null;
   let reloads = 0;
   const webContents = Object.assign(new NodeEvents.EventEmitter(), {
     reload: () => {
@@ -130,6 +134,13 @@ const makeDebuggee = (
       if (options.capturesStall?.()) return new Promise(() => {});
       if (options.drawsOnlyWhenCaptured?.()) pending.splice(0).forEach((resolve) => resolve());
       return Promise.resolve({});
+    },
+    beginFrameSubscription: (onFrame: () => void) => {
+      frameProds += 1;
+      frameProd = onFrame;
+    },
+    endFrameSubscription: () => {
+      frameProd = null;
     },
     getURL: () => "http://localhost/",
     getTitle: () => "Page",
@@ -175,6 +186,12 @@ const makeDebuggee = (
     focusEmulation,
     focusEmulationCalls,
     nativeCaptures: () => nativeCaptures,
+    /** Frame subscriptions begun, which ask for a frame without capturing. */
+    frameProds: () => frameProds,
+    /** Whether a frame subscription is still open. */
+    frameProdOpen: () => frameProd !== null,
+    /** The guest draws the frame an open subscription asked for. */
+    drawFrame: () => frameProd?.(),
     nextSend: () => new Promise<void>((resolve) => sendWaiters.push(resolve)),
     release: () => pending.splice(0).forEach((resolve) => resolve()),
     releaseFirst: () => pending.shift()?.(),
@@ -652,6 +669,59 @@ describe("DesktopBrowserHost", () => {
       debuggee.releaseFirst();
       expect(yield* Queue.take(reattached)).toBe(7);
     }).pipe(Effect.scoped),
+  );
+
+  // regression: #71558 each prod's capture took and freed the desktop's screensaver inhibitor
+  it.effect(
+    "prods a Linux guest with a capture only where that frees the wake lock or keeps it",
+    () =>
+      Effect.gen(function* () {
+        const host = yield* makeDrawnHost;
+        const debuggee = makeDebuggee();
+        host.attach(key, debuggee.tab);
+        const replies = yield* watchReplies(host);
+
+        // Emulated focus may hold the lock, whoever made it; the first prod's capture frees it.
+        yield* command(host, 1, "Runtime.evaluate");
+        yield* settle;
+        yield* TestClock.adjust("250 millis");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([1, 0]);
+        yield* TestClock.adjust("500 millis");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([1, 1]);
+        // One subscription serves the prods until its frame comes.
+        yield* TestClock.adjust("1 second");
+        expect(debuggee.frameProds()).toBe(1);
+        debuggee.drawFrame();
+        yield* settle;
+        expect(debuggee.frameProdOpen()).toBe(false);
+        yield* TestClock.adjust("2 seconds");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([1, 2]);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(1);
+        expect(debuggee.frameProdOpen()).toBe(false);
+
+        // Chromium holds the lock for a pending screenshot, so a capture changes nothing.
+        yield* command(host, 2, "Page.captureScreenshot");
+        yield* settle;
+        yield* TestClock.adjust("250 millis");
+        expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([2, 2]);
+        debuggee.releaseFirst();
+        expect(yield* Queue.take(replies)).toBe(2);
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"), Effect.scoped),
+  );
+
+  it.effect("prods a guest with captures alone off Linux", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      yield* watchReplies(host);
+
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("750 millis");
+      expect([debuggee.nativeCaptures(), debuggee.frameProds()]).toEqual([2, 0]);
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
   );
 
   // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days

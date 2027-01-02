@@ -1237,6 +1237,21 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
       }),
     );
 
+    it.effect("rejects a repository without a number instead of using the branch PR", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          thread: branchThread,
+          pullRequests: {
+            detail: () => Effect.succeed(detail),
+            activity: () => Effect.succeed(activity),
+          },
+        });
+        expect(
+          yield* harness.call("pull_request_read", { repository: "acme/docs" }).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "PullRequestNumberRequiredError" });
+      }),
+    );
+
     it.effect("pages a long conversation and the PR list through the cursors they return", () =>
       Effect.gen(function* () {
         const comment = (body: string): PullRequestThreadComment => ({

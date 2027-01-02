@@ -308,14 +308,17 @@ function scheduleSave() {
   }, SAVE_DELAY_MS);
 }
 
-/** Writes a pending save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
+/**
+ * Writes a pending save now, before the OS can suspend the app ahead of its timer; resolves whether
+ * the drafts are on disk.
+ */
+export function flushComposerDrafts(): Promise<boolean> {
   if (timer !== undefined || retryNeeded) {
     clearTimeout(timer);
     timer = undefined;
     save();
   }
-  return writes;
+  return writes.then(() => !retryNeeded);
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
@@ -489,6 +492,19 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => putAhead(draft, text, records));
+}
+
+const composerReturnsFamily = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+
+/** Counts the messages the outbox gave back to a thread, so its open composer shows them. */
+export function composerReturnsAtom(key: string) {
+  return composerReturnsFamily(key);
+}
+
+/** {@linkcode restoreComposerDraft} for a sender outside the composer, which may be open. */
+export function returnToComposer(...[key, ...message]: Parameters<typeof restoreComposerDraft>) {
+  restoreComposerDraft(key, ...message);
+  appAtomRegistry.update(composerReturnsFamily(key), (count) => count + 1);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));

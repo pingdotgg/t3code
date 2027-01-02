@@ -176,7 +176,7 @@ export const ProviderAdapterEvent = Schema.Union([
     sessionScoped: Schema.optional(Schema.Boolean),
     retainedNativeTurnIds: Schema.optional(Schema.Array(Schema.String)),
   }),
-  /** The agent changed its model or options itself: a refusal fallback, or leaving plan mode. */
+  /** The agent runs another model or options than picked: a refusal, or leaving plan mode. */
   Schema.Struct({
     type: Schema.Literal("thread_model_selection.updated"),
     driver: ProviderDriverKind,
@@ -184,6 +184,8 @@ export const ProviderAdapterEvent = Schema.Union([
     instanceId: ProviderInstanceId,
     /** Applies only where the thread still holds `from`, so newer user picks win. */
     modelChange: Schema.optional(Schema.Struct({ from: Schema.String, to: Schema.String })),
+    /** The model that refused the options. Another model may accept them, so its picks stay. */
+    onlyForModel: Schema.optional(Schema.String),
     changes: Schema.Array(
       Schema.Struct({ id: Schema.String, from: Schema.String, to: Schema.String }),
     ),

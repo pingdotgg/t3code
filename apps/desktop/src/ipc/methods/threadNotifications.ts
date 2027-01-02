@@ -1,4 +1,4 @@
-import { DesktopThreadNotification } from "@t3tools/contracts/ipc";
+import { DesktopNotification } from "@t3tools/contracts/ipc";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -8,7 +8,7 @@ import * as Channels from "../channels.ts";
 
 export const show = DesktopIpc.makeIpcMethod({
   channel: Channels.SHOW_THREAD_NOTIFICATION_CHANNEL,
-  payload: DesktopThreadNotification,
+  payload: DesktopNotification,
   result: Schema.Boolean,
   handler: Effect.fn("desktop.ipc.threadNotifications.show")(function* (input) {
     return yield* (yield* DesktopThreadNotifications.DesktopThreadNotifications).show(input);
