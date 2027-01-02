@@ -36,6 +36,7 @@ export const ModelListRow = memo(function ModelListRow(props: {
   showNewBadge?: boolean;
   unavailable?: boolean;
   notice?: string | undefined;
+  programBadge?: string | undefined;
   jumpLabel?: string | null;
   disabledReason?: string | null;
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
@@ -110,6 +111,11 @@ export const ModelListRow = memo(function ModelListRow(props: {
           <div dir="auto" className="truncate text-xs leading-snug text-muted-foreground/70">
             {props.subProvider}
           </div>
+        ) : null}
+        {props.programBadge ? (
+          <Badge variant="secondary" size="sm" className="mt-0.5 max-w-full justify-start">
+            <span className="truncate">{props.programBadge}</span>
+          </Badge>
         ) : null}
         {props.notice ? (
           <div

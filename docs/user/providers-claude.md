@@ -17,6 +17,10 @@ Add a second Claude instance with **Add provider** in **Settings → Providers**
 - Put API keys and endpoint overrides in **Environment variables** (not **Launch arguments**).
 - Paths in `--settings` and `--append-system-prompt-file` expand `~` to the server's home directory; other relative paths resolve from the thread's workspace.
 
+## Cyber Verification Program access
+
+If your account is in Anthropic's [Cyber Verification Program](https://support.claude.com/en/articles/14604842-cyber-verification-program), the model picker shows your access under each model it covers, such as **CVP: Defense Access**. It needs **Show in Usage** and a Claude subscription sign-in saved in the config folder. It does not show on macOS, where Claude Code keeps the sign-in in the Keychain.
+
 ## Compact long conversations
 
 Send `/compact` or set **Auto-compact after** on the instance. For threads over 200k tokens use **Settings → Providers → Advanced → Compact idle threads**. Choose **Keep** at send time for full history, or **Never** to disable idle and scheduled compaction. **Settings → Labs → Background compaction** can use tokens even for unused summaries. Set `"precomputeCompactionEnabled": false` in Claude settings to skip them.

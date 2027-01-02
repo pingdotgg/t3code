@@ -48,6 +48,7 @@ export function ModelRowContent(
           props.option.label,
           props.showProvider ? props.option.providerLabel : null,
           props.option.subtitle,
+          props.option.programBadge,
           props.option.notice,
         ]
           .filter(Boolean)
@@ -127,6 +128,13 @@ export function ModelRowContent(
             >
               {subtitle}
             </Text>
+          ) : null}
+          {props.option.programBadge ? (
+            <View className="mt-0.5 max-w-full self-start rounded-md bg-foreground/[0.07] px-1.5 py-0.5">
+              <Text className="text-3xs font-t3-medium text-foreground-muted" numberOfLines={1}>
+                {props.option.programBadge}
+              </Text>
+            </View>
           ) : null}
           {props.option.notice ? (
             <Text className="text-xs text-foreground-muted">{props.option.notice}</Text>

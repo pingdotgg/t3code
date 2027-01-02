@@ -30,6 +30,7 @@ export type ModelOption = {
   readonly isLegacy: boolean;
   readonly isHidden: boolean;
   readonly notice?: string;
+  readonly programBadge?: string;
   readonly supportsAudioInput?: boolean;
   readonly capabilities: ModelCapabilities | null;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
@@ -179,6 +180,7 @@ function computeModelOptions(
         isLegacy: model.isLegacy === true,
         isHidden: !model.isCustom && hidden.has(model.slug),
         ...(model.notice ? { notice: model.notice } : {}),
+        ...(model.programBadge ? { programBadge: model.programBadge } : {}),
         supportsAudioInput: model.supportsAudioInput === true,
         capabilities: model.capabilities,
         supportedRuntimeModes: provider.supportedRuntimeModes,
