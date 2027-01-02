@@ -60,6 +60,9 @@ Follow the [eval workflow](../README.md#add-an-eval). Add a JSON line to the rel
   should not count. Use `everyCall` to check every invocation and `sameArgs` for stable
   retry IDs. See the [device](device-grading.ts), [file link](file-link-grading.ts)
   and [secret](secret-grading.ts) graders for specialized checks.
+- For `pull_request_create`, mocks and expectations compare `repositoryPath` after resolving
+  it against `setup.world.cwd`. Set `expect.gitPushOnlyFrom` to restrict direct Git pushes to
+  that checkout. The grader accounts for `workdir`, `cd` and `git -C`.
 
 ## Pull request diff cases
 
