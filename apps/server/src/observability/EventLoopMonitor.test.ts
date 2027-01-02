@@ -46,7 +46,7 @@ describe("recentSpanActivity", () => {
     const snapshot = recentSpanActivity(3_500, 10_000, 3);
     assert.deepStrictEqual(
       snapshot.map((entry) => entry.name),
-      ["slow.blocked", "fast.pending", "fast.newest"],
+      ["fast.pending", "slow.blocked", "fast.newest"],
     );
     assert.strictEqual(snapshot[0]?.endedAtMs, undefined);
     noteSpanEnd("id-blocked", 7_000);
@@ -117,5 +117,15 @@ describe("recentSpanActivity", () => {
     const inFlight = snapshot.filter((entry) => entry.endedAtMs === undefined);
     assert.ok(inFlight.length <= 5, `in-flight crowded the snapshot: ${inFlight.length}`);
     for (let index = 0; index < 15; index += 1) noteSpanEnd(`long-${index}`, 200_500);
+  });
+
+  it("leaves out in-flight spans that started after the stall window", () => {
+    noteSpanStart("post.window", "id-post", 300_350);
+    const snapshot = recentSpanActivity(300_000, 300_300, 10);
+    assert.deepStrictEqual(
+      snapshot.map((entry) => entry.name),
+      [],
+    );
+    noteSpanEnd("id-post", 300_400);
   });
 });

@@ -681,17 +681,21 @@ export const noteSpanEnd = (spanId: string, endedAtMs: number): void => {
 };
 
 /**
- * Spans for a stall record: every span still in flight — the stall suspects, longest-running
- * first, capped at half the limit so a wall of long-lived spans cannot hide the ended ones —
- * plus every ended span that overlapped the `[fromMs, toMs]` window (a span that started
- * before it and ended inside it covered the stall too), most recent first, capped at `limit`.
+ * Spans for a stall record: every span still running when the gap closed — the stall
+ * suspects, newest first, capped at half the limit so long-lived spans cannot hide the
+ * recent ones or the ended ones — plus every ended span that overlapped the
+ * `[fromMs, toMs]` window (a span that started before it and ended inside it covered the
+ * stall too), most recent first, capped at `limit`.
  */
 export const recentSpanActivity = (
   fromMs: number,
   toMs: number,
   limit: number,
 ): Array<RecentSpanActivity> => {
-  const inFlight = [...recentSpanInFlight.values()].slice(0, Math.ceil(limit / 2));
+  const inFlight = [...recentSpanInFlight.values()]
+    .filter((entry) => entry.startedAtMs <= toMs)
+    .sort((a, b) => b.startedAtMs - a.startedAtMs)
+    .slice(0, Math.ceil(limit / 2));
   const ended = recentSpanRing.filter(
     (entry) =>
       entry.endedAtMs !== undefined && entry.startedAtMs <= toMs && entry.endedAtMs >= fromMs,
