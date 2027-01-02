@@ -73,7 +73,6 @@ vi.mock("./uuid", () => ({ uuidv4: mocks.uuid }));
 vi.mock("./shareFileFromSource", () => ({ shareFileFromSource: mocks.shareFromSource }));
 
 import {
-  attachmentViewerMimeType,
   downloadAndShareAttachment,
   downloadAttachmentForPreview,
   shareLocalAttachment,
@@ -85,33 +84,6 @@ const input = {
   url: "https://chosen-environment.example/api/assets/signed-token/report.pdf",
   attachment: { name: "report.pdf", mimeType: "application/pdf" },
 };
-
-describe("attachmentViewerMimeType", () => {
-  it.each([
-    [
-      "report.docx",
-      "text/plain; charset=utf-8",
-      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    ],
-    [
-      "budget.xlsx",
-      "application/octet-stream",
-      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    ],
-    [
-      "slides.pptx",
-      "application/unknown",
-      "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-    ],
-    ["notes.txt", "text/plain", "text/plain"],
-    ["download", "", "application/octet-stream"],
-  ])(
-    "uses the extension when a binary attachment has a generic MIME type",
-    (name, mimeType, expected) => {
-      expect(attachmentViewerMimeType({ name, mimeType })).toBe(expected);
-    },
-  );
-});
 
 beforeEach(() => {
   mocks.open.mockReset();

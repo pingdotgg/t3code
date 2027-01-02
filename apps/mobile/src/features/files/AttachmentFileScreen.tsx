@@ -16,7 +16,7 @@ import { AppBar, type AppBarMenu } from "../../components/ui/AppBar";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { useAttachmentDocument } from "../../lib/attachmentDocument";
-import { attachmentViewerMimeType, nativeViewerErrorMessage } from "../../lib/attachmentDownload";
+import { nativeViewerErrorMessage } from "../../lib/attachmentDownload";
 import { isFileBackedComposerAttachment } from "../../lib/composerImages";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import {
@@ -102,11 +102,7 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
   // Mint a fresh URL: cached URLs may expire in the background before Quick Look or ACTION_VIEW opens.
   const nativeSource = ((): FilePreviewSource | null => {
     const kind = nativeKind ?? "document";
-    const base = {
-      kind,
-      name: params.name,
-      mimeType: attachmentViewerMimeType({ name: params.name, mimeType: params.mimeType }),
-    };
+    const base = { kind, name: params.name, mimeType: params.mimeType };
     if (localAttachment) return { ...base, attachment: localAttachment };
     if (environmentId) return { ...base, environmentId, resource };
     return uri ? { ...base, uri } : null;
