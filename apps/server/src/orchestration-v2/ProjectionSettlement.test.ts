@@ -641,6 +641,8 @@ it.effect("a scheduled sweep waits before it reads a pull request that failed to
                   }),
                 );
           }),
+        // Every finished turn on the server reports one of these.
+        subscribeRefreshes: Stream.succeed(1),
         subscribeMerges: Effect.succeed(
           Stream.fromEffect(
             Deferred.await(merge).pipe(Effect.as({ ...reference(2), mergedAt })),
@@ -724,6 +726,7 @@ it.effect("a scheduled sweep waits before it reads a pull request that failed to
       // Five minutes after the failure, a scheduled sweep reads it again and settles it.
       readable.add(1);
       yield* passMinute;
+      assert.deepEqual(reads.toSorted(), [1, 2, 3, 3]);
       yield* passMinute;
       yield* Queue.takeN(readStarted, 2);
       yield* service.drain;
