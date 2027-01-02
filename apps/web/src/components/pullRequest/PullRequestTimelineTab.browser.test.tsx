@@ -358,3 +358,112 @@ it("keeps an unsaved reply edit when its review thread folds", async () => {
   await fold.click();
   await expect.element(input).toHaveValue("Unsaved reply");
 });
+
+it.each(["issue-comment", "resolved-reply", "unresolved-reply"] as const)(
+  "reopens a linked %s after it was collapsed before remount while keeping ordinary remount collapses",
+  async (kind) => {
+    const isComment = kind === "issue-comment";
+    const url = `${detail.url}#${isComment ? "issuecomment-456" : "discussion_r456"}`;
+    const view: PullRequestDetailView = {
+      ...detail,
+      commits: [],
+      comments: isComment
+        ? [
+            {
+              id: "reopen-comment",
+              kind: "issue-comment",
+              author: detail.author,
+              body: "Linked reply",
+              createdAt: "2026-10-01T00:00:00Z",
+              url,
+              path: null,
+              reviewState: null,
+            },
+          ]
+        : [],
+      commentCount: isComment ? 1 : 0,
+      reviewThreads: isComment
+        ? []
+        : [
+            {
+              id: "reopen-thread",
+              path: "src/test.ts",
+              line: 5,
+              side: "right",
+              isResolved: kind === "resolved-reply",
+              isOutdated: false,
+              comments: [
+                {
+                  id: "reopen-root",
+                  author: detail.author,
+                  body: "Root comment",
+                  createdAt: "2026-10-01T00:00:00Z",
+                  url: `${detail.url}#discussion_r455`,
+                },
+                {
+                  id: "reopen-reply",
+                  author: detail.author,
+                  body: "Linked reply",
+                  createdAt: "2026-10-01T00:01:00Z",
+                  url,
+                },
+              ],
+            },
+          ],
+    };
+    const environmentId = EnvironmentId.make(`reopened-link-${kind}-environment`);
+    const renderTimeline = (revealUrl?: string, onRevealSettled?: (settledUrl: string) => void) => (
+      <div style={{ height: 600 }}>
+        <PullRequestTimelineTab
+          scrollerRef={() => {}}
+          detail={view}
+          environmentId={environmentId}
+          reference={detail}
+          order="oldest"
+          onOpenCommit={() => {}}
+          onRefresh={() => {}}
+          revealUrl={revealUrl}
+          onRevealSettled={onRevealSettled}
+        />
+      </div>
+    );
+    const collapseButton = (screen: {
+      getByText: (text: string, options: { exact: true }) => { click: () => Promise<void> };
+      getByRole: (role: "button", options: { name: RegExp }) => { click: () => Promise<void> };
+    }) =>
+      isComment
+        ? screen.getByText("1 comment", { exact: true })
+        : screen.getByRole("button", { name: /src\/test\.ts:5/ });
+
+    {
+      const settled = vi.fn();
+      await using screen = await render(renderTimeline(url, settled));
+      await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+      await screen.rerender(renderTimeline(undefined, settled));
+      await collapseButton(screen).click();
+      await expect
+        .element(screen.getByText("Linked reply", { exact: true }))
+        .not.toBeInTheDocument();
+    }
+
+    {
+      const settled = vi.fn();
+      await using screen = await render(renderTimeline(url, settled));
+      await expect.element(screen.getByText("Linked reply", { exact: true })).toBeVisible();
+      await vi.waitFor(() => expect(settled).toHaveBeenCalledWith(url));
+      const target = screen.container.querySelector("[data-pr-link-target=true]");
+      expect(target?.textContent).toContain("Linked reply");
+      expect(document.activeElement).toBe(target);
+      await screen.rerender(renderTimeline(undefined, settled));
+      await collapseButton(screen).click();
+      await expect
+        .element(screen.getByText("Linked reply", { exact: true }))
+        .not.toBeInTheDocument();
+    }
+
+    await using screen = await render(renderTimeline());
+    await expect.element(screen.getByText("Pull request opened", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Linked reply", { exact: true })).not.toBeInTheDocument();
+  },
+);

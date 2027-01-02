@@ -996,11 +996,24 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
   );
   // Each order has its own position: the same offset would land on other events.
   const viewKey = `${environmentId}:${detail.url}:${order}`;
+  const disclosureKey = `${environmentId}:${detail.url}`;
   const orderedEvents = order === "newest" ? events : events.toReversed();
   const rows = groupPullRequestTimelineConversations(orderedEvents);
-  const targetIndex = rows.findIndex((row) =>
-    row.kind === "comments" ? row.events.some(matches) : matches(row.event),
-  );
+  const rowMatches = (row: PullRequestTimelineRow) =>
+    row.kind === "comments" ? row.events.some(matches) : matches(row.event);
+  const baseRowKey = (row: PullRequestTimelineRow) => {
+    if (row.kind === "comments") {
+      // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
+      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
+      return `comments:${oldest?.id ?? "empty"}`;
+    }
+    const event = row.event;
+    // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
+    return event.thread === undefined
+      ? event.id
+      : `thread:${event.id}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
+  };
+  const targetIndex = rows.findIndex(rowMatches);
   // An open editor holds unsaved text, which unmounting its row on scroll would drop.
   const editingIndices =
     editingIds.size === 0
@@ -1018,6 +1031,10 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     const list = listRef.current;
     const url = revealUrl;
     if (url === undefined || revealAnchor === null || targetIndex < 0 || !list) return;
+    const targetRow = rows[targetIndex];
+    const saved = timelineDisclosureByScopeKey.get(disclosureKey);
+    const savedKey = targetRow ? baseRowKey(targetRow) : null;
+    if (savedKey !== null && saved?.get(savedKey) === false) saved.delete(savedKey);
     stopHolding.current?.();
     void list.scrollToIndex({ index: targetIndex, viewPosition: 0, animated: false }).then(() => {
       const scroller = list.getScrollableNode();
@@ -1050,26 +1067,17 @@ export const PullRequestTimelineTab = memo(function PullRequestTimelineTab({
     void openLink(url, { event }).catch(console.error);
   };
 
-  const rowKey = (row: PullRequestTimelineRow) => {
-    if (row.kind === "comments") {
-      // A new comment joins a group at its newest end; the oldest keeps an open group mounted.
-      const oldest = order === "newest" ? row.events.at(-1) : row.events[0];
-      return `comments:${oldest?.id ?? "empty"}:${row.events.some(matches) ? (linked?.count ?? "") : ""}`;
-    }
-    const event = row.event;
-    // A thread's resolution or dismissal remounts it, so its disclosure starts in the new state.
-    return event.thread === undefined
-      ? `${event.id}:${matches(event) ? (linked?.count ?? "") : ""}`
-      : `thread:${event.id}:${matches(event) ? (linked?.count ?? "") : ""}:${event.thread.isResolved}:${pullRequestReviewOutcome(event.reviewState) === "dismissed"}`;
-  };
-  const disclosureKey = `${environmentId}:${detail.url}`;
+  const rowKey = (row: PullRequestTimelineRow) =>
+    `${baseRowKey(row)}:${rowMatches(row) ? (linked?.count ?? "") : ""}`;
   const disclosureFor = (row: PullRequestTimelineRow): Disclosure => {
-    const key = rowKey(row);
+    const key = baseRowKey(row);
+    const saved = timelineDisclosureByScopeKey.get(disclosureKey);
     return {
-      saved: timelineDisclosureByScopeKey.get(disclosureKey)?.get(key),
+      // A pending link overrides a prior collapse once; reveal clears the saved false.
+      saved: revealAnchor !== null && rowMatches(row) ? undefined : saved?.get(key),
       onChange: (open) => {
-        const saved = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
-        timelineDisclosureByScopeKey.set(disclosureKey, saved.set(key, open));
+        const next = timelineDisclosureByScopeKey.get(disclosureKey) ?? new Map<string, boolean>();
+        timelineDisclosureByScopeKey.set(disclosureKey, next.set(key, open));
       },
     };
   };
