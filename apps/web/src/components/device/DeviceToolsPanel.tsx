@@ -1,3 +1,4 @@
+import { toAsciiDigits } from "@t3tools/client-runtime/ascii-digits";
 import type { DeviceHubAccess } from "@t3tools/client-runtime/state/deviceHubAccess";
 import type { DevicePermission, DeviceSummary, DeviceTextSize } from "@t3tools/contracts/device";
 import { ChevronDown, X } from "lucide-react";
@@ -464,6 +465,11 @@ function SubmitRow(props: {
   );
 }
 
+function parseCoordinate(value: string): number {
+  const trimmed = value.trim();
+  return trimmed === "" ? Number.NaN : Number(toAsciiDigits(trimmed).replace(/[,\u066b]/, "."));
+}
+
 function LocationSection(props: {
   readonly disabled: boolean;
   readonly canClear: boolean;
@@ -474,12 +480,8 @@ function LocationSection(props: {
   const m = useMessages();
   const [latitude, setLatitude] = useState("");
   const [longitude, setLongitude] = useState("");
-  const parsed = { latitude: Number(latitude), longitude: Number(longitude) };
-  const valid =
-    latitude.trim() !== "" &&
-    longitude.trim() !== "" &&
-    Math.abs(parsed.latitude) <= 90 &&
-    Math.abs(parsed.longitude) <= 180;
+  const parsed = { latitude: parseCoordinate(latitude), longitude: parseCoordinate(longitude) };
+  const valid = Math.abs(parsed.latitude) <= 90 && Math.abs(parsed.longitude) <= 180;
   return (
     <Section title={gt`Location`}>
       <div className="flex gap-1.5">
