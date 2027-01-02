@@ -37,6 +37,7 @@ import {
   type ProjectId,
   type ThreadId,
   MessageId,
+  NOT_TYPED_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
@@ -450,8 +451,9 @@ export function resolveThreadSend(input: ThreadSend) {
 }
 
 /**
- * Sends `text` into an existing thread now, for a caller that answers with the result. The
- * composer's messages go through the outbox instead.
+ * Sends `text` from a shortcut or an app into an existing thread now, for a caller that answers with
+ * the result. The user may not have typed it, and its ID says so. The composer's messages go through
+ * the outbox instead.
  */
 export function sendMessage(input: ThreadSend & { readonly text: string }) {
   const send = resolveThreadSend(input);
@@ -464,7 +466,7 @@ export function sendMessage(input: ThreadSend & { readonly text: string }) {
     input: {
       threadId: input.threadId,
       message: {
-        messageId: MessageId.make(randomUUID()),
+        messageId: MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${randomUUID()}`),
         role: "user",
         text: input.text,
         attachments: [],

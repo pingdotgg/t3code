@@ -34,6 +34,7 @@ import {
 import { isLaunchCompletion, withMessageReferences } from "./NotificationMailbox.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import { isTypedByUser } from "./typedByUser.ts";
 
 const INTERRUPT_CONFIRMATION_TIMEOUT = "2 seconds";
 
@@ -492,6 +493,10 @@ export const layer: Layer.Layer<
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
+                // A captain's messages carry T3's own notes.
+                ...(captainText === steerText && isTypedByUser(message)
+                  ? { typedByUser: true as const }
+                  : {}),
                 ...(message.delegatedCompletion === undefined
                   ? {}
                   : { delegatedCompletion: message.delegatedCompletion }),

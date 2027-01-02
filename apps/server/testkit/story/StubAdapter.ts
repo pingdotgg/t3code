@@ -289,6 +289,8 @@ export const make = (input: {
                 : [],
             model: turn.modelSelection.model,
             cwd: turn.runtimePolicy.cwd,
+            typedByUser: turn.message.typedByUser === true,
+            inlineContext: turn.inlineContextLength !== undefined,
             providerThreadId: turn.providerThread.id,
             pendingBackgroundTaskIds: (turn.providerThread.pendingBackgroundTasks ?? []).map(
               (task) => task.taskId,
@@ -318,6 +320,7 @@ export const make = (input: {
               providerTurnId: steer.providerTurnId,
               messageId: steer.message.messageId,
               text: steer.message.text,
+              typedByUser: steer.message.typedByUser === true,
               requeuedIfUnread: steer.requeuedIfUnread === true,
               delegatedCompletion: steer.message.delegatedCompletion !== undefined,
               raw: steer,

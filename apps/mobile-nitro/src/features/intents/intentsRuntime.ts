@@ -1,6 +1,8 @@
 import { atomCommandFailureMessage, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   EnvironmentId,
+  MessageId,
+  NOT_TYPED_MESSAGE_ID_PREFIX,
   ProjectId,
   ScheduledTaskId,
   ThreadId,
@@ -138,6 +140,9 @@ const waitForConnection = (environmentId: EnvironmentId) =>
 const threadTitle = (ref: ThreadRef) =>
   appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref))?.title ?? "";
 
+// A shortcut or a widget button may send text the user did not write.
+const notTypedMessageId = () => MessageId.make(`${NOT_TYPED_MESSAGE_ID_PREFIX}${randomUUID()}`);
+
 // Waiting on a thread or project can outlast the system's patience; a late mutation would run
 // after Siri or Shortcuts reported failure, and a retry would run it twice.
 const expiredReply = (): Reply => ({
@@ -220,6 +225,7 @@ async function perform(request: IntentRequest, expiresAt: number | undefined): P
           repositories: null,
         },
         text: request.text,
+        messageId: notTypedMessageId(),
         attachments: [],
         currentBranch: refs.refs.find((branch) => !branch.isRemote && branch.current)?.name ?? null,
         isGitRepo: refs.isRepo,

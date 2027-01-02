@@ -122,6 +122,7 @@ import { canSuggestPrompt } from "@t3tools/provider-core/server/promptSuggestion
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { joinWaitingSteers, restartSteerPrompt } from "./restartSteerPrompt.ts";
+import { isTypedByUser } from "./typedByUser.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -4783,6 +4784,14 @@ export const layer: Layer.Layer<
           ...(carriedSteerMessageIds.length === 0 ? {} : { carriedSteerMessageIds }),
           createdBy: message.createdBy,
           creationSource: message.creationSource,
+          // A resend, another steer or T3's own notes can put other words in the prompt.
+          ...([providerMessage, ...prompt.steers.map((steer) => steer.message)].every(
+            isTypedByUser,
+          ) &&
+          userText === promptText &&
+          carriedSteerMessageIds.length === 0
+            ? { typedByUser: true as const }
+            : {}),
           ...(message.scheduledTaskId === undefined
             ? {}
             : { scheduledTaskId: message.scheduledTaskId }),
