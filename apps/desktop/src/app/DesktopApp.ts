@@ -390,6 +390,7 @@ const startup = Effect.gen(function* () {
   const lifecycle = yield* DesktopLifecycle.DesktopLifecycle;
   const linuxUrlHandler = yield* DesktopLinuxUrlHandler.DesktopLinuxUrlHandler;
   const clerk = yield* DesktopClerk.DesktopClerk;
+  const desktopWindow = yield* DesktopWindow.DesktopWindow;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
@@ -448,6 +449,11 @@ const startup = Effect.gen(function* () {
         .relaunch(reason, { execPath, reportFailure })
         .pipe(Effect.provideContext(lifecycleContext)),
     awaitLanguageReady: Deferred.await(languageReady),
+    activate: Effect.gen(function* () {
+      const { localEnvironmentEnabled } = yield* desktopSettings.get;
+      if (localEnvironmentEnabled || (yield* Deferred.isDone(languageReady)))
+        yield* desktopWindow.activate;
+    }).pipe(Effect.catchCause((cause) => logStartupError("failed to activate window", { cause }))),
   });
 
   yield* electronApp.whenReady.pipe(

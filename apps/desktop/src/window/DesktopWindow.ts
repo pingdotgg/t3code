@@ -614,18 +614,6 @@ export const make = Effect.gen(function* () {
     }
   });
 
-  // Electron's first-window fallback can select the unregistered connecting splash; exclude it so main creation retries.
-  const withoutSplash = (window: Option.Option<Electron.BrowserWindow>) =>
-    Ref.get(splashWindowRef).pipe(
-      Effect.map((splash) =>
-        Option.isSome(splash) && Option.isSome(window) && window.value === splash.value
-          ? Option.none<Electron.BrowserWindow>()
-          : window,
-      ),
-    );
-
-  const currentMainWindow = electronWindow.currentMainOrFirst.pipe(Effect.flatMap(withoutSplash));
-
   const zoomWindow = Effect.fn("desktop.window.zoomWindow")(function* (
     window: Electron.BrowserWindow,
     direction: MainWindowZoomDirection,
@@ -1551,7 +1539,7 @@ export const make = Effect.gen(function* () {
 
     const shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
     if (yield* Ref.get(desktopState.quitting)) return;
-    const splash = yield* electronWindow.create({
+    const splashOptions: Electron.BrowserWindowConstructorOptions = {
       width: 360,
       height: 220,
       resizable: false,
@@ -1569,7 +1557,8 @@ export const make = Effect.gen(function* () {
         nodeIntegration: false,
         sandbox: true,
       },
-    });
+    };
+    const splash = yield* electronWindow.create(splashOptions, { auxiliary: true });
     if (yield* Ref.get(desktopState.quitting)) {
       yield* electronWindow.destroyAll;
       return;
@@ -1652,7 +1641,7 @@ export const make = Effect.gen(function* () {
 
   const activate = Effect.gen(function* () {
     if (yield* Ref.get(desktopState.quitting)) return;
-    const existingWindow = yield* currentMainWindow;
+    const existingWindow = yield* electronWindow.currentMainOrFirst;
     if (Option.isSome(existingWindow)) {
       yield* revealMain(existingWindow.value);
       return;
@@ -1682,7 +1671,7 @@ export const make = Effect.gen(function* () {
         yield* electronWindow.prepareReveal(popout.value);
         return;
       }
-      const existingWindow = yield* currentMainWindow;
+      const existingWindow = yield* electronWindow.currentMainOrFirst;
       if (Option.isSome(existingWindow) && !pendingMainReveals.has(existingWindow.value)) {
         yield* electronWindow.prepareReveal(existingWindow.value);
       }
