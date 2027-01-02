@@ -345,38 +345,22 @@ function prepareSearchField(source: string): SearchField {
 }
 
 const QUOTE_OR_SPACE = /["'`“”‘’\s]/;
-// Dictation ends a spoken query with sentence punctuation: "Acme." searches for Acme.
-const SENTENCE_END = /[.,?!;:…]/;
 const DOUBLE_QUOTE = /["“”]/;
 const WHITESPACE = /\s/;
 
 // Without the quotes and spaces around a query, so its words never start or end with a
 // quote: 'fix sidebar'. A loop: a pattern for mixed runs backtracks on a long run of quotes.
-function unwrapQuery(query: string, stripSentenceEnd = true): string {
+function unwrapQuery(query: string): string {
   let start = 0;
   let end = query.length;
   while (start < end && QUOTE_OR_SPACE.test(query[start]!)) start++;
-  // Sentence punctuation dictated after the query, outside any closing quote.
-  if (stripSentenceEnd) {
-    while (end > start && (WHITESPACE.test(query[end - 1]!) || SENTENCE_END.test(query[end - 1]!)))
-      end--;
-  }
-  let strippedDoubleQuote = false;
-  while (end > start && QUOTE_OR_SPACE.test(query[end - 1]!)) {
-    if (DOUBLE_QUOTE.test(query[end - 1]!)) strippedDoubleQuote = true;
-    end--;
-  }
-  // Punctuation inside double quotes is part of the exact query: "what?" keeps its mark.
-  if (stripSentenceEnd && !strippedDoubleQuote) {
-    while (end > start && SENTENCE_END.test(query[end - 1]!)) end--;
-  }
+  while (end > start && QUOTE_OR_SPACE.test(query[end - 1]!)) end--;
   return query.slice(start, end);
 }
 
 /** Double quotes around the whole query ask for its words together, as typed: "fix sidebar". */
 function isExactQuery(query: string): boolean {
-  // Dictated punctuation after the closing quote still leaves an exact query: "fix sidebar".
-  const trimmed = withoutDictatedSentenceEnd(query.trim());
+  const trimmed = query.trim();
   return trimmed.length > 2 && DOUBLE_QUOTE.test(trimmed[0]!) && DOUBLE_QUOTE.test(trimmed.at(-1)!);
 }
 
@@ -397,6 +381,14 @@ function foldQueryWords(query: string): string {
  * An exact query keeps straight double quotes around its words, so scoring sees it.
  */
 export function foldSearchQuery(query: string): string {
+  return foldTypedQuery(withoutDictatedSentenceEnd(query));
+}
+
+/**
+ * `foldSearchQuery` with the punctuation at its end kept, for text typed into a message: the
+ * period in "ask @acme." ends the mention, so its menu must not go on matching.
+ */
+export function foldTypedQuery(query: string): string {
   const words = foldQueryWords(query);
   return words.length > 0 && isExactQuery(query) ? `"${words}"` : words;
 }
@@ -1346,24 +1338,17 @@ export function messageSearchTokens(query: string): {
   /** The query is in double quotes: only its words together, as typed, match. */
   readonly exact: boolean;
 } {
-  const tokenize = (unwrapped: string) =>
-    unwrapped
-      // The index stores apostrophes straight, as `indexedMessageText` writes them.
-      .replace(CURLY_APOSTROPHES, "'")
-      .normalize("NFC")
-      .toLowerCase()
-      .split(/\s+/)
-      .filter((token) => token.length > 0);
+  const tokens = unwrapQuery(query)
+    // The index stores apostrophes straight, as `indexedMessageText` writes them.
+    .replace(CURLY_APOSTROPHES, "'")
+    .normalize("NFC")
+    .toLowerCase()
+    .split(/\s+/)
+    .filter((token) => token.length > 0);
   const searchable = (token: string) => {
     const length = Array.from(token).length;
     return length >= MESSAGE_TOKEN_MIN_LENGTH || (length === 2 && hasCjkWord(token));
   };
-  let tokens = tokenize(unwrapQuery(query));
-  if (!tokens.some(searchable)) {
-    // Stripping the mark can leave nothing searchable ("go?" -> "go"); keep the typed tokens.
-    const unstripped = tokenize(unwrapQuery(query, false));
-    if (unstripped.some(searchable)) tokens = unstripped;
-  }
   return {
     long: tokens.filter(searchable),
     short: tokens.filter((token) => !searchable(token)),
@@ -1991,7 +1976,10 @@ let lastPickedQuery: { readonly input: string; readonly value: string } | undefi
 export function pickedQuery(query: string): string {
   if (lastPickedQuery?.input === query) return lastPickedQuery.value;
   // Without an exact query's quotes: the cut could keep one and drop the other.
-  const cut = foldQueryWords(query).slice(0, THREAD_SEARCH_PICK_MAX_LENGTH);
+  const cut = foldQueryWords(withoutDictatedSentenceEnd(query)).slice(
+    0,
+    THREAD_SEARCH_PICK_MAX_LENGTH,
+  );
   const value = (/[\ud800-\udbff]$/.test(cut) ? cut.slice(0, -1) : cut).trim();
   lastPickedQuery = { input: query, value };
   return value;

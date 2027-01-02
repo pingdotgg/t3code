@@ -77,7 +77,7 @@ export function filterProjectScopes(
     foldLatinDiacritics(text)
       .toLowerCase()
       .replace(/[\u2018\u2019]/g, "'");
-  const query = fold(withoutDictatedSentenceEnd(searchText.trim()));
+  const query = fold(withoutDictatedSentenceEnd(searchText));
   if (!query) return scopes;
   return scopes.filter(
     (scope) =>

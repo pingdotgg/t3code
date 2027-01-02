@@ -168,7 +168,7 @@ export function SidebarProjectScopeMenu({
     hasPopupContent && projectScopeKeys.length > 0 ? orderedKeys.indexOf(projectScopeKeys[0]!) : -1;
 
   const normalizedQuery = hasPopupContent
-    ? withoutDictatedSentenceEnd(menuState.query.trim()).normalize("NFC")
+    ? withoutDictatedSentenceEnd(menuState.query).normalize("NFC")
     : "";
   const filteredKeys: readonly string[] =
     !hasPopupContent || normalizedQuery.length === 0

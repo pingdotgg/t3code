@@ -13,6 +13,7 @@ import {
   splitSearchText,
   type SearchTextPart,
 } from "@t3tools/shared/paletteSearch";
+import { withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import type { ReactNode } from "react";
 import { Platform } from "nitro-ui-core";
@@ -126,7 +127,7 @@ const TITLE_PART_KEEP_LAYOUT = { flexShrink: 0 } as const;
 /** A title's parts when a search matches it, for {@link HighlightedTitle}; null otherwise. */
 export function searchTitleParts(title: string, query: string | undefined) {
   if (query === undefined || query.trim() === "") return null;
-  const ranges = findSearchTokenRanges(title, query);
+  const ranges = findSearchTokenRanges(title, withoutDictatedSentenceEnd(query));
   return ranges.length === 0 ? null : splitSearchText(title, ranges);
 }
 

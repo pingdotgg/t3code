@@ -1,5 +1,5 @@
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText, withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type {
@@ -1077,7 +1077,7 @@ function ChatsContent() {
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = foldSearchText(searchQuery);
+    const foldedQuery = foldSearchText(withoutDictatedSentenceEnd(searchQuery));
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&

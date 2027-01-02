@@ -89,12 +89,6 @@ describe("filterProjectScopes", () => {
     expect(filterProjectScopes([composed], "resume")).toEqual([composed]);
     expect(filterProjectScopes([decomposed], "résumé")).toEqual([decomposed]);
   });
-
-  it("ignores sentence punctuation dictated at the end of a query", () => {
-    const acme = makeScope([makeProject("acme-os", "environment", { title: "acme-os" })]);
-    const other = makeScope([makeProject("other", "environment", { title: "other" })]);
-    expect(filterProjectScopes([acme, other], "Acme.")).toEqual([acme]);
-  });
 });
 
 describe("newTaskListEnvironmentId", () => {

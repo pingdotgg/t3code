@@ -41,6 +41,8 @@ it("references projects by their host folder, leaving out other machines, archiv
   expect(matchComposerProjectItems({ projects, environmentId, query: "shared" })).toEqual(expected);
   expect(matchComposerProjectItems({ projects, environmentId, query: "" })).toEqual([]);
   expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
+  // The period ends the sentence, so Enter sends the message instead of picking the project.
+  expect(matchComposerProjectItems({ projects, environmentId, query: "common." })).toEqual([]);
 
   const crowded = [
     ...["web-a", "web-b", "web-c", "web-d", "web-e"].map((name) => ({

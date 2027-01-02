@@ -1,4 +1,4 @@
-import { foldSearchText } from "@t3tools/shared/path";
+import { foldSearchText, withoutDictatedSentenceEnd } from "@t3tools/shared/path";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ContextMenuSource } from "@t3tools/contracts/ipc";
 import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -215,7 +215,7 @@ export function ArchivedThreadsPanel() {
   })();
 
   const filteredGroups = (() => {
-    const query = foldSearchText(searchQuery.trim());
+    const query = foldSearchText(withoutDictatedSentenceEnd(searchQuery));
     const foldedQuery = foldSearchQuery(searchQuery);
     const matches = (text: string) => foldSearchText(text).includes(query);
     const filtered = [];

@@ -349,7 +349,7 @@ function DraftHeroProjectPicker({
   const orderedKeys = useOrderWhileOpen(baseKeys, identityKey, hasPopupContent);
 
   const pickerSearch = hasPopupContent
-    ? withoutDictatedSentenceEnd(pickerQuery.trim()).normalize("NFC")
+    ? withoutDictatedSentenceEnd(pickerQuery).normalize("NFC")
     : "";
   const filteredKeys =
     !hasPopupContent || pickerSearch.length === 0

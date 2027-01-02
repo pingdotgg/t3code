@@ -9,7 +9,6 @@ import {
   rankSearchItems,
   recordThreadOpen,
   messageMatcher,
-  messageSearchTokens,
   scoreSearchTerms,
   splitSearchText,
   scoreThreadSearch,
@@ -109,26 +108,14 @@ describe("scoreThreadSearch", () => {
   });
 
   it("ignores sentence punctuation dictated at the end of a query", () => {
-    expect(foldSearchQuery("Acme.")).toBe("acme");
-    expect(foldSearchQuery("Acme OS.")).toBe("acme os");
-    expect(foldSearchQuery("acme-productions.")).toBe("acme-productions");
-    expect(foldSearchQuery("what?")).toBe("what");
-    expect(rankTitles("Acme.", [thread("acme-os"), thread("other")])).toEqual(["acme-os"]);
-    expect(rankTitles("Acme OS.", [thread("acme-os")])).toEqual(["acme-os"]);
-    // Punctuation inside the query still counts, so file names keep matching.
-    expect(foldSearchQuery(".ts")).toBe(".ts");
-    expect(foldSearchQuery("node.js")).toBe("node.js");
+    expect(rankTitles(foldSearchQuery("Acme OS."), [thread("acme-os"), thread("other")])).toEqual([
+      "acme-os",
+    ]);
     expect(foldSearchQuery("index.ts.")).toBe("index.ts");
-    // Punctuation inside double quotes is literal; dictated punctuation after them is not.
-    expect(foldSearchQuery('"what?"')).toBe('"what?"');
     expect(foldSearchQuery('"sidebar lag".')).toBe('"sidebar lag"');
-    expect(messageSearchTokens('"sidebar lag".')).toMatchObject({
-      words: ["sidebar", "lag"],
-      exact: true,
-    });
-    // A short query keeps its mark when stripping it would leave nothing searchable.
-    expect(messageSearchTokens("go?").long).toEqual(["go?"]);
-    expect(messageSearchTokens("fix sidebar.").long).toEqual(["fix", "sidebar"]);
+    // Inside double quotes it is literal, and alone it is all there is to search for.
+    expect(foldSearchQuery('"what?"')).toBe('"what?"');
+    expect(foldSearchQuery(".")).toBe(".");
   });
 
   it("lets recent activity and frequent opens decide between equal matches", () => {

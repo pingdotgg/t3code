@@ -182,7 +182,7 @@ function ProjectPicker(props: { readonly draft: NewChatDraft }) {
     foldLatinDiacritics(text)
       .toLowerCase()
       .replace(/[\u2018\u2019]/g, "'");
-  const needle = fold(withoutDictatedSentenceEnd(query.trim()));
+  const needle = fold(withoutDictatedSentenceEnd(query));
   const visible =
     needle === ""
       ? listed
