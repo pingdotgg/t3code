@@ -14,10 +14,13 @@ function spawnedBusAddress(input: {
   readonly platform?: NodeJS.Platform;
   readonly address?: string;
   readonly spawnAddress?: string;
+  readonly command?: string;
   /** File contents by path; a path not listed does not exist. */
   readonly files?: Readonly<Record<string, string>>;
   /** A path that exists but cannot be stat'ed or read. */
   readonly unreadable?: string;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly commands?: string[];
 }) {
   const files = input.files ?? {};
   const denied = (path: string, method: string) =>
@@ -32,6 +35,7 @@ function spawnedBusAddress(input: {
   const envs: Array<NodeJS.ProcessEnv | undefined> = [];
   const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (spawn) =>
     Effect.sync(() => {
+      input.commands?.push(spawn.command);
       envs.push(spawn.env);
       return {
         exitCode: ChildProcessSpawner.ExitCode(0),
@@ -45,7 +49,7 @@ function spawnedBusAddress(input: {
     const gh = yield* makeGhProcess;
     yield* gh.run({
       operation: "test",
-      command: "gh",
+      command: input.command ?? "gh",
       args: ["auth", "status"],
       cwd: "/",
       ...(input.spawnAddress === undefined
@@ -67,14 +71,45 @@ function spawnedBusAddress(input: {
     ),
     Effect.provideService(HostProcess.Platform, input.platform ?? "linux"),
     Effect.provideService(HostProcess.UserId, 1000),
-    Effect.provideService(
-      HostProcess.Environment,
-      input.address === undefined ? {} : { DBUS_SESSION_BUS_ADDRESS: input.address },
-    ),
+    Effect.provideService(HostProcess.Environment, {
+      ...(input.address === undefined ? {} : { DBUS_SESSION_BUS_ADDRESS: input.address }),
+      ...input.environment,
+    }),
   );
 }
 
 describe("makeGhProcess", () => {
+  it.effect("pins gh to the host override even when the login shell puts another gh first", () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      const wrapper = "/opt/managed/gh-bin/gh";
+      const environment = {
+        PATH: "/home/example/.local/share/mise/shims:/opt/managed/gh-bin:/usr/bin",
+        T3CODE_GH_PATH: wrapper,
+      };
+      expect(yield* spawnedBusAddress({ commands, environment })).toBe("disabled:");
+      yield* spawnedBusAddress({
+        commands,
+        environment,
+        address: "unix:path=/tmp/bus",
+      });
+      yield* spawnedBusAddress({ commands, environment, command: "git" });
+      expect(commands).toEqual([wrapper, wrapper, "git"]);
+    }),
+  );
+
+  it.effect("keeps PATH lookup for an empty or relative override", () =>
+    Effect.gen(function* () {
+      const commands: string[] = [];
+      yield* spawnedBusAddress({
+        commands,
+        environment: { T3CODE_GH_PATH: "mise/shims/gh" },
+      });
+      yield* spawnedBusAddress({ commands, environment: { T3CODE_GH_PATH: "" } });
+      expect(commands).toEqual(["gh", "gh"]);
+    }),
+  );
+
   it.effect("turns the bus off when godbus would have to autolaunch one", () =>
     Effect.gen(function* () {
       expect(yield* spawnedBusAddress({})).toBe("disabled:");

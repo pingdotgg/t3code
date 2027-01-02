@@ -1,3 +1,5 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Absolute-path validation is synchronous and platform-dependent.
+import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 
@@ -17,6 +19,10 @@ export const makeGhProcess = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const platform = yield* HostProcess.Platform;
   const userId = yield* HostProcess.UserId;
+  // A server launcher can pin its gh wrapper independently of login-shell PATH ordering.
+  const path = platform === "win32" ? NodePath.win32 : NodePath.posix;
+  const override = environment.T3CODE_GH_PATH?.trim();
+  const ghCommand = override && path.isAbsolute(override) ? override : undefined;
 
   const noBusToDiscover = Effect.gen(function* () {
     if (platform === "darwin" || userId === undefined) return false;
@@ -43,18 +49,22 @@ export const makeGhProcess = Effect.gen(function* () {
 
   return {
     run: (input) => {
+      const resolved =
+        ghCommand === undefined || input.command !== "gh"
+          ? input
+          : { ...input, command: ghCommand };
       // The spawn's own env extends the host's, so its address is the one gh will see.
       const address =
         input.env !== undefined && "DBUS_SESSION_BUS_ADDRESS" in input.env
           ? input.env.DBUS_SESSION_BUS_ADDRESS
           : environment.DBUS_SESSION_BUS_ADDRESS;
-      if (address && address !== "autolaunch:") return process.run(input);
+      if (address && address !== "autolaunch:") return process.run(resolved);
       return noBusToDiscover.pipe(
         Effect.flatMap((missing) =>
           process.run(
             missing
-              ? { ...input, env: { ...input.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } }
-              : input,
+              ? { ...resolved, env: { ...resolved.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } }
+              : resolved,
           ),
         ),
       );
