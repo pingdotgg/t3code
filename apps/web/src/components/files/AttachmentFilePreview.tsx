@@ -170,20 +170,26 @@ export function AttachmentFilePreview(props: {
   const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
   // Files read from the host can be shown in its file manager when that host is this machine.
   const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
-  const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
-  const reveal = () => {
-    if (!hostPath || !props.asset) return;
+  function getRevealTarget() {
+    if (!hostPath || !props.asset || !fileContextMenu.capabilities.revealLabel) return null;
     // The resolver needs a root to accept an absolute path, so split off the parent folder.
     // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
     const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
     const separator = windows
       ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
       : hostPath.lastIndexOf("/");
-    void fileContextMenu.activate("reveal-in-folder", {
+    return {
       environmentId: props.asset.environmentId,
       filePath: hostPath.slice(separator + 1),
       workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
-    });
+    };
+  }
+  const revealTarget = getRevealTarget();
+  const revealLabel = revealTarget
+    ? fileContextMenu.buildItems(revealTarget).find((item) => item.id === "reveal-in-folder")?.label
+    : undefined;
+  const reveal = () => {
+    if (revealTarget) void fileContextMenu.activate("reveal-in-folder", revealTarget);
   };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
@@ -420,6 +426,13 @@ export function AttachmentFilePreview(props: {
     loadedViewerUrl.current = url;
   };
 
+  const revealButton = revealLabel ? (
+    <Button variant="outline" size="sm" onClick={reveal}>
+      <FolderOpenIcon />
+      {revealLabel}
+    </Button>
+  ) : null;
+
   const body = failure ? (
     <FileSurfaceFailure
       message={failure}
@@ -486,6 +499,15 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       kind={kind}
+      archiveLimitAction={
+        revealButton ??
+        (props.hideSave ? null : (
+          <Button variant="outline" size="sm" disabled={saving} onClick={save}>
+            <DownloadIcon />
+            {saving ? gt`Preparing file…` : gt({ context: "verb, saves a file" })`Download`}
+          </Button>
+        ))
+      }
       isLocalFile={isLocalFile}
       onRetry={() => setRevision((value) => value + 1)}
       onLoad={handleViewerLoad}
@@ -564,12 +586,7 @@ export function AttachmentFilePreview(props: {
           <T>Save it to open in an app that supports this format.</T>
         )}
       </p>
-      {revealLabel ? (
-        <Button variant="outline" size="sm" className="mt-3" onClick={reveal}>
-          <FolderOpenIcon />
-          {revealLabel}
-        </Button>
-      ) : null}
+      {revealButton ? <div className="mt-3">{revealButton}</div> : null}
     </div>
   );
 

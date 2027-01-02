@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { lazyPanel } from "~/lib/lazyPanel";
 import { FileSurfaceLoading } from "./fileSurfaceChrome";
@@ -9,6 +9,7 @@ export function BinaryFilePreview(props: {
   readonly src: string;
   readonly name: string;
   readonly kind: "archive" | "sqlite";
+  readonly archiveLimitAction: ReactNode;
   readonly onRetry?: () => void;
   readonly onLoad?: () => void;
   readonly isLocalFile?: boolean;

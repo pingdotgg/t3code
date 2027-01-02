@@ -161,13 +161,9 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
       longPath = null;
       localPax = {};
     }
-    if (
-      path.length > 1024 ||
-      !Number.isSafeInteger(size) ||
-      size < 0 ||
-      offset + 512 + size > bytes.length
-    )
+    if (!Number.isSafeInteger(size) || size < 0 || offset + 512 + size > bytes.length)
       throw new PreviewError({ code: "archive-entry-damaged" });
+    if (path.length > 1024) throw new PreviewError({ code: "archive-path-too-long" });
     const content = bytes.subarray(offset + 512, offset + 512 + size);
     if (type === "L") longPath = utf8.decode(content).replace(/\0.*$/s, "");
     else if (type === "K") longLink = utf8.decode(content).replace(/\0.*$/s, "");
