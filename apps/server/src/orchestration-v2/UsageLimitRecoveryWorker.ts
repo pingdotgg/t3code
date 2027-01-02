@@ -184,6 +184,7 @@ const makeSweep = Effect.gen(function* () {
         ),
       );
     }
+    const queueWakeAt = yield* orchestrator.releaseLimitedQueues();
     waitingSince = waiting;
     minIntervalMs = Duration.toMillis(
       resolveServerBackgroundActivitySettings(preferences).providerHealthRefreshInterval,
@@ -203,7 +204,7 @@ const makeSweep = Effect.gen(function* () {
     if (wakeAt !== null) yield* followRefills;
     // A thread that began waiting during this sweep keeps its readings.
     else if ((yield* due.version) === readVersion) refills = null;
-    nextAt = Math.min(wakeAt ?? Infinity, rereadDueAt);
+    nextAt = Math.min(wakeAt ?? Infinity, rereadDueAt, queueWakeAt ?? Infinity);
     yield* due.record(readVersion, nextAt, nowMs);
   });
 });
