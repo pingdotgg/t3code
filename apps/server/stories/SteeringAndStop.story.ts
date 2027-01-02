@@ -750,6 +750,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
     "reaches the provider with an answer and Stop even while a steer on the same turn is still in flight",
     () => {
       const t1 = Thread.ref("stop-overtakes-steer");
+      const altModel = { instanceId: ProviderInstanceId.make("codex"), model: "alt-model" };
       return story(
         Story.runningTurn(t1, "first"),
 
@@ -760,6 +761,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
         // The provider may hold the steer until the user answers, so the answer goes first,
         // past a title update queued behind that steer too.
         Story.when(Thread.updateMetadata(t1, { title: "Renamed" })),
+        Story.when(Thread.setModel(t1, altModel)),
         Story.emit(Provider.userInputRequest(t1, { id: "held-question" })),
         Story.when(Thread.respond(t1, "held-question", { answers: { q: "Yes" } })),
         Story.call(Provider.respondToRuntimeRequest, {

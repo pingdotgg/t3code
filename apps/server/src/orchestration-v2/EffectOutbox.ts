@@ -587,7 +587,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND (
                 active.effect_type = 'provider-turn.steer'
                 OR (
-                  active.effect_type = 'provider-session.apply-thread-title'
+                  active.effect_type IN (
+                    'provider-session.apply-thread-title',
+                    'provider-session.apply-model-selection'
+                  )
                   AND active.status = 'pending'
                 )
               )
