@@ -1359,7 +1359,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           const tokenUsage = {
             ...currentTurn?.tokenUsage,
             usedTokens: usage.usedTokens,
-            maxTokens: usage.windowTokens ?? currentTurn?.tokenUsage?.maxTokens ?? undefined,
+            maxTokens: usage.windowTokens,
             updatedAt,
           };
           yield* updateThread({ contextUsage: tokenUsage });
@@ -1572,22 +1572,18 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             const usage = yield* decode(MuseTokenUsageEvent, params);
             yield* settleRetries(turn, "completed");
             const previous = turn.providerTurn.turnTokenUsage;
-            const contextUsage = thread?.contextUsage;
             turn.providerTurn = {
               ...turn.providerTurn,
-              ...(contextUsage
-                ? {
-                    tokenUsage: {
-                      ...turn.providerTurn.tokenUsage,
-                      usedTokens: contextUsage.usedTokens,
-                      inputTokens: usage.usage.inputTokens,
-                      outputTokens: usage.usage.outputTokens,
-                      cachedInputTokens: usage.usage.cacheReadTokens ?? usage.usage.cachedTokens,
-                      reasoningOutputTokens: usage.usage.reasoningTokens,
-                      updatedAt: DateTime.formatIso(yield* DateTime.now),
-                    },
-                  }
-                : {}),
+              // Muse sends the completion before contextUsage and omits an unchanged window report.
+              tokenUsage: {
+                usedTokens: usage.totalTokens,
+                maxTokens: thread?.contextUsage?.maxTokens,
+                inputTokens: usage.promptTokens,
+                outputTokens: usage.usage.outputTokens,
+                cachedInputTokens: usage.usage.cacheReadTokens ?? usage.usage.cachedTokens,
+                reasoningOutputTokens: usage.usage.reasoningTokens,
+                updatedAt: DateTime.formatIso(yield* DateTime.now),
+              },
               turnTokenUsage: {
                 usageScope: "main_agent",
                 usageStatus: "partial",
