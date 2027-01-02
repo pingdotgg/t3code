@@ -56,6 +56,8 @@ export interface TreeRowProps {
   readonly stop?: TreeRowStop | null;
   /** The menu a long press opens. */
   readonly menuActions?: ReadonlyArray<MenuEntry & { readonly onPress: () => void }>;
+  /** The lines ancestors draw past this row to their later children. */
+  readonly trunkLines?: ReadonlyArray<{ readonly level: number; readonly active: boolean }>;
 }
 
 const indentOf = (level: number) =>
@@ -203,6 +205,19 @@ export function TreeRow(props: TreeRowProps) {
     stop == null && onPress !== undefined ? <Pressable onPress={onPress}>{body}</Pressable> : body;
   return (
     <View>
+      {props.trunkLines?.map((line) => (
+        <View
+          key={line.level}
+          layout={{
+            position: "absolute",
+            top: 0,
+            bottom: 0,
+            left: indentOf(line.level - 1) + LINE_X,
+            width: STROKE,
+          }}
+          style={{ background: lineColor(theme, line.active) }}
+        />
+      ))}
       {level > 0 && branch ? (
         <View
           layout={{
@@ -273,36 +288,6 @@ export function TreeCard(props: {
           : {}),
       }}
     >
-      {props.children}
-    </View>
-  );
-}
-
-/** Holds one child subtree, and carries the parent's trunk past it to later siblings. */
-export function TreeBranch(props: {
-  /** The level of the child row this branch holds. */
-  readonly level: number;
-  /** The child has later siblings, so the parent's trunk runs past this subtree. */
-  readonly continues: boolean;
-  /** The trunk leads to an active later sibling. */
-  readonly active: boolean;
-  readonly children: ReactNode;
-}) {
-  const theme = useTheme();
-  return (
-    <View>
-      {props.continues ? (
-        <View
-          layout={{
-            position: "absolute",
-            top: 0,
-            bottom: 0,
-            left: indentOf(props.level - 1) + LINE_X,
-            width: STROKE,
-          }}
-          style={{ background: lineColor(theme, props.active) }}
-        />
-      ) : null}
       {props.children}
     </View>
   );

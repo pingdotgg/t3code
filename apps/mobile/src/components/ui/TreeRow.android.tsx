@@ -16,7 +16,7 @@ import {
 import type { TreeRowProps, TreeRowStop } from "./TreeRow.types";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
-export { TREE_TEXT_INSET, TreeBranch } from "./TreeRow.shared";
+export { TREE_TEXT_INSET } from "./TreeRow.shared";
 
 /**
  * Matches iOS's compact 28dp Stop circle left of the flush-right disclosure (`[●] [>]`).

@@ -7,24 +7,21 @@ import {
   type RuntimeSubagent,
   type SubagentWorkflowGroup,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import type { ThreadSubagentOverviewRow } from "@t3tools/client-runtime/state/thread-subagents";
 import { ThreadId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2Subagent } from "@t3tools/contracts/orchestrationV2";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { T, useGT, useMessages, select } from "gt-react-native";
-import { useState, type ReactNode } from "react";
-import { ScrollView, StyleSheet, View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
-import { ListSection } from "../../components/ui/ListSection";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
-import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
+import { SubagentProviderSegment, useSubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
   nextWorkflowSelection,
@@ -45,29 +42,18 @@ const RAIL_ICON = {
   queued: "circle.dashed",
 } as const satisfies Record<WorkflowRailTone, AppSymbolName>;
 
-export function ThreadWorkflowGroup(props: {
+/** The top of a collapsible workflow card, with its phase rail. */
+export function WorkflowHeaderRow(props: {
   readonly environmentId: EnvironmentId;
   readonly subagent: OrchestrationV2Subagent;
   readonly group: SubagentWorkflowGroup;
-  readonly selectedPhase?: string | null;
-  readonly onSelectPhase?: (phase: string | null) => void;
-  readonly onOpen: (threadId: ThreadId) => void;
-  readonly memberDescendants?: ReadonlyMap<ThreadId, ReadonlyArray<ThreadSubagentOverviewRow>>;
-  /** Renders a member's descendants, flattened parent-first, under the member's row. */
-  readonly renderDescendants?: (rows: ReadonlyArray<ThreadSubagentOverviewRow>) => ReactNode;
+  /** Held by the list, whose cells unmount as they scroll away. */
+  readonly selectedPhase: string | null;
+  readonly onSelectPhase: (phase: string | null) => void;
 }) {
-  const { group } = props;
+  const { group, selectedPhase: selected, onSelectPhase: setSelected } = props;
   const gt = useGT();
   const m = useMessages();
-  // Members run on the workflow's provider instance.
-  const provider = useSubagentProvider(props.environmentId, props.subagent);
-  const [localSelected, setLocalSelected] = useState<string | null>(null);
-  const isControlled = props.selectedPhase !== undefined;
-  const selected = isControlled ? props.selectedPhase : localSelected;
-  const setSelected = (next: string | null) => {
-    props.onSelectPhase?.(next);
-    if (!isControlled) setLocalSelected(next);
-  };
   const rail = workflowRail(group, m);
   const open = rail.find((item) => item.key === selected);
   const label = group.workflow.workflowName ?? group.workflow.title;
@@ -75,7 +61,7 @@ export function ThreadWorkflowGroup(props: {
   const stop = useSubagentStop({ environmentId: props.environmentId, subagent: props.subagent });
 
   return (
-    <ListSection>
+    <>
       <TreeRow
         level={0}
         leading={
@@ -156,57 +142,35 @@ export function ThreadWorkflowGroup(props: {
           })}
         </ScrollView>
       ) : null}
-      {open === undefined ? null : open.members.length === 0 ? (
-        <Text
-          textRole="footnote"
-          className="border-border py-3 pr-4 text-foreground-muted"
-          style={{ borderTopWidth: StyleSheet.hairlineWidth, paddingLeft: TREE_TEXT_INSET }}
-        >
-          <T>No agents yet</T>
-        </Text>
-      ) : (
-        open.members.map((member) => {
-          const memberThreadId =
-            member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
-          const descendants =
-            memberThreadId === null ? undefined : props.memberDescendants?.get(memberThreadId);
-          const hasDescendants = descendants !== undefined && descendants.length > 0;
-          return (
-            <View
-              key={member.id}
-              className="border-border"
-              style={{ borderTopWidth: StyleSheet.hairlineWidth }}
-            >
-              <WorkflowMemberRow
-                environmentId={props.environmentId}
-                member={member}
-                provider={provider}
-                stem={
-                  hasDescendants
-                    ? { active: descendants.some((descendant) => descendant.subtreeActive) }
-                    : null
-                }
-                onOpen={props.onOpen}
-              />
-              {hasDescendants ? props.renderDescendants?.(descendants) : null}
-            </View>
-          );
-        })
-      )}
-    </ListSection>
+    </>
   );
 }
 
-function WorkflowMemberRow(props: {
+/** Stands in for the members of an open phase that has none yet. */
+export function WorkflowEmptyRow() {
+  return (
+    <Text
+      textRole="footnote"
+      className="py-3 pr-4 text-foreground-muted"
+      style={{ paddingLeft: TREE_TEXT_INSET }}
+    >
+      <T>No agents yet</T>
+    </Text>
+  );
+}
+
+export function WorkflowMemberRow(props: {
   readonly environmentId: EnvironmentId;
+  /** The workflow's own subagent. Members run on its provider instance. */
+  readonly subagent: OrchestrationV2Subagent;
   readonly member: RuntimeSubagent;
-  readonly provider: SubagentProvider;
   readonly stem: TreeRowProps["stem"];
   readonly onOpen: (threadId: ThreadId) => void;
 }) {
   const { member } = props;
   const gt = useGT();
   const m = useMessages();
+  const provider = useSubagentProvider(props.environmentId, props.subagent);
   const threadId = member.childThreadId === null ? null : ThreadId.make(member.childThreadId);
   const shell = useThreadShell(
     threadId === null ? null : scopeThreadRef(props.environmentId, threadId),
@@ -223,10 +187,10 @@ function WorkflowMemberRow(props: {
     m,
   );
   const { detail, error } = workflowMemberDetail(member);
-  const metadata = workflowMemberMetadata(member, props.provider.provider, m);
+  const metadata = workflowMemberMetadata(member, provider.provider, m);
   const labels = [metadata.model, metadata.effort].filter((value) => value !== null);
-  const providerName = props.provider.provider
-    ? resolveProviderInstanceDisplayName(props.provider.provider)
+  const providerName = provider.provider
+    ? resolveProviderInstanceDisplayName(provider.provider)
     : null;
   const cached = member.cached ? workflowMemberCachedLabel(m) : null;
   return (
@@ -256,7 +220,7 @@ function WorkflowMemberRow(props: {
           {providerName !== null || labels.length > 0 ? (
             <>
               <MetaSeparator />
-              <SubagentProviderSegment provider={props.provider} labels={labels} />
+              <SubagentProviderSegment provider={provider} labels={labels} />
             </>
           ) : null}
           {metadata.speed === null ? null : <MetaSeparator />}

@@ -43,13 +43,3 @@ export interface TreeRowProps {
   /** Precomputed ancestor vertical trunk lines for flattened virtualized rows. */
   readonly trunkLines?: ReadonlyArray<{ readonly level: number; readonly active: boolean }>;
 }
-
-export interface TreeBranchProps {
-  /** The level of the child row this branch holds. */
-  readonly level: number;
-  /** The child has later siblings, so the parent's trunk runs past this subtree. */
-  readonly continues: boolean;
-  /** The trunk leads to an active later sibling. */
-  readonly active: boolean;
-  readonly children: ReactNode;
-}

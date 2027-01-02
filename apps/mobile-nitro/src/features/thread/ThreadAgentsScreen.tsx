@@ -14,7 +14,7 @@ import {
   type CaptainRequest,
 } from "@t3tools/client-runtime/state/captain";
 import { scopeThreadShell, type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
+import { flattenAgentsList } from "@t3tools/client-runtime/state/thread-agents-list";
 import {
   deriveThreadSubagentsOverview,
   hasAnyThreadSubagents,
@@ -59,13 +59,7 @@ import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import {
-  TreeBranch,
-  TreeCard,
-  TreeRow,
-  type TreeRowProps,
-  type TreeRowStop,
-} from "../../ui/TreeRow.tsx";
+import { TreeCard, TreeRow, type TreeRowProps, type TreeRowStop } from "../../ui/TreeRow.tsx";
 import { prColor } from "../home/ThreadListRow.tsx";
 import { threadPrBadge } from "../home/threadPrBadge.ts";
 import { moveThreadToCaptain } from "./threadCaptainActions.ts";
@@ -80,9 +74,9 @@ import {
   SubagentStatusDot,
   toneColor,
 } from "./SubagentMeta.tsx";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation.ts";
+import { resolveSubagentRowPresentation, workflowRail } from "./threadAgentsPresentation.ts";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
+import { WorkflowEmptyRow, WorkflowHeaderRow, WorkflowMemberRow } from "./ThreadWorkflowGroup.tsx";
 import { useSubagentStop } from "./useSubagentStop.ts";
 
 type Subagent = OrchestrationV2Subagent;
@@ -185,59 +179,7 @@ export function useLinkedThreadReach(
   return { ownConnection, isLinked: (id: EnvironmentId) => linked.has(id) };
 }
 
-const SECTION_GAP = 16;
-
-type AgentNode = {
-  readonly row: ThreadSubagentOverviewRow;
-  readonly children: AgentNode[];
-};
-
-type AgentSection =
-  | {
-      readonly kind: "workflow";
-      readonly node: AgentNode;
-      readonly group: SubagentWorkflowGroup;
-      readonly subagent: Subagent;
-    }
-  | { readonly kind: "agents"; readonly nodes: AgentNode[] };
-
-/** Rebuilds the tree from rows flattened parent-first with their depth. */
-function nestAgentRows(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentNode[] {
-  const roots: AgentNode[] = [];
-  const path: AgentNode[] = [];
-  for (const row of rows) {
-    const node: AgentNode = { row, children: [] };
-    while (path.length > 0 && path.at(-1)!.row.depth >= row.depth) path.pop();
-    (path.at(-1)?.children ?? roots).push(node);
-    path.push(node);
-  }
-  return roots;
-}
-
-/** Consecutive standalone agents share a card; each workflow is a card of its own. */
-function agentSections(rows: ReadonlyArray<ThreadSubagentOverviewRow>): AgentSection[] {
-  const sections: AgentSection[] = [];
-  const addAgent = (node: AgentNode) => {
-    const last = sections.at(-1);
-    if (last?.kind === "agents") last.nodes.push(node);
-    else sections.push({ kind: "agents", nodes: [node] });
-  };
-  for (const node of nestAgentRows(rows)) {
-    const { workflowGroup, subagent, rawSubagent } = node.row;
-    if (workflowGroup === null || subagent === null) {
-      addAgent(node);
-      continue;
-    }
-    sections.push({
-      kind: "workflow",
-      node,
-      group: workflowGroup,
-      subagent: rawSubagent ?? subagent,
-    });
-    node.children.forEach(addAgent);
-  }
-  return sections;
-}
+const CARD_GAP = 16;
 
 type AgentTreeContext = {
   readonly environmentId: EnvironmentId;
@@ -258,61 +200,12 @@ type AgentTreeContext = {
   ) => void;
 };
 
-function AgentSubtree(props: {
-  readonly node: AgentNode;
-  readonly level: number;
-  readonly branch: TreeRowProps["branch"];
-  readonly tree: AgentTreeContext;
-}) {
-  const { node, tree } = props;
-  return (
-    <>
-      <AgentRow
-        row={node.row}
-        level={props.level}
-        branch={props.branch}
-        stem={
-          node.children.length === 0
-            ? null
-            : { active: node.children.some((child) => child.row.subtreeActive) }
-        }
-        tree={tree}
-      />
-      <AgentBranches nodes={node.children} level={props.level + 1} tree={tree} />
-    </>
-  );
-}
-
-function AgentBranches(props: {
-  readonly nodes: ReadonlyArray<AgentNode>;
-  readonly level: number;
-  readonly tree: AgentTreeContext;
-}) {
-  return props.nodes.map((child, index) => {
-    const next = props.nodes[index + 1];
-    return (
-      <TreeBranch
-        key={child.row.key}
-        level={props.level}
-        continues={next !== undefined}
-        active={next?.row.subtreeActive ?? false}
-      >
-        <AgentSubtree
-          node={child}
-          level={props.level}
-          branch={{ last: next === undefined, active: child.row.subtreeActive }}
-          tree={props.tree}
-        />
-      </TreeBranch>
-    );
-  });
-}
-
 function AgentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly level: number;
   readonly branch: TreeRowProps["branch"];
   readonly stem: TreeRowProps["stem"];
+  readonly trunkLines: TreeRowProps["trunkLines"];
   readonly tree: AgentTreeContext;
 }) {
   if (props.row.stopTarget !== null) {
@@ -326,6 +219,7 @@ function StoppableAgentRow(props: {
   readonly level: number;
   readonly branch: TreeRowProps["branch"];
   readonly stem: TreeRowProps["stem"];
+  readonly trunkLines: TreeRowProps["trunkLines"];
   readonly tree: AgentTreeContext;
 }) {
   const { row, tree } = props;
@@ -345,6 +239,7 @@ function AgentRowBody(props: {
   readonly level: number;
   readonly branch: TreeRowProps["branch"];
   readonly stem: TreeRowProps["stem"];
+  readonly trunkLines: TreeRowProps["trunkLines"];
   readonly tree: AgentTreeContext;
   readonly stop: TreeRowStop | null;
 }) {
@@ -404,6 +299,7 @@ function AgentRowBody(props: {
       level={props.level}
       branch={props.branch}
       stem={props.stem}
+      trunkLines={props.trunkLines}
       leading={<SubagentStatusDot tone={presentation.tone} />}
       title={presentation.title}
       meta={
@@ -575,15 +471,6 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
   const requestByThread = useMemo(() => captainRequestsByThread(requests), [requests]);
-  const sections = useMemo(
-    () =>
-      agentSections(
-        isCaptain
-          ? orderCaptainRows(overview.rows, requestThreads, threadRef.environmentId)
-          : overview.rows,
-      ),
-    [isCaptain, overview.rows, requestThreads, threadRef.environmentId],
-  );
   const reachSubagents = useMemo(
     () => [
       ...overview.rows.flatMap((row) => (row.subagent === null ? [] : [row.subagent])),
@@ -597,6 +484,19 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
   const [selectedPhaseByWorkflow, setSelectedPhaseByWorkflow] = useState<
     Readonly<Record<string, string | null>>
   >({});
+  const items = useMemo(
+    () =>
+      flattenAgentsList({
+        rows: isCaptain
+          ? orderCaptainRows(overview.rows, requestThreads, threadRef.environmentId)
+          : overview.rows,
+        workflowMemberDescendants: overview.workflowMemberDescendants,
+        openMembers: (workflowKey, group) =>
+          workflowRail(group, m).find((phase) => phase.key === selectedPhaseByWorkflow[workflowKey])
+            ?.members ?? null,
+      }),
+    [isCaptain, m, overview, requestThreads, selectedPhaseByWorkflow, threadRef.environmentId],
+  );
 
   const open = (target: SubagentThreadTarget, title: string) => {
     if (target.linked !== undefined) {
@@ -721,10 +621,10 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
           ...(subtitle === null ? {} : { subtitle }),
         }}
       />
-      {/* A thread keeps every agent it ever started. Each top-level agent is a List cell of its
-        own, so only the ones on screen are mounted; a card's cells join into one card. */}
+      {/* A thread keeps every agent it ever started. Each row is a List cell of its own, so only
+        the ones on screen are mounted; a card's cells join into one card. */}
       <ScrollPage lazy paddingHorizontal={20} paddingTop={8} paddingBottom={24}>
-        {sections.length === 0 ? (
+        {items.length === 0 ? (
           <Text
             key="empty"
             fontSize={14}
@@ -735,51 +635,50 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
             {isCaptain ? m(msg("No threads yet")) : m(msg("No agents yet"))}
           </Text>
         ) : (
-          sections.flatMap((section, sectionIndex) => {
-            const sectionGap = sectionIndex === sections.length - 1 ? 0 : SECTION_GAP;
-            if (section.kind === "workflow") {
-              const workflowKey = section.node.row.key;
-              return (
-                <View key={workflowKey} layout={{ paddingBottom: sectionGap }}>
-                  <ThreadWorkflowGroup
+          items.map((item) => (
+            <View key={item.key} layout={{ paddingTop: item.gapBefore ? CARD_GAP : 0 }}>
+              <TreeCard joinsAbove={!item.firstInCard} joinsBelow={!item.lastInCard}>
+                {item.topDivider ? (
+                  <View layout={{ height: 1 }} style={{ background: theme.separator }} />
+                ) : null}
+                {item.kind === "agent" ? (
+                  <AgentRow
+                    row={item.row}
+                    level={item.level}
+                    branch={item.branch}
+                    stem={item.stem}
+                    trunkLines={item.trunkLines}
+                    tree={tree}
+                  />
+                ) : item.kind === "workflow" ? (
+                  <WorkflowHeaderRow
                     environmentId={threadRef.environmentId}
-                    subagent={section.subagent}
-                    group={section.group}
-                    selectedPhase={selectedPhaseByWorkflow[workflowKey] ?? null}
+                    subagent={item.subagent}
+                    group={item.group}
+                    selectedPhase={selectedPhaseByWorkflow[item.key] ?? null}
                     onSelectPhase={(phase) =>
-                      setSelectedPhaseByWorkflow((current) => ({
-                        ...current,
-                        [workflowKey]: phase,
-                      }))
+                      setSelectedPhaseByWorkflow((current) => ({ ...current, [item.key]: phase }))
                     }
-                    memberDescendants={overview.workflowMemberDescendants}
-                    renderDescendants={(rows) => (
-                      <AgentBranches nodes={nestAgentRows(rows)} level={1} tree={tree} />
-                    )}
-                    onOpen={(childThreadId: ThreadId, title: string) =>
+                  />
+                ) : item.kind === "workflowMember" ? (
+                  <WorkflowMemberRow
+                    environmentId={threadRef.environmentId}
+                    subagent={item.subagent}
+                    member={item.member}
+                    stem={item.stem}
+                    onOpen={(childThreadId, title) =>
                       open(
                         { environmentId: threadRef.environmentId, threadId: childThreadId },
                         title,
                       )
                     }
                   />
-                </View>
-              );
-            }
-            return section.nodes.map((node, index) => {
-              const last = index === section.nodes.length - 1;
-              return (
-                <View key={node.row.key} layout={{ paddingBottom: last ? sectionGap : 0 }}>
-                  <TreeCard joinsAbove={index > 0} joinsBelow={!last}>
-                    {index === 0 ? null : (
-                      <View layout={{ height: 1 }} style={{ background: theme.separator }} />
-                    )}
-                    <AgentSubtree node={node} level={0} branch={null} tree={tree} />
-                  </TreeCard>
-                </View>
-              );
-            });
-          })
+                ) : (
+                  <WorkflowEmptyRow />
+                )}
+              </TreeCard>
+            </View>
+          ))
         )}
       </ScrollPage>
     </View>

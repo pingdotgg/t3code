@@ -10,7 +10,7 @@ import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView } from "./AppSymbol";
 import { Menu } from "./Menu";
-import type { TreeBranchProps, TreeRowProps } from "./TreeRow.types";
+import type { TreeRowProps } from "./TreeRow.types";
 
 const PAD_X = 16;
 const PAD_Y = 12;
@@ -204,22 +204,6 @@ export function TreeRowBody(
         </View>
         {props.footer ? <View className="mt-1">{props.footer}</View> : null}
       </View>
-    </View>
-  );
-}
-
-/** Holds one child subtree, and carries the parent's trunk past it to later siblings. */
-export function TreeBranch(props: TreeBranchProps) {
-  return (
-    <View>
-      {props.children}
-      {props.continues ? (
-        <View
-          pointerEvents="none"
-          className={cn("absolute top-0 bottom-0", lineFill(props.active))}
-          style={{ left: indentOf(props.level - 1) + MARK_CENTER, width: 1 }}
-        />
-      ) : null}
     </View>
   );
 }
