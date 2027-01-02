@@ -51,6 +51,7 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import { flushSync } from "react-dom";
 import { observeResize } from "~/lib/observeResize";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
@@ -61,6 +62,7 @@ const EMPTY_RESPONDING_REQUEST_IDS: TimelineRowSharedState["respondingRequestIds
 const NOOP_OPEN_ATTACHMENT = (_attachment: ChatFileAttachment) => {};
 
 import { resolveChatListAnchoredEndSpace } from "@t3tools/shared/chatList";
+import { CAPTAIN_ROLE_ITEM_PREFIX } from "@t3tools/shared/toolOutput";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   memo,
@@ -114,6 +116,7 @@ import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setu
 import { resolveCitationPhase, type CitedHistory } from "./citationProcedure";
 import {
   resolveTimelineIsAtEnd,
+  timelineEndBandCoversScrollRange,
   resolveTimelineMinimapHasPersistentGutter,
   resolveTimelineMinimapCurrentIndex,
   isTimelineMinimapTurnVisible,
@@ -126,6 +129,7 @@ import {
   timelineRowSpanIndices,
   liveAnswerPreview,
   type MessagesTimelineRow,
+  type MessagesTimelineRowsInput,
   type TimelineLatestRun,
   timelineEntryRunId,
 } from "./MessagesTimeline.logic";
@@ -295,6 +299,8 @@ interface MessagesTimelineProps {
   isWorking: boolean;
   /** The thread is catching up from a cached copy, whose working state may be stale. */
   syncing?: boolean;
+  /** The last read failed, so activity the projection still shows may be over. */
+  stale?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
@@ -330,6 +336,7 @@ interface MessagesTimelineProps {
   announceTurnStatus?: boolean;
   onOpenToolDiff?: (target: ToolCallDiffTarget) => void;
   subagentRequests?: TimelineRowSharedState["subagentRequests"];
+  workflowAgents?: MessagesTimelineRowsInput["workflowAgents"];
   onOpenThread: (
     threadId: OrchestrationV2TurnItem["threadId"],
     environmentId?: EnvironmentId,
@@ -404,7 +411,13 @@ export interface TimelineTurnNavigation {
   step(direction: "previous" | "next"): boolean;
 }
 
-export function MessagesTimeline(props: MessagesTimelineProps) {
+export function MessagesTimeline({
+  awaitingSync = false,
+  ...props
+}: MessagesTimelineProps & {
+  /** The entries are a kept copy shown as live, which its sync has not confirmed yet. */
+  readonly awaitingSync?: boolean;
+}) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Speech follows the displayed thread rather than the lifetime of virtualized message rows.
   useEffect(
     () => () => {
@@ -414,12 +427,43 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
+  const liveFollowEnabled = !findOpen && props.liveFollowEnabled;
+  // Entries that replace a syncing copy as the sync ends are its catch-up, not live growth: a
+  // followed end follows them instantly, as it does while syncing, until the list has laid them
+  // out. Tracked here so a sync re-renders the timeline only for such a catch-up.
+  const ownerWindow = useOwnerWindow();
+  const syncing = props.syncing === true || awaitingSync;
+  const listKey = props.displayThreadKey ?? props.routeThreadKey;
+  const entries = props.timelineEntries;
+  const [syncingCopy, setSyncingCopy] = useState(() => (syncing ? { listKey, entries } : null));
+  const [catchingUp, setCatchingUp] = useState(false);
+  if (
+    syncing
+      ? syncingCopy?.listKey !== listKey || syncingCopy.entries !== entries
+      : syncingCopy !== null
+  ) {
+    setSyncingCopy(syncing ? { listKey, entries } : null);
+    const caughtUp =
+      !syncing &&
+      syncingCopy?.listKey === listKey &&
+      syncingCopy.entries !== entries &&
+      props.isWorking &&
+      liveFollowEnabled;
+    if (caughtUp !== catchingUp) setCatchingUp(caughtUp);
+  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- LegendList lays the catch-up rows out in its layout effects and reports nothing when their total size is unchanged; the next frame sees them laid out
+  useLayoutEffect(() => {
+    if (!catchingUp) return;
+    const frame = ownerWindow.requestAnimationFrame(() => setCatchingUp(false));
+    return () => ownerWindow.cancelAnimationFrame(frame);
+  }, [catchingUp, ownerWindow]);
   return (
     <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
       <ConversationTimeline
         {...props}
         {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        liveFollowEnabled={liveFollowEnabled}
+        catchingUp={catchingUp}
       />
     </McpServerIconsProvider>
   );
@@ -439,6 +483,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onReplyToResponse,
   isWorking,
   syncing = false,
+  stale = false,
+  catchingUp = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
   providerStartingLabel = null,
@@ -474,6 +520,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onOpenToolDiff,
   onOpenThread,
   subagentRequests,
+  workflowAgents,
   renderHtmlRender,
   turnItemSource,
   parentThreadLink = null,
@@ -509,7 +556,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
-}: MessagesTimelineProps) {
+}: MessagesTimelineProps & { readonly catchingUp?: boolean }) {
   const m = useMessages();
   const windowsHost = useAtomValue(
     serverEnvironment.configValueAtom(activeThreadEnvironmentId),
@@ -556,6 +603,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
+  const ownerWindow = useOwnerWindow();
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -789,9 +837,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     expandedRunIds,
     subagentRequests,
+    workflowAgents,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
+    stale,
     runlessWorkActive,
     activeTurnStartedAt,
     turnDiffSummaries,
@@ -1215,7 +1265,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const scheduleMinimapRefresh = useStableCallback(() => {
     if (minimapRefreshFrameRef.current !== null) return;
     // LegendList recycles row containers before React commits their positions.
-    minimapRefreshFrameRef.current = requestAnimationFrame(() => {
+    minimapRefreshFrameRef.current = ownerWindow.requestAnimationFrame(() => {
       minimapRefreshFrameRef.current = null;
       refreshMinimap();
     });
@@ -1297,7 +1347,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
   const cancelAutoLoadSettleFrame = () => {
     if (autoLoadSettleFrameRef.current !== null) {
-      cancelAnimationFrame(autoLoadSettleFrameRef.current);
+      ownerWindow.cancelAnimationFrame(autoLoadSettleFrameRef.current);
       autoLoadSettleFrameRef.current = null;
     }
   };
@@ -1360,10 +1410,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const dispatchHistoryAutoLoadStable = useStableCallback(dispatchHistoryAutoLoad);
 
   const handleScroll = () => {
-    if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
-    const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
-    if (isAtEnd !== undefined && !citationPositioning) {
-      onIsAtEndChange(isAtEnd);
+    const state = listRef.current?.getState?.();
+    if (restoringThreadPosition || state?.data !== rows) return;
+    // A thread left scrolled up can reopen on an old copy too short to scroll. Its end is not
+    // one the reader reached, so it must not re-arm follow or replace the remembered position.
+    if (!(syncing && !liveFollowEnabled && timelineEndBandCoversScrollRange(state))) {
+      const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
+      if (isAtEnd !== undefined && !citationPositioning) {
+        onIsAtEndChange(isAtEnd);
+      }
     }
     scheduleMinimapRefresh();
     if (historyControls !== undefined || historyAutoLoadRef.current.phase !== "idle") {
@@ -1406,7 +1461,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return undefined;
       }
       cancelAutoLoadSettleFrame();
-      autoLoadSettleFrameRef.current = requestAnimationFrame(() => {
+      autoLoadSettleFrameRef.current = ownerWindow.requestAnimationFrame(() => {
         autoLoadSettleFrameRef.current = null;
         if (historyAutoLoadRef.current.phase === "settling") {
           dispatchHistoryAutoLoadStable("layout-settled");
@@ -1499,7 +1554,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
           !syncing &&
           !prefersReducedMotion &&
           settlingListIdentity === null &&
-          !insetSettling
+          !insetSettling &&
+          !catchingUp
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
   // Legend animates every end pin of an animated list and queues resize pins behind a running
@@ -1516,9 +1572,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const markLayoutResized = () => {
     layoutResizedRef.current = true;
     if (layoutResizeResetFrameRef.current !== null) {
-      cancelAnimationFrame(layoutResizeResetFrameRef.current);
+      ownerWindow.cancelAnimationFrame(layoutResizeResetFrameRef.current);
     }
-    layoutResizeResetFrameRef.current = requestAnimationFrame(() => {
+    layoutResizeResetFrameRef.current = ownerWindow.requestAnimationFrame(() => {
       layoutResizeResetFrameRef.current = null;
       layoutResizedRef.current = false;
     });
@@ -1602,6 +1658,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       .map((approval) => [approval.requestId, approval]),
   );
   const sharedState: TimelineRowSharedState = {
+    stale,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,
@@ -1788,10 +1845,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const laidOutData = list.getState().data;
       if (contentSizeFrame !== null) {
         if (scheduledData === laidOutData) return;
-        cancelAnimationFrame(contentSizeFrame);
+        ownerWindow.cancelAnimationFrame(contentSizeFrame);
       }
       scheduledData = laidOutData;
-      contentSizeFrame = requestAnimationFrame(() => {
+      contentSizeFrame = ownerWindow.requestAnimationFrame(() => {
         contentSizeFrame = null;
         handleContentSizeChanged(laidOutData);
       });
@@ -1811,17 +1868,17 @@ const ConversationTimeline = memo(function ConversationTimeline({
       stopRememberingRelease?.();
       cancelAutoLoadSettleFrame();
       headerSizeRef.current = 0;
-      if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);
+      if (contentSizeFrame !== null) ownerWindow.cancelAnimationFrame(contentSizeFrame);
       detachViewport?.();
       viewport?.dispose();
       if (viewportRef.current === viewport) viewportRef.current = null;
       setAttachedViewport((current) => (current === viewport ? null : current));
       if (minimapRefreshFrameRef.current !== null) {
-        cancelAnimationFrame(minimapRefreshFrameRef.current);
+        ownerWindow.cancelAnimationFrame(minimapRefreshFrameRef.current);
         minimapRefreshFrameRef.current = null;
       }
       if (layoutResizeResetFrameRef.current !== null) {
-        cancelAnimationFrame(layoutResizeResetFrameRef.current);
+        ownerWindow.cancelAnimationFrame(layoutResizeResetFrameRef.current);
         layoutResizeResetFrameRef.current = null;
       }
       listViewportSizeRef.current = null;
@@ -2266,6 +2323,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     row.kind === "work-live" ||
     row.kind === "work-toggle" ||
     row.kind === "thinking";
+  const isCaptainMarker = row.id.startsWith(CAPTAIN_ROLE_ITEM_PREFIX);
   const isExpandedToolGroupHeader =
     (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
     row.expanded === true;
@@ -2273,7 +2331,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   return (
     <div
       className={cn(
-        isWorkLogRow || isWorkLogEvent
+        (isWorkLogRow || isWorkLogEvent) && !isCaptainMarker
           ? undefined
           : row.kind === "turn-fold" || row.kind === "working"
             ? "pb-1.5"
@@ -2520,7 +2578,7 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
           expanded={row.expanded}
           loading={loading}
           onToggle={toggle}
-          agents={row.agents}
+          agents={ctx.stale ? undefined : row.agents}
           label={error ? `${row.label} · ${error}` : row.label}
         />
         <TimelineRowTimestamp

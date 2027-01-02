@@ -1,16 +1,18 @@
 import type { VideoPlayerView as NativeVideoPlayerView } from "app-t3uikit";
-import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { ProjectReadFileError } from "@t3tools/contracts/project";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { resolveMarkdownLinkPath } from "@t3tools/shared/fileLinks";
 import { filePreviewKind, isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
   fileBasename,
   isAbsolutePath,
   isWindowsAbsolutePath,
   resolveWorkspaceFilePath,
+  workspaceRelativeFilePath,
 } from "@t3tools/shared/path";
 import {
   buildReviewCommentTarget,
@@ -37,9 +39,10 @@ import {
 } from "../../navigation/splitView.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrl } from "../../state/assets.ts";
+import { useAssetUrl, useAssetUrlState } from "../../state/assets.ts";
 import { useFilesystemReadAccess } from "../../state/filesystem.ts";
 import { formatQueryError } from "../../state/forge.ts";
+import { useOptionalAtomValue } from "../../state/optionalAtom.ts";
 import { projectEnvironment } from "../../state/projects.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { addReviewComment } from "../../state/reviewComments.ts";
@@ -64,7 +67,7 @@ import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
 import { FittedImage, urlMenuItems } from "./FilePreviews.tsx";
 import { HtmlFilePreview } from "./HtmlFilePreview.tsx";
-import { ThreadFilesInspectorPane } from "./FilesScreen.tsx";
+import { ThreadFilesBrowser, ThreadFilesInspectorPane } from "./FilesScreen.tsx";
 import { PdfFilePreview } from "./PdfFilePreview.tsx";
 import {
   buildSourceCommentLines,
@@ -122,6 +125,40 @@ function workspaceAssetResource(
 }
 
 /**
+ * Whether `path` is a folder, which a link does not say. The viewer's own read tells, so opening a
+ * file asks nothing more; media and HTML previews are read only once the host refuses their URL.
+ */
+function useIsFolder(
+  threadRef: ScopedThreadRef,
+  cwd: string | null,
+  path: string,
+  rendersHtml: boolean,
+): boolean {
+  const view = fileView(path);
+  const resource =
+    cwd !== null && (isAssetView(view) || (view === "html" && rendersHtml))
+      ? workspaceAssetResource(threadRef, cwd, path)
+      : null;
+  const asset = useAssetUrlState(threadRef.environmentId, resource);
+  const read = useOptionalAtomValue(
+    cwd !== null && (resource === null || asset._tag === "Failure")
+      ? projectEnvironment.readFile({
+          environmentId: threadRef.environmentId,
+          input: { cwd, relativePath: path },
+        })
+      : null,
+  );
+  const [folder, setFolder] = useState<string | null>(null);
+  const error = read?._tag === "Failure" ? Cause.squash(read.cause) : null;
+  // A dropped connection fails the read too, so only the host's answer closes an open folder.
+  let next = folder === path ? folder : null;
+  if (asset._tag === "Success" || read?._tag === "Success") next = null;
+  else if (isProjectReadFileError(error)) next = error.failure === "path_not_file" ? path : null;
+  if (next !== folder) setFolder(next);
+  return next !== null;
+}
+
+/**
  * apps/mobile's ThreadFile: full rich in-app viewer for source, Markdown, CSV/TSV, SVG,
  * pinch-zoomable images, PDF, Video, Audio, EPUB, HTML, and ZIP archives.
  */
@@ -138,6 +175,13 @@ export function ThreadFileScreen() {
   const m = useMessages();
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
+  const targetPath = cwd === null ? null : resolveMarkdownLinkPath(params.path, cwd);
+  const isFolder = useIsFolder(
+    threadRef,
+    access.canReadFiles ? cwd : null,
+    params.path,
+    params.line === undefined,
+  );
   const title = fileBasename(params.path);
   const entryPath = projectEntryPath(params.path);
   const parent = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/")) : "";
@@ -203,6 +247,23 @@ export function ThreadFileScreen() {
           {...(blocked ?? { icon: "ellipsis", title: m(msg("Opening file...")), detail: "" })}
         />
       </View>
+    );
+  }
+  if (targetPath !== null && (isFolder || workspaceRelativeFilePath(targetPath, cwd) === ".")) {
+    return (
+      <ThreadFilesBrowser
+        {...threadRef}
+        initialDirectory=""
+        linkedDirectory={targetPath}
+        onOpenFile={(entry) => {
+          const file = resolveMarkdownLinkPath(entry, targetPath);
+          const relative = workspaceRelativeFilePath(file, cwd);
+          navigation.push("ThreadFile", {
+            ...threadRef,
+            path: relative === null ? file : projectPanelPath(relative),
+          });
+        }}
+      />
     );
   }
   const view = fileView(params.path);
