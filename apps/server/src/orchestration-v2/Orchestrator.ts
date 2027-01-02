@@ -60,6 +60,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   isListedThreadLineage,
+  type CaptainIcon,
+  type ThreadCaptain,
   sameThreadGroup,
   ORCHESTRATION_V2_HANDOFF_BLOCKING_RUN_STATUSES,
   ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
@@ -1216,6 +1218,11 @@ function askedForLinkedMachine(
   const hint = normalize(card.hint);
   return hint !== "" && hint === normalize(linked.hint) && hint === normalize(linked.linkedLabel);
 }
+
+const withCaptainIcon = (
+  { icon: _icon, ...captain }: ThreadCaptain,
+  icon: CaptainIcon | null,
+): ThreadCaptain => (icon === null ? captain : { ...captain, icon });
 
 // A workspace change detaches the session, which can settle the calling run at once. Queuing its
 // follow-up in a later command would let a delegated task report its result before that exists.
@@ -7390,7 +7397,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.branch === undefined ? {} : { branch: command.branch }),
             ...(command.captainIcon === undefined || thread.captain == null
               ? {}
-              : { captain: { ...thread.captain, icon: command.captainIcon ?? undefined } }),
+              : { captain: withCaptainIcon(thread.captain, command.captainIcon) }),
             ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
             ...(command.linkedPullRequest === undefined
               ? {}

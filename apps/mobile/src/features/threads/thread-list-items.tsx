@@ -25,6 +25,7 @@ import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { environmentServerConfigsAtom } from "../../state/server";
+import type { CaptainIcon as CaptainIconValue } from "@t3tools/contracts/orchestrationV2";
 import {
   captainRequestThreadsAtom,
   environmentThreadShells,
@@ -2020,8 +2021,8 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     (configs) => configs.get(thread.environmentId)?.environment.capabilities.captainIcons === true,
   );
   const captainIcons = useMemo(
-    () => (captain && keepsCaptainIcons ? captainIconMenu(m) : null),
-    [captain, keepsCaptainIcons, m],
+    () => (thread.captain && keepsCaptainIcons ? captainIconMenu(thread.captain.icon, m) : null),
+    [keepsCaptainIcons, m, thread.captain],
   );
   const canMarkUnread = canMarkThreadUnread(thread);
   const secondaryMetaItems = useMemo<MenuAction[]>(
@@ -2057,7 +2058,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
               id: captainIcons.id,
               title: captainIcons.title,
               image: "square.stack.3d.up",
-              subactions: [...captainIcons.choices],
+              subactions: captainIcons.choices.map(({ id, title, on }) => ({
+                id,
+                title,
+                state: on ? ("on" as const) : ("off" as const),
+              })),
             },
           ]),
       ...(captain === undefined
@@ -2524,11 +2529,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     : muteTitle
       ? rowAppearance.mutedForegroundClassName
       : rowAppearance.foregroundClassName;
+  const captainIcon = captainIconOf(thread);
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,
     // One weight in every state: a heavier selected or unread title can wrap and resize the row.
     titleClassName: cn("text-base", titleColor, isRegeneratingTitle && "opacity-55"),
+    captainIcon,
     project: props.project,
     projectDisplayName: props.projectDisplayName,
     projectIconFallbacks,
@@ -2644,20 +2651,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
     </View>
   ) : null;
 
-  const captainIcon = captainIconOf(thread);
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
       layout={
         props.outline ? threadGroupRowLayout(props.outline.differences, rowLayout) : rowLayout
       }
-      projectIconReplacement={
-        replacesProjectIcon ? (
-          selectionCheckbox
-        ) : captainIcon ? (
-          <CaptainIcon icon={captainIcon} size={metrics.projectIconSize} />
-        ) : undefined
-      }
+      projectIconReplacement={replacesProjectIcon ? selectionCheckbox : undefined}
       error={
         showsError
           ? {
@@ -2911,9 +2911,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
           ) : (
             <>
               {selectionCheckbox}
-              {!inFolder &&
-              props.project &&
-              !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
+              {captainIcon ? (
+                <View className={inFolder || (selected && snoozedRow) ? undefined : "opacity-40"}>
+                  <CaptainIcon icon={captainIcon} size={metrics.projectIconSize} />
+                </View>
+              ) : !inFolder &&
+                props.project &&
+                !rowLayout.hidden.some((token) => token.id === "projectIcon") ? (
                 <View className={selected && snoozedRow ? undefined : "opacity-40"}>
                   <ProjectFavicon
                     environmentId={thread.environmentId}
@@ -3128,6 +3132,8 @@ export interface ThreadRowItemContent {
   readonly environmentId: EnvironmentId;
   readonly title: string;
   readonly titleClassName: string;
+  /** Takes the project icon's place on a captain. */
+  readonly captainIcon?: CaptainIconValue | null;
   readonly project:
     | (Pick<
         ComponentProps<typeof ProjectFavicon>,
@@ -3215,6 +3221,9 @@ export function threadRowItemNode(
         </Text>
       );
     case "projectIcon":
+      if (content.captainIcon) {
+        return <CaptainIcon icon={content.captainIcon} size={metrics.projectIconSize} />;
+      }
       return project ? (
         <ProjectFavicon
           environmentId={content.environmentId}

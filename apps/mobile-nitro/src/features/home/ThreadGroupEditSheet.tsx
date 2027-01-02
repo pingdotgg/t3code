@@ -30,10 +30,18 @@ export function ThreadGroupIcon({ icon, size }: { icon: ProjectIconOverride; siz
   return <Image image={svgImageLoaderFor(uri, size * 3)} layout={{ width: size, height: size }} />;
 }
 
-export function CaptainIcon({ icon, size }: { icon: CaptainIconValue; size: number }) {
-  if (icon.kind !== "t3") return <ThreadGroupIcon icon={icon} size={size} />;
+export function CaptainIcon(props: { icon: CaptainIconValue; size: number; opacity?: number }) {
+  const { icon, size, opacity = 1 } = props;
+  const layout = { width: size, height: size };
+  if (icon.kind !== "t3") {
+    return (
+      <View layout={layout} style={{ opacity }}>
+        <ThreadGroupIcon icon={icon} size={size} />
+      </View>
+    );
+  }
   const uri = "data:image/svg+xml," + encodeURIComponent(captainMarkSvg(icon.name));
-  return <Image image={svgImageLoaderFor(uri, size * 3)} layout={{ width: size, height: size }} />;
+  return <Image image={svgImageLoaderFor(uri, size * 3)} layout={layout} style={{ opacity }} />;
 }
 
 const tile = { width: 44, height: 44, justifyContent: "center", alignItems: "center" } as const;

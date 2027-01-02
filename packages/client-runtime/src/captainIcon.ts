@@ -80,15 +80,16 @@ export function captainMarkSvg(name: string): string {
 
 const MENU_ID = "captain-icon";
 
-/** The marks as a submenu, for clients whose menus are native. */
-export const captainIconMenu = (resolve: M) => ({
+/** The marks as a submenu, for clients whose menus are native. `on` marks the current choice. */
+export const captainIconMenu = (current: CaptainIcon | undefined, resolve: M) => ({
   id: MENU_ID,
   title: resolve(msg("Captain icon")),
   choices: [
-    { id: `${MENU_ID}:`, title: resolve(msg("Default icon")) },
+    { id: `${MENU_ID}:`, title: resolve(msg("Default icon")), on: current === undefined },
     ...CAPTAIN_MARKS.map(({ name, label }) => ({
       id: `${MENU_ID}:${name}`,
       title: resolve(label),
+      on: current?.kind === "t3" && current.name === name,
     })),
   ],
 });

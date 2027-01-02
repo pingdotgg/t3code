@@ -263,9 +263,12 @@ describe("Spec: Captains", () => {
       icon({ kind: "emoji", emoji: "🚀" }),
       set(null),
       icon(undefined),
-      Story.shell(captain, (shell) => {
-        assert.isNotNull(shell?.captain ?? null);
-      }),
+      set(mark),
+      Story.when(Thread.captain(captain, false)),
+      Story.call(Provider.unloadThread, { threadId: captain }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.captain(captain, true)),
+      icon(undefined),
     );
   });
 

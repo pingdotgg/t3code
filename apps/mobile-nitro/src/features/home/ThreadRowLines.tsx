@@ -1,3 +1,5 @@
+import type { CaptainIcon as CaptainIconValue } from "@t3tools/contracts/orchestrationV2";
+import { CaptainIcon } from "./ThreadGroupEditSheet.tsx";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadRowProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
@@ -177,6 +179,8 @@ export interface ThreadRowItemContent {
   readonly searchQuery?: string;
   /** Dims the whole card while its thread is busy. */
   readonly fade?: boolean;
+  /** Takes the project icon's place on a captain. */
+  readonly captainIcon?: CaptainIconValue | null;
   readonly project: {
     readonly title: string;
     readonly workspaceRoot: string | null;
@@ -277,6 +281,9 @@ export function renderThreadRowToken(
       );
     }
     case "projectIcon":
+      if (content.captainIcon) {
+        return <CaptainIcon icon={content.captainIcon} size={PROJECT_ICON_SIZE} />;
+      }
       return content.project === null ? null : (
         <ProjectFavicon
           environmentId={content.environmentId}

@@ -8,7 +8,7 @@ import {
 import type { CaptainIcon as Icon } from "@t3tools/contracts/orchestrationV2";
 import { T, useGT, useMessages } from "gt-react";
 import { PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { type KeyboardEvent, useState } from "react";
 
 import { threadEnvironment } from "../state/threads";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
@@ -33,6 +33,15 @@ import { toastManager } from "./ui/toast";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
 
 const CUSTOM = "custom";
+
+/** The group moves left and right by itself. This moves a row of five up or down. */
+function moveRow(event: KeyboardEvent<HTMLElement>) {
+  const step = { ArrowUp: -5, ArrowDown: 5 }[event.key];
+  if (step === undefined) return;
+  event.preventDefault();
+  const tiles = [...event.currentTarget.querySelectorAll("button")];
+  tiles[tiles.findIndex((tile) => tile === event.target) + step]?.focus();
+}
 
 export default function CaptainIconDialog(props: {
   readonly captain: EnvironmentThreadShell;
@@ -118,6 +127,7 @@ export default function CaptainIconDialog(props: {
                 variant="default"
                 className="grid w-full grid-cols-5 justify-items-center"
                 value={[mark ?? CUSTOM]}
+                onKeyDown={moveRow}
                 onValueChange={([next]) => {
                   // Pressing the chosen one again keeps it.
                   if (next === undefined) return;
@@ -127,12 +137,18 @@ export default function CaptainIconDialog(props: {
                 }}
               >
                 {CAPTAIN_MARKS.map(({ name, label }) => (
-                  <Toggle key={name} value={name} size="icon-xl" aria-label={m(label)}>
+                  <Toggle
+                    key={name}
+                    value={name}
+                    size="icon-xl"
+                    variant="tile"
+                    aria-label={m(label)}
+                  >
                     <CaptainIcon icon={{ kind: "t3", name }} className="size-9" />
                   </Toggle>
                 ))}
-                <Toggle value={CUSTOM} size="icon-xl" aria-label={gt`Custom icon`}>
-                  <PlusIcon className="size-5" />
+                <Toggle value={CUSTOM} size="icon-xl" variant="tile" aria-label={gt`Custom icon`}>
+                  <PlusIcon aria-hidden className="size-5" />
                 </Toggle>
               </ToggleGroup>
               {mark === null ? (

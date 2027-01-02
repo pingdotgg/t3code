@@ -38,7 +38,11 @@ export function CaptainIconDialogHost() {
   return (
     <DialogWindow onWindowClosed={close}>
       <Suspense fallback={null}>
-        <LazyCaptainIconDialog captain={captain} onClose={close} />
+        <LazyCaptainIconDialog
+          key={`${captain.environmentId}:${captain.id}`}
+          captain={captain}
+          onClose={close}
+        />
       </Suspense>
     </DialogWindow>
   );
