@@ -82,3 +82,108 @@ describe.each([1.25, 2.2])("renderGhosttySnapshot at a %sx device pixel ratio", 
     expect(pixelsOffBackground(context)).toBe(0);
   });
 });
+
+/** Wraps a real canvas context, logging each glyph draw with the state it draws in. */
+function recordingContext(context: CanvasRenderingContext2D) {
+  const draws: string[] = [];
+  const recorded = new Proxy(context, {
+    get(target, key) {
+      const value: unknown = Reflect.get(target, key, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        if (key === "fillText") {
+          draws.push(
+            `${target.font} ${target.fillStyle} ${target.textAlign} ${JSON.stringify(args)}`,
+          );
+        }
+        return Reflect.apply(value, target, args);
+      };
+    },
+    set: (target, key, value) => Reflect.set(target, key, value, target),
+  });
+  return { context: recorded, draws };
+}
+
+function cell(text: string, overrides: Partial<GhosttyCell> = {}): GhosttyCell {
+  return { ...blank, text, ...overrides };
+}
+
+function textSnapshot(rows: GhosttyCell[][]): GhosttySnapshot {
+  return {
+    cols: Math.max(...rows.map((cells) => cells.length)),
+    rows: rows.length,
+    foreground: { r: 0, g: 0, b: 0 },
+    background,
+    cursor: { r: 0, g: 0, b: 0 },
+    cursorX: 0,
+    cursorY: 0,
+    cursorVisible: false,
+    cursorBlinking: false,
+    cursorStyle: 1,
+    dirtyRows: new Set(),
+    rowData: rows.map((cells) => ({
+      cells,
+      text: "",
+      isWrapContinuation: false,
+      wrapsToNext: false,
+    })),
+  };
+}
+
+describe("renderGhosttySnapshot text runs", () => {
+  it("draws mixed runs with the same glyphs, positions and styles", () => {
+    const recording = recordingContext(scaledContext(2.2));
+    const red = { r: 200, g: 0, b: 0 };
+    const snapshot = textSnapshot([
+      [
+        cell("a", { bold: true, foreground: red }),
+        cell("b", { bold: true, foreground: red }),
+        cell("c", { italic: true }),
+        cell(" ", { italic: true }),
+        cell("─"),
+        cell("─"),
+        cell("┼"),
+        cell("x"),
+        cell("界"),
+        cell("", { wide: 2 }),
+        cell("y"),
+        cell("\ue0b0"),
+        cell("z", { bold: true, italic: true }),
+        cell("h", { invisible: true }),
+        cell(" "),
+        cell("e\u0301"),
+      ],
+      [
+        cell(" "),
+        cell("q", { bold: true }),
+        cell("─"),
+        cell("界", { bold: true }),
+        cell("", { wide: 2 }),
+      ],
+    ]);
+    const fontBefore = recording.context.font;
+
+    renderGhosttySnapshot({
+      ...layout,
+      context: recording.context,
+      snapshot,
+      forceFull: true,
+      cursorOn: false,
+    });
+
+    expect(recording.draws).toMatchInlineSnapshot(`
+      [
+        "bold 13px monospace #c80000 start ["ab",4,17.090909002241027,15.6]",
+        "italic 13px monospace #000000 start ["c ",19.6,17.090909002241027,15.6]",
+        "13px monospace #000000 start ["   x",35.2,17.090909002241027,31.2]",
+        "13px monospace #000000 center ["界",74.2,17.090909002241027,15.6]",
+        "13px monospace #000000 start ["y",82,17.090909002241027,7.8]",
+        "italic bold 13px monospace #000000 start ["z",97.6,17.090909002241027,7.8]",
+        "13px monospace #000000 start [" é",113.2,17.090909002241027,15.6]",
+        "bold 13px monospace #000000 start ["q",11.8,33.90909045589858,7.8]",
+        "bold 13px monospace #000000 center ["界",35.199999999999996,33.90909045589858,15.6]",
+      ]
+    `);
+    expect(recording.context.font).toBe(fontBefore);
+  });
+});
