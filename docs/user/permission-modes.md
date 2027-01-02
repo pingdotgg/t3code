@@ -2,7 +2,14 @@
 
 Permission modes control when an agent must ask for your approval before running commands or editing files. Set the mode per thread from the composer (`mod+shift+a` or the model picker's **Permissions** menu).
 
-Configure the default for new threads in **Settings → Threads → New threads → Permissions** (default: **Full access**; projects can override). Administrators can cap available modes with a [managed policy](./managed-policy.md#permission-modes).
+A new thread starts in the first of these that applies:
+
+1. The mode you picked in the unsent draft.
+2. The project's own default, if you set one in that project's settings. A project default pins the mode for that project.
+3. The mode you last sent a message in, in that project. Subagent threads and threads you never wrote in do not count. Administrators can cap available modes with a [managed policy](./managed-policy.md#permission-modes), and a mode above that cap is skipped.
+4. The general default in **Settings → Threads → New threads → Permissions** (default: **Full access**).
+
+Changing a project default also changes the mode for new threads in that project, even when your last thread there used another mode.
 
 | Mode                  | Behavior                                                                                  |
 | --------------------- | ----------------------------------------------------------------------------------------- |

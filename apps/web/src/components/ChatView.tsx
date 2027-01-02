@@ -180,6 +180,10 @@ import {
 import { formatModelSlugName, resolveSelectableModel } from "@t3tools/shared/model";
 import { projectScriptCwd, resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  projectRuntimeModeIsSet,
+  resolveInheritedRuntimeMode,
+} from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
@@ -370,6 +374,7 @@ import {
   useQuietThreadVisibleTurnItems,
   useThreadError,
   useThreadStatus,
+  useLastUsedRuntimeMode,
   useThreadHistory,
   useDescendantSubagentShells,
   useWorkflowAgentCounts,
@@ -1252,8 +1257,23 @@ export default function ChatView(props: ChatViewProps) {
   const [, setThreadErrorBannerDismissTick] = useState(0);
   const threadErrorIsServerRuntimeError =
     localServerError === null && visibleThreadError === serverRuntime?.lastError;
-  const defaultRuntimeMode = resolveProjectSettings(settings, activeThread?.projectId ?? null)
-    .settings.defaultRuntimeMode;
+  const lastUsedRuntimeMode = useLastUsedRuntimeMode(
+    activeThread && !isServerThread
+      ? { environmentId: activeThread.environmentId, projectId: activeThread.projectId }
+      : null,
+  );
+  const defaultRuntimeMode = resolveInheritedRuntimeMode({
+    picked: null,
+    projectDefaultSet: projectRuntimeModeIsSet(
+      resolveProjectSettings(settings, activeThread?.projectId ?? null).sources.defaultRuntimeMode,
+    ),
+    projectDefault: resolveProjectSettings(settings, activeThread?.projectId ?? null).settings
+      .defaultRuntimeMode,
+    lastUsed: lastUsedRuntimeMode,
+    managedPolicy: activeThread
+      ? environmentById.get(activeThread.environmentId)?.serverConfig?.managedPolicy
+      : undefined,
+  });
   const runtimeMode =
     composerRuntimeMode ??
     (isServerThread ? activeThread?.runtimeMode : undefined) ??

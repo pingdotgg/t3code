@@ -52,6 +52,7 @@ vi.mock("../../state/entities", () => ({
   useProjects: mocks.projects,
   useEnvironmentServerConfig: () => mocks.serverConfig() ?? null,
   useServerConfigs: () => new Map(),
+  useLastUsedRuntimeMode: () => null,
 }));
 vi.mock("../../state/vcs", () => ({
   vcsEnvironment: { status: mocks.status, listRefs: mocks.refs },

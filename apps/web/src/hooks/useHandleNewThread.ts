@@ -44,6 +44,11 @@ import {
   threadHasStarted,
 } from "../lib/chatThreadActions";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import {
+  lastUsedRuntimeModeInProject,
+  projectRuntimeModeIsSet,
+  resolveInheritedRuntimeMode,
+} from "@t3tools/client-runtime/state/newThreadRuntimeMode";
 import { trackPendingWorkspaceDefault } from "../lib/draftWorkspaceDefaults";
 import { peekT3ProjectFile, readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
 import { appAtomRegistry } from "../rpc/atomRegistry";
@@ -152,6 +157,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       applyStickyState,
       setDraftThreadContext,
       setLogicalProjectDraftThreadId,
+      setRuntimeMode,
       setModelSelection,
       setPrompt,
     } = useComposerDraftStore.getState();
@@ -226,7 +232,33 @@ export function createNewThreadHandler(router: AnyRouter) {
     const projectDefaultModelSelection = fallbackResolution.fallback
       ? fallbackResolution.selection
       : configuredDefaultModelSelection;
+    // An explicit project default beats the last used mode. An unset one (the general default
+    // shown in `settings`) does not, so the project's last used mode applies first.
+    const projectRuntimeModeSet = projectRuntimeModeIsSet(
+      projectSettings.sources.defaultRuntimeMode,
+    );
     const defaultRuntimeMode = projectSettings.settings.defaultRuntimeMode;
+    const routeSource = carrySourceShell ?? carrySourceDraft;
+    const routeSourceInProject =
+      routeSource !== null &&
+      routeSource.environmentId === projectRef.environmentId &&
+      routeSource.projectId === projectRef.projectId;
+    // A mode picked in the unsent draft always wins, even Full access after Auto.
+    // Only an unsent draft on the route holds a pick; a sent draft (promotedTo set) and a sent
+    // thread's composer keep their old mode and must not become a pick.
+    const pickedRuntimeMode =
+      currentRouteTarget?.kind === "draft" &&
+      carrySourceDraft?.promotedTo == null &&
+      routeSourceInProject
+        ? (carrySourceComposer?.runtimeMode ?? null)
+        : null;
+    const inheritedRuntimeMode = resolveInheritedRuntimeMode({
+      picked: pickedRuntimeMode,
+      projectDefaultSet: projectRuntimeModeSet,
+      projectDefault: defaultRuntimeMode,
+      lastUsed: lastUsedRuntimeModeInProject(projectRef, readThreadShells()),
+      managedPolicy: environmentServerConfigs.get(projectRef.environmentId)?.managedPolicy,
+    });
     const resolveModelSelectionOverride = (destinationDraftId: DraftId) =>
       resolveNewThreadModelSelectionOverride({
         projectDefaultSelection: projectDefaultModelSelection ?? null,
@@ -359,9 +391,13 @@ export function createNewThreadHandler(router: AnyRouter) {
         if (workspaceContext) {
           setDraftThreadContext(emptyStoredDraftThread.draftId, {
             ...workspaceContext,
-            ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
+            ...(!isDraftAlreadyOpen ? { runtimeMode: inheritedRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
           });
+        }
+        // A mode the user picked in the source draft is a real pick: the footer and send read the composer.
+        if (!isDraftAlreadyOpen && pickedRuntimeMode !== null) {
+          setRuntimeMode(emptyStoredDraftThread.draftId, pickedRuntimeMode);
         }
         if (
           !isDraftAlreadyOpen ||
@@ -386,7 +422,7 @@ export function createNewThreadHandler(router: AnyRouter) {
             threadId: emptyStoredDraftThread.threadId,
             ...workspaceContext,
             ...environmentOverride,
-            ...(!isDraftAlreadyOpen ? { runtimeMode: defaultRuntimeMode } : {}),
+            ...(!isDraftAlreadyOpen ? { runtimeMode: inheritedRuntimeMode } : {}),
             ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
             // Also takes the group's current name.
             ...(group ? { group } : {}),
@@ -464,12 +500,14 @@ export function createNewThreadHandler(router: AnyRouter) {
         ...(options?.envMode !== undefined || options?.startFromOrigin !== undefined
           ? { workspaceExplicit: true }
           : {}),
-        runtimeMode: defaultRuntimeMode,
+        runtimeMode: inheritedRuntimeMode,
         ...environmentOverride,
         ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
         ...(group ? { group } : {}),
       });
       applyStickyState(draftId);
+      // A mode the user picked in the source draft is a real pick: the footer and send read the composer.
+      if (pickedRuntimeMode !== null) setRuntimeMode(draftId, pickedRuntimeMode);
       const modelSelectionOverride = resolveModelSelectionOverride(draftId);
       if (modelSelectionOverride) {
         setModelSelection(draftId, modelSelectionOverride, { replaceOptions: true });

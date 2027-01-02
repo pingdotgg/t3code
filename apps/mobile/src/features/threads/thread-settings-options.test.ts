@@ -45,12 +45,15 @@ describe("managed runtime mode limits", () => {
 
   it("drops a new thread's draft mode above the ceiling for the default", () => {
     const capped = policy("Corp", "auto");
-    expect(resolveNewThreadRuntimeMode("full-access", "auto", capped)).toBe("auto");
-    expect(resolveNewThreadRuntimeMode("approval-required", "auto", capped)).toBe(
+    const unset = { projectDefaultSet: false, lastUsed: null };
+    expect(resolveNewThreadRuntimeMode("full-access", "auto", capped, unset)).toBe("auto");
+    expect(resolveNewThreadRuntimeMode("approval-required", "auto", capped, unset)).toBe(
       "approval-required",
     );
-    expect(resolveNewThreadRuntimeMode(undefined, "auto", capped)).toBe("auto");
-    expect(resolveNewThreadRuntimeMode("full-access", "auto", undefined)).toBe("full-access");
+    expect(resolveNewThreadRuntimeMode(undefined, "auto", capped, unset)).toBe("auto");
+    expect(resolveNewThreadRuntimeMode("full-access", "auto", undefined, unset)).toBe(
+      "full-access",
+    );
   });
 });
 
