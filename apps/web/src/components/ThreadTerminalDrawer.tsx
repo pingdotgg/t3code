@@ -1252,6 +1252,7 @@ function TerminalSessionViewport({
         if (navigationData !== null) {
           event.preventDefault();
           event.stopPropagation();
+          activeTerminal?.revealPrompt();
           void sendTerminalInput(navigationData, readMessages()(msg("Failed to move cursor")));
           return false;
         }
@@ -1260,6 +1261,7 @@ function TerminalSessionViewport({
         if (deleteData !== null) {
           event.preventDefault();
           event.stopPropagation();
+          activeTerminal?.revealPrompt();
           void sendTerminalInput(
             deleteData,
             readMessages()(msg("Failed to delete terminal input")),
@@ -1270,6 +1272,7 @@ function TerminalSessionViewport({
         if (!isTerminalClearShortcut(event)) return true;
         event.preventDefault();
         event.stopPropagation();
+        activeTerminal?.revealPrompt();
         void sendTerminalInput("\u000c", readMessages()(msg("Failed to clear terminal")));
         return false;
       }
