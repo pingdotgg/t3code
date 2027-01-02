@@ -177,34 +177,26 @@ const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["stat
   "rolled_back",
 ]);
 
+/**
+ * Running turns of attempts that can no longer own one. A run can move to another provider and back,
+ * so its current provider thread does not say where its earlier attempts ran.
+ */
 function abandonedProviderTurns(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
-  run: Pick<OrchestrationV2Run, "ordinal">,
   providerThreadId: OrchestrationV2ProviderThread["id"],
 ) {
-  const attemptsByRun = Map.groupBy(projection.attempts, (attempt) => attempt.runId);
-  const abandonedRuns = new Map<string | null, OrchestrationV2Run>();
-  for (const previous of projection.runs) {
-    if (
-      previous.ordinal >= run.ordinal ||
-      previous.providerThreadId !== providerThreadId ||
-      !NON_COMPLETING_TERMINAL_RUN_STATUSES.has(previous.status)
-    ) {
-      continue;
-    }
-    if (previous.activeAttemptId !== null) {
-      abandonedRuns.set(previous.activeAttemptId, previous);
-    }
-    for (const attempt of attemptsByRun.get(previous.id) ?? []) {
-      abandonedRuns.set(attempt.id, previous);
-    }
-  }
+  const runs = new Map(projection.runs.map((run) => [run.id, run]));
+  const attempts = new Map<string | null, OrchestrationV2RunAttempt>(
+    projection.attempts.map((attempt) => [attempt.id, attempt]),
+  );
   return projection.providerTurns.flatMap((turn) => {
-    const previous = abandonedRuns.get(turn.runAttemptId);
-    return turn.providerThreadId === providerThreadId &&
-      turn.status === "running" &&
-      previous !== undefined
-      ? [{ turn, run: previous }]
+    if (turn.providerThreadId !== providerThreadId || turn.status !== "running") return [];
+    const attempt = attempts.get(turn.runAttemptId);
+    if (attempt === undefined) return [];
+    const run = runs.get(attempt.runId);
+    return run !== undefined &&
+      (run.activeAttemptId !== attempt.id || NON_COMPLETING_TERMINAL_RUN_STATUSES.has(run.status))
+      ? [{ turn, attempt }]
       : [];
   });
 }
@@ -447,10 +439,10 @@ const nativeSessionMissesKeptTurns = (
   >,
   providerThread: OrchestrationV2ProviderThread,
   run: OrchestrationV2Run,
-  options?: { readonly allowPendingFreshSession?: boolean },
+  options: { readonly canRewindNatively: boolean; readonly allowPendingFreshSession?: boolean },
 ): boolean => {
   const nativeId = providerThread.nativeThreadRef?.nativeId;
-  if (nativeId === undefined && options?.allowPendingFreshSession !== true) return false;
+  if (nativeId === undefined && options.allowPendingFreshSession !== true) return false;
   const acceptedAttemptIds = new Set(
     projection.providerTurns.filter(isDeliveredProviderTurn).map((turn) => turn.runAttemptId),
   );
@@ -458,11 +450,37 @@ const nativeSessionMissesKeptTurns = (
   const runsById = new Map(projection.runs.map((source) => [source.id, source]));
   const ordinalOf = (attempt: OrchestrationV2RunAttempt) =>
     runsById.get(attempt.runId)?.ordinal ?? 0;
-  const newest = accepted
+  const ranHere = accepted
     .filter((attempt) => attempt.providerThreadId === providerThread.id)
-    .toSorted((a, b) => ordinalOf(a) - ordinalOf(b) || a.attemptOrdinal - b.attemptOrdinal)
-    .at(-1);
+    .toSorted((a, b) => ordinalOf(a) - ordinalOf(b) || a.attemptOrdinal - b.attemptOrdinal);
+  const newest = ranHere.at(-1);
   if (newest === undefined) return false;
+  if (options.canRewindNatively) {
+    // A native rewind keeps the turns, unless their session was lost: the current one then only had
+    // a summary of them, which the rewind removed.
+    const kept = ranHere.findLast(
+      (attempt) => runsById.get(attempt.runId)?.status !== "rolled_back",
+    );
+    if (
+      kept === undefined ||
+      !ContextHandoffService.ranInLostSession(
+        kept,
+        ordinalOf(kept),
+        nativeId,
+        projection.contextHandoffs,
+      ) ||
+      // A summary whose own prompt never arrived is still sent with this one.
+      projection.contextHandoffs.some(
+        (handoff) =>
+          handoff.toProviderThreadId === providerThread.id &&
+          handoff.delivery === undefined &&
+          ContextHandoffService.isRecoverySummary(handoff) &&
+          handoff.coveredRunOrdinals.to >= ordinalOf(kept) &&
+          runsById.get(handoff.targetRunId)?.status !== "rolled_back",
+      )
+    )
+      return false;
+  }
   // Inherited fork history is kept even when every local run was rolled back.
   const keepsHistory =
     projection.thread.forkedFrom?.type === "run" ||
@@ -1173,6 +1191,7 @@ export const layer: Layer.Layer<
       if (reason === "compaction_due" && (yield* input.blocked)) return "unused" as const;
       // Keep the copy visible to invalidation until the write. The taker owns all cleanup.
       let committed = false;
+      let blocked = false;
       const applyTaken = Effect.gen(function* () {
         if (reason === null || reason === "does_not_fit") return "unused" as const;
         const applied = yield* input
@@ -1192,6 +1211,10 @@ export const layer: Layer.Layer<
             ),
           );
         if (applied?.nativeThreadRef?.nativeId == null) return "unused" as const;
+        if (applied.nativeThreadRef.nativeId === sourceNativeId) {
+          blocked = true;
+          return "unused" as const;
+        }
         const now = yield* DateTime.now;
         // Usage measured before the switch counts what the compaction removed.
         const switched: OrchestrationV2ProviderThread = {
@@ -1269,12 +1292,12 @@ export const layer: Layer.Layer<
       return yield* Effect.acquireUseRelease(
         backgroundCompactions.take(compaction),
         (taken) => (taken ? applyTaken : Effect.succeed("unused" as const)),
-        (taken) =>
-          !taken || committed
-            ? Effect.void
-            : backgroundCompactions
-                .release(compaction)
-                .pipe(Effect.andThen(input.discard?.(compaction.prepared) ?? Effect.void)),
+        Effect.fnUntraced(function* (taken) {
+          if (!taken || committed) return;
+          if (blocked && (yield* backgroundCompactions.restore(compaction))) return;
+          yield* backgroundCompactions.release(compaction);
+          yield* input.discard?.(compaction.prepared) ?? Effect.void;
+        }),
       );
     });
 
@@ -1955,10 +1978,10 @@ export const layer: Layer.Layer<
         (candidate) => candidate.id === providerSessionId,
       );
       // A run that ended without completing can leave its provider turn projected as
-      // running when the agent ignored Stop or an interrupt timed out. Every attempt
-      // of such a run owns a possible abandoned turn, including attempts a steering
-      // restart superseded, and the session cannot be reused until those turns stop.
-      const abandonedTurns = abandonedProviderTurns(projection, run, providerThread.id);
+      // running when the agent ignored Stop or an interrupt timed out. So can an attempt
+      // a steering restart superseded, however its run ended. The session cannot be
+      // reused until those turns stop.
+      const abandonedTurns = abandonedProviderTurns(projection, providerThread.id);
       const abandonedTurn = abandonedTurns.at(-1)?.turn;
       let providerTurns = projection.providerTurns;
       if (abandonedTurn !== undefined) {
@@ -1985,15 +2008,15 @@ export const layer: Layer.Layer<
           }
         }
         const completedAt = yield* DateTime.now;
-        const repairEvents = yield* Effect.forEach(abandonedTurns, ({ turn, run: abandonedRun }) =>
+        const repairEvents = yield* Effect.forEach(abandonedTurns, ({ turn, attempt: abandoned }) =>
           Effect.gen(function* () {
             return {
               id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
               type: "provider-turn.updated" as const,
               threadId: projection.thread.id,
-              runId: abandonedRun.id,
+              runId: abandoned.runId,
               nodeId: turn.nodeId,
-              providerInstanceId: abandonedRun.providerInstanceId,
+              providerInstanceId: abandoned.providerInstanceId,
               occurredAt: completedAt,
               payload: { ...turn, status: "interrupted" as const, completedAt },
             };
@@ -2056,6 +2079,21 @@ export const layer: Layer.Layer<
       const deliveredHere = (turn: OrchestrationV2ThreadProjection["providerTurns"][number]) =>
         turn.providerThreadId === providerThread.id && isDeliveredProviderTurn(turn);
       const hasDeliveredTurn = projection.providerTurns.some(deliveredHere);
+      const keepsDeliveredTurn = (
+        records: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
+      ) => {
+        const rolledBackRunIds = new Set(
+          records.runs.filter((source) => source.status === "rolled_back").map(({ id }) => id),
+        );
+        const rolledBackAttemptIds = new Set(
+          records.attempts.filter(({ runId }) => rolledBackRunIds.has(runId)).map(({ id }) => id),
+        );
+        return records.providerTurns.some(
+          (turn) =>
+            deliveredHere(turn) &&
+            (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
+        );
+      };
       const importedProviderThreadId =
         initialNativeThreadId == null
           ? undefined
@@ -2130,6 +2168,8 @@ export const layer: Layer.Layer<
       }
       const session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      const canRewindNatively =
+        session.providerSession.capabilities.checkpointing.providerCanRollbackConversation;
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
@@ -2144,8 +2184,8 @@ export const layer: Layer.Layer<
               handoff.delivery.status === "pending"),
         ) ||
           (providerThread.nativeThreadRef === null &&
-            !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
             nativeSessionMissesKeptTurns(projection, providerThread, run, {
+              canRewindNatively,
               allowPendingFreshSession: true,
             })))
       ) {
@@ -3504,6 +3544,12 @@ export const layer: Layer.Layer<
           return loaded;
         }
         if (providerThread.nativeThreadRef === null) {
+          const rewoundPastLostSession =
+            canRewindNatively &&
+            nativeSessionMissesKeptTurns(projection, providerThread, run, {
+              canRewindNatively,
+              allowPendingFreshSession: true,
+            });
           // Pass the stored provider row for adoption; adapter-minted duplicates make activeProviderThreadId flap.
           const loaded = yield* loadFromProvider(
             session.ensureThread({
@@ -3513,14 +3559,17 @@ export const layer: Layer.Layer<
               runtimePolicy: resolvedRuntimePolicy,
               providerSessionId,
               existingProviderThread: providerThread,
+              ...(rewoundPastLostSession ? { forceNewNativeThread: true } : {}),
             }),
           );
           if (loaded === undefined) return undefined;
-          // Non-truncating providers clear nativeThreadRef on rollback; replay kept turns into the fresh session.
+          // A rewind that keeps no native turns clears nativeThreadRef; replay kept turns into the fresh session.
           const nativeSessionLacksKeptTurns =
             rewoundHandoff === undefined &&
-            !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
-            nativeSessionMissesKeptTurns(projection, loaded, run);
+            // A truncating provider can return the fresh session under a row id of its own.
+            (canRewindNatively
+              ? rewoundPastLostSession
+              : nativeSessionMissesKeptTurns(projection, loaded, run, { canRewindNatively }));
           if (nativeSessionLacksKeptTurns) {
             const {
               handoff,
@@ -3608,11 +3657,10 @@ export const layer: Layer.Layer<
         if (rejectedHistory && (yield* hasPendingWork(providerThread))) {
           return yield* failForPendingWork;
         }
-        // A provider that cannot truncate rolls back into a fresh native session holding none of the kept turns.
+        // A rewind can leave a native session that holds none of the kept turns.
         const nativeSessionLacksKeptTurns =
           rewoundHandoff === undefined &&
-          !session.providerSession.capabilities.checkpointing.providerCanRollbackConversation &&
-          nativeSessionMissesKeptTurns(projection, providerThread, run);
+          nativeSessionMissesKeptTurns(projection, providerThread, run, { canRewindNatively });
         // Dispatch prepares no import handoff for a session import: its history is in the native session.
         const importedNativeSession =
           projection.thread.historyOrigin === "v1_import" &&
@@ -3667,6 +3715,8 @@ export const layer: Layer.Layer<
                 modelSelection: run.modelSelection,
                 runtimePolicy: resolvedRuntimePolicy,
                 importedNativeSession,
+                hasDeliveredHistory:
+                  keepsDeliveredTurn(projection) || keepsDeliveredTurn(yield* fullTurnRecords),
                 ...(run.restartContinuationOfRunId === undefined
                   ? {}
                   : { restartContinuationRunId: run.id }),

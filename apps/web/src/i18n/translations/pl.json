@@ -1170,6 +1170,21 @@
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
   "2aabcddd7a2b2a6b": ["'", ["name"], "' przekracza limit załącznika ", ["limit"], " MB przez T3 Connect. Połącz się przez LAN lub Tailscale, aby załączać pliki do ", ["directLimit"], " GB."],
   "41bbc658cf19dbe0": ["'", ["name"], "' przekracza limit załącznika ", ["limit"], " MB dla tego połączenia. Połącz się przez LAN lub Tailscale, aby załączać pliki do ", ["directLimit"], " GB."],
+  "fd1be0992d7f6424": "Przekazać też resztę grupy?",
+  "a7f86f22c967250b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Ten wątek zostaje kapitanem. Możesz przekazać mu drugi wątek z grupy „", ["group"], "”."],
+        "few": ["Ten wątek zostaje kapitanem. Możesz przekazać mu pozostałe ", ["count"], " wątki z grupy „", ["group"], "”."],
+        "many": ["Ten wątek zostaje kapitanem. Możesz przekazać mu pozostałe ", ["count"], " wątków z grupy „", ["group"], "”."],
+        "other": ["Ten wątek zostaje kapitanem. Możesz przekazać mu pozostałe ", ["count"], " wątku z grupy „", ["group"], "”."]
+      }
+    ]
+  ],
+  "3329d8fa70ab9e51": "Przekaż wątki",
+  "981fc1b6dd95178e": "Tylko ten wątek",
   "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
@@ -3423,6 +3438,7 @@
   "7b703205a4518826": "Ten wątek nie obsługuje zmiany dostawców po uruchomieniu.",
   "7b4c5b2f6a7cacd3": "Wątek się zmienił. Wybierz wiadomość, aby cofnąć ponownie.",
   "b4166372ce095fd6": "Upłynął limit czasu oczekiwania na cofnięcie wątku.",
+  "bf072049369a6a96": [["provider"], " będzie dostępne po skonfigurowaniu worktree wątku."],
   "2913733011424704": [["reason"], " Rozpocznij nowy wątek, aby użyć tego modelu."],
   "34fd3a406e968395": ["Przegląd: ", ["label"]],
   "696b026b87e24dcc": "Kompozytor nie jest gotowy",
@@ -9003,6 +9019,7 @@
   "d239ed7c6e542da6": "Tylko WSL",
   "b9afdfa7a2a0bdc8": "Uruchamia tylko backend WSL. T3 Code uruchamia się ponownie po zmianie.",
   "ba3bf51fa2a6ae22": "Uruchamiaj tylko WSL",
+  "069f333e182f9f6c": ["Wstrzymano. Włączy się ponownie, gdy Tailscale połączy się z ", ["tailnet"], "."],
   "6a8d63ab52d247dd": "Użyj Tailscale Serve, aby udostępnić ten backend przez adres URL HTTPS MagicDNS.",
   "98d6a6eacdf5ff2b": "Włącz Tailscale HTTPS",
   "8eb707d9834e4ba3": ["Osiągalne pod ", ["url"]],
@@ -10021,6 +10038,7 @@
   "fc1af5f5b59bca35": "Ten checkout nie jest już dostępny w wybranym projekcie i środowisku.",
   "d2ad2df4c015f417": "Reguła grupowania decyduje, jak każdy checkout dołącza do grup projektów na pasku bocznym. Jej zmiana może przenieść checkout do innego projektu.",
   "0bdf6ae2117b6c23": "Nie możesz znaleźć ustawienia? Zostaw wybrany powyżej projekt i przejdź do dowolnej innej strony ustawień.",
+  "dba4b6fedf76b3fe": [{ "i": 1, "v": "v" }, " nie jest połączone."],
   "3310e10f1efdc9bd": "Wybierz ikonę",
   "c2a156c79373dce9": "Polecenie tworzenia",
   "bdcdd717b7d6bdb4": "Polecenie usuwania",

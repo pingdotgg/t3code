@@ -56,7 +56,7 @@ import {
 } from "./fakeCursorRunner.ts";
 import type { CursorNativeGoal } from "./nativeGoal.ts";
 import { CURSOR_QUESTION_UNANSWERED, type CursorQuestionRequest } from "./questions.ts";
-import { loadCursorSdk, loadCursorSqlite } from "./sdk.ts";
+import { loadCursorSdk, loadCursorSqlite, tagCursorSdkError } from "./sdk.ts";
 import { cursorWebToolCall, type CursorWebToolUpdate } from "./webTools.ts";
 import { cursorWorkspaceMcpServers } from "./workspaceMcpServers.ts";
 
@@ -677,18 +677,36 @@ describe("CursorAdapter", () => {
   it.effect("fails standalone SDK transport diagnostics and compacts with SDK summarize", () =>
     Effect.gen(function* () {
       const summarizeRequests: Array<boolean> = [];
-      const { harness, thread } = yield* openCursorHarness({
+      const openedModels: Array<string | undefined> = [];
+      const shell = { id: "1", pid: undefined, command: "pnpm dev" };
+      const runner = makeCursorRunner({
         agentId: "native-cursor-error",
         onSend: ({ input, agentId, runId, sendIndex }) =>
-          Effect.sync(() => {
+          Effect.gen(function* () {
             summarizeRequests.push(input.summarize === true);
+            if (sendIndex === 4) {
+              yield* input.onBackgroundShell!({ ...shell, type: "started", stop: () => {} });
+            }
+            if (sendIndex >= 6) {
+              return yield* new CursorAgentSdk.CursorAgentSdkRunnerError({
+                method: "run.start",
+                cause:
+                  sendIndex === 6
+                    ? { name: "InlineMcpServersBlockedError", servers: [{ name: "t3-code" }] }
+                    : tagCursorSdkError(
+                        new Error("Cannot use this model: composer-2"),
+                        "ConfigurationError",
+                      ),
+              });
+            }
             return {
               agentId,
               runId,
               wait: Effect.succeed(
-                cursorRunResult("finished", {
+                cursorRunResult(sendIndex === 5 ? "error" : "finished", {
                   id: runId,
                   requestId: `native-request-${sendIndex}`,
+                  ...(sendIndex === 5 ? { error: { message: "HTTP 413" } } : {}),
                   result:
                     sendIndex === 1
                       ? "Error: RetriableError: WritableIterable is closed"
@@ -698,6 +716,20 @@ describe("CursorAdapter", () => {
               cancel: Effect.void,
             };
           }),
+      });
+      const { harness, thread, instanceId } = yield* openCursorHarness({
+        open: (openInput) => {
+          const model = openInput.options.model?.id;
+          openedModels.push(model);
+          return runner.open(openInput).pipe(
+            Effect.map((session) => ({
+              ...session,
+              close: Effect.sync(() => openedModels.push(`closed ${model}`)).pipe(
+                Effect.andThen(session.close),
+              ),
+            })),
+          );
+        },
       });
       const first = yield* thread.turn("continue");
       assert.equal(first.terminal.status, "failed");
@@ -709,6 +741,30 @@ describe("CursorAdapter", () => {
       assert.notInclude(
         JSON.stringify(harness.events().slice(beforeCompact)),
         "Summary of the conversation so far",
+      );
+
+      // summarize() runs on the agent's own model, so a switched model reopens the agent. The old one
+      // closes last: without an open agent the shared worker exits and takes detached servers along.
+      assert.deepEqual(openedModels, ["composer-2.5"]);
+      const modelSelection = { instanceId, model: "composer-2" };
+      yield* (yield* thread.compact("/compact", { modelSelection })).awaitTerminal();
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2", "closed composer-2.5"]);
+
+      // Reopening would stop a running shell, so the old model compacts and its failure says so.
+      yield* thread.turn("start a shell", { modelSelection });
+      const kept = yield* (yield* thread.compact("/compact")).awaitTerminal();
+      assert.deepEqual(openedModels, ["composer-2.5", "composer-2", "closed composer-2.5"]);
+      const keptModel =
+        'Compaction used "composer-2", not "composer-2.5", because a background shell was still running. Once the shell ends, send /compact again.';
+      const tooLarge = makeProviderFailure({ message: "HTTP 413" });
+      assert.equal(kept.failure?.message, `${keptModel} ${tooLarge.message}`);
+      assert.equal(kept.failure?.retryable, false);
+
+      // The retry without a blocked MCP server blames the model it ran on too.
+      const refused = yield* thread.compact("/compact").pipe(Effect.flip);
+      assert.include(
+        makeProviderFailure({ cause: refused }).message,
+        `${keptModel} Grok Build cannot run the model "composer-2".`,
       );
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
@@ -2497,7 +2553,7 @@ describe("CursorAdapter", () => {
   );
 
   it.live.each(["full-access", "auto"] as const)(
-    "loads Cursor rules in %s mode and excludes symlinks to unrelated files",
+    "loads Cursor rules and plugins in %s mode and excludes symlinks to unrelated files",
     (runtimeMode) =>
       Effect.gen(function* () {
         const { fileSystem, path, home, backend } = yield* liveCursorEnv("cursor-ancestor-rules-");
@@ -2522,6 +2578,32 @@ describe("CursorAdapter", () => {
         yield* fileSystem.writeFileString(
           path.join(workspace, ".cursor", "hooks.json"),
           JSON.stringify({ version: 1, hooks: { beforeSubmitPrompt: [{ command: "exit 0" }] } }),
+        );
+        // A pinned commit already in the plugin cache loads without git or network.
+        const commit = "a".repeat(40);
+        const plugins = path.join(home, ".cursor", "plugins");
+        for (const [dir, name] of [
+          [path.join(plugins, "local", "mine"), "user-plugin-skill"],
+          [path.join(plugins, "cache", "cursor-public", "repo", commit), "repo-plugin-skill"],
+        ] as const) {
+          yield* fileSystem.makeDirectory(path.join(dir, "skills", name), { recursive: true });
+          yield* fileSystem.writeFileString(path.join(dir, ".cache-complete"), "");
+          yield* fileSystem.writeFileString(
+            path.join(dir, "skills", name, "SKILL.md"),
+            `---\nname: ${name}\ndescription: About ${name}.\n---\nBody of ${name}.`,
+          );
+        }
+        yield* fileSystem.writeFileString(
+          path.join(workspace, ".cursor", "settings.json"),
+          JSON.stringify({
+            plugins: {
+              "cursor-public/repo": {
+                enabled: true,
+                gitUrl: "https://plugins.invalid/o/repo.git",
+                gitRef: commit,
+              },
+            },
+          }),
         );
         if (symlinksSupported) {
           const outside = path.join(home, "unrelated.mdc");
@@ -2559,6 +2641,8 @@ describe("CursorAdapter", () => {
           protoGet(context, 28)?.includes("beforeSubmitPrompt") === true,
           runtimeMode === "full-access",
         );
+        assert.isTrue(context.includes("user-plugin-skill"));
+        assert.equal(context.includes("repo-plugin-skill"), runtimeMode === "full-access");
       }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
