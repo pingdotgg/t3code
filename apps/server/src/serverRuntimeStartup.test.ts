@@ -437,6 +437,7 @@ const layerStartupDependencies = (options: {
             }),
           ),
         prepareRun: () => Effect.void,
+        setupScriptSkipNote: () => Effect.undefined,
       }),
     ),
     Layer.succeed(

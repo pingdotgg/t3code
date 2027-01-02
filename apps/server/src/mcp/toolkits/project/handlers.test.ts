@@ -78,6 +78,7 @@ const clientLaunchHarness = (input: {
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
   readonly workspaceRoot?: string;
   readonly checkWorktreeBase?: ThreadLaunch.ThreadLaunchService["Service"]["checkWorktreeBase"];
+  readonly setupScriptSkipNote?: ThreadLaunch.ThreadLaunchService["Service"]["setupScriptSkipNote"];
   readonly hostedAppUrl?: string;
   /** The orchestrator refuses the new thread's mode, as under a managed ceiling. */
   readonly refusedByCeiling?: true;
@@ -208,6 +209,7 @@ const clientLaunchHarness = (input: {
       ThreadLaunch.ThreadLaunchService.of({
         ...real,
         checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
+        setupScriptSkipNote: input.setupScriptSkipNote ?? real.setupScriptSkipNote,
         launch: (launch) => {
           input.launched.push(launch);
           if (input.refusedByCeiling) {
@@ -922,6 +924,26 @@ it.effect("a launch retried with the same clientRequestId replays the first one"
 
       const idle = (yield* call("t3_thread_launch", { title: "Idle", projectId })).at(-1)?.result;
       expect(idle).not.toHaveProperty("next");
+    }),
+  ),
+);
+
+it.effect("a worktree launch tells the agent why the setup script was skipped", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { projectId, call } = yield* clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched: [],
+        setupScriptSkipNote: () => Effect.succeed("Setup did not run."),
+      });
+      const launch = (type: "worktree" | "root") =>
+        call("t3_thread_launch", {
+          title: "Fix",
+          projectId,
+          workspaceStrategy: type === "root" ? { type } : { type, baseRef: "main" },
+        }).pipe(Effect.map((collected) => collected.at(-1)?.result));
+      expect(yield* launch("worktree")).toHaveProperty("note", "Setup did not run.");
+      expect(yield* launch("root")).not.toHaveProperty("note");
     }),
   ),
 );

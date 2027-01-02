@@ -3829,14 +3829,15 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
+        const { taskId, note } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
-        return yield* input.mode === "wait"
+        const task = yield* input.mode === "wait"
           ? awaitTask(scope, taskId, taskId, input.timeoutMs)
           : readTask(scope, taskId, "delegate_task");
+        return note === undefined ? task : { ...task, note };
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const otherProject =
@@ -4047,6 +4048,7 @@ const make = Effect.gen(function* () {
             (stored) =>
               stored.event.type === "run.created" && stored.event.threadId === childThreadId,
           );
+          let note: string | undefined;
           if (
             childThreadId !== null &&
             childRunEvent?.event.type === "run.created" &&
@@ -4057,10 +4059,16 @@ const make = Effect.gen(function* () {
               threadId: childThreadId,
               runId: childRunEvent.event.payload.id,
             });
+            if (childRunEvent.event.payload.workspacePreparation.type !== "root")
+              note = yield* threadLaunch.setupScriptSkipNote({
+                threadId: childThreadId,
+                askedBy: scope.thread.threadId,
+              });
           }
-          return yield* input.mode === "wait"
+          const delegated = yield* input.mode === "wait"
             ? awaitTask(scope, taskId, key, input.timeoutMs, restore)
             : restore(readTask(scope, taskId, "delegate_task"));
+          return note === undefined ? delegated : { ...delegated, note };
         }),
       );
     }),

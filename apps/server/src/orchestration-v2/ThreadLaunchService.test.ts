@@ -57,6 +57,8 @@ interface LaunchFixtureOptions {
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** The project is Scratch; a root launch gets a folder there instead. */
+  readonly scratchFolder?: string;
 }
 
 const makeLaunchFixture = (options: LaunchFixtureOptions) => {
@@ -129,8 +131,11 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
           ...service,
           scratchRoot: Effect.succeedNone,
           settledScratchRoot: Effect.succeedNone,
-          isScratchProject: () => Effect.succeed(false),
-          folderForThread: () => Effect.succeedNone,
+          isScratchProject: () => Effect.succeed(options.scratchFolder !== undefined),
+          folderForThread: () =>
+            options.scratchFolder === undefined
+              ? Effect.succeedNone
+              : Effect.succeedSome(options.scratchFolder),
           namedProjectsRoot: "/projects",
         }),
       ),
@@ -624,6 +629,222 @@ it.live("a plain worktree checkout skips project setup scripts for links below f
       assert.equal(fixture.setupCalls.length, 1);
     }).pipe(Effect.provide(fixture.layer));
   }),
+);
+
+it.live.each([
+  { name: "an Auto thread", asker: "auto", note: /thread below Full access/ },
+  { name: "a limited link", linkAccess: "auto", note: /link below Full access/ },
+  { name: "an Auto thread without a setup script", asker: "auto", hasScript: false },
+  { name: "a Full access thread", ran: true },
+  // The thread leaves Full access while the setup terminal is still starting.
+  {
+    name: "a thread lowered before the command is typed",
+    lowered: true,
+    note: /thread below Full/,
+  },
+] as const)("an agent's worktree launch says why setup was skipped: $name", (options) =>
+  withGitRepo("launch-setup-skip-", ({ repo }) =>
+    Effect.gen(function* () {
+      const { asker, linkAccess, hasScript, ran, lowered, note } = {
+        asker: "full-access" as const,
+        linkAccess: undefined,
+        hasScript: true,
+        ran: false,
+        lowered: false,
+        note: undefined,
+        ...options,
+      };
+      const terminalOpen = yield* Deferred.make<void>();
+      const shellReady = yield* Deferred.make<void>();
+      const written: Array<boolean> = [];
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        serverSettings: {
+          defaultProjectScripts: hasScript
+            ? [
+                {
+                  id: "install",
+                  name: "Install",
+                  command: "npm install",
+                  icon: "configure",
+                  runOnWorktreeCreate: true,
+                },
+              ]
+            : [],
+        },
+        runSetup: ({ worktreePath, canWriteCommand }) =>
+          Effect.succeed({
+            status: "started" as const,
+            scriptId: "install",
+            scriptName: "Install",
+            scriptCommand: "npm install",
+            terminalId: "setup-install",
+            cwd: worktreePath,
+            async: false,
+            completion: Effect.gen(function* () {
+              yield* Deferred.succeed(terminalOpen, undefined);
+              yield* Deferred.await(shellReady);
+              const allowed = yield* canWriteCommand!;
+              written.push(allowed);
+              return allowed
+                ? { exitCode: 0, durationMs: 0 }
+                : { exitCode: null, durationMs: 0, skipped: true as const };
+            }),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+        const askerId = ThreadId.make("thread:asker");
+        yield* threads.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("asker:create"),
+          threadId: askerId,
+          projectId,
+          title: "Asker",
+          modelSelection,
+          runtimeMode: asker,
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const input = launchInput({
+          command: "launch:setup-skip",
+          thread: "thread:setup-skip",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main", branch: "feature/setup-skip" },
+        });
+        const { threadId } = yield* launches.launch({
+          ...input,
+          initialMessage: { ...input.initialMessage!, senderThreadId: askerId },
+          createdBy: "agent",
+          creationSource: "mcp",
+          ...(linkAccess === undefined
+            ? {}
+            : {
+                linkOrigin: {
+                  sessionId: "mcp-session:linked",
+                  label: "Linked laptop",
+                  access: linkAccess,
+                },
+              }),
+        });
+        if (lowered) {
+          yield* Deferred.await(terminalOpen);
+          yield* threads.dispatch({
+            type: "thread.runtime-mode.set",
+            commandId: CommandId.make("asker:lower"),
+            threadId: askerId,
+            runtimeMode: "auto",
+          });
+        }
+        yield* Deferred.succeed(shellReady, undefined);
+        const { runs, turnItems } = yield* preparationSettled(threadId);
+        assert.equal(runs[0]?.status, "starting");
+        assert.deepEqual(written, ran ? [true] : lowered ? [false] : []);
+
+        const stage = (yield* tracker.get(threadId))!.stages.find(
+          ({ id }) => id === "setup-script",
+        )!;
+        const notices = turnItems.flatMap((item) =>
+          item.type === "system_notice" ? [item.message] : [],
+        );
+        const callerNote = yield* launches.setupScriptSkipNote({ threadId, askedBy: askerId });
+        assert.equal(stage.status, ran ? "done" : "skipped");
+        if (note === undefined) {
+          assert.deepEqual(notices, []);
+          assert.isUndefined(callerNote);
+          if (!ran) assert.isNull(stage.detail);
+        } else {
+          assert.match(stage.detail ?? "", note);
+          assert.deepEqual(notices, [stage.detail]);
+          assert.equal(callerNote, stage.detail);
+        }
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
+);
+
+it.live.each([
+  { name: "with a message", message: "Start" },
+  { name: "without a message" },
+] as const)(
+  "a Scratch launch does not call its inherited setup script a worktree launch: $name",
+  (options) =>
+    withGitRepo("launch-scratch-setup-skip-", ({ tmp, repo }) =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const fixture = makeLaunchFixture({
+          workspaceRoot: repo,
+          scratchFolder: path.join(tmp, "scratch-task"),
+          serverSettings: {
+            defaultProjectScripts: [
+              {
+                id: "install",
+                name: "Install",
+                command: "npm install",
+                icon: "configure",
+                runOnWorktreeCreate: true,
+              },
+            ],
+          },
+        });
+        yield* Effect.gen(function* () {
+          const launches = yield* ThreadLaunch.ThreadLaunchService;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const askerId = ThreadId.make("thread:scratch-asker");
+          yield* threads.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("scratch-asker:create"),
+            threadId: askerId,
+            projectId,
+            title: "Asker",
+            modelSelection,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const input = launchInput({
+            command: "launch:scratch-setup-skip",
+            thread: "thread:scratch-setup-skip",
+            ...(options.message === undefined ? {} : { message: options.message }),
+          });
+          const { threadId } = yield* launches.launch({
+            ...input,
+            ...(options.message === undefined
+              ? {}
+              : { initialMessage: { ...input.initialMessage!, senderThreadId: askerId } }),
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          if (options.message === undefined) {
+            yield* threads.streamStoredEventsFrom({ threadId }).pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "thread.metadata-updated" &&
+                  stored.event.payload.worktreePath !== null,
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+            );
+          } else {
+            const { turnItems } = yield* preparationSettled(threadId);
+            const notices = turnItems.flatMap((item) =>
+              item.type === "system_notice" ? [item.message] : [],
+            );
+            assert.deepEqual(notices, []);
+          }
+          const callerNote = yield* launches.setupScriptSkipNote({ threadId, askedBy: askerId });
+          assert.isUndefined(callerNote);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
 );
 
 it.live(

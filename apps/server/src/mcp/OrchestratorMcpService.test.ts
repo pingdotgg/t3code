@@ -3264,6 +3264,92 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     }),
   );
 
+  it.effect("a delegation tells its caller why the child's setup script was skipped", () =>
+    Effect.gen(function* () {
+      const delegate = Effect.fnUntraced(function* (
+        workspacePreparation: "worktree" | "root" | "none",
+      ) {
+        const task = makeSubagent({
+          id: taskId,
+          threadId: parentThreadId,
+          runId: parentRunId,
+          parentNodeId,
+          providerInstanceId: codexInstanceId,
+          childThreadId,
+          prompt: "Summarize the diff.",
+          model: "gpt-5.4",
+          status: "running",
+        });
+        const childRun = makeRun({
+          id: RunId.make("run:mcp-delegate-setup-note"),
+          threadId: childThreadId,
+          ...(workspacePreparation === "worktree"
+            ? { workspacePreparation: { type: "worktree" as const, baseRef: "main" } }
+            : workspacePreparation === "root"
+              ? { workspacePreparation: { type: "root" as const } }
+              : {}),
+        });
+        let delegated = false;
+        return yield* Effect.gen(function* () {
+          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* service.delegateTask(scope, {
+            task: "Summarize the diff.",
+            target: { driverKind: ProviderDriverKind.make("codex") },
+            mode: "async",
+            clientRequestId: "delegate-setup-note",
+          });
+        }).pipe(
+          Effect.provide(
+            layerOrchestratorMcp({
+              providers: [
+                providerSnapshot({
+                  instanceId: codexInstanceId,
+                  driver: ProviderDriverKind.make("codex"),
+                  model: "gpt-5.4",
+                }),
+              ],
+              adapterInstanceIds: [codexInstanceId],
+              wrapThreads: (real) =>
+                ThreadManagementService.ThreadManagementService.of({
+                  ...real,
+                  hasReceipt: () => Effect.succeed(false),
+                  getThreadRecords: (threadId) =>
+                    Effect.succeed(
+                      threadId === parentThreadId
+                        ? parentProjection(delegated ? [task] : [])
+                        : childProjection,
+                    ),
+                  isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+                  assertProviderInstanceEnabled: () => Effect.void,
+                  dispatch: () =>
+                    Effect.sync(() => {
+                      delegated = true;
+                      return {
+                        sequence: 2,
+                        storedEvents: [subagentUpdatedEvent(1, task), runCreatedEvent(2, childRun)],
+                      };
+                    }),
+                }),
+              wrapThreadLaunch: (real) =>
+                ThreadLaunchService.ThreadLaunchService.of({
+                  ...real,
+                  prepareRun: () => Effect.void,
+                  setupScriptSkipNote: (input) =>
+                    Effect.succeed(`${input.threadId} asked by ${input.askedBy}`),
+                }),
+            }),
+          ),
+        );
+      });
+      assert.equal(
+        (yield* delegate("worktree")).note,
+        `${childThreadId} asked by ${parentThreadId}`,
+      );
+      assert.isUndefined((yield* delegate("root")).note);
+      assert.isUndefined((yield* delegate("none")).note);
+    }),
+  );
+
   it.effect.each(["async", "wait"] as const)(
     "prepares a delegated child whose %s caller goes away after its run commits",
     (mode) =>
