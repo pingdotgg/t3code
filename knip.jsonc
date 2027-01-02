@@ -41,6 +41,9 @@
         "macos-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
         "mobile-behavior/run.ts",
+        // build.ts copies these into a test checkout, and hosts.ts runs seed.ts in one.
+        "mobile-experiment/recorder/*.ts",
+        "mobile-experiment/seed.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",

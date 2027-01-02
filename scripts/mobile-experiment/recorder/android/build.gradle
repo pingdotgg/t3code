@@ -1,0 +1,11 @@
+// Added to a generated android/ project by ../../build.ts only; no app build references it.
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+def safeExtGet(prop, fallback) { rootProject.ext.has(prop) ? rootProject.ext.get(prop) : fallback }
+
+android {
+  namespace 'com.t3tools.experiment'
+  compileSdk safeExtGet('compileSdkVersion', 36)
+  defaultConfig { minSdk safeExtGet('minSdkVersion', 24) }
+}

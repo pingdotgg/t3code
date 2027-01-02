@@ -1,0 +1,13 @@
+{
+  // Checks this folder as apps/mobile/src/recorder, where test builds copy it.
+  "extends": "../../../apps/mobile/tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "rootDirs": ["..", "../../../apps/mobile/src"],
+    "paths": {
+      "expo-file-system": ["../../../apps/mobile/node_modules/expo-file-system"],
+      "react-native": ["../../../apps/mobile/node_modules/react-native/types_generated"]
+    }
+  },
+  "include": ["*.ts", "../../../apps/mobile/*.d.ts", "../../../apps/mobile/src/**/*.d.ts"]
+}

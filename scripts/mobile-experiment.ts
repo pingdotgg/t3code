@@ -1,0 +1,270 @@
+#!/usr/bin/env node
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date -- host-side automation over plain processes and files.
+/** Compares two versions of the mobile app on real phones. See mobile-experiment/README.md. */
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeProcess from "node:process";
+import * as NodeUtil from "node:util";
+
+import { build, resolveArm, type Build, type Target } from "./mobile-experiment/build.ts";
+import { startHosts } from "./mobile-experiment/hosts.ts";
+import { connect } from "./mobile-experiment/phones.ts";
+import { analyze, markdown, type Plan, type Run } from "./mobile-experiment/report.ts";
+import { SCENARIOS, runExperiment, type Scenario } from "./mobile-experiment/run.ts";
+import { parseEvents, readSample, type Expected } from "./mobile-experiment/samples.ts";
+import { planLooks } from "./mobile-experiment/stats.ts";
+import { REPO, git, interrupt, log } from "./mobile-experiment/system.ts";
+
+const USAGE = `vp run mobile:experiment <command> [options]
+
+  run     Build, install, measure, answer, and restore the phones
+            --a <ref> --b <ref>       Commits. "." is the working tree, and "<ref>:<variant>" a switch in the code
+            --device <id>             A phone or booted simulator. Repeat it for several of one platform
+            --scenario <name>         ${Object.keys(SCENARIOS).join(", ")}. Default: cold
+            --builds <directory>      Uses what "build --out" made instead of building
+  build   Only build                  --a --b --target <android|ios|ios-simulator> --out <directory>
+  hosts   Start test machines and print their pairing links until you stop it
+  report  Print a finished experiment again                          report <directory>
+
+Machines. Without --hosts, the phone's own signed-in ones
+  --hosts <n>           Starts n disposable machines with made-up history here, and removes the app after
+  --hosts-ref <ref>     The commit they run. Default: A
+  --threads <n>         Threads on each. Default: 40
+  --delay <ms,ms,...>   Added round trip per machine. The last one is for the rest
+  --offline <n>         The last n stop answering after pairing
+
+Measuring
+  --thread <environment>/<thread>   What "thread" opens. Default with --hosts: a long thread
+  --metric <name>       The time that decides. Default: when everything on screen is current
+  --worthwhile <ms>     Smaller differences count as the same. Default: 50
+  --max-pairs <n>       Stops here without an answer. Default: 24
+  --hold <s>            The longest wait for one launch or return. Default: 30
+  --away <s>            Time out of the app before a return. Default: 5
+  --max-temp <°C>       Waits for the phone to cool down to this. Default: 38
+  --allow-skew          Measures even when machines differ in version or resend their config
+  --abi <name>          For "build". Default: arm64-v8a. The Moto e15 needs armeabi-v7a`;
+
+const { values, positionals } = NodeUtil.parseArgs({
+  allowPositionals: true,
+  options: {
+    a: { type: "string" },
+    abi: { type: "string", multiple: true, default: ["arm64-v8a"] },
+    "allow-skew": { type: "boolean", default: false },
+    away: { type: "string", default: "5" },
+    b: { type: "string" },
+    builds: { type: "string" },
+    delay: { type: "string", default: "0" },
+    device: { type: "string", multiple: true, default: [] },
+    hold: { type: "string", default: "30" },
+    hosts: { type: "string" },
+    "hosts-ref": { type: "string" },
+    "max-pairs": { type: "string", default: "24" },
+    "max-temp": { type: "string", default: "38" },
+    metric: { type: "string" },
+    offline: { type: "string", default: "0" },
+    out: { type: "string" },
+    scenario: { type: "string", default: "cold" },
+    target: { type: "string" },
+    thread: { type: "string" },
+    threads: { type: "string", default: "40" },
+    worthwhile: { type: "string", default: "50" },
+  },
+});
+
+/** A whole number of at least `least`, so a typing mistake fails before anything is built. */
+function number(name: keyof typeof values, least: number): number {
+  const value = Number(values[name]);
+  if (!Number.isInteger(value) || value < least)
+    throw new Error(`--${name} must be a whole number of at least ${least}.`);
+  return value;
+}
+
+async function buildArms(target: Target, abis: ReadonlyArray<string>, separate: boolean) {
+  if (values.a === undefined || values.b === undefined) throw new Error("Name both --a and --b.");
+  const arms = [await resolveArm("a", values.a), await resolveArm("b", values.b)];
+  return (await build(arms, { target, abis, separate })) as [Build, Build];
+}
+
+const readJson = <A>(...path: string[]) =>
+  JSON.parse(NodeFS.readFileSync(NodePath.join(...path), "utf8")) as A;
+
+function loadBuilds(directory: string): [Build, Build] {
+  const builds = readJson<[Build, Build]>(directory, "builds.json");
+  return builds.map((each) => ({
+    ...each,
+    app: { ...each.app, file: NodePath.resolve(directory, each.app.file) },
+  })) as [Build, Build];
+}
+
+async function buildOnly() {
+  const { target, out } = values;
+  if (target !== "android" && target !== "ios" && target !== "ios-simulator")
+    throw new Error("Name a --target: android, ios or ios-simulator.");
+  const builds = await buildArms(target, values.abi, values.hosts !== undefined);
+  if (out === undefined) {
+    for (const each of builds) log(`${each.arm.name.toUpperCase()}: ${each.app.file}`);
+    return;
+  }
+  NodeFS.mkdirSync(out, { recursive: true });
+  const moved = builds.map((each) => {
+    const name = `${each.app.shell}-${NodePath.basename(each.app.file)}`;
+    NodeFS.cpSync(each.app.file, NodePath.join(out, name), { recursive: true });
+    return { ...each, app: { ...each.app, file: name } };
+  });
+  NodeFS.writeFileSync(NodePath.join(out, "builds.json"), JSON.stringify(moved, null, 2));
+  log(`Saved in ${out}. Use it with: run --builds ${out}`);
+}
+
+const hostOptions = (commit: string, lan: boolean) => ({
+  commit,
+  lan,
+  count: number("hosts", 1),
+  threads: number("threads", 1),
+  delays: values.delay.split(",").map(Number),
+});
+
+async function run() {
+  const scenario = values.scenario as Scenario;
+  if (!(scenario in SCENARIOS))
+    throw new Error(`--scenario is one of ${Object.keys(SCENARIOS).join(", ")}.`);
+  const withHosts = values.hosts !== undefined;
+  const offline = number("offline", 0);
+  if (offline > 0 && (!withHosts || offline >= number("hosts", 1)))
+    throw new Error("--offline needs --hosts, and must leave one machine on.");
+  if (scenario === "thread" && values.thread === undefined && !withHosts)
+    throw new Error("Name the thread to open with --thread, or use --hosts.");
+  const looks = planLooks(number("max-pairs", 8));
+  const settings = {
+    worthwhile: number("worthwhile", 0),
+    holdSeconds: number("hold", 5),
+    awaySeconds: number("away", 1),
+    maxCelsius: number("max-temp", 20),
+  };
+
+  const phones = await connect(values.device);
+  const { platform } = phones[0]!;
+  const abis = [...new Set(phones.flatMap((phone) => phone.abi ?? []))];
+  const builds =
+    values.builds === undefined
+      ? await buildArms(platform, abis, withHosts)
+      : loadBuilds(values.builds);
+  if (builds[0].app.target !== platform)
+    throw new Error(`These builds are for ${builds[0].app.target}, not ${platform}.`);
+  const [a, b] = builds.map(({ arm }) => `${arm.spec} (${arm.commit.slice(0, 9)})`) as [
+    string,
+    string,
+  ];
+  const plan: Plan = {
+    a,
+    b,
+    scenario: `${scenario}${withHosts ? `, ${values.hosts} test machines` : ""}`,
+    metric: values.metric ?? SCENARIOS[scenario].metric,
+    worthwhile: settings.worthwhile,
+    looks,
+  };
+  const stamp = new Date().toISOString().replace(/[:.]/gu, "-").slice(0, 19);
+  const directory = NodePath.join(REPO, ".t3/mobile-experiment", `${stamp}-${scenario}`);
+  NodeFS.mkdirSync(directory, { recursive: true });
+  NodeFS.writeFileSync(NodePath.join(directory, "plan.json"), JSON.stringify(plan, null, 2));
+
+  const ref = values["hosts-ref"];
+  const machines = withHosts
+    ? await startHosts(
+        hostOptions(
+          ref === undefined ? builds[0].arm.commit : await git("rev-parse", `${ref}^{commit}`),
+          platform === "ios",
+        ),
+      )
+    : null;
+  try {
+    const first = machines?.hosts[0];
+    const thread =
+      values.thread ?? (first === undefined ? null : `${first.environmentId}/${first.thread}`);
+    const result = await runExperiment({
+      ...settings,
+      plan,
+      scenario,
+      builds,
+      phones,
+      hosts: machines?.hosts ?? null,
+      offline,
+      thread: scenario === "thread" ? thread : null,
+      allowSkew: values["allow-skew"],
+      directory,
+    });
+    print(directory, plan, result.runs, result.discarded);
+    for (const note of result.notes) log(note);
+    if (result.errors.length > 0)
+      throw new Error(`INVALID: ${result.errors.join("\n")}\nDo not use the numbers above.`);
+  } finally {
+    await machines?.stop();
+  }
+}
+
+function print(directory: string, plan: Plan, runs: ReadonlyArray<Run>, discarded: number) {
+  const groups = analyze(plan, runs);
+  const text = markdown(plan, groups, discarded);
+  NodeFS.writeFileSync(NodePath.join(directory, "report.md"), text);
+  NodeFS.writeFileSync(
+    NodePath.join(directory, "report.json"),
+    JSON.stringify(
+      groups.map(({ runs: _, ...group }) => group),
+      null,
+      2,
+    ),
+  );
+  NodeProcess.stdout.write(`${text}\nRecordings: ${directory}\n`);
+}
+
+function reportAgain(directory: string) {
+  const runs: Run[] = [];
+  let invalid = 0;
+  for (const path of NodeFS.globSync("*/*/run.json", { cwd: directory }).toSorted()) {
+    const folder = NodePath.join(directory, NodePath.dirname(path));
+    const saved = readJson<Omit<Run, "sample"> & { expected: Expected; problems: string[] }>(
+      folder,
+      "run.json",
+    );
+    if (saved.problems.length > 0) invalid += 1;
+    else {
+      const read = (name: string) =>
+        parseEvents(NodeFS.readFileSync(NodePath.join(folder, name), "utf8"));
+      const recording = { native: read("native.jsonl"), js: read("js.jsonl") };
+      runs.push({ ...saved, sample: readSample(recording, saved.expected) });
+    }
+  }
+  print(directory, readJson<Plan>(directory, "plan.json"), runs, invalid);
+}
+
+async function hosts() {
+  const ref = values["hosts-ref"] ?? "HEAD";
+  const machines = await startHosts(hostOptions(await git("rev-parse", `${ref}^{commit}`), true));
+  for (const host of machines.hosts)
+    NodeProcess.stdout.write(`${await host.pairUrl(`http://127.0.0.1:${host.port}`)}\n`);
+  const offline = number("offline", 0);
+  for (const host of machines.hosts.slice(machines.hosts.length - offline)) host.setSilent(true);
+  log("Press Ctrl-C to stop them and delete their data.");
+  await interrupt.promise.catch(() => {});
+  await machines.stop();
+}
+
+async function main() {
+  const [command, directory] = positionals;
+  // The first Ctrl-C ends the current wait, and the phones are put back on the way out.
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => interrupt.reject(new Error("Stopped.")));
+  if (command === "run") await run();
+  else if (command === "build") await buildOnly();
+  else if (command === "hosts") await hosts();
+  else if (command === "report" && directory !== undefined)
+    reportAgain(NodePath.resolve(directory));
+  else throw new Error(USAGE);
+}
+
+main().then(
+  () => NodeProcess.exit(0),
+  (error: unknown) => {
+    log(error instanceof Error ? error.message : String(error));
+    NodeProcess.exit(1);
+  },
+);

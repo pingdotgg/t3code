@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- Providers start before Application.onCreate, the earliest code an app can run. -->
+    <provider
+      android:name=".Recorder"
+      android:authorities="${applicationId}.t3recorder"
+      android:exported="false"
+      android:initOrder="2147483647" />
+  </application>
+</manifest>
