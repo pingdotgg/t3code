@@ -28,7 +28,7 @@ import {
   nextProjectScriptId,
   projectScriptIdFromCommand,
   projectScriptIdsInEnvironment,
-  releaseClaimedRoles,
+  withSavedScript,
 } from "../../projectScripts";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { serverEnvironment } from "../../state/server";
@@ -236,12 +236,7 @@ export function useProjectScriptEditing(input: {
       settings,
       project,
       previousScripts: scripts,
-      change: (current) => [
-        ...current
-          .filter((script) => script.id !== nextId)
-          .map((script) => releaseClaimedRoles(script, input)),
-        nextScript,
-      ],
+      change: (current) => withSavedScript(current, nextScript, input),
       keybinding: input.keybinding,
       keybindingCommand: commandForProjectScript(nextId),
       // The editor needs the ID even if writing the shortcut fails.
@@ -270,13 +265,7 @@ export function useProjectScriptEditing(input: {
       settings,
       project,
       previousScripts: currentScripts,
-      change: (current) =>
-        (current.some((script) => script.id === scriptId)
-          ? current
-          : [...current, updatedScript]
-        ).map((script) =>
-          script.id === scriptId ? updatedScript : releaseClaimedRoles(script, input),
-        ),
+      change: (current) => withSavedScript(current, updatedScript, input),
       keybinding: input.keybinding,
       keybindingCommand: commandForProjectScript(scriptId),
     });

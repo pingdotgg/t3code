@@ -26,7 +26,7 @@ import {
   buildProjectScript,
   commandForProjectScript,
   nextProjectScriptId,
-  releaseClaimedRoles,
+  withSavedScript,
 } from "../../projectScripts";
 import { useProjects } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
@@ -227,13 +227,7 @@ export function useProjectScriptSettings(
       );
     }
     return persist(
-      (current) => {
-        const updated = current.map((script) =>
-          script.id === id ? next : releaseClaimedRoles(script, input),
-        );
-        // New here, or deleted while this edit waited for its turn, which must not drop the edit.
-        return current.some((script) => script.id === id) ? updated : [...updated, next];
-      },
+      (current) => withSavedScript(current, next, input),
       id,
       input.keybinding,
       creating ? () => onActionCreated?.(id) : undefined,
