@@ -195,6 +195,11 @@ export const ProviderAdapterEvent = Schema.Union([
     providerTurn: OrchestrationV2ProviderTurn,
     /** Questions and approvals the adapter keeps open after this turn ends. */
     retainedRuntimeRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+    /**
+     * Approvals this native subagent turn asked for. They are stored under the run's root turn,
+     * so the server cannot tell which subagent they wait on. It closes those still pending.
+     */
+    subagentApprovalRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
   }),
   Schema.Struct({
     type: Schema.Literal("node.updated"),

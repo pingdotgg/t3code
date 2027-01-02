@@ -19782,6 +19782,75 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
   );
 
+  /** Closes requests whose provider session left the thread: no answer can reach them. */
+  const cancelUnanswerableRequests = Effect.fn("Orchestrator.cancelUnanswerableRequests")(
+    function* (input: {
+      readonly command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>;
+      readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+      readonly now: DateTime.Utc;
+    }) {
+      const { command, events, now } = input;
+      const { runtimeRequests, providerSessions } = yield* loadProjectionForCommand(
+        command,
+        ["runtimeRequests", "providerSessions"],
+        { runtimeRequestStatuses: ["pending"] },
+      );
+      const orphans = runtimeRequests.filter(
+        ({ responseCapability }) =>
+          responseCapability.type === "live" &&
+          !providerSessions.some((session) => session.id === responseCapability.providerSessionId),
+      );
+      if (orphans.length === 0) return;
+      const { nodes, turnItems } = yield* loadProjectionForCommand(
+        command,
+        ["nodes", "turnItems"],
+        {
+          nodeIds: orphans.map((request) => request.nodeId),
+          turnItemRequestIds: orphans.map((request) => request.id),
+          turnItemTypes: ["approval_request", "user_input_request"],
+          turnItemStatuses: ["pending", "running", "waiting"],
+        },
+      );
+      const emitEvent = emit(events, command);
+      const base = { threadId: command.threadId, cleanup: true, occurredAt: now } as const;
+      for (const request of orphans) {
+        yield* emitEvent({
+          ...base,
+          type: "runtime-request.updated",
+          nodeId: request.nodeId,
+          payload: {
+            ...request,
+            status: "cancelled",
+            responseCapability: {
+              type: "not_resumable",
+              reason: "The provider session was closed.",
+            },
+            resolvedAt: now,
+          },
+        });
+      }
+      for (const node of nodes) {
+        if (!isOrchestrationV2WorkActive(node.status)) continue;
+        yield* emitEvent({
+          ...base,
+          type: "node.updated",
+          nodeId: node.id,
+          ...(node.runId === null ? {} : { runId: node.runId }),
+          payload: { ...node, status: "cancelled", completedAt: now },
+        });
+      }
+      for (const item of turnItems) {
+        yield* emitEvent({
+          ...base,
+          type: "turn-item.updated",
+          ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+          ...(item.runId === null ? {} : { runId: item.runId }),
+          payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
+        });
+      }
+    },
+  );
+
   /** Puts a queued command first and, given a target, stops the run in its way. */
   const stopRunForQueuedCommand = Effect.fn("Orchestrator.stopRunForQueuedCommand")(
     function* (input: {
@@ -19995,6 +20064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
     }
+    if (target === undefined) yield* cancelUnanswerableRequests({ command, events, now });
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;

@@ -674,6 +674,44 @@ describe("Spec: Thread Stop & Held Queues", () => {
     );
   });
 
+  it.effect("closes an approval whose provider session has left the thread", () => {
+    const t1 = Thread.ref("stop-orphaned-approval");
+    return story(
+      Story.runningTurn(t1, "delegate it"),
+      Story.emit(Provider.approvalRequest(t1, { id: "orphan", background: true })),
+      Story.emit(Provider.turnCompleted(t1)),
+      // While the session is attached the approval can still be answered, so Stop leaves it.
+      Story.when(Thread.stop(t1)),
+      Story.projection(t1, (p) => assert.equal(p.runtimeRequests[0]?.status, "pending")),
+      Story.when({
+        _tag: "CommandBuilder",
+        label: "provider-session.detach",
+        threadId: t1,
+        build: (ctx, threadId) =>
+          ctx.orchestrator.getThreadProjection(threadId).pipe(
+            Effect.map((p) => ({
+              type: "provider-session.detach" as const,
+              commandId: ctx.nextCommandId("detach"),
+              threadId,
+              providerSessionId: p.providerSessions[0]!.id,
+            })),
+            Effect.orDie,
+          ),
+      }),
+      Story.call(Provider.unloadThread, { threadId: t1 }),
+      Story.succeed(Provider.unloadThread),
+      Story.when(Thread.stop(t1)),
+      Story.projection(t1, (p) => {
+        const item = p.turnItems.find((candidate) => candidate.type === "approval_request");
+        const node = p.nodes.find((candidate) => candidate.kind === "approval_request");
+        assert.deepEqual(
+          [p.runtimeRequests[0]?.status, node?.status, item?.status],
+          ["cancelled", "cancelled", "cancelled"],
+        );
+      }),
+    );
+  });
+
   it.effect(
     "settles an unconfirmed stop after the 2s bound and holds a provider wake that raced it",
     () => {

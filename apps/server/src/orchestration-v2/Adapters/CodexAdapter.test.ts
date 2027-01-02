@@ -10,14 +10,17 @@ import {
 } from "./ProviderTextDeltaCoalescer.ts";
 import {
   CheckpointId,
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  type RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
@@ -25,6 +28,7 @@ import {
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
   TOOL_STOPPED_AWAITING_APPROVAL,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
@@ -77,6 +81,8 @@ import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
 import { CODEX_DEFAULT_INSTANCE_ID, CODEX_DRIVER_KIND } from "./CodexAdapterSupport.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as CodexAdapter from "./CodexAdapter.ts";
 import {
   codexRpcError,
@@ -7707,6 +7713,150 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         assert.isFalse(yield* hasPendingBackgroundWork);
         assert.isEmpty(continuationRequests);
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("Stop closes a subagent's open approval and keeps one answered meanwhile", () =>
+    Effect.gen(function* () {
+      const stopReachedCodex = yield* Deferred.make<void>();
+      const answerSaved = yield* Deferred.make<void>();
+      const fake = yield* makeFakeCodexClient({
+        onTurnStart: ({ threadId, turnId, controller }) =>
+          Effect.gen(function* () {
+            const worker = { threadId: "native-worker", turnId: "worker-turn" };
+            const nested = { threadId: "native-nested", turnId: "nested-turn" };
+            for (const [parent, child] of [
+              [{ threadId, turnId }, worker],
+              [worker, nested],
+            ] as const) {
+              yield* controller.emitSubagentStarted({
+                parentThreadId: parent.threadId,
+                parentTurnId: parent.turnId,
+                childThreadId: child.threadId,
+                childTurnId: child.turnId,
+                agentPath: `/root/${child.threadId}`,
+              });
+            }
+            yield* controller.completeTurn({ threadId, turnId });
+            for (const child of [worker, nested]) {
+              yield* controller.schedule(
+                controller.sendServerRequest("item/commandExecution/requestApproval", {
+                  ...child,
+                  itemId: child.turnId,
+                  command: "git push",
+                  startedAtMs: 0,
+                }),
+              );
+            }
+          }),
+        onTurnInterrupt: ({ threadId, turnId, controller }) =>
+          Deferred.succeed(stopReachedCodex, undefined).pipe(
+            Effect.andThen(Deferred.await(answerSaved)),
+            Effect.andThen(controller.completeTurn({ threadId, turnId, status: "interrupted" })),
+          ),
+      });
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdaptersEffect(
+        CodexAdapter.createCodexAdapter({
+          instanceId: CODEX_DEFAULT_INSTANCE_ID,
+          displayName: undefined,
+          environment: [],
+          enabled: true,
+          config: DEFAULT_CODEX_SETTINGS,
+        }).pipe(Effect.map((adapter) => [adapter])),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            fake.factoryLayer,
+            PortScanner.layerTest,
+            Layer.effect(
+              ServerConfig,
+              ProviderReplayHarness.makeReplayServerConfig("subagent-approvals").pipe(Effect.orDie),
+            ),
+          ).pipe(Layer.provideMerge(layerAdapterTest)),
+        ),
+      );
+
+      yield* Effect.gen(function* () {
+        const app = yield* Orchestrator.OrchestratorV2;
+        const threadId = ThreadId.make("subagent-approvals");
+        const stored = <A>(
+          count: number,
+          pick: (event: OrchestrationV2DomainEvent) => ReadonlyArray<A>,
+        ) =>
+          app.streamDomainEventsFrom(0).pipe(
+            Stream.flatMap((event) => Stream.fromIterable(pick(event))),
+            Stream.take(count),
+            Stream.runCollect,
+          );
+        yield* app.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create"),
+          threadId,
+          projectId: ProjectId.make("project"),
+          title: "Subagent approvals",
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* app.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send"),
+          threadId,
+          messageId: MessageId.make("message"),
+          text: "Delegate it.",
+          attachments: [],
+          modelSelection: CODEX_TEST_MODEL_SELECTION,
+          dispatchMode: { type: "start_immediately" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const [answered, open] = yield* stored(2, (event) =>
+          event.type === "runtime-request.updated" ? [event.payload.id] : [],
+        );
+        assert(answered !== undefined && open !== undefined);
+
+        yield* app.dispatch({ type: "thread.stop", commandId: CommandId.make("stop"), threadId });
+        yield* Deferred.await(stopReachedCodex);
+        yield* app.dispatch({
+          type: "runtime-request.respond",
+          commandId: CommandId.make("answer"),
+          threadId,
+          requestId: answered,
+          decision: "accept",
+        });
+        yield* Deferred.succeed(answerSaved, undefined);
+        // Stop stores the children as interrupted too; only Codex's own reports name a driver.
+        yield* stored(2, (event) =>
+          event.type === "provider-turn.updated" &&
+          event.driver !== undefined &&
+          event.payload.status === "interrupted"
+            ? [event]
+            : [],
+        );
+
+        const after = yield* app.getThreadProjection(threadId);
+        const statuses = (id: RuntimeRequestId) => [
+          after.runtimeRequests.find((request) => request.id === id)?.status,
+          after.nodes.find((node) => node.runtimeRequestId === id)?.status,
+          after.turnItems.find((item) => item.type === "approval_request" && item.requestId === id)
+            ?.status,
+        ];
+        assert.deepEqual(
+          { answered: statuses(answered), open: statuses(open) },
+          {
+            answered: ["resolved", "completed", "completed"],
+            open: ["cancelled", "cancelled", "cancelled"],
+          },
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry({ name: "subagent-approvals" }, layerRegistry),
+        ),
+      );
+    }).pipe(Effect.scoped),
   );
 
   it.effect("ends both nodes before an interrupted child's turn can close the stream", () =>
