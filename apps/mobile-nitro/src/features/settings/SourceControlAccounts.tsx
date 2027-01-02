@@ -297,15 +297,12 @@ function OverridesSection(props: {
 }
 
 /** The selected project's own login on its forge, on every environment that has a checkout. */
-export function ProjectAccountSection(props: {
-  readonly targets: ScopedSettings["targets"];
-  readonly disabled: boolean;
-}) {
+export function ProjectAccountSection(props: { readonly page: ScopedSettings }) {
   const m = useMessages();
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const { saving, problem, save } = useAccountSave();
   // A repository's login is a setting of its environment, so its checkouts there share one row.
-  const checkouts = props.targets
+  const checkouts = props.page.targets
     .flatMap(({ environment, projectId, settings }) => {
       const identity = projects.find(
         (project) =>
@@ -352,14 +349,21 @@ export function ProjectAccountSection(props: {
         const fallback = defaultAccount
           ? m(msg`Default (${{ account: defaultAccount }})`)
           : m(msg({ context: "the default login" })`Default`);
-        const disabled = props.disabled || saving || !account.enabled;
+        const blocked = props.page.environmentBlock(environment, ["sourceControlHosts"]);
+        const disabled = blocked !== null || saving || !account.enabled;
         return (
           <MatrixListRow
             key={environment.environmentId}
             oneLine
             title={rows.length > 1 ? environment.label : m(msg("Account"))}
             value={rule === undefined || stale ? fallback : rule}
-            note={stale ? { tone: "warning", text: msg("Signed out. Uses the default.") } : null}
+            note={
+              blocked !== null
+                ? { tone: "muted", text: blocked }
+                : stale
+                  ? { tone: "warning", text: msg("Signed out. Uses the default.") }
+                  : null
+            }
             disabled={disabled}
             {...(disabled
               ? {}

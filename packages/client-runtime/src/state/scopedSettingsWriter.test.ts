@@ -8,9 +8,12 @@ import {
 } from "@t3tools/contracts/settings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
+import * as Atom from "effect/reactivity/Atom";
 import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { createModelFavoriteWrites } from "../providerModels.ts";
+import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import { squashAtomCommandFailure } from "./runtime.ts";
 import {
   planEnvironmentPatches,
@@ -62,7 +65,7 @@ function writer(options: {
       run: (_registry, request) => Effect.promise(() => update(request)),
     },
     readSettings: options.copy ?? (() => DEFAULT_SERVER_SETTINGS),
-    hasScope: () => true,
+    deniesScope: () => false,
     isServerCurrent: (version) => version === "999.0.0",
   });
   return { registry, update, write };
@@ -223,6 +226,55 @@ describe("scoped settings writer", () => {
       };
       expect(await revoke(false)).toBe(0);
       expect(await revoke(true)).toBe(1);
+    });
+  });
+
+  it("sends a star changed while disconnected once the environment is back", async () => {
+    const settings = { ...DEFAULT_SERVER_SETTINGS, favorites: [] };
+    let connected = false;
+    const { registry, update, write } = writer({
+      update: async ({ input }) => {
+        if (!connected) {
+          throw new EnvironmentRpcUnavailableError({
+            environmentId: server.environmentId,
+            message: "Server is not connected.",
+          });
+        }
+        return applyServerSettingsPatch(settings, input.patch);
+      },
+      copy: () => settings,
+    });
+    const sessions = Atom.make(0).pipe(Atom.keepAlive);
+    const favorites = createModelFavoriteWrites();
+    const star = {
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt",
+      favorite: true,
+    };
+    const failed = await favorites.save({
+      environmentId: server.environmentId,
+      registry,
+      settings: Atom.make(settings),
+      sessions,
+      patch: { setModelFavorites: [star] },
+      // The page's copy still says offline when the new session is counted.
+      send: (patch) =>
+        saveEnvironmentSettingsWith(
+          write,
+          { ...environment("Server", settings), connection: { phase: "offline" } },
+          patch,
+        ),
+    });
+    expect(failed).toBeNull();
+    expect(favorites.read()).toHaveLength(1);
+
+    connected = true;
+    update.mockClear();
+    registry.set(sessions, 1);
+    await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
+    expect(update).toHaveBeenCalledWith({
+      environmentId: server.environmentId,
+      input: { patch: { setModelFavorites: [star] } },
     });
   });
 

@@ -62,6 +62,7 @@ vi.mock("react-native-safe-area-context", () => ({ useSafeAreaInsets: () => ({ b
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({}) }));
 vi.mock("../../state/session", () => ({
   readEnvironmentScope: (environmentId: string) => !mocks.readOnly.has(environmentId),
+  readEnvironmentScopeDenied: (environmentId: string) => mocks.readOnly.has(environmentId),
   useEnvironmentsWithScope: () =>
     new Set(
       mocks.targets

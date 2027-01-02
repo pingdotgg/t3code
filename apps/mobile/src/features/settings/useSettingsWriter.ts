@@ -19,7 +19,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScopeDenied } from "../../state/session";
 
 const readPresentation = (environmentId: EnvironmentId) =>
   appAtomRegistry.get(environmentPresentations.presentationsAtom).get(environmentId);
@@ -41,7 +41,7 @@ const saveScopedSettings = createScopedSettingsWriter({
   registry: appAtomRegistry,
   updateSettings: serverEnvironment.updateSettings,
   readSettings: (environmentId) => readPresentation(environmentId)?.serverConfig?.settings ?? null,
-  hasScope: readEnvironmentScope,
+  deniesScope: readEnvironmentScopeDenied,
 });
 
 /** One environment's save, for a row or form that shows its own error. */

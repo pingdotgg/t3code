@@ -36,23 +36,20 @@ export function ModelSettingRow(props: {
   readonly icon: AppSymbolName;
   readonly setting: ModelSettingKey;
   readonly label: string;
-  readonly targets: ScopedSettings["targets"];
-  readonly disabled: boolean;
+  readonly page: ScopedSettings;
 }) {
   const m = useMessages();
   const navigation = useNavigation();
-  const { value, note } = describeModelSetting(
-    useModelSettingTargets(props.targets),
-    props.setting,
-    m,
-  );
+  const { targets, disabled, note: skipped } = props.page.availability([props.setting]);
+  const { value, note } = describeModelSetting(useModelSettingTargets(targets), props.setting, m);
+  const line = skipped ?? note;
   return (
     <ListRow
       icon={props.icon}
       label={props.label}
       detail={value}
-      {...(note === null ? {} : { description: note, oneLine: true })}
-      disabled={props.disabled}
+      {...(line === null ? {} : { description: line, oneLine: true })}
+      disabled={disabled}
       onPress={() => navigation.navigate("SettingsModel", { setting: props.setting })}
     />
   );

@@ -347,15 +347,12 @@ function OverridesSection(props: {
 }
 
 /** The selected project's own login on its forge, on every environment that has a checkout. */
-export function ProjectAccountSection(props: {
-  readonly targets: ScopedSettings["targets"];
-  readonly disabled: boolean;
-}) {
+export function ProjectAccountSection(props: { readonly page: ScopedSettings }) {
   const gt = useGT();
   const projects = useProjects();
   const { saving, problem, save } = useAccountSave();
   // A repository's login is a setting of its environment, so its checkouts there share one row.
-  const checkouts = props.targets
+  const checkouts = props.page.targets
     .flatMap(({ environment, projectId, settings }) => {
       const identity = projects.find(
         (project) =>
@@ -402,13 +399,20 @@ export function ProjectAccountSection(props: {
         const fallback = defaultAccount
           ? gt`Default (${{ account: defaultAccount }})`
           : gt({ context: "the default login" })`Default`;
+        const blocked = props.page.environmentBlock(environment, ["sourceControlHosts"]);
         return (
           <MenuRow
             key={environment.environmentId}
             title={rows.length > 1 ? environment.label : gt`Account`}
             value={rule === undefined || stale ? fallback : rule}
-            note={stale ? { tone: "warning", text: gt`Signed out. Uses the default.` } : null}
-            disabled={props.disabled || saving || !account.enabled}
+            note={
+              blocked !== null
+                ? { tone: "muted", text: blocked }
+                : stale
+                  ? { tone: "warning", text: gt`Signed out. Uses the default.` }
+                  : null
+            }
+            disabled={blocked !== null || saving || !account.enabled}
             actions={[
               { id: DEFAULT, title: fallback, state: rule === undefined ? "on" : undefined },
               ...loginActions(group.selectable, rule ?? null),

@@ -19,7 +19,7 @@ import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { m } from "../../i18n/messages.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { readEnvironmentScope, serverEnvironment } from "../../state/server.ts";
+import { readEnvironmentScopeDenied, serverEnvironment } from "../../state/server.ts";
 import { showAlert } from "../../ui/uikit.ts";
 
 const readPresentation = (environmentId: EnvironmentId) =>
@@ -42,7 +42,7 @@ const saveScopedSettings = createScopedSettingsWriter({
   registry: appAtomRegistry,
   updateSettings: serverEnvironment.updateSettings,
   readSettings: (environmentId) => readPresentation(environmentId)?.serverConfig?.settings ?? null,
-  hasScope: readEnvironmentScope,
+  deniesScope: readEnvironmentScopeDenied,
 });
 
 /** One environment's save, for a row or form that shows its own error. */

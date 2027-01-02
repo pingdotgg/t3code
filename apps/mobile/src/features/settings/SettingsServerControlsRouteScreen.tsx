@@ -217,7 +217,6 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets,
     writableEnvironments,
     availability,
-    lockNote,
     write,
   } = settingsPage;
   const targetsKey = targets
@@ -281,10 +280,10 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     texts.discard();
     void settingsPage.clear(projectKeys);
   };
-  // A row that says more keeps its text, and adds who manages it or where it stays as it is.
-  const withLockNote = (key: string, subtitle: string) => {
-    const note = lockNote(key);
-    return note === undefined ? subtitle : gt`${{ subtitle }} ${{ reason: note }}`;
+  /** A row's text, or the one line that says which environments it leaves out. */
+  const subtitleOf = (key: string, subtitle: string) => {
+    const { note } = availability([key]);
+    return note === undefined ? { subtitle } : { subtitle: note, oneLine: true };
   };
 
   /** One setting with a few choices: its value, and a menu that explains each of them. */
@@ -298,7 +297,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
       readonly description: string | Msg;
     }>,
   ) => {
-    const { targets: shown, disabled } = availability([key]);
+    const { targets: shown, disabled, note } = availability([key]);
     const selected = scopedSettingsAreMixed(shown, [key])
       ? undefined
       : choices.find((choice) => choice.mode === shown[0]?.settings[key]);
@@ -315,9 +314,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           return {
             id: String(choice.mode),
             title: m(choice.label),
-            // The section's footer already says what holds for every choice.
+            // The row already says what holds for every choice.
             subtitle:
-              change.note === undefined || change.note === lockNote(key)
+              change.note === undefined || change.note === note
                 ? m(choice.description)
                 : change.note,
             state: choice === selected ? "on" : "off",
@@ -325,6 +324,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
           };
         })}
         disabled={disabled}
+        description={note}
         onSelect={(id) => {
           const choice = offered.find(({ mode }) => String(mode) === id);
           if (choice) void write({ [key]: choice.mode } as ServerSettingsPatch);
@@ -386,31 +386,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   separated
                   title={gt`New threads`}
                   footer={
-                    lockNote(
-                      "defaultModelSelection",
-                      "fallbackModelSelection",
-                      "defaultThreadEnvMode",
-                      "defaultRuntimeMode",
-                    ) ??
-                    (projectSelected
+                    projectSelected
                       ? undefined
-                      : gt`The fallback is used when the model's provider is out of usage.`)
+                      : gt`The fallback is used when the model's provider is out of usage.`
                   }
                 >
                   <ModelSettingRow
                     icon="brain"
                     setting="defaultModelSelection"
                     label={gt`Model`}
-                    targets={availability(["defaultModelSelection"]).targets}
-                    disabled={disabledFor("defaultModelSelection")}
+                    page={settingsPage}
                   />
                   {projectSelected ? null : (
                     <ModelSettingRow
                       icon="arrow.triangle.2.circlepath"
                       setting="fallbackModelSelection"
                       label={gt`Fallback model`}
-                      targets={availability(["fallbackModelSelection"]).targets}
-                      disabled={disabledFor("fallbackModelSelection")}
+                      page={settingsPage}
                     />
                   )}
                   {choiceRow("defaultThreadEnvMode", "folder", gt`Workspace`, WORKSPACE_CHOICES)}
@@ -425,14 +417,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   separated
                   title={gt`Agents`}
                   footer={
-                    [
-                      projectSelected
-                        ? undefined
-                        : gt`Each suggested prompt costs an extra request on your plan.`,
-                      lockNote("responseStreamingMode"),
-                    ]
-                      .filter(Boolean)
-                      .join(" ") || undefined
+                    projectSelected
+                      ? undefined
+                      : gt`Each suggested prompt costs an extra request on your plan.`
                   }
                 >
                   {choiceRow(
@@ -459,36 +446,26 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 </SettingsSection>
                 <AutoSettleSettingsRows page={settingsPage} />
-                <SettingsSection
-                  separated
-                  title={gt`Text generation`}
-                  footer={lockNote("textGenerationModelSelection", "threadTitleInstructions")}
-                >
+                <SettingsSection separated title={gt`Text generation`}>
                   <ModelSettingRow
                     icon="brain"
                     setting="textGenerationModelSelection"
                     label={gt`Model`}
-                    targets={availability(["textGenerationModelSelection"]).targets}
-                    disabled={disabledFor("textGenerationModelSelection")}
+                    page={settingsPage}
                   />
                   <TextSettingRow
                     icon="textformat"
                     setting="threadTitleInstructions"
-                    targets={availability(["threadTitleInstructions"]).targets}
-                    disabled={disabledFor("threadTitleInstructions")}
+                    page={settingsPage}
                     onPress={() => setTextSetting("threadTitleInstructions")}
                   />
                 </SettingsSection>
                 {projectSelected ? null : (
-                  <SettingsSection
-                    title={gt`New projects`}
-                    footer={lockNote("addProjectBaseDirectory")}
-                  >
+                  <SettingsSection title={gt`New projects`}>
                     <TextSettingRow
                       icon="folder"
                       setting="addProjectBaseDirectory"
-                      targets={availability(["addProjectBaseDirectory"]).targets}
-                      disabled={disabledFor("addProjectBaseDirectory")}
+                      page={settingsPage}
                       onPress={() => setTextSetting("addProjectBaseDirectory")}
                     />
                   </SettingsSection>
@@ -587,12 +564,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SourceControlProviderList environments={selectedTargets} />
                 )}
                 {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
-                {projectSelected ? (
-                  <ProjectAccountSection
-                    targets={targets}
-                    disabled={disabledFor("sourceControlHosts")}
-                  />
-                ) : null}
+                {projectSelected ? <ProjectAccountSection page={settingsPage} /> : null}
                 <SourceControlWritingSections
                   disabledFor={disabledFor}
                   page={settingsPage}
@@ -601,10 +573,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection
                   separated
                   title={gt`Merging`}
-                  footer={
-                    lockNote("pullRequestMergeMethod") ??
-                    gt`Human co-authors stay. Merge queues and stack merges keep the credits.`
-                  }
+                  footer={gt`Human co-authors stay. Merge queues and stack merges keep the credits.`}
                 >
                   <SettingsSelectRow
                     icon={PullRequestGlyph.merged}
@@ -614,6 +583,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         ? gt({ context: "values differ across targets" })`Mixed`
                         : mergeMethodLabel(mergeMethodValue)
                     }
+                    description={mergeMethod.note}
                     actions={
                       mergeMethod.disabled
                         ? []
@@ -695,35 +665,23 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                 <SettingsSection
                   separated
                   footer={
-                    lockNote(
-                      "worktreeSubmodules",
-                      ...(offersLocation ? ["worktreesDirectory"] : []),
-                    ) ??
-                    (offersLocation
+                    offersLocation
                       ? gt`A new location does not move existing worktrees.`
-                      : undefined)
+                      : undefined
                   }
                 >
                   {choiceRow("worktreeSubmodules", undefined, gt`Submodules`, SUBMODULE_CHOICES)}
                   {offersLocation ? (
                     <WorktreeLocationRow
                       field={texts.field("worktreesDirectory")}
-                      disabled={disabledFor("worktreesDirectory")}
+                      page={settingsPage}
                     />
                   ) : null}
                 </SettingsSection>
                 <BranchNamesSection
                   mode={uniform("branchNamingMode")}
                   texts={texts}
-                  managed={lockNote(
-                    "branchNamingMode",
-                    "branchNamePrefix",
-                    "branchNameInstructions",
-                  )}
-                  disabled={{
-                    prefix: disabledFor("branchNamePrefix"),
-                    instructions: disabledFor("branchNameInstructions"),
-                  }}
+                  page={settingsPage}
                 >
                   {choiceRow(
                     "branchNamingMode",
@@ -771,11 +729,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   <SettingsSwitchRow
                     icon="arrow.clockwise"
                     label={gt`Check provider updates`}
-                    subtitle={withLockNote(
+                    {...subtitleOf(
                       "enableProviderUpdateChecks",
-                      projectSelected
-                        ? gt`Environment-wide setting. Select All projects to change it.`
-                        : gt`Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.`,
+                      gt`Check installed provider CLIs for newer versions and fetch model catalog updates. When off, new models may not appear.`,
                     )}
                     value={uniform("enableProviderUpdateChecks")}
                     disabled={disabledFor("enableProviderUpdateChecks")}
@@ -785,7 +741,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
-                      subtitle={withLockNote(
+                      {...subtitleOf(
                         "continueThreadsAfterServerUpdate",
                         gt`Resume interrupted threads after an update or restart.`,
                       )}
@@ -798,11 +754,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     <SettingsSwitchRow
                       icon="bolt.circle"
                       label={gt`Keep awake while agents work`}
-                      subtitle={withLockNote(
+                      {...subtitleOf(
                         "keepAwakeWhileAgentsWork",
-                        projectSelected
-                          ? gt`Environment-wide setting. Select All projects to change it.`
-                          : gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
+                        gt`Stop the computer from sleeping while agents work. Closing a laptop lid still sleeps it.`,
                       )}
                       value={uniform("keepAwakeWhileAgentsWork")}
                       disabled={disabledFor("keepAwakeWhileAgentsWork")}

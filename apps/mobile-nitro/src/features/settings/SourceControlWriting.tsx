@@ -65,7 +65,11 @@ export function SourceControlWritingSections(props: {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const { disabledFor, page } = props;
-  const { availability, lockNote, projectSelected } = page;
+  const { availability, projectSelected } = page;
+  const noteOf = (key: keyof ServerSettings) => {
+    const { note } = availability([key]);
+    return note === undefined ? {} : { line: note };
+  };
   const mixed = m(msg({ context: "values differ across targets" })`Mixed`);
   const none = m(msg({ context: "no instructions are set" })`None`);
   const style = uniformWritingStyle(availability(["sourceControlWritingStyle"]).targets);
@@ -78,18 +82,13 @@ export function SourceControlWritingSections(props: {
     availability(["reviewGuideInstructions"]).targets,
     "reviewGuideInstructions",
   );
-  const footer = (text: string | null, reason: string | undefined) => {
-    const joined = [text, reason].filter(Boolean).join(" ");
-    return joined === "" ? {} : { footer: joined };
-  };
   return (
     <View layout={{ gap: SETTINGS_SECTION_GAP }}>
       <GroupedSection
         title={m(msg("Commits & pull requests"))}
-        {...footer(
-          style.mode === null ? null : m(SOURCE_CONTROL_WRITING_STYLES[style.mode].description),
-          lockNote("sourceControlWritingStyle", "sourceControlWriterModelSelection"),
-        )}
+        {...(style.mode === null
+          ? {}
+          : { footer: m(SOURCE_CONTROL_WRITING_STYLES[style.mode].description) })}
       >
         <ChoiceMenuRow
           icon="textformat"
@@ -102,6 +101,7 @@ export function SourceControlWritingSections(props: {
           selected={style.mode}
           unselected={mixed}
           disabled={styleLocked}
+          {...noteOf("sourceControlWritingStyle")}
           onSelect={(mode) => void page.write({ sourceControlWritingStyle: { mode } })}
         />
         {style.mode === "custom" || style.mode === null ? (
@@ -115,6 +115,7 @@ export function SourceControlWritingSections(props: {
             }
             chevron="right"
             disabled={styleLocked}
+            {...noteOf("sourceControlWritingStyle")}
             onPress={() =>
               navigation.push("WritingInstructions", { setting: "sourceControlWritingStyle" })
             }
@@ -141,10 +142,7 @@ export function SourceControlWritingSections(props: {
       {projectSelected && guides === false ? null : (
         <GroupedSection
           title={m(msg("Review guides"))}
-          {...footer(
-            m(msg("An agent explains each pull request and points out what needs review.")),
-            lockNote("reviewGuidesEnabled", "reviewGuideModelSelection", "reviewGuideInstructions"),
-          )}
+          footer={m(msg("An agent explains each pull request and points out what needs review."))}
         >
           {projectSelected ? null : (
             <SettingSwitch
@@ -170,6 +168,7 @@ export function SourceControlWritingSections(props: {
               value={guideInstructions === null ? mixed : firstLine(guideInstructions) || none}
               chevron="right"
               disabled={disabledFor("reviewGuideInstructions")}
+              {...noteOf("reviewGuideInstructions")}
               onPress={() =>
                 navigation.push("WritingInstructions", { setting: "reviewGuideInstructions" })
               }
@@ -190,7 +189,7 @@ function ModelRow(props: {
 }) {
   const m = useMessages();
   const { setting, page } = props;
-  const { targets } = page.availability([setting]);
+  const { targets, note } = page.availability([setting]);
   // The picker keeps the callback it was opened with while it changes the model's options.
   const latest = useRef(page);
   useLayoutEffect(() => {
@@ -221,6 +220,7 @@ function ModelRow(props: {
           ? m(msg({ context: "values differ across targets" })`Mixed`)
           : (name ?? props.fallback)
       }
+      {...(note === undefined ? {} : { line: note })}
       chevron="menu"
       disabled={props.disabled || target === undefined}
       menu={

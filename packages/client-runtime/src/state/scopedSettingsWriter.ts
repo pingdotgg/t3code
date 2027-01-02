@@ -220,7 +220,8 @@ export function createScopedSettingsWriter(options: {
   >;
   /** The settings pages show, by identity: a pending value ends when this object changes. */
   readonly readSettings: (environmentId: EnvironmentId) => ServerSettings | null;
-  readonly hasScope: (environmentId: EnvironmentId, scope: AuthEnvironmentScope) => boolean;
+  /** Whether the host answered without this scope. Until it answers, the command waits for it. */
+  readonly deniesScope: (environmentId: EnvironmentId, scope: AuthEnvironmentScope) => boolean;
   /** Whether a host is as new as this app. Omit it where the app's versions don't match the host's. */
   readonly isServerCurrent?: (serverVersion: string) => boolean;
 }) {
@@ -251,8 +252,8 @@ export function createScopedSettingsWriter(options: {
           : write,
       ),
     );
-    const missing = requiredScopesForServerSettingsPatch(patch).find(
-      (scope) => !options.hasScope(environmentId, scope),
+    const missing = requiredScopesForServerSettingsPatch(patch).find((scope) =>
+      options.deniesScope(environmentId, scope),
     );
     return missing === undefined
       ? runAtomCommand(
@@ -397,7 +398,8 @@ export type EnvironmentSettingsChange =
 /**
  * One environment's save as a command result, in line with every other save, for a row or form that
  * words its own errors; `previous` is what it planned from. A setting the server ignored is a
- * failure here too, although the command itself succeeded.
+ * failure here too, although the command itself succeeded. With no connection the command still
+ * runs: its error says nothing was sent, which a star waits on to send it again.
  */
 export async function saveEnvironmentSettingsWith(
   save: ScopedSettingsWriter,
@@ -417,6 +419,7 @@ export async function saveEnvironmentSettingsWith(
         current,
         (_environmentId, latest) => (typeof change === "function" ? change(latest) : change),
         m,
+        () => true,
       ),
     m,
   );

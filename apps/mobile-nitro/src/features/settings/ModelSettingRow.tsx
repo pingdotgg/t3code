@@ -38,7 +38,7 @@ export function ModelSettingRow(props: {
 }) {
   const m = useMessages();
   const { setting, page } = props;
-  const { targets, disabled } = page.availability([setting]);
+  const { targets, disabled, note: skipped } = page.availability([setting]);
   const providers = useAtomValue(
     providersAtom(JSON.stringify(targets.map(({ environment }) => environment.environmentId))),
   );
@@ -50,6 +50,7 @@ export function ModelSettingRow(props: {
     providers: providers[index] ?? null,
   }));
   const { selection, unset, value, note } = describeModelSetting(modelTargets, setting, m);
+  const line = skipped ?? note;
   // The picker stays open over later renders. Its picks are checked for and saved to the
   // environments selected by then.
   const latest = useRef({ modelTargets, targets, write: page.write });
@@ -64,7 +65,7 @@ export function ModelSettingRow(props: {
       icon={props.icon}
       label={props.label}
       value={value}
-      {...(note === null ? {} : { line: note })}
+      {...(line === null ? {} : { line })}
       chevron="right"
       disabled={disabled}
       onPress={() => {

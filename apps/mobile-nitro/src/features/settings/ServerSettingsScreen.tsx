@@ -12,7 +12,6 @@ import { settingSwitchTargets } from "@t3tools/client-runtime/setting-switch";
 import {
   clampAutoSettleDays,
   planAutoSettleSettingsSync,
-  isProjectScopedSettingKey,
   planEnvironmentPatches,
   uniformMobileSetting,
 } from "@t3tools/client-runtime/state/scoped-server-settings";
@@ -301,7 +300,6 @@ export function ServerSettingsScreen() {
   const {
     access,
     availability,
-    lockNote,
     projectGroups,
     projectSelected,
     scopeConfigPending,
@@ -433,7 +431,7 @@ export function ServerSettingsScreen() {
     label: string,
     options: ReadonlyArray<Choice<ServerSettings[K]>>,
   ) => {
-    const { targets: shown, disabled } = availability([key]);
+    const { targets: shown, disabled, note: skipped } = availability([key]);
     const mixed = scopedSettingsAreMixed(shown, [key]);
     const value = shown[0]?.settings[key];
     const offered = options.filter((option) => option.value !== null || !projectSelected);
@@ -443,8 +441,8 @@ export function ServerSettingsScreen() {
         label={label}
         options={offered.map((option) => {
           const change = availability({ [key]: option.value } as ServerSettingsPatch);
-          // The section's footer already says what holds for every choice.
-          const note = change.note === lockNote(key) ? undefined : change.note;
+          // The row already says what holds for every choice.
+          const note = change.note === skipped ? undefined : change.note;
           return {
             ...option,
             ...(note === undefined || change.disabled ? {} : { description: note }),
@@ -458,6 +456,7 @@ export function ServerSettingsScreen() {
             msg({ context: "values differ across targets" })`Mixed`,
         )}
         disabled={disabled}
+        {...(skipped === undefined ? {} : { line: skipped })}
         onSelect={(id) => {
           const option = offered.find(({ value }) => String(value) === id);
           if (option) void write({ [key]: option.value } as ServerSettingsPatch);
@@ -469,12 +468,8 @@ export function ServerSettingsScreen() {
   const toggle = (key: BooleanSettingKey, title: string, description: string) => (
     <ToggleRow
       title={title}
-      description={
-        lockNote(key) ??
-        (projectSelected && !isProjectScopedSettingKey(key)
-          ? m(msg("Environment-wide setting. Select All projects to change it."))
-          : description)
-      }
+      description={description}
+      note={availability([key]).note}
       value={uniform(key)}
       disabled={disabledFor(key)}
       onChange={(value) => void write({ [key]: value } as ServerSettingsPatch)}
@@ -500,7 +495,7 @@ export function ServerSettingsScreen() {
     <ModelSettingRow icon={icon} setting={setting} label={label} page={settingsPage} />
   );
   const textRow = (setting: TextSettingKey, icon: string) => {
-    const { targets: shown, disabled } = availability([setting]);
+    const { targets: shown, disabled, note } = availability([setting]);
     return (
       <ValueRow
         icon={icon}
@@ -508,6 +503,7 @@ export function ServerSettingsScreen() {
         value={textSettingValue(shown, setting, m)}
         chevron="right"
         disabled={disabled}
+        {...(note === undefined ? {} : { line: note })}
         onPress={() => navigation.push("TextSetting", { setting })}
       />
     );
@@ -582,15 +578,9 @@ export function ServerSettingsScreen() {
               separated
               title={m(msg("New threads"))}
               {...footerOf(
-                lockNote(
-                  "defaultModelSelection",
-                  "fallbackModelSelection",
-                  "defaultThreadEnvMode",
-                  "defaultRuntimeMode",
-                ) ??
-                  (projectSelected
-                    ? undefined
-                    : m(msg("The fallback is used when the model's provider is out of usage."))),
+                projectSelected
+                  ? undefined
+                  : m(msg("The fallback is used when the model's provider is out of usage.")),
               )}
             >
               {modelRow("defaultModelSelection", "brain", m(msg("Model")))}
@@ -613,14 +603,9 @@ export function ServerSettingsScreen() {
               separated
               title={m(msg("Agents"))}
               {...footerOf(
-                [
-                  projectSelected
-                    ? undefined
-                    : m(msg("Each suggested prompt costs an extra request on your plan.")),
-                  lockNote("responseStreamingMode"),
-                ]
-                  .filter(Boolean)
-                  .join(" ") || undefined,
+                projectSelected
+                  ? undefined
+                  : m(msg("Each suggested prompt costs an extra request on your plan.")),
               )}
             >
               {choiceRow(
@@ -708,14 +693,21 @@ export function ServerSettingsScreen() {
                       paddingBottom: 8,
                     }}
                   >
-                    <Text
-                      fontSize={17}
-                      color={theme.foreground}
-                      numberOfLines={1}
-                      layout={{ flex: 1 }}
-                    >
-                      {m(msg("Inactive days"))}
-                    </Text>
+                    <View layout={{ flex: 1, gap: 2 }}>
+                      <Text fontSize={17} color={theme.foreground} numberOfLines={1}>
+                        {m(msg("Inactive days"))}
+                      </Text>
+                      {inactive.note === undefined ? null : (
+                        <Text
+                          fontSize={14}
+                          color={theme.muted}
+                          numberOfLines={1}
+                          ellipsizeMode="tail"
+                        >
+                          {inactive.note}
+                        </Text>
+                      )}
+                    </View>
                     <AutoSettleDaysField
                       value={afterDays}
                       disabled={inactive.disabled}
@@ -751,19 +743,12 @@ export function ServerSettingsScreen() {
                 </View>
               </GroupedSection>
             ) : null}
-            <GroupedSection
-              separated
-              title={m(msg("Text generation"))}
-              {...footerOf(lockNote("textGenerationModelSelection", "threadTitleInstructions"))}
-            >
+            <GroupedSection separated title={m(msg("Text generation"))}>
               {modelRow("textGenerationModelSelection", "brain", m(msg("Model")))}
               {textRow("threadTitleInstructions", "textformat")}
             </GroupedSection>
             {projectSelected ? null : (
-              <GroupedSection
-                title={m(msg("New projects"))}
-                {...footerOf(lockNote("addProjectBaseDirectory"))}
-              >
+              <GroupedSection title={m(msg("New projects"))}>
                 {textRow("addProjectBaseDirectory", "folder")}
               </GroupedSection>
             )}
@@ -822,20 +807,14 @@ export function ServerSettingsScreen() {
           <>
             {projectSelected ? null : <SourceControlProviderList environments={selectedTargets} />}
             {projectSelected ? null : <IssueTrackerList environments={selectedTargets} />}
-            {projectSelected ? (
-              <ProjectAccountSection
-                targets={targets}
-                disabled={availability(["sourceControlHosts"]).disabled}
-              />
-            ) : null}
+            {projectSelected ? <ProjectAccountSection page={settingsPage} /> : null}
             <SourceControlWritingSections disabledFor={disabledFor} page={settingsPage} />
             <GroupedSection
               separated
               title={m(msg("Merging"))}
-              footer={
-                lockNote("pullRequestMergeMethod") ??
-                m(msg("Human co-authors stay. Merge queues and stack merges keep the credits."))
-              }
+              footer={m(
+                msg("Human co-authors stay. Merge queues and stack merges keep the credits."),
+              )}
             >
               <ChoiceMenuRow
                 icon="arrow.triangle.merge"
@@ -848,6 +827,7 @@ export function ServerSettingsScreen() {
                 }
                 unselected={m(msg({ context: "values differ across targets" })`Mixed`)}
                 disabled={mergeMethod.disabled}
+                {...(mergeMethod.note === undefined ? {} : { line: mergeMethod.note })}
                 onSelect={(id) => void write({ pullRequestMergeMethod: id === "last" ? null : id })}
               />
               <SettingSwitch
@@ -898,30 +878,26 @@ export function ServerSettingsScreen() {
             <GroupedSection
               separated
               {...footerOf(
-                lockNote("worktreeSubmodules", ...(offersLocation ? ["worktreesDirectory"] : [])) ??
-                  (offersLocation
-                    ? m(msg("A new location does not move existing worktrees."))
-                    : undefined),
+                offersLocation
+                  ? m(msg("A new location does not move existing worktrees."))
+                  : undefined,
               )}
             >
               {choiceRow("worktreeSubmodules", undefined, m(msg("Submodules")), SUBMODULE_CHOICES)}
               {offersLocation ? (
                 <WorktreeLocationRow
                   field={texts.field("worktreesDirectory")}
-                  disabled={disabledFor("worktreesDirectory")}
+                  page={settingsPage}
                 />
               ) : null}
             </GroupedSection>
             {offersFastCheckout ? (
               <GroupedSection
-                footer={
-                  lockNote("fastWorktreeCheckout") ??
-                  m(
-                    msg(
-                      "Speed up new worktrees by caching on macOS or preparing them while you type.",
-                    ),
-                  )
-                }
+                footer={m(
+                  msg(
+                    "Speed up new worktrees by caching on macOS or preparing them while you type.",
+                  ),
+                )}
               >
                 <SettingSwitch
                   page={settingsPage}
@@ -934,11 +910,7 @@ export function ServerSettingsScreen() {
             <BranchNamesSection
               mode={uniform("branchNamingMode")}
               texts={texts}
-              managed={lockNote("branchNamingMode", "branchNamePrefix", "branchNameInstructions")}
-              disabled={{
-                prefix: disabledFor("branchNamePrefix"),
-                instructions: disabledFor("branchNameInstructions"),
-              }}
+              page={settingsPage}
             >
               {choiceRow(
                 "branchNamingMode",

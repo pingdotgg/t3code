@@ -30,7 +30,8 @@ export function SourceControlWritingSections(props: {
   const gt = useGT();
   const m = useMessages();
   const { disabledFor, page, onEditInstructions } = props;
-  const { availability, lockNote, projectSelected } = page;
+  const { availability, projectSelected } = page;
+  const styleNote = availability(["sourceControlWritingStyle"]).note;
   const mixed = gt({ context: "values differ across targets" })`Mixed`;
   const none = gt({ context: "no instructions are set" })`None`;
   const style = uniformWritingStyle(availability(["sourceControlWritingStyle"]).targets);
@@ -43,22 +44,19 @@ export function SourceControlWritingSections(props: {
     availability(["reviewGuideInstructions"]).targets,
     "reviewGuideInstructions",
   );
-  const footer = (text: string, ...keys: string[]) =>
-    [text, lockNote(...keys)].filter(Boolean).join(" ");
   return (
     <>
       <SettingsSection
         title={gt`Commits & pull requests`}
-        footer={footer(
-          style.mode === null ? "" : m(SOURCE_CONTROL_WRITING_STYLES[style.mode].description),
-          "sourceControlWritingStyle",
-          "sourceControlWriterModelSelection",
-        )}
+        footer={
+          style.mode === null ? undefined : m(SOURCE_CONTROL_WRITING_STYLES[style.mode].description)
+        }
       >
         <SettingsSelectRow
           icon="textformat"
           label={gt({ context: "how commit messages are written" })`Style`}
           value={style.mode === null ? mixed : m(SOURCE_CONTROL_WRITING_STYLES[style.mode].label)}
+          description={styleNote}
           actions={
             styleLocked
               ? []
@@ -83,6 +81,7 @@ export function SourceControlWritingSections(props: {
                 : firstLine(style.customInstructions) || none
             }
             valuePosition="trailing"
+            note={styleNote}
             disabled={styleLocked}
             onPress={() => onEditInstructions("sourceControlWritingStyle")}
           />
@@ -108,12 +107,7 @@ export function SourceControlWritingSections(props: {
       {projectSelected && guides === false ? null : (
         <SettingsSection
           title={gt`Review guides`}
-          footer={footer(
-            gt`An agent explains each pull request and points out what needs review.`,
-            "reviewGuidesEnabled",
-            "reviewGuideModelSelection",
-            "reviewGuideInstructions",
-          )}
+          footer={gt`An agent explains each pull request and points out what needs review.`}
         >
           {projectSelected ? null : (
             <SettingSwitch
@@ -137,6 +131,7 @@ export function SourceControlWritingSections(props: {
                 label={gt`Instructions`}
                 value={guideInstructions === null ? mixed : firstLine(guideInstructions) || none}
                 valuePosition="trailing"
+                note={availability(["reviewGuideInstructions"]).note}
                 disabled={disabledFor("reviewGuideInstructions")}
                 onPress={() => onEditInstructions("reviewGuideInstructions")}
               />
@@ -158,7 +153,7 @@ function ModelRow(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { setting, page } = props;
-  const { targets } = page.availability([setting]);
+  const { targets, note } = page.availability([setting]);
   const target = targets[0];
   const config = useEnvironmentServerConfig(target?.environment.environmentId ?? null);
   const mixed = scopedSettingsAreMixed(targets, [setting]);
@@ -171,6 +166,7 @@ function ModelRow(props: {
       value={
         mixed ? gt({ context: "values differ across targets" })`Mixed` : (name ?? props.fallback)
       }
+      description={note}
       actions={
         props.disabled
           ? []

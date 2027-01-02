@@ -609,13 +609,17 @@ export function planProjectOverridesClear(
   };
 }
 
-/** One patch per environment for a change that is not the same patch everywhere; null skips it. */
+/**
+ * One patch per environment for a change that is not the same patch everywhere; null skips it.
+ * `reaches` is which environments to send it to: the connected ones, unless the command decides.
+ */
 export function planEnvironmentPatches(
   environments: readonly ScopedSettingsEnvironment[],
   patchFor: (environmentId: EnvironmentId, settings: ServerSettings) => ServerSettingsPatch | null,
   m: M = mSource,
+  reaches: (environment: ScopedSettingsEnvironment) => boolean = supportsSharedSettingsSync,
 ): ScopedSettingsPlan {
-  const serverWrites = environments.filter(supportsSharedSettingsSync).flatMap((environment) => {
+  const serverWrites = environments.filter(reaches).flatMap((environment) => {
     const previous = environment.serverConfig?.settings;
     const patch = previous ? patchFor(environment.environmentId, previous) : null;
     if (!previous || patch === null) return [];

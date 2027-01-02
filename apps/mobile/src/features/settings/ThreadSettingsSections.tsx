@@ -207,9 +207,16 @@ export function AutoSettleSettingsRows({ page }: { readonly page: ScopedSettings
         {settlesInactive ? (
           <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
             <View className="size-6" />
-            <Text textRole="body" className="flex-1 text-foreground">
-              {gt`Inactive days`}
-            </Text>
+            <View className="min-w-0 flex-1 gap-1">
+              <Text textRole="body" className="text-foreground">
+                {gt`Inactive days`}
+              </Text>
+              {inactive.note === undefined ? null : (
+                <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+                  {inactive.note}
+                </Text>
+              )}
+            </View>
             <AutoSettleDaysField
               value={afterDays}
               disabled={inactive.disabled}

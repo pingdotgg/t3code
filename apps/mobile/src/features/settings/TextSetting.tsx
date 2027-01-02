@@ -26,17 +26,18 @@ import { useSettingsSave } from "./useSettingsWriter";
 export function TextSettingRow(props: {
   readonly icon: AppSymbolName;
   readonly setting: TextSettingKey;
-  readonly targets: ScopedSettings["targets"];
-  readonly disabled: boolean;
+  readonly page: ScopedSettings;
   readonly onPress: () => void;
 }) {
   const m = useMessages();
+  const { targets, disabled, note } = props.page.availability([props.setting]);
   return (
     <ListRow
       icon={props.icon}
       label={m(TEXT_SETTINGS[props.setting].title)}
-      detail={textSettingValue(props.targets, props.setting, m)}
-      disabled={props.disabled}
+      detail={textSettingValue(targets, props.setting, m)}
+      {...(note === undefined ? {} : { description: note, oneLine: true })}
+      disabled={disabled}
       onPress={props.onPress}
     />
   );

@@ -1,10 +1,11 @@
 import {
   type SettingAccess,
   settingAvailability,
+  settingBlock,
   type SettingChange,
+  type SettingTarget,
 } from "@t3tools/client-runtime/setting-switch";
 import {
-  isProjectScopedSettingKey,
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
@@ -53,15 +54,11 @@ export function useScopedSettingsTargets() {
     targets,
     writableEnvironments,
     access,
+    /** Where `change` can go. Its `note` is the one line under a row that leaves some out. */
     availability: (change: SettingChange) => settingAvailability(targets, change, access, m),
-    /** What a section's footer says about policies on `paths`, or undefined when none applies. */
-    lockNote: (...paths: string[]) =>
-      settingAvailability(
-        targets,
-        projectSelected ? paths.filter(isProjectScopedSettingKey) : paths,
-        { ...access, canWrite: () => true },
-        m,
-      ).note,
+    /** Why one environment's own setting can't change there, whatever project is selected. */
+    environmentBlock: (environment: SettingTarget["environment"], change: SettingChange) =>
+      settingBlock(environment, change, access.canWrite, m),
     /** Saves `patch` to `among`, or wherever it can change, and resolves whether all of those have it. */
     write: async (patch: ServerSettingsPatch, among = targets): Promise<boolean> => {
       if (among.length === 0) {
