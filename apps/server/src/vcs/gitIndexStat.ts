@@ -58,6 +58,7 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
 export interface IndexMetadata {
   readonly flagged: boolean;
   readonly hasGitlinks: boolean;
+  readonly newestMtimeSeconds: number;
 }
 
 /**
@@ -68,7 +69,9 @@ export interface IndexMetadata {
  */
 export function inspectIndex(bytes: Uint8Array): IndexMetadata | null {
   const scan = scanIndex(bytes, false, ENTRY_LIST_UNSAFE_EXTENSIONS);
-  return scan === null ? null : { flagged: scan.flagged, hasGitlinks: scan.hasGitlinks };
+  if (scan === null) return null;
+  const { flagged, hasGitlinks, newestMtimeSeconds } = scan;
+  return { flagged, hasGitlinks, newestMtimeSeconds };
 }
 
 /**
@@ -352,8 +355,11 @@ function scanIndex(
   const cursor = openIndex(bytes);
   if (cursor === null) return null;
   const entries: Array<{ offset: number; path: string }> = [];
+  let newestMtimeSeconds = 0;
   while (cursor.index < cursor.count) {
     if (!advanceIndexEntry(cursor, false)) return null;
+    const mtimeSeconds = cursor.view.getUint32(cursor.entryOffset + 8);
+    newestMtimeSeconds = Math.max(newestMtimeSeconds, mtimeSeconds);
     if (withPaths) {
       entries.push({
         offset: cursor.entryOffset,
@@ -361,9 +367,9 @@ function scanIndex(
       });
     }
   }
-  return validateIndexExtensions(cursor, unsafeExtensions)
-    ? { bytes, entries, flagged: cursor.flagged, hasGitlinks: cursor.hasGitlinks }
-    : null;
+  if (!validateIndexExtensions(cursor, unsafeExtensions)) return null;
+  const { flagged, hasGitlinks } = cursor;
+  return { bytes, entries, flagged, hasGitlinks, newestMtimeSeconds };
 }
 
 function kindForMode(mode: number): IndexEntryStat["kind"] {

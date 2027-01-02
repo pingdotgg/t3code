@@ -99,10 +99,18 @@ it("offers a new captain only the threads under its group heading that it can ta
     member("captain", { captain: { promotedAt: now } }),
     member("elsewhere", { group: { id: "other", name: "Other" } }),
   ];
-  const offered = (thread: EnvironmentThreadShell) =>
-    groupThreadsForNewCaptain(thread, threads, now).map(({ id }) => id);
+  const offered = (thread: EnvironmentThreadShell, ...claims: string[]) =>
+    groupThreadsForNewCaptain(
+      thread,
+      threads,
+      now,
+      new Set(claims.map((id) => EnvironmentId.make(id))),
+    ).map(({ id }) => id);
   expect(offered(lead)).toEqual(["sibling"]);
   expect(offered(settled)).toEqual([]);
+  // Another machine's threads come along once both can hand one over.
+  expect(offered(lead, "local")).toEqual(["sibling"]);
+  expect(offered(lead, "local", "remote")).toEqual(["sibling", "remote"]);
 });
 
 it("undoes every thread of a group that moved to a captain, and alerts once", async () => {
@@ -113,14 +121,18 @@ it("undoes every thread of a group that moved to a captain, and alerts once", as
   let undo = async () => {};
   await moveThreadsWithOneUndo(
     refs,
-    { to: ThreadId.make("captain") },
+    { to: { environmentId, threadId: ThreadId.make("captain") } },
     {
-      send: async ({ threadId }, move) => {
-        if (threadId === "c" || threadId === "d") {
-          return AsyncResult.failure(Cause.fail(new Error("refused")));
-        }
-        sent.push(`${"to" in move ? "to" : "from"} ${threadId}`);
-        return AsyncResult.success(undefined);
+      moves: {
+        assign: async ({ threadId }, move) => {
+          if (threadId === "c" || threadId === "d") {
+            return AsyncResult.failure(Cause.fail(new Error("refused")));
+          }
+          sent.push(`${"to" in move ? "to" : "from"} ${threadId}`);
+          return AsyncResult.success(undefined);
+        },
+        moveLinked: () => Promise.reject(new Error("all on one machine")),
+        offerLink: () => Promise.reject(new Error("all on one machine")),
       },
       alert: (_title, message) => alerts.push(message),
       showUndo: (notice) => {
