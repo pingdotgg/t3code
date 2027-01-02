@@ -191,6 +191,38 @@ describe("DesktopRemoteUpdates", () => {
     },
   );
 
+  it.effect("does not say a release is missing when the feed could not be read", () => {
+    let online = true;
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        online
+          ? Effect.sync(() => harness.emit("update-available", { version: "1.2.4" }))
+          : Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: "latest",
+                cause: new Error("net::ERR_INTERNET_DISCONNECTED"),
+              }),
+            ),
+      ),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ requests, takeTerminalReport }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const found = yield* updates.check("poll");
+        assert.equal(found.state.availableVersion, "1.2.4");
+
+        online = false;
+        yield* Queue.offer(requests, { ...request("req-offline"), targetVersion: "1.2.5" });
+        yield* TestClock.adjust(Duration.seconds(1));
+        const report = yield* takeTerminalReport;
+        assert.equal(report.outcome, "failed");
+        assert.equal(harness.downloadCount(), 0);
+        assert.notInclude(report.reason ?? "", "found no build");
+      }),
+    );
+  });
+
   it.effect("does not renew the preparation lease when a retry recovers its token", () => {
     const harness = makeHarness();
 
