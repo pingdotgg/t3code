@@ -161,6 +161,7 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
     readonly readAccountEmail?: Effect.Effect<string | undefined>;
     readonly usageAccess?: Effect.Effect<boolean>;
     readonly rememberedRuntimeModes?: ReadonlyArray<RuntimeMode>;
+    readonly rememberRuntimeModes?: (modes: ReadonlyArray<RuntimeMode>) => Effect.Effect<void>;
     readonly rememberedMetadata?: ServerProvider;
   } = {},
 ) {
@@ -185,7 +186,9 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
         ? { rememberedRuntimeModes: options.rememberedRuntimeModes }
         : {}),
       ...(options.rememberedMetadata ? { rememberedMetadata: options.rememberedMetadata } : {}),
-      rememberRuntimeModes: (modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes]),
+      rememberRuntimeModes:
+        options.rememberRuntimeModes ??
+        ((modes) => Ref.update(savedRuntimeModes, (saved) => [...saved, modes])),
       probe: Ref.update(probeCalls, (count) => count + 1).pipe(
         Effect.andThen(Ref.get(probe)),
         Effect.flatten,
@@ -288,6 +291,19 @@ describe("Antigravity model catalog", () => {
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
+  const thinking = (
+    currentValue: string,
+    levels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh"],
+  ) =>
+    ({
+      id: "thought_level",
+      name: "Thinking Level",
+      category: "thought_level",
+      type: "select",
+      currentValue,
+      options: levels.map((value) => ({ value, name: value })),
+    }) satisfies EffectAcpSchema.SessionConfigOption;
+
   it.effect("does not probe or run helper safety checks while disabled", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({ enabled: false });
@@ -572,7 +588,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
-  it.effect("keeps models restored by a live session while the final retry is in flight", () =>
+  it.effect("keeps models and commands restored while the final retry is in flight", () =>
     Effect.gen(function* () {
       const release = yield* Deferred.make<void>();
       let attempts = 0;
@@ -583,6 +599,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           return Deferred.await(release).pipe(
             Effect.andThen(harness.provider.onSessionStarted(emptyCatalog)),
             Effect.andThen(harness.provider.onConfigOptionsUpdated([], { fromCatalogProbe: true })),
+            Effect.andThen(harness.provider.onAvailableCommands([])),
           );
         }),
       });
@@ -591,11 +608,15 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       yield* TestClock.adjust("150 seconds");
       expect(attempts).toBe(2);
       yield* harness.provider.onConfigOptionsUpdated([modelConfig]);
+      yield* harness.provider.onAvailableCommands(commands, "/workspace");
       const restored = (yield* harness.provider.snapshot.getSnapshot).models;
       expect(restored.length).toBeGreaterThan(0);
       yield* Deferred.succeed(release, undefined);
       yield* TestClock.adjust("1 second");
-      expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual(restored);
+      expect(yield* harness.provider.snapshot.getSnapshot).toMatchObject({
+        models: restored,
+        slashCommands: expectedCommands,
+      });
       yield* harness.provider.onConfigOptionsUpdated([]);
       expect((yield* harness.provider.snapshot.getSnapshot).models).toEqual([]);
     }),
@@ -690,6 +711,45 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect("keeps defaults restored while a retry sign-in error saves runtime modes", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        refreshModels: Effect.suspend((): Effect.Effect<void> => harness.provider.onAuthRequired),
+        rememberRuntimeModes: (modes) =>
+          modes.includes("auto") ? Effect.void : Deferred.await(release),
+      });
+      yield* harness.initialize;
+      yield* harness.provider.onSessionStarted({
+        ...emptyCatalog,
+        sessionSetupResult: {
+          ...emptyCatalog.sessionSetupResult,
+          modes: { currentModeId: "auto", availableModes: [{ id: "auto", name: "Auto" }] },
+        },
+      });
+      yield* TestClock.adjust("30 seconds");
+      expect((yield* harness.provider.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+      yield* harness.provider.onSessionStarted(
+        {
+          ...started,
+          sessionSetupResult: {
+            ...sessionSetupResult,
+            configOptions: [modelConfig, thinking("high")],
+          },
+        },
+        "/workspace",
+      );
+      yield* Deferred.succeed(release, undefined);
+      yield* TestClock.adjust(0);
+      yield* harness.provider.onConfigOptionsUpdated([modelConfig, thinking("low")]);
+      const { models } = yield* harness.provider.snapshot.getSnapshot;
+      expect(models.find((model) => model.slug === modelConfig.currentValue)).toMatchObject({
+        isDefault: true,
+        capabilities: { optionDescriptors: [{ id: "thought_level", currentValue: "high" }] },
+      });
+    }),
+  );
+
   it.effect("replaces live model choices and accepts an empty catalog", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();
@@ -738,18 +798,6 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       Effect.gen(function* () {
         const harness = yield* makeHarness();
         yield* harness.initialize;
-        const thinking = (
-          currentValue: string,
-          levels: ReadonlyArray<string> = ["low", "medium", "high", "xhigh"],
-        ) =>
-          ({
-            id: "thought_level",
-            name: "Thinking Level",
-            category: "thought_level",
-            type: "select",
-            currentValue,
-            options: levels.map((value) => ({ value, name: value })),
-          }) satisfies EffectAcpSchema.SessionConfigOption;
         const catalogModels = {
           ...modelConfig,
           currentValue: "neon",

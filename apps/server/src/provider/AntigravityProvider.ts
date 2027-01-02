@@ -837,12 +837,14 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     cwd?: string,
   ) {
     if (!settings.enabled) return;
+    const retryRevision = yield* AntigravityCatalogRetry;
     const slashCommands = nativeCommands(commands);
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const skills = cwd ? discoveredSkills.get(cwd) : undefined;
-    yield* SubscriptionRef.update(metadata, (state) => {
-      if (state.draft.auth.status === "unauthenticated") return state;
-      return {
+    yield* SubscriptionRef.updateSome(metadata, (state) => {
+      if (isStaleRetry(retryRevision)) return Option.none();
+      if (state.draft.auth.status === "unauthenticated") return Option.none();
+      return Option.some({
         ...state,
         draft: {
           ...state.draft,
@@ -865,7 +867,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
               }
             : {}),
         },
-      };
+      });
     });
   });
 
@@ -877,6 +879,11 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     const updatedAt = DateTime.formatIso(yield* DateTime.now);
     const previousModes = yield* SubscriptionRef.modifySome(metadata, (state) => {
       if (isStaleRetry(retryRevision)) return [null, Option.none()] as const;
+      // A live session can repopulate these caches while the runtime modes are being saved.
+      discoveredSkills.clear();
+      workspaceCommands.clear();
+      thinkingLevels.clear();
+      defaultModelSlug = undefined;
       const cleared = {
         authRevision: state.authRevision + 1,
         supportsAudioInput: false,
@@ -909,10 +916,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       Effect.ignoreCause({ log: true }),
       Effect.forkIn(scope),
     );
-    discoveredSkills.clear();
-    workspaceCommands.clear();
-    thinkingLevels.clear();
-    defaultModelSlug = undefined;
   });
 
   const snapshotForCwd = Effect.fn("AntigravityProvider.snapshotForCwd")(function* (
