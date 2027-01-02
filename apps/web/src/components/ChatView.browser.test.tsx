@@ -43,7 +43,10 @@ import {
   HTML_RENDER_SELECTION_SCRIPT,
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
-import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import {
+  DEFAULT_RESOLVED_KEYBINDINGS,
+  compileResolvedKeybindingsConfig,
+} from "@t3tools/shared/keybindings";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
@@ -2021,6 +2024,102 @@ it("keeps large pastes folded after a shadowed paste-as-text shortcut", async ()
   pasteLargeText(document.body, "redirected shadowed");
   await expect.element(editor.getByText("pasted-text-2.txt")).toBeVisible();
   expect(editor.element().textContent).not.toContain("shadowed paste payload");
+});
+
+it("keeps large pastes folded after a late-prevented thread.jump.1 paste-as-text shortcut", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  await page.viewport(1280, 800);
+  const thread = threadWithHistory("paste-jump-shadowed-shortcut", 1);
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      ...compileResolvedKeybindingsConfig([{ key: "mod+shift+v", command: "thread.jump.1" }]),
+    ],
+  });
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  const modifier = mac ? "Meta" : "Control";
+  await userEvent.click(editor);
+  (editor.element() as HTMLElement).blur();
+
+  // Hold Mod+Shift until jump hints show so Sidebar rerenders and reattaches its bubble listener
+  // after usePasteToFocusComposer's window keydown listener.
+  await userEvent.keyboard(`{${modifier}>}{Shift>}`);
+  try {
+    await expect.element(page.getByText(mac ? "⌘⇧V" : "Ctrl+Shift+V")).toBeVisible();
+    const keydown = new KeyboardEvent("keydown", {
+      key: "V",
+      code: "KeyV",
+      ctrlKey: !mac,
+      metaKey: mac,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    document.body.dispatchEvent(keydown);
+    expect(keydown.defaultPrevented).toBe(true);
+  } finally {
+    await userEvent.keyboard(`{/Shift}{/${modifier}}`);
+  }
+
+  const clipboardData = new DataTransfer();
+  clipboardData.setData("text/plain", "late prevented\n" + "shadowed jump payload\n".repeat(2_000));
+  document.body.dispatchEvent(
+    new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+  );
+  await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
+  expect(editor.element().textContent).not.toContain("shadowed jump payload");
+});
+
+it("keeps explicit paste-as-text inline when a matching shortcut declines the key", async () => {
+  const thread = threadWithHistory("paste-declined-shortcut", 1);
+  const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform);
+  using _environment = installFakeEnvironment([thread], {
+    keybindings: [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      ...compileResolvedKeybindingsConfig([
+        { key: "mod+shift+v", command: "rightPanel.close", when: "!terminalFocus" },
+      ]),
+    ],
+  });
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const editor = page.getByTestId("composer-editor");
+  const pressPasteAsText = (target: EventTarget) => {
+    const keydown = new KeyboardEvent("keydown", {
+      key: "V",
+      code: "KeyV",
+      ctrlKey: !mac,
+      metaKey: mac,
+      shiftKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    target.dispatchEvent(keydown);
+    expect(keydown.defaultPrevented).toBe(false);
+  };
+  const pasteLargeText = (target: EventTarget, label: string) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", `${label}\n` + "declined shortcut payload\n".repeat(2_000));
+    target.dispatchEvent(
+      new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  };
+
+  await userEvent.click(editor);
+  pressPasteAsText(editor.element());
+  pasteLargeText(editor.element(), "focused declined");
+  await expect.poll(() => editor.element().textContent).toContain("focused declined");
+
+  (editor.element() as HTMLElement).blur();
+  pressPasteAsText(document.body);
+  pasteLargeText(document.body, "redirected declined");
+  await expect.poll(() => editor.element().textContent).toContain("redirected declined");
 });
 
 it("pastes large text inline after an unshadowed paste-as-text shortcut, unless prevented", async () => {

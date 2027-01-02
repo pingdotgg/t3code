@@ -9,6 +9,30 @@ import { isPreviewFocused } from "../../lib/previewFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ComposerHandleRef } from "../../composerHandleContext";
+
+export interface PasteAsTextArm {
+  until: number;
+  event: KeyboardEvent | null;
+}
+
+export function armPasteAsTextShortcut(
+  arm: { current: PasteAsTextArm | null },
+  event: KeyboardEvent | null,
+): void {
+  arm.current = { until: Date.now() + 1_000, event };
+  if (event === null) return;
+  queueMicrotask(() => {
+    if (arm.current?.event !== event) return;
+    arm.current = event.defaultPrevented ? null : { until: arm.current.until, event: null };
+  });
+}
+
+export function consumePasteAsTextShortcut(arm: { current: PasteAsTextArm | null }): boolean {
+  const current = arm.current;
+  arm.current = null;
+  return current !== null && Date.now() <= current.until && !current.event?.defaultPrevented;
+}
+
 /**
  * Paste-to-focus: the resting composer blurs on a click into the timeline, so a paste that
  * follows has no editable target and would be dropped. This sends it to the composer instead.
@@ -17,7 +41,7 @@ export function usePasteToFocusComposer(
   activeThreadId: ThreadId | null,
   composerRef: ComposerHandleRef,
 ) {
-  const pasteAsTextShortcutUntilRef = useRef(0);
+  const pasteAsTextShortcutRef = useRef<PasteAsTextArm | null>(null);
   const view = useOwnerWindow();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
   useEffect(() => {
@@ -27,13 +51,12 @@ export function usePasteToFocusComposer(
         shouldRedirectInputToComposer(event) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
       ) {
-        pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
+        armPasteAsTextShortcut(pasteAsTextShortcutRef, event);
       }
     };
     const handler = (event: ClipboardEvent) => {
       // Consumed by any paste, routed or not, so it cannot leak into the next one.
-      const bypassAutoAttachment = Date.now() <= pasteAsTextShortcutUntilRef.current;
-      pasteAsTextShortcutUntilRef.current = 0;
+      const bypassAutoAttachment = consumePasteAsTextShortcut(pasteAsTextShortcutRef);
       if (isCommandPaletteOpen(view) || isInSideChatPane(event.target)) return;
       if (getTerminalFocusOwner(view.document) !== null || isPreviewFocused(view.document)) return;
       if (composerRef.current?.isModelPickerOpen()) return;
