@@ -409,6 +409,19 @@ const automaticPairing = (input: LinkPairingInput): LinkPairing => {
   return input.access === "granted" ? { kind: "mint" } : { kind: "manual", denied: true };
 };
 
+/** Shown with the empty code field after a target change cleared the code pasted there. */
+export const LINK_CODE_CLEARED = msg(
+  "You changed where this link goes, so the pairing code was cleared. Paste it again.",
+);
+
+/** Whether a code was pasted for another target than `targetKey`, so its field shows empty. */
+export function linkCodeCleared(
+  pasted: { readonly key: string; readonly code: string },
+  targetKey: string,
+): boolean {
+  return pasted.key !== targetKey && pasted.code.trim().length > 0;
+}
+
 /** What a link dialog says about a saved machine it cannot create a code on yet. */
 export function linkPairingNotice(
   pairing: Extract<LinkPairing, { kind: "checking" | "unavailable" }>,

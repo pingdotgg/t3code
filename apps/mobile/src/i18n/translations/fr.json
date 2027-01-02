@@ -3060,6 +3060,7 @@
   "8e4409d2062d8f3d": "Impossible d’obtenir un code d’appairage là-bas",
   "123b603bb41f3798": "Association impossible",
   "778771cda9fabf61": "une machine",
+  "5add3d0a0c4f98fc": "Vous avez changé la destination de cette association, le code d’appairage a donc été effacé. Collez-le à nouveau.",
   "3286abe604774ebb": "En attente d’une réponse dans le fil d’origine",
   "c2214771bde36125": "Machine associée",
   "2cf067643b7be5e5": [["target"], " associé"],

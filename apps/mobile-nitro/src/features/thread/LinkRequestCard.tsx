@@ -2,6 +2,7 @@ import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
+  LINK_CODE_CLEARED,
   type LinkableMachine,
   linkDestination,
   type LinkPairing,
@@ -295,6 +296,7 @@ function LinkRequestSheet(props: {
   // the target it was pasted for, so it never goes to another machine or address.
   const pairingCode = useRef({ key: "", code: "" });
   const [codedFor, setCodedFor] = useState<string | null>(null);
+  const [codeCleared, setCodeCleared] = useState(false);
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -324,7 +326,10 @@ function LinkRequestSheet(props: {
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   // The code field remounts empty for another target, so a code typed for an earlier one is
   // dropped during render rather than counted again when the user comes back to it.
-  if (codedFor !== null && codedFor !== targetKey) setCodedFor(null);
+  if (codedFor !== null && codedFor !== targetKey) {
+    setCodedFor(null);
+    setCodeCleared(true);
+  }
   const hasCode = codedFor === targetKey;
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
@@ -525,8 +530,10 @@ function LinkRequestSheet(props: {
                 onChange={(text) => {
                   pairingCode.current = { key: targetKey, code: text };
                   setCodedFor(text.trim().length > 0 ? targetKey : null);
+                  setCodeCleared(false);
                 }}
               />
+              {codeCleared ? <RequestNote>{m(LINK_CODE_CLEARED)}</RequestNote> : null}
               {pairing.kind === "manual" && pairing.denied ? (
                 <RequestNote>
                   {m(msg`Your session on ${{ targetName }} cannot create pairing codes.`)}

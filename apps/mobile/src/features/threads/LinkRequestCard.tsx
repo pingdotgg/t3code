@@ -1,7 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
+  LINK_CODE_CLEARED,
   type LinkableMachine,
+  linkCodeCleared,
   linkDestination,
   type LinkPairing,
   type LinkPairingInput,
@@ -254,6 +256,7 @@ function LinkRequestSheet(props: {
   const machine = machines.find((candidate) => candidate.environmentId === targetId);
   const targetKey = `${targetId ?? target.kind}\n${needsAddress ? address.trim() : ""}`;
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const codeCleared = linkCodeCleared(pasted, targetKey);
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
     machine,
@@ -453,6 +456,14 @@ function LinkRequestSheet(props: {
                   textContentType="oneTimeCode"
                   spellCheck={false}
                 />
+                {codeCleared ? (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    className="font-sans text-xs text-warning-foreground"
+                  >
+                    {m(LINK_CODE_CLEARED)}
+                  </Text>
+                ) : null}
                 {pairing.kind === "manual" && pairing.denied ? (
                   <Text className="font-sans text-xs text-foreground-muted">
                     {gt`Your session on ${{ targetName }} cannot create pairing codes.`}

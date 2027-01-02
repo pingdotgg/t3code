@@ -7,7 +7,9 @@ import {
 import { linkFormTarget, peerLinkStatusText } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
+  LINK_CODE_CLEARED,
   type LinkPairingInput,
+  linkCodeCleared,
   linkPairing,
   staleLinkChoices,
   linkRequestFailureMessage,
@@ -403,6 +405,7 @@ export function LinkEnvironmentDialog({
   const mayMint = useEnvironmentScope(targetId, AuthAccessWriteScope);
   const mintDenied = useEnvironmentScopeDenied(targetId, AuthAccessWriteScope);
   const pairingCode = pasted.key === targetKey ? pasted.code : "";
+  const codeCleared = linkCodeCleared(pasted, targetKey);
   const failedHere = targetId !== null && mintFailed.has(targetId);
   const pairingInput = {
     machine: machine ?? undefined,
@@ -718,6 +721,11 @@ export function LinkEnvironmentDialog({
                   nativeInput
                   spellCheck={false}
                 />
+                {codeCleared ? (
+                  <span role="status" className="block text-xs text-warning-foreground">
+                    {m(LINK_CODE_CLEARED)}
+                  </span>
+                ) : null}
                 {machine !== null && pairing.kind === "manual" && pairing.denied ? (
                   <span className="block text-xs text-muted-foreground">
                     <T>

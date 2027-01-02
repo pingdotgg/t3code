@@ -9,6 +9,8 @@ import {
 } from "@t3tools/client-runtime/link-form";
 import {
   ANOTHER_ADDRESS,
+  LINK_CODE_CLEARED,
+  linkCodeCleared,
   linkDestination,
   linkPairing,
   type LinkPairingInput,
@@ -258,9 +260,11 @@ export function SettingsLinkEnvironmentRouteScreen({
         ) : (
           <SettingsSection
             footer={
-              machine === null
-                ? gt`Create a pairing link there: Settings → Sharing & access.`
-                : gt`Create a pairing link on ${{ label: machine.label }}: Settings → Sharing & access.`
+              linkCodeCleared(pasted, target.key)
+                ? m(LINK_CODE_CLEARED)
+                : machine === null
+                  ? gt`Create a pairing link there: Settings → Sharing & access.`
+                  : gt`Create a pairing link on ${{ label: machine.label }}: Settings → Sharing & access.`
             }
           >
             <ListInputRow

@@ -178,6 +178,31 @@ describe("LinkEnvironmentDialog", () => {
     expect(linkInput()).not.toHaveProperty("alternateUrls");
   });
 
+  it("says why Link is off after a changed address cleared the pasted code", async () => {
+    await using _screen = await renderDialog();
+    const code = page.getByPlaceholder("From Sharing & access there, or t3 pair");
+    const link = page.getByRole("button", { name: "Link", exact: true });
+    const cleared = page.getByText("the pairing code was cleared", { exact: false });
+
+    await userEvent.fill(code, "CODE");
+    await expect.element(link).toBeEnabled();
+    await expect.element(cleared).not.toBeInTheDocument();
+
+    await userEvent.fill(
+      page.getByPlaceholder("https://box.example.ts.net"),
+      "http://127.0.0.1:3774",
+    );
+    await expect.element(code).toHaveValue("");
+    await expect.element(link).toBeDisabled();
+    await expect.element(cleared).toBeVisible();
+
+    await userEvent.fill(code, "CODE");
+    await expect.element(cleared).not.toBeInTheDocument();
+    await userEvent.click(link);
+    await vi.waitFor(() => expect(mocks.link).toHaveBeenCalledOnce());
+    expect(linkInput()).toMatchObject({ url: "http://127.0.0.1:3774", pairingCode: "CODE" });
+  });
+
   it("links a typed address alone", async () => {
     await using _screen = await renderDialog();
 
