@@ -23,6 +23,7 @@ import * as DesktopShell from "../../services/desktop/DesktopShell.ts";
 import { Toast } from "../../ui/index.ts";
 import { CommandPaletteEvents } from "../palette/commandPaletteSchema.ts";
 import { ThreadView, ThreadViewEvents, ThreadViewInEnv } from "../ThreadView.ts";
+import { ThreadHandoffDialog, ThreadHandoffDialogEvents } from "../thread/ThreadHandoff.ts";
 import { ThreadWorkspaceDialog } from "../thread/threadWorkspace.ts";
 import { AppearanceShortcut } from "./AppearanceShortcut.ts";
 import { QuitHoldOverlay } from "./QuitHoldOverlay.ts";
@@ -58,12 +59,14 @@ const ThreadPopoutRootMessage = UiSchema.TaggedEnum({
   EmittedFromPalette: { event: CommandPaletteEvents },
   PressedMainWindowShortcut: { command: Schema.String },
   ClosedWorkspaceDialog: {},
+  EmittedFromHandoffDialog: { event: ThreadHandoffDialogEvents },
 });
 
 const ThreadPopoutRootEvents = UiSchema.TaggedEnum({
   Thread: { event: ThreadViewEvents },
   Palette: { event: CommandPaletteEvents },
   WorkspaceDialogClosed: {},
+  HandoffDialog: { event: ThreadHandoffDialogEvents },
   MainWindowShortcut: { command: Schema.String },
 });
 type ThreadPopoutRootEvents = typeof ThreadPopoutRootEvents.Type;
@@ -82,6 +85,8 @@ const ThreadPopoutRoot = Html.component({
     PressedMainWindowShortcut: ($, { command }) =>
       $.emit(ThreadPopoutRootEvents.MainWindowShortcut({ command })),
     ClosedWorkspaceDialog: ($) => $.emit(ThreadPopoutRootEvents.WorkspaceDialogClosed()),
+    EmittedFromHandoffDialog: ($, { event }) =>
+      $.emit(ThreadPopoutRootEvents.HandoffDialog({ event })),
   },
   // This window's document: the main window's listeners never hear its keys.
   subscriptions: ({ props }) => [
@@ -105,7 +110,9 @@ const ThreadPopoutRoot = Html.component({
     Head.title(props.broadcasting ? APP_NAME : (props.view.fallbackThread?.title ?? "")),
   ],
   view: (h) => {
-    const { view, primary, locale, broadcasting, palette, workspaceDialog, keybindings } = h.props;
+    const { view, primary, locale, broadcasting, palette, workspaceDialog, handoffDialog } =
+      h.props;
+    const { keybindings } = h.props;
     const props = { ...view, onScreen: true };
     const onEmit = (event: ThreadViewEvents) =>
       ThreadPopoutRootMessage.EmittedFromThread({ event });
@@ -131,6 +138,12 @@ const ThreadPopoutRoot = Html.component({
                 key: "thread-workspace",
                 props: { thread: { environmentId: view.environmentId, threadId: view.threadId } },
                 onEmit: () => ThreadPopoutRootMessage.ClosedWorkspaceDialog(),
+              }),
+            handoffDialog !== undefined &&
+              ThreadHandoffDialog(h, {
+                key: `thread-handoff:${threadKey(handoffDialog.thread)}`,
+                props: handoffDialog,
+                onEmit: (event) => ThreadPopoutRootMessage.EmittedFromHandoffDialog({ event }),
               }),
           ),
         ),
@@ -331,6 +344,13 @@ export const runThreadPopout = (args: ThreadPopoutArgs, changes: Stream.Stream<T
           }
           if (emitted._tag === "WorkspaceDialogClosed") {
             Queue.offerUnsafe(queue, ThreadPopoutResult.ClosedWorkspaceDialog());
+            return;
+          }
+          if (emitted._tag === "HandoffDialog") {
+            Queue.offerUnsafe(
+              queue,
+              ThreadPopoutResult.EmittedFromHandoffDialog({ event: emitted.event }),
+            );
             return;
           }
           Queue.offerUnsafe(

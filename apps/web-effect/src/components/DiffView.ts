@@ -44,7 +44,8 @@ import { keptDiffSelection, panelSurfaceCopy } from "./panel/panelCopy.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import {
-  keybindingsOf,
+  appKeybindingsOf,
+  awayHome,
   resolveHandledCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
@@ -242,6 +243,11 @@ export const DiffViewProps = Schema.Struct({
   detailsOpen: Schema.optional(Schema.Boolean),
   /** The thread's environment; its side chats live there. */
   environmentId: EnvironmentId,
+  /**
+   * The machine whose keymap the app's shortcuts follow (App's home environment), as apps/web's
+   * primaryServerKeybindingsAtom; this view's own when omitted.
+   */
+  homeEnvironmentId: Schema.optional(EnvironmentId),
   /**
    * Given, the thread offers side chats (it is neither one nor a subagent); `hasMessages` is
    * whether one can start yet.
@@ -1616,6 +1622,15 @@ export const DiffViewNoDeps = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
+    // The app's keymap, when another machine holds it than this view's (`config` otherwise).
+    homeConfig: {
+      query: LiveServerConfig,
+      args: (input) => {
+        const home = awayHome(input.props.environmentId, input.props.homeEnvironmentId);
+        return home === null ? undefined : { environmentId: home };
+      },
+      restore: false,
+    },
     diffContext: {
       query: ThreadDiffContextQuery,
       // A draft's thread does not exist on the server until its first send.
@@ -2597,7 +2612,7 @@ export const DiffViewNoDeps = Html.component({
             }
             if (props.open === false || press.defaultPrevented || press.composing) return undefined;
             const command = resolveHandledCommand(press, COPY_REFERENCE_SHORTCUT, {
-              keybindings: keybindingsOf(queries.config),
+              keybindings: appKeybindingsOf(props.environmentId, props.homeEnvironmentId, queries),
               context: chatShortcutContext(model.shortcutContext, null, { rightPanelOpen: true }),
             });
             if (command === null) return undefined;
@@ -2621,7 +2636,7 @@ export const DiffViewNoDeps = Html.component({
             if (press.defaultPrevented || press.composing || press.repeat) return undefined;
             // apps/web's RightPanelTabs: the chat's context, with the panel open.
             const command = resolveHandledCommand(press, PANEL_SHORTCUTS, {
-              keybindings: keybindingsOf(queries.config),
+              keybindings: appKeybindingsOf(props.environmentId, props.homeEnvironmentId, queries),
               context: chatShortcutContext(model.shortcutContext, null, { rightPanelOpen: true }),
             });
             return command === null || isShortcutBlockedByOpenLayer(command)
@@ -2735,7 +2750,11 @@ export const DiffViewNoDeps = Html.component({
       maximized: rightPanelMaximizedIn(h.reads.rightPanelStore, panelKey(h.props)),
     };
     const props = h.props;
-    const keybindings = keybindingsOf(h.queries.config);
+    const keybindings = appKeybindingsOf(
+      h.props.environmentId,
+      h.props.homeEnvironmentId,
+      h.queries,
+    );
     const filesRevision = filesRevisionOf(
       props.workspaceRevision ?? null,
       Option.getOrNull(AsyncResult.value(h.queries.checkout)),
@@ -3424,6 +3443,9 @@ export const DiffViewNoDeps = Html.component({
             props: {
               threadId: surface.path,
               environmentId: props.environmentId,
+              ...(props.homeEnvironmentId === undefined
+                ? {}
+                : { homeEnvironmentId: props.homeEnvironmentId }),
               cwd: props.cwd,
               theme: props.theme,
               subagentsTab: offersSubagents(props),
@@ -3620,6 +3642,9 @@ export const DiffViewNoDeps = Html.component({
               props: {
                 reference,
                 theme: props.theme,
+                ...(props.homeEnvironmentId === undefined
+                  ? {}
+                  : { homeEnvironmentId: props.homeEnvironmentId }),
                 ...(threadId.length > 0 ? { shortcutScope: threadId } : {}),
                 ...(props.onScreen === false ? { onScreen: false } : {}),
                 ...(surface.kind === "pull-request" && surface.detailTab !== undefined

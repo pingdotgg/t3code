@@ -113,6 +113,7 @@ export type SettingsRequirement =
   | "peerLinksOnly"
   | "fastWorktreeCheckoutOnly"
   | "deleteOldToolCallsOnly"
+  | "phoneAlertHoldOnly"
   /** apps/web's hiddenOnly: listed only while the hidden Labs section shows. */
   | "hiddenSettingsOnly"
   | "agentFeedbackOnly"
@@ -141,6 +142,8 @@ export interface SettingsAvailability {
   readonly agentFeedback: boolean;
   readonly fastWorktreeCheckout: boolean;
   readonly deleteOldToolCalls: boolean;
+  /** A connected environment holds phone alerts and publishes activity (phoneAlertHoldTargets). */
+  readonly phoneAlertHold?: boolean | undefined;
   readonly textGenerators: boolean;
   readonly secretProviders: boolean;
   /** This device shows the hidden Labs section (hiddenSettingsVisible). */
@@ -175,6 +178,8 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return availability.fastWorktreeCheckout;
     case "deleteOldToolCallsOnly":
       return availability.deleteOldToolCalls;
+    case "phoneAlertHoldOnly":
+      return availability.phoneAlertHold === true;
     case "hiddenSettingsOnly":
       return availability.hiddenSettings === true;
     case "textGeneratorsOnly":

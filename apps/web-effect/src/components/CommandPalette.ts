@@ -9,6 +9,7 @@ import * as UiSchema from "effect/ui/UiSchema";
 import * as Html from "effect/ui/html/Html";
 import * as HtmlCommand from "effect/ui/html/HtmlCommand";
 import { textDirection } from "@t3tools/shared/textDirection";
+import { phoneAlertHoldTargets } from "@t3tools/client-runtime/phone-alert-hold";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import { pickSnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import * as Clock from "effect/Clock";
@@ -1354,6 +1355,17 @@ function settingsAvailabilityOf(configs: PaletteResults["configs"]): SettingsAva
     deleteOldToolCalls: loaded.some(
       (config) => config.environment.capabilities.deleteOldToolCalls === true,
     ),
+    // The palette doesn't read the primary's T3 Connect link, so only the server's own word counts.
+    phoneAlertHold:
+      phoneAlertHoldTargets(
+        loaded.map((config) => ({
+          environmentId: config.environment.environmentId,
+          label: config.environment.label,
+          connection: { phase: "connected" as const },
+          serverConfig: config,
+        })),
+        () => true,
+      ).length > 0,
     textGenerators: loaded.some(
       (config) => config.managedPolicy?.limits?.providers?.allowedDrivers === undefined,
     ),

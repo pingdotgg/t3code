@@ -28,7 +28,8 @@ import { ArrowLeft, ArrowUpRight, Square, Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import {
-  keybindingsOf,
+  appKeybindingsOf,
+  awayHome,
   resolveShortcutCommand,
   shortcutForCommand,
   shortcutLabelForCommand,
@@ -126,6 +127,11 @@ export type SideChatTabState = typeof SideChatTabState.Type;
 export const SideChatPaneProps = Schema.Struct({
   threadId: ThreadId,
   environmentId: EnvironmentId,
+  /**
+   * The machine whose keymap the app's shortcuts follow (App's home environment), as apps/web's
+   * primaryServerKeybindingsAtom; this view's own when omitted.
+   */
+  homeEnvironmentId: Schema.optional(EnvironmentId),
   cwd: Schema.String,
   theme: Schema.Literals(["dark", "light"]),
   /**
@@ -686,6 +692,15 @@ const SideChatPaneBase = Html.component({
     config: {
       query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.environmentId }),
+      restore: false,
+    },
+    // The app's keymap, when another machine holds it than this view's (`config` otherwise).
+    homeConfig: {
+      query: LiveServerConfig,
+      args: (input) => {
+        const home = awayHome(input.props.environmentId, input.props.homeEnvironmentId);
+        return home === null ? undefined : { environmentId: home };
+      },
       restore: false,
     },
     // apps/web SideThreadPane decides a deleted side chat from the environment's thread list. The
@@ -1443,7 +1458,11 @@ const SideChatPaneBase = Html.component({
             if (model.findOpen && press.key === "Escape") return SideChatPaneMessage.ClosedFind();
             // apps/web's side chat is its own ChatView, with no terminal drawer or right panel.
             return resolveShortcutCommand(press, {
-              keybindings: keybindingsOf(h.queries.config),
+              keybindings: appKeybindingsOf(
+                h.props.environmentId,
+                h.props.homeEnvironmentId,
+                h.queries,
+              ),
               context: chatShortcutContext(model.shortcutContext, props.threadId, {
                 turnRunning: isRunning,
                 draftThreadRoute: false,
@@ -1497,6 +1516,9 @@ const SideChatPaneBase = Html.component({
                 key: "cite-selection",
                 props: {
                   environmentId: props.environmentId,
+                  ...(props.homeEnvironmentId === undefined
+                    ? {}
+                    : { homeEnvironmentId: props.homeEnvironmentId }),
                   threadId: props.threadId,
                   readable: readableReplies(snapshot?.rows ?? []),
                   shortcutValues: {
@@ -1635,11 +1657,19 @@ const SideChatPaneBase = Html.component({
                       showAll: model.showAllQueued,
                       editingRunId: model.editingQueuedRunId,
                       steerShortcut: shortcutForCommand("thread.steerQueuedMessage", {
-                        keybindings: keybindingsOf(h.queries.config),
+                        keybindings: appKeybindingsOf(
+                          h.props.environmentId,
+                          h.props.homeEnvironmentId,
+                          h.queries,
+                        ),
                         context: { terminalFocus: false },
                       }),
                       editShortcut: shortcutLabelForCommand("thread.editQueuedMessage", {
-                        keybindings: keybindingsOf(h.queries.config),
+                        keybindings: appKeybindingsOf(
+                          h.props.environmentId,
+                          h.props.homeEnvironmentId,
+                          h.queries,
+                        ),
                         context: { composerFocus: true },
                       }),
                       editBlockedReason: queuedRunEditBlockedReason(

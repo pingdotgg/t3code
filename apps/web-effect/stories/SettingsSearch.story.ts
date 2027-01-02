@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
@@ -12,6 +13,14 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { RevealSettingsTarget } from "../src/components/SettingsView.ts";
 import { AppRoute } from "../src/routes.ts";
 import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+
+const STUDIO = EnvironmentId.make("studio");
+const OLD_BOX = EnvironmentId.make("old-box");
+const PHONE_ALERT_CAPABILITIES = {
+  ...DEFAULT_CAPABILITIES,
+  agentActivityPublishing: true,
+  phoneAlertHold: true,
+};
 
 const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
 
@@ -375,4 +384,63 @@ it.effect(
       yield* play.focus(outside);
       yield* play.expect(search).toHaveValue("");
     }).pipe(Effect.provide(Layer.merge(settingsApp("/settings/chat"), TestMediaQueries.layer))),
+);
+
+it.effect(
+  "holding phone alerts is one switch over every machine that publishes activity, and search finds it only there",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      const hold = HtmlLocator.label("Hold phone alerts while you're at your computer");
+      yield* play.type(search, "hold phone alerts");
+      yield* play.expect(HtmlLocator.role("option", { name: /^Hold phone alerts/ })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Clear settings search" }));
+
+      yield* play.click(hold);
+      yield* play.expect(hold).toHaveAttribute("aria-checked", "false");
+      const writes = (environmentId: EnvironmentId | null) =>
+        (environmentId === null
+          ? servers.primary
+          : servers.get(environmentId)
+        ).settings.settingsWrites.map((write) => write.patch);
+      assert.deepInclude(writes(null), { holdPhoneAlertsAtComputer: false });
+      assert.deepInclude(writes(STUDIO), { holdPhoneAlertsAtComputer: false });
+      // A machine that doesn't publish activity keeps its setting.
+      assert.notDeepInclude(writes(OLD_BOX), { holdPhoneAlertsAtComputer: false });
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/settings/general",
+            primary: { capabilities: PHONE_ALERT_CAPABILITIES },
+            saved: [
+              { environmentId: STUDIO, label: "Studio", capabilities: PHONE_ALERT_CAPABILITIES },
+              {
+                environmentId: OLD_BOX,
+                label: "Old box",
+                capabilities: { ...DEFAULT_CAPABILITIES, phoneAlertHold: true },
+              },
+            ],
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);
+
+it.effect(
+  "without a machine that holds phone alerts, General and search leave the switch out",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.expect(HtmlLocator.label("Only when a thread needs you")).toExist();
+      yield* play
+        .expect(HtmlLocator.label("Hold phone alerts while you're at your computer"))
+        .toBeAbsent();
+      yield* play.type(search, "hold phone alerts");
+      yield* play.expect(Locator.text("No settings found", { exact: false })).toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/general"))),
 );

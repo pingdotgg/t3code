@@ -1,6 +1,7 @@
 import * as Command from "effect/ui/Command";
 import * as Component from "effect/ui/Component";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -210,6 +211,28 @@ const hasContent = (node: Node | null, step: (node: Node) => Node | null) => {
   return false;
 };
 
+/**
+ * client-runtime's citationFromViewedThread, read from the page: the quote opens in the thread
+ * whose timeline shows the card when that timeline also shows the quoted reply, as a fork's
+ * inherited history does. A reply scrolled out of the rendered rows leads to its own thread.
+ */
+function citationInViewedThread(card: Element, citation: AssistantCitation): AssistantCitation {
+  const timeline = card.closest("[data-thread-timeline]");
+  const viewed = timeline?.getAttribute("data-thread-timeline") ?? "";
+  if (
+    timeline === null ||
+    timeline === undefined ||
+    viewed === "" ||
+    viewed === citation.threadId
+  ) {
+    return citation;
+  }
+  const source = timeline.querySelector(
+    `[data-assistant-citation-source="${CSS.escape(citation.messageId)}"]`,
+  );
+  return source === null ? citation : { ...citation, threadId: ThreadId.make(viewed) };
+}
+
 /** Replaces a rendered citation link with its card. */
 export function replaceWithCitationCard(
   anchor: HTMLAnchorElement,
@@ -242,7 +265,7 @@ export function replaceWithCitationCard(
       return;
     }
     event.preventDefault();
-    navigateToPath(path);
+    navigateToPath(citationPath(citationInViewedThread(link, citation)));
   });
   const preview = document.createElement("span");
   preview.className = CITATION_CARD_CLASS.preview;

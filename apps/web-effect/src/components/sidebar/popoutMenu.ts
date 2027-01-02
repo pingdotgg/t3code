@@ -1,5 +1,6 @@
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { ThreadGroup } from "@t3tools/contracts/orchestrationV2";
 import * as Mount from "effect/ui/Mount";
 import * as UiSchema from "effect/ui/UiSchema";
 import * as BrowserHost from "effect/ui/html/BrowserHost";
@@ -15,9 +16,21 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { popoutWindowOf } from "../../lib/ownerWindow.ts";
 import { CustomSnoozeDialog } from "../CustomSnoozeDialog.ts";
-import { ConfirmDialog, SidebarContextMenu, type SidebarMenuMessages } from "./SidebarOverlays.ts";
+import {
+  ConfirmDialog,
+  GuestShareDialog,
+  SidebarContextMenu,
+  type SidebarMenuMessages,
+  ThreadGroupDialog,
+} from "./SidebarOverlays.ts";
 import { SidebarMenuItems } from "./sidebarMenus.ts";
-import { SidebarConfirm, SidebarMenu, SidebarMessage } from "./sidebarSchema.ts";
+import {
+  SidebarConfirm,
+  SidebarGroupDialog,
+  SidebarGuestShare,
+  SidebarMenu,
+  SidebarMessage,
+} from "./sidebarSchema.ts";
 
 // apps/web draws a menu in the window it was opened from, and a dialog in the window the user is
 // working in (DialogWindow). The sidebar's menu for a thread asked in a pop-out, such as the side
@@ -127,6 +140,15 @@ export const PopoutDialogArgs = Schema.Struct({
   confirm: Schema.optional(SidebarConfirm),
   /** The custom snooze dialog, opened at this time on the sidebar's clock. */
   customSnoozeOpenedAt: Schema.optional(Schema.Number),
+  guestShare: Schema.optional(SidebarGuestShare),
+  /** The group dialog, with the groups it offers and the edited group's member count. */
+  group: Schema.optional(
+    Schema.Struct({
+      dialog: SidebarGroupDialog,
+      groups: Schema.Array(ThreadGroup),
+      memberCount: Schema.Number,
+    }),
+  ),
 });
 export type PopoutDialogArgs = typeof PopoutDialogArgs.Type;
 
@@ -140,7 +162,7 @@ const PopoutDialogRoot = Html.component({
   init: () => null,
   update: ($, message) => $.emit(message),
   view: (h) => {
-    const { locale, confirm, customSnoozeOpenedAt } = h.props;
+    const { locale, confirm, customSnoozeOpenedAt, guestShare, group } = h.props;
     const m = messagesFor(locale);
     return I18n(h, {
       key: "i18n",
@@ -148,6 +170,9 @@ const PopoutDialogRoot = Html.component({
       view: () =>
         h.div.class("contents").children(
           confirm !== undefined && ConfirmDialog(h, m, confirm),
+          guestShare !== undefined && GuestShareDialog(h, m, guestShare),
+          group !== undefined &&
+            ThreadGroupDialog(h, m, group.dialog, group.groups, group.memberCount),
           customSnoozeOpenedAt !== undefined &&
             CustomSnoozeDialog(h, {
               key: "custom-snooze",

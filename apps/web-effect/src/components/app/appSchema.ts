@@ -159,6 +159,8 @@ export const AppModel = Schema.Struct({
   threadWorkspaceDialogInPopout: Schema.Boolean,
   /** apps/web's ThreadHandoffDialog: the thread "Continue on another machine" is open for. */
   threadHandoffDialog: Schema.NullOr(ScopedThreadRef),
+  /** The handoff dialog was asked from its thread's pop-out, whose window draws it. */
+  threadHandoffDialogInPopout: Schema.optional(Schema.Boolean),
   /** Asks the sidebar to open its group dialog for `threads`, once per `seq`. */
   groupRequest: Schema.optional(
     Schema.NullOr(Schema.Struct({ seq: Schema.Number, threads: Schema.Array(ScopedThreadRef) })),
@@ -309,7 +311,11 @@ export const AppMessage = UiSchema.TaggedEnum({
   },
   ClosedThreadWorkspaceDialog: {},
   /** apps/web openThreadHandoffDialog. */
-  RequestedThreadHandoff: { thread: ScopedThreadRef },
+  RequestedThreadHandoff: {
+    thread: ScopedThreadRef,
+    /** Asked in the thread's pop-out, whose window then draws the dialog. */
+    fromPopout: Schema.optional(Schema.Boolean),
+  },
   /** "Pop out into window", or with `open` false "Return to main window" and "Bring back here". */
   RequestedThreadPopout: { thread: ScopedThreadRef, open: Schema.Boolean },
   /** The main window's "Show window" for a popped-out thread. */

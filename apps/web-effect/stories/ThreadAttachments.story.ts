@@ -588,3 +588,51 @@ it.effect("another machine's thread runs a script by that machine's shortcut for
     ),
   );
 });
+
+// apps/web ChatView on a draft: the app's shortcuts follow this machine's keymap there too.
+it.effect("a draft on another machine toggles its right panel by this machine's shortcut", () =>
+  Effect.gen(function* () {
+    const play = yield* openApp;
+    const panel = HtmlLocator.role("complementary", { name: "Workspace panel" });
+    yield* play.expect(panel).toBeAbsent();
+    // The laptop's own binding is not the app's.
+    yield* play.press("u", { meta: true, alt: true });
+    yield* play.expectIgnored();
+    yield* play.expect(panel).toBeAbsent();
+    yield* play.press("y", { meta: true, alt: true });
+    yield* play.expect(panel).toExist();
+  }).pipe(
+    Effect.provide(
+      threadApp({
+        url: `/new?env=${LAPTOP}&project=proj-box`,
+        primary: {
+          serverConfig: {
+            keybindings: [
+              ...DEFAULT_RESOLVED_KEYBINDINGS,
+              ...compileResolvedKeybindingsConfig([
+                { key: "mod+alt+y", command: "rightPanel.toggle" },
+              ]),
+            ],
+          },
+        },
+        saved: [
+          {
+            environmentId: LAPTOP,
+            label: "Laptop",
+            serverConfig: {
+              keybindings: [
+                ...DEFAULT_RESOLVED_KEYBINDINGS,
+                ...compileResolvedKeybindingsConfig([
+                  { key: "mod+alt+u", command: "rightPanel.toggle" },
+                ]),
+              ],
+            },
+            shell: {
+              projects: [project({ id: "proj-box", title: "infra", workspaceRoot: "/srv/infra" })],
+            },
+          },
+        ],
+      }),
+    ),
+  ),
+);

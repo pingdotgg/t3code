@@ -7,6 +7,7 @@ import {
   sourceControlProviderName,
 } from "@t3tools/client-runtime/source-control-clients";
 import { hiddenSettingsTitle } from "@t3tools/client-runtime/hidden-settings";
+import { PHONE_ALERT_HOLD_TITLE } from "@t3tools/client-runtime/phone-alert-hold";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
@@ -637,6 +638,13 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     title: msg("Only when a thread needs you"),
     to: "general",
     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
+  },
+  {
+    id: "phone-alert-hold",
+    title: PHONE_ALERT_HOLD_TITLE,
+    to: "general",
+    searchTerms: [msg("mobile push notification delay quiet mute read active desk away")],
+    requires: ["phoneAlertHoldOnly"],
   },
   {
     id: "host-request-notifications",
@@ -1564,6 +1572,7 @@ export const CORE_SETTINGS_SUBSECTIONS: Readonly<
     rows: [
       "thread-notifications",
       "notifications-only-when-needed",
+      "phone-alert-hold",
       "in-app-notifications",
       "host-request-notifications",
     ],
