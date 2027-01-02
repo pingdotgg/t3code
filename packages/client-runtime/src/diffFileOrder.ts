@@ -1,4 +1,8 @@
-import { classifyChangedFile } from "@t3tools/shared/changedFileKind";
+import {
+  classifyChangedFile,
+  generatedFlutterLocalizationBases,
+  isFlutterLocalizationBase,
+} from "@t3tools/shared/changedFileKind";
 
 /** Source files, then tests, then generated files. */
 function reviewTier(path: string): number {
@@ -36,6 +40,14 @@ export function orderDiffFilesForReview<F>(
     const path = pathOf(file);
     return { file, path, tier: reviewTier(path) };
   });
+  const bases = ranked.filter(({ path, tier }) => tier === 0 && isFlutterLocalizationBase(path));
+  if (bases.length > 0) {
+    const generated = generatedFlutterLocalizationBases(
+      bases.map(({ path }) => path),
+      ranked.map(({ path }) => path),
+    );
+    for (const base of bases) if (generated.has(base.path)) base.tier = 2;
+  }
   ranked.sort((left, right) => left.tier - right.tier || left.path.localeCompare(right.path));
   return groupByDirectory(
     ranked.map(({ file }) => file),

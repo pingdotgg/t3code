@@ -280,6 +280,9 @@ export function CustomModelEditor({
         if (event.key === "Escape") {
           event.preventDefault();
           event.stopPropagation();
+          // Holding Escape after closing an option menu must not discard the draft.
+          if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+            return;
           onCancel();
         }
         if (event.key !== "Enter" || event.repeat) return;

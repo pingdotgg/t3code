@@ -19,14 +19,20 @@ export const SideThreadsOpenContext = createContext(true);
 /**
  * The handlers every row, card and chip that opens a subagent, a side chat or a linked thread
  * shares: click and Enter open it where the setting says, the modifier or a middle click in the
- * other place. Pass `panel: false` to hide the panel action outside pop-outs too.
+ * other place. `panel: false` hides the panel action outside pop-outs too; `extra` adds an entry.
  * Where threads cannot be opened (`SideThreadsOpenContext`) it gives no handlers at all.
  */
 export function useSideThreadTrigger() {
   const gt = useGT();
   const canOpen = use(SideThreadsOpenContext);
   const view = useOwnerWindow();
-  return (open: (intent: SideThreadOpenIntent) => void, options?: { readonly panel?: boolean }) => {
+  return (
+    open: (intent: SideThreadOpenIntent) => void,
+    options?: {
+      readonly panel?: boolean;
+      readonly extra?: { readonly label: string; readonly run: () => void } | undefined;
+    },
+  ) => {
     if (!canOpen) return {};
     const mac = isMacPlatform(navigator.platform);
     return {
@@ -55,12 +61,16 @@ export function useSideThreadTrigger() {
             ? []
             : ([{ id: "panel", label: gt`Open in side panel` }] as const)),
           { id: "main", label: gt`Open in main view` },
+          ...(options?.extra
+            ? ([{ id: "extra", label: options.extra.label, separatorBefore: true }] as const)
+            : []),
         ] as const;
         void api.contextMenu
           .show(items, { x: event.clientX, y: event.clientY }, contextMenuSourceOf(event))
           .then(
             (clicked) => {
-              if (clicked === "panel" || clicked === "main") open(clicked);
+              if (clicked === "extra") options?.extra?.run();
+              else if (clicked !== null) open(clicked);
             },
             () => undefined,
           );
