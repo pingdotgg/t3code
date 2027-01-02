@@ -3557,10 +3557,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : null,
   });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
-  const composerControlsCollapsed = isComposerCollapsedMobile;
-  // The collapsed mobile web composer keeps a second controls row inside the card.
-  const showInlineRestingControls = isComposerCollapsedMobile;
-  const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
+  const composerControlsCollapsed =
+    isComposerCollapsedMobile &&
+    speechInput.state.phase === "idle" &&
+    speechDownload === null &&
+    !speechInput.setup.open;
+  // During dictation the footer offers Send, so the collapsed prompt still owns Stop generation.
+  const stopInCollapsedRow =
+    composerControlsCollapsed || (isComposerCollapsedMobile && voiceInputActive);
+  const composerControlsHidden = composerControlsCollapsed && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed = composerControlsHidden || hiddenThread || speechInput.freezesEditor;
   const collapsedComposerImagePreviews =
@@ -3584,16 +3589,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     panelAnimationsActive,
     panelAnimationDurationMs,
   );
-  const restingHiddenBlockCount = showInlineRestingControls
+  const restingHiddenBlockCount = composerControlsCollapsed
     ? restingControlsHiddenBlockCount
-    : composerControlsCollapsed
-      ? 0
-      : expandedControlsHiddenBlockCount;
-  const iconOnlyBlockCount = showInlineRestingControls
+    : expandedControlsHiddenBlockCount;
+  const iconOnlyBlockCount = composerControlsCollapsed
     ? restingControlsIconOnlyBlockCount
-    : composerControlsCollapsed
-      ? 0
-      : expandedControlsIconOnlyBlockCount;
+    : expandedControlsIconOnlyBlockCount;
   const composerControls = (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
@@ -4934,7 +4935,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       isModelPickerOpen: modelPickerOpen.getState,
       isVoiceInputActive: () => voiceInputActive,
       requestStop: () => {
-        const stop = (isComposerCollapsedMobile ? collapsedStopRef : footerStopRef).current;
+        const stop = (stopInCollapsedRow ? collapsedStopRef : footerStopRef).current;
         stop?.requestStop();
         return stop !== null;
       },
@@ -5135,7 +5136,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       selectedProvider,
       selectedProviderModels,
       compactThreadContextStable,
-      isComposerCollapsedMobile,
+      stopInCollapsedRow,
       routeComposerPasteStable,
     ],
   );
@@ -5382,7 +5383,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 <CollapsedComposerStopAction
                   key={`${environmentId}:${activeThreadId ?? "new"}`}
                   canOperateThread={canOperateThread}
-                  canInterrupt={canInterrupt}
+                  canInterrupt={stopInCollapsedRow && canInterrupt}
                   stopShortcutLabel={stopShortcutLabel}
                   runId={activeThread?.runtime?.activeRunId ?? null}
                   hasSendableContent={hasMessageToSend}
@@ -5392,6 +5393,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 >
                   <button
                     type="button"
+                    hidden={!composerControlsCollapsed}
                     data-chat-composer-transition-actions="true"
                     className="flex size-8 shrink-0 items-center justify-center rounded-full bg-message-action text-message-action-foreground hover:bg-message-action-hover disabled:opacity-64"
                     disabled={collapsedComposerPrimaryActionDisabled}
@@ -5675,11 +5677,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               message={providerInputSubmissionError?.message ?? composerSubmissionError}
             />
 
-            {isComposerCollapsedMobile &&
-            speechInput.state.phase === "idle" &&
-            // A model download reports in this footer, and its failure opens the setup dialog from it.
-            speechDownload === null &&
-            !speechInput.setup.open ? null : (
+            {composerControlsCollapsed ? null : (
               <div
                 data-chat-composer-footer="true"
                 className={cn(
@@ -5776,7 +5774,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 </div>
               </div>
             )}
-            {showInlineRestingControls ? (
+            {composerControlsCollapsed ? (
               <div className="h-8">
                 <div
                   ref={setInlineRestingControlsHost}
