@@ -9,6 +9,7 @@ import * as StorageCleanup from "./storageCleanup.ts";
 import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReactor.ts";
 import * as AgentPullRequestEnds from "./orchestration-v2/AgentPullRequestEnds.ts";
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
+import * as CaptainReplyReactor from "./orchestration-v2/CaptainReplyReactor.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
 import * as OrchestrationMilestones from "./milestones/OrchestrationMilestones.ts";
@@ -43,6 +44,7 @@ import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "./background/HostPowerMonitor.ts";
 import * as KeepAwake from "./background/KeepAwake.ts";
 import * as HostTimeZone from "./scheduling/HostTimeZone.ts";
+import { RPC_WEBSOCKET_OPTIONS } from "./rpcFrameSocket.ts";
 import * as ServerConfig from "./config.ts";
 import { withRootRequestSpans, withUntracedRequests } from "./http.ts";
 import * as ServerHttp from "./http.ts";
@@ -118,6 +120,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import * as LaunchNotices from "./mcp/LaunchNotices.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
+import * as CaptainClaims from "./peer/CaptainClaims.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
@@ -292,7 +295,7 @@ import * as OrchestrationHttp from "./orchestration-v2/http.ts";
 import * as ProjectHttp from "./project/http.ts";
 import * as NetService from "@t3tools/shared/Net";
 import * as RelayClient from "@t3tools/shared/relayClient";
-import { manageTailscaleServe } from "@t3tools/tailscale";
+import { makeTailscaleServeTailnetStore, manageTailscaleServe } from "@t3tools/tailscale";
 import * as ServerActivation from "./serverActivation.ts";
 
 // Escaped MCP handoff provenance can exceed find-my-way's 100-character segment default.
@@ -455,11 +458,7 @@ const layerHttpServer = Layer.unwrap(
         host: bindHost,
         port: config.port,
         gracefulShutdownTimeout: HTTP_PREEMPTIVE_SHUTDOWN_GRACE_MS,
-        // Context takeover stays enabled (ws default) so the compression
-        // window is shared across frames — that also makes small frames cheap
-        // to compress, so no size threshold is set (ws only honors
-        // `threshold` when context takeover is disabled).
-        websocket: { perMessageDeflate: true },
+        websocket: RPC_WEBSOCKET_OPTIONS,
       },
     );
     const layerServe = needsLoopbackClaim(yield* HostProcess.Platform, bindHost)
@@ -862,9 +861,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(DelegatedTaskQuestionReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
+      yield* (yield* CaptainReplyReactor.CaptainReplyReactor).start();
     }),
-  ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
+  ).pipe(Layer.provide(CaptainReplyReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  OrchestrationMilestones.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   ProviderUsageLimitsIngestion.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -1096,6 +1096,8 @@ const layerMakeRoutes = Layer.mergeAll(
   Layer.effectDiscard(
     RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((remote) => remote.start())),
   ),
+  // Settles takeovers between captains here and threads in linked environments.
+  Layer.effectDiscard(CaptainClaims.CaptainClaims.pipe(Effect.flatMap((claims) => claims.start()))),
   // Runs moves that waited for a turn to end, and settles any a restart cut short.
   Layer.effectDiscard(
     ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
@@ -1262,7 +1264,11 @@ export const layerApplication = Layer.unwrap(
               if (typeof address === "string" || !("port" in address)) {
                 return false;
               }
+              const tailnetStore = yield* makeTailscaleServeTailnetStore(config.stateDir);
               return yield* manageTailscaleServe({
+                tailnetStore: config.tailscaleServeRequested
+                  ? { ...tailnetStore, read: Effect.succeed(null) }
+                  : tailnetStore,
                 localPort: address.port,
                 servePort: config.tailscaleServePort,
                 localHost: loopbackUrlHostForAddress(address),

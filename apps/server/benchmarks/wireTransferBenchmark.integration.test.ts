@@ -99,6 +99,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
 import * as ServerHttp from "../src/http.ts";
+import { RPC_WEBSOCKET_OPTIONS } from "../src/rpcFrameSocket.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as OrchestrationHttp from "../src/orchestration-v2/http.ts";
@@ -166,6 +167,7 @@ const CLIENT_HISTORY_OPT_INS = {
 const CLIENT_SHELL_OPT_INS = {
   omitIdleSubagents: "1",
   omitOlderSettled: "1",
+  omitOlderDelegatedTasks: "1",
   compactShell: "1",
   compactIds: "1",
 } satisfies Required<
@@ -184,12 +186,16 @@ const CLIENT_THREAD_SUBSCRIPTION = {
   acceptPrunedOffWindowMessages: true,
   acceptHistoryGap: true,
 } satisfies Required<
-  Omit<OrchestrationV2SubscribeThreadInput, "threadId" | "afterSequence" | "eventLogId">
+  Omit<
+    OrchestrationV2SubscribeThreadInput,
+    "threadId" | "afterSequence" | "eventLogId" | "background"
+  >
 >;
 const CLIENT_SHELL_SUBSCRIPTION = {
   requestCompletionMarker: true,
   omitIdleSubagents: true,
   omitOlderSettled: true,
+  omitOlderDelegatedTasks: true,
   compactShell: true,
   compactIds: true,
   acceptShellDeltas: true,
@@ -1122,7 +1128,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             NodeHttpServer.layer(NodeHttp.createServer, {
               host: "127.0.0.1",
               port: 0,
-              websocket: { perMessageDeflate: true },
+              websocket: RPC_WEBSOCKET_OPTIONS,
             }),
           ),
         ),
@@ -1151,6 +1157,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           cookie: "",
           perMessageDeflate: remote,
           frameParts: true,
+          zstdFrames: remote,
         }).pipe(
           Effect.tap((socket) =>
             Effect.sync(() => {

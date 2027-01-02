@@ -4,8 +4,24 @@ import { translatableError } from "./errors/translatable.ts";
 import {
   decodeFilePreviewText,
   FILE_TEXT_PREVIEW_MAX_BYTES,
+  hostPreviewMimeTypeFromExtension,
   isFilePreviewDecodeError,
 } from "@t3tools/shared/filePreview";
+import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
+
+/** The type another app is given for a file. Hosts label binary documents generic or plain text. */
+export function externalFileMimeType(file: {
+  readonly name: string;
+  readonly mimeType: string;
+}): string {
+  // Android matches types by case, so a specific one keeps the case it came with.
+  const reported = file.mimeType.split(";", 1)[0]?.trim() ?? "";
+  const mimeType = reported.toLowerCase();
+  if (mimeType && mimeType !== "text/plain" && !GENERIC_MIME_TYPES.has(mimeType)) return reported;
+  const dot = file.name.lastIndexOf(".");
+  const inferred = dot > 0 ? hostPreviewMimeTypeFromExtension(file.name.slice(dot)) : null;
+  return inferred ?? (mimeType || "application/octet-stream");
+}
 
 export function filePreviewResponseSize(
   response: Pick<Response, "ok" | "status" | "headers">,
@@ -36,11 +52,50 @@ export async function readFilePreviewSize(
   }
 }
 
+// Only a quote at the start of a value can hide a tag boundary. Consume unquoted values
+// through their delimiter so an embedded '=' cannot restart a value on backtracking.
+const HTML_ATTRIBUTE_VALUE = String.raw`"[^"]*"|'[^']*'|[^\s"'<>][^\s<>]*(?=[\s<>]|$)`;
+const HTML_TAG_BODY = String.raw`(?:[^=<>]|=\s*(?:${HTML_ATTRIBUTE_VALUE}|(?=>)))*`;
+// Text-only elements can contain literal comment syntax without opening an HTML comment.
+const HTML_MARKUP = new RegExp(
+  [
+    String.raw`<!--(?:-?>|[\s\S]*?(?:--!?>|$))`,
+    String.raw`<(title|textarea|script|style|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])${HTML_TAG_BODY}>[\s\S]*?(?:<\/\1(?=[\s/>])[^>]*(?:>|$)|$)`,
+    String.raw`<(\?xml|[a-z][^\s"'<>/]*)(?=[\s/>]|$)(${HTML_TAG_BODY})`,
+  ].join("|"),
+  "gi",
+);
+const HTML_ATTRIBUTE = new RegExp(
+  String.raw`([^\s<>/=]+)(?:\s*=\s*(${HTML_ATTRIBUTE_VALUE}))?`,
+  "g",
+);
+
+function htmlTagAttributes(body: string) {
+  const attributes = new Map<string, string>();
+  for (const [, name, value] of body.matchAll(HTML_ATTRIBUTE)) {
+    if (name === undefined || value === undefined) continue;
+    const key = name.toLowerCase();
+    if (!attributes.has(key)) attributes.set(key, value.replace(/^(["'])([\s\S]*)\1$/, "$2"));
+  }
+  return attributes;
+}
+
+function metaTagDeclaresEncoding(body: string): boolean {
+  const attributes = htmlTagAttributes(body);
+  // The http-equiv value stays unread: browsers decode entities in it, so it may not say Content-Type.
+  return (
+    attributes.has("charset") ||
+    (attributes.has("http-equiv") && /\bcharset\s*=/i.test(attributes.get("content") ?? ""))
+  );
+}
+
 function declaresHtmlEncoding(html: string): boolean {
-  // Each match consumes its whole tag: one pattern for tag and attribute rescans the page from
-  // every unclosed `<meta`.
-  for (const [tag] of html.matchAll(/<(?:meta|\?xml)\b[^>]*/gi)) {
-    if ((tag[1] === "?" ? /\bencoding\s*=/i : /\bcharset\s*=/i).test(tag)) return true;
+  // Most undeclared pages never mention an encoding, so they skip the walk over every tag.
+  if (!/\b(?:charset|encoding)\s*=/i.test(html)) return false;
+  for (const [, , name, body = ""] of html.matchAll(HTML_MARKUP)) {
+    const kind = name?.toLowerCase();
+    if (kind === "meta" && metaTagDeclaresEncoding(body)) return true;
+    if (kind === "?xml" && htmlTagAttributes(body).has("encoding")) return true;
   }
   return false;
 }

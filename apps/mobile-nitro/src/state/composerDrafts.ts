@@ -58,6 +58,7 @@ const NewChat = Schema.Struct({
   startFromOrigin: Schema.NullOr(Schema.Boolean),
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
+  captain: Schema.optionalKey(Schema.Boolean),
   group: Schema.optionalKey(ThreadGroup),
 });
 
@@ -333,14 +334,17 @@ function scheduleSave() {
   }, SAVE_DELAY_MS);
 }
 
-/** Writes a pending or failed save now, before the OS can suspend the app ahead of its timer. */
-export function flushComposerDrafts(): Promise<void> {
+/**
+ * Writes a pending or failed save now, before the OS can suspend the app ahead of its timer; resolves whether
+ * the drafts are on disk.
+ */
+export function flushComposerDrafts(): Promise<boolean> {
   if (timer !== undefined || retryNeeded) {
     clearTimeout(timer);
     timer = undefined;
     save();
   }
-  return writes;
+  return writes.then(() => !retryNeeded);
 }
 
 function update(key: string, transform: (draft: ComposerDraft) => ComposerDraft) {
@@ -367,16 +371,25 @@ export function waitForComposerDraftsLoaded(): Promise<void> {
  * waits for one that works, so text added to a draft never hides the saved text it goes after.
  */
 export function whenComposerDraftsLoaded(run: () => void): void {
-  if (appAtomRegistry.get(composerDraftsReadyAtom)) {
+  whenTrue(composerDraftsReadyAtom, run);
+  void load().catch(() => undefined);
+}
+
+/** {@linkcode whenComposerDraftsLoaded}, and once threads' saved files are attached again. */
+export function whenThreadDraftFilesRestored(run: () => void): void {
+  whenTrue(threadDraftFilesRestoredAtom, run);
+}
+
+function whenTrue(atom: Atom.Atom<boolean>, run: () => void): void {
+  if (appAtomRegistry.get(atom)) {
     run();
     return;
   }
-  const stop = appAtomRegistry.subscribe(composerDraftsReadyAtom, (ready) => {
-    if (!ready) return;
+  const stop = appAtomRegistry.subscribe(atom, (value) => {
+    if (!value) return;
     stop();
     run();
   });
-  void load().catch(() => undefined);
 }
 
 /** Whether the saved drafts have been read, so a composer that mounted earlier can take its own. */
@@ -532,6 +545,19 @@ export function restoreComposerDraft(
   records: ReadonlyArray<ComposerContextRecord>,
 ): void {
   update(key, (draft) => putAhead(draft, text, records));
+}
+
+const composerReturnsFamily = Atom.family((_key: string) => Atom.make(0).pipe(Atom.keepAlive));
+
+/** Counts the messages the outbox gave back to a thread, so its open composer shows them. */
+export function composerReturnsAtom(key: string) {
+  return composerReturnsFamily(key);
+}
+
+/** {@linkcode restoreComposerDraft} for a sender outside the composer, which may be open. */
+export function returnToComposer(...[key, ...message]: Parameters<typeof restoreComposerDraft>) {
+  restoreComposerDraft(key, ...message);
+  appAtomRegistry.update(composerReturnsFamily(key), (count) => count + 1);
 }
 
 const freshSessionFamily = Atom.family((_key: string) => Atom.make(false).pipe(Atom.keepAlive));
