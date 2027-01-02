@@ -85,7 +85,10 @@ export function MenuPopupItems(
         <Text
           color={muted}
           style={{ typography: "bodySmall", ...caption }}
-          modifiers={[padding(16 * scale, 8 * scale, 16 * scale, 8 * scale)]}
+          modifiers={[
+            width(props.menuWidth),
+            padding(16 * scale, 8 * scale, 16 * scale, 8 * scale),
+          ]}
         >
           {props.title}
         </Text>

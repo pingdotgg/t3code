@@ -92,6 +92,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   const closeInspector = use(InspectorCloseContext);
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
+  const [titleCut, setTitleCut] = useState(false);
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
   const actions = props.refresh
@@ -165,11 +166,21 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
         )
         .join("/")}
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+      // A cut-off title is readable in full as the menu's header.
+      title={titleCut ? props.title : undefined}
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
       <View className="flex-row items-center gap-1.5">
-        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
+        <AppText
+          textRole="title"
+          numberOfLines={1}
+          className="shrink text-header-foreground"
+          // Android reports a cut-off line with its ellipsis, not the text it was given.
+          onTextLayout={({ nativeEvent }) =>
+            setTitleCut(nativeEvent.lines[0]?.text !== props.title)
+          }
+        >
           {props.title}
         </AppText>
         <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />

@@ -28,6 +28,7 @@ interface NativeProps extends SharedViewProps {
   leadingTitleBrand?: boolean;
   leadingSubtitle?: string;
   titleMenu?: NavigationFilter[];
+  titleMenuTitle?: string;
   railCompose?: boolean;
   materialBackground?: boolean;
   minimization?: string;
@@ -127,6 +128,9 @@ const NativeNavigationBar = registerView("NavigationBarItems", () => new Navigat
     lastTitleMenu.set(view, next);
     view.titleMenu = next;
   },
+  titleMenuTitle: (view, value) => {
+    view.titleMenuTitle = value;
+  },
   railCompose: (view, value) => {
     view.railCompose = value ?? false;
   },
@@ -210,6 +214,7 @@ export function NavigationBar(props: {
     readonly subtitle?: string;
     readonly brand?: boolean;
     readonly menu?: {
+      readonly title?: string;
       readonly items: ReadonlyArray<NavigationFilter>;
       readonly onSelect: (id: string) => void;
     };
@@ -449,6 +454,7 @@ export function NavigationBar(props: {
       {...(title?.subtitle === undefined ? {} : { leadingSubtitle: title.subtitle })}
       leadingTitleBrand={title?.brand ?? false}
       titleMenu={title?.menu === undefined ? [] : [...title.menu.items]}
+      {...(title?.menu?.title === undefined ? {} : { titleMenuTitle: title.menu.title })}
       railCompose={props.railCompose ?? false}
       materialBackground={props.materialBackground ?? false}
       minimization={nativeMinimization}
