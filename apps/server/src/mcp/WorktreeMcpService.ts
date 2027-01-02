@@ -610,17 +610,28 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // A removed checkout can leave .git/info/exclude behind while the server still caches the old root.
+  const hasCheckoutMetadata = Effect.fnUntraced(function* (worktreePath: string) {
+    const dotGit = path.join(worktreePath, ".git");
+    const entry = yield* fileSystem
+      .stat(dotGit)
+      .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined));
+    return (
+      entry?.type === "File" ||
+      (entry?.type === "Directory" && (yield* fileSystem.exists(path.join(dotGit, "HEAD"))))
+    );
+  });
+
   const listRefs: WorktreeMcpService["Service"]["listRefs"] = Effect.fn(
     "WorktreeMcpService.listRefs",
   )(function* ({ worktreePath, workspaceRoot, ...refs }) {
-    // Storage cleanup removes a worktree but keeps its path on the thread; leftovers can keep the folder.
     if (
       worktreePath !== null &&
       worktreePath !== workspaceRoot &&
-      (yield* fileSystem.exists(worktreePath))
+      (yield* hasCheckoutMetadata(worktreePath))
     ) {
       const worktreeRefs = yield* gitWorkflow.listRefs({ ...refs, cwd: worktreePath });
-      if (worktreeRefs.isRepo) {
+      if (worktreeRefs.isRepo && worktreeRefs.isAtRepositoryRoot !== false) {
         return worktreeRefs;
       }
     }

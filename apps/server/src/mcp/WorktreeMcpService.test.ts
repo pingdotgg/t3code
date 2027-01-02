@@ -674,11 +674,18 @@ it.live("lists project branches when a removed worktree folder keeps leftovers",
     const service = yield* WorktreeMcpService.WorktreeMcpService;
     const tmp = yield* fs.makeTempDirectoryScoped({ prefix: "mcp-list-" });
     const repo = `${tmp}/repo`;
-    const worktreePath = `${tmp}/feature`;
-    yield* fs.makeDirectory(repo);
-    for (const args of [
-      ["init", "-b", "main"],
-      [
+    const outer = `${tmp}/outer`;
+    const worktreePath = `${outer}/feature`;
+    const run = (cwd: string, ...args: ReadonlyArray<string>) =>
+      git.execute({ operation: "list-test", cwd, args });
+    for (const [cwd, branch] of [
+      [repo, "main"],
+      [outer, "unrelated"],
+    ] as const) {
+      yield* fs.makeDirectory(cwd);
+      yield* run(cwd, "init", "-b", branch);
+      yield* run(
+        cwd,
         "-c",
         "user.name=Test",
         "-c",
@@ -687,15 +694,23 @@ it.live("lists project branches when a removed worktree folder keeps leftovers",
         "--allow-empty",
         "-m",
         "base",
-      ],
-      ["worktree", "add", "-b", "feature", worktreePath],
-      ["worktree", "remove", worktreePath],
-    ])
-      yield* git.execute({ operation: "list-test", cwd: repo, args });
-    yield* fs.makeDirectory(`${worktreePath}/node_modules`, { recursive: true });
+      );
+    }
+    const workspaceRoot = `${repo}/src`;
+    yield* fs.makeDirectory(workspaceRoot);
+    yield* run(repo, "worktree", "add", "-b", "feature", worktreePath);
+    const live = yield* service.listRefs({ workspaceRoot, worktreePath });
+    expect(live.refs.find((ref) => ref.current)?.name).toBe("feature");
 
-    const result = yield* service.listRefs({ workspaceRoot: repo, worktreePath });
+    yield* run(repo, "worktree", "remove", worktreePath);
+    yield* fs.makeDirectory(`${worktreePath}/node_modules`, { recursive: true });
+    const result = yield* service.listRefs({ workspaceRoot, worktreePath });
     expect(result.refs.map((ref) => ref.name).sort()).toEqual(["feature", "main"]);
+
+    yield* fs.makeDirectory(`${worktreePath}/.git/info`, { recursive: true });
+    yield* fs.writeFileString(`${worktreePath}/.git/info/exclude`, "node_modules/\n");
+    const partial = yield* service.listRefs({ workspaceRoot, worktreePath });
+    expect(partial.refs.find((ref) => ref.current)?.name).toBe("main");
   }).pipe(Effect.provide(makeHarness({ realRefs: true }).layer), Effect.scoped),
 );
 
