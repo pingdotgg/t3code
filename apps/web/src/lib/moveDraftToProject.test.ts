@@ -73,7 +73,6 @@ vi.mock("../state/server", async (importOriginal) => {
               provider("codex", ["project-default", "last-used"]),
               provider("claudeAgent", ["picked"]),
             ],
-            environment: { capabilities: { requiredWorktreeBootstrap: true } },
           },
         ],
       ]),
@@ -221,13 +220,12 @@ describe("moveDraftToProject", () => {
   });
 });
 
-it("opens the project's own draft with the picked models that project can run", async () => {
+it("opens the project's own draft with the picked model when that project can run it", async () => {
   const openDraft = createNewThreadHandler(
     createRouter({ routeTree: createRootRoute(), history: createMemoryHistory() }),
   );
   const store = useComposerDraftStore.getState();
   const picked = createModelSelection(ProviderInstanceId.make("claudeAgent"), "picked");
-  const several = [picked, projectDefault];
   const modelIn = (id: DraftId) => {
     const draft = store.getComposerDraft(id);
     return draft?.activeProvider ? draft.modelSelectionByProvider[draft.activeProvider] : undefined;
@@ -237,31 +235,26 @@ it("opens the project's own draft with the picked models that project can run", 
     draftFanoutSelectionsAtom(
       scopedThreadKey(scopeThreadRef(environmentId, store.getDraftSession(id)!.threadId)),
     );
-  const severalIn = (id: DraftId) => appAtomRegistry.get(selectionsFor(id));
   // A model used before: it must not stand in for the default of a project without the pick.
   store.setStickyModelSelection(
     createModelSelection(ProviderInstanceId.make("codex"), "last-used"),
   );
   store.setModelSelection(draftId, picked, { explicit: true });
+  // Several models start one worktree each, which the next project may not be able to do.
+  appAtomRegistry.set(selectionsFor(draftId), [picked, projectDefault]);
 
   // An ordinary New thread starts on the project's default, whatever another draft picked.
   const ordinary = await openDraft(addedRef);
   expect(modelIn(ordinary!.draftId)).toEqual(projectDefault);
 
-  appAtomRegistry.set(selectionsFor(draftId), several);
   const opened = await openDraft(addedRef, { replaces: draftId });
   expect(opened?.draftId).toBe(ordinary?.draftId);
   expect([modelIn(opened!.draftId), pickedIn(opened!.draftId)]).toEqual([picked, true]);
-  expect(severalIn(opened!.draftId)).toEqual(several);
+  expect(appAtomRegistry.get(selectionsFor(opened!.draftId))).toBeNull();
 
-  // One model left of several is an ordinary pick: a list with an unusable model fails the send.
-  const blockedRef = scopeProjectRef(environmentId, withoutClaude.id);
-  const narrowed = await openDraft(blockedRef, { replaces: draftId });
-  expect([modelIn(narrowed!.draftId), pickedIn(narrowed!.draftId)]).toEqual([projectDefault, true]);
-  expect(severalIn(narrowed!.draftId)).toBeNull();
-
-  appAtomRegistry.set(selectionsFor(draftId), null);
-  const defaulted = await openDraft(blockedRef, { replaces: draftId });
+  const defaulted = await openDraft(scopeProjectRef(environmentId, withoutClaude.id), {
+    replaces: draftId,
+  });
   expect([modelIn(defaulted!.draftId), pickedIn(defaulted!.draftId)]).toEqual([
     projectDefault,
     false,
