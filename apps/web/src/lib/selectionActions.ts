@@ -289,16 +289,6 @@ export function observeSelectionActions({
     return inside.toString() !== "";
   };
   const onScroll = (event: Event) => {
-    if (
-      dismissed &&
-      !pointerDown &&
-      !restorable &&
-      timer === null &&
-      frame === null &&
-      !getActionElement?.()
-    ) {
-      return;
-    }
     if (!scrollMovesSelection(event.target as Node)) return;
     cancelPending();
     releaseX = null;

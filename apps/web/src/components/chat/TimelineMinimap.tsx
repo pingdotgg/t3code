@@ -159,8 +159,7 @@ export const TimelineMinimap = memo(function TimelineMinimap({
         : { hasPrevious, hasNext },
     );
   };
-  const hasPrevious = navBounds.hasPrevious && items.length > 1;
-  const hasNext = navBounds.hasNext && items.length > 1;
+  const { hasPrevious, hasNext } = navBounds;
   // A focused button that becomes disabled loses focus without a blur event.
   if ((focus?.control === "previous" && !hasPrevious) || (focus?.control === "next" && !hasNext)) {
     setFocus(null);

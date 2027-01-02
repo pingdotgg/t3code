@@ -3,7 +3,10 @@ import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { preserveReadingPosition } from "./preserveReadingPosition";
 
 describe("preserveReadingPosition", () => {
-  it("keeps the reader's line through a resize that lands before the first layout report", async () => {
+  it.each([
+    { when: "before the first layout report", earlierScrolls: [], line: 24 },
+    { when: "while still scrolling down", earlierScrolls: [-600, -300], line: 150 },
+  ])("keeps the reader's line through a resize $when", async ({ earlierScrolls, line }) => {
     const scroller = document.createElement("div");
     scroller.style.cssText =
       "width: 600px; height: 300px; overflow-y: auto; font: 16px/20px serif;";
@@ -25,8 +28,10 @@ describe("preserveReadingPosition", () => {
 
     const stop = preserveReadingPosition(scroller);
     onTestFinished(stop);
-    scroller.scrollTop += markerTop() - 24;
-    scroller.dispatchEvent(new Event("scroll"));
+    for (const offset of [...earlierScrolls, 0]) {
+      scroller.scrollTop += markerTop() - line + offset;
+      scroller.dispatchEvent(new Event("scroll"));
+    }
     const before = markerTop();
     scroller.style.width = "300px";
 

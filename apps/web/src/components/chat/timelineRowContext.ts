@@ -70,8 +70,8 @@ export interface TimelineRowSharedState {
   markdownCwd: string | undefined;
   resolvedTheme: "light" | "dark";
   workspaceRoot: string | undefined;
-  /** Shared pointer media query so user message rows do not subscribe individually. */
-  coarsePointer?: boolean;
+  /** Read once here: a media query per row costs a listener and a `matchMedia` call each. */
+  coarsePointer: boolean;
   /** Bare commands on this host run in cmd or PowerShell. */
   windowsHost?: boolean;
   /** The host's `windowsDrivePaths` capability; on `false` a prose `C:\x` is read aloud as written. */

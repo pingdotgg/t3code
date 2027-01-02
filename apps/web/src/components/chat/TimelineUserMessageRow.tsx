@@ -94,7 +94,6 @@ import { chatMarkdownClipboardPayload } from "@t3tools/shared/markdownClipboard"
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection, textDirection } from "~/textDirection";
-
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
@@ -719,7 +718,6 @@ function UserTimelineRow({
   const gt = useGT();
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
-  const coarsePointer = ctx.coarsePointer ?? false;
   const sender = messageSenderReference(row.message);
   const senderRef =
     sender === null ? null : threadReferenceRef(sender, ctx.activeThreadEnvironmentId);
@@ -1132,7 +1130,7 @@ function UserTimelineRow({
 
   // Touch shows actions all the time, and narrow lanes have no room beside the
   // bubble, so both keep the actions on their own line.
-  const floatActions = row.groupedWithNext === true && !coarsePointer;
+  const floatActions = row.groupedWithNext === true && !ctx.coarsePointer;
   const messageActions = (
     <div
       className={cn(

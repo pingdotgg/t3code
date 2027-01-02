@@ -96,7 +96,6 @@ import React, {
 } from "react";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import { Link } from "@tanstack/react-router";
@@ -474,34 +473,8 @@ type MarkdownComponents = {
   >;
 };
 
-const HOSTED_THREAD_PREFIX = `${DEFAULT_HOSTED_APP_URL.toLowerCase()}/threads/`;
-
-const parseChatThreadLinkHref = (
-  href: string,
-  environmentId: EnvironmentId | null,
-  origins?: ReadonlyArray<string>,
-) => {
-  // Most markdown links are external https:// URLs or relative paths; skip origin/URL parsing
-  // when the href cannot match t3-thread:// or any configured app origin.
-  const lowerHref = href.toLowerCase();
-  if (lowerHref.startsWith("http://") || lowerHref.startsWith("https://")) {
-    const resolvedOrigins = origins ?? threadLinkOrigins(environmentId);
-    let matchesOrigin = lowerHref.startsWith(HOSTED_THREAD_PREFIX);
-    if (!matchesOrigin) {
-      for (let i = 0; i < resolvedOrigins.length; i += 1) {
-        const origin = resolvedOrigins[i];
-        if (origin && lowerHref.startsWith(origin.toLowerCase())) {
-          matchesOrigin = true;
-          break;
-        }
-      }
-    }
-    if (!matchesOrigin) return null;
-    return parseThreadLinkHref(href, resolvedOrigins);
-  }
-  if (!lowerHref.startsWith("t3-thread://")) return null;
-  return parseThreadLinkHref(href, origins ?? threadLinkOrigins(environmentId));
-};
+const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
+  parseThreadLinkHref(href, threadLinkOrigins(environmentId));
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
 
@@ -783,47 +756,8 @@ function fileLinkParentSuffixesKey(
   return JSON.stringify([...suffixes]);
 }
 
-const EMPTY_FILE_LINK_PARENT_SUFFIXES: ReadonlyMap<string, string> = new Map();
-const MAX_CACHED_FILE_LINK_SUFFIX_ENTRIES = 500;
-const settledFileLinkSuffixCache = new Map<
-  string,
-  { readonly key: string; readonly map: ReadonlyMap<string, string> }
->();
-
 function parseFileLinkParentSuffixes(key: string): ReadonlyMap<string, string> {
-  if (key === "[]") return EMPTY_FILE_LINK_PARENT_SUFFIXES;
   return new Map(JSON.parse(key) as Array<[string, string]>);
-}
-
-function settledFileLinkParentSuffixes(
-  text: string,
-  cwd: string | undefined,
-  imageBaseDir: string | undefined,
-  homeDirectory: string | undefined,
-  windowsDrivePaths: boolean | undefined,
-): { readonly key: string; readonly map: ReadonlyMap<string, string> } {
-  const cacheKey = `${cwd ?? ""}\u0000${imageBaseDir ?? ""}\u0000${homeDirectory ?? ""}\u0000${windowsDrivePaths ?? ""}\u0000${text}`;
-  const cached = settledFileLinkSuffixCache.get(cacheKey);
-  if (cached !== undefined) {
-    return cached;
-  }
-  const sourcesKey = fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, null);
-  const key = fileLinkParentSuffixesKey(
-    sourcesKey,
-    cwd,
-    imageBaseDir,
-    homeDirectory,
-    windowsDrivePaths,
-  );
-  const entry = { key, map: parseFileLinkParentSuffixes(key) };
-  if (text.length <= 64_000) {
-    if (settledFileLinkSuffixCache.size >= MAX_CACHED_FILE_LINK_SUFFIX_ENTRIES) {
-      const oldest = settledFileLinkSuffixCache.keys().next().value;
-      if (oldest !== undefined) settledFileLinkSuffixCache.delete(oldest);
-    }
-    settledFileLinkSuffixCache.set(cacheKey, entry);
-  }
-  return entry;
 }
 
 function useChatMarkdownState(
@@ -1132,24 +1066,13 @@ function useChatMarkdownState(
   // Keyed by the suffixes, not the text or its links, so streamed text keeps the renderer context,
   // and every block reading it, unchanged until a second file with the same name appears.
   // A template literal marks a key as a string, so the compiler memoizes on its value.
-  const settledSuffixes =
-    !sourceControlContent && !tree && !resolvedStreamingBlocks
-      ? settledFileLinkParentSuffixes(text, cwd, imageBaseDir, homeDirectory, windowsDrivePaths)
-      : null;
-  const fileLinksKey =
-    settledSuffixes !== null
-      ? ""
-      : sourceControlContent
-        ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
-        : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
-          `${tree ? treeFileLinkSourcesKey(tree, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths }) : fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
-  const parentSuffixesKey =
-    settledSuffixes !== null
-      ? settledSuffixes.key
-      : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
-        `${fileLinkParentSuffixesKey(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths)}`;
-  const fileLinkParentSuffixByPath =
-    settledSuffixes !== null ? settledSuffixes.map : parseFileLinkParentSuffixes(parentSuffixesKey);
+  const fileLinksKey = sourceControlContent
+    ? EMPTY_PREFIX_FILE_LINK_SOURCES.key
+    : // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
+      `${tree ? treeFileLinkSourcesKey(tree, { cwd, dir: imageBaseDir ?? cwd, homeDirectory, windowsDrivePaths }) : fileLinkSourcesKey(text, cwd, imageBaseDir, homeDirectory, resolvedStreamingBlocks)}`;
+  // oxlint-disable-next-line typescript/no-unnecessary-template-expression -- Keep the key a primitive for React Compiler.
+  const parentSuffixesKey = `${fileLinkParentSuffixesKey(fileLinksKey, cwd, imageBaseDir, homeDirectory, windowsDrivePaths)}`;
+  const fileLinkParentSuffixByPath = parseFileLinkParentSuffixes(parentSuffixesKey);
   const resolveThreadPullRequest = (
     href: string,
   ): (ThreadPullRequestKey & { readonly url: string }) | null => {
@@ -1535,7 +1458,6 @@ function useChatMarkdownState(
     pullRequestsEnabled,
     issuesEnabled,
     skills,
-    threadOrigins: threadLinkOrigins(environmentId),
     threadRef,
     updateThreadPullRequestLink,
     windowsDrivePaths,
@@ -1776,7 +1698,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       updateThreadPullRequestLink,
       fileLinkChip,
       renderContextReference,
-      threadOrigins,
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
@@ -1800,14 +1721,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
         />
       );
     }
-    const threadLink = href ? parseChatThreadLinkHref(href, environmentId, threadOrigins) : null;
+    const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
     if (threadLink) {
       const written = hastPlainTextDeep(node);
       // An autolink's text is its own URL, which is no label.
       const label =
-        written && parseChatThreadLinkHref(written, environmentId, threadOrigins) === null
-          ? written
-          : null;
+        written && parseChatThreadLinkHref(written, environmentId) === null ? written : null;
       return environmentId ? (
         <MarkdownThreadLink
           environmentId={environmentId}

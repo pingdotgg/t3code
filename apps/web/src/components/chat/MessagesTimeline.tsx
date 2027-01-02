@@ -1146,8 +1146,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     size: true,
   };
 
-  const headerSizeRef = useRef(0);
   const lastMinimapRangeRef = useRef<{
+    readonly minimap: ComponentRef<typeof TimelineMinimap> | null;
     readonly items: ReadonlyArray<unknown>;
     readonly visibleStart: number | null;
     readonly visibleEnd: number | null;
@@ -1168,16 +1168,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const firstBufferedTop =
       firstBufferedIndex == null ? undefined : state.positionAtIndex(firstBufferedIndex);
     const viewport = listRef.current?.getScrollableNode() ?? undefined;
-    // Read all layout metrics before mutating strip attributes to avoid write-then-read reflow.
-    // Skip DOM scrollHeight/clientHeight reads when LegendList already reports we are far from the end.
-    const nearEnd =
-      typeof state.contentLength !== "number" ||
-      typeof state.scroll !== "number" ||
-      typeof state.scrollLength !== "number" ||
-      state.contentLength - state.scroll - state.scrollLength <= 200;
-    const atExactEnd =
+    // Read before the strips below change, or the browser lays out the page a second time.
+    // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
+    const atEnd =
       viewport !== undefined &&
-      nearEnd &&
       viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <= 1;
     // Cached row positions exclude the header and pending scroll adjustments.
     const scroll =
@@ -1195,25 +1189,29 @@ const ConversationTimeline = memo(function ConversationTimeline({
       scroll: scroll + currentInset,
       scrollLength: state.scrollLength - currentInset,
     });
+    const minimap = minimapRef.current;
     const prev = lastMinimapRangeRef.current;
     if (
       prev !== null &&
+      // A remounted minimap has lost its current turn and its strips' in-view state.
+      prev.minimap === minimap &&
       prev.items === minimapItems &&
       prev.visibleStart === visibleRange.start &&
       prev.visibleEnd === visibleRange.end &&
       prev.currentStart === currentRange.start &&
       prev.currentEnd === currentRange.end &&
-      prev.atEnd === atExactEnd
+      prev.atEnd === atEnd
     ) {
       return;
     }
     lastMinimapRangeRef.current = {
+      minimap,
       items: minimapItems,
       visibleStart: visibleRange.start,
       visibleEnd: visibleRange.end,
       currentStart: currentRange.start,
       currentEnd: currentRange.end,
-      atEnd: atExactEnd,
+      atEnd,
     };
     // Long threads share a strip between items; it is in view if any of them is.
     const stripsInView = new Set<HTMLSpanElement>();
@@ -1240,9 +1238,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
       visibleEnd: currentRange.end,
       rowIndices: minimapRowIndices,
     });
-    minimapRef.current?.setCurrentIndex(nextCurrentIndex);
-    // The exact bottom, not the follow re-arm zone: Next can still scroll inside that zone.
-    minimapRef.current?.setAtEnd(atExactEnd);
+    minimap?.setCurrentIndex(nextCurrentIndex);
+    minimap?.setAtEnd(atEnd);
   });
 
   const minimapRefreshFrameRef = useRef<number | null>(null);
@@ -1333,6 +1330,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const autoLoadThreadKeyRef = useRef(listIdentityKey);
   const autoLoadSettleFrameRef = useRef<number | null>(null);
+  const headerSizeRef = useRef(0);
   const handleListMetricsChange = useStableCallback((metrics: { readonly headerSize: number }) => {
     headerSizeRef.current = Number.isFinite(metrics.headerSize) ? metrics.headerSize : 0;
     scheduleMinimapRefresh();
@@ -1932,11 +1930,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   // LegendList moves rows one commit late; per-row providers prevent thread context leaks.
-  const onAudioPlaybackChange = useStableCallback((event: SyntheticEvent) => {
+  const onAudioPlaybackChange = (rowId: string, event: SyntheticEvent) => {
     const audio = event.target;
     if (!(audio instanceof HTMLAudioElement)) return;
-    const rowId = audio.closest<HTMLElement>("[data-timeline-row-id]")?.dataset.timelineRowId;
-    if (!rowId) return;
     setPlayingAudioRows((current) => {
       const playing = !audio.paused && !audio.ended;
       if (playing === current.has(audio)) return current;
@@ -1945,7 +1941,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       else next.delete(audio);
       return next;
     });
-  });
+  };
   const onAudioUnmount = useStableCallback((audio: HTMLAudioElement) => {
     setPlayingAudioRows((current) => {
       if (!current.has(audio)) return current;
@@ -1971,7 +1967,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
-      <div className="messages-timeline-row-frame">
+      <div
+        className="messages-timeline-row-frame"
+        onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
+        onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
+        onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}
+      >
         <div
           // An HTML preview can run wider than this lane, which stays the chat column's width.
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
@@ -2069,9 +2070,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
             data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.
             data-thread-find-highlights={findActive ? "" : undefined}
-            onPlayCapture={onAudioPlaybackChange}
-            onPauseCapture={onAudioPlaybackChange}
-            onEndedCapture={onAudioPlaybackChange}
           >
             {(onCiteAssistantText || onAskAssistantTextInSideChat || readFromHere) &&
             citationThreadRef ? (
@@ -2095,7 +2093,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 keyExtractor={keyExtractor}
                 getItemType={getItemType}
                 renderItem={renderItem}
-                recycleItems={false}
                 estimatedItemSize={90}
                 initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
                 // Legend needs a data refresh to mount new pins without a scroll event.
