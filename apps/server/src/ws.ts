@@ -290,6 +290,7 @@ import * as TerminalManager from "./terminal/Manager.ts";
 import { makePrepareTerminalLaunch } from "./workspace/restoreMissingWorktree.ts";
 import { terminalOutputStream, withOutputWindow } from "./terminal/OutputProtocol.ts";
 import { batchRpcFrames } from "./rpcFrameSocket.ts";
+import { encodeSocketFrames } from "./socketFrameCodec.ts";
 import { withSocketHeartbeat } from "./socketHeartbeat.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -375,6 +376,10 @@ import { isDirectRouteRequest, isTailscalePeerRequest } from "./auth/utils.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import { isNetworkPath } from "@t3tools/shared/path";
 import * as RelayClient from "@t3tools/shared/relayClient";
+import {
+  offersSocketZstd,
+  SOCKET_FRAME_CODECS_QUERY_PARAM,
+} from "@t3tools/shared/socketFrameCodec";
 import {
   parseSocketAckWindow,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
@@ -5239,10 +5244,15 @@ export const makeWsRoute = <E, R>(
           failEnvironmentInternal("internal_error", error),
         ),
       );
-      // Desktop bootstrap sessions connect to their own backend, including same-machine WSL.
-      if (session.subject === "desktop-bootstrap") {
+      // Desktop bootstrap sessions connect to their own backend, including same-machine WSL,
+      // and stay uncompressed.
+      const uncompressed = session.subject === "desktop-bootstrap";
+      if (uncompressed) {
         delete NodeHttpServerRequest.toIncomingMessage(request).headers["sec-websocket-extensions"];
       }
+      const zstdFrames =
+        !uncompressed &&
+        offersSocketZstd(url.value.searchParams.get(SOCKET_FRAME_CODECS_QUERY_PARAM));
       const clientAnalyticsProps = readClientAnalyticsProps(request);
       yield* analytics.watchOwners(readClientOwners(request), "client");
       const ackWindow = parseSocketAckWindow(
@@ -5297,9 +5307,12 @@ export const makeWsRoute = <E, R>(
           // wrapped through the request it reads.
           Object.create(request, {
             upgrade: {
-              value: Effect.map(request.upgrade, (socket) => {
+              // Parts are split from the text and then compressed one by one, so a part still
+              // bounds what one frame costs a slow link and what one compression call costs.
+              value: Effect.map(request.upgrade, (upgraded) => {
                 // Not before: a refused upgrade leaves the connection to requests for other routes.
                 batchRpcFrames(NodeHttpServerRequest.toIncomingMessage(request).socket);
+                const socket = zstdFrames ? encodeSocketFrames(upgraded) : upgraded;
                 return withSocketHeartbeat(splitFrames ? splitLargeSocketFrames(socket) : socket);
               }),
             },
