@@ -78,16 +78,15 @@ describe("closePreviewSession", () => {
       threadRef,
     });
 
-    expect(useClosedViewStore.getState().entries).toEqual([]);
+    expect(useClosedViewStore.getState().entries).toMatchObject([
+      { kind: "browser", threadRef, snapshot },
+    ]);
     expect(readThreadPreviewState(threadRef).sessions).toEqual({});
     applyPreviewServerSnapshot(threadRef, snapshot);
     expect(readThreadPreviewState(threadRef).sessions).toEqual({});
 
     finishClose?.();
     await closing;
-    expect(useClosedViewStore.getState().entries).toMatchObject([
-      { kind: "browser", threadRef, snapshot },
-    ]);
     expect(closePreview).toHaveBeenCalledWith({ threadId: "thread-1", tabId: "tab-1" });
   });
 

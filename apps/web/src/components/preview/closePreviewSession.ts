@@ -36,21 +36,22 @@ export async function closePreviewSession<E>(
   let fallbackTabId: string | undefined;
   if (keepMounted) markPreviewSessionClosing(input.threadRef, input.tabId);
   else fallbackTabId = beginPreviewSessionClose(input.threadRef, input.tabId);
+  const closedView = input.snapshot && {
+    kind: "browser" as const,
+    threadRef: input.threadRef,
+    snapshot: input.snapshot,
+  };
+  // A page can take seconds to unload, and Reopen Closed Tab works meanwhile.
+  if (closedView) useClosedViewStore.getState().remember(closedView);
   const result = await input.closePreview({
     environmentId: input.threadRef.environmentId,
     input: { threadId: input.threadRef.threadId, tabId: input.tabId },
   });
   if (result._tag === "Failure") {
     cancelPreviewSessionClose(input.threadRef, input.snapshot, input.tabId, fallbackTabId);
+    if (closedView) useClosedViewStore.getState().forget(closedView);
     return result;
   }
   if (keepMounted) beginPreviewSessionClose(input.threadRef, input.tabId);
-  if (input.snapshot) {
-    useClosedViewStore.getState().remember({
-      kind: "browser",
-      threadRef: input.threadRef,
-      snapshot: input.snapshot,
-    });
-  }
   return result;
 }
