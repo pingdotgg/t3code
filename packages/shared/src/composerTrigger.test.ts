@@ -153,6 +153,27 @@ describe("detectComposerTrigger", () => {
     }
   });
 
+  it.each(["see !12", "请看，!12", "(@src/a.ts)，!12"])(
+    "with GitLab's ! sigil, offers %s",
+    (text) => {
+      expect(detectComposerTrigger(text, text.length, "!")).toMatchObject({
+        kind: "pull-request",
+        query: "12",
+      });
+    },
+  );
+
+  it.each(["see #12", "Merci !", "make it !important", "(!enabled"])(
+    "with GitLab's ! sigil, opens nothing on %s",
+    (text) => {
+      expect(detectComposerTrigger(text, text.length, "!")).toBeNull();
+    },
+  );
+
+  it("leaves ! alone where the host writes #", () => {
+    expect(detectComposerTrigger("see !12", 7)).toBeNull();
+  });
+
   it.each(["$", ":"])("detects %s skill prefixes and their source range", (prefix) => {
     const text = `Use ${prefix}review`;
     expect(detectComposerTrigger(text, text.length)).toEqual({

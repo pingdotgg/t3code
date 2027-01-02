@@ -1,7 +1,8 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import {
   detectComposerTrigger,
   isLineReferenceQuery,
-  SEPARATED_MENTION_PATTERN,
+  MENTION_PATTERNS,
   type ComposerTrigger,
 } from "@t3tools/shared/composerTrigger";
 import { foldSearchText } from "@t3tools/shared/path";
@@ -49,10 +50,11 @@ export function resolveActiveComposerTrigger(
   active: ComposerTrigger | null,
   text: string,
   cursor: number,
+  pullRequestSigil: PullRequestReferenceSigil,
 ): ComposerTrigger | null {
   if (active === null) return null;
   const clampedCursor = clampCursor(text, cursor);
-  const direct = detectComposerTrigger(text, clampedCursor);
+  const direct = detectComposerTrigger(text, clampedCursor, pullRequestSigil);
   if (direct !== null && direct.kind === active.kind && direct.rangeStart === active.rangeStart) {
     return direct;
   }
@@ -72,9 +74,10 @@ export function continueComposerTrigger(input: {
   readonly previous: ComposerTriggerSnapshot | null;
   readonly text: string;
   readonly cursor: number;
+  readonly pullRequestSigil: PullRequestReferenceSigil;
 }): ComposerTrigger | null {
   const cursor = clampCursor(input.text, input.cursor);
-  const direct = detectComposerTrigger(input.text, cursor);
+  const direct = detectComposerTrigger(input.text, cursor, input.pullRequestSigil);
   if (direct !== null) {
     return direct.kind === "path" && direct.query.includes("\uFFFC") ? null : direct;
   }
@@ -102,7 +105,7 @@ export function continueComposerTrigger(input: {
   if (
     PATH_CONTINUATION_BOUNDARY.test(query) ||
     isLineReferenceQuery(query) ||
-    SEPARATED_MENTION_PATTERN.test(query) ||
+    MENTION_PATTERNS[input.pullRequestSigil].separatedMention.test(query) ||
     (input.text[active.rangeStart - 1] === "(" && query.split(")").length > query.split("(").length)
   ) {
     return null;

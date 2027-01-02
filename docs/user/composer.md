@@ -15,7 +15,7 @@ Open a file chip to preview. **Unlock** uses the password on your device. Save a
 
 - Select reply or plan text and choose **Cite**. Select the quote to add a comment. Change live formatting in **Settings → Chat → Rich text composer**.
 - Type `@` for a thread, project path or model. A mention leaves the workspace and model unchanged. Agents read referenced threads on demand. Dragging a thread from an unlinked environment attaches a transcript instead.
-- On web and desktop, type `#` and a PR number or search term.
+- Type `#` and a PR number or search term. In a GitLab project, type `!` and the merge request number.
 
 ## Send while the agent is working
 

@@ -258,21 +258,23 @@ describe("composerStateAtPromptEnd", () => {
   it("collapses mention chips so the next keystroke lands after the draft", () => {
     const prompt = carryDisplacedCustomAnswerIntoPrompt("", "see @AGENTS.md please");
 
-    expect(composerStateAtPromptEnd(prompt).cursor).toBe("see ".length + 1 + " please".length);
-    expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(0);
-    expect(composerStateAtPromptEnd(prompt).cursor).not.toBe(prompt.length);
+    expect(composerStateAtPromptEnd(prompt, false, "#").cursor).toBe(
+      "see ".length + 1 + " please".length,
+    );
+    expect(composerStateAtPromptEnd(prompt, false, "#").cursor).not.toBe(0);
+    expect(composerStateAtPromptEnd(prompt, false, "#").cursor).not.toBe(prompt.length);
   });
 
   it("detects a trigger at the end of the draft after a mention chip", () => {
     const prompt = "see @AGENTS.md @src/comp";
 
-    expect(composerStateAtPromptEnd(prompt).trigger).toEqual({
+    expect(composerStateAtPromptEnd(prompt, false, "#").trigger).toEqual({
       kind: "path",
       query: "src/comp",
       rangeStart: "see @AGENTS.md ".length,
       rangeEnd: prompt.length,
     });
-    expect(composerStateAtPromptEnd(prompt, true).trigger).toBeNull();
+    expect(composerStateAtPromptEnd(prompt, true, "#").trigger).toBeNull();
   });
 });
 

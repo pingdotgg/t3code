@@ -1,3 +1,5 @@
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
+
 import { parseMarkdownFileLink, SCRIPT_PUNCTUATION } from "./markdownLinks.ts";
 import { trimMessageText } from "./model.ts";
 
@@ -74,14 +76,9 @@ function isWhitespace(char: string): boolean {
 }
 
 /** A second slash or backslash makes the whole word a path, even when the caret precedes it. */
-function isPathWord(
-  text: string,
-  wordStart: number,
-  cursor: number,
-  isWhitespaceChar: (char: string) => boolean,
-): boolean {
+function isPathWord(text: string, wordStart: number, cursor: number): boolean {
   let wordEnd = cursor;
-  while (wordEnd < text.length && !isWhitespaceChar(text[wordEnd] ?? "")) {
+  while (wordEnd < text.length && !isWhitespace(text[wordEnd] ?? "")) {
     wordEnd += 1;
   }
   return /[/\\]/.test(text.slice(wordStart + 1, wordEnd));
@@ -111,43 +108,62 @@ export function isLineReferenceQuery(query: string): boolean {
   return /[^:]:\d+(?:[-\u2013]\d+)?[^\w/\\]*$/u.test(query);
 }
 
-const PULL_REQUEST_QUERY = String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`;
-
-// Pull request chips also start right after full-width punctuation, as in `请看，#123`.
-const PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})#${PULL_REQUEST_QUERY}`,
-  "u",
-);
+// `#` also searches by title. `!` needs a number: `Merci !`, `!important` and `(!enabled` are ordinary
+// text, and Enter would swap them for the first match instead of sending.
+const PULL_REQUEST_QUERIES: Record<PullRequestReferenceSigil, string> = {
+  "#": String.raw`([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)?$`,
+  "!": String.raw`(\d+)$`,
+};
 
 // In a word that starts with a mention or path, a bracket may belong to the name still being
 // spelled (`@docs/a(#123`, `@【需求】#12.md`) and a full-width currency sign starts a skill, so only
 // the other full-width marks start a pull request there.
 const MENTION_SEPARATOR = String.raw`(?![\p{Ps}\p{Pe}\p{Sc}])${SCRIPT_PUNCTUATION.source}`;
-const SEPARATED_PULL_REQUEST = `#(?<=${MENTION_SEPARATOR}#)`;
-const SEPARATED_PULL_REQUEST_TRIGGER_PATTERN = new RegExp(
-  `${SEPARATED_PULL_REQUEST}${PULL_REQUEST_QUERY}`,
-  "u",
-);
 
-// An `@` or `#` mention that starts right after full-width punctuation inside a word. Each branch
-// reads its own character first, so long words are scanned quickly.
-const SEPARATED_REFERENCE = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${SEPARATED_PULL_REQUEST}`;
-const SEPARATED_REFERENCE_PATTERN = new RegExp(SEPARATED_REFERENCE, "u");
+function mentionPatterns(sigil: PullRequestReferenceSigil) {
+  const pullRequestQuery = PULL_REQUEST_QUERIES[sigil];
+  const separatedPullRequest = `${sigil}(?<=${MENTION_SEPARATOR}${sigil})`;
+  // Each branch reads its own character first, so long words are scanned quickly.
+  const separatedReference = String.raw`@(?<=${SCRIPT_PUNCTUATION.source}@)|${separatedPullRequest}`;
+  const separatedMention = String.raw`${separatedReference}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`;
+  return {
+    // Pull request chips also start right after full-width punctuation, as in `请看，#123`.
+    pullRequest: new RegExp(
+      String.raw`(?:^|\p{Ps}|${SCRIPT_PUNCTUATION.source})${sigil}${pullRequestQuery}`,
+      "u",
+    ),
+    separatedPullRequest: new RegExp(`${separatedPullRequest}${pullRequestQuery}`, "u"),
+    /** An `@` or pull request mention that starts right after full-width punctuation inside a word. */
+    separatedReference: new RegExp(separatedReference, "u"),
+    /**
+     * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
+     * before it, which does not come back once the new one is finished (`@src，#123。`). A currency
+     * sign counts only before a letter, so a price stays in a file name (`@报价，￥100`).
+     */
+    separatedMention: new RegExp(separatedMention, "u"),
+    // File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
+    // so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
+    path: new RegExp(
+      String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${separatedMention})\S)*)$`,
+      "u",
+    ),
+  };
+}
 
-/**
- * A mention that starts right after full-width punctuation inside a word. It ends the `@` mention
- * before it, which does not come back once the new one is finished (`@src，#123。`). A currency
- * sign counts only before a letter, so a price stays in a file name (`@报价，￥100`).
- */
-export const SEPARATED_MENTION_PATTERN = new RegExp(
-  String.raw`${SEPARATED_REFERENCE}|\p{Sc}(?=[a-zA-Z])(?<=${MENTION_SEPARATOR}.)`,
-  "u",
-);
+/** Mention patterns by the sigil the project's host writes before a change request's number. */
+export const MENTION_PATTERNS: Record<
+  PullRequestReferenceSigil,
+  ReturnType<typeof mentionPatterns>
+> = { "#": mentionPatterns("#"), "!": mentionPatterns("!") };
 
-function detectComposerPullRequestTrigger(token: string, cursor: number) {
+function detectComposerPullRequestTrigger(
+  token: string,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
   const pattern = /^[/@\p{Sc}]/u.test(token)
-    ? SEPARATED_PULL_REQUEST_TRIGGER_PATTERN
-    : PULL_REQUEST_TRIGGER_PATTERN;
+    ? MENTION_PATTERNS[sigil].separatedPullRequest
+    : MENTION_PATTERNS[sigil].pullRequest;
   const match = pattern.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
@@ -186,15 +202,13 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
   };
 }
 
-// File chips also start after a word-leading `(` or full-width punctuation, as in `请看，@src`,
-// so a later `，@` or `，#` begins the next mention while other full-width marks stay in the file name.
-const PATH_TRIGGER_PATTERN = new RegExp(
-  String.raw`(?:^|(?<=^\()|(?<=${SCRIPT_PUNCTUATION.source}))@((?:(?!${SEPARATED_MENTION_PATTERN.source})\S)*)$`,
-  "u",
-);
-
-function detectComposerPathTrigger(token: string, tokenStart: number, cursor: number) {
-  const match = PATH_TRIGGER_PATTERN.exec(token);
+function detectComposerPathTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
+  const match = MENTION_PATTERNS[sigil].path.exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
   if (isLineReferenceQuery(query)) return null;
@@ -210,12 +224,17 @@ function detectComposerPathTrigger(token: string, tokenStart: number, cursor: nu
   };
 }
 
-function detectComposerMentionTrigger(token: string, tokenStart: number, cursor: number) {
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor);
+function detectComposerMentionTrigger(
+  token: string,
+  tokenStart: number,
+  cursor: number,
+  sigil: PullRequestReferenceSigil,
+) {
+  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor, sigil);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
-  return detectComposerPathTrigger(token, tokenStart, cursor);
+  return detectComposerPathTrigger(token, tokenStart, cursor, sigil);
 }
 
 const WHITESPACE_SCAN_CHUNK = 1024;
@@ -223,21 +242,18 @@ const WHITESPACE_SCAN_CHUNK = 1024;
 export function detectComposerTrigger(
   text: string,
   cursorInput: number,
-  isWhitespaceChar?: (char: string) => boolean,
+  pullRequestSigil: PullRequestReferenceSigil = "#",
 ): ComposerTrigger | null {
   const cursor = clampCursor(text, cursorInput);
-  const wsCheck = isWhitespaceChar ?? isWhitespace;
   let tokenIdx = cursor - 1;
   // Pasted blobs can be one huge word; skip whole whitespace-free chunks before the per-character scan.
-  if (!isWhitespaceChar) {
-    while (
-      tokenIdx >= WHITESPACE_SCAN_CHUNK - 1 &&
-      !/\s/.test(text.slice(tokenIdx - WHITESPACE_SCAN_CHUNK + 1, tokenIdx + 1))
-    ) {
-      tokenIdx -= WHITESPACE_SCAN_CHUNK;
-    }
+  while (
+    tokenIdx >= WHITESPACE_SCAN_CHUNK - 1 &&
+    !/\s/.test(text.slice(tokenIdx - WHITESPACE_SCAN_CHUNK + 1, tokenIdx + 1))
+  ) {
+    tokenIdx -= WHITESPACE_SCAN_CHUNK;
   }
-  while (tokenIdx >= 0 && !wsCheck(text[tokenIdx] ?? "")) {
+  while (tokenIdx >= 0 && !isWhitespace(text[tokenIdx] ?? "")) {
     tokenIdx -= 1;
   }
   const tokenStart = tokenIdx + 1;
@@ -245,11 +261,11 @@ export function detectComposerTrigger(
   const token = text.slice(tokenStart, cursor);
   if (token.startsWith("/")) {
     // `/tmp/log，@src` mentions a file right after the path.
-    const mention = SEPARATED_REFERENCE_PATTERN.test(token)
-      ? detectComposerMentionTrigger(token, tokenStart, cursor)
+    const mention = MENTION_PATTERNS[pullRequestSigil].separatedReference.test(token)
+      ? detectComposerMentionTrigger(token, tokenStart, cursor, pullRequestSigil)
       : null;
     if (mention) return mention;
-    if (isPathWord(text, tokenStart, cursor, wsCheck)) return null;
+    if (isPathWord(text, tokenStart, cursor)) return null;
     return {
       kind: "slash-command",
       query: token.slice(1),
@@ -257,7 +273,7 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  return detectComposerMentionTrigger(token, tokenStart, cursor);
+  return detectComposerMentionTrigger(token, tokenStart, cursor, pullRequestSigil);
 }
 
 /** Sending trims the message, so a trigger after only whitespace still starts it. */

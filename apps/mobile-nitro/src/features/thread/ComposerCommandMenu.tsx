@@ -41,6 +41,7 @@ import type {
 import type { EnvironmentMachineKind, ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ProjectSearchEntriesResult } from "@t3tools/contracts/project";
 import type { PullRequestListResult } from "@t3tools/contracts/pullRequest";
+import { changeRequestSigilForUrl } from "@t3tools/client-runtime/source-control-clients";
 import {
   resolveEnvironmentMachineKind,
   type ServerProvider,
@@ -579,7 +580,7 @@ function usePathSearch(environmentId: EnvironmentId, cwd: string | null, query: 
 }
 
 /**
- * apps/mobile's useComposerPullRequestSearch for `#`: the thread's linked pull requests first, then
+ * apps/mobile's useComposerPullRequestSearch: the thread's linked pull requests first, then
  * the project's from its host, by number or by words of their title and branches.
  */
 function usePullRequestSearch(input: {
@@ -955,7 +956,7 @@ function MenuPopover(props: {
                 state: entry.state,
                 isDraft: entry.isDraft,
               },
-              label: `#${entry.number}`,
+              label: `${changeRequestSigilForUrl(entry.url)}${entry.number}`,
               description: `${entry.isDraft ? m(msg({ context: "pull request state" })`Draft`) : m(PULL_REQUEST_STATE_LABELS[entry.state])} · ${
                 entry.repository.toLowerCase() === props.repository?.toLowerCase()
                   ? ""
@@ -1178,7 +1179,7 @@ export function useComposerWorkspace(
 
 /**
  * apps/mobile's composer command menu: `/` commands and skills, `$` skills, `@` threads, machines,
- * models and files, `#` pull requests, in a glass popover above the composer. Mounted with the
+ * models and files, and change requests, in a glass popover above the composer. Mounted with the
  * composer so the provider's skills for this checkout are scanned before the first `/`; it
  * re-renders only when the trigger changes.
  */

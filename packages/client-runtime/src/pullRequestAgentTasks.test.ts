@@ -5,6 +5,7 @@ import {
   appendPullRequestAgentPrompt,
   pullRequestAgentPrompt,
   pullRequestAgentThread,
+  pullRequestComposerContext,
 } from "./pullRequestAgentTasks.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
@@ -56,6 +57,28 @@ describe("PR agent tasks", () => {
         pullRequestAgentPrompt("explain", GITHUB),
       ),
     ).toBe(edited);
+  });
+  it("labels a handoff chip with its host's sigil: `!` on GitLab, `#` on GitHub", () => {
+    const pullRequest = {
+      number: 42,
+      title: "Fix it",
+      baseBranch: "main",
+      headBranch: "fix",
+      state: "open" as const,
+      isDraft: false,
+    };
+    expect(
+      pullRequestComposerContext(
+        { ...pullRequest, url: "https://code.example.com/group/project/-/merge_requests/42" },
+        "gitlab-chip",
+      ).label,
+    ).toBe("!42");
+    expect(
+      pullRequestComposerContext(
+        { ...pullRequest, url: "https://github.com/group/project/pull/42" },
+        "github-chip",
+      ).label,
+    ).toBe("#42");
   });
   it("names the change request with its host's term", () => {
     expect(pullRequestAgentPrompt("conflicts", GITHUB)).toContain(

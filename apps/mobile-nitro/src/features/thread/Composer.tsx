@@ -16,6 +16,7 @@ import {
   resolveProviderSkillsForCwd,
   skillReloadRefresh,
 } from "@t3tools/client-runtime/providerSkills";
+import { changeRequestSigil } from "@t3tools/client-runtime/source-control-clients";
 import {
   readDraftSelection,
   saveDraftSelection,
@@ -56,6 +57,7 @@ import type {
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { RunId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2PromptSuggestion } from "@t3tools/contracts/orchestrationV2";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import {
   collectAssistantCitations,
   serializeAssistantCitation,
@@ -254,9 +256,15 @@ function triggerAt(
   text: string,
   selection: Selection | null,
   previous: ComposerTriggerSnapshot | null,
+  pullRequestSigil: PullRequestReferenceSigil,
 ): ComposerTrigger | null {
   if (selection === null || selection.start !== selection.end) return null;
-  const trigger = continueComposerTrigger({ previous, text, cursor: selection.end });
+  const trigger = continueComposerTrigger({
+    previous,
+    text,
+    cursor: selection.end,
+    pullRequestSigil,
+  });
   return trigger !== null && !isInsideMarkdownCode(text, selection.end) ? trigger : null;
 }
 
@@ -817,6 +825,7 @@ export const Composer = memo(function Composer(props: {
   const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
+  const pullRequestSigil = changeRequestSigil(project?.repositoryIdentity?.provider);
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = useMemo(
     () =>
@@ -882,7 +891,7 @@ export const Composer = memo(function Composer(props: {
     if (range) saveDraftSelection(draftKey, text, range);
     const previous =
       trackedTrigger.current?.draftKey === draftKey ? trackedTrigger.current.snapshot : null;
-    const next = triggerAt(text, range, previous);
+    const next = triggerAt(text, range, previous, pullRequestSigil);
     trackedTrigger.current = {
       draftKey,
       snapshot: { text, cursor: range?.end ?? 0, trigger: next },
@@ -943,6 +952,7 @@ export const Composer = memo(function Composer(props: {
               trackedTrigger.current?.draftKey === draftKey
                 ? trackedTrigger.current.snapshot
                 : null,
+              pullRequestSigil,
             ),
             menuTrigger,
           ))

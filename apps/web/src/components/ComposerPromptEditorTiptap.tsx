@@ -48,6 +48,7 @@ import {
   type AssistantCitation,
 } from "@t3tools/contracts/assistantCitations";
 import type { ComposerContextClipboardFragment } from "@t3tools/contracts/composerContextClipboard";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import type { ServerProviderSkill } from "@t3tools/contracts/server";
 import {
   serializeAssistantCitation,
@@ -253,6 +254,7 @@ export interface ComposerPromptEditorProps {
   suggestionListId?: string | undefined;
   activeSuggestionId?: string | undefined;
   isPathQueryActive?: () => boolean;
+  pullRequestSigil?: PullRequestReferenceSigil;
   containerClassName?: string;
   className?: string;
   placeholderClassName?: string;
@@ -1446,6 +1448,7 @@ function ComposerPromptEditorTiptapInner(
     suggestionListId,
     activeSuggestionId,
     isPathQueryActive,
+    pullRequestSigil,
     containerClassName,
     className,
     placeholderClassName,
@@ -1479,6 +1482,7 @@ function ComposerPromptEditorTiptapInner(
     onPageScrollKeyDown,
     onPageScrollRelease,
     isPathQueryActive,
+    pullRequestSigil,
     importContextFragment,
   }));
 
@@ -1715,9 +1719,10 @@ function ComposerPromptEditorTiptapInner(
     const lineBefore = onNewLine
       ? ""
       : $from.parent.textBetween(0, $from.parentOffset, undefined, "\uFFFC");
+    const { isPathQueryActive, pullRequestSigil } = readCallbacks();
     const literalLength = literalText
       ? 0
-      : pastedPathQueryLength(lineBefore, text, readCallbacks().isPathQueryActive?.());
+      : pastedPathQueryLength(lineBefore, text, isPathQueryActive?.(), pullRequestSigil);
     const editorInstance = (view.dom as TiptapEditorHTMLElement).editor;
     if (editorInstance) {
       const $paste = onNewLine ? view.state.doc.resolve(newLineAt) : view.state.selection.$from;

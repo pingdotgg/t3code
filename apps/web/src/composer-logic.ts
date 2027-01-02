@@ -3,6 +3,7 @@ import type { ClientSettings } from "@t3tools/contracts/settings";
 import type { AssistantCitation } from "@t3tools/contracts/assistantCitations";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
+import type { PullRequestReferenceSigil } from "@t3tools/contracts/pullRequest";
 import { composerRequiresModifier } from "@t3tools/client-runtime/composer-shortcut-context";
 import type { ComposerPathSearchTarget } from "@t3tools/client-runtime/state/threads";
 import {
@@ -271,15 +272,18 @@ export function pastedPathQueryLength(
   lineBefore: string,
   pasted: string,
   pathQueryActive = true,
+  pullRequestSigil: PullRequestReferenceSigil = "#",
 ): number {
   if (!pathQueryActive) return 0;
-  if (detectComposerTrigger(lineBefore, lineBefore.length)?.kind !== "path") return 0;
+  if (detectComposerTrigger(lineBefore, lineBefore.length, pullRequestSigil)?.kind !== "path")
+    return 0;
   return /^\S*/.exec(pasted)![0].length;
 }
 
 export function composerStateAtPromptEnd(
   text: string,
-  literalText = false,
+  literalText: boolean,
+  pullRequestSigil: PullRequestReferenceSigil,
 ): {
   cursor: number;
   trigger: ComposerTrigger | null;
@@ -287,7 +291,7 @@ export function composerStateAtPromptEnd(
   const cursor = collapseExpandedComposerCursor(text, text.length, literalText);
   return {
     cursor,
-    trigger: literalText ? null : detectComposerTrigger(text, text.length),
+    trigger: literalText ? null : detectComposerTrigger(text, text.length, pullRequestSigil),
   };
 }
 

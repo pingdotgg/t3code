@@ -46,6 +46,11 @@ export function changeRequestSigil(kind: string | null | undefined): PullRequest
   return sourceControlClients.get(kind).changeRequestSigil ?? "#";
 }
 
+/** `changeRequestSigil` for the host a change request's URL is on, self-hosted servers included. */
+export function changeRequestSigilForUrl(url: string): PullRequestReferenceSigil {
+  return sourceControlClients.findByChangeRequestUrl(url)?.changeRequestSigil ?? "#";
+}
+
 /**
  * What a forge is called where someone chooses or sets it up. Older servers report "Bitbucket" for
  * one of its two products; a sentence about a repository keeps the definition's `label`.
