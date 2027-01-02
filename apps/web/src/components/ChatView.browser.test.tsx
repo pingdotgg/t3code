@@ -1371,11 +1371,15 @@ it("a mounted thread view lets go of the thread structures it has replaced", asy
   }
   // The thread keeps its latest structure, and the timeline may remember the one before it.
   // A collection can run before the last render's work lets go, so the next one is waited for.
+  // One collection can take most of a second on a busy machine, which is all poll waits by default.
   await expect
-    .poll(async () => {
-      await cdp().send("HeapProfiler.collectGarbage");
-      return shown.slice(0, -2).flatMap((structure, round) => (structure.deref() ? [round] : []));
-    })
+    .poll(
+      async () => {
+        await cdp().send("HeapProfiler.collectGarbage");
+        return shown.slice(0, -2).flatMap((structure, round) => (structure.deref() ? [round] : []));
+      },
+      { timeout: 8_000 },
+    )
     .toEqual([]);
 });
 
