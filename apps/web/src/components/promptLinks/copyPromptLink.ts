@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { promptLinkRepositoryOf } from "@t3tools/client-runtime/prompt-links";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -32,7 +33,9 @@ export function promptLinkFor(
     readonly model: string | null;
   },
 ): string | null {
-  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt) ? "" : trimMessageText(prompt);
+  const trimmed = isAttachmentOnlyBootstrapPrompt(prompt)
+    ? ""
+    : trimMessageText(withoutAskInstruction(prompt));
   if (trimmed.length > PROMPT_LINK_MAX_PROMPT_LENGTH) return null;
   if (sanitizeLinkedPrompt(trimmed).text.length === 0) return null;
   return buildNewThreadLink({ prompt: trimmed, ...context, origin: configuredHostedAppUrl() });

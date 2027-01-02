@@ -1,3 +1,10 @@
+import {
+  MOBILE_ASK_PLACEHOLDER,
+  HELP_DRAFTS,
+  helpDraftTopic,
+  helpSuggestionsFor,
+  MOBILE_HELP_SUGGESTIONS,
+} from "@t3tools/client-runtime/help-draft";
 import { MACHINE_SYMBOLS } from "@t3tools/client-runtime/machine-symbols";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -63,7 +70,7 @@ import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { alert, dismissKeyboard } from "../../ui/uikit.ts";
 import { changeRequestTermKind } from "../pull-requests/pullRequestPresentation.ts";
-import { Composer } from "../thread/Composer.tsx";
+import { Composer, appendHelpSuggestion } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
@@ -213,10 +220,20 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
+  const helpTopic = useAtomValue(composerDraftsAtom, (drafts) =>
+    isScratchDraft ? helpDraftTopic(drafts[draftKey]?.text ?? "", draft.ask) : null,
+  );
+  const help = helpTopic && HELP_DRAFTS[helpTopic];
   const hasText = useAtomValue(composerDraftsAtom, (drafts) =>
     Boolean(drafts[draftKey]?.text.trim()),
   );
   const attachments = useAtomValue(draftAttachmentsAtom(draftKey));
+  const hasImage = attachments.some((attachment) => attachment.kind === "image");
+  const helpSuggestions = useAtomValue(composerDraftsAtom, (drafts) =>
+    helpTopic === null
+      ? null
+      : helpSuggestionsFor(drafts[draftKey]?.text ?? "", draft.ask, hasImage),
+  );
   const settings = useAtomValue(
     environmentId === null
       ? NO_SETTINGS
@@ -636,7 +653,12 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
           )
         ) : editing ? null : isScratchDraft ? (
           <View layout={{ alignItems: "center", gap: 8 }}>
-            <Text {...headingText}>{m(msg("What should we work on?"))}</Text>
+            <Text {...headingText}>{help ? m(help.title) : m(msg("What should we work on?"))}</Text>
+            {help?.hint ? (
+              <Text fontSize={14} color={theme.muted} numberOfLines={0} textAlign="center">
+                {m(help.hint)}
+              </Text>
+            ) : null}
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
               <InlineControl
                 icon="folder"
@@ -646,6 +668,29 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               />
               {environmentControl}
             </View>
+            {helpSuggestions && threadRef ? (
+              <View layout={{ alignItems: "center" }}>
+                {MOBILE_HELP_SUGGESTIONS[helpSuggestions].map((suggestion) => {
+                  const text = m(suggestion);
+                  return (
+                    <Pressable
+                      key={text}
+                      onPress={() => appendHelpSuggestion(threadRef, text)}
+                      layout={{ minHeight: 44, justifyContent: "center" }}
+                    >
+                      <Text
+                        fontSize={15}
+                        color={theme.primaryText}
+                        numberOfLines={0}
+                        textAlign="center"
+                      >
+                        {text}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ) : null}
             {groupNote}
           </View>
         ) : (
@@ -673,7 +718,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         <Composer
           threadRef={threadRef}
           bottomInset={bottomInset}
-          placeholder={m(msg("Ask anything"))}
+          placeholder={m(helpTopic === "ask" ? MOBILE_ASK_PLACEHOLDER : msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}
           onEdit={prepareWorktree}

@@ -55,7 +55,6 @@ import {
   useQuietThreadShell,
 } from "../../state/entities";
 import { readNewThreadProject } from "../../state/new-thread-project";
-import { environmentPresentations } from "../../state/presentation";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import { useThreadSearch } from "../../state/queries";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
@@ -67,15 +66,16 @@ import {
   threadCanStartHandoff,
 } from "@t3tools/client-runtime/state/peerLinks";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
+import { ASK_SEARCH_TERMS, T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { serverEnvironment } from "../../state/server";
 import { useWorkspaceEnvironments } from "../../state/workspace";
 import { useSavedRemoteConnections } from "../../state/use-remote-environment-registry";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
-import { useStartTriage } from "../triage/useStartTriage";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
+import { useStartHelp } from "../triage/useStartHelp";
+import { useHelpEnvironmentId } from "../triage/useHelpEnvironmentId";
 import { useActiveNewTaskEnvironmentId } from "../../state/active-new-task";
 import {
   filterCommandPaletteItems,
@@ -117,6 +117,9 @@ const ACTION_ICONS: Record<string, AppSymbolName> = {
   terminal: "terminal",
   review: PullRequestGlyph.pullRequest,
   copyThreadReference: "link",
+  ask: "questionmark.bubble",
+  triage: "stethoscope",
+  docs: "book",
 };
 
 function itemIcon(item: CommandPaletteItem): AppSymbolName {
@@ -312,21 +315,12 @@ export function CommandPalette(props: {
     query.startsWith(">") ? "" : query,
     environmentLabels === undefined ? {} : { environmentLabels },
   );
-  // Without providers, so a provider status push leaves the palette alone.
-  const serverConfigs = useAtomValue(environmentPresentations.serverConfigsAtom);
-  const startTriage = useStartTriage();
+  const startHelp = useStartHelp();
   const draftEnvironmentId = useActiveNewTaskEnvironmentId();
-  const triageEnvironmentId = pickTriageEnvironment({
-    // The route names the machine even before the thread shell loads.
-    onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
-    connected: searchEnvironmentIds,
-    supportsTriage: (environmentId) =>
-      serverConfigs.get(environmentId)?.environment.capabilities.triage === true,
-  });
-  const canTriage =
-    useAtomValue(serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId)) &&
-    triageEnvironmentId !== null &&
-    serverConfigs.get(triageEnvironmentId)?.environment.capabilities.triage === true;
+  // The route names the machine even before the thread shell loads.
+  const onScreen = activeThreadRef?.environmentId ?? draftEnvironmentId;
+  const triageEnvironmentId = useHelpEnvironmentId(onScreen, "triage");
+  const askEnvironmentId = useHelpEnvironmentId(onScreen, "ask");
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
@@ -435,6 +429,13 @@ export function CommandPalette(props: {
         searchTerms: ["restore", "history"],
         run: () => openSettings(navigation, "SettingsArchive"),
       },
+      {
+        key: "docs",
+        kind: "action",
+        title: gt`Read the docs`,
+        searchTerms: ["docs", "documentation", "guide", "manual", "faq", "help", "support"],
+        run: () => void tryOpenExternalUrl(T3_CODE_DOCS_URL),
+      },
     ];
     if (boringSidebarEnabled !== null) {
       actions.push({
@@ -450,21 +451,29 @@ export function CommandPalette(props: {
         run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
       });
     }
-    if (canTriage) {
-      const triageEnvironmentLabel = savedConnectionsById[triageEnvironmentId]?.environmentLabel;
+    const triageEnvironmentLabel =
+      triageEnvironmentId === null
+        ? undefined
+        : savedConnectionsById[triageEnvironmentId]?.environmentLabel;
+    if (askEnvironmentId !== null) {
       actions.push({
-        key: "triage",
+        key: "ask",
         kind: "action",
-        title: gt`Triage an issue`,
-        // Mobile has no triage hero, so name the machine before it starts.
-        detail:
-          triageEnvironmentLabel !== undefined
-            ? gt`On ${{ environment: triageEnvironmentLabel }}`
-            : gt`On this machine`,
-        searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-        run: () => void startTriage(triageEnvironmentId),
+        title: gt`Ask about T3 Code`,
+        searchTerms: ASK_SEARCH_TERMS,
+        run: () => void startHelp(askEnvironmentId, "ask"),
       });
     }
+    actions.push({
+      key: "triage",
+      kind: "action",
+      title: gt`Debug with your agent`,
+      ...(triageEnvironmentLabel === undefined
+        ? {}
+        : { detail: gt`On ${{ environment: triageEnvironmentLabel }}` }),
+      searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+      run: () => void startHelp(triageEnvironmentId, "triage"),
+    });
     const projectByKey = new Map(
       projects.map((project) => [scopedProjectKey(project.environmentId, project.id), project]),
     );
@@ -620,7 +629,6 @@ export function CommandPalette(props: {
     boringSidebarEnabled,
     savePreferences,
     environments.length,
-    canTriage,
     canShareWithGuest,
     canMoveThreads,
     canMoveWorkspace,
@@ -630,8 +638,9 @@ export function CommandPalette(props: {
     runCommand,
     savedConnectionsById,
     selectDetail,
-    startTriage,
+    startHelp,
     threads,
+    askEnvironmentId,
     triageEnvironmentId,
     gt,
   ]);

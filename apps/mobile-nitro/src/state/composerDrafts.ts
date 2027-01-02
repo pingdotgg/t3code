@@ -59,6 +59,7 @@ const NewChat = Schema.Struct({
   repositories: Schema.NullOr(Schema.Array(Schema.String)),
   pullRequestReference: Schema.optionalKey(Schema.String),
   captain: Schema.optionalKey(Schema.Boolean),
+  ask: Schema.optionalKey(Schema.Boolean),
   group: Schema.optionalKey(ThreadGroup),
 });
 

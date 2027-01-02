@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { trimMessageText } from "@t3tools/shared/model";
 import { changeRequestTermKind } from "../lib/changeRequestTerm";
@@ -422,7 +423,7 @@ export const recoverEditedCreationAfterDelivery = Effect.fn("ThreadOutbox.recove
       // Merge before removal to retain file ownership; allow overflow and let send guards require trimming.
       yield* storage("hand-back-to-draft", kept.messageId, () =>
         mergeComposerDraftContent(draftKey, {
-          text: kept.text,
+          text: withoutAskInstruction(kept.text),
           context: kept.context,
           attachments: [],
         }),
@@ -542,7 +543,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
       // The merge publishes even when persisting it fails, so the rollback is captured either way.
       yield* storage("restore-to-draft", queuedMessage.messageId, () =>
         mergeComposerDraftContent(draftKey, {
-          text: queuedMessage.text,
+          text: withoutAskInstruction(queuedMessage.text),
           context: queuedMessage.context,
           attachments: queuedMessage.attachments,
         }),
@@ -562,6 +563,7 @@ export const restoreRejectedQueuedMessage = Effect.fn("ThreadOutbox.restoreRejec
           : {}),
         ...(queuedMessage.freshContext ? { freshContext: true } : {}),
         ...(queuedMessage.creation?.captain ? { captain: true } : {}),
+        ...(withoutAskInstruction(queuedMessage.text) !== queuedMessage.text ? { ask: true } : {}),
         ...(queuedMessage.creation
           ? {
               workspaceSelection: {

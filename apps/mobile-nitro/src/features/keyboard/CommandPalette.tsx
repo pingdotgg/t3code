@@ -18,8 +18,8 @@ import {
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
-import { pickTriageEnvironment } from "@t3tools/client-runtime/state/triage-target";
 import { requestThreadMessageJump } from "@t3tools/client-runtime/thread-message-jump";
+import { ASK_SEARCH_TERMS, T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { THREAD_JUMP_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings";
@@ -90,7 +90,9 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { useCanMoveThreadWorkspace } from "../thread/useThreadWorkspace.ts";
-import { startTriage } from "../triage/useStartTriage.ts";
+import { openUrl } from "../../platform/native.ts";
+import { startHelp } from "../triage/useStartHelp.ts";
+import { useHelpEnvironmentId } from "../triage/useHelpEnvironmentId.ts";
 import {
   type CommandPaletteItem,
   type CommandPaletteResult,
@@ -130,7 +132,9 @@ const ACTION_ICONS: Readonly<Record<string, string>> = {
   usage: "chart.bar.xaxis",
   wrapped: "star",
   archive: "archivebox",
+  ask: "questionmark.bubble",
   triage: "stethoscope",
+  docs: "book",
   agents: "person.2",
   files: "doc.text",
   terminal: "terminal",
@@ -375,21 +379,9 @@ function OpenCommandPaletteContent() {
   const touchRecognizers = useTouchStart(search.holdOrder);
 
   const draftEnvironmentId = activeRoute.name === "NewChat" ? (draft?.environmentId ?? null) : null;
-  const triageEnvironmentId = pickTriageEnvironment({
-    onScreen: activeThreadRef?.environmentId ?? draftEnvironmentId,
-    connected: searchEnvironmentIds,
-    supportsTriage: (environmentId) =>
-      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-        .capabilities.triage === true,
-  });
-  const triagePermitted = useAtomValue(
-    serverEnvironment.prepareTriage.permissionAtom(triageEnvironmentId),
-  );
-  const triageCapable =
-    triageEnvironmentId !== null &&
-    appAtomRegistry.get(serverEnvironment.configValueAtom(triageEnvironmentId))?.environment
-      .capabilities.triage === true;
-  const canTriage = triagePermitted && triageCapable;
+  const onScreen = activeThreadRef?.environmentId ?? draftEnvironmentId;
+  const triageEnvironmentId = useHelpEnvironmentId(onScreen, "triage");
+  const askEnvironmentId = useHelpEnvironmentId(onScreen, "ask");
   const guestSharePermitted = useAtomValue(
     serverEnvironment.createGuestShare.permissionAtom(activeThreadRef?.environmentId ?? null),
   );
@@ -506,6 +498,13 @@ function OpenCommandPaletteContent() {
         searchTerms: ["restore", "history"],
         run: () => openAppLink({ kind: "settings", screen: { name: "Archive" } }),
       },
+      {
+        key: "docs",
+        kind: "action",
+        title: m(msg("Read the docs")),
+        searchTerms: ["docs", "documentation", "guide", "manual", "faq", "help", "support"],
+        run: () => openUrl(T3_CODE_DOCS_URL),
+      },
     ];
 
     actions.push({
@@ -549,17 +548,27 @@ function OpenCommandPaletteContent() {
       run: () => void savePreferences({ boringSidebarEnabled: !boringSidebarEnabled }),
     });
 
-    if (canTriage && triageEnvironmentId !== null) {
-      const label = labelByEnvironmentId.get(triageEnvironmentId);
+    const triageEnvironmentLabel =
+      triageEnvironmentId === null ? undefined : labelByEnvironmentId.get(triageEnvironmentId);
+    if (askEnvironmentId !== null) {
       actions.push({
-        key: "triage",
+        key: "ask",
         kind: "action",
-        title: m(msg("Triage an issue")),
-        detail: label ? m(msg`On ${{ environment: label }}`) : m(msg("On this machine")),
-        searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
-        run: () => void startTriage(triageEnvironmentId),
+        title: m(msg("Ask about T3 Code")),
+        searchTerms: ASK_SEARCH_TERMS,
+        run: () => void startHelp(askEnvironmentId, "ask"),
       });
     }
+    actions.push({
+      key: "triage",
+      kind: "action",
+      title: m(msg("Debug with your agent")),
+      ...(triageEnvironmentLabel === undefined
+        ? {}
+        : { detail: m(msg`On ${{ environment: triageEnvironmentLabel }}`) }),
+      searchTerms: ["triage", "bug", "issue", "report", "broken", "debug", "help", "support"],
+      run: () => void startHelp(triageEnvironmentId, "triage"),
+    });
 
     const projectByKey = new Map(
       projects.map((project) => [scopedKey(project.environmentId, project.id), project] as const),
@@ -692,13 +701,13 @@ function OpenCommandPaletteContent() {
     boringSidebarEnabled,
     canMoveWorkspace,
     shareWithGuestAllowed,
-    canTriage,
     labelByEnvironmentId,
     m,
     presentations.length,
     projectOrder,
     projects,
     threads,
+    askEnvironmentId,
     triageEnvironmentId,
   ]);
 

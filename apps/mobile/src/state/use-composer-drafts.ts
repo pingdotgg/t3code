@@ -547,6 +547,8 @@ export interface ComposerDraft {
   readonly freshContext?: boolean;
   /** `/captain` armed this new-task draft: its thread starts as a captain. */
   readonly captain?: boolean;
+  /** Opened from "Ask about T3 Code": its first message carries the docs instruction. */
+  readonly ask?: boolean;
   readonly workspaceSelection?: ComposerDraftWorkspaceSelection;
   readonly project?: ComposerDraftProject;
   /** A new task started from a group heading: its thread joins this group. */
@@ -592,6 +594,7 @@ export type ComposerDraftSettingsUpdate = Pick<
   | "interactionMode"
   | "freshContext"
   | "captain"
+  | "ask"
   | "workspaceSelection"
   | "project"
   | "group"
@@ -629,6 +632,7 @@ const ComposerDraftSchema = Schema.Struct({
   interactionMode: Schema.optional(ProviderInteractionModeSchema),
   freshContext: Schema.optional(Schema.Boolean),
   captain: Schema.optional(Schema.Boolean),
+  ask: Schema.optional(Schema.Boolean),
   workspaceSelection: Schema.optional(ComposerDraftWorkspaceSelectionSchema),
   project: Schema.optional(ComposerDraftProjectSchema),
   group: Schema.optional(ThreadGroupSchema),
@@ -2066,6 +2070,7 @@ export function clearComposerDraftContentState(
     workspaceSelection,
     project: _project,
     group: _group,
+    ask: _ask,
     ...retained
   } = existing;
   const draft = {
@@ -2232,6 +2237,7 @@ export function sameComposerDraftState(a: ComposerDraft, b: ComposerDraft): bool
     a.interactionMode === b.interactionMode &&
     a.freshContext === b.freshContext &&
     a.captain === b.captain &&
+    a.ask === b.ask &&
     a.workspaceSelection === b.workspaceSelection
   );
 }

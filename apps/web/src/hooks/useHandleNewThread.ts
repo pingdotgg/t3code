@@ -136,6 +136,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       group?: ThreadGroup;
       /** The draft starts as a captain when sent. An ordinary call opens an ordinary draft. */
       captain?: boolean;
+      /** The draft asks about T3 Code. An ordinary call opens an ordinary draft. */
+      ask?: boolean;
     },
   ): Promise<{ draftId: DraftId; threadId: ThreadId } | null> => {
     const projects = readProjects();
@@ -169,6 +171,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       if (alreadyOpen && options?.captain === undefined) return;
       setDraftThreadContext(draftId, { captain: options?.captain === true });
     };
+    const seedAsk = (draftId: DraftId) =>
+      setDraftThreadContext(draftId, { ask: options?.ask === true });
     const currentRouteTarget = getCurrentRouteTarget();
     const carrySourceShell =
       currentRouteTarget?.kind === "server" ? readThreadShell(currentRouteTarget.threadRef) : null;
@@ -398,6 +402,7 @@ export function createNewThreadHandler(router: AnyRouter) {
         };
         seedPrompt(emptyStoredDraftThread.draftId);
         seedCaptain(emptyStoredDraftThread.draftId, isDraftAlreadyOpen);
+        seedAsk(emptyStoredDraftThread.draftId);
         applyProjectFile?.(emptyStoredDraftThread.draftId);
         const routeTargetAfterWrites = getCurrentRouteTarget();
         if (
@@ -442,6 +447,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       });
       seedPrompt(currentRouteTarget.draftId);
       seedCaptain(currentRouteTarget.draftId, true);
+      seedAsk(currentRouteTarget.draftId);
       return Promise.resolve({
         draftId: currentRouteTarget.draftId,
         threadId: latestActiveDraftThread.threadId,
@@ -476,6 +482,7 @@ export function createNewThreadHandler(router: AnyRouter) {
       }
       seedPrompt(draftId);
       seedCaptain(draftId, false);
+      seedAsk(draftId);
       defaultEnvMode?.applyProjectFile(draftId);
       await router.navigate({
         to: "/draft/$draftId",

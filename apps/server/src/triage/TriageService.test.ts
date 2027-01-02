@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { GitCommandError } from "@t3tools/contracts/git";
+import { isTriagePromptOnly } from "@t3tools/shared/triagePrompt";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -116,7 +117,8 @@ it.effect("still starts triage when the source lookup fails", () =>
 
     const { prompt } = yield* triage.prepare({ client: {} });
 
-    assert.include(prompt, "triage-playbook.md");
+    assert.isTrue(isTriagePromptOnly(prompt.trim()));
+    assert.isFalse(isTriagePromptOnly(prompt + "My agent stopped responding."));
     assert.include(yield* readContext, "Could not resolve host: github.com");
   }).pipe(Effect.provide(TestLayer)),
 );

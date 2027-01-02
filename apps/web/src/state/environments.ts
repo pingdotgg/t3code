@@ -111,6 +111,12 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
   return presentation ? projectEnvironmentPresentation(environmentId, presentation) : null;
 }
 
+export function readEnvironments(): EnvironmentPresentation[] {
+  return [...appAtomRegistry.get(environmentPresentations.presentationsAtom)].map(
+    ([environmentId, presentation]) => projectEnvironmentPresentation(environmentId, presentation),
+  );
+}
+
 export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {

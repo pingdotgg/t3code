@@ -19,6 +19,7 @@ import { useNavigationState } from "@react-navigation/native";
 import { use, type ComponentProps } from "react";
 import { Platform, View } from "react-native";
 import { useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
+import { T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
 import { deriveProjectGroupLabel } from "@t3tools/client-runtime/state/project-grouping";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -34,7 +35,10 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections, type SettingsSearchRow } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { msg, useGT, useMessages } from "gt-react-native";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { openAccount } from "../layout/account-presentation";
+import { useStartHelp } from "../triage/useStartHelp";
+import { useHelpEnvironmentId } from "../triage/useHelpEnvironmentId";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -198,8 +202,14 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
   const query = useWorkspaceTabsSelector((state) => state.tabs.settings.query) ?? "";
   const overflowRows = useOverflowRows();
   const indexSections = useSettingsIndexSections();
+  const helpRows = useHelpRows();
   const sections = filterSettingsSections(
-    [{ rows: overflowRows }, { title: gt`Connections`, rows: props.connections }, ...indexSections],
+    [
+      { rows: overflowRows },
+      { title: gt`Connections`, rows: props.connections },
+      ...indexSections,
+      { title: gt({ context: "settings section, docs and support" })`Help`, rows: helpRows },
+    ],
     query,
     m,
   );
@@ -327,6 +337,53 @@ function useSettingsIndexSections(): SettingsListSection[] {
         page("SettingsAbout", "info.circle", gt`About`),
         page("SettingsArchive", "archivebox", gt`Archive`),
       ],
+    },
+  ];
+}
+
+function useHelpRows(): SettingsListRow[] {
+  const gt = useGT();
+  const startHelp = useStartHelp();
+  const askEnvironmentId = useHelpEnvironmentId(null, "ask");
+  const triageEnvironmentId = useHelpEnvironmentId(null, "triage");
+  const { savedConnectionsById } = useSavedRemoteConnections();
+  const environment =
+    triageEnvironmentId === null
+      ? undefined
+      : savedConnectionsById[triageEnvironmentId]?.environmentLabel;
+  return [
+    {
+      id: "docs",
+      icon: "book",
+      label: gt`Read the docs`,
+      terms: [
+        msg({ context: "settings search keyword" })`documentation`,
+        msg({ context: "settings search keyword" })`support`,
+      ],
+      onPress: () => void tryOpenExternalUrl(T3_CODE_DOCS_URL),
+    },
+    ...(askEnvironmentId === null
+      ? []
+      : [
+          {
+            id: "ask",
+            icon: "questionmark.bubble" as const,
+            label: gt`Ask about T3 Code`,
+            terms: [msg({ context: "settings search keyword" })`support`],
+            onPress: () => void startHelp(askEnvironmentId, "ask"),
+          },
+        ]),
+    {
+      id: "triage",
+      icon: "stethoscope",
+      label: gt`Debug with your agent`,
+      ...(environment === undefined ? {} : { value: gt`On ${{ environment }}` }),
+      terms: [
+        "triage",
+        msg({ context: "settings search keyword" })`report a bug`,
+        msg({ context: "settings search keyword" })`support`,
+      ],
+      onPress: () => void startHelp(triageEnvironmentId, "triage"),
     },
   ];
 }

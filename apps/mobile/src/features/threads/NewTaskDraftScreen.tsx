@@ -1,3 +1,11 @@
+import {
+  MOBILE_ASK_PLACEHOLDER,
+  HELP_DRAFTS,
+  helpDraftTopic,
+  helpSuggestionsFor,
+  MOBILE_HELP_SUGGESTIONS,
+  withHelpSuggestion,
+} from "@t3tools/client-runtime/help-draft";
 import { createWorktreeWhileTyping } from "@t3tools/client-runtime/state/vcs";
 import { parseCaptainCommand } from "@t3tools/shared/composerTrigger";
 import { T, useGT, useMessages, Var } from "gt-react-native";
@@ -207,6 +215,7 @@ export function NewTaskDraftScreen(props: {
   const [creationMetadata] = useState(makeTurnCommandMetadata);
   const projects = useProjects();
   const flow = useNewTaskFlow();
+  const asksAboutT3 = useComposerDraft(flow.draftKey).ask;
   const navigation = useNavigation();
   const isFocused = useIsFocused();
   const goBack = useWorkspaceBackNavigation();
@@ -886,11 +895,25 @@ export function NewTaskDraftScreen(props: {
       sendsToGroup={selectedEnvironmentServerConfig?.settings.threadGroupsEnabled === true}
     />
   );
+  const helpTopic = flow.isScratchDraft ? helpDraftTopic(flow.prompt, asksAboutT3) : null;
+  const help = helpTopic && HELP_DRAFTS[helpTopic];
+  const helpSuggestions =
+    helpTopic &&
+    helpSuggestionsFor(
+      flow.prompt,
+      asksAboutT3,
+      flow.attachments.some((attachment) => attachment.type === "image"),
+    );
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-        <T>What should we work on?</T>
+        {help ? m(help.title) : <T>What should we work on?</T>}
       </Text>
+      {help?.hint && (
+        <Text textRole="footnote" className="text-center text-foreground-muted">
+          {m(help.hint)}
+        </Text>
+      )}
       <View className="flex-row flex-wrap items-center justify-center gap-x-1">
         <ComposerInlineControl
           accessibilityHint={gt`Opens the project picker`}
@@ -903,6 +926,35 @@ export function NewTaskDraftScreen(props: {
         />
         {environmentControl}
       </View>
+      {helpSuggestions && (
+        <View>
+          {MOBILE_HELP_SUGGESTIONS[helpSuggestions].map((suggestion) => {
+            const text = m(suggestion);
+            return (
+              <Pressable
+                key={text}
+                accessibilityRole="button"
+                disabled={isComposerInteractionLocked}
+                className="min-h-11 justify-center active:opacity-65"
+                onPress={() => {
+                  const key = flow.draftKey;
+                  if (!key) return;
+                  const current = getComposerDraftSnapshot(key).text;
+                  if (!helpSuggestionsFor(current, asksAboutT3, false)) return;
+                  const next = withHelpSuggestion(current, text);
+                  changeDraft(next);
+                  requestAnimationFrame(() => {
+                    promptInputRef.current?.focus();
+                    promptInputRef.current?.setSelection({ start: next.length, end: next.length });
+                  });
+                }}
+              >
+                <Text className="text-center text-[15px] text-primary-text">{text}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      )}
       {groupNote}
       {shareUnavailableNotice}
     </View>
@@ -1193,6 +1245,7 @@ export function NewTaskDraftScreen(props: {
           editorRef: promptInputRef,
           sendBlockedReason: setupBlockReason,
           interactionLocked: isComposerInteractionLocked,
+          placeholder: helpTopic === "ask" ? m(MOBILE_ASK_PLACEHOLDER) : undefined,
         }}
         canOperateThread={canOperate}
         selectedThread={thread}

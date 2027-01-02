@@ -1,3 +1,4 @@
+import { helpDraftPreview } from "@t3tools/client-runtime/help-draft";
 import { draftPromptPreview } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { msg } from "gt-react";
@@ -105,7 +106,7 @@ export function composerDraftPreview(
 ): string {
   const terminalLabels = terminalContextDisplayLabels(draft.terminalContexts, resolve);
   return draftPromptPreview(
-    draft.prompt,
+    helpDraftPreview(draft.prompt, resolve),
     (reference) =>
       (reference.kind === "terminal" ? terminalLabels.get(reference.contextId) : undefined) ??
       reference.label,

@@ -1,5 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
+import { T3_CODE_DOCS_URL } from "@t3tools/client-runtime/help";
 import { languageSearchTerms } from "@t3tools/client-runtime/locales";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { msg, type Msg } from "gt-i18n";
 import { useMemo, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
@@ -21,7 +23,8 @@ import {
 } from "../../navigation/splitView.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, cloudAccountLoadedAtom } from "../../state/cloud.ts";
-import { environmentCatalog } from "../../state/environments.ts";
+import { openUrl } from "../../platform/native.ts";
+import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { GroupedRow, GroupedSection, SidebarList } from "../../ui/Grouped.tsx";
@@ -36,6 +39,8 @@ import { NAVIGATION_TAB_ICONS } from "./NavigationTabsScreen.tsx";
 import { selectedSettingsRowId } from "./selectedSettingsRow.ts";
 import { filterSettingsSections } from "./settingsSearch.ts";
 import { openAccount } from "./T3ConnectProfilePage.tsx";
+import { startHelp } from "../triage/useStartHelp.ts";
+import { useHelpEnvironmentId } from "../triage/useHelpEnvironmentId.ts";
 
 type Navigation = StackNavigationProp<SettingsRoutes>;
 
@@ -95,6 +100,9 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly askEnvironmentId: EnvironmentId | null;
+  readonly triageEnvironmentId: EnvironmentId | null;
+  readonly triageEnvironmentLabel: string | null;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -577,6 +585,46 @@ function settingsSections(input: {
         },
       ],
     },
+    {
+      title: m(msg({ context: "settings section, docs and support" })`Help`),
+      rows: [
+        {
+          id: "docs",
+          icon: "book",
+          title: m(msg("Read the docs")),
+          terms: [
+            msg({ context: "settings search keyword" })`documentation`,
+            msg({ context: "settings search keyword" })`support`,
+          ],
+          open: () => openUrl(T3_CODE_DOCS_URL),
+        },
+        ...(input.askEnvironmentId === null
+          ? []
+          : [
+              {
+                id: "ask",
+                icon: "questionmark.bubble",
+                title: m(msg("Ask about T3 Code")),
+                terms: [msg({ context: "settings search keyword" })`support`],
+                open: () => void startHelp(input.askEnvironmentId, "ask"),
+              },
+            ]),
+        {
+          id: "triage",
+          icon: "stethoscope",
+          title: m(msg("Debug with your agent")),
+          ...(input.triageEnvironmentLabel === null
+            ? {}
+            : { detail: m(msg`On ${{ environment: input.triageEnvironmentLabel }}`) }),
+          terms: [
+            "triage",
+            msg({ context: "settings search keyword" })`report a bug`,
+            msg({ context: "settings search keyword" })`support`,
+          ],
+          open: () => void startHelp(input.triageEnvironmentId, "triage"),
+        },
+      ],
+    },
   ];
 }
 
@@ -610,6 +658,15 @@ export function SettingsScreen() {
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
   const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const askEnvironmentId = useHelpEnvironmentId(null, "ask");
+  const triageEnvironmentId = useHelpEnvironmentId(null, "triage");
+  const triageEnvironmentLabel = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) =>
+      triageEnvironmentId === null
+        ? null
+        : (presentations.get(triageEnvironmentId)?.entry.target.label ?? null),
+  );
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -619,6 +676,9 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        askEnvironmentId,
+        triageEnvironmentId,
+        triageEnvironmentLabel,
         m,
       }),
     [
@@ -628,6 +688,9 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      askEnvironmentId,
+      triageEnvironmentId,
+      triageEnvironmentLabel,
       m,
     ],
   );

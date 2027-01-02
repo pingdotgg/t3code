@@ -76,7 +76,7 @@ To work from a [phone or browser](./remote-access.md), keep that computer awake.
 - [Running T3 Code in the background](./background-service.md)
 - [Updates and V1 recovery](./updating.md)
 - [Usage, pricing and limits](./usage.md)
-- [Diagnostics, power and issue triage](./diagnostics.md)
+- [Diagnostics, power and debugging with your agent](./diagnostics.md)
 - [CLI reference (`t3`)](./cli.md)
 - [Privacy, telemetry and crash reports](./telemetry.md)
 - [Managed policy](./managed-policy.md)

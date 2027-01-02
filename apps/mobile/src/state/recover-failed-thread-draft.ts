@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import type { QueuedThreadMessage } from "./thread-outbox-model";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
@@ -27,6 +28,9 @@ export async function recoverFailedThreadDraft(message: QueuedThreadMessage): Pr
     attachments: [],
   });
   if (message.creation?.captain) updateComposerDraftSettings(targetKey, { captain: true });
+  if (withoutAskInstruction(message.text) !== message.text) {
+    updateComposerDraftSettings(targetKey, { ask: true });
+  }
   // Recovery may exceed caps; preserve every file and leave trimming to the editor.
   appendComposerDraftAttachments(targetKey, attachmentsMissingFrom(targetKey, source.attachments), {
     restore: true,

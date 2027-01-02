@@ -1,3 +1,4 @@
+import { withoutAskInstruction } from "@t3tools/shared/askPrompt";
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { isAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerContextReferences";
@@ -216,7 +217,9 @@ const make = Effect.gen(function* () {
           message === undefined
             ? { message: "", attachments: [] }
             : {
-                message: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
+                message: isAttachmentOnlyBootstrapPrompt(message.text)
+                  ? ""
+                  : withoutAskInstruction(message.text),
                 attachments: message.attachments,
               };
         if (message !== undefined) referencedTitles = yield* referencedThreadTitles(message);
