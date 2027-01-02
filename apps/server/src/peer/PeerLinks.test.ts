@@ -423,6 +423,37 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+// Live: the retry's own delay is what is under test, and no clock step can tell when it starts.
+it.live("a peer that fails fast keeps its retry on the next repeated listing", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveB(box);
+      // B's address while B restarts: the first three descriptor requests fail at once.
+      const requests = yield* Ref.make(0);
+      const front = yield* serveRaw((request) =>
+        Effect.gen(function* () {
+          if ((yield* Ref.updateAndGet(requests, (count) => count + 1)) <= 3) {
+            return HttpServerResponse.empty({ status: 503 });
+          }
+          const response = yield* HttpClient.get(`${b.url}${request.url}`);
+          return HttpServerResponse.text(yield* response.text, {
+            contentType: "application/json",
+          });
+        }).pipe(Effect.provide(FetchHttpClient.layer), Effect.orDie),
+      );
+      const a = yield* makeA(laptop);
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.links.link({ url: b.url, pairingCode: pairing.credential, access: "auto" });
+      yield* a.sql`UPDATE peer_environment_links SET urls_json = ${JSON.stringify([front])}`;
+
+      expect((yield* a.links.listBriefly).map((link) => link.status)).toEqual(["unreachable"]);
+      expect(yield* Ref.get(requests)).toBe(2);
+      // The next listing's first try fails too; its retry, 500 ms later, is answered.
+      expect((yield* a.links.listBriefly).map((link) => link.status)).toEqual(["reachable"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 /** The served peer's address under a host name that is not this machine's own `localhost`. */
 const byHostName = (peer: ServedPeer) => peer.url.replace("127.0.0.1", "localhost.");
 

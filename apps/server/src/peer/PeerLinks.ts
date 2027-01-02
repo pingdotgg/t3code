@@ -806,24 +806,31 @@ const make = Effect.gen(function* () {
       ),
     ).pipe(Effect.timeoutOption(LIST_PROBE_TIMEOUT), Effect.orElseSucceed(Option.none));
 
-  /** `listProbe`, remembering whether it was answered. */
+  /**
+   * `listProbe`, remembering a full wait that nothing answered. A failure that came sooner is
+   * not remembered: it held no listing up, and the next try may be the one that gets through.
+   */
   const listProbeNoted = (link: PeerLink) =>
-    listProbe(link).pipe(
-      Effect.tap((answered) =>
-        Effect.sync(() => {
-          if (Option.isSome(answered)) {
-            silentSince.delete(link.environmentId);
-            return;
-          }
-          const now = clock.currentTimeMillisUnsafe();
-          // Dropped here, where a probe has just failed, so unlinked peers do not pile up.
-          for (const [environmentId, since] of silentSince) {
-            if (now - since >= memoryMillis) silentSince.delete(environmentId);
-          }
-          silentSince.set(link.environmentId, now);
-        }),
-      ),
-    );
+    Effect.suspend(() => {
+      const started = clock.currentTimeMillisUnsafe();
+      return listProbe(link).pipe(
+        Effect.tap((answered) =>
+          Effect.sync(() => {
+            if (Option.isSome(answered)) {
+              silentSince.delete(link.environmentId);
+              return;
+            }
+            const now = clock.currentTimeMillisUnsafe();
+            if (now - started < Duration.toMillis(LIST_PROBE_TIMEOUT)) return;
+            // Dropped here, where a probe has just timed out, so unlinked peers do not pile up.
+            for (const [environmentId, since] of silentSince) {
+              if (now - since >= memoryMillis) silentSince.delete(environmentId);
+            }
+            silentSince.set(link.environmentId, now);
+          }),
+        ),
+      );
+    });
 
   const listProbeBriefly = Effect.fn("PeerLinks.listProbeBriefly")(function* (link: PeerLink) {
     const since = silentSince.get(link.environmentId);
