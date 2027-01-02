@@ -1950,6 +1950,42 @@ it("folds a large paste after a trailing code block while unfocused", async () =
   await expect.element(editor.getByText("pasted-text.txt")).toBeVisible();
 });
 
+it("focuses a thread pop-out's composer after folding a paste at a code block end", async () => {
+  const thread = threadWithHistory("paste-fold-code-block-popout", 1);
+  const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+  using _environment = installFakeEnvironment([thread]);
+  using _uploads = acceptAttachmentUploads();
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  useComposerDraftStore.getState().setPrompt(threadRef, "```ts\nconst a = 1;\n```");
+
+  expect(await openThreadPopout(threadRef, () => import("./threadPopoutChat"))).toBe(true);
+  const popoutWindow = threadPopoutWindow(threadRef)!;
+  const popout = popoutWindow.document;
+  const editor = await vi.waitFor(() => {
+    const element = popout.querySelector<HTMLElement>('[data-testid="composer-editor"]');
+    expect(element?.querySelector("pre")?.textContent).toBe("const a = 1;");
+    return element!;
+  });
+  editor.blur();
+  // A hidden main window sends no frames, while the pop-out the user sees still does.
+  const raf = vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+  try {
+    const PopoutClipboardEvent = (popoutWindow as typeof window).ClipboardEvent;
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "retrying build job\n".repeat(2_000));
+    popout.body.dispatchEvent(
+      new PopoutClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
+    );
+  } finally {
+    raf.mockRestore();
+  }
+  await vi.waitFor(() => expect(editor.textContent).toContain("pasted-text.txt"));
+  await new Promise<void>((resolve) => popoutWindow.requestAnimationFrame(() => resolve()));
+  expect(popout.activeElement?.getAttribute("contenteditable")).toBe("true");
+  expect(editor.querySelector("pre")?.textContent).toBe("const a = 1;");
+});
+
 it("keeps a copied file and comment after a trailing code block when pasting unfocused", async () => {
   const thread = threadWithHistory("paste-context-code-block", 1);
   using _environment = installFakeEnvironment([thread]);

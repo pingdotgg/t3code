@@ -2403,7 +2403,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       isLiteralPendingAnswer ? null : detectComposerTrigger(next.text, nextExpandedCursor),
     );
     if (options?.focusEditorAfterReplace !== false) {
-      window.requestAnimationFrame(() => {
+      // A hidden main window sends no frames; the composer's own window schedules the focus.
+      view.requestAnimationFrame(() => {
         if (promptRef.current !== next.text) return;
         composerEditorRef.current?.focusAt(nextCursor);
       });
