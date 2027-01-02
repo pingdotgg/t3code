@@ -82,3 +82,22 @@ export function availableCloudEnvironmentPresentation(
     summary: resolve(msg("Not on this device")),
   };
 }
+
+export type CloudEnvironmentDiscoveryState = "rows" | "loading" | "error" | "offline" | "empty";
+
+/**
+ * Offline discovery carries no error, so without its own state it reads as an empty account.
+ * A real error outranks offline so its message and trace ID stay visible.
+ */
+export function cloudEnvironmentDiscoveryState(input: {
+  readonly hasRows: boolean;
+  readonly refreshing: boolean;
+  readonly offline: boolean;
+  readonly hasError: boolean;
+}): CloudEnvironmentDiscoveryState {
+  if (input.hasRows) return "rows";
+  if (input.refreshing) return "loading";
+  if (input.hasError) return "error";
+  if (input.offline) return "offline";
+  return "empty";
+}

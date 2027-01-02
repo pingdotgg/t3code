@@ -40,6 +40,8 @@ export const WrappedHistory = Schema.Struct({
       f: WrappedFamily,
       m: Schema.optionalKey(WrappedIndex),
       phone: Schema.optionalKey(Schema.Literal(1)),
+      /** An answer or approval feedback whose device is unknown. */
+      serverReply: Schema.optionalKey(Schema.Literal(1)),
       /** Set for answers to agents and slash commands, which only count in comparisons. */
       untyped: Schema.optionalKey(Schema.Literal(1)),
     }),
@@ -108,6 +110,8 @@ export const WrappedHistory = Schema.Struct({
   namesRetired: Schema.optionalKey(Schema.Literal(1)),
   /** Set since prompts that open with a file path count. A saved year without it is read again. */
   countsPaths: Schema.optionalKey(Schema.Literal(1)),
+  /** Set since `serverReply` is sent. A saved year without it is read again. */
+  marksServerReplies: Schema.optionalKey(Schema.Literal(1)),
 });
 export type WrappedHistory = typeof WrappedHistory.Type;
 
