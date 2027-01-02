@@ -176,6 +176,7 @@ const appRefs = NewThreadMessage.LoadedRefs({
     ref("feature", { worktreePath: "/worktrees/feature" }),
   ],
   nextCursor: null,
+  totalCount: null,
 });
 
 /** The project checkout's git status: on `refName`, or a plain folder. */
@@ -448,6 +449,7 @@ describe("NewThreadView", () => {
               query: "",
               refs: [ref("feature")],
               nextCursor: null,
+              totalCount: null,
             }),
           )
           .subscription(
@@ -908,6 +910,7 @@ describe("NewThreadView", () => {
           query: "",
           refs: [ref("main", { current: true, isDefault: true })],
           nextCursor: 1,
+          totalCount: 5,
         }),
       );
       s.send(NewThreadMessage.ReachedRefsEnd()).expectExact(
@@ -917,7 +920,11 @@ describe("NewThreadView", () => {
       // The end showing again while the page loads asks for nothing more.
       s.keepPending(LoadMoreDraftRefs).send(NewThreadMessage.ReachedRefsEnd());
       assert.strictEqual(s.pending.length, 1);
-      s.resolve(LoadMoreDraftRefs, { refs: [ref("feature"), ref("fix")], nextCursor: null });
+      s.resolve(LoadMoreDraftRefs, {
+        refs: [ref("feature"), ref("fix")],
+        nextCursor: null,
+        totalCount: 3,
+      });
       assert.deepStrictEqual(
         s.model.refs.map((entry) => entry.name),
         ["main", "feature", "fix"],
@@ -942,6 +949,7 @@ describe("NewThreadView", () => {
           query: "",
           refs: [ref("main", { current: true, isDefault: true })],
           nextCursor: 1,
+          totalCount: 5,
         }),
       );
       assert.deepStrictEqual(s.model.refs, []);
@@ -951,6 +959,7 @@ describe("NewThreadView", () => {
           query: "feature-login",
           refs: [ref("feature-login")],
           nextCursor: 1,
+          totalCount: 5,
         }),
       );
       assert.deepStrictEqual(
@@ -960,7 +969,11 @@ describe("NewThreadView", () => {
       s.send(NewThreadMessage.ReachedRefsEnd()).expectExact(
         LoadMoreDraftRefs.make({ cwd: "/workspace/app", cursor: 1, query: "feature-login" }),
       );
-      s.resolve(LoadMoreDraftRefs, { refs: [ref("feature-login-2")], nextCursor: null });
+      s.resolve(LoadMoreDraftRefs, {
+        refs: [ref("feature-login-2")],
+        nextCursor: null,
+        totalCount: 2,
+      });
       assert.deepStrictEqual(
         s.model.refs.map((entry) => entry.name),
         ["feature-login", "feature-login-2"],
@@ -1178,6 +1191,7 @@ describe("NewThreadView", () => {
             query: "",
             refs: [ref("feature", { current: true }), ref("main", { isDefault: true })],
             nextCursor: null,
+            totalCount: null,
           }),
         ).subscription(heldSend, NewThreadMessage.LoadedHeldSendMachine());
         assert.isNull(s.model.heldSend);

@@ -46,6 +46,7 @@ import type { T3ProjectFile } from "@t3tools/contracts/t3ProjectFile";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -389,6 +390,10 @@ export const NewThreadModel = Schema.Struct({
   refsCwd: Schema.NullOr(Schema.String),
   /** Where the branch list's next page starts; null once every ref is listed. */
   refsNextCursor: Schema.NullOr(Schema.Number),
+  /** How many refs the search finds in all, for apps/web's "Showing N of M refs". */
+  refsTotal: Schema.NullOr(Schema.Number),
+  /** A page of the branch list failed; it is asked again until it loads, as apps/web's. */
+  refsFailed: Schema.Boolean,
   /** The search the server found `refs` by, as apps/web's paginated branch list. */
   refsQuery: Schema.optional(Schema.String),
   refsLoadingMore: Schema.Boolean,
@@ -521,7 +526,12 @@ export const NewThreadMessage = UiSchema.TaggedEnum({
     query: Schema.String,
     refs: Schema.Array(ComposerApi.DraftRef),
     nextCursor: Schema.NullOr(Schema.Number),
+    totalCount: Schema.NullOr(Schema.Number),
   },
+  /** The branch list's first page failed; it is asked again shortly. */
+  FailedRefs: { cwd: Schema.String, query: Schema.String },
+  /** apps/web's readInitialBranchRefs: a held first send stops waiting for the refs after 5 s. */
+  GaveUpInitialRefs: { cwd: Schema.String },
   /** The branch list scrolled to its end. */
   ReachedRefsEnd: {},
   LoadedMoreRefs: {
@@ -1435,6 +1445,8 @@ const retarget = (model: NewThreadModel, project: ScopedProjectRef) => ({
   refs: [],
   refsCwd: null,
   refsNextCursor: null,
+  refsTotal: null,
+  refsFailed: false,
   selectedBranch: null,
   picker: "none" as const,
   projectQuery: "",
@@ -2054,6 +2066,60 @@ const refsQueryOf = (model: NewThreadModel) =>
 const listedRefsOf = (model: NewThreadModel, project: ProjectItem | undefined) =>
   project !== undefined && model.refsCwd === project.workspaceRoot ? model.refs : null;
 
+/** apps/web's retry of a failed ref page: from 1 s, doubling, at most 30 s apart. */
+const nextRefsRetry = (delay: Duration.Duration | null) =>
+  delay === null
+    ? Duration.seconds(1)
+    : Duration.min(Duration.times(delay, 2), Duration.seconds(30));
+
+/**
+ * The checkout's first page of refs. A failed read says so and asks again, as apps/web's shared
+ * ref list does while it is shown.
+ */
+const refsStream = (
+  cwd: string,
+  query: string,
+  retryIn: Duration.Duration | null,
+): Stream.Stream<NewThreadMessage, never, ComposerApi.ComposerApi | T3Server.T3Server> =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      if (retryIn !== null) yield* Effect.sleep(retryIn);
+      const page = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
+        api.listDraftRefPage(cwd, 0, query),
+      );
+      if (page === null) {
+        return Stream.concat(
+          Stream.succeed(NewThreadMessage.FailedRefs({ cwd, query })),
+          refsStream(cwd, query, nextRefsRetry(retryIn)),
+        );
+      }
+      // A search finds its refs on the server, as apps/web's; an empty result is no match.
+      if (page.refs.length > 0 || query !== "")
+        return Stream.succeed(
+          NewThreadMessage.LoadedRefs({
+            cwd,
+            query,
+            refs: [...page.refs],
+            nextCursor: page.nextCursor,
+            totalCount: page.totalCount,
+          }),
+        );
+      // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
+      const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
+        server.listVcsRefs(cwd),
+      ).pipe(Effect.orElseSucceed(() => []));
+      return Stream.succeed(
+        NewThreadMessage.LoadedRefs({
+          cwd,
+          query,
+          refs: plain.map((ref) => ({ ...ref, isDefault: false, worktreePath: null })),
+          nextCursor: null,
+          totalCount: null,
+        }),
+      );
+    }),
+  );
+
 /** The base a New worktree with no pick starts from, once the refs are listed. */
 const defaultWorktreeBaseOf = (model: NewThreadModel, project: ProjectItem | undefined) => {
   const refs = listedRefsOf(model, project);
@@ -2549,6 +2615,8 @@ export const NewThreadViewNoDeps = Html.component({
       refs: [],
       refsCwd: null,
       refsNextCursor: null,
+      refsTotal: null,
+      refsFailed: false,
       refsLoadingMore: false,
       selectedBranch: session.selectedBranch,
       branchQuery: "",
@@ -3059,7 +3127,7 @@ export const NewThreadViewNoDeps = Html.component({
       }),
     HandledComposerRequest: ($, { seq }) =>
       $.model.composerRequest?.seq === seq ? $.evolve({ composerRequest: null }) : $.model,
-    LoadedRefs: ($, { cwd, query, refs, nextCursor }) =>
+    LoadedRefs: ($, { cwd, query, refs, nextCursor, totalCount }) =>
       cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot &&
       query === refsQueryOf($.model)
         ? $.evolve({
@@ -3067,9 +3135,29 @@ export const NewThreadViewNoDeps = Html.component({
             refsCwd: cwd,
             refsQuery: query,
             refsNextCursor: nextCursor,
+            refsTotal: totalCount,
+            refsFailed: false,
             refsLoadingMore: false,
           })
         : $.model,
+    FailedRefs: ($, { cwd, query }) =>
+      cwd === projectOf($.model, $.props, environmentFactsOf($.queries))?.workspaceRoot &&
+      query === refsQueryOf($.model)
+        ? $.evolve({ refsFailed: true })
+        : $.model,
+    // A failed lookup cannot name a base; the send goes on without one, as apps/web's.
+    GaveUpInitialRefs: ($, { cwd }) => {
+      const project = projectOf($.model, $.props, environmentFactsOf($.queries));
+      return cwd === project?.workspaceRoot && listedRefsOf($.model, project) === null
+        ? $.evolve({
+            refs: [],
+            refsCwd: cwd,
+            refsQuery: refsQueryOf($.model),
+            refsNextCursor: null,
+            refsTotal: null,
+          })
+        : $.model;
+    },
     // apps/web BranchPicker's onEndReached: the next page of the checkout's refs.
     ReachedRefsEnd: ($) => {
       const cwd = $.model.refsCwd;
@@ -3084,12 +3172,14 @@ export const NewThreadViewNoDeps = Html.component({
     },
     LoadedMoreRefs: ($, { cwd, query, page }) => {
       if (cwd !== $.model.refsCwd || query !== ($.model.refsQuery ?? "")) return $.model;
-      // A failed page leaves the rest unlisted; scrolling back to the end asks again.
-      if (page === null) return $.evolve({ refsLoadingMore: false });
+      // A failed page leaves the rest unlisted, and says so; scrolling back to the end asks again.
+      if (page === null) return $.evolve({ refsLoadingMore: false, refsFailed: true });
       const listed = new Set($.model.refs.map((ref) => ref.name));
       return $.evolve({
         refs: [...$.model.refs, ...page.refs.filter((ref) => !listed.has(ref.name))],
         refsNextCursor: page.nextCursor,
+        refsTotal: page.totalCount,
+        refsFailed: false,
         refsLoadingMore: false,
       });
     },
@@ -3306,6 +3396,8 @@ export const NewThreadViewNoDeps = Html.component({
         refs: [],
         refsCwd: null,
         refsNextCursor: null,
+        refsTotal: null,
+        refsFailed: false,
         selectedBranch: null,
         previousWorktree: null,
         worktreePath: null,
@@ -3578,32 +3670,18 @@ export const NewThreadViewNoDeps = Html.component({
         Subscription.make(
           "refs",
           [project.workspaceRoot, model.picker === "branch", refsQueryOf(model)],
-          ([cwd, , query]) =>
-            Stream.fromEffect(
-              Effect.gen(function* () {
-                const page = yield* Effect.flatMap(ComposerApi.ComposerApi, (api) =>
-                  api.listDraftRefPage(cwd, 0, query),
-                );
-                // A search finds its refs on the server, as apps/web's; an empty result is no match.
-                if (page !== null && (page.refs.length > 0 || query !== ""))
-                  return NewThreadMessage.LoadedRefs({
-                    cwd,
-                    query,
-                    refs: [...page.refs],
-                    nextCursor: page.nextCursor,
-                  });
-                // Not a repository, or a host whose ComposerApi lists none (play tests): plain refs.
-                const plain = yield* Effect.flatMap(Effect.service(T3Server.T3Server), (server) =>
-                  server.listVcsRefs(cwd),
-                ).pipe(Effect.orElseSucceed(() => []));
-                return NewThreadMessage.LoadedRefs({
-                  cwd,
-                  query,
-                  refs: plain.map((ref) => ({ ...ref, isDefault: false, worktreePath: null })),
-                  nextCursor: null,
-                });
-              }),
-            ),
+          ([cwd, , query]) => refsStream(cwd, query, null),
+        ),
+      // apps/web's readInitialBranchRefs: a first send waits out a failed lookup for 5 s at most.
+      held !== null &&
+        held.moving &&
+        project !== undefined &&
+        needsDefaultBase &&
+        listedRefsOf(model, project) === null &&
+        Subscription.make("initial-refs-wait", project.workspaceRoot, (cwd) =>
+          Stream.fromEffect(
+            Effect.as(Effect.sleep("5 seconds"), NewThreadMessage.GaveUpInitialRefs({ cwd })),
+          ),
         ),
       // This device's last choice of the project's repositories and base branch.
       project !== undefined &&
@@ -3776,6 +3854,16 @@ export const NewThreadViewNoDeps = Html.component({
     const branchQuery = model.branchQuery.trim();
     const sanitizedBranchQuery = sanitizeNewRefName(branchQuery);
     const refsLoading = project !== undefined && listedRefsOf(model, project) === null;
+    const refsTotal = model.refsTotal;
+    const refsStatus = model.refsLoadingMore
+      ? m(msg("Loading more refs..."))
+      : model.refsFailed
+        ? m(msg("Could not load refs."))
+        : !refsLoading && model.refsNextCursor !== null && refsTotal !== null
+          ? m(
+              msg`${plural({ total: refsTotal }, { one: part`Showing ${{ shown: model.refs.length }} of ${{ total: refsTotal }} refs`, other: part`Showing ${{ shown: model.refs.length }} of ${{ total: refsTotal }} refs` })}`,
+            )
+          : null;
     const branchMatches =
       branchQuery.length === 0
         ? model.refs
@@ -4830,11 +4918,12 @@ export const NewThreadViewNoDeps = Html.component({
                         ObserveRefsEnd({}).pipe(Mount.map(() => NewThreadMessage.ReachedRefsEnd())),
                       ),
                 ),
-              model.refsLoadingMore &&
+              // apps/web's branch picker status: loading more, a failed page, or how many show.
+              refsStatus !== null &&
                 h.div
                   .attr("role", "status")
                   .class("px-3 pb-2 text-xs text-muted-foreground")
-                  .children(m(msg("Loading more refs..."))),
+                  .children(refsStatus),
               startsNewWorktree &&
                 h.label
                   .class(
