@@ -284,15 +284,48 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
         skills.map(({ name }) => name),
       );
 
+      // What a launch writes: T3's manifest, inherited by the profile's skills.json.
+      const manifest = path.join(profileConfig, "t3-agents-skills.json");
+      yield* fileSystem.writeFileString(
+        manifest,
+        JSON.stringify({ entries: [{ path: homeAgents, exclude: ["excluded"] }] }),
+      );
       yield* fileSystem.writeFileString(
         path.join(profileConfig, "skills.json"),
-        JSON.stringify({ entries: [{ path: homeAgents, exclude: ["excluded"] }] }),
+        JSON.stringify({ inherits: [{ path: manifest }] }),
       );
       assert.deepEqual(yield* names, ["kept"]);
 
       // A skills.json the user keeps in the profile: T3 adds no reference, so agy loads none.
       yield* fileSystem.writeFileString(path.join(profileConfig, "skills.json"), "{}");
       assert.deepEqual(yield* names, []);
+    }),
+  );
+
+  it.effect("leaves ~/.agents/skills to the filter of the user's own skills.json", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const input = yield* makeWorkspace();
+      const homeAgents = path.join(input.userHome, ".agents", "skills");
+      yield* writeSkill(path.join(homeAgents, "keepme"), "---\nname: keepme\n---\n");
+      yield* writeSkill(path.join(homeAgents, "skipme"), "---\nname: skipme\n---\n");
+      const userConfig = path.join(input.userHome, ".gemini", "config");
+      yield* fileSystem.makeDirectory(userConfig, { recursive: true });
+      const inherited = path.join(input.userHome, "inherited.json");
+      yield* fileSystem.writeFileString(
+        inherited,
+        JSON.stringify({ entries: [{ path: homeAgents, exclude: ["skipme"] }] }),
+      );
+      yield* fileSystem.writeFileString(
+        path.join(userConfig, "skills.json"),
+        JSON.stringify({ inherits: [{ path: inherited }] }),
+      );
+
+      assert.deepEqual(
+        (yield* discoverAntigravitySkills(input)).map(({ name }) => name),
+        ["keepme"],
+      );
     }),
   );
 
@@ -321,9 +354,14 @@ it.layer(NodeServices.layer)("discoverAntigravitySkills", (it) => {
       yield* fileSystem.makeDirectory(path.join(input.profileDirectory, "config"), {
         recursive: true,
       });
+      const manifest = path.join(input.profileDirectory, "config", "t3-agents-skills.json");
+      yield* fileSystem.writeFileString(
+        manifest,
+        JSON.stringify({ entries: [{ path: homeAgents }] }),
+      );
       yield* fileSystem.writeFileString(
         path.join(input.profileDirectory, "config", "skills.json"),
-        `${JSON.stringify({ entries: [{ path: homeAgents }] })}\n`,
+        JSON.stringify({ inherits: [{ path: manifest }] }),
       );
       assert.deepEqual(yield* names, expected);
     }),

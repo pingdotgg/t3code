@@ -22,6 +22,7 @@ import * as AcpErrors from "effect-acp/errors";
 import { collectUint8StreamText } from "@t3tools/provider-core/server/collectStreamText";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
+  antigravityHomeAgentsSkillsConfig,
   antigravityHomeAgentsSkillsDirectory,
   antigravityUserSkillDirectories,
   findShadowedAntigravityHomeAgentsSkills,
@@ -393,24 +394,30 @@ const ProfileSkillsConfigPath = Schema.Struct({ path: Schema.String });
 const ProfileSkillsConfigJson = Schema.fromJsonString(
   Schema.Struct({
     inherits: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
-    entries: Schema.optional(
-      Schema.Array(
-        Schema.Struct({
-          path: Schema.String,
-          exclude: Schema.optional(Schema.Array(Schema.String)),
-        }),
-      ),
-    ),
+    entries: Schema.optional(Schema.Array(ProfileSkillsConfigPath)),
   }),
 );
 const decodeProfileSkillsConfig = Schema.decodeUnknownOption(ProfileSkillsConfigJson);
 const encodeProfileSkillsConfig = Schema.encodeSync(ProfileSkillsConfigJson);
+// agy reads ~/.agents/skills only next to ~/.gemini. T3's entry for it excludes folders, so it has
+// a manifest of its own that skills.json inherits: a skills.json with such an entry is the user's.
+const encodeHomeAgentsSkillsConfig = Schema.encodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      entries: Schema.Tuple([
+        Schema.Struct({
+          path: Schema.String,
+          exclude: Schema.optional(Schema.Array(Schema.String)),
+        }),
+      ]),
+    }),
+  ),
+);
 
 /**
  * agy counts each skill's configured path against its skill-list budget, so linking ~/.gemini's
  * skill folders under the long profile path evicts skills. agy also denies reads through links
  * that leave --gemini-dir. Referencing the global paths in skills.json avoids both problems.
- * ~/.agents/skills is referenced the same way because agy reads it only next to ~/.gemini.
  */
 const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConfig")(
   function* (input: {
@@ -427,6 +434,7 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
     const userGemini = path.join(input.userHome, ".gemini");
     const userSkillDirectories = antigravityUserSkillDirectories(path, userGemini);
     const homeAgentsSkills = antigravityHomeAgentsSkillsDirectory(path, input.userHome);
+    const homeAgentsJson = antigravityHomeAgentsSkillsConfig(path, input.profileDirectory);
     const userSkillsJson = path.join(userGemini, "config", "skills.json");
     const profileSkillsJson = path.join(input.profileDirectory, "config", "skills.json");
     const isType = (target: string, type: FileSystem.File.Type) =>
@@ -452,25 +460,27 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
             Effect.map((text): string | undefined => text),
             Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
           );
+      const references =
+        current === undefined
+          ? undefined
+          : Option.getOrUndefined(decodeProfileSkillsConfig(current));
       if (current !== undefined && current !== "") {
-        const references = Option.getOrUndefined(decodeProfileSkillsConfig(current));
+        const inheritPaths = references?.inherits?.map((inherited) => inherited.path);
+        // Inherits must be the user's skills.json and T3's ~/.agents/skills manifest, in our order.
         const hasInherits =
-          references?.inherits !== undefined &&
-          references.inherits.length === 1 &&
-          references.inherits[0]?.path === userSkillsJson;
+          inheritPaths !== undefined &&
+          inheritPaths.length > 0 &&
+          inheritPaths.join("\0") ===
+            [userSkillsJson, homeAgentsJson]
+              .filter((config) => inheritPaths.includes(config))
+              .join("\0");
         const entryPaths = references?.entries?.map((entry) => entry.path);
-        // Entries must be our global roots in our order, with no extras or duplicates, and only
-        // the ~/.agents/skills entry excludes folders.
+        // Entries must be our global roots in our order, with no extras or duplicates.
         const hasEntries =
           entryPaths !== undefined &&
           entryPaths.length > 0 &&
           entryPaths.join("\0") ===
-            [...userSkillDirectories, homeAgentsSkills]
-              .filter((directory) => entryPaths.includes(directory))
-              .join("\0") &&
-          references?.entries?.every(
-            (entry) => entry.exclude === undefined || entry.path === homeAgentsSkills,
-          ) === true;
+            userSkillDirectories.filter((directory) => entryPaths.includes(directory)).join("\0");
         // Decoding drops unknown keys such as include_only, so only an exact re-encode is ours.
         const isGenerated =
           references !== undefined &&
@@ -491,26 +501,34 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         }
       }
 
-      const entries: Array<{ readonly path: string; readonly exclude?: ReadonlyArray<string> }> =
-        [];
+      const entries: Array<{ readonly path: string }> = [];
       for (const directory of userSkillDirectories) {
         if (yield* isType(directory, "Directory")) entries.push({ path: directory });
       }
-      if (yield* isType(homeAgentsSkills, "Directory")) {
-        // Without the exclusions a ~/.agents/skills copy could replace a skill the session has
-        // today, so a failed scan leaves the folder out.
-        const exclude = yield* findShadowedAntigravityHomeAgentsSkills(input).pipe(
-          Effect.catch((error) =>
-            Effect.logWarning("Antigravity skills in ~/.agents/skills are not referenced.", {
-              error,
-            }).pipe(Effect.as(undefined)),
-          ),
-        );
-        if (exclude !== undefined) {
-          entries.push({ path: homeAgentsSkills, ...(exclude.length > 0 ? { exclude } : {}) });
-        }
-      }
       const inherits = (yield* isType(userSkillsJson, "File")) ? [{ path: userSkillsJson }] : [];
+      // Without the exclusions a ~/.agents/skills copy could replace a skill the session has
+      // today, so a failed scan leaves the folder out. So does the user's own reference to it.
+      const exclude = (yield* isType(homeAgentsSkills, "Directory"))
+        ? yield* findShadowedAntigravityHomeAgentsSkills(input).pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Antigravity skills in ~/.agents/skills are not referenced.", {
+                error,
+              }).pipe(Effect.as(undefined)),
+            ),
+          )
+        : undefined;
+      if (exclude !== undefined) {
+        const manifest = `${encodeHomeAgentsSkillsConfig({
+          entries: [{ path: homeAgentsSkills, ...(exclude.length > 0 ? { exclude } : {}) }],
+        })}\n`;
+        const written = yield* fs
+          .readFileString(homeAgentsJson)
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (written !== manifest) {
+          yield* writeFileStringAtomically({ filePath: homeAgentsJson, contents: manifest });
+        }
+        inherits.push({ path: homeAgentsJson });
+      }
       const desired =
         entries.length === 0 && inherits.length === 0
           ? undefined
@@ -539,6 +557,12 @@ const syncAntigravityUserSkillsConfig = Effect.fn("syncAntigravityUserSkillsConf
         );
       } else if (current !== desired) {
         yield* writeFileStringAtomically({ filePath: profileSkillsJson, contents: desired });
+      }
+      if (
+        exclude === undefined &&
+        references?.inherits?.some((inherited) => inherited.path === homeAgentsJson)
+      ) {
+        yield* fs.remove(homeAgentsJson, { force: true });
       }
       return "synced" as const;
     }).pipe(

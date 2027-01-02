@@ -43,6 +43,10 @@ export function antigravityUserSkillDirectories(
 export const antigravityHomeAgentsSkillsDirectory = (path: Path.Path, userHome: string) =>
   path.join(userHome, ".agents", "skills");
 
+/** T3's own manifest for ~/.agents/skills, inherited by the profile's generated skills.json. */
+export const antigravityHomeAgentsSkillsConfig = (path: Path.Path, profileDirectory: string) =>
+  path.join(profileDirectory, "config", "t3-agents-skills.json");
+
 /** Scope of the skills agy bundles. agy activates only some of them, and lists those as commands. */
 export const ANTIGRAVITY_BUILTIN_SKILL_SCOPE = "system";
 
@@ -305,13 +309,16 @@ const newScanBudget = (): ScanBudget => ({
   remainingEntries: MAX_SCAN_ENTRIES,
 });
 
-/** Without a `cwd`, reads only the user's own skills, to find the ~/.agents/skills folders they shadow. */
+/**
+ * Without a `cwd`, reads only the user's own skills, to find the ~/.agents/skills folders they
+ * shadow: undefined when the user's skills.json references that folder itself.
+ */
 const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
   input: AntigravitySkillSources & { readonly cwd: string | undefined },
 ): Effect.fn.Return<
   {
     readonly skills: ReadonlyArray<ServerProviderSkill>;
-    readonly shadowedHomeAgentsFolders: ReadonlyArray<string>;
+    readonly shadowedHomeAgentsFolders: ReadonlyArray<string> | undefined;
   },
   AntigravitySkillsProbeError,
   FileSystem.FileSystem | Path.Path
@@ -321,6 +328,9 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
   const { cwd } = input;
   const homeAgentsSkills = path.resolve(antigravityHomeAgentsSkillsDirectory(path, input.userHome));
   const profileSkillsConfig = path.resolve(input.profileDirectory, "config", "skills.json");
+  const homeAgentsConfig = path.resolve(
+    antigravityHomeAgentsSkillsConfig(path, input.profileDirectory),
+  );
   const [configSkills, cliSkills] = antigravityUserSkillDirectories(
     path,
     path.join(input.userHome, ".gemini"),
@@ -358,9 +368,11 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
         ];
   let budget = newScanBudget();
   const skillsByName = new Map<string, ServerProviderSkill>();
-  // T3's ~/.agents/skills entry in the profile's skills.json, scanned after the plugins. Undefined
-  // when the profile has a skills.json without one: agy then loads nothing from that folder.
+  // T3's ~/.agents/skills entry, scanned after the plugins. Undefined when the profile has a
+  // skills.json that does not inherit T3's manifest: agy then loads nothing through it.
   let homeAgentsFilter: SkillEntryFilter | undefined = EMPTY_SKILL_FILTER;
+  // The user's own reference and its filters decide what loads from the folder; T3 adds nothing.
+  let userReferencesHomeAgents = false;
   let shadowedHomeAgentsFolders: Array<string> | undefined;
   // The profile's skills.json references the global roots again; names are first-wins, so rescanning
   // a directory already scanned unfiltered adds nothing and only spends the budget.
@@ -480,11 +492,12 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
       resolvedConfigPath,
     );
     if (configInfo?.type !== "File") return;
-    // T3 writes this file at launch, so it has its own allowance: a launch must not take bytes
-    // from the user's skills.
-    const isProfileConfig = resolvedConfigPath === profileSkillsConfig;
-    if (isProfileConfig) homeAgentsFilter = undefined;
-    const byteLimit = isProfileConfig
+    // T3 writes these files at launch, so each has its own allowance: a launch must not take
+    // bytes from the user's skills.
+    const isHomeAgentsConfig = resolvedConfigPath === homeAgentsConfig;
+    const isGeneratedConfig = isHomeAgentsConfig || resolvedConfigPath === profileSkillsConfig;
+    if (resolvedConfigPath === profileSkillsConfig) homeAgentsFilter = undefined;
+    const byteLimit = isGeneratedConfig
       ? MAX_SKILL_BYTES
       : Math.min(MAX_SKILL_BYTES, budget.remainingBytes);
     if (configInfo.size > BigInt(byteLimit)) {
@@ -498,7 +511,7 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
       resolvedConfigPath,
     );
     if (raw === undefined) return;
-    if (!isProfileConfig) budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
+    if (!isGeneratedConfig) budget.remainingBytes -= Buffer.byteLength(raw, "utf8");
     const parsed = decodeSkillsConfig(raw);
     if (parsed._tag === "None") return;
 
@@ -519,13 +532,12 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     for (const entry of parsed.value.entries ?? []) {
       const entryDirectory = resolveSkillsConfigPath(path, entry.path, baseDir, home);
       const entryFilter = narrowSkillFilter(filter, entry);
-      if (
-        isProfileConfig &&
-        entryDirectory === homeAgentsSkills &&
-        entryFilter.includeGroups.length === 0
-      ) {
-        homeAgentsFilter = entryFilter;
-        continue;
+      if (entryDirectory === homeAgentsSkills) {
+        if (isHomeAgentsConfig) {
+          homeAgentsFilter = entryFilter;
+          continue;
+        }
+        if (scope === "user") userReferencesHomeAgents = true;
       }
       yield* scanDirectory(entryDirectory, scope, "manifest", entryFilter);
     }
@@ -552,7 +564,7 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
             scope: "project",
           },
           // agy loads this one (GEMINI_HOME); at launch it references ~/.gemini's skill roots,
-          // its skills.json and ~/.agents/skills.
+          // its skills.json and T3's manifest for ~/.agents/skills.
           {
             configPath: profileSkillsConfig,
             baseDir: path.dirname(profileSkillsConfig),
@@ -626,6 +638,7 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
     );
   });
   if (cwd === undefined) {
+    if (userReferencesHomeAgents) return { skills: [], shadowedHomeAgentsFolders: undefined };
     if (skillsByName.size === 0) return { skills: [], shadowedHomeAgentsFolders: [] };
     shadowedHomeAgentsFolders = [];
     yield* scanHomeAgentsSkills(EMPTY_SKILL_FILTER);
@@ -675,7 +688,7 @@ const scanAntigravitySkills = Effect.fn("scanAntigravitySkills")(function* (
       }
     }
   }
-  if (homeAgentsFilter !== undefined) {
+  if (homeAgentsFilter !== undefined && !userReferencesHomeAgents) {
     // Like the bundled skills below, the ones that do not fit the budget are left out.
     yield* scanHomeAgentsSkills(homeAgentsFilter).pipe(
       Effect.catchIf(
@@ -705,9 +718,10 @@ export const discoverAntigravitySkills = (
 /**
  * The folders of ~/.agents/skills whose skill the user's ~/.gemini or profile skills also name.
  * agy orders what a skills.json references by path, so without excluding these the ~/.agents
- * copy would replace the one the session uses today.
+ * copy would replace the one the session uses today. Undefined when the user's skills.json
+ * references the folder: T3 then adds no reference of its own.
  */
 export const findShadowedAntigravityHomeAgentsSkills = (input: AntigravitySkillSources) =>
   scanAntigravitySkills({ ...input, cwd: undefined }).pipe(
-    Effect.map(({ shadowedHomeAgentsFolders }) => shadowedHomeAgentsFolders.toSorted()),
+    Effect.map(({ shadowedHomeAgentsFolders }) => shadowedHomeAgentsFolders?.toSorted()),
   );

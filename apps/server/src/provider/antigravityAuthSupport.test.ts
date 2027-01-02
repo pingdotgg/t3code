@@ -544,33 +544,65 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* fs.makeDirectory(directory, { recursive: true });
         yield* fs.writeFileString(path.join(directory, "SKILL.md"), `---\nname: ${name}\n---\n`);
       });
-      const generated = Effect.map(
-        Effect.andThen(
-          prepareAntigravityProfile({ profileDirectory, userHome }),
-          fs.readFileString(profileSkillsJson),
-        ),
-        decodeJson,
-      );
+      const manifest = path.join(profileDirectory, "config", "t3-agents-skills.json");
+      const readJson = (file: string) => Effect.map(fs.readFileString(file), decodeJson);
+      const prepare = prepareAntigravityProfile({ profileDirectory, userHome });
       yield* writeSkill(path.join(homeAgents, "kept"), "kept");
       // agy matches exclusions by folder, and skills by the name in the file.
       yield* writeSkill(path.join(homeAgents, "other-folder"), "review");
       yield* writeSkill(path.join(homeAgents, "installed"), "installed");
-      expect(yield* generated).toEqual({ entries: [{ path: homeAgents }] });
+      yield* prepare;
+      expect(yield* readJson(profileSkillsJson)).toEqual({ inherits: [{ path: manifest }] });
+      expect(yield* readJson(manifest)).toEqual({ entries: [{ path: homeAgents }] });
 
       yield* writeSkill(path.join(configSkills, "review"), "review");
       yield* writeSkill(path.join(profileDirectory, "config", "skills", "installed"), "installed");
-      expect(yield* generated).toEqual({
-        entries: [
-          { path: configSkills },
-          { path: homeAgents, exclude: ["installed", "other-folder"] },
-        ],
+      yield* prepare;
+      expect(yield* readJson(profileSkillsJson)).toEqual({
+        inherits: [{ path: manifest }],
+        entries: [{ path: configSkills }],
+      });
+      expect(yield* readJson(manifest)).toEqual({
+        entries: [{ path: homeAgents, exclude: ["installed", "other-folder"] }],
       });
 
-      // The file with exclusions is still T3's own, so the next launch updates it.
-      yield* fs.remove(path.join(configSkills, "review"), { recursive: true });
-      expect(yield* generated).toEqual({
-        entries: [{ path: configSkills }, { path: homeAgents, exclude: ["installed"] }],
+      // The user's own reference, here through an inherited file, replaces T3's.
+      const userSkillsJson = path.join(userHome, ".gemini", "config", "skills.json");
+      const inherited = path.join(userHome, "inherited.json");
+      yield* fs.writeFileString(
+        inherited,
+        JSON.stringify({ entries: [{ path: homeAgents, exclude: ["kept"] }] }),
+      );
+      yield* fs.writeFileString(
+        userSkillsJson,
+        JSON.stringify({ inherits: [{ path: inherited }] }),
+      );
+      yield* prepare;
+      expect(yield* readJson(profileSkillsJson)).toEqual({
+        inherits: [{ path: userSkillsJson }],
+        entries: [{ path: configSkills }],
       });
+      expect(yield* fs.exists(manifest)).toBe(false);
+    }),
+  );
+
+  it.effect("keeps a profile skills.json that filters ~/.agents/skills itself", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const homeAgents = path.join(userHome, ".agents", "skills");
+      const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+      yield* fs.makeDirectory(path.join(homeAgents, "keepme"), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(profileSkillsJson), { recursive: true });
+      for (const filter of [{ exclude: ["skipme"] }, {}]) {
+        const own = `${JSON.stringify({ entries: [{ path: homeAgents, ...filter }] })}\n`;
+        yield* fs.writeFileString(profileSkillsJson, own);
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profileSkillsJson)).toBe(own);
+      }
     }),
   );
 
