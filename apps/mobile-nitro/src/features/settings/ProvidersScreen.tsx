@@ -57,7 +57,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
-import { copyText, openUrl, t3Platform } from "../../platform/native.ts";
+import { copyText, t3Platform } from "../../platform/native.ts";
 
 import type { SettingsRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
@@ -367,6 +367,11 @@ export function ProviderAccount(props: {
       setError(m(msg("Could not open the sign-in page.")));
     }
   };
+  const openDocs = async (page: string) => {
+    if (!(await t3Platform().openURL(page))) {
+      setError(m(msg("Could not open the provider docs.")));
+    }
+  };
   const withSignInConsent = async (use: () => void | Promise<void>) => {
     const needsConsent = interaction?.type === "browser" && interaction.requiresConsent;
     if (needsConsent && !(await send({ type: "browser", action: "accept" }))) return;
@@ -520,7 +525,7 @@ export function ProviderAccount(props: {
   ];
   const selectItem = (id: string) => {
     if (id === "signOut") void signOut();
-    else if (id === "docs") openUrl(documentationUrl!);
+    else if (id === "docs") void openDocs(documentationUrl!);
     else if (id === "change") start();
     else if (id.startsWith("method:")) start(id.slice("method:".length));
     else {
@@ -561,7 +566,7 @@ export function ProviderAccount(props: {
       }}
     />
   ) : documentationUrl && !signOutOfAgent ? (
-    <RowButton label={m(msg("Docs"))} onPress={() => openUrl(documentationUrl)} />
+    <RowButton label={m(msg("Docs"))} onPress={() => void openDocs(documentationUrl)} />
   ) : active && state?.flowId ? (
     <RowButton
       label={m(msg("Cancel"))}
