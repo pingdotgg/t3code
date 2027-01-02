@@ -181,15 +181,11 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
 
     const gitlab = {
       execute: (input: { readonly host: string } & Parameters<typeof cli.execute>[0]) =>
-        input.host.includes(":")
-          ? cli
-              .loginHost(input.host)
-              .pipe(
-                Effect.flatMap((host) =>
-                  cli.execute({ ...input, host, callerNamedHost: input.host }),
-                ),
-              )
-          : cli.execute(input),
+        cli
+          .loginHost(input.host, input.cwd)
+          .pipe(
+            Effect.flatMap((host) => cli.execute({ ...input, host, callerNamedHost: input.host })),
+          ),
     };
 
     const fail = (operation: string) => (error: GitLabCli.GitLabCliError) =>
