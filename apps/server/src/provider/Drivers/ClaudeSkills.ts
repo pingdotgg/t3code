@@ -943,6 +943,9 @@ const SettingsEnv = Schema.Struct({
   CLAUDE_CODE_OAUTH_TOKEN: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY: Schema.optional(Schema.Unknown),
   CLAUDE_CODE_GATEWAY_MODEL_DISCOVERY_TIMEOUT_MS: Schema.optional(Schema.Unknown),
+  CLAUDE_CODE_USE_BEDROCK: Schema.optional(Schema.Unknown),
+  CLAUDE_CODE_USE_VERTEX: Schema.optional(Schema.Unknown),
+  CLAUDE_CODE_USE_FOUNDRY: Schema.optional(Schema.Unknown),
 });
 const decodeSettingsEnv = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Struct({ env: Schema.optional(SettingsEnv) })),
