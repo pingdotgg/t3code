@@ -27,6 +27,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsAnimationCompat
 import androidx.core.view.WindowInsetsCompat
 import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.max
 
 class T3TerminalView(context: Context) : LinearLayout(context) {
@@ -224,6 +225,9 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       } ?: ""
       onCapture?.invoke(text)
     }
+
+  private val accessoryKeys = HashMap<String, View>()
+  private var accessoryLayout: String? = null
 
   var accessoryJson: String = ""
     set(value) {
@@ -487,7 +491,50 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     )
   }
 
+  // Rebuilding would drop a screen reader's focus from the key it just tapped, so a change that only
+  // turns keys on or off restyles the keys in place.
+  private fun updateActiveKeys(): Boolean {
+    if (readOnly || accessoryLayout == null) return false
+    val items = try {
+      JSONArray(accessoryJson)
+    } catch (_: Exception) {
+      return false
+    }
+    if (accessoryLayoutOf(items) != accessoryLayout) return false
+    for (i in 0 until items.length()) {
+      val item = items.optJSONObject(i) ?: continue
+      accessoryKeys[item.optString("key")]?.let { styleAccessoryKey(it, item.optBoolean("active", false)) }
+    }
+    return true
+  }
+
+  private fun accessoryLayoutOf(items: JSONArray): String =
+    (0 until items.length()).joinToString(prefix = appearanceScheme) { index ->
+      val item = items.optJSONObject(index) ?: return@joinToString ""
+      JSONObject(item.toString()).apply { remove("active") }.toString()
+    }
+
+  private fun styleAccessoryKey(button: View, active: Boolean) {
+    val dark = appearanceScheme != "light"
+    val keyBg = if (dark) 0xFF27272A.toInt() else 0xFFFFFFFF.toInt()
+    val activeBg = if (dark) 0xFF346BF1.toInt() else 0xFF1B4ED8.toInt()
+    val keyText = if (dark) 0xFFF4F4F5.toInt() else 0xFF18181B.toInt()
+    val tint = if (active) 0xFFFFFFFF.toInt() else keyText
+    when (button) {
+      is ImageView -> button.drawable?.setTint(tint)
+      is TextView -> button.setTextColor(tint)
+    }
+    button.background = GradientDrawable().apply {
+      setColor(if (active) activeBg else keyBg)
+      cornerRadius = 6f * density
+    }
+    if (button.isSelected != active) button.isSelected = active
+  }
+
   private fun rebuildAccessoryBar() {
+    if (updateActiveKeys()) return
+    accessoryLayout = null
+    accessoryKeys.clear()
     accessoryLeading.removeAllViews()
     accessoryTrailing.removeAllViews()
     val raw = accessoryJson.trim()
@@ -509,10 +556,6 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
     }
     val dark = appearanceScheme != "light"
     val barBg = if (dark) 0xFF18181B.toInt() else 0xFFF4F4F5.toInt()
-    val keyBg = if (dark) 0xFF27272A.toInt() else 0xFFFFFFFF.toInt()
-    val activeBg = if (dark) 0xFF346BF1.toInt() else 0xFF1B4ED8.toInt()
-    val keyText = if (dark) 0xFFF4F4F5.toInt() else 0xFF18181B.toInt()
-    val activeText = 0xFFFFFFFF.toInt()
     val dividerColor = if (dark) 0xFF3F3F46.toInt() else 0xFFD4D4D8.toInt()
     accessoryBar.setBackgroundColor(barBg)
     accessoryDivider.setBackgroundColor(dividerColor)
@@ -530,10 +573,9 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       val label = obj.optString("label").ifEmpty { symbolLabel(systemImage, key) }
       val accessibility = obj.optString("accessibilityLabel").ifEmpty { label }
       val iconId = keyIcon(systemImage, key)?.let { context.resources.getIdentifier(it, "drawable", context.packageName) } ?: 0
-      val tint = if (active) activeText else keyText
       val button: View = if (iconId != 0) {
         ImageView(context).apply {
-          setImageDrawable(context.getDrawable(iconId)?.mutate()?.apply { setTint(tint) })
+          setImageDrawable(context.getDrawable(iconId)?.mutate())
           scaleType = ImageView.ScaleType.CENTER_INSIDE
           val pad = (5 * density).toInt()
           setPadding(pad, pad, pad, pad)
@@ -543,7 +585,6 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
         TextView(context).apply {
           text = label
           setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-          setTextColor(tint)
           typeface = Typeface.MONOSPACE
           gravity = Gravity.CENTER
           val hPad = (10 * density).toInt()
@@ -553,11 +594,8 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
         }
       }
       button.contentDescription = accessibility
-      button.isSelected = active
-      button.background = GradientDrawable().apply {
-        setColor(if (active) activeBg else keyBg)
-        cornerRadius = 6f * density
-      }
+      styleAccessoryKey(button, active)
+      accessoryKeys[key] = button
       button.setOnClickListener {
         it.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         onAccessoryAction?.invoke(key)
@@ -571,6 +609,7 @@ class T3TerminalView(context: Context) : LinearLayout(context) {
       }
       if (trailing) accessoryTrailing.addView(button, lp) else accessoryLeading.addView(button, lp)
     }
+    accessoryLayout = accessoryLayoutOf(items)
     accessoryDivider.visibility =
       if (accessoryLeading.childCount > 0 && accessoryTrailing.childCount > 0) View.VISIBLE else View.GONE
     updateAccessoryVisibility()
