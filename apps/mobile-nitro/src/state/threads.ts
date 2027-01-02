@@ -1,5 +1,6 @@
 import {
   type ActiveTurnComposerAction,
+  composerThreadRunning,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -406,14 +407,6 @@ export function setComposerRuntimeMode(ref: ThreadRef, runtimeMode: RuntimeMode)
   updateComposerSettings(ref, (current) => ({ ...current, runtimeMode }));
 }
 
-const BUSY_THREAD_STATUSES: ReadonlySet<string> = new Set([
-  "preparing",
-  "queued",
-  "starting",
-  "running",
-  "waiting",
-]);
-
 /** How many messages are on their way into a thread, before the server has taken them. */
 export const threadSendsInFlightAtom = Atom.family((_key: string) =>
   Atom.make(0).pipe(Atom.keepAlive),
@@ -438,8 +431,7 @@ export function resolveThreadSend(input: ThreadSend) {
   if (!thread) return null;
   const settings = appAtomRegistry.get(composerSettingsAtom(input));
   const pick = input.modelSelection ?? settings.modelSelection;
-  const runs = projection?.runs ?? (shell?.latestRun ? [shell.latestRun] : []);
-  const running = runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
+  const running = composerThreadRunning(projection?.runs, shell);
   return {
     pick,
     ...(pick && !modelSelectionsEqual(pick, thread.modelSelection) ? { modelSelection: pick } : {}),
