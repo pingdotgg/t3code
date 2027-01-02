@@ -287,8 +287,17 @@ export async function moveUnsentNewChats(
   const unsent = readUnsent();
   Atom.batch(() => {
     for (const { key, newChat, picks } of unsent) {
+      // Switching machines can leave independent drafts with the same thread id on both.
+      const active = appAtomRegistry.get(newChatDraftAtom);
+      const occupied =
+        !sameMachine &&
+        ((active?.environmentId === to.environmentId && active.threadId === newChat.threadId) ||
+          appAtomRegistry.get(composerDraftsAtom)[`${to.environmentId}:${newChat.threadId}`] !==
+            undefined ||
+          appAtomRegistry.get(creationStartedAtom({ ...to, threadId: newChat.threadId })));
       const moved = {
         ...newChat,
+        threadId: occupied ? ThreadId.make(randomUUID()) : newChat.threadId,
         ...to,
         // Another machine may lack the branch.
         baseBranch: sameMachine ? newChat.baseBranch : null,
@@ -304,7 +313,7 @@ export async function moveUnsentNewChats(
             ? { modelSelection }
             : {}),
         };
-        const movedKey = `${to.environmentId}:${newChat.threadId}`;
+        const movedKey = `${to.environmentId}:${moved.threadId}`;
         moveComposerDraft(key, movedKey);
         moveDraftAttachments(key, movedKey, to.environmentId);
         moveReviewComments(newChat, moved);
@@ -312,7 +321,7 @@ export async function moveUnsentNewChats(
         setNewChatTarget(moved, { ...settings, attachments });
         forgetNewChatTarget(key);
       }
-      if (appAtomRegistry.get(newChatDraftAtom)?.threadId === newChat.threadId) {
+      if (active?.threadId === newChat.threadId && active.environmentId === from.environmentId) {
         appAtomRegistry.set(newChatDraftAtom, moved);
       }
     }
