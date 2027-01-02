@@ -278,6 +278,7 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   serverConfigValueAtom: serverEnvironment.configValueAtom,
   catalogValueAtom: environmentCatalog.catalogValueAtom,
   snapshotAtom: threadEnvironment.snapshotAtom,
+  connectionStateAtom: environmentCatalog.stateAtom,
 });
 
 export const { captainRequestThreadsAtom, captainRequestsAtom, shownCaptainRequestAtom } =
