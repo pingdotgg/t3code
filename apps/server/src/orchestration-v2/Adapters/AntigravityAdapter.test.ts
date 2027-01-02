@@ -602,6 +602,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly firstPromptUsage?: EffectAcpSchema.Usage;
     readonly hasPendingReply?: () => Effect.Effect<boolean>;
     readonly watchPromptOutcome?: AcpAdapterFlavor["watchPromptOutcome"];
+    readonly flavorOverrides?: Partial<AcpAdapterFlavor>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
       readonly prompt: ReadonlyArray<EffectAcpSchema.ContentBlock>;
@@ -630,6 +631,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     flavorOverrides: {
       ...(options.hasPendingReply ? { hasPendingReply: () => options.hasPendingReply!() } : {}),
       ...(options.watchPromptOutcome ? { watchPromptOutcome: options.watchPromptOutcome } : {}),
+      ...options.flavorOverrides,
     },
     runtime: {
       onPrompt: Effect.fn("runningCmd.onPrompt")(function* (payload, promptOptions, ctrl) {
@@ -4097,6 +4099,49 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 
+  it.effect("keeps an aged runtime while a rewound prompt's command still runs", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-rewind-age-");
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          flavorOverrides: { maxRuntimeAgeBeforeTurn: "45 minutes" },
+        },
+      );
+      const turn = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      yield* agy.harness.session.rollbackThread({
+        providerThread: agy.thread.currentProviderThread(),
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-agy-rewind-age"),
+          appRunOrdinal: 0,
+        },
+      });
+      const fresh = yield* agy.harness.ensureThread({ threadId: agy.threadId });
+      yield* TestClock.adjust("50 minutes");
+
+      const edited = yield* fresh.startTurn("turn 1, edited", { runOrdinal: 2 });
+      assert.equal(agy.spawnCount(), 1);
+      yield* agy.releaseSteer;
+      assert.equal((yield* edited.awaitTerminal()).status, "completed");
+      assert.equal((yield* fresh.turn("turn 2", { runOrdinal: 3 })).terminal.status, "completed");
+      assert.equal(agy.spawnCount(), 2);
+    }).pipe(Effect.provide(layerSession)),
+  );
+
   // regression: #67079 the detached prompt belongs to the session the rewind dropped
   it.effect("opens a fresh session after a rewind while a detached command still runs", () =>
     Effect.gen(function* () {
@@ -4908,6 +4953,102 @@ describe("AntigravityAdapter mid-turn restart recovery", () => {
         "completed",
       );
       assert.deepEqual(ops, [...expectedOps]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter silent ADC drop recovery", () => {
+  it.effect("fails a silent USER_INPUT-only turn and restarts the runtime on the next send", () =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-adc-drop-");
+      const promptRuntimes: Array<number> = [];
+      const resumes: Array<string> = [];
+      const agy = yield* openAgyHarness({
+        profileDirectory: profile.dir,
+        runtime: (index) => ({
+          onResumeSession: (id) =>
+            Effect.sync(() => void resumes.push(id)).pipe(Effect.as(agyStartResult(id))),
+          onPrompt: Effect.fn("adcDrop.onPrompt")(function* (_p, _o, ctrl) {
+            promptRuntimes.push(index);
+            const prompt = promptRuntimes.length;
+            yield* profile.appendStep(14, 3, `Prompt ${prompt}`);
+            const emit = (text: string) =>
+              ctrl.emitSessionUpdate(
+                normalizeAntigravitySessionUpdate({ sessionId: SESSION_ID, update: u.msg(text) })
+                  .update,
+              );
+            // A local slash reply records only USER_INPUT but streams text, so it still completes.
+            if (prompt === 1) {
+              yield* emit("Local reply");
+              return END_TURN;
+            }
+            // agy's expired ADC token: only USER_INPUT is recorded and the prompt ends silently.
+            if (prompt === 2) return END_TURN;
+            yield* emit("Recovered reply");
+            yield* profile.appendStep(15, 3, "Recovered reply");
+            return END_TURN;
+          }),
+        }),
+      });
+
+      assert.equal((yield* agy.thread.turn("Hello 1")).terminal.status, "completed");
+      const dropped = (yield* agy.thread.turn("Hello 2")).terminal;
+      assert.equal(dropped.status, "failed");
+      assert.equal(dropped.failure?.retryable, true);
+      assert.equal((yield* agy.thread.turn("Hello 3")).terminal.status, "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+      assert.deepEqual(resumes, [SESSION_ID]);
+    }).pipe(Effect.provide(layerSession)),
+  );
+  it.effect.each([
+    { label: "restarts", adc: true },
+    { label: "keeps", adc: false },
+  ])("$label the runtime after a silent turn while a command still runs", ({ adc }) =>
+    Effect.gen(function* () {
+      const profile = yield* makeAgyProfile("t3-agy-adc-drop-command-");
+      const spawnsAtPrompt: Array<number> = [];
+      let spawnCount = () => 0;
+      const agy = yield* openRunningCommand(
+        { WaitMsBeforeAsync: 10000 },
+        {
+          profileDirectory: profile.dir,
+          agentVersion: "1.5.29",
+          holdsFirstPrompt: true,
+          skipInitialUsage: true,
+          ...(adc ? { flavorOverrides: { maxRuntimeAgeBeforeTurn: "45 minutes" } } : {}),
+          onFollowUpPrompt: Effect.fn("adcDropCommand.onFollowUpPrompt")(function* ({
+            attempt,
+            send,
+          }) {
+            spawnsAtPrompt.push(spawnCount());
+            yield* profile.appendStep(14, 3, `Prompt ${attempt + 1}`);
+            if (spawnCount() > 1) {
+              yield* send(u.msg("Recovered reply"));
+              yield* profile.appendStep(15, 3, "Recovered reply");
+              yield* send(AGY_USAGE);
+            }
+            return END_TURN;
+          }),
+        },
+      );
+      spawnCount = agy.spawnCount;
+      const turn = yield* agy.thread.startTurn("turn 1");
+      yield* agy.harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "assistant_message",
+      );
+      yield* profile.writePlannerStep(0, { status: 3 });
+      yield* agy.send(AGY_USAGE);
+      yield* TestClock.adjust("11 seconds");
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isTrue(yield* agy.harness.session.hasPendingBackgroundWork!);
+
+      assert.equal((yield* agy.thread.turn("Hello 2")).terminal.status, "failed");
+      assert.equal(
+        (yield* agy.thread.turn("Hello 3")).terminal.status,
+        adc ? "completed" : "failed",
+      );
+      assert.deepEqual(spawnsAtPrompt, adc ? [1, 2] : [1, 1]);
     }).pipe(Effect.provide(layerSession)),
   );
 });

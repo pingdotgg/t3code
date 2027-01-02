@@ -3851,6 +3851,131 @@ it.effect(
     }),
 );
 
+it.effect("ProviderSessionManagerV2 tells a turn whether a delegated task will still wake it", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const turnInputs: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
+
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-delegate-turn");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+      const nodeId = idAllocator.derive.rootNode({ runId });
+      const writeTask = Effect.fnUntraced(function* (status: "running" | "completed") {
+        const done = status === "completed";
+        yield* eventSink.write({
+          events: [
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "subagent.updated",
+              threadId,
+              nodeId,
+              providerInstanceId: modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                id: nodeId,
+                threadId,
+                runId,
+                parentNodeId: nodeId,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: CODEX_DRIVER,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId: null,
+                childThreadId: null,
+                nativeTaskRef: null,
+                prompt: "Delegated work",
+                title: null,
+                model: null,
+                ...(done
+                  ? { completionDelivery: { state: "delivered", observedByRunId: null } }
+                  : {}),
+                status,
+                result: done ? "Done." : null,
+                startedAt: now,
+                completedAt: done ? now : null,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now }),
+          {
+            id: yield* idAllocator.allocate.event({ threadId }),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId,
+            driver: CODEX_DRIVER,
+            occurredAt: now,
+            payload: makeRun(threadId, runId, now, { status: "completed" }),
+          },
+        ],
+      });
+      yield* writeTask("running");
+      const runtime = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const turnRunId = idAllocator.derive.run({ threadId, ordinal: 2 });
+      yield* runtime.startTurn({
+        appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+        threadId,
+        runId: turnRunId,
+        runOrdinal: 2,
+        providerTurnOrdinal: 1,
+        attemptId: idAllocator.derive.runAttempt({ runId: turnRunId, attemptOrdinal: 1 }),
+        rootNodeId: idAllocator.derive.rootNode({ runId: turnRunId }),
+        providerThread: makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        }),
+        message: {
+          createdBy: "agent",
+          creationSource: "server",
+          messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+          text: "Delegated task finished",
+          attachments: [],
+        },
+        modelSelection,
+        runtimePolicy,
+      });
+      const delegatedTaskWillWake = turnInputs[0]?.delegatedTaskWillWake;
+      assert.isDefined(delegatedTaskWillWake);
+      assert.isTrue(yield* delegatedTaskWillWake!);
+      yield* writeTask("completed");
+      assert.isFalse(yield* delegatedTaskWillWake!);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          state,
+          capabilities: ExclusiveCapabilities,
+          runtime: {
+            startTurn: (input) => Effect.sync(() => void turnInputs.push(input)),
+          },
+        }),
+      ),
+      Effect.scoped,
+    );
+  }),
+);
+
 it.effect("ProviderSessionManagerV2 refreshes a pinned idle session on command_output.delta", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);

@@ -3555,6 +3555,10 @@ export const layerWithOptions = (
                   runtime.startTurn({
                     ...input,
                     agentFeedback: input.appThread.captain == null ? mode : "off",
+                    delegatedTaskWillWake: readDelegatedTaskWait(input.threadId).pipe(
+                      Effect.map(({ waiting }) => waiting),
+                      Effect.orElseSucceed(() => false),
+                    ),
                   }),
                 ),
                 turnMetrics("send", input.modelSelection.model),

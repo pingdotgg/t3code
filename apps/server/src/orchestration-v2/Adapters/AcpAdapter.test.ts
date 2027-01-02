@@ -5956,6 +5956,227 @@ describe("AcpAdapter", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("recycles a runtime before a new turn once maxRuntimeAgeBeforeTurn elapses", () =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      const activations: Array<"load" | "resume"> = [];
+      let pendingReply = false;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          hasPendingReply: () => Effect.sync(() => pendingReply),
+        },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+          onLoadSession: (id) =>
+            Effect.sync(() => void activations.push("load")).pipe(Effect.as(acpStartResult(id))),
+          onResumeSession: (id) =>
+            Effect.sync(() => void activations.push("resume")).pipe(Effect.as(acpStartResult(id))),
+        }),
+      });
+      const turn = () => Effect.map(acp.thread.turn("hello"), ({ terminal }) => terminal.status);
+
+      assert.equal(yield* turn(), "completed");
+      yield* TestClock.adjust("30 minutes");
+      assert.equal(yield* turn(), "completed");
+      yield* TestClock.adjust("20 minutes");
+      pendingReply = true;
+      assert.equal(yield* turn(), "completed");
+      pendingReply = false;
+      assert.equal(yield* turn(), "completed");
+      yield* TestClock.adjust("10 minutes");
+      assert.equal(yield* turn(), "completed");
+
+      assert.deepEqual(promptRuntimes, [0, 0, 0, 1, 1]);
+      assert.equal(acp.spawnCount(), 2);
+      assert.equal(activations.length, 1);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("keeps an aged runtime while a delegated task will still wake the thread", () =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      let runningTasks = 2;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          delegatedTaskHoldsRecycleUntil: "55 minutes",
+        },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+        }),
+      });
+      const turn = Effect.fnUntraced(function* (ordinal: number) {
+        yield* acp.harness.session.startTurn({
+          ...(yield* acp.turnInputFor(
+            acp.thread.currentProviderThread(),
+            `turn ${ordinal}`,
+            ordinal,
+          )),
+          delegatedTaskWillWake: Effect.sync(() => runningTasks > 0),
+        });
+        return (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === ordinal))
+          .status;
+      });
+
+      assert.equal(yield* turn(1), "completed");
+      yield* TestClock.adjust("50 minutes");
+      runningTasks = 1;
+      assert.equal(yield* turn(2), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0]);
+      runningTasks = 0;
+      assert.equal(yield* turn(3), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("recycles at the delegated-task limit while a task still runs", () =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      let runningTasks = 2;
+      const acp = yield* openAcpHarness({
+        flavor: {
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          delegatedTaskHoldsRecycleUntil: "55 minutes",
+        },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+        }),
+      });
+      const turn = Effect.fnUntraced(function* (ordinal: number, wake: boolean) {
+        const input = yield* acp.turnInputFor(
+          acp.thread.currentProviderThread(),
+          `turn ${ordinal}`,
+          ordinal,
+        );
+        yield* acp.harness.session.startTurn({
+          ...input,
+          message: wake
+            ? { ...input.message, createdBy: "agent", creationSource: "server" }
+            : input.message,
+          delegatedTaskWillWake: Effect.sync(() => runningTasks > 0),
+        });
+        return (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === ordinal))
+          .status;
+      });
+
+      assert.equal(yield* turn(1, false), "completed");
+      yield* TestClock.adjust("50 minutes");
+      runningTasks = 1;
+      assert.equal(yield* turn(2, true), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0]);
+      yield* TestClock.adjust("5 minutes");
+      assert.equal(yield* turn(3, false), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+      runningTasks = 0;
+      assert.equal(yield* turn(4, true), "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1, 1]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect.each([
+    { label: "a prewarmed session", prewarm: true },
+    { label: "a fresh session", prewarm: false },
+  ])("starts $label on the replacement runtime after an age recycle", ({ prewarm }) =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      const sessionCalls: Array<string> = [];
+      const acp = yield* openAcpHarness({
+        flavor: { maxRuntimeAgeBeforeTurn: "45 minutes" },
+        runtime: (index) => ({
+          onPrompt: () =>
+            Effect.sync(() => void promptRuntimes.push(index)).pipe(Effect.as(END_TURN)),
+          onNewSession: () =>
+            Effect.sync(() => void sessionCalls.push(`new:${index}`)).pipe(
+              Effect.as(acpStartResult(`fresh-${index}`)),
+            ),
+          onLoadSession: (id) =>
+            Effect.sync(() => void sessionCalls.push(`load:${id}`)).pipe(
+              Effect.as(acpStartResult(id)),
+            ),
+          onResumeSession: (id) =>
+            Effect.sync(() => void sessionCalls.push(`resume:${id}`)).pipe(
+              Effect.as(acpStartResult(id)),
+            ),
+        }),
+      });
+      assert.equal((yield* acp.thread.turn("turn 1")).terminal.status, "completed");
+      yield* TestClock.adjust("50 minutes");
+      const rolledBack = yield* acp.harness.session.rollbackThread({
+        providerThread: acp.thread.currentProviderThread(),
+        providerThreadTurns: [],
+        target: {
+          type: "thread_start",
+          checkpointId: CheckpointId.make("checkpoint-acp-recycle-session"),
+          appRunOrdinal: 0,
+        },
+      });
+      if (prewarm) yield* TestClock.adjust("1 second");
+      const callsBeforeTurn = [...sessionCalls];
+      yield* acp.harness.session.startTurn(
+        yield* acp.turnInputFor(rolledBack.providerThread, "turn 2", 2),
+      );
+      assert.equal(
+        (yield* acp.harness.awaitEventOf("turn.terminal", (e) => e.runOrdinal === 2)).status,
+        "completed",
+      );
+      assert.deepEqual(callsBeforeTurn, prewarm ? ["new:0"] : []);
+      assert.deepEqual(promptRuntimes, [0, 1]);
+      assert.deepEqual(sessionCalls.slice(callsBeforeTurn.length), []);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect("waits for a live detached tool to finish before recycling an aged runtime", () =>
+    Effect.gen(function* () {
+      const promptRuntimes: Array<number> = [];
+      const settled = yield* Queue.unbounded<void>();
+      const acp = yield* openAcpHarness({
+        testHooks: {
+          afterPromptSettledWithBackgroundWork: () =>
+            Queue.offer(settled, undefined).pipe(Effect.asVoid),
+        },
+        flavor: {
+          maxRuntimeAgeBeforeTurn: "45 minutes",
+          delegatedTaskHoldsRecycleUntil: "55 minutes",
+          deferFinalizeForBackgroundWork: true,
+          toolOutlivesPrompt: () => true,
+        },
+        runtime: (index) => ({
+          onPrompt: (_p, _o, ctrl) => {
+            promptRuntimes.push(index);
+            const update =
+              promptRuntimes.length === 1
+                ? u.tc("detached-tool-1", "Background tool", "execute", "in_progress")
+                : promptRuntimes.length === 2
+                  ? u.done("detached-tool-1")
+                  : undefined;
+            return (update === undefined ? Effect.void : ctrl.emitSessionUpdate(update)).pipe(
+              Effect.as(END_TURN),
+            );
+          },
+        }),
+      });
+      const t1 = yield* acp.thread.startTurn("turn 1");
+      yield* Queue.take(settled);
+      yield* acp.harness.session.awaitBackgroundTasks!({
+        providerThread: acp.thread.currentProviderThread(),
+        taskIds: [`${SESSION_ID}/task-1`],
+        awaited: false,
+      });
+      yield* TestClock.adjust("5 seconds");
+      assert.equal((yield* t1.awaitTerminal()).status, "completed");
+
+      yield* TestClock.adjust("56 minutes");
+      assert.equal((yield* acp.thread.turn("turn 2")).terminal.status, "completed");
+      assert.deepEqual(promptRuntimes, [0, 0]);
+      assert.equal((yield* acp.thread.turn("turn 3")).terminal.status, "completed");
+      assert.deepEqual(promptRuntimes, [0, 0, 1]);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("looks up each stdio MCP command once per session open, not for terminal env", () =>
     Effect.gen(function* () {
       const instanceId = ProviderInstanceId.make("acp-mcp-paths");

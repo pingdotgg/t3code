@@ -137,6 +137,7 @@ interface LastStep {
   readonly status: number | null;
   readonly payload: Uint8Array | null;
   readonly reachedModel: boolean;
+  readonly onlyUserInput: boolean;
   /** The error step, when the stream dropped before any answer. */
   readonly lostStreamAt: number | undefined;
   /** The previous prompt ended that way too, in a session that has answered before. */
@@ -282,6 +283,11 @@ const lastStepAfter =
            ${hasStatus ? `AND status = ${DONE_STEP_STATUS}` : ""} LIMIT 1`,
         )
         .get(turnStartIndex, PLANNER_RESPONSE_STEP_TYPE) !== undefined;
+    const onlyUserInput =
+      row.type === USER_INPUT_STEP_TYPE &&
+      database
+        .prepare("SELECT 1 FROM steps WHERE idx > ? AND step_type != ? LIMIT 1")
+        .get(index, USER_INPUT_STEP_TYPE) === undefined;
     const payload = row.payload instanceof Uint8Array ? row.payload : null;
     const lostStreamAt =
       hasStatus &&
@@ -295,6 +301,7 @@ const lastStepAfter =
       status,
       payload,
       reachedModel,
+      onlyUserInput,
       lostStreamAt,
       repeatedStreamEof:
         lostStreamAt !== undefined &&
@@ -384,27 +391,53 @@ function isInvalidMedia(text: string, httpStatus: string, message: string, statu
 }
 
 function turnFailure(
-  stopReason: EffectAcpSchema.StopReason,
+  result: EffectAcpSchema.PromptResponse,
   step: LastStep | undefined,
   now: DateTime.Utc | undefined,
+  options?: { readonly retired?: boolean; readonly receivedOutput?: boolean },
   sessionStuck = false,
 ):
   | {
       readonly failure: OrchestrationV2ProviderFailure;
       readonly threadDisposition: "reusable" | "broken";
       readonly resumeWith?: string;
+      readonly restartsRuntime?: true;
     }
   | undefined {
+  const { stopReason } = result;
   const errorText =
     step?.type === ERROR_STEP_TYPE
       ? new TextDecoder().decode(step.payload ?? new Uint8Array())
       : undefined;
+  const reusable = (failure: OrchestrationV2ProviderFailure) =>
+    ({ failure, threadDisposition: "reusable" }) as const;
+  // After ~60m in Agent Platform ADC mode, agy's OAuth refresh fails with context canceled
+  // and session/prompt resolves cleanly with only USER_INPUT recorded and no model output.
+  if (
+    errorText === undefined &&
+    options?.retired !== true &&
+    options?.receivedOutput !== true &&
+    stopReason === "end_turn" &&
+    result.usage == null &&
+    step?.onlyUserInput === true &&
+    !step.reachedModel
+  ) {
+    return {
+      ...reusable(
+        makeProviderFailure({
+          class: "provider_error",
+          message:
+            "Antigravity ended the turn without contacting the model. T3 Code will restart the agent; send your message again to continue.",
+          retryable: true,
+        }),
+      ),
+      restartsRuntime: true,
+    };
+  }
   // The agent maps only the SDK's QUOTA_EXHAUSTED stop reason to `refusal`.
   if (errorText === undefined && stopReason !== "refusal") return undefined;
   const text = errorText ?? "";
   const apiError = API_ERROR.exec(text) ?? statusError(text);
-  const reusable = (failure: OrchestrationV2ProviderFailure) =>
-    ({ failure, threadDisposition: "reusable" }) as const;
   if (stopReason === "refusal" || QUOTA_EXHAUSTED.test(text)) {
     return reusable(
       makeProviderFailure({
@@ -550,6 +583,7 @@ type PromptOutcomeCheck = (
   result: EffectAcpSchema.PromptResponse,
   options?: {
     readonly retired?: boolean;
+    readonly receivedOutput?: boolean;
     readonly hasBackgroundWork?: Effect.Effect<boolean>;
   },
 ) => Effect.Effect<ReturnType<typeof turnFailure> | typeof BLANK_REPLY | "completed">;
@@ -719,8 +753,8 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
   sessionId: string,
   turnStart?: PromptOutcomeCheck,
 ) {
-  const typedOnly: PromptOutcomeCheck = (result) =>
-    DateTime.now.pipe(Effect.map((now) => turnFailure(result.stopReason, undefined, now)));
+  const typedOnly: PromptOutcomeCheck = (result, options) =>
+    DateTime.now.pipe(Effect.map((now) => turnFailure(result, undefined, now, options)));
   if (!NATIVE_SESSION_ID.test(sessionId)) return typedOnly;
   const segments = [...conversationSegments, `${sessionId}.db`];
   const before = yield* Effect.tryPromise({
@@ -802,7 +836,7 @@ export const watchAntigravityPromptOutcome = Effect.fn("AntigravityTurnOutcome.w
     const sessionStuck =
       step?.repeatedStreamEof === true &&
       !(options?.hasBackgroundWork !== undefined && (yield* options.hasBackgroundWork));
-    const failure = turnFailure(result.stopReason, step, now, sessionStuck);
+    const failure = turnFailure(result, step, now, options, sessionStuck);
     if (failure !== undefined) return failure;
     if (step?.blankReply === true && result.stopReason === "end_turn") return BLANK_REPLY;
     // The prompt finished but session/prompt never answered.
