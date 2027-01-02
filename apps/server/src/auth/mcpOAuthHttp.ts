@@ -188,6 +188,7 @@ export const layerWithLinkState = <E = never>(
               clientName: resolved.client.name,
               redirectHost: new URL(resolved.redirectUri).host,
               environmentHost: new URL(urls.issuer).host,
+              ...(resolved.readOnly ? { requestedAccess: "read-only" as const } : {}),
               ...(oauth.runtimeModeCeiling === undefined
                 ? {}
                 : { runtimeModeCeiling: oauth.runtimeModeCeiling }),
@@ -195,7 +196,10 @@ export const layerWithLinkState = <E = never>(
                 ? {}
                 : {
                     csrfToken: session.csrfToken,
-                    oneClickAccess: AuthMcpClientAccess.literals.filter((access) =>
+                    oneClickAccess: (resolved.readOnly
+                      ? (["read-only"] as const)
+                      : AuthMcpClientAccess.literals
+                    ).filter((access) =>
                       mcpClientScopes(access).every((scope) => session.scopes.includes(scope)),
                     ),
                   }),

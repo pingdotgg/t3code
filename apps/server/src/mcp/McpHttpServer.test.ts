@@ -2131,6 +2131,129 @@ it.effect(
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("lists only tools with a read branch to a read-only client", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const writeDeps = () => [
+        McpInvocationContext.McpInvocationContext,
+        ThreadManagementService.ThreadManagementService,
+      ];
+      const writeTool = <const Name extends string>(name: Name) =>
+        Tool.make(name, {
+          description: "Writes.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: writeDeps(),
+        });
+      const AccessToolkit = Toolkit.make(
+        Tool.make("peek", {
+          description: "Reads.",
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+        }),
+        writeTool("poke"),
+        Tool.make("dual", {
+          description: "Reads or writes.",
+          parameters: Schema.Struct({ mode: Schema.Literals(["read", "write"]) }),
+          success: Schema.Struct({ ok: Schema.Boolean }),
+          failure: OrchestratorMcpFailure,
+          failureMode: "return",
+          dependencies: writeDeps(),
+        }),
+      );
+      const OtherToolkit = Toolkit.make(writeTool("shove"));
+      const scopeFor = (
+        token: string,
+        access: "read-only" | "auto",
+      ): McpInvocationContext.McpInvocationScope => ({
+        environmentId,
+        requestNamespace: `client:${token}`,
+        thread: undefined,
+        client: { sessionId: token, label: "probe", access },
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      });
+      const serverLayer = McpHttpServer.layerMcpTransport(
+        Layer.mergeAll(
+          McpHttpServer.toolkitRegistration(
+            AccessToolkit,
+            McpToolAccess.toLayer(AccessToolkit, {
+              peek: McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+              poke: McpToolAccess.writes(() => Effect.succeed({ ok: true })),
+              dual: McpToolAccess.either(
+                (input) => input.mode === "read",
+                McpToolAccess.reads(() => Effect.succeed({ ok: true })),
+                McpToolAccess.writes(() => Effect.succeed({ ok: true })),
+              ),
+            }),
+          ),
+          McpHttpServer.toolkitRegistration(
+            OtherToolkit,
+            McpToolAccess.toLayer(OtherToolkit, {
+              shove: McpToolAccess.writes(() => Effect.succeed({ ok: true })),
+            }),
+          ),
+        ),
+      ).pipe(
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(layerSessionRegistry),
+        Layer.provide(
+          Layer.succeed(McpHttpServer.McpClientAuthenticator, {
+            authenticate: (request) => {
+              const token = request.headers.authorization?.slice("Bearer ".length);
+              return Effect.succeed(
+                token === "reader"
+                  ? scopeFor(token, "read-only")
+                  : token === "operator"
+                    ? scopeFor(token, "auto")
+                    : undefined,
+              );
+            },
+          }),
+        ),
+      );
+      yield* HttpRouter.serve(serverLayer, { disableListenLog: true, disableLogger: true }).pipe(
+        Layer.build,
+      );
+      const httpClient = yield* HttpClient.HttpClient;
+      const listedTo = Effect.fn(function* (token: string) {
+        const headers = {
+          accept: "application/json, text/event-stream",
+          authorization: `Bearer ${token}`,
+        };
+        const initialize = yield* httpClient.post("/mcp", {
+          headers,
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"probe","version":"1.0.0"}}}`,
+            "application/json",
+          ),
+        });
+        const response = yield* httpClient.post("/mcp", {
+          headers: {
+            ...headers,
+            "mcp-session-id": initialize.headers["mcp-session-id"]!,
+            "mcp-protocol-version": "2025-06-18",
+          },
+          body: HttpBody.text(
+            `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`,
+            "application/json",
+          ),
+        });
+        const body = (yield* response.json) as {
+          result: { tools: ReadonlyArray<{ name: string }> };
+        };
+        return body.result.tools.map((tool) => tool.name);
+      });
+
+      expect(yield* listedTo("reader")).toEqual(["peek", "dual"]);
+      expect(yield* listedTo("operator")).toEqual(["peek", "poke", "dual", "shove"]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("tool_search for pull_request finds the tools that create and merge one", () =>
   Effect.gen(function* () {
     // Registration order in PullRequestsToolkit.

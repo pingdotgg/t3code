@@ -32,6 +32,8 @@ login nor a socket handshake authorizes an RPC. Check each method in
   sockets or MCP. Require the active share and a hostname still served by Connect.
   Closing, replacing or archiving invalidates every token.
 - [Outside MCP](../../apps/server/src/auth/McpOAuth.ts) uses PKCE and stateless registration.
+  A client requesting `orchestration:read` without `orchestration:operate` is capped at read-only
+  access, regardless of the approval level. Other requests leave the level to the approver.
   Reject this audience outside `/mcp` except dedicated [peer routes](05_remote.md#peer-links).
   Declare [tool access](../../apps/server/src/mcp/McpToolAccess.ts) and enforce thread-only access
   in handlers. Workflows choose their own modes, so mutations and webhook paths require the

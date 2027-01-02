@@ -1760,6 +1760,23 @@ const provideRegistrationServices = <Services>() =>
   );
 
 /**
+ * Calls are still answered by the handler, which refuses them; only discovery changes.
+ * A function: layers memoize by identity, so a shared one would keep the first toolkit's names.
+ */
+const hiddenFromReadOnlyClients = () =>
+  McpServer.visibility(
+    Effect.gen(function* () {
+      const hidden = yield* McpToolAccess.ReadOnlyHiddenTools;
+      // Untraced: it runs once per tool on every list request.
+      return Effect.fnUntraced(function* ({ method, target }: McpServer.MiddlewareOptions) {
+        if (method !== "tools/list" || !hidden.has(target)) return true;
+        const scope = yield* Effect.serviceOption(McpInvocationContext.McpInvocationContext);
+        return Option.getOrUndefined(scope)?.client?.access !== "read-only";
+      });
+    }),
+  );
+
+/**
  * Tools declare their handler services as request-level dependencies. Those
  * built with the server are provided here; `McpInvocationContext` is left to
  * the transport, whose auth middleware resolves it per request.
@@ -1785,6 +1802,7 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
       >().layer,
     ),
     Layer.provide(McpServer.McpServer.layer),
+    Layer.provide(hiddenFromReadOnlyClients().layer),
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
@@ -1804,6 +1822,7 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX> & RequirePresentation<Tools>,
 ) =>
   Layer.effectDiscard(withToolAnalytics(withToolResultCapture(withToolSpans(register)))).pipe(
+    Layer.provide(hiddenFromReadOnlyClients().layer),
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
