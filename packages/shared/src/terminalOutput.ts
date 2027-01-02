@@ -25,7 +25,7 @@ const ESC = "\u001b";
 const PLAIN_SGR = penSgr({});
 const SGR = new RegExp(`${ESC}\\[[\\d;:]*m`, "gu");
 
-const SIXEL_DATA = '[-\\d;#$!"?-~\\r\\n]';
+const SIXEL_DATA = '[-\\d;#$!"?-~\\r\\n\\t ]';
 const SIXEL_PREFIX = new RegExp(`^[\\d;]*q${SIXEL_DATA}*$`, "u");
 
 // A new line or escape ends a control string (OSC, DCS, SOS, PM, APC) that never terminates, and

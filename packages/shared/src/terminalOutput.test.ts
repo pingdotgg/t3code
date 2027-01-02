@@ -85,15 +85,21 @@ describe("appendTerminalOutput", () => {
     const splitAfterQ = ["A\n\u001bP0;0;0q", "#0;2;0;0;0\n#0!5~-\n\u001b\\B\n"];
     expect(feed(splitAfterQ).text).toBe("A\nB\n");
     expect(feed(["A\n\u001bP0;0;0q#0;2;0", ";0;0\n#0!5~-\n\u001b\\B\n"]).text).toBe("A\nB\n");
-    expect(feed(["A\n\u001bP0;0;0q#0;2;0", " invalid", "\n#0!5~-\u001b\\B\n"]).text).toBe(
+    expect(feed(["A\n\u001bP0;0;0q#0;2;0", ":invalid", "\n#0!5~-\u001b\\B\n"]).text).toBe(
       "A\n\n#0!5~-B\n",
     );
+    const spacedSixel = "A\n\u001bP0;0;0q#0; 2; 0; 0; 0 \t\n#0!5~-\u001b\\B\n";
+    expect(normalizeTerminalOutput(spacedSixel).text).toBe("A\nB\n");
+    expect(feed(["A\n\u001bP0;0;0q#0; 2; 0", "; 0; 0 \t\n#0!5~-\u001b\\B\n"]).text).toBe("A\nB\n");
     expect(feed(["A\n\u001bP0;0;0q", "x".repeat(200_000)]).pending).toBe("\u001bPq");
-    expect(normalizeTerminalOutput("A\n\u001bP0;0;0q\nnormal log line\u001b\\B\n").text).toBe(
-      "A\n\nnormal log lineB\n",
+    expect(normalizeTerminalOutput("A\n\u001bP0;0;0q\nnormal: log line\u001b\\B\n").text).toBe(
+      "A\n\nnormal: log lineB\n",
     );
-    expect(feed(["A\n\u001bP0;0;0q", "\nnormal log line\u001b\\B\n"]).text).toBe(
-      "A\n\nnormal log lineB\n",
+    expect(feed(["A\n\u001bP0;0;0q", "\nnormal: log line\u001b\\B\n"]).text).toBe(
+      "A\n\nnormal: log lineB\n",
+    );
+    expect(normalizeTerminalOutput("A\n\u001bP0;0;0q\nnormal log line\nB\n").text).toBe(
+      "A\n\nnormal log line\nB\n",
     );
   });
 
