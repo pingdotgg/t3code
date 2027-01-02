@@ -8,6 +8,7 @@ import type {
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { SmilePlusIcon } from "lucide-react";
 import { useState } from "react";
+import { flushSync } from "react-dom";
 
 import { cn } from "~/lib/utils";
 import { pullRequestEnvironment } from "~/state/pullRequests";
@@ -44,6 +45,7 @@ export function ReactionBar({
   const gt = useGT();
   const messages = useMessages();
   const locale = useLocale();
+  const [pickerMounted, setPickerMounted] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState(EMPTY_PENDING_REACTIONS);
   const values = retainPendingPullRequestReactions(reactions, pending);
@@ -57,6 +59,16 @@ export function ReactionBar({
   };
 
   if (shown.length === 0 && !canReact) return null;
+
+  const pickerButtonProps = {
+    type: "button",
+    "aria-label": gt`Add a reaction`,
+    className: cn(
+      PILL_CLASS,
+      "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
+    ),
+    children: <SmilePlusIcon aria-hidden className="size-3.5" />,
+  } as const;
 
   return (
     <div className={cn("flex min-w-0 max-w-full flex-wrap items-center gap-1", className)}>
@@ -88,22 +100,22 @@ export function ReactionBar({
         </SharedTooltipTrigger>
       ))}
 
-      {canReact ? (
+      {canReact && !pickerMounted ? (
+        // Even a closed popover adds render work to every comment, so the first press mounts it.
+        <button
+          {...pickerButtonProps}
+          aria-haspopup="dialog"
+          aria-expanded={false}
+          onClick={() => {
+            // Mounted closed first, because Base UI skips the opening animation of one mounted open.
+            flushSync(() => setPickerMounted(true));
+            setPickerOpen(true);
+          }}
+        />
+      ) : null}
+      {canReact && pickerMounted ? (
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger
-            render={
-              <button
-                type="button"
-                aria-label={gt`Add a reaction`}
-                className={cn(
-                  PILL_CLASS,
-                  "border-border/70 px-1.5 text-muted-foreground hover:border-primary/60 hover:text-foreground",
-                )}
-              />
-            }
-          >
-            <SmilePlusIcon aria-hidden className="size-3.5" />
-          </PopoverTrigger>
+          <PopoverTrigger render={<button {...pickerButtonProps} />} />
           <PopoverPopup align="start" side="top" padding="compact">
             <div className="flex items-center gap-0.5">
               {PULL_REQUEST_REACTION_ORDER.map((content) => {
