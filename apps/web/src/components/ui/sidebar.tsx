@@ -49,8 +49,7 @@ type SidebarContextProps = {
   openMobile: boolean;
   mobileSheetMounted: boolean;
   setMobileSheetMounted: (mounted: boolean) => void;
-  /** Returns whether this changed the sheet. */
-  setOpenMobile: (open: boolean) => boolean;
+  setOpenMobile: (open: boolean) => void;
   isMobile: boolean;
   toggleSidebar: () => void;
   /** Runs before the desktop sidebar collapses. */
@@ -198,11 +197,10 @@ function createSidebarOpenStore(defaultOpen: boolean, storageKey: string | undef
     if (storageKey) writeLocalStorageValue(storageKey, open, defaultOpen, Schema.Boolean);
   };
   const setOpenMobile = (openMobile: boolean) => {
-    if (openMobile === state.openMobile) return false;
+    if (openMobile === state.openMobile) return;
     // Popups stack above the sheet, and a keyboard shortcut gives them no outside press.
     if (openMobile) closeOpenPopups();
     publish({ ...state, openMobile });
-    return true;
   };
   return {
     subscribe: (listener: () => void) => {
@@ -1061,6 +1059,7 @@ function SidebarMenuSubButton({
 }
 
 export {
+  isMobileViewport,
   SidebarInput,
   Sidebar,
   SidebarContent,

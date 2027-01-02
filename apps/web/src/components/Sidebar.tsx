@@ -120,6 +120,7 @@ import {
 import { isModelPickerOpen } from "../modelPickerVisibility";
 import { isMacPlatform } from "~/lib/utils";
 import { readLocalApi } from "../localApi";
+import { closeMobileSidebar } from "../mobileSidebar";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { SidebarFolderDrop } from "./sidebar/SidebarFolderDrop";
@@ -161,7 +162,6 @@ import {
   threadRefsOf,
   useMoveToCaptain,
 } from "../hooks/useMoveToCaptain";
-import { keepThreadUndoShortcut } from "../hooks/showThreadUndoNotice";
 import { useSetThreadCaptain } from "../hooks/useSetThreadCaptain";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { newThreadOnBranch } from "../hooks/useThreadActionMenu";
@@ -2000,10 +2000,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   };
   const handleThreadClickStable = useStableCallback(handleThreadClick);
 
-  const closeSheetAfterThreadAction = () => {
-    if (setOpenMobile(false)) keepThreadUndoShortcut();
-  };
-
   // Snapshot navigation before partition mutation; background parks use a null plan.
   const planForwardNavigation = (
     threadKey: string,
@@ -2047,7 +2043,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         void navigateToThread(nextRef);
         return;
       }
-      closeSheetAfterThreadAction();
+      closeMobileSidebar();
       if (shell) {
         void handleNewThread(
           readNewThreadProjectRef(scopeProjectRef(shell.environmentId, shell.projectId)),
@@ -2058,7 +2054,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
 
   const attemptSettle = (
     threadRef: ScopedThreadRef,
-    opts: { coSettlingKeys?: ReadonlySet<string> } = {},
+    opts: { coSettlingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
   ) => {
     void (async () => {
       const threadKey = scopedThreadKey(threadRef);
@@ -2089,6 +2085,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread: readThreadShell(threadRef),
         })
       ) {
+        if (navigateAfterSettle) opts.onAdvance?.();
         navigateAfterSettle?.();
       } else {
         stayOnRouteThread(threadKey);
@@ -3148,7 +3145,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const performSnooze = async (
     threadRef: ScopedThreadRef,
     preset: Pick<SnoozePreset, "snoozedUntil">,
-    opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+    opts: { coSnoozingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
   ) => {
     const threadKey = scopedThreadKey(threadRef);
     if (isLatestPendingTriage(threadRef, "snooze")) {
@@ -3172,6 +3169,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         thread: readThreadShell(threadRef),
       })
     ) {
+      if (navigateAfterSnooze) opts.onAdvance?.();
       navigateAfterSnooze?.();
     } else {
       stayOnRouteThread(threadKey);
@@ -3182,7 +3180,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     (
       threadRef: ScopedThreadRef,
       preset: Pick<SnoozePreset, "snoozedUntil">,
-      opts: { coSnoozingKeys?: ReadonlySet<string> } = {},
+      opts: { coSnoozingKeys?: ReadonlySet<string>; onAdvance?: (() => void) | undefined } = {},
     ) => {
       void (async () => {
         const outcome = await performSnooze(threadRef, preset, opts);
@@ -3520,7 +3518,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           if (!thread) return null;
           return deleteThread(scopeThreadRef(thread.environmentId, thread.id), {
             deletedThreadKeys,
-            beforeNavigate: closeSheetAfterThreadAction,
+            beforeNavigate: closeMobileSidebar,
           });
         },
       });
@@ -3858,7 +3856,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               onArchived: () => {
                 didArchive = true;
               },
-              beforeNavigate: closeSheetAfterThreadAction,
+              beforeNavigate: closeMobileSidebar,
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);
@@ -3889,7 +3887,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               if (confirmed._tag === "Failure" || !confirmed.value) return;
             }
             const result = await deleteThread(threadRef, {
-              beforeNavigate: closeSheetAfterThreadAction,
+              beforeNavigate: closeMobileSidebar,
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);

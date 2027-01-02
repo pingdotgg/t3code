@@ -192,8 +192,8 @@ let expiry: ReturnType<typeof setTimeout> | undefined;
 // A new notice owns mod+z even inside a text field, until the user presses
 // another key or edits text. After that, mod+z is the field's own undo again.
 let shortcutClaimed = false;
-// The claim normally needs the notice on screen. Actions that started before one of them closed
-// the sidebar sheet keep it; a later action ran with the sidebar already hidden.
+// The claim normally needs the notice on screen. Actions that started before a command closed the
+// sidebar sheet keep it; a later action ran with the sidebar already hidden.
 let sheetClosedAt = 0;
 
 function scheduleExpiry() {
@@ -311,7 +311,7 @@ export function threadUndoClaimsShortcut(sidebarVisible: boolean): boolean {
   return shortcutClaimed && notice !== null && (sidebarVisible || notice.sequence < sheetClosedAt);
 }
 
-/** Called when a thread action closes the sidebar sheet, and its notice with it. */
+/** Called when a command closes the sidebar sheet, and the notice with it. */
 export function keepThreadUndoShortcut() {
   sheetClosedAt = ThreadUndo.nextSequence();
 }

@@ -491,7 +491,7 @@ export function useThreadActions() {
 
   const archiveThread = async (
     target: ScopedThreadRef,
-    opts: { onArchived?: () => void; beforeNavigate?: () => void } = {},
+    opts: { onArchived?: () => void; beforeNavigate?: (() => void) | undefined } = {},
   ) => {
     const resolved = resolveThreadTarget(target);
     if (!resolved) return AsyncResult.success(undefined);
@@ -558,7 +558,10 @@ export function useThreadActions() {
 
   const deleteThread = async (
     target: ScopedThreadRef,
-    opts: { deletedThreadKeys?: ReadonlySet<string>; beforeNavigate?: () => void } = {},
+    opts: {
+      deletedThreadKeys?: ReadonlySet<string>;
+      beforeNavigate?: (() => void) | undefined;
+    } = {},
   ) => {
     const permissionFailure = threadOperationFailure(target, m);
     if (permissionFailure) return permissionFailure;
