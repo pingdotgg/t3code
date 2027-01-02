@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { classifyChangedFile } from "./changedFileKind.ts";
+import { classifyChangedFile, summarizeChangedFiles } from "./changedFileKind.ts";
 
 describe("classifyChangedFile", () => {
   it.each([
@@ -9,6 +9,10 @@ describe("classifyChangedFile", () => {
     ["MODULE.bazel.lock", "generated"],
     ["pixi.lock", "generated"],
     ["gen/user_pb.d.ts", "generated"],
+    ["auto-imports.d.ts", "generated"],
+    ["lib/router.gr.dart", "generated"],
+    ["lib/l10n/app_localizations_zh.dart", "generated"],
+    ["lib/l10n/app_localizations_fil.dart", "generated"],
     ["lib/google/cloud/speech/v1/cloud_speech_pb.rb", "generated"],
     ["proto/user_pb2_grpc.pyi", "generated"],
     ["lib/models/user.freezed.dart", "generated"],
@@ -24,6 +28,9 @@ describe("classifyChangedFile", () => {
     ["Program.cs", "code"],
     ["Sources/App/GrpcClient.swift", "code"],
     ["src/types.pyi", "code"],
+    ["lib/l10n/app_localizations.dart", "code"],
+    ["lib/l10n/app_localizations_api.dart", "code"],
+    ["lib/l10n/app_localizations_io.dart", "code"],
     ["src/contest.py", "code"],
     ["polls/Tests.py", "tests"],
     ["polls/contests.py", "code"],
@@ -39,6 +46,8 @@ describe("classifyChangedFile", () => {
     ["exercises/practice/bob/BobTests.fs", "tests"],
     ["unittests/README.md", "docs"],
     ["docs/python_unittest.md", "docs"],
+    ["docs/payments.spec.md", "docs"],
+    ["src/payments.spec.ts", "tests"],
     [".kiro/specs/login/requirements.md", "docs"],
     ["spec/models/user_spec_helper.rb", "tests"],
     ["spec/openapi.yaml", "code"],
@@ -68,5 +77,21 @@ describe("classifyChangedFile", () => {
     ["bin/readme-tool", "code"],
   ] as const)("%s is %s", (path, kind) => {
     expect(classifyChangedFile(path)).toBe(kind);
+  });
+});
+
+describe("summarizeChangedFiles", () => {
+  it("counts app_localizations.dart as generated only beside a changed language file", () => {
+    const breakdown = summarizeChangedFiles(
+      [
+        "lib/l10n/app_localizations.dart",
+        "lib/l10n/app_localizations_en.dart",
+        "lib/l10n/z.dart",
+        "lib/i18n/app_localizations.dart",
+        "lib/i18n/app_localizations_api.dart",
+      ].map((path) => ({ path, additions: 1, deletions: 0 })),
+    );
+    expect(breakdown.generated.additions).toBe(2);
+    expect(breakdown.code.additions).toBe(3);
   });
 });

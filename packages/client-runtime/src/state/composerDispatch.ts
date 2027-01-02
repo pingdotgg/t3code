@@ -1,6 +1,7 @@
 import {
   isClearComposerCommand,
   isForkComposerCommand,
+  parseCaptainCommand,
   parseSideChatCommand,
 } from "@t3tools/shared/composerTrigger";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
@@ -15,6 +16,17 @@ export type ForkLatest = (consumeCommand: () => boolean) => Promise<void>;
 
 export type ComposerDispatchMode = "auto" | "queue" | "steer" | "restart";
 export type ActiveTurnComposerAction = Exclude<ComposerDispatchMode, "auto">;
+
+const BUSY_RUN_STATUSES = new Set(["preparing", "queued", "starting", "running", "waiting"]);
+
+/** Whether a message sent now joins a run. A thread that is not loaded goes by its list entry. */
+export function composerThreadRunning(
+  runs: ReadonlyArray<{ readonly status: string }> | undefined,
+  shell: { readonly latestRun: { readonly status: string } | null } | null,
+): boolean {
+  if (runs !== undefined) return runs.some((run) => BUSY_RUN_STATUSES.has(run.status));
+  return shell?.latestRun != null && BUSY_RUN_STATUSES.has(shell.latestRun.status);
+}
 
 export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
@@ -100,6 +112,7 @@ export function composerRunsDraftLocally(input: {
   readonly codexFeedback: boolean;
   readonly freshSession: boolean;
   readonly fork: boolean;
+  readonly captain: boolean;
 }): boolean {
   if (input.sideChat && parseSideChatCommand(input.text) !== null) return true;
   if (!input.holdsOnlyText) return false;
@@ -108,6 +121,7 @@ export function composerRunsDraftLocally(input: {
     (input.usageLimits && isUsageLimitsCommand(input.text)) ||
     (input.codexFeedback && parseCodexFeedbackCommand(commandText) !== null) ||
     (input.fork && isForkComposerCommand(commandText)) ||
+    (input.captain && parseCaptainCommand(commandText)?.prompt === "") ||
     (input.freshSession && isClearComposerCommand(commandText))
   );
 }

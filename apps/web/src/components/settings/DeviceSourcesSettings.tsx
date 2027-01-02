@@ -18,13 +18,12 @@ import type {
   SshDeviceHostConfig,
 } from "@t3tools/contracts/device";
 import { isManagedSettingPath } from "@t3tools/contracts/managedPolicy";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts/settings";
 import { ChevronDownIcon, MoreVertical, PlusIcon } from "lucide-react";
 
 import { cn, randomUUID } from "../../lib/utils";
 import { deviceEnvironment } from "../../state/device";
 import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
-import { serverEnvironment } from "../../state/server";
 import { readEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { AndroidIcon, AppleIcon } from "../Icons";
@@ -61,6 +60,7 @@ import {
   type SimlockTokenEntry,
 } from "./simlockDeviceHostsSettings.logic";
 import { useHostConnectionChecks } from "./useHostConnectionChecks";
+import { saveEnvironmentSettings } from "../../state/settingsWriter";
 
 const deviceHostStatesAtom = environmentAtomList("web-device-host-states", (environmentId) =>
   deviceEnvironment.state({ environmentId, input: {} }),
@@ -175,7 +175,6 @@ export function DeviceSourcesSettings(props: {
   const m = useMessages();
   const { scope, environments, connectedEnvironments, environment: primary } = useSettingsScope();
   const projectScope = scope.kind === "project" || scope.kind === "checkout";
-  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const list = useAtomCommand(deviceEnvironment.list, { reportFailure: false });
   const [editing, setEditing] = useState<Editing | null>(null);
   const [busy, setBusy] = useState(false);
@@ -210,7 +209,10 @@ export function DeviceSourcesSettings(props: {
 
   /** Writes one settings patch per environment; reports the environments it could not change. */
   const write = async (
-    patches: ReadonlyArray<{ environmentId: EnvironmentId; patch: ServerSettingsPatch }>,
+    patches: ReadonlyArray<{
+      environmentId: EnvironmentId;
+      patch: (latest: ServerSettings) => ServerSettingsPatch;
+    }>,
     failedTitle: string,
   ) => {
     if (projectScope) return false;
@@ -229,9 +231,7 @@ export function DeviceSourcesSettings(props: {
     }
     setBusy(true);
     const outcomes = await Promise.all(
-      patches.map((patch) =>
-        update({ environmentId: patch.environmentId, input: { patch: patch.patch } }),
-      ),
+      patches.map((patch) => saveEnvironmentSettings(patch.environmentId, patch.patch, m)),
     );
     setBusy(false);
     const failed = patches.flatMap((patch, index) => {
@@ -252,20 +252,16 @@ export function DeviceSourcesSettings(props: {
     only?: ReadonlySet<EnvironmentId>,
   ) => {
     try {
+      const receivers = members.filter((member) => !only || only.has(member.environmentId));
+      const change = (hosts: ServerSettings["deviceHosts"]) =>
+        updateDeviceHosts(hosts ?? [], host, remove, original);
+      // Throws before anything is sent when one environment can't tell which host is meant.
+      for (const { settings } of receivers) change(settings?.deviceHosts ?? []);
       const saved = await write(
-        members
-          .filter((member) => !only || only.has(member.environmentId))
-          .map((member) => ({
-            environmentId: member.environmentId,
-            patch: {
-              deviceHosts: updateDeviceHosts(
-                member.settings?.deviceHosts ?? [],
-                host,
-                remove,
-                original,
-              ),
-            },
-          })),
+        receivers.map(({ environmentId }) => ({
+          environmentId,
+          patch: (latest) => ({ deviceHosts: change(latest.deviceHosts) }),
+        })),
         remove ? gt`Device host not removed everywhere` : gt`Device host not saved everywhere`,
       );
       if (saved) setEditing(null);
@@ -288,14 +284,14 @@ export function DeviceSourcesSettings(props: {
     const saved = await write(
       members.map((member) => ({
         environmentId: member.environmentId,
-        patch: {
+        patch: (latest) => ({
           easDeviceHosts: updateEasDeviceHosts(
-            member.settings?.easDeviceHosts ?? [],
+            latest.easDeviceHosts ?? [],
             host,
             remove,
             keepToken,
           ),
-        },
+        }),
       })),
       remove ? gt`Expo host not removed everywhere` : gt`Expo host not saved everywhere`,
     );
@@ -317,9 +313,16 @@ export function DeviceSourcesSettings(props: {
     const plan = planSimlockDeviceHostSave(simlockEnvironments, host, tokens, m);
     if ("problem" in plan) return;
     const saved = await write(
-      plan.patches.map((patch) => ({
-        environmentId: patch.environmentId,
-        patch: { simlockDeviceHosts: patch.hosts },
+      plan.patches.map(({ environmentId, hosts }) => ({
+        environmentId,
+        patch: (latest) => ({
+          simlockDeviceHosts: hosts
+            .filter(({ id }) => id === host.id)
+            .reduce(
+              (saved, next) => updateSimlockDeviceHosts(saved, next, false),
+              latest.simlockDeviceHosts ?? [],
+            ),
+        }),
       })),
       gt`Simlock host not saved everywhere`,
     );
@@ -331,7 +334,13 @@ export function DeviceSourcesSettings(props: {
         .filter((environment) => environment.hosts.some((candidate) => candidate.id === host.id))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          patch: { simlockDeviceHosts: updateSimlockDeviceHosts(environment.hosts, host, true) },
+          patch: (latest) => ({
+            simlockDeviceHosts: updateSimlockDeviceHosts(
+              latest.simlockDeviceHosts ?? [],
+              host,
+              true,
+            ),
+          }),
         })),
       gt`Simlock host not removed everywhere`,
     );

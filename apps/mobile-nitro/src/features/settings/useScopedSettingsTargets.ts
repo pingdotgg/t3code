@@ -1,50 +1,76 @@
-import { type SettingAccess, settingAvailability } from "@t3tools/client-runtime/setting-switch";
+import {
+  type SettingAccess,
+  settingAvailability,
+  settingBlock,
+  type SettingChange,
+  type SettingTarget,
+} from "@t3tools/client-runtime/setting-switch";
+import {
+  planScopedSettingsClear,
+  planScopedSettingsPatch,
+  resolveScopedSettingsTargets,
+  settingsFilterScope,
+  settingsTargetsScope,
+} from "@t3tools/client-runtime/state/scoped-server-settings";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
-import type { ServerSettingsPatch } from "@t3tools/contracts/settings";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type {
+  ProjectScopedServerSettingKey,
+  ServerSettingsPatch,
+} from "@t3tools/contracts/settings";
 
 import { useMessages } from "../../i18n/messages.ts";
-import { useEnvironmentsWithScope } from "../../state/server.ts";
-import { showAlert } from "../../ui/uikit.ts";
+import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/server.ts";
 import { useSettingsScopeFilter } from "./EnvironmentPicker.tsx";
-import { saveSettingsWrites } from "./settingsWrites.ts";
-import {
-  planMobileScopedSettingsPatch,
-  resolveMobileSettingsTargets,
-} from "./scopedServerSettings.ts";
+import { saveSettings } from "./settingsWrites.ts";
+
+export const canWriteSettingsNow = (environmentId: EnvironmentId) =>
+  readEnvironmentScope(environmentId, AuthSettingsWriteScope);
 
 /** What the Settings filter selects, how each setting stands on it, and a save to all of it. */
 export function useScopedSettingsTargets() {
   const m = useMessages();
-  const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsScopeFilter();
+  const filter = useSettingsScopeFilter();
+  const { selectedTargets, projectGroups, selectedProjectKey } = filter;
   const writable = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
-  const checkouts =
-    selectedProjectKey === null
-      ? null
-      : (projectGroups
-          .find((group) => group.key === selectedProjectKey)
-          ?.members.map((member) => member.project) ?? []);
-  const projectSelected = checkouts !== null;
-  const targets = resolveMobileSettingsTargets(selectedTargets, checkouts);
+  const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
+  const projectSelected = selectedProjectKey !== null;
+  const checkouts = projectSelected
+    ? (selectedProject?.members.map((member) => member.project) ?? [])
+    : null;
+  const scope = settingsFilterScope(selectedTargets, checkouts);
+  const targets = resolveScopedSettingsTargets(scope, selectedTargets);
   const access: SettingAccess = {
     checkouts,
     canWrite: (environmentId) => writable.has(environmentId),
   };
-  const availability = (keys: ReadonlyArray<string>) =>
-    settingAvailability(targets, keys, access, m);
   return {
+    ...filter,
+    selectedProject,
     targets,
     projectSelected,
     access,
-    availability,
+    /** Where `change` can go. Its `note` is the one line under a row that leaves some out. */
+    availability: (change: SettingChange) => settingAvailability(targets, change, access, m),
+    /** Why one environment's own setting can't change there, whatever project is selected. */
+    environmentBlock: (environment: SettingTarget["environment"], change: SettingChange) =>
+      settingBlock(environment, change, access.canWrite, m),
     /** Saves `patch` to `among`, or wherever it can change, and resolves whether all of those have it. */
-    write: async (patch: ServerSettingsPatch, among?: typeof targets): Promise<boolean> => {
-      const to = among ?? availability(Object.keys(patch)).targets;
-      const failure = await saveSettingsWrites(to, (current) =>
-        planMobileScopedSettingsPatch(current, projectSelected, patch),
-      );
-      if (failure !== null) void showAlert(failure.title, failure.message);
-      return failure === null;
-    },
+    write: (patch: ServerSettingsPatch, among = targets): Promise<boolean> =>
+      saveSettings(selectedTargets, (current) =>
+        planScopedSettingsPatch(
+          settingsTargetsScope(among, projectSelected),
+          current,
+          patch,
+          { canWrite: canWriteSettingsNow },
+          m,
+        ),
+      ),
+    /** Drops the project's own values of `keys` wherever they can change. */
+    clear: (keys: ReadonlyArray<ProjectScopedServerSettingKey>) =>
+      saveSettings(selectedTargets, (current) =>
+        planScopedSettingsClear(scope, current, keys, { canWrite: canWriteSettingsNow }, m),
+      ),
   };
 }
 

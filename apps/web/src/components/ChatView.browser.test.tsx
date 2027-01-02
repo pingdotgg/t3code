@@ -27,6 +27,7 @@ import type {
   DesktopSnapShotId,
 } from "@t3tools/contracts/ipc";
 import {
+  missingWorkspaceMessage,
   ORCHESTRATION_V2_WS_METHODS,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ThreadLaunchInput,
@@ -43,6 +44,7 @@ import {
   injectHtmlRenderBootstrap,
 } from "@t3tools/shared/htmlRender";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -92,11 +94,14 @@ import {
   PROJECT_ID,
   answerRpc,
   dispatchedCommands,
+  finishThread,
+  startThread,
   installFakeEnvironment,
   pushThreadEvent,
   rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
+  type FakeThread,
 } from "../../test/fakeEnvironment";
 import { openApp } from "../../test/openApp";
 import { trackPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
@@ -1648,6 +1653,45 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
 });
 
+it("a quote a fork inherited from a side chat opens on the reply in the fork", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-quoted", 1);
+  const history = threadWithHistory("side-quoted", 2);
+  const quote = serializeAssistantCitation({
+    version: 1,
+    environmentId: ENVIRONMENT_ID,
+    threadId: history.id,
+    messageId: MessageId.make("side-quoted-assistant-0"),
+    text: "Answer 0",
+    start: 0,
+    end: 8,
+    prefix: "",
+    suffix: " for side-quoted.",
+  });
+  const sideChat = {
+    ...history,
+    sideChatOf: parent.id,
+    items: history.items.map((item) =>
+      item.id === "side-quoted-user-1" && item.type === "user_message"
+        ? { ...item, text: `${quote} Explain this part` }
+        : item,
+    ),
+  };
+  const fork = { ...threadWithHistory("fork-quoted", 0), items: sideChat.items };
+  using _environment = installFakeEnvironment([parent, sideChat, fork]);
+  await using app = await openApp(`/${ENVIRONMENT_ID}/${fork.id}`);
+
+  await userEvent.click(page.getByRole("link", { name: "Go to quoted response: Answer 0" }));
+
+  await vi.waitFor(() => expect(app.router.state.location.hash).toContain("assistant-citation="));
+  expect(app.router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${fork.id}`);
+  await vi.waitFor(() =>
+    expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+      "Answer 0 for side-quoted.",
+    ),
+  );
+});
+
 it("a model picked for an existing thread reaches the server before any message is sent", async () => {
   const stored = {
     instanceId: ProviderInstanceId.make("codex"),
@@ -2130,6 +2174,62 @@ it("the Cite shortcut quotes HTML preview text when the last input in the chat w
   await expect.element(page.getByPlaceholder("Add an optional comment...")).toBeVisible();
 });
 
+it("a side chat with a missing folder offers no project-less move on a server that refuses it", async () => {
+  await page.viewport(1400, 900);
+  const parent = threadWithHistory("parent-missing-folder", 1);
+  const history = threadWithHistory("side-missing-folder", 1);
+  const run = history.runs[0]!;
+  const sideChat: FakeThread = {
+    ...history,
+    sideChatOf: parent.id,
+    runs: [{ ...run, status: "failed" }],
+    items: [
+      history.items[0]!,
+      {
+        id: TurnItemId.make("side-missing-folder-error"),
+        threadId: history.id,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "failed",
+        title: null,
+        startedAt: run.startedAt,
+        completedAt: run.completedAt,
+        updatedAt: run.requestedAt,
+        type: "error",
+        failure: {
+          class: "provider_error",
+          message: missingWorkspaceMessage("/workspace/render"),
+          code: null,
+          retryable: null,
+        },
+      },
+    ],
+  };
+  // Server 0.1.18 advertises threadWorkspaceMoves but refuses "scratch" for every side chat.
+  using _environment = installFakeEnvironment([parent, sideChat], { threadWorkspaceMoves: true });
+  using _metadata = answerRpc(WS_METHODS.filesystemGetMetadata, () =>
+    Effect.succeed({ entries: [null] }),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${parent.id}`);
+  await expect.element(page.getByText(`Answer 0 for ${parent.id}.`)).toBeVisible();
+  act(() =>
+    useRightPanelStore
+      .getState()
+      .openThread(scopeThreadRef(ENVIRONMENT_ID, parent.id), sideChat.id),
+  );
+  const pane = page.getByTestId("side-thread-pane");
+  await expect.element(pane.getByRole("button", { name: "Change project folder" })).toBeVisible();
+  // regression: #71690
+  await expect
+    .element(pane.getByRole("button", { name: "Continue without project" }))
+    .not.toBeInTheDocument();
+});
+
 it("keeps an unused side chat with an unsent draft when closing its tab", async () => {
   await page.viewport(1400, 900);
   const parent = threadWithHistory("parent-draft", 1);
@@ -2263,4 +2363,127 @@ it("attaches a desktop SnapShot to the chat in use, beside or over the main one"
 
   expect(imageNames(sideChatRef)).toEqual(["closed.png", "side.png", "maximized.png"]);
   expect(imageNames(parentRef)).toEqual(["main.png"]);
+});
+
+// regression: #71217 one slow answer kept a reachable machine disabled while the move card was open
+it("the move card offers a machine that answers again once its picker is opened", async () => {
+  const history = threadWithHistory("move-card", 1);
+  const answer = history.items.at(-1)!;
+  const thread = {
+    ...history,
+    items: [
+      ...history.items,
+      {
+        id: TurnItemId.make("move-request"),
+        threadId: answer.threadId,
+        runId: answer.runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed" as const,
+        title: null,
+        startedAt: answer.startedAt,
+        completedAt: answer.completedAt,
+        updatedAt: answer.updatedAt,
+        type: "handoff_request" as const,
+        environmentId: EnvironmentId.make("linked-environment"),
+        handoffStatus: "pending" as const,
+      },
+    ],
+  };
+  let reason: string | null = "Not answering right now.";
+  using _environment = installFakeEnvironment([thread], { peerLinks: true });
+  using _links = answerRpc(WS_METHODS.peerLinksList, () => Effect.succeed({ links: [] }));
+  using _options = answerRpc(WS_METHODS.threadHandoffOptions, () =>
+    Effect.sync(() => ({
+      options: [
+        {
+          environmentId: EnvironmentId.make("linked-environment"),
+          label: "Desktop",
+          projectId: null,
+          reason,
+        },
+      ],
+      scratch: true,
+    })),
+  );
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${thread.id}`);
+  const picker = page.getByRole("combobox", { name: "Machine to continue on" });
+  await expect.element(picker).toHaveTextContent("Choose a machine");
+  const move = page.getByRole("button", { name: "Move", exact: true, includeHidden: true });
+  await expect.element(move).toBeDisabled();
+
+  reason = null;
+  await picker.click();
+  await expect.element(move).toBeEnabled();
+});
+
+it("a captain's thread list counts the thread moved to it, not that thread's old subagents", async () => {
+  const captain = { ...threadWithHistory("captain", 1), captain: true as const };
+  const moved = { ...threadWithHistory("moved", 1), providerSubagentOf: captain.id };
+  const subagents = ["old-a", "old-b"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: moved.id,
+  }));
+  using _environment = installFakeEnvironment([captain, moved, ...subagents]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByText("Thread moved")).toBeVisible();
+  await expect.element(list.getByRole("heading")).toHaveTextContent("1 thread");
+});
+
+it("a group folded in a captain's thread list stays folded while its threads start and finish", async () => {
+  const captain = { ...threadWithHistory("folding-captain", 1), captain: true as const };
+  const [finished, next] = ["finished", "next"].map((name) => ({
+    ...threadWithHistory(name, 1),
+    providerSubagentOf: captain.id,
+  }));
+  using _environment = installFakeEnvironment([captain, finished!, next!]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  const done = list.getByRole("button", { name: /^Done/ });
+  await expect.element(done).toHaveAttribute("aria-expanded", "true");
+  await done.click();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  startThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).toBeVisible();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+
+  finishThread(next!.id);
+  await expect.element(list.getByRole("button", { name: /^Working/ })).not.toBeInTheDocument();
+  await expect.element(done).toHaveAttribute("aria-expanded", "false");
+});
+
+it("a captain's thread search can still be closed once a nested thread ends and the list gets short", async () => {
+  const captain = { ...threadWithHistory("searched-captain", 1), captain: true as const };
+  const own = Array.from({ length: 7 }, (_, index) => ({
+    ...threadWithHistory(`own-${index}`, 1),
+    providerSubagentOf: captain.id,
+  }));
+  const nested = {
+    ...threadWithHistory("nested", 1),
+    providerSubagentOf: own[0]!.id,
+    working: true as const,
+  };
+  using _environment = installFakeEnvironment([captain, ...own, nested]);
+  await page.viewport(1600, 900);
+  await using _app = await openApp(`/${ENVIRONMENT_ID}/${captain.id}`);
+  await page.getByRole("button", { name: "Toggle thread details panel" }).click();
+  const list = page.getByTestId("captain-threads");
+  await expect.element(list.getByRole("heading")).toHaveTextContent("8 threads");
+  const find = list.getByRole("button", { name: "Find a thread" });
+  await find.click();
+  await list.getByRole("searchbox").fill("own");
+  finishThread(nested.id);
+  await expect.element(list.getByRole("heading")).toHaveTextContent("7 threads");
+  await find.click();
+  await expect.element(list.getByRole("searchbox")).not.toBeInTheDocument();
 });

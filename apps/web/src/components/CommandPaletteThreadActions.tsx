@@ -20,6 +20,7 @@ import {
   PinIcon,
   PinOffIcon,
   RefreshCwIcon,
+  ShipWheelIcon,
   SquareArrowDownLeftIcon,
   SquareArrowOutUpRightIcon,
   TimerIcon,
@@ -27,6 +28,7 @@ import {
 } from "lucide-react";
 
 import { useThreadActionMenu } from "../hooks/useThreadActionMenu";
+import { closeMobileSidebar } from "../mobileSidebar";
 import {
   ADDON_ICON_CLASS,
   ITEM_ICON_CLASS,
@@ -53,6 +55,7 @@ const ICONS: Record<string, LucideIcon> = {
   pin: PinIcon,
   "pin-off": PinOffIcon,
   "refresh-cw": RefreshCwIcon,
+  "ship-wheel": ShipWheelIcon,
   "square-arrow-down-left": SquareArrowDownLeftIcon,
   "square-arrow-out-up-right": SquareArrowOutUpRightIcon,
   timer: TimerIcon,
@@ -75,7 +78,11 @@ export function useCommandPaletteThreadActions(input: {
   readonly threadRef: ScopedThreadRef | null;
   readonly projectCwd: string | null;
 }): Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> {
-  const { readMenu } = useThreadActionMenu({ ...input, canShareWithGuest: false });
+  const { readMenu } = useThreadActionMenu({
+    ...input,
+    canShareWithGuest: false,
+    onOpenDestination: closeMobileSidebar,
+  });
   const menu = readMenu();
   if (!menu) return [];
 

@@ -204,6 +204,26 @@ it.effect("dispatches exactly the rendered prompt and logs the delivery", () =>
   ),
 );
 
+it.effect("sends an oversized prompt in full and marks its truncated history copy", () =>
+  withService(({ service, launches }) =>
+    Effect.gen(function* () {
+      const limit = 64 * 1024;
+      const marker = "\n\n[truncated]";
+      const prompt = `${"a".repeat(limit)} END-OF-PROMPT`;
+      const { task } = yield* service.upsert(yield* webhookTaskInput({ prompt }));
+      const result = yield* service.triggerWebhook(requestFor(task));
+      if (result._tag !== "accepted") return assert.fail(result._tag);
+
+      assert.equal((yield* Queue.take(launches)).initialMessage?.text, prompt);
+      const { delivery } = yield* service.getWebhookDelivery({
+        id: task.id,
+        deliveryId: result.deliveryId,
+      });
+      assert.equal(delivery.renderedPrompt, "a".repeat(limit - marker.length) + marker);
+    }),
+  ),
+);
+
 it("builds the relay hook URL from the managed tunnel's key, never the environment id", () => {
   const relayUrl = "https://relay.example.com/";
   assert.equal(

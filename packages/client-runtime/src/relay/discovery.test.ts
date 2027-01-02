@@ -464,6 +464,7 @@ describe("RelayEnvironmentDiscovery", () => {
         const endpoint = { ...host!.endpoint, httpBaseUrl: "https://moved.example.test" };
         const moved = yield* relisted({ linkedAt: "2026-06-03T00:00:00.000Z", endpoint });
         expect(moved.environment.endpoint).toEqual(endpoint);
+        expect(moved.environment.label).toBe(host!.label);
         expect(moved.status).toEqual(Option.none());
         expect(moved.availability).toBe("online");
         expect(yield* Ref.get(harness.statusCalls)).toBe(1);
