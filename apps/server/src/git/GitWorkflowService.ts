@@ -31,6 +31,7 @@ import {
 import type { VcsError } from "@t3tools/contracts/vcs";
 
 import * as GitManager from "./GitManager.ts";
+import { extractBranchNameFromRemoteRef, parseRemoteNames } from "./remoteRefs.ts";
 import { gitBool } from "../vcs/checkpointCaptureIndex.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
@@ -416,13 +417,36 @@ const makeWithGitManager = Effect.fn("GitWorkflowService.makeWithGitManager")(fu
                 cwd: input.cwd,
                 args: [
                   "for-each-ref",
-                  "--count=1",
+                  // A suffix match can sort before an exact match on another remote.
                   "--format=%(refname)",
                   `refs/**/${input.refName}`,
                 ],
               }),
             ),
-            Effect.map((result) => result.stdout.trim().length > 0),
+            Effect.flatMap(({ stdout }) => {
+              const remoteRefs: string[] = [];
+              for (const ref of stdout.split(/\r?\n/)) {
+                if (!ref) continue;
+                if (ref.startsWith("refs/remotes/")) {
+                  remoteRefs.push(ref);
+                  continue;
+                }
+                const local = /^refs\/(?:heads|tags)\/(.+)$/.exec(ref);
+                if (!local || local[1] === input.refName) return Effect.succeed(true);
+              }
+              if (remoteRefs.length === 0) return Effect.succeed(false);
+              // A remote name can itself contain slashes.
+              const operation = "GitWorkflowService.hasRefNamed";
+              return Effect.map(
+                git.execute({ operation, cwd: input.cwd, args: ["remote"] }),
+                (result) => {
+                  const remoteNames = parseRemoteNames(result.stdout);
+                  return remoteRefs.some(
+                    (ref) => extractBranchNameFromRemoteRef(ref, { remoteNames }) === input.refName,
+                  );
+                },
+              );
+            }),
           );
     }),
     status: Effect.fn("GitWorkflowService.status")(function (input) {
