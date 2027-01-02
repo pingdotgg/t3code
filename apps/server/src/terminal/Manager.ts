@@ -79,6 +79,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
 import { writeTerminalBrowserCommand } from "./browserCommand.ts";
+import { makeCanonicalInputReader } from "./canonicalInput.ts";
 import {
   mergeProviderInstanceEnvironment,
   withVendorCliInstallPath,
@@ -2287,6 +2288,7 @@ interface TerminalManagerOptions {
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  loadKoffi?: () => Pick<typeof import("koffi"), "load">;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2548,31 +2550,35 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => null),
             ));
+  const readCanonicalInput = makeCanonicalInputReader(platform, architecture, options.loadKoffi);
   // Whether the kernel still line-buffers the terminal's input, which no PTY library reports.
   const canonicalInput =
     options.canonicalInput ??
     ((process: PtyAdapter.PtyProcess) =>
-      process.device === undefined
-        ? Effect.undefined
-        : processRunner
-            .run({
-              command: "stty",
-              args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
-              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
-              timeoutBehavior: "timedOutResult",
-            })
-            .pipe(
-              Effect.map((result) => {
-                const flags =
-                  result.code === 0 && !result.timedOut ? result.stdout.split(/[\s;]+/) : [];
-                return flags.includes("-icanon")
-                  ? false
-                  : flags.includes("icanon")
-                    ? true
-                    : undefined;
-              }),
-              Effect.orElseSucceed(() => undefined),
-            ));
+      Effect.suspend(() => {
+        if (process.device === undefined) return Effect.undefined;
+        const canonical = process.fd === undefined ? undefined : readCanonicalInput(process.fd);
+        if (canonical !== undefined) return Effect.succeed(canonical);
+        return processRunner
+          .run({
+            command: "stty",
+            args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
+            timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+            timeoutBehavior: "timedOutResult",
+          })
+          .pipe(
+            Effect.map((result) => {
+              const flags =
+                result.code === 0 && !result.timedOut ? result.stdout.split(/[\s;]+/) : [];
+              return flags.includes("-icanon")
+                ? false
+                : flags.includes("icanon")
+                  ? true
+                  : undefined;
+            }),
+            Effect.orElseSucceed(() => undefined),
+          );
+      }));
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -3934,6 +3940,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               sequence: eventStamp.sequence,
               snapshot: snapshot(session),
             });
+            // Loading the native binding blocks for several milliseconds. Do it while the shell
+            // starts, so the first key's echo does not wait for it.
+            if (options.canonicalInput === undefined && ptyProcess.fd !== undefined) {
+              readCanonicalInput(ptyProcess.fd);
+            }
             // Publish startup before draining any events replayed during subscription.
             eventsActivated = true;
             sessionStarted.openUnsafe();

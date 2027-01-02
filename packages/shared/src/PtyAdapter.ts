@@ -32,6 +32,8 @@ export interface PtyProcess {
   readonly pid: number;
   /** Path of the terminal device the shell reads, where the host has one. */
   readonly device?: string | undefined;
+  /** Open descriptor of the PTY master, where the host has one. */
+  readonly fd?: number | undefined;
   write(data: string | Buffer): void;
   resize(cols: number, rows: number): void;
   kill(signal?: string): void;
