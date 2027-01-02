@@ -5,11 +5,13 @@ import { describe, expect, it } from "vite-plus/test";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 
+import { isPanelFindAvailable, isPreviewFocused } from "./previewFocus";
 import {
   consumePendingTerminalFocus,
   focusTerminal,
   focusTerminalOnNavigation,
   focusTerminalViewport,
+  getTerminalFocusOwner,
   registerTerminalFocusTarget,
   restoreFocusOnThreadEnter,
 } from "./terminalFocus";
@@ -63,6 +65,11 @@ describe("focusTerminalViewport", () => {
   });
 });
 
+function openPopout() {
+  const popout = window.open("about:blank", "", "popup,width=480,height=320")!;
+  return Object.assign(popout, { [Symbol.dispose]: () => popout.close() });
+}
+
 function enterOtherThread(threadId: string) {
   restoreFocusOnThreadEnter(scopeThreadRef(EnvironmentId.make("env"), ThreadId.make(threadId)), {
     root: document.createElement("div"),
@@ -90,7 +97,7 @@ function mountThread(threadId: string, environmentId = "env") {
       focus: () => {
         if (id === "drawer" && !drawerState.visible) return false;
         input.focus();
-        return document.activeElement === input;
+        return input.ownerDocument.activeElement === input;
       },
     });
     return {
@@ -207,4 +214,80 @@ describe("thread focus restoration", () => {
       expect(document.activeElement).not.toBe(drawer.input);
     },
   );
+
+  it.each(["composer", "mounted terminal", "unmounted terminal"] as const)(
+    "keeps a pop-out's waiting terminal request when the main window switches to a thread that restores its %s",
+    (remembered) => {
+      using popout = openPopout();
+      using thread = mountThread(`pop-out-waiting-${remembered}`);
+      popout.document.body.append(thread.root);
+      using _leave = { [Symbol.dispose]: thread.enter() };
+      using destination = mountThread(`main-window-switch-${remembered}`);
+      using drawer = destination.mountTerminal("drawer");
+      const leaveDestination = destination.enter();
+      (remembered === "composer" ? destination.composer : drawer.input).focus();
+      leaveDestination();
+      if (remembered === "unmounted terminal") drawer[Symbol.dispose]();
+      enterOtherThread(`main-window-away-${remembered}`);
+
+      focusTerminal(thread.ref, "late");
+      using _leaveDestination = { [Symbol.dispose]: destination.enter() };
+      using late = thread.mountTerminal("late");
+
+      expect(popout.document.activeElement).toBe(late.input);
+      if (remembered === "unmounted terminal") {
+        // Each window keeps its own waiting request.
+        using remounted = destination.mountTerminal("drawer");
+        expect(document.activeElement).toBe(remounted.input);
+      } else {
+        expect(document.activeElement).toBe(
+          remembered === "composer" ? destination.composer : drawer.input,
+        );
+      }
+    },
+  );
+
+  it("focuses a terminal revealed before its pop-out's chat enters", () => {
+    using popout = openPopout();
+    using shownInMain = mountThread("main-window-thread");
+    using _leaveMain = { [Symbol.dispose]: shownInMain.enter() };
+    using thread = mountThread("pop-out-revealed");
+    popout.document.body.append(thread.root);
+
+    focusTerminalOnNavigation(thread.ref, "late");
+    using _leave = { [Symbol.dispose]: thread.enter() };
+    using late = thread.mountTerminal("late");
+
+    expect(popout.document.activeElement).toBe(late.input);
+  });
+
+  it("recognizes focus and typing in elements a pop-out's window made", () => {
+    using popout = openPopout();
+    using thread = mountThread("pop-out-elements");
+    popout.document.body.append(thread.root);
+    const composer = popout.document.createElement("textarea");
+    composer.dataset.workspaceArea = "composer";
+    const panel = popout.document.createElement("div");
+    panel.dataset.previewPanelMode = "docked";
+    const terminal = popout.document.createElement("textarea");
+    terminal.dataset.terminalOwner = "drawer";
+    const findResponder = popout.document.createElement("button");
+    findResponder.dataset.panelFindResponder = "";
+    findResponder.textContent = "Files";
+    panel.append(findResponder);
+    thread.root.append(composer, terminal, panel);
+    using _leave = { [Symbol.dispose]: thread.enter() };
+
+    terminal.focus();
+    expect(getTerminalFocusOwner(popout.document)).toBe("drawer");
+    findResponder.focus();
+    expect(isPreviewFocused(popout.document)).toBe(true);
+    expect(isPanelFindAvailable(popout.document)).toBe(true);
+    expect(isPanelFindAvailable()).toBe(false);
+
+    focusTerminal(thread.ref, "late");
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    using late = thread.mountTerminal("late");
+    expect(popout.document.activeElement).not.toBe(late.input);
+  });
 });
