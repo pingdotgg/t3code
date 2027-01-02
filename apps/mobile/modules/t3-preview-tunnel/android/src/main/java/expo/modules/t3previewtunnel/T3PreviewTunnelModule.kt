@@ -21,7 +21,11 @@ class T3PreviewTunnelModule : Module() {
       E2eeForwarders.open(tunnelUrl, pin) { result ->
         result.fold({ promise.resolve(it) }) { error ->
           val failed = error as? E2eeCheckFailed
-            ?: E2eeCheckFailed("ERR_E2EE_UNREACHABLE", error.message ?: "Could not reach the host", error)
+            ?: E2eeCheckFailed(
+              "ERR_E2EE_UNREACHABLE",
+              error.message ?: "Could not reach the host",
+              error
+            )
           promise.reject(CodedException(failed.code, failed.message, failed.cause))
         }
       }

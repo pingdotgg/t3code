@@ -28,8 +28,11 @@ internal object LoopbackProxyBypass : ProxySelector() {
   }
 
   override fun select(uri: URI?): List<Proxy> =
-    if (isLoopback(uri?.host)) listOf(Proxy.NO_PROXY)
-    else system?.select(uri) ?: listOf(Proxy.NO_PROXY)
+    if (isLoopback(uri?.host)) {
+      listOf(Proxy.NO_PROXY)
+    } else {
+      system?.select(uri) ?: listOf(Proxy.NO_PROXY)
+    }
 
   override fun connectFailed(uri: URI?, address: SocketAddress?, error: IOException?) {
     system?.connectFailed(uri, address, error)
@@ -37,10 +40,10 @@ internal object LoopbackProxyBypass : ProxySelector() {
 
   private fun isLoopback(host: String?): Boolean {
     val name = host?.removeSurrounding("[", "]") ?: return false
-    if (name.equals("localhost", ignoreCase = true)) return true
     // Only literals: looking a name up here would block, and could answer with anything.
-    if (!name.contains(':') && !name.matches(Regex("[0-9.]+"))) return false
-    return runCatching { InetAddress.getByName(name).isLoopbackAddress }.getOrDefault(false)
+    val literal = name.contains(':') || name.matches(Regex("[0-9.]+"))
+    return name.equals("localhost", ignoreCase = true) ||
+      (literal && runCatching { InetAddress.getByName(name).isLoopbackAddress }.getOrDefault(false))
   }
 }
 

@@ -22,10 +22,18 @@ class LoopbackProxyBypassTest {
         })
         LoopbackProxyBypass.install()
         val selector = ProxySelector.getDefault()
-        for (local in listOf("http://127.0.0.1:41000/ws", "http://localhost:41000", "http://[::1]:41000")) {
+        for (local in listOf(
+          "http://127.0.0.1:41000/ws",
+          "http://localhost:41000",
+          "http://[::1]:41000"
+        )) {
           assertEquals(listOf(Proxy.NO_PROXY), selector.select(URI(local)))
         }
-        for (remote in listOf("https://host.example", "http://127.0.0.1.example", "http://10.0.0.4")) {
+        for (remote in listOf(
+          "https://host.example",
+          "http://127.0.0.1.example",
+          "http://10.0.0.4"
+        )) {
           assertEquals(listOf(proxy), selector.select(URI(remote)))
         }
       }

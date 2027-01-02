@@ -8480,8 +8480,6 @@
   "18c38d0acecbeb81": "T3 Connect kan hålla förfrågningar i upp till 24 timmar medan den här miljön är offline.",
   "3f86cc87e47a6ad1": "Hålls kvar i upp till 24 timmar medan miljön är offline.",
   "4817af01c5d016f0": "Vidarebefordras direkt. Begäranden misslyckas medan miljön är offline.",
-  "508f1242f1bd510c": "Banderoller när appen är öppen",
-  "62231e7cc643ba4d": "Starta en vanlig tråd",
   "14cf8bb8ff905a53": "Lita på ny identitet",
   "d652c208880f90e7": ["Krypteringsnyckeln för ", ["environment"], " har ändrats"],
   "9381936a57f4b136": ["Det gick inte att verifiera krypteringsnyckeln för ", ["environment"]],

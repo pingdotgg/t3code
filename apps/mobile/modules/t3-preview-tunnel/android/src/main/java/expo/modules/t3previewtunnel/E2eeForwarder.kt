@@ -38,8 +38,10 @@ internal val conscrypt: Provider by lazy { Conscrypt.newProvider() }
  * Conscrypt, which keeps the certificate's bytes: other parsers re-encode keys they don't know.
  */
 internal fun spkiPin(certificate: X509Certificate): String =
-  (CertificateFactory.getInstance("X.509", conscrypt)
-    .generateCertificate(certificate.encoded.inputStream()) as X509Certificate)
+  (
+    CertificateFactory.getInstance("X.509", conscrypt)
+      .generateCertificate(certificate.encoded.inputStream()) as X509Certificate
+    )
     .publicKey.encoded.toByteString().sha256().base64Url().trimEnd('=')
 
 /** Trusts exactly the server key named by [pin]; chain, hostname and expiry are ignored. */
@@ -86,7 +88,9 @@ internal class PinnedTrustManager(private val pin: String) : X509ExtendedTrustMa
   override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 }
 
-internal fun pinnedClientEngine(pin: String): SSLEngine = pinnedClientEngine(PinnedTrustManager(pin))
+internal fun pinnedClientEngine(pin: String): SSLEngine = pinnedClientEngine(
+  PinnedTrustManager(pin)
+)
 
 internal fun pinnedClientEngine(trust: PinnedTrustManager): SSLEngine =
   SSLContext.getInstance("TLSv1.3", conscrypt)
@@ -101,6 +105,7 @@ internal class E2eeCheckFailed(val code: String, message: String, cause: Throwab
   IOException(message, cause)
 
 /** Waits for [pump]'s handshake, telling a key [trust] rejected apart from every other failure. */
+@Suppress("TooGenericExceptionCaught") // Every failure becomes one of the two codes.
 internal fun awaitKeyCheck(pump: TlsPump, trust: PinnedTrustManager) {
   try {
     pump.handshake.get(KEY_CHECK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
@@ -109,7 +114,11 @@ internal fun awaitKeyCheck(pump: TlsPump, trust: PinnedTrustManager) {
     if (trust.rejectedKey) {
       throw E2eeCheckFailed("ERR_E2EE_KEY_MISMATCH", "The host's key does not match the pin", cause)
     }
-    throw E2eeCheckFailed("ERR_E2EE_UNREACHABLE", "Could not reach the host: ${cause.message}", cause)
+    throw E2eeCheckFailed(
+      "ERR_E2EE_UNREACHABLE",
+      "Could not reach the host: ${cause.message}",
+      cause
+    )
   }
 }
 
@@ -150,7 +159,7 @@ internal fun checkE2eeKey(tunnelUrl: String, pin: String) {
   )
   try {
     awaitKeyCheck(pump, trust)
-  } catch (e: Exception) {
+  } catch (e: E2eeCheckFailed) {
     webSocket.cancel()
     throw e
   }
@@ -213,6 +222,7 @@ internal class TlsPump(
     handshake.completeExceptionally(cause)
   }
 
+  @Suppress("TooGenericExceptionCaught") // Ends the handshake for every failure, then rethrows.
   private fun <T> guarded(block: () -> T): T = synchronized(this) {
     try {
       block()
@@ -415,10 +425,12 @@ internal object E2eeForwarders {
     require(pin.isNotBlank()) { "Missing certificate pin" }
     LoopbackProxyBypass.install()
     val check = Thread({
-      done(runCatching {
-        checkE2eeKey(tunnelUrl, pin)
-        listen(tunnelUrl, pin)
-      })
+      done(
+        runCatching {
+          checkE2eeKey(tunnelUrl, pin)
+          listen(tunnelUrl, pin)
+        }
+      )
     }, "t3-e2ee-key-check")
     check.isDaemon = true
     check.start()
@@ -429,8 +441,9 @@ internal object E2eeForwarders {
     val key = tunnelUrl to pin
     val previous = running[key]
     if (previous != null && !previous.isClosed) return previous.port
-    val forwarder = previous?.let { runCatching { E2eeForwarder(tunnelUrl, pin, it.port) }.getOrNull() }
-      ?: E2eeForwarder(tunnelUrl, pin)
+    val forwarder =
+      previous?.let { runCatching { E2eeForwarder(tunnelUrl, pin, it.port) }.getOrNull() }
+        ?: E2eeForwarder(tunnelUrl, pin)
     running[key] = forwarder
     return forwarder.port
   }

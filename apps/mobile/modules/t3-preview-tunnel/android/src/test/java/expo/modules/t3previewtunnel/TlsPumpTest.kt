@@ -48,7 +48,9 @@ class TlsPumpTest {
   @Test
   fun refusesAWrongPinBeforeSendingAppBytes() {
     val serverSaw = CompletableFuture<Result<Int>>()
-    serve { socket -> serverSaw.complete(runCatching { socket.inputStream.read() }) }.use { server ->
+    serve { socket ->
+      serverSaw.complete(runCatching { socket.inputStream.read() })
+    }.use { server ->
       val (pump, _) = connect(server.localPort, "A".repeat(43))
       val failure = runCatching { pump.handshake.get(10, TimeUnit.SECONDS) }.exceptionOrNull()
       assertTrue(failure is ExecutionException)
@@ -70,7 +72,11 @@ class TlsPumpTest {
   @Test
   fun reportsAHostThatIsNotTlsAsUnreachable() {
     ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
-      Thread { runCatching { server.accept().use { it.outputStream.write("HTTP/1.1 400\r\n\r\n".toByteArray()) } } }
+      Thread {
+        runCatching {
+          server.accept().use { it.outputStream.write("HTTP/1.1 400\r\n\r\n".toByteArray()) }
+        }
+      }
         .apply { isDaemon = true }.start()
       val trust = PinnedTrustManager(spkiPin(certificate))
       val (pump, _) = connect(server.localPort, trust)
@@ -145,7 +151,10 @@ class TlsPumpTest {
       issuers: Array<out Principal>?,
       socket: Socket?
     ): String? = null
-    override fun getClientAliases(type: String?, issuers: Array<out Principal>?): Array<String>? = null
+    override fun getClientAliases(
+      type: String?,
+      issuers: Array<out Principal>?
+    ): Array<String>? = null
   }
 
   private fun selfSigned(keys: KeyPair): X509Certificate {
@@ -191,7 +200,17 @@ class TlsPumpTest {
     for (arc in rest) {
       val groups = generateSequence(arc) { (it shr 7).takeIf { next -> next > 0 } }
         .map { it and 0x7f }.toList().reversed()
-      groups.forEachIndexed { i, group -> body.write(if (i < groups.lastIndex) group or 0x80 else group) }
+      groups.forEachIndexed { i, group ->
+        body.write(
+          if (i <
+            groups.lastIndex
+          ) {
+            group or 0x80
+          } else {
+            group
+          }
+        )
+      }
     }
     return der(0x06, body.toByteArray())
   }

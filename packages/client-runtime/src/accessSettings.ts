@@ -555,10 +555,7 @@ export function createAccessSettingWriter(app: {
     const blocked = on ? target?.blocked.on : target?.blocked.off;
     if (blocked != null) return { refused: blocked };
     if (isServerSetting(id)) {
-      return app.saveSettings(
-        environmentId,
-        serverSettingPatch(id, on, options),
-      );
+      return app.saveSettings(environmentId, serverSettingPatch(id, on, options));
     }
     const { link, relayProviderKind } = current;
     if (link === null) {
