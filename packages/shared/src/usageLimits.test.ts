@@ -311,6 +311,7 @@ describe("pools", () => {
       displayName: "Work",
       namedBy: { environmentId: "env-b", instanceId: "claude" },
       sourceLabel: null,
+      connected: true,
       redeem: { environmentId: "env-b", input: { instanceId: "claude" } },
       environments: [
         { environmentId: "env-a", label: "Laptop" },
@@ -738,6 +739,133 @@ describe("pools", () => {
     ).toEqual(["weekly", "weekly:secondary"]);
   });
 
+  it("counts a window whose reset has passed as unused, not at its stale spend", () => {
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    accounts: [
+                      // Reported before its window reset an hour ago, and not refreshed since.
+                      ["stale", 16, "2026-09-03T11:00:00.000Z"],
+                      ["live", 12, weekly.resetsAt],
+                    ].map(([id, usedPercent, resetsAt]) => ({
+                      id: String(id),
+                      email: `${id}@example.com`,
+                      driver: ProviderDriverKind.make("codex"),
+                      usageLimits: {
+                        checkedAt: "2026-09-03T10:00:00.000Z",
+                        windows: [
+                          {
+                            ...weekly,
+                            id: "secondary",
+                            usedPercent: Number(usedPercent),
+                            resetsAt: String(resetsAt),
+                          },
+                        ],
+                      },
+                    })),
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+    const [pooledWeekly] = pool?.windows ?? [];
+    expect(pooledWeekly?.remainingPercent).toBe(94);
+    // The lapsed account has no known reset, so it sorts after the one that still does.
+    expect(pool?.accounts.map((account) => account.email)).toEqual([
+      "live@example.com",
+      "stale@example.com",
+    ]);
+    // Only the live account still has a reset ahead of it.
+    expect(pooledWeekly?.resets.map(({ member }) => member.account.email)).toEqual([
+      "live@example.com",
+    ]);
+  });
+
+  it("ignores an offline environment's lapsed window only beside a live reading", () => {
+    const environment = (phase: string, email: string | undefined, resetsAt: string) => ({
+      ...laptop,
+      connection: { phase },
+      serverConfig: {
+        providers: [
+          {
+            instanceId: ProviderInstanceId.make("antigravity"),
+            driver: ProviderDriverKind.make("antigravity"),
+            enabled: true,
+            installed: true,
+            version: "1.0.0",
+            status: "ready" as const,
+            auth: { status: "authenticated" as const, ...(email ? { email } : {}) },
+            checkedAt,
+            models: [],
+            slashCommands: [],
+            skills: [],
+            usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 100, resetsAt }] },
+          },
+        ],
+      },
+    });
+    const live = environment("connected", "me@example.com", weekly.resetsAt);
+    // An older server reports no email, so this copy of the account cannot merge with the live one.
+    const lapsed = (phase: string) => environment(phase, undefined, "2026-09-03T11:00:00.000Z");
+    const remaining = (...environments: ReadonlyArray<typeof live>) =>
+      collectLimitPools(
+        collectLimitAccounts(
+          new Map(environments.map((env, index) => [EnvironmentId.make(`env-${index}`), env])),
+        ),
+        now,
+      )[0]?.windows[0]?.remainingPercent;
+
+    expect(remaining(live, lapsed("offline"))).toBe(0);
+    expect(remaining(live, lapsed("connected"))).toBe(50);
+    expect(remaining(lapsed("offline"))).toBe(100);
+  });
+
+  it("keeps a live session when a fresher report of the account still holds the expired one", () => {
+    const codex = (sessionUsed: number, resetsAt: string, checkedAt: string) => ({
+      ...laptop,
+      serverConfig: {
+        providers: [
+          provider({
+            auth: { status: "authenticated", email: "me@example.com" },
+            usageLimits: {
+              checkedAt,
+              windows: [
+                { ...window, id: "primary", usedPercent: sessionUsed, resetsAt },
+                { ...weekly, id: "secondary", usedPercent: 30 },
+              ],
+            },
+          }),
+        ],
+      },
+    });
+    const live = codex(100, "2026-09-03T16:55:00.000Z", "2026-09-03T11:58:00.000Z");
+    // Only its weekly window changed, which re-stamped the session that reset at 11:55.
+    const restamped = codex(80, "2026-09-03T11:55:00.000Z", "2026-09-03T11:59:00.000Z");
+    for (const order of [
+      [live, restamped],
+      [restamped, live],
+    ]) {
+      const accounts = collectLimitAccounts(
+        new Map(order.map((env, index) => [EnvironmentId.make(`env-${index}`), env])),
+      );
+      expect(accounts).toHaveLength(1);
+      expect(collectLimitPools(accounts, now)[0]?.windows[0]?.remainingPercent).toBe(0);
+    }
+  });
+
   it("keeps Codex monthly subscription usage separate from individual credit caps", () => {
     const monthly = {
       id: "primary",
@@ -761,6 +889,7 @@ describe("pools", () => {
       accentColor: undefined,
       environments: [],
       sourceLabel: null,
+      connected: true,
       redeem: null,
       limits: { checkedAt, windows },
     });
@@ -929,6 +1058,7 @@ describe("pools", () => {
           accentColor: undefined,
           environments: [],
           sourceLabel: null,
+          connected: true,
           redeem: null,
           limits: {
             checkedAt,
@@ -978,6 +1108,7 @@ describe("pools", () => {
             accentColor: undefined,
             environments: [],
             sourceLabel: null,
+            connected: true,
             redeem: null,
             limits: { checkedAt, windows: [{ ...window, usedPercent, resetsAt: order[index] }] },
           })),
@@ -1006,6 +1137,7 @@ describe("pooled account columns", () => {
     accentColor: undefined,
     environments: [],
     sourceLabel: "Hub",
+    connected: true,
     redeem: null,
     limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows },
   });
@@ -1114,6 +1246,7 @@ describe("pooled account columns", () => {
           accentColor: undefined,
           environments: [{ environmentId: EnvironmentId.make("env-a"), label: "Laptop" }],
           sourceLabel: null,
+          connected: true,
           redeem: null,
           limits: { checkedAt: "2026-09-03T11:00:00.000Z", windows: interleaved },
         },
