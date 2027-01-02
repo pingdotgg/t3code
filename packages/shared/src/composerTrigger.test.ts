@@ -228,18 +228,38 @@ describe("detectComposerTrigger", () => {
     }
   });
 
-  it.each(["!", "#"] as const)(
-    "keeps a path mention with a %s sigil after a parenthesis as a path search",
-    (sigil) => {
-      const text = `(@app/(${sigil}foo`;
-      expect(detectComposerTrigger(text, text.length, undefined, sigil)).toEqual({
-        kind: "path",
-        query: `app/(${sigil}foo`,
-        rangeStart: 1,
-        rangeEnd: text.length,
-      });
-    },
-  );
+  it("keeps an open path mention with a ! sigil after a parenthesis as a path search", () => {
+    const text = "(@app/(!foo";
+    expect(detectComposerTrigger(text, text.length, undefined, "!")).toEqual({
+      kind: "path",
+      query: "app/(!foo",
+      rangeStart: 1,
+      rangeEnd: text.length,
+    });
+  });
+
+  it("leaves an open path mention with a # sigil as main has it, a pull request", () => {
+    const text = "(@app/(#foo";
+    expect(detectComposerTrigger(text, text.length, undefined, "#")).toEqual({
+      kind: "pull-request",
+      query: "foo",
+      rangeStart: 7,
+      rangeEnd: text.length,
+    });
+  });
+
+  it("offers a reference right after a closed path mention, as main does", () => {
+    const gitHub = "(@src/a.ts)，#640";
+    expect(detectComposerTrigger(gitHub, gitHub.length, undefined, "#")).toMatchObject({
+      kind: "pull-request",
+      query: "640",
+    });
+    const gitLab = "(@src/a.ts)，!640";
+    expect(detectComposerTrigger(gitLab, gitLab.length, undefined, "!")).toMatchObject({
+      kind: "pull-request",
+      query: "640",
+    });
+  });
 
   it.each([
     "It costs $5",

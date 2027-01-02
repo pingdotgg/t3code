@@ -132,8 +132,6 @@ function detectComposerPullRequestTrigger(
   sigil: PullRequestReferenceSigil,
 ) {
   if (/^[@\p{Sc}]/u.test(token)) return null;
-  // A path mention such as `(@app/(!foo` is a file search, not a reference, even where a sigil follows a `(`.
-  if (PATH_TRIGGER_PATTERN.test(token)) return null;
   const match = PULL_REQUEST_TRIGGER_PATTERNS[sigil].exec(token);
   if (!match) return null;
   const query = match[1] ?? "";
@@ -231,7 +229,12 @@ export function detectComposerTrigger(
       rangeEnd: cursor,
     };
   }
-  const pullRequestTrigger = detectComposerPullRequestTrigger(token, cursor, pullRequestSigil);
+  // An open path mention such as `(@app/(!foo` is a file search even where a `!` sigil follows a `(`.
+  const openPath =
+    pullRequestSigil === "!" && detectComposerPathTrigger(token, tokenStart, cursor) !== null;
+  const pullRequestTrigger = openPath
+    ? null
+    : detectComposerPullRequestTrigger(token, cursor, pullRequestSigil);
   if (pullRequestTrigger) return pullRequestTrigger;
   const skillTrigger = detectComposerSkillTrigger(token, tokenStart, cursor);
   if (skillTrigger !== undefined) return skillTrigger;
