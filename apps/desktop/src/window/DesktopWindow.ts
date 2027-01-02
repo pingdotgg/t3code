@@ -835,6 +835,7 @@ export const make = Effect.gen(function* () {
     });
 
     const contextMenuContents = new WeakSet<Electron.WebContents>();
+    const latestMenuRequests = new WeakMap<Electron.BrowserWindow, number>();
     const installContextMenu = (
       ownerWindow: Electron.BrowserWindow,
       contents: Electron.WebContents,
@@ -943,12 +944,80 @@ export const make = Effect.gen(function* () {
           },
         );
 
+        const request = (latestMenuRequests.get(ownerWindow) ?? 0) + 1;
+        latestMenuRequests.set(ownerWindow, request);
+        const position = contents === window.webContents ? { x: params.x, y: params.y } : undefined;
+        const showMenu = () => {
+          const frame = params.frame;
+          if (
+            request !== latestMenuRequests.get(ownerWindow) ||
+            contents.isDestroyed() ||
+            ownerWindow.isDestroyed() ||
+            (contents === window.webContents && !frame) ||
+            frame?.isDestroyed()
+          )
+            return;
+          void runPromise(
+            electronMenu.popupTemplate({
+              window: ownerWindow,
+              template: menuTemplate,
+              ...(frame ? { frame } : {}),
+              ...(position ? { position } : {}),
+              source: Option.some(params.menuSourceType),
+            }),
+          );
+        };
+        if (contents !== window.webContents) {
+          showMenu();
+          return;
+        }
+
+        // Electron's navigationHistory does not reliably expose renderer pushState entries.
+        const navigate = (direction: "back" | "forward") => {
+          if (contents.isDestroyed()) return;
+          contents.send(MENU_ACTION_CHANNEL, `navigation.${direction}`);
+        };
         void runPromise(
-          electronMenu.popupTemplate({
-            window: ownerWindow,
-            template: menuTemplate,
-            ...(params.frame ? { frame: params.frame } : {}),
-            source: Option.some(params.menuSourceType),
+          Effect.gen(function* () {
+            // Keep editing actions available if the renderer cannot answer promptly.
+            const result = yield* Effect.tryPromise({
+              try: () =>
+                contents.executeJavaScriptInIsolatedWorld(1002, [
+                  {
+                    code: "[window.navigation?.canGoBack === true, window.navigation?.canGoForward === true]",
+                  },
+                ]),
+              catch: (cause) => ({ _tag: "HistoryReadFailed" as const, cause }),
+            }).pipe(
+              Effect.timeoutOption(200),
+              Effect.catch(({ cause }) =>
+                logWindowWarning("failed to read context-menu navigation history", {
+                  errorType:
+                    cause instanceof TypeError
+                      ? "TypeError"
+                      : cause instanceof Error
+                        ? "Error"
+                        : typeof cause,
+                }).pipe(Effect.as(Option.none())),
+              ),
+            );
+            if (Option.isSome(result)) {
+              const history = Array.isArray(result.value) ? result.value : [];
+              menuTemplate.unshift(
+                {
+                  label: m(msg("Back")),
+                  enabled: history[0] === true,
+                  click: () => navigate("back"),
+                },
+                {
+                  label: m(msg("Forward")),
+                  enabled: history[1] === true,
+                  click: () => navigate("forward"),
+                },
+                { type: "separator" },
+              );
+            }
+            showMenu();
           }),
         );
       });
