@@ -1273,7 +1273,12 @@ function UserMessageVideo(props: {
   const source = current ?? shown;
   if (source === null) {
     return (
-      <View className="aspect-video items-center justify-center rounded-[20px] bg-black">
+      <View
+        className={cn(
+          "aspect-video items-center justify-center rounded-[20px] bg-black",
+          props.loneMaxWidth === undefined && "border border-border",
+        )}
+      >
         {preview.error ? (
           <Text className="p-3 text-center text-xs text-white/70">{preview.error.message}</Text>
         ) : (
