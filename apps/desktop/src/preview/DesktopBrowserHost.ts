@@ -6,6 +6,7 @@ import {
   type DesktopBrowserEvent as DesktopBrowserEventType,
 } from "@t3tools/contracts/desktopBrowser";
 import type { PreviewAutomationLoadError } from "@t3tools/contracts/previewAutomation";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -184,6 +185,8 @@ interface AttachedTab {
     input: { readonly type: string; readonly button?: string },
   ) => void;
   focusEmulated: boolean;
+  /** Whether focus emulation took the guest's capture wake lock again and nothing has released it. */
+  focusWakeLocked: boolean;
   focusChange: Promise<void> | null;
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
@@ -304,6 +307,7 @@ export const make = Effect.gen(function* () {
     readonly size: { readonly width: number; readonly height: number } | null;
   }>();
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  const isLinux = (yield* HostProcess.Platform) === "linux";
   const tabs = new Map<string, AttachedTab>();
   /** Threads whose agent turn runs, by the server's account. */
   const agentTurns = new Set<string>();
@@ -326,6 +330,8 @@ export const make = Effect.gen(function* () {
     ];
   };
 
+  /** Chromium makes a guest's capture wake lock at its first CDP screenshot and keeps it from then on. */
+  const screenshotGuests = new WeakSet<Electron.WebContents>();
   const nextScreenshot = (tab: AttachedTab) => {
     tab.screenshotTurn = null;
     tab.waitingScreenshots.shift()?.start();
@@ -360,6 +366,8 @@ export const make = Effect.gen(function* () {
           tab.screenshotTurn = turn;
           capture(() => tab.screenshotTurn === turn && live(), waiting.held)
             .finally(() => {
+              screenshotGuests.add(tab.debuggee.webContents);
+              tab.focusWakeLocked = false;
               if (tab.screenshotTurn === turn) nextScreenshot(tab);
             })
             .then(resolve, reject);
@@ -391,6 +399,7 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
+    tab.focusWakeLocked = enabled && screenshotGuests.has(tab.debuggee.webContents);
     for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
@@ -477,7 +486,9 @@ export const make = Effect.gen(function* () {
 
   /**
    * A hidden, minimized or covered window (which Electron reports as visible) stops drawing its
-   * guest, so a wait on its next frame never ends. Electron's own capture still draws one.
+   * guest, so a wait on its next frame never ends. Electron's own capture still draws one, except on
+   * Linux, where painting the guest is what helps and every capture pulses the screensaver
+   * inhibitor. There one capture only ends the wake lock that focus emulation took.
    */
   const nudgePaint = (tab: AttachedTab, delayMs: number): Effect.Effect<void> =>
     Effect.sleep(delayMs).pipe(
@@ -500,7 +511,8 @@ export const make = Effect.gen(function* () {
             syncPainting(tab);
           }
           const inFlight = nativeCaptures.get(webContents) ?? 0;
-          if (inFlight < PAINT_NUDGE_IN_FLIGHT) {
+          if ((!isLinux || tab.focusWakeLocked) && inFlight < PAINT_NUDGE_IN_FLIGHT) {
+            tab.focusWakeLocked = false;
             nativeCaptures.set(webContents, inFlight + 1);
             const settled = () => {
               nativeCaptures.set(webContents, (nativeCaptures.get(webContents) ?? 1) - 1);
@@ -977,6 +989,7 @@ export const make = Effect.gen(function* () {
         if (tab.pressedLocally) tab.agentOwnsPage = false;
       },
       focusEmulated: false,
+      focusWakeLocked: false,
       focusChange: null,
       viewerSize: null,
       focusUses: 0,
@@ -1021,6 +1034,7 @@ export const make = Effect.gen(function* () {
         const attachedFrameSession = trackFrameSession(tab, method, params);
         if (attachedFrameSession !== undefined && tab.focusEmulated) {
           emulateFrameFocus(tab, attachedFrameSession, true);
+          tab.focusWakeLocked = screenshotGuests.has(tab.debuggee.webContents);
         }
         if (method === "Target.detachedFromTarget") {
           const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;

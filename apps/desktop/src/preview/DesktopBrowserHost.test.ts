@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { DesktopBrowserEvent } from "@t3tools/contracts/desktopBrowser";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -651,7 +652,41 @@ describe("DesktopBrowserHost", () => {
       expect(debuggee.nativeCaptures()).toBe(9);
       debuggee.releaseFirst();
       expect(yield* Queue.take(reattached)).toBe(7);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "darwin")),
+  );
+
+  // regression: #71558 each capture of a guest that had a screenshot restarted Linux's idle timer
+  it.effect("captures a guest on Linux only to end the wake lock its focus takes", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      const debuggee = makeDebuggee();
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      const painting = yield* watchPainting(host);
+
+      // Until a screenshot makes the lock, focus takes none.
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("10 seconds");
+      expect(painting).toEqual([true]);
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(1);
+      yield* command(host, 2, "Page.captureScreenshot");
+      yield* settle;
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(2);
+      yield* TestClock.adjust("10 seconds");
+      expect(debuggee.focusEmulation.at(-1)).toBe(false);
+      expect(debuggee.nativeCaptures()).toBe(0);
+
+      yield* command(host, 3, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("10 seconds");
+      expect(debuggee.focusEmulation.at(-1)).toBe(true);
+      expect(debuggee.nativeCaptures()).toBe(1);
+      debuggee.releaseFirst();
+      expect(yield* Queue.take(replies)).toBe(3);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "linux")),
   );
 
   // regression: #51945 Playwright's setup of an iframe that went away kept capturing for days
@@ -687,7 +722,7 @@ describe("DesktopBrowserHost", () => {
 
       yield* TestClock.adjust("1 hour");
       expect(debuggee.nativeCaptures()).toBe(afterDetach);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provideService(HostProcess.Platform, "darwin")),
   );
 
   // Each focus hold re-took Chromium's "Capturing" wake lock, so an idle page kept the display on.
