@@ -1122,6 +1122,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
           ),
         ),
       );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(output('{"protected":true}')));
       const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
 
       const reads = yield* Effect.forEach(
@@ -1166,7 +1167,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         [seven?.stack, eight?.stack],
         [{ number: 3, size: 2, base: "main", position: 1 }, null],
       );
-      expect(mockedExecute).toHaveBeenCalledOnce();
+      expect(mockedExecute.mock.calls.filter(([call]) => call.kind === "graphql")).toHaveLength(1);
       expect(queryAt(0)).toContain(
         "_0_repository:repository(owner:$_0_owner name:$_0_name){pullRequest(number:$_0_number)",
       );
@@ -1208,7 +1209,8 @@ layer("GitHubPullRequestApi.layer", (it) => {
         const aggregate = { data: { _0_repository: { pullRequest: pr } } };
         mockedExecute
           .mockReturnValueOnce(Effect.succeed(output(encodeJson(refusal))))
-          .mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))));
+          .mockReturnValueOnce(Effect.succeed(output(encodeJson(aggregate))))
+          .mockReturnValueOnce(Effect.succeed(output('{"protected":true}')));
         const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
         const read = yield* cli.getPullRequestSummary(pullRequestInput).pipe(Effect.forkChild);
         yield* TestClock.adjust("30 millis");
@@ -3751,6 +3753,83 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(reported?.checks.filter((check) => check.status === "pending")).toEqual([]);
       expect(reported?.checks).toHaveLength(nodes.length);
     }),
+  );
+
+  const savedRuleset = {
+    refUpdateRule: null,
+    rules: branchRules([requiredChecksRule("legacy-ci")]),
+  };
+  const savedBranchProtection = {
+    refUpdateRule: { requiresLinearHistory: false, requiredStatusCheckContexts: ["legacy-ci"] },
+    rules: branchRules([]),
+  };
+  const branchAnswer = (isProtected: boolean) => output(encodeJson({ protected: isProtected }));
+  it.effect.each([
+    { source: "ruleset", rule: savedRuleset, branch: branchAnswer(false), missing: [] },
+    { source: "protection", rule: savedBranchProtection, branch: branchAnswer(false), missing: [] },
+    { source: "ruleset", rule: savedRuleset, branch: branchAnswer(true), missing: ["legacy-ci"] },
+    {
+      source: "protection",
+      rule: savedBranchProtection,
+      branch: output('{"message":"Forbidden"}', false, false, {}, 403),
+      missing: ["legacy-ci"],
+    },
+  ])(
+    "lists $missing as missing for a saved $source when the branch answers $branch.body",
+    ({ rule, branch, missing }) =>
+      Effect.gen(function* () {
+        const contexts = {
+          nodes: [checkRun({ name: "build", conclusion: "SUCCESS" })],
+          pageInfo: lastPage,
+        };
+        const statusCheckRollup = { state: "SUCCESS", contexts };
+        const answer = coreResponse({
+          baseRefName: "release/1.0",
+          baseRef: { compare: null, ...rule },
+          commits: { nodes: [{ commit: { statusCheckRollup } }] },
+          latestReviews: { nodes: [] },
+          latestOpinionatedReviews: { nodes: [] },
+          stackEntry: null,
+          potentialMergeCommit: null,
+          statusCheckRollup,
+        });
+        const branchPaths: string[] = [];
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind === "rest") {
+            branchPaths.push(call.path);
+            return Effect.succeed(branch);
+          }
+          return Effect.succeed(
+            output(
+              encodeJson(
+                call.query.includes("_0_repository")
+                  ? { data: { _0_repository: answer.data.repository } }
+                  : answer,
+              ),
+            ),
+          );
+        });
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        // The API keeps branch answers between tests, so each case has its own repository.
+        const input = {
+          ...pullRequestInput,
+          repository: `acme/${rule === savedRuleset ? "ruleset" : "protection"}-${branch.status}-${missing.length}`,
+        };
+        const detail = yield* cli.getPullRequestDetail(input);
+        const refresh = yield* cli.getPullRequestChecks(input);
+        const summaryRead = yield* cli.getPullRequestSummary(input).pipe(Effect.forkChild);
+        yield* TestClock.adjust("30 millis");
+        const summary = yield* Fiber.join(summaryRead);
+
+        const unreported = detail.checks.filter((check) => check.unreported);
+        expect(unreported.map((check) => check.name)).toEqual(missing);
+        expect(detail.checks.map((check) => check.name)).toContain("build");
+        expect(refresh?.checks).toEqual(detail.checks);
+        const checksState = missing.length === 0 ? "passing" : "pending";
+        expect(detail.checksState).toBe(checksState);
+        expect(summary.checksState).toBe(checksState);
+        expect(branchPaths).toEqual([`repos/${input.repository}/branches/release%2F1.0`]);
+      }),
   );
 
   it.effect("uses the test merge commit's checks without changing the PR head", () =>

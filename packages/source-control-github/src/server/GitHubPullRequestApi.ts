@@ -1070,6 +1070,9 @@ export class GitHubPullRequestApi extends Context.Service<
 
 const CHECK_LOG_MAX_BYTES = 16 * 1024 * 1024;
 const NOT_A_JOB = "This check is not a GitHub Actions job, so GitHub cannot re-run it.";
+const decodeBranch = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ protected: Schema.Boolean })),
+);
 const decodeActionsJob = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ run_id: Schema.Number })),
 );
@@ -2164,6 +2167,41 @@ export const make = Effect.gen(function* () {
     lookup: (_key: string) => Effect.void,
   });
 
+  const branchProtected = yield* Cache.make({
+    capacity: 512,
+    timeToLive: "5 minutes",
+    lookup: (branch: {
+      readonly host: string;
+      readonly fingerprint: string;
+      readonly path: string;
+    }) =>
+      api.rest({ host: branch.host, operation: "getBranch", path: branch.path }).pipe(
+        Effect.flatMap((response) => decodeBranch(response.body)),
+        Effect.map((decoded) => decoded.protected),
+        // Only a clear "unprotected" answer may hide a required check.
+        Effect.orElseSucceed(() => true),
+      ),
+  });
+
+  /**
+   * GraphQL keeps listing saved rulesets and branch protection that GitHub Free does not enforce
+   * on private repositories, with nothing to tell them apart. REST calls such a branch unprotected.
+   * Ask only when a read shows required checks that have not reported.
+   */
+  const requiredChecksEnforced = Effect.fn("GitHubPullRequestApi.requiredChecksEnforced")(
+    function* (input: { readonly host: string; readonly repository: string }, branch: string) {
+      const host = normalizeHost(input.host);
+      if (host !== "github.com") return true;
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const { fingerprint } = yield* api.credential(host);
+      return yield* Cache.get(branchProtected, {
+        host,
+        fingerprint,
+        path: `repos/${owner}/${name}/branches/${encodeURIComponent(branch)}`,
+      });
+    },
+  );
+
   const readHeadChecks = (subject: {
     readonly owner: string;
     readonly name: string;
@@ -2185,7 +2223,7 @@ export const make = Effect.gen(function* () {
     if (input.host.toLowerCase() !== "github.com") return null;
     if (yield* Cache.has(refusedChecks, yield* refusalKey(input))) return null;
     const { owner, name } = parseRepositorySelector(input.repository);
-    return yield* client
+    const result = yield* client
       .PullRequestChecks({
         owner,
         name,
@@ -2197,7 +2235,6 @@ export const make = Effect.gen(function* () {
       })
       .pipe(
         toleratingRefusedCheckSuites(decodePullRequestChecks),
-        Effect.map(toPullRequestChecksRead),
         // The detail read knows what to show, and remembers the refusal.
         Effect.catchIf(isRefusedCheckContexts, () => Effect.succeed(null)),
         graphql({
@@ -2206,6 +2243,13 @@ export const make = Effect.gen(function* () {
           allowReserve: yield* SourceControlRateLimit.Interactive,
         }),
       );
+    const pr = result?.repository?.pullRequest;
+    if (result === null || pr == null) return null;
+    const read = toPullRequestChecksRead(result);
+    return !read?.checks.some((check) => check.unreported) ||
+      (yield* requiredChecksEnforced(input, pr.baseRefName))
+      ? read
+      : toPullRequestChecksRead(result, false);
   });
 
   const getPullRequestDetail: GitHubPullRequestApi["Service"]["getPullRequestDetail"] = Effect.fn(
@@ -2311,11 +2355,18 @@ export const make = Effect.gen(function* () {
         first?.nextCursor != null
           ? yield* readAllCheckContexts(input, legacy, first)
           : (first ?? undefined);
-      const core = {
-        ...(yield* found(target)(toPullRequestCore(result, all))),
-        workflowRuns: parts?.workflowRuns,
+      let core = yield* found(target)(toPullRequestCore(result, all));
+      // Without access to the checks, the placeholder stands in for the missing ones.
+      if (
+        core.checks.some((check) => check.unreported || check.placeholder) &&
+        !(yield* requiredChecksEnforced(input, core.baseBranch))
+      ) {
+        core = yield* found(target)(toPullRequestCore(result, all, false));
+      }
+      return {
+        core: { ...core, workflowRuns: parts?.workflowRuns },
+        repository: result.repository,
       };
-      return { core, repository: result.repository };
     });
 
     const detail = (yield* Cache.has(refusedChecks, key))
@@ -2666,12 +2717,24 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const summarize = Effect.fn("GitHubPullRequestApi.summarize")(function* (
+    input: Parameters<GitHubPullRequestApi["Service"]["getPullRequestSummary"]>[0],
+    pullRequest: Parameters<typeof toPullRequestSummary>[0],
+  ) {
+    const summary = toPullRequestSummary(pullRequest);
+    const withoutMissing = toPullRequestSummary(pullRequest, false);
+    return summary.checksState === withoutMissing.checksState ||
+      (yield* requiredChecksEnforced(input, summary.baseBranch))
+      ? summary
+      : withoutMissing;
+  });
+
   const getPullRequestSummary: GitHubPullRequestApi["Service"]["getPullRequestSummary"] = Effect.fn(
     "GitHubPullRequestApi.getPullRequestSummary",
   )(
     function* (input) {
       const pullRequest = yield* readPullRequestSummary(input);
-      const summary = toPullRequestSummary(pullRequest);
+      const summary = yield* summarize(input, pullRequest);
       if (summary.checksState !== undefined || !("headRefOid" in pullRequest)) return summary;
       const detail = yield* getPullRequestDetail(input);
       if (
@@ -2681,7 +2744,7 @@ export const make = Effect.gen(function* () {
       ) {
         // A push or retarget invalidates the earlier summary. Retry once and leave
         // checks unknown if the new summary is also incomplete.
-        const fresh = toPullRequestSummary(yield* readPullRequestSummary(input));
+        const fresh = yield* summarize(input, yield* readPullRequestSummary(input));
         return { ...fresh, checksState: fresh.checksState ?? null };
       }
       return { ...summary, checksState: detail.checksState };
