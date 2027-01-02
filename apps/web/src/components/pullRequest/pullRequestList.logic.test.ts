@@ -361,6 +361,73 @@ describe("partitioning with the hosts' own priority reads", () => {
     expect(groups[0]!.entries.map((item) => item.number)).toEqual([1]);
     expect(groups[1]!.entries.map((item) => item.number)).toEqual([2, 3]);
   });
+
+  it("matches URLs case-insensitively across lists while keeping original rows and distinct ports separate", () => {
+    const feedRow = entry({
+      number: 42,
+      host: "git.cafe",
+      repository: "Org/Repo",
+      url: "https://git.cafe/Org/Repo/pulls/42",
+      updatedAt: "2026-07-02T00:00:00Z",
+    });
+    const authoredRowLower = entry({
+      number: 42,
+      host: "git.cafe",
+      repository: "org/repo",
+      url: "https://git.cafe/org/repo/pulls/42",
+      updatedAt: "2026-07-01T00:00:00Z",
+      author: { login: "Bilal", name: null, avatarUrl: null },
+    });
+    const reviewRowUpper = entry({
+      number: 42,
+      host: "GIT.CAFE",
+      repository: "ORG/REPO",
+      url: "https://GIT.CAFE/ORG/REPO/pulls/42",
+      updatedAt: "2026-07-01T00:00:00Z",
+      viewerReviewRequested: true,
+    });
+    const feedReviewed = entry({
+      number: 7,
+      host: "git.cafe",
+      repository: "Org/Repo",
+      url: "https://git.cafe/Org/Repo/pulls/7",
+      updatedAt: "2026-07-03T00:00:00Z",
+    });
+    const reviewLower = entry({
+      number: 7,
+      host: "git.cafe",
+      repository: "org/repo",
+      url: "https://git.cafe/org/repo/pulls/7",
+      updatedAt: "2026-07-02T00:00:00Z",
+      viewerReviewRequested: true,
+    });
+    const authoredPort8443 = entry({
+      number: 42,
+      host: "git.cafe",
+      repository: "org/repo",
+      url: "https://git.cafe:8443/org/repo/pulls/42",
+      updatedAt: "2026-06-30T00:00:00Z",
+      author: { login: "Bilal", name: null, avatarUrl: null },
+    });
+    const feedPort9443 = entry({
+      number: 42,
+      host: "git.cafe",
+      repository: "org/repo",
+      url: "https://git.cafe:9443/org/repo/pulls/42",
+      updatedAt: "2026-06-29T00:00:00Z",
+    });
+
+    const groups = partitionPullRequestsWithPriority(
+      [feedRow, feedReviewed, feedPort9443],
+      [authoredRowLower, authoredPort8443],
+      [reviewRowUpper, reviewLower],
+    );
+
+    expect(groups.map((group) => group.key)).toEqual(["authored", "reviewRequested", "others"]);
+    expect(groups[0]!.entries).toEqual([feedRow, authoredPort8443]);
+    expect(groups[1]!.entries).toEqual([feedReviewed]);
+    expect(groups[2]!.entries).toEqual([feedPort9443]);
+  });
 });
 
 const ENV_1 = "env-1" as EnvironmentId;
