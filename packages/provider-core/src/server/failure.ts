@@ -400,6 +400,10 @@ function redactProviderFailureText(value: string): string {
     .replace(/\bhttps?:\/\/[^\s<>"']+/giu, redactUrl)
     .replace(/\b(Bearer|Basic)\s+[^\s,;]+/giu, "$1 [REDACTED]")
     .replace(
+      /((?<![\w-])(?:set-)?cookie["']?\s*[:=]\s*["']?)[^\s;,"']+(?:;\s*[^\s;,"'=]+=[^\s;,"']*)*/giu,
+      "$1[REDACTED]",
+    )
+    .replace(
       /(["'][\w-]*(?:access[_-]?token|api[_-]?key|authorization|credential|password|secret|token)["']\s*:\s*["'])[^"']*(["'])/giu,
       "$1[REDACTED]$2",
     )

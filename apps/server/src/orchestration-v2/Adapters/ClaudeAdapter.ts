@@ -1076,6 +1076,7 @@ const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
 );
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
+const isProviderAdapterForkThreadError = Schema.is(ProviderAdapter.ProviderAdapterForkThreadError);
 const isProviderAdapterRollbackThreadError = Schema.is(
   ProviderAdapter.ProviderAdapterRollbackThreadError,
 );
@@ -21160,13 +21161,14 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.scoped,
             (effect, forkInput) =>
               effect.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new ProviderAdapter.ProviderAdapterForkThreadError({
-                      driver: CLAUDE_PROVIDER,
-                      providerThreadId: forkInput.sourceProviderThread.id,
-                      cause,
-                    }),
+                Effect.mapError((cause) =>
+                  isProviderAdapterForkThreadError(cause)
+                    ? cause
+                    : new ProviderAdapter.ProviderAdapterForkThreadError({
+                        driver: CLAUDE_PROVIDER,
+                        providerThreadId: forkInput.sourceProviderThread.id,
+                        cause,
+                      }),
                 ),
               ),
           ),
