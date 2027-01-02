@@ -9866,7 +9866,10 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                 if (
                   configuredSelection !== null &&
                   sessionId === (yield* Ref.get(activeSessionId)) &&
-                  (yield* recordReportedSelection(sessionId, configuredSelection))
+                  (yield* recordReportedSelection(sessionId, {
+                    ...configuredSelection,
+                    model: reportedSelections.get(sessionId)?.model ?? configuredSelection.model,
+                  }))
                 ) {
                   const currentTurn = yield* Ref.get(activeTurn);
                   yield* publishProviderThreadState(

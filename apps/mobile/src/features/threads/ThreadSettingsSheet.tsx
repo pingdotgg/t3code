@@ -1001,7 +1001,13 @@ function ThreadSettingsOptionsItem(props: {
               <SwitchRow
                 isLast={isLast}
                 label={descriptor.label}
-                value={descriptor.currentValue ?? false}
+                value={
+                  getProviderOptionCurrentValue(
+                    descriptor,
+                    session.displayedModelSelection,
+                    session.reportedModelSelection,
+                  ) === true
+                }
                 onValueChange={(value) => session.applyOptionChange(descriptor.id, value)}
               />
             </Animated.View>

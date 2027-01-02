@@ -64,6 +64,20 @@ export function getDescriptorStringValue(
   return typeof value === "string" ? value : null;
 }
 
+/** On/off options as the session runs them, for display only. A pick is built from the originals. */
+export function withReportedToggles<Descriptor extends ProviderOptionDescriptor>(
+  descriptors: ReadonlyArray<Descriptor>,
+  selection?: ModelSelection | null,
+  reportedSelection?: ModelSelection | null,
+): ReadonlyArray<Descriptor> {
+  return descriptors.map((descriptor) => {
+    const reported = getReportedOptionValue(descriptor.id, selection, reportedSelection);
+    return descriptor.type === "boolean" && typeof reported === "boolean"
+      ? { ...descriptor, currentValue: reported }
+      : descriptor;
+  });
+}
+
 export function getPromptControlledTraits(
   descriptors: ReadonlyArray<ProviderOptionDescriptor>,
   prompt: string,
@@ -137,7 +151,12 @@ export function buildTraitsTriggerDisplay(
   let reasoningLabelIndex = -1;
   let ultracodeLabelIndex = -1;
   const labels: Array<string> = [];
-  for (const descriptor of input.descriptors) {
+  const shownDescriptors = withReportedToggles(
+    input.descriptors,
+    input.modelSelection,
+    input.reportedModelSelection,
+  );
+  for (const descriptor of shownDescriptors) {
     if (descriptor.id === "fastMode" && descriptor.type === "boolean") {
       speedIcon = descriptor.currentValue === true ? "fast" : null;
       speedLabel = speedIcon ? "Fast" : resolve(msg({ context: "model speed tier" })`Normal`);

@@ -4,6 +4,7 @@ import {
   getTraitSelectChange,
   replaceDescriptorCurrentValue,
   withoutReportedOptions,
+  withReportedToggles,
   selectableProviderOptionChoices,
   isReasoningSelect,
 } from "@t3tools/client-runtime/model-traits";
@@ -369,6 +370,11 @@ export function useTraitsSelection({
   });
   return {
     ...selected,
+    booleanDescriptors: withReportedToggles(
+      selected.booleanDescriptors,
+      modelSelection,
+      reportedModelSelection,
+    ),
     /** The option a select shows, where an Ultrathink prompt owns the primary select. */
     selectValue: (descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>) =>
       selected.ultrathinkPromptControlled && descriptor.id === selected.primarySelectDescriptor?.id

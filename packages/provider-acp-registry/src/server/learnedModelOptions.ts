@@ -136,10 +136,17 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
       update((current) => {
         if (version === null || version === current.version) return current;
         // Options learned before the version was known came from this same binary.
-        const learnedThisRun = current.version === null ? current.models : new Map();
-        const stored =
-          current.saved?.version === version ? current.saved.models : new Map<string, never>();
-        return { version, models: new Map([...stored, ...learnedThisRun]), saved: undefined };
+        const learnedThisRun: AcpRegistryLearnedModelOptions =
+          current.version === null ? current.models : new Map();
+        const models = new Map(current.saved?.version === version ? current.saved.models : []);
+        for (const [modelId, options] of learnedThisRun) {
+          const stored = models.get(modelId);
+          models.set(
+            modelId,
+            fillMissingOptionValues(options, (id) => stored?.find((option) => option.id === id)),
+          );
+        }
+        return { version, models, saved: undefined };
       }),
     learn: (
       modelId: string,
