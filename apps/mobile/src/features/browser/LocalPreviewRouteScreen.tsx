@@ -15,7 +15,12 @@ import { useEnvironments } from "../../state/environments";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { BrowserChrome } from "./BrowserBar";
 import { localPreviewUrlForDevice } from "./browserTabs";
-import { TunnelWebView, type TunnelNavigation, type TunnelWebViewRef } from "./TunnelWebView";
+import {
+  TunnelWebView,
+  type TunnelFailureCause,
+  type TunnelNavigation,
+  type TunnelWebViewRef,
+} from "./TunnelWebView";
 
 type LocalPreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -56,8 +61,8 @@ export function LocalPreviewScreen(props: {
   const [requested, setRequested] = useState(initialUrl);
   const [page, setPage] = useState<TunnelNavigation | null>(null);
   const [failed, setFailed] = useState(false);
-  const [disconnected, setDisconnected] = useState(false);
-  const [outdated, setOutdated] = useState(false);
+  const [failureCause, setFailureCause] = useState<TunnelFailureCause | undefined>(undefined);
+  const accessUnavailable = useRef(false);
   const [debug, setDebug] = useState<string | undefined>(undefined);
   const [unsupported, setUnsupported] = useState<string | null>(null);
   // After a failed load the webview reports no URL, so the address stays on the one asked for.
@@ -70,12 +75,16 @@ export function LocalPreviewScreen(props: {
       Dialog.alert(m(msg("Could not open this address")), m(msg("Enter an http or https URL.")));
       return;
     }
+    accessUnavailable.current = false;
     setFailed(false);
+    setFailureCause(undefined);
     setRequested(next);
     void webView.current?.loadUrl(next);
   };
   const retry = () => {
+    accessUnavailable.current = false;
     setFailed(false);
+    setFailureCause(undefined);
     void webView.current?.reload();
   };
   const back = () => void webView.current?.goBack();
@@ -118,15 +127,19 @@ export function LocalPreviewScreen(props: {
                 setPage(next);
               }}
               onScrollDirection={onScrollDirection}
-              onAccess={(available) => setDisconnected(!available)}
+              onAccess={(available) => {
+                accessUnavailable.current = !available;
+              }}
               onLoadError={(failure) => {
                 if (failure.unsupported) return setUnsupported(failure.description);
                 // A link to another port fails with that port's address, not the one typed earlier.
                 if (failure.url) setRequested(failure.url);
                 setDebug(failure.debug);
                 // Without a cause, a refused tunnel request reported through onAccess stands in.
-                if (failure.cause) setDisconnected(failure.cause === "environment");
-                setOutdated(failure.cause === "outdated");
+                setFailureCause(
+                  failure.cause ?? (accessUnavailable.current ? "environment" : undefined),
+                );
+                if (failure.cause) accessUnavailable.current = false;
                 setFailed(true);
               }}
             />
@@ -166,18 +179,20 @@ export function LocalPreviewScreen(props: {
                   <EmptyState
                     variant="plain"
                     title={
-                      outdated
+                      failureCause === "outdated"
                         ? gt`Update T3 Code on ${{ environment: environmentLabel }}`
-                        : disconnected
+                        : failureCause === "environment"
                           ? gt`Not connected to ${{ environment: environmentLabel }}`
                           : gt`Can't reach ${{ host: hostOf(current) }}`
                     }
                     detail={
-                      outdated
+                      failureCause === "outdated"
                         ? gt`${{ environment: environmentLabel }} runs a version of T3 Code that can't open its localhost pages on this device. Update it there, then try again.`
-                        : disconnected
+                        : failureCause === "environment"
                           ? gt`Pages on ${{ environment: environmentLabel }}’s localhost load through its connection. Try again once it reconnects.`
-                          : gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
+                          : failureCause === "port"
+                            ? gt`Nothing is listening on port ${{ port: portOf(current) }} on ${{ environment: environmentLabel }}. Start the server there, then try again.`
+                            : gt`This page couldn't load. Try again.`
                     }
                     actionLabel={gt`Try again`}
                     onAction={retry}
