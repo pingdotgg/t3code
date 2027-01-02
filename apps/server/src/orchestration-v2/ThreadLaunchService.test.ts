@@ -869,12 +869,10 @@ it.live(
                 : Result.failVoid,
             ),
             Stream.runHead,
-            Effect.timeoutOption("3 seconds"),
           );
           assert.deepEqual(written, [false]);
-          const message = Option.flatten(notice);
-          assert.isTrue(Option.isSome(message));
-          assert.match(Option.getOrThrow(message), /thread below Full access/);
+          assert.isTrue(Option.isSome(notice));
+          assert.match(Option.getOrThrow(notice), /thread below Full access/);
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
