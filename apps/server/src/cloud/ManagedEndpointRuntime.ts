@@ -12,6 +12,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
@@ -327,6 +328,7 @@ export const make = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const relayClient = yield* RelayClient.RelayClient;
   const relayClientLedger = yield* RelayClientLedger.RelayClientLedger;
+  const fileSystem = yield* FileSystem.FileSystem;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   // Without T3 Connect no connector ever runs, whoever asks for one.
@@ -423,7 +425,7 @@ export const make = Effect.gen(function* () {
     superseded?: ActiveConnector | null,
   ) => Effect.Effect<CloudManagedEndpointRuntimeStatus>;
 
-  const { logsDir } = yield* ServerConfig.ServerConfig;
+  const { logsDir, stateDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const relayClientLogPath = path.join(logsDir, RELAY_CLIENT_LOG_FILE);
   // Synchronous appends avoid a flush timer for this low-volume log.
@@ -1224,6 +1226,10 @@ export const make = Effect.gen(function* () {
     }
 
     const http2 = yield* Ref.get(http2Ref);
+    const launchPath = yield* RelayClient.relayClientLaunchPath(executable, stateDir).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     // Read before the spawn, so a change while the process is recorded still counts.
     const initialRouteSource = yield* readRouteSource;
     const connectorScope = yield* Scope.make("sequential");
@@ -1238,7 +1244,7 @@ export const make = Effect.gen(function* () {
         spawner
           .spawn(
             ChildProcess.make(
-              executable.executablePath,
+              launchPath,
               [
                 "tunnel",
                 "--no-autoupdate",
