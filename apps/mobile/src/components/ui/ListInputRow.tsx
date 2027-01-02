@@ -12,6 +12,8 @@ type ListInputRowProps = {
   readonly value: string;
   readonly onChangeText: (value: string) => void;
   readonly placeholder?: string;
+  /** One line under the row, such as which environment can't change. */
+  readonly description?: string | undefined;
   readonly disabled?: boolean;
   /**
    * For names, paths and addresses: the keyboard doesn't capitalize, correct or restyle what is
@@ -54,7 +56,7 @@ export function ListInputRow(props: ListInputRowProps) {
       verbatim && props.secret !== true ? plainTypedText(props.value, next) : next,
     );
   };
-  return (
+  const row = (
     <Pressable
       // The input is the accessible element; the rest of the row only focuses it.
       accessible={false}
@@ -83,6 +85,7 @@ export function ListInputRow(props: ListInputRowProps) {
             }}
             accessibilityLabel={accessibilityLabel}
             accessibilityState={{ disabled }}
+            accessibilityHint={props.description}
             value={props.value}
             onChangeText={change}
             placeholder={placeholder}
@@ -147,5 +150,19 @@ export function ListInputRow(props: ListInputRowProps) {
         ) : null}
       </View>
     </Pressable>
+  );
+  return props.description === undefined ? (
+    row
+  ) : (
+    <View>
+      {row}
+      <AppText
+        textRole="footnote"
+        numberOfLines={1}
+        className="-mt-2 px-4 pb-3 text-foreground-muted"
+      >
+        {props.description}
+      </AppText>
+    </View>
   );
 }

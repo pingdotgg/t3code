@@ -440,6 +440,14 @@ function visibleElementRect(element: Element): PreviewAnnotationRect {
   return { x: left, y: top, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
+function isHitAtPoint(element: Element, x: number, y: number): boolean {
+  // Hit-testing never reports these, so whether they are visible here is unknown.
+  if (getComputedStyle(element).pointerEvents === "none") return true;
+  const root = element.getRootNode();
+  const scope = root instanceof ShadowRoot ? root : document;
+  return scope.elementsFromPoint(x, y).includes(element);
+}
+
 function createLabel(): HTMLDivElement {
   const label = document.createElement("div");
   label.setAttribute(OVERLAY_ATTRIBUTE, "");
@@ -1606,14 +1614,20 @@ function startAnnotation(
   const rootResizeObserver = new ResizeObserver(repaint);
 
   const removeTargetAtPoint = (x: number, y: number): boolean => {
-    for (const target of Array.from(selected.values()).toReversed()) {
-      const rect = target.element.getBoundingClientRect();
-      if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-        removeSelected(target);
-        updateStatus();
-        return true;
-      }
-    }
+    const targets = Array.from(selected.values())
+      .toReversed()
+      .filter(({ element }) => {
+        const rect = element.getBoundingClientRect();
+        return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+      });
+    const removeTarget = (target: SelectedElement): boolean => {
+      removeSelected(target);
+      updateStatus();
+      return true;
+    };
+    // A selection scrolled out of view keeps its bounds, so what is visible here goes first.
+    const visibleTarget = targets.find(({ element }) => isHitAtPoint(element, x, y));
+    if (visibleTarget) return removeTarget(visibleTarget);
     const regionIndex = regions.findIndex(
       (region) =>
         x >= region.rect.x &&
@@ -1640,7 +1654,7 @@ function startAnnotation(
       updateStatus();
       return true;
     }
-    return false;
+    return targets[0] ? removeTarget(targets[0]) : false;
   };
 
   const selectElementsInRect = (rect: PreviewAnnotationRect): number => {

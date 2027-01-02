@@ -84,7 +84,7 @@ export function bitbucketViewerPermissions(input: {
   };
 }
 
-function bitbucketProviderFailure(
+export function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
   if (error._tag === "BitbucketAuthenticationError") {
