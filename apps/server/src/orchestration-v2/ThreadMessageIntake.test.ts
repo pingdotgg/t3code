@@ -605,6 +605,58 @@ it.effect.each(["edit", "send", "refused send", "stored edit"] as const)(
     }).pipe(Effect.provide(layerIntakeTest)),
 );
 
+it.effect("an agent's interrupted attachment send leaves no copy behind", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const now = yield* DateTime.now;
+    const thread = makeThread(ThreadId.make("thread-agent-cut-off"), now);
+    const id = ChatAttachmentId.make(createPendingAttachmentId());
+    NodeFS.writeFileSync(
+      NodePath.join(config.attachmentsDir, `${id}.png`),
+      new Uint8Array([1, 2, 3]),
+    );
+    const copies = () =>
+      NodeFS.readdirSync(config.attachmentsDir).filter((file) =>
+        file.startsWith("thread-agent-cut-off-"),
+      );
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({
+        events: [threadCreatedEvent("agent-cut-off:thread", thread, now)],
+      });
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const claimed = yield* Deferred.make<void>();
+      const send = yield* ThreadMessageIntake.makeAttachmentSender;
+      const request = yield* send({
+        retryable: false,
+        projectId: thread.projectId,
+        threadId: thread.id,
+        commandId: CommandId.make("agent-cut-off"),
+        messageId: MessageId.make("message-agent-cut-off"),
+        text: "photo",
+        attachments: [
+          { type: "image", id, name: "photo.png", mimeType: "image/png", sizeBytes: 3 },
+        ],
+        mode: "auto",
+        createdBy: "agent",
+        creationSource: "mcp",
+      }).pipe(
+        Effect.provideService(ThreadManagementService.ThreadManagementService, {
+          ...threads,
+          // Waits like a send behind the thread lock.
+          sendToThread: () =>
+            Deferred.succeed(claimed, undefined).pipe(Effect.andThen(Effect.never)),
+        }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(claimed);
+      expect(copies()).toHaveLength(1);
+      yield* Fiber.interrupt(request);
+    }).pipe(Effect.provide(makeIntakeRuntime([])));
+    expect(copies()).toEqual([]);
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
+
 it.effect("replays an accepted queued-run.edit receipt even after its pending upload expires", () =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
