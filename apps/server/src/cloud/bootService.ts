@@ -1041,7 +1041,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const { dbPath } = yield* ServerConfig.deriveServerPaths(input.baseDir, undefined);
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
-  const workingDirectory = yield* HostProcess.WorkingDirectory;
+  const workingDirectory = yield* HostProcess.pathSearchDirectory;
   const isInside = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
     return (

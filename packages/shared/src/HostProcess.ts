@@ -96,6 +96,12 @@ export const WorkingDirectory = Context.Reference<string>(
   },
 );
 
+/**
+ * Where a PATH lookup starts for an empty or relative entry. A shell's folder that was deleted or is
+ * closed to this user has no programs to find, so the root stands in for it.
+ */
+export const pathSearchDirectory = Effect.catchDefect(WorkingDirectory, () => Effect.succeed("/"));
+
 export const ExecutablePath = Context.Reference<string>(
   "@t3tools/shared/HostProcess/ExecutablePath",
   {
