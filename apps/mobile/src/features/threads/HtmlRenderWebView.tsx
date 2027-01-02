@@ -4,6 +4,7 @@ import {
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { useAdaptiveRender } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -311,7 +312,9 @@ export function ThreadHtmlRender(props: {
   const refresh = () => refreshAssetUrl(props.environmentId, resource).catch(() => null);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  // A page can inline many megabytes of images, so cards a fast scroll passes never load theirs.
+  const scrollingFast = useAdaptiveRender() === "light";
+  if (uri === null && !scrollingFast && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);

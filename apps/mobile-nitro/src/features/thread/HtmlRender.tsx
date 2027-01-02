@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/html-render-citation";
 import { insertComposerCitation, useComposerQuoteLocked } from "./Composer.tsx";
 import { ASSISTANT_CITATION_MAX_TEXT_LENGTH } from "@t3tools/contracts/assistantCitations";
+import type { TimelineFastScroll } from "@t3tools/client-runtime/timeline-fast-scroll";
 import type { AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -19,7 +20,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { themeColorWithAlpha } from "@t3tools/shared/mobileTheme";
 import { msg } from "gt-i18n";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, useRootContext, View, type ViewRef } from "nitro-ui-renderer";
 
@@ -233,11 +234,16 @@ function HtmlRenderFrame(props: {
 }
 
 /** A page's URL while it can be shown. A failed load is tried once more by itself. */
-function useHtmlRenderPage(environmentId: EnvironmentId, resource: AssetResource) {
+function useHtmlRenderPage(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+  scrollingFast: boolean,
+) {
   const asset = useAssetUrlState(environmentId, resource);
   // Signed URLs are re-minted periodically; following them would reload the page.
   const [uri, setUri] = useState<string | null>(null);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  // A page can inline many megabytes of images, so cards a fast scroll passes never load theirs.
+  if (uri === null && !scrollingFast && asset._tag === "Success") setUri(asset.url);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const retried = useRef(false);
@@ -309,6 +315,7 @@ function PageUnavailable(props: { readonly onReload: () => void }) {
 export function TimelineHtmlRender(props: {
   readonly citeItemId: TurnItemId | undefined;
   readonly canQuote: boolean;
+  readonly fastScroll: TimelineFastScroll;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly render: HtmlRenderReference;
@@ -320,7 +327,8 @@ export function TimelineHtmlRender(props: {
   const { attachmentId, title } = props.render;
   const height = htmlRenderFrameHeight(props.render, width);
   const resource = htmlRenderResource(attachmentId, title);
-  const page = useHtmlRenderPage(props.environmentId, resource);
+  const scrollingFast = useSyncExternalStore(props.fastScroll.subscribe, props.fastScroll.isFast);
+  const page = useHtmlRenderPage(props.environmentId, resource, scrollingFast);
   return (
     <View layout={{ paddingLeft: 16, paddingRight: 16, marginBottom: ROW_BOTTOM_MARGIN }}>
       <View
@@ -403,7 +411,7 @@ export function HtmlRenderScreen() {
   const params = useRoute().params as DetailRoutes["HtmlRender"];
   const locked = useComposerQuoteLocked(params);
   const resource = htmlRenderResource(params.attachmentId, params.title);
-  const page = useHtmlRenderPage(params.environmentId, resource);
+  const page = useHtmlRenderPage(params.environmentId, resource, false);
   // Android sets no time limit, so a load over a connection that went silent never fails.
   useNewSession(params.environmentId, page.handleNewSession);
   return (

@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./thread-message-jump": "./src/threadMessageJump.ts",
+    "./timeline-fast-scroll": "./src/timelineFastScroll.ts",
     "./html-render-citation": "./src/htmlRenderCitation.ts",
     "./citation-source": "./src/citationSource.ts",
     "./access-matrix": "./src/accessMatrix.ts",

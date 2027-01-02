@@ -92,6 +92,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { createTimelineFastScroll } from "@t3tools/client-runtime/timeline-fast-scroll";
 import { appThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { createThreadVisitTracker } from "@t3tools/client-runtime/state/thread-visits";
 import * as Atom from "effect/reactivity/Atom";
@@ -1902,6 +1903,8 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const [openAnchorKey, setOpenAnchorKey] = useState<string | null | undefined>(() =>
     openAtLastUserMessage ? undefined : null,
   );
+  const [fastScroll] = useState(createTimelineFastScroll);
+  const [hasHtmlRender, setHasHtmlRender] = useState(false);
   const [rows] = useState(
     () =>
       new ListDataSource<Rows>({
@@ -2249,6 +2252,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       // A message sent after opening takes the anchor, so its turn comes into view.
       setOpenAnchorKey(lastUserMessage.key);
     }
+    setHasHtmlRender(feed.some((entry) => entry.type === "html-render"));
     if (jumpId !== null) {
       const step = threadMessageJumpStep({
         sourceId: jumpId,
@@ -2496,6 +2500,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       workspaceRoot: cwd,
       canQuote,
       canQuoteBase,
+      fastScroll,
       onQuote: (citation) => insertComposerCitation(threadRef, citation),
       renderTemplate,
       copyWorkRow: (request, onCopied) => {
@@ -2545,6 +2550,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       canQuoteBase,
       cwd,
       environmentId,
+      fastScroll,
       foldExpansion,
       openAgents,
       renderTemplate,
@@ -2572,9 +2578,21 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           bottom: 12,
         }}
         layout={{ flex: 1 }}
+        // Only HTML renders read the scroll speed, so other threads scroll without calls into JS.
+        {...(hasHtmlRender
+          ? { onScroll: ({ contentOffset }) => fastScroll.onOffset(contentOffset.y) }
+          : {})}
       />
     ),
-    [rows, jumpAnchor, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [
+      rows,
+      jumpAnchor,
+      openAnchorKey,
+      contentSidesLeft,
+      contentSidesRight,
+      hasHtmlRender,
+      fastScroll,
+    ],
   );
 
   const showEmptyPlaceholder =

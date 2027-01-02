@@ -4,6 +4,7 @@ import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
 import { toastReadAloudError } from "./ReadAloudButton";
 import { T, useGT, useMessages, Var } from "gt-react";
+import { TIMELINE_ADAPTIVE_RENDER } from "@t3tools/client-runtime/timeline-fast-scroll";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
@@ -2070,6 +2071,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                     : maintainVisibleContentPosition
                 }
                 maintainScrollAtEndThreshold={1}
+                experimental_adaptiveRender={TIMELINE_ADAPTIVE_RENDER}
                 onScroll={handleScroll}
                 onItemSizeChanged={handleItemSizeChanged}
                 onMetricsChange={handleListMetricsChange}
