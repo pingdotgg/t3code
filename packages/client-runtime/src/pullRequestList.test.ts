@@ -111,6 +111,18 @@ describe("pullRequestListKey", () => {
     expect(azure("https://dev.azure.com/Acme/Platform/_git/Web/pullrequest/7", "Web")).toBe(row);
     expect(azure("https://acme.visualstudio.com/Platform/_git/Web/pullrequest/7", "Web")).toBe(row);
   });
+
+  it("keys a plainly written Azure DevOps URL as the parsed legacy spelling of it", () => {
+    for (const path of ["Acme-1/Plat.form/_git/web.git", "acme/DefaultCollection/_git/web"]) {
+      const [organization, ...rest] = path.split("/");
+      expect(azure(`https://dev.azure.com/${path}/pullrequest/7`)).toBe(
+        azure(`https://${organization}.visualstudio.com/${rest.join("/")}/pullrequest/7`),
+      );
+    }
+    expect(azure("https://dev.azure.com/acme/My%20Project/_git/web/pullrequest/7")).toBe(
+      azure("https://acme.visualstudio.com/my%20project/_git/Web/pullrequest/7"),
+    );
+  });
 });
 
 describe("isSelectedPullRequestRow", () => {

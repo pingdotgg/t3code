@@ -129,11 +129,18 @@ export function pullRequestListKey(entry: PullRequestListKeyEntry) {
   return key;
 }
 
+// The usual Azure URL with plainly written names, whose key needs no parsing.
+const AZURE_PULL_REQUEST_URL =
+  /^https:\/\/dev\.azure\.com\/([\w.-]+\/(?!defaultcollection\/)[\w.-]+\/_git\/[\w.-]+)\/pullrequest\/\d+\/?$/i;
+
 /**
  * An Azure row's repository is a bare name that repeats across organizations and projects, and its
- * host has a legacy spelling, so the key is the repository its URL names.
+ * host has a legacy spelling, so the key is the repository its URL names. Only a URL in another
+ * spelling (the legacy host, a shorthand, escaped names, a server) is parsed.
  */
 function azurePullRequestListKey(entry: PullRequestListKeyEntry) {
+  const plain = AZURE_PULL_REQUEST_URL.exec(entry.url)?.[1];
+  if (plain !== undefined) return `dev.azure.com/${plain.toLowerCase()}:${entry.number}`;
   const link = sourceControlClients.parseChangeRequestUrl(entry.url)?.link;
   if (link === undefined) return entry.url.toLowerCase();
   const repository = `${link.authority ?? link.host}/${link.repository}`.toLowerCase();
