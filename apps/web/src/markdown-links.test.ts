@@ -4,6 +4,7 @@ import {
   isLocalEditorFileHref,
   resolveInlineCodeFileLinkMeta,
   resolveMarkdownFileLinkMeta,
+  shouldOpenMarkdownFileLinkInEditor,
 } from "./markdown-links";
 import {
   markdownFileCopyPaths,
@@ -103,5 +104,31 @@ describe("chat file chip paths", () => {
       fullPath: String.raw`C:\Users\alice\project\src\discord\events\user.ts:261:7`,
       relativePath: "src/discord/events/user.ts:261:7",
     });
+  });
+});
+
+describe("shouldOpenMarkdownFileLinkInEditor", () => {
+  it("opens in editor on modified click for dialog and panel preferences", () => {
+    const plainClick = { metaKey: false, ctrlKey: false };
+    const metaClick = { metaKey: true, ctrlKey: false };
+    const ctrlClick = { metaKey: false, ctrlKey: true };
+
+    for (const preference of ["dialog", "panel", undefined] as const) {
+      expect(shouldOpenMarkdownFileLinkInEditor(plainClick, preference, "MacIntel")).toBe(false);
+      expect(shouldOpenMarkdownFileLinkInEditor(metaClick, preference, "MacIntel")).toBe(true);
+      expect(shouldOpenMarkdownFileLinkInEditor(ctrlClick, preference, "Win32")).toBe(true);
+      expect(shouldOpenMarkdownFileLinkInEditor(plainClick, preference, "Win32")).toBe(false);
+    }
+  });
+
+  it("opens in editor on plain click and falls back to preview on modified click when editor is preferred", () => {
+    const plainClick = { metaKey: false, ctrlKey: false };
+    const metaClick = { metaKey: true, ctrlKey: false };
+    const ctrlClick = { metaKey: false, ctrlKey: true };
+
+    expect(shouldOpenMarkdownFileLinkInEditor(plainClick, "editor", "MacIntel")).toBe(true);
+    expect(shouldOpenMarkdownFileLinkInEditor(metaClick, "editor", "MacIntel")).toBe(false);
+    expect(shouldOpenMarkdownFileLinkInEditor(plainClick, "editor", "Win32")).toBe(true);
+    expect(shouldOpenMarkdownFileLinkInEditor(ctrlClick, "editor", "Win32")).toBe(false);
   });
 });

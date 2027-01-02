@@ -339,7 +339,9 @@ export const SideThreadOpenTarget = Schema.Literals(["panel", "main"]);
 export type SideThreadOpenTarget = typeof SideThreadOpenTarget.Type;
 const DEFAULT_SIDE_THREAD_OPEN_TARGET: SideThreadOpenTarget = "panel";
 /** Where a click on a file link in the chat opens the file. */
-const FileLinkOpenTarget = Schema.Literals(["dialog", "panel"]);
+export const FileLinkOpenTarget = Schema.Literals(["dialog", "panel", "editor"]);
+export type FileLinkOpenTarget = typeof FileLinkOpenTarget.Type;
+const DEFAULT_FILE_LINK_OPEN_TARGET: FileLinkOpenTarget = "dialog";
 /**
  * What the address bar searches with when the input is not an address.
  * "custom" uses `browserCustomSearchUrl`, a template with `%s` for the query.
@@ -606,7 +608,7 @@ export const ClientSettingsSchema = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SIDE_THREAD_OPEN_TARGET)),
   ),
   fileLinkOpenTarget: FileLinkOpenTarget.pipe(
-    Schema.withDecodingDefault(Effect.succeed("dialog" as const)),
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_FILE_LINK_OPEN_TARGET)),
   ),
   proactivePanelsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   showSkillsInSlashMenu: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),

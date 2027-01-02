@@ -1609,7 +1609,7 @@ export function ChatSettingsPanel() {
             <Select
               value={settings.fileLinkOpenTarget}
               onValueChange={(value) => {
-                if (value === "dialog" || value === "panel") {
+                if (value === "dialog" || value === "panel" || value === "editor") {
                   updateSettings({ fileLinkOpenTarget: value });
                 }
               }}
@@ -1620,7 +1620,11 @@ export function ChatSettingsPanel() {
                 aria-label={gt`Open file links in`}
               >
                 <SelectValue>
-                  {settings.fileLinkOpenTarget === "dialog" ? gt`Dialog` : gt`Side panel`}
+                  {settings.fileLinkOpenTarget === "dialog"
+                    ? gt`Dialog`
+                    : settings.fileLinkOpenTarget === "editor"
+                      ? gt`Editor`
+                      : gt`Side panel`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -1629,6 +1633,9 @@ export function ChatSettingsPanel() {
                 </SelectItem>
                 <SelectItem value="panel">
                   <T>Side panel</T>
+                </SelectItem>
+                <SelectItem value="editor">
+                  <T>Editor</T>
                 </SelectItem>
               </SelectPopup>
             </Select>
