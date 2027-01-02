@@ -187,7 +187,7 @@ public final class T3KeyboardCommandsView: ExpoView {
   }
 }
 
-private extension UIView {
+extension UIView {
   var t3FirstResponder: UIResponder? {
     if isFirstResponder { return self }
     for subview in subviews {

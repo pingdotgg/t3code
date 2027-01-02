@@ -483,17 +483,23 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
       try ArrayBuffer.copy(data: try SvgRasterizer.png(Data(svg.utf8), pixelSize: pixelSize))
     }
   }
-  func setFocusedTextSelection(start: Double, end: Double) throws {
-    DispatchQueue.main.async {
-      guard let input = focusedTextInput() else { return }
-      let length = input.offset(from: input.beginningOfDocument, to: input.endOfDocument)
+
+  func replaceFocusedText(start: Double, end: Double, text: String) throws -> Bool {
+    MainActor.assumeIsolated {
+      guard let input = focusedTextInput() else { return false }
+      input.unmarkText()
       guard
-        let from = input.position(
-          from: input.beginningOfDocument, offset: min(max(0, Int(start)), length)),
-        let to = input.position(
-          from: input.beginningOfDocument, offset: min(max(0, Int(end)), length))
-      else { return }
-      input.selectedTextRange = input.textRange(from: from, to: to)
+        let from = input.position(from: input.beginningOfDocument, offset: Int(start)),
+        let to = input.position(from: input.beginningOfDocument, offset: Int(end)),
+        let range = input.textRange(from: from, to: to)
+      else { return false }
+      input.replace(range, withText: text)
+      if let caret = input.position(
+        from: input.beginningOfDocument, offset: Int(start) + text.utf16.count)
+      {
+        input.selectedTextRange = input.textRange(from: caret, to: caret)
+      }
+      return true
     }
   }
 

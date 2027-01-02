@@ -179,6 +179,8 @@ public final class T3NativeControlsModule: Module {
       Self.saveToMediaLibrary(url: url, mimeType: mimeType, name: name, promise: promise)
     }
 
+    AsyncFunction("replaceFocusedText", Self.replaceFocusedText).runOnQueue(.main)
+
     AsyncFunction("hasInstalledWidget") { (kind: String, promise: Promise) in
       WidgetCenter.shared.getCurrentConfigurations { result in
         switch result {
@@ -406,6 +408,30 @@ public final class T3NativeControlsModule: Module {
           ))
         }
       })
+    }
+  }
+
+  /// Replaces UTF-16 offsets in the focused text input as typing would, so the edit joins its undo
+  /// history and reaches its delegate. False when no text input has focus.
+  private static func replaceFocusedText(start: Int, end: Int, text: String) -> Bool {
+    MainActor.assumeIsolated {
+      let windows = UIApplication.shared.connectedScenes
+        .flatMap { ($0 as? UIWindowScene)?.windows ?? [] }
+      let responder = windows.first(where: \.isKeyWindow)?.t3FirstResponder
+      guard let input = responder as? UIView & UITextInput else { return false }
+      input.unmarkText()
+      let origin = input.beginningOfDocument
+      guard
+        let from = input.position(from: origin, offset: start),
+        let to = input.position(from: origin, offset: end),
+        let range = input.textRange(from: from, to: to)
+      else { return false }
+      input.replace(range, withText: text)
+      let cursor = start + text.utf16.count
+      if let caret = input.position(from: input.beginningOfDocument, offset: cursor) {
+        input.selectedTextRange = input.textRange(from: caret, to: caret)
+      }
+      return true
     }
   }
 

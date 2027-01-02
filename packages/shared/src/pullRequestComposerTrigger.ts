@@ -72,16 +72,20 @@ export function detectPullRequestComposerTrigger(
 }
 
 /**
- * Replaces the trigger with `token` and leaves the caret past the space after it. Before `)` or
- * `SCRIPT_PUNCTUATION` no space is added and the caret stays at the token's end, where the trigger
- * is detected again: `stillTriggers` tells the caller to keep its suggestions closed until the
- * text changes.
+ * Before `)` or `SCRIPT_PUNCTUATION` the caret stays where the trigger is detected again:
+ * `stillTriggers` tells the caller to keep its suggestions closed until the text changes.
+ * Apply `edit` natively where possible: setting the whole `text` can clear an input's undo history.
  */
 export function insertPullRequestCompletion(
   text: string,
   trigger: PullRequestComposerTrigger,
   token: string,
-): { text: string; cursor: number; stillTriggers: boolean } {
+): {
+  text: string;
+  cursor: number;
+  stillTriggers: boolean;
+  edit: { start: number; end: number; text: string };
+} {
   const following = text[trigger.rangeEnd] ?? "";
   const stillTriggers = following === ")" || SCRIPT_PUNCTUATION.test(following);
   const followedBySpace = /[ \t]/.test(following);
@@ -91,10 +95,16 @@ export function insertPullRequestCompletion(
     trigger.rangeEnd,
     stillTriggers || followedBySpace ? token : `${token} `,
   );
+  const cursor = followedBySpace ? inserted.cursor + 1 : inserted.cursor;
   return {
     text: inserted.text,
-    cursor: followedBySpace ? inserted.cursor + 1 : inserted.cursor,
+    cursor,
     stillTriggers,
+    edit: {
+      start: trigger.rangeStart,
+      end: followedBySpace ? trigger.rangeEnd + 1 : trigger.rangeEnd,
+      text: inserted.text.slice(trigger.rangeStart, cursor),
+    },
   };
 }
 

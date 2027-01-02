@@ -217,8 +217,15 @@ export function PullRequestMarkdownTextarea({
   const select = (completion: PullRequestCompletion) => {
     if (trigger === null || element === null) return;
     const next = insertPullRequestCompletion(value, trigger, completion.token);
-    flushSync(() => onValueChange(next.text));
-    element.setSelectionRange(next.cursor, next.cursor);
+    // Replacing the controlled value directly clears the browser's undo history.
+    element.setSelectionRange(next.edit.start, next.edit.end);
+    if (
+      !element.matches(":focus") ||
+      !element.ownerDocument.execCommand("insertText", false, next.edit.text)
+    ) {
+      flushSync(() => onValueChange(next.text));
+      element.setSelectionRange(next.cursor, next.cursor);
+    }
     setCaret(next.cursor);
     if (next.stillTriggers) setDismissedAt(trigger.rangeStart);
   };

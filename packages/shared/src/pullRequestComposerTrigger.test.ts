@@ -61,11 +61,10 @@ describe("insertPullRequestCompletion", () => {
   ])("replaces the partial token before %j", (suffix, inserted, cursor, stillTriggers) => {
     const text = `thanks @ju${suffix}`;
     const trigger = detectPullRequestComposerTrigger(text, "thanks @ju".length, GITLAB)!;
-    expect(insertPullRequestCompletion(text, trigger, "@julius")).toEqual({
-      text: inserted,
-      cursor,
-      stillTriggers,
-    });
+    const { edit, ...completion } = insertPullRequestCompletion(text, trigger, "@julius");
+    expect(completion).toEqual({ text: inserted, cursor, stillTriggers });
+    expect(text.slice(0, edit.start) + edit.text + text.slice(edit.end)).toBe(inserted);
+    expect(edit.start + edit.text.length).toBe(cursor);
   });
 });
 
