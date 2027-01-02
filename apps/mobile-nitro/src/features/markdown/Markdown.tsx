@@ -19,6 +19,7 @@ import {
   markdownPartsWithTemplates,
   markdownWithoutFileLinks,
   markdownWithWholeMath,
+  markdownWithWindowsPaths,
   preparedMarkdown,
 } from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
@@ -87,9 +88,10 @@ function preparedForRenderer(
   variant: MarkdownStyleVariant | undefined,
   windowsDrivePaths: boolean | undefined,
 ) {
+  const paths = Platform.OS === "ios" ? markdownWithWindowsPaths(source) : source;
   // A user bubble shows its math as written.
   const text =
-    Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(source) : source;
+    Platform.OS === "ios" && variant !== "userBubble" ? markdownWithWholeMath(paths) : paths;
   const preparedText =
     variant === "forge"
       ? markdownWithoutFileLinks(text, Platform.OS === "ios")

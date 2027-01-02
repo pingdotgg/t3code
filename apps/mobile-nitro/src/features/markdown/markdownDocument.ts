@@ -30,6 +30,7 @@ import {
   markdownWithProseFileLinks,
 } from "@t3tools/shared/markdownProseFileLinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+import { markdownWithWindowsPathDestinations } from "@t3tools/shared/markdownWindowsPaths";
 
 import { messageLinkTarget } from "../thread/messageLinks.ts";
 
@@ -1570,6 +1571,9 @@ const wholeWithInertLinkLabels = cached(withInertLinkLabels);
 
 /** For the iOS renderer, whose md4c reads display math only inside a paragraph. */
 export const markdownWithWholeMath = cached((text) => markdownWithWholeDisplayMath(text, true));
+
+/** For the iOS renderer, which reads the `\.` in `C:\work\.t3` as an escape. */
+export const markdownWithWindowsPaths = cached(markdownWithWindowsPathDestinations);
 
 export function markdownWithoutFileLinks(text: string, nativeAutolinks: boolean) {
   const markdown = wholeWithInertLinkLabels(
