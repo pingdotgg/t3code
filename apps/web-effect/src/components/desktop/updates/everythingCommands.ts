@@ -117,7 +117,7 @@ export class RefreshProviderUpdates extends Command.Service<RefreshProviderUpdat
   "desktop-updates/RefreshProviderUpdates",
   {
     args: { locale: Schema.NullOr(Schema.String) },
-    success: Schema.Array(Schema.String),
+    success: Schema.Struct({ lines: Schema.Array(Schema.String), versionsFailed: Schema.Boolean }),
     mode: "queue",
   },
 ) {
