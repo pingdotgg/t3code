@@ -247,6 +247,12 @@ import {
   isUnreadSteer,
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
+import {
+  isAutomaticNotificationPrompt,
+  needsFullCooldownHistory,
+  poolCooldownBackoffUntil,
+  waitsOutPoolCooldown,
+} from "./PoolCooldown.ts";
 import { EventSinkV2, type ReactorEventStream, type RunFieldUpdates } from "./EventSink.ts";
 import {
   decideGuestMessageSend,
@@ -3483,6 +3489,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : { ...thread, lastResultAt: previous.completedAt };
   });
 
+  // The wake itself stays queued in the database, so a restart resumes it like any queued run.
+  const cooldownWaits = yield* FiberMap.make<ThreadId>();
+  const startQueueAfterCooldown = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    until: DateTime.Utc,
+  ): Effect.fn.Return<void> {
+    const start: Effect.Effect<void> = threadDispatch
+      .withLock(threadId, startNextQueuedRun(threadId))
+      .pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to start a queued run after a pool cooldown", {
+            threadId,
+            cause,
+          }),
+        ),
+      );
+    const waitMs = Math.max(
+      0,
+      DateTime.toEpochMillis(until) - DateTime.toEpochMillis(yield* DateTime.now),
+    );
+    yield* FiberMap.run(
+      cooldownWaits,
+      threadId,
+      // Started outside this fiber: a renewed wait replaces it.
+      Effect.sleep(waitMs).pipe(Effect.andThen(threadReactions.run(threadId, start))),
+    );
+  });
+
+  // Command projections trim older messages, so read full user-message/error history only when
+  // a recent failure on this provider could still put the thread inside a cooldown window.
+  const resolvePoolCooldownBackoff = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+    providerInstanceId: ProviderInstanceId,
+    now: DateTime.Utc,
+  ) {
+    if (!needsFullCooldownHistory(projection, providerInstanceId, now)) return undefined;
+    const history = yield* projectionStore.getThreadRecords(
+      threadId,
+      ["runs", "messages", "turnItems"],
+      { messageRoles: ["user"], turnItemTypes: ["error"] },
+    );
+    return poolCooldownBackoffUntil(history, providerInstanceId, now);
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -3635,6 +3686,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.queueHeld !== true &&
                   message !== undefined &&
                   (isBufferedProviderNotification(message) ||
+                    waitsOutPoolCooldown(
+                      run,
+                      message,
+                      queuedRunModelSelection(projection, run).instanceId,
+                      failedRun,
+                      projection.turnItems,
+                    ) ||
                     (run.freshContext === true &&
                       failedTaskId !== undefined &&
                       message.scheduledTaskId === failedTaskId))
@@ -3645,6 +3703,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           projection.runs.filter((run) => run.status === "queued" && !unheld.includes(run)),
         );
         return unheld.length > 0;
+      }
+      if (
+        options?.userStarted !== true &&
+        queuedMessage !== undefined &&
+        isAutomaticNotificationPrompt(queuedMessage)
+      ) {
+        const cooldownUntil = yield* resolvePoolCooldownBackoff(
+          threadId,
+          projection,
+          queuedRun.providerInstanceId,
+          yield* DateTime.now,
+        );
+        if (cooldownUntil !== undefined) {
+          yield* startQueueAfterCooldown(threadId, cooldownUntil);
+          // Buffered provider continuations drain frames already in memory; never stall them behind a cooldown.
+          const bufferedRun = queuedRunsInDeliveryOrder(projection).find((run) => {
+            if (run.id === queuedRun.id || run.queueHeld === true) return false;
+            const message = projection.messages.find(
+              (candidate) => candidate.id === run.userMessageId,
+            );
+            return message !== undefined && isBufferedProviderNotification(message);
+          });
+          if (bufferedRun !== undefined) {
+            return bufferedRun.id;
+          }
+          return;
+        }
       }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
@@ -4509,12 +4594,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A second pass starts the first run exempt from the provider failure hold.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((runLeftUnheld) =>
-        runLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
-      ),
-    );
+  const startNextQueuedRun = Effect.fnUntraced(function* (
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    let next = yield* startNextQueuedRunOnce(...args);
+    if (next === true) {
+      next = yield* startNextQueuedRunOnce(args[0]);
+    }
+    if (typeof next === "string") {
+      yield* startNextQueuedRunOnce(args[0], { queuedRunId: next });
+    }
+  });
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -5098,7 +5188,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let resumed = 0;
     for (const threadId of threadIds) {
       const resumedThread = yield* Effect.gen(function* () {
-        if (!(yield* projectionStore.canStartQueuedRun(threadId))) return false;
+        if (
+          !(yield* projectionStore.canStartQueuedRun(threadId)) ||
+          (yield* effectOutbox.hasUnsettledCheckpointCapture(threadId)) ||
+          (yield* effectOutbox.hasPendingRestartContinuation(threadId))
+        ) {
+          return false;
+        }
         yield* threadDispatch.withLock(threadId, startNextQueuedRun(threadId));
         return true;
       }).pipe(
@@ -10993,8 +11089,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.runs.find((run) => run.id === deferred.runId && run.status === "queued");
     const pendingMergeBackTransfers = pendingMergeBackTransfersForThread(projection);
-    const queueBehindRun =
+    const incomingMessage = { ...command, delegatedCompletion };
+    const priorQueueRun =
       activeRun ?? worktreeMissingRun ?? steerFollowUpSource ?? deferredRun ?? limitedRun;
+    const cooldownUntil =
+      priorQueueRun === undefined &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      pendingMergeBackTransfers.length === 0 &&
+      isAutomaticNotificationPrompt(incomingMessage)
+        ? yield* resolvePoolCooldownBackoff(
+            command.threadId,
+            projection,
+            modelSelection.instanceId,
+            yield* DateTime.now,
+          ).pipe(mapDispatchError(command))
+        : undefined;
+    const cooldownRun = cooldownUntil === undefined ? undefined : (latestRun ?? undefined);
+    const queueBehindRun = priorQueueRun ?? cooldownRun;
     const startsOrQueuesRun =
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
@@ -11003,7 +11114,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // An explicit pick queued ahead reaches the thread only when its run starts. A goal or
     // restart command that stops the active run goes first, so nothing queued applies before it.
     // Buffered provider wakes drain output their own provider already produced.
-    const incomingMessage = { ...command, delegatedCompletion };
     // A message that names no model runs on the thread's pick when it starts, not a copy from now.
     const followsThreadSelection =
       command.modelSelection === undefined &&
@@ -11061,7 +11171,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (notification?.source.kind === "monitor") {
-        const combined = combineQueuedCheckNotice(projection, { text: dispatchText, notification });
+        const combined = combineQueuedCheckNotice(
+          queueBehindRun === cooldownRun
+            ? { ...projection, runs: projection.runs.filter((run) => run.queueHeld !== true) }
+            : projection,
+          { text: dispatchText, notification },
+        );
         if (
           combined &&
           expandAssistantCitationsForProvider(combined.text).length <=
@@ -11079,6 +11194,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: { ...combined, updatedAt: now },
           });
+          if (cooldownUntil !== undefined) {
+            yield* startQueueAfterCooldown(command.threadId, cooldownUntil);
+          }
           return;
         }
       }
@@ -11229,6 +11347,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         steerFollowUpSource?.status === "cancelled" ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
+          queueBehindRun !== cooldownRun &&
           !skipsInheritedHold &&
           // Send now released this message; the other messages' hold is not its own.
           promotedRun?.queueHeld !== false &&
@@ -11451,6 +11570,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: queuedRunStop.reason,
           now,
         });
+      }
+      if (cooldownUntil !== undefined) {
+        yield* startQueueAfterCooldown(command.threadId, cooldownUntil);
       }
       return;
     }

@@ -1,3 +1,4 @@
+import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as ProgressBuffer from "./ProgressBuffer.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -11,6 +12,7 @@ import {
   isDelegatedAppThread,
   isProviderNativeSubagentThread,
   isOrchestrationV2WorkActive,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Run,
@@ -45,6 +47,12 @@ import {
   isDelegatedResultItem,
   isUnreadSteer,
 } from "./NotificationMailbox.ts";
+import {
+  isAutomaticNotificationPrompt,
+  isNeutralBufferedCooldownRun,
+  latestCooldownRelevantRun,
+  waitsOutPoolCooldown,
+} from "./PoolCooldown.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isStepNodeItem, STEP_NODE_ITEM_TYPES } from "./threadHistoryPaging.ts";
 import {
@@ -330,6 +338,83 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  // Recovery state leaves out the failed run, so read it only when a wake may be waiting on it.
+  const queuedForPoolCooldown = Effect.fn("ProviderRuntimeRecoveryService.queuedForPoolCooldown")(
+    function* (
+      projection: ProjectionStore.ProjectionRuntimeRecoveryState,
+      queuedMessages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+    ) {
+      const messages = new Map(
+        queuedMessages
+          .filter(isAutomaticNotificationPrompt)
+          .map((message) => [message.id, message] as const),
+      );
+      const wakes = projection.runs.filter(
+        (run) =>
+          run.status === "queued" && run.queueHeld !== true && messages.has(run.userMessageId),
+      );
+      if (wakes.length === 0 || nonterminalRuns(projection).length > 0) {
+        return new Set<RunId>();
+      }
+      const { runs } = yield* projections.getThreadRecords(projection.thread.id, ["runs"], {
+        runStatuses: [],
+        includeLatestExecutedRun: true,
+      });
+      let latest = latestExecutedRun(runs);
+      if (latest === null) return new Set<RunId>();
+      let turnItems: OrchestrationV2ThreadProjection["turnItems"];
+      if (latest.status !== "failed") {
+        // A neutral buffered continuation that ended during cooldown must not hide the 503.
+        const { messages: latestMessages } = yield* projections.getThreadRecords(
+          projection.thread.id,
+          ["messages"],
+          { messageIds: [latest.userMessageId], messageRoles: ["user"] },
+        );
+        if (!isNeutralBufferedCooldownRun(latest, latestMessages[0])) {
+          return new Set<RunId>();
+        }
+        const history = yield* projections.getThreadRecords(
+          projection.thread.id,
+          ["runs", "messages", "turnItems"],
+          { messageRoles: ["user"], turnItemTypes: ["error"] },
+        );
+        latest = latestCooldownRelevantRun(history);
+        if (latest?.status !== "failed") return new Set<RunId>();
+        turnItems = history.turnItems;
+      } else {
+        ({ turnItems } = yield* projections.getThreadRecords(projection.thread.id, ["turnItems"], {
+          turnItemTypes: ["error"],
+          turnItemRunIds: [latest.id],
+        }));
+      }
+      return new Set(
+        wakes
+          .filter((run) => {
+            const message = messages.get(run.userMessageId)!;
+            const providerInstanceId =
+              message.delegatedCompletion !== undefined ||
+              message.followsThreadSelection === true ||
+              message.notification?.source.kind === "monitor"
+                ? projection.thread.modelSelection.instanceId
+                : run.providerInstanceId;
+            return waitsOutPoolCooldown(run, message, providerInstanceId, latest, turnItems);
+          })
+          .map((run) => run.id),
+      );
+    },
+    (effect, projection) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProviderRuntimeRecoveryError({
+              operation: "read-projections",
+              threadId: projection.thread.id,
+              cause,
+            }),
+        ),
+      ),
+  );
+
   /** Whether this continuation was told of lost work, its own source's or an unfinished chain's. */
   const continuesRestartNote = Effect.fn("ProviderRuntimeRecoveryService.continuesRestartNote")(
     function* (run: OrchestrationV2Run) {
@@ -555,6 +640,7 @@ export const make = Effect.gen(function* () {
                   ),
                 )).values(),
             ];
+      const cooldownRunIds = yield* queuedForPoolCooldown(projection, queuedMessages);
       const bufferedMessageIds = new Set(
         queuedMessages.filter(isBufferedProviderNotification).map((message) => message.id),
       );
@@ -851,6 +937,10 @@ export const make = Effect.gen(function* () {
         ...queuedRunsInDeliveryOrder({ runs: queuedRuns, messages: queuedMessages }),
       ];
       for (const [index, run] of heldRuns.entries()) {
+        // Durable automatic notifications waiting out a pool cooldown have no lost provider work.
+        // Without automatic continuation they are held for the user.
+        const waitsForCooldown = cooldownRunIds.has(run.id);
+        if (waitsForCooldown && continueAfterRestart) continue;
         if (
           bufferedMessageIds.has(run.userMessageId) ||
           (stepWaits.includes(run) && (yield* belongsToStep(run)))

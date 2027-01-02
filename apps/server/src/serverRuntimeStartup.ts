@@ -518,23 +518,27 @@ const runOrderedV2StartupPhases = Effect.fn("serverRuntimeStartup.runOrderedV2St
     ImportError,
     RecoveryError,
     DelegationError,
+    ResumeError,
     WorkerError,
     BootstrapError,
     ImportContext,
     RecoveryContext,
     DelegationContext,
+    ResumeContext,
     WorkerContext,
     BootstrapContext,
   >(input: {
     readonly importLegacyShells: Effect.Effect<Import, ImportError, ImportContext>;
     readonly recover: Effect.Effect<Recovery, RecoveryError, RecoveryContext>;
     readonly recoverDelegatedTasks: Effect.Effect<void, DelegationError, DelegationContext>;
+    readonly resumeQueuedRuns: Effect.Effect<void, ResumeError, ResumeContext>;
     readonly startEffectWorker: Effect.Effect<void, WorkerError, WorkerContext>;
     readonly autoBootstrap: Effect.Effect<Bootstrap, BootstrapError, BootstrapContext>;
   }) {
     yield* input.importLegacyShells;
     const recovery = yield* input.recover;
     yield* input.recoverDelegatedTasks;
+    yield* input.resumeQueuedRuns;
     yield* input.startEffectWorker;
     const bootstrap = yield* input.autoBootstrap;
     return { recovery, bootstrap } as const;
@@ -663,20 +667,31 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
         orchestrator.recoverDelegatedTasks,
       ),
       // Recovery can rebind a thread to the folder it was launched with, and the worker starts turns.
-      startEffectWorker: runStartupPhase(
+      resumeQueuedRuns: runStartupPhase(
         "projects.relocate-scratch",
         managedFolders.relocateScratchProject,
       ).pipe(
         Effect.andThen(
           runStartupPhase(
-            "orchestration-v2.effect-worker.start",
-            startEffectWorkerWithRelay({
-              runWorker: EffectWorker.runDaemon,
-              startRelay: agentAwarenessRelay.start(),
-              workerFiberRef: effectWorkerFiber,
-            }),
+            "orchestration-v2.queued-runs.resume",
+            orchestrator.resumeQueuedRuns.pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning("Failed to resume queued V2 runs during startup", { cause }),
+              ),
+              Effect.asVoid,
+            ),
           ),
         ),
+      ),
+      startEffectWorker: runStartupPhase(
+        "orchestration-v2.effect-worker.start",
+        startEffectWorkerWithRelay({
+          runWorker: EffectWorker.runDaemon,
+          startRelay: agentAwarenessRelay.start(),
+          workerFiberRef: effectWorkerFiber,
+        }),
       ),
       autoBootstrap: (serverConfig.autoBootstrapProjectFromCwd
         ? runStartupPhase(
