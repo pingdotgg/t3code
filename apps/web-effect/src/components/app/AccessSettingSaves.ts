@@ -137,14 +137,25 @@ const Msg = AccessSettingSavesMessage;
 const Model = Schema.Struct({
   saves: Schema.Number,
   running: Schema.Array(Schema.Struct({ save: Schema.Number, id: AccessSettingId })),
+  /** Each switch's newest save: an older one's failure would only undo what was picked after. */
+  latest: Schema.Array(Schema.Struct({ save: Schema.Number, id: AccessSettingId })),
   failed: Schema.Array(Schema.Struct({ toastId: Schema.String, request: AccessSaveRequest })),
 });
 type Model = typeof Model.Type;
 
 const start = (model: Model, request: AccessSaveRequest) => {
   const save = model.saves + 1;
+  // Each start drops its switch's failure, so there is at most one.
+  const superseded = model.failed.find((entry) => entry.request.id === request.id);
   return {
-    model: { ...model, saves: save, running: [...model.running, { save, id: request.id }] },
+    model: {
+      ...model,
+      saves: save,
+      running: [...model.running, { save, id: request.id }],
+      latest: [...model.latest.filter(({ id }) => id !== request.id), { save, id: request.id }],
+      failed: model.failed.filter((entry) => entry !== superseded),
+    },
+    close: superseded?.toastId ?? null,
     commands: [
       PublishAccessSaveEvent.make({
         event: {
@@ -171,11 +182,12 @@ export const AccessSettingSaves = Html.component({
   restore: false,
 })
   .make({
-    init: () => ({ saves: 0, running: [], failed: [] }),
+    init: () => ({ saves: 0, running: [], latest: [], failed: [] }),
     update: {
       ReceivedRequest: ($, { request }) => {
         const started = start($.model, request);
-        return $.evolve(started.model).run(...started.commands);
+        const next = $.evolve(started.model).run(...started.commands);
+        return started.close === null ? next : next.send(Toast.Owner, Toast.close(started.close));
       },
       ReceivedRetry: ($, { toastId }) => {
         const failure = $.model.failed.find((entry) => entry.toastId === toastId);
@@ -189,7 +201,8 @@ export const AccessSettingSaves = Html.component({
           return closed.evolve(model);
         }
         const started = start(model, failure.request);
-        return closed.evolve(started.model).run(...started.commands);
+        const next = closed.evolve(started.model).run(...started.commands);
+        return started.close === null ? next : next.send(Toast.Owner, Toast.close(started.close));
       },
       CompletedSave: ($, { save, request, result }) => {
         const m = messagesFor($.reads.i18n.locale);
@@ -211,10 +224,12 @@ export const AccessSettingSaves = Html.component({
           m,
         );
         const toastId = accessSettingRetryToastId(save);
+        const newest = $.model.latest.some((entry) => entry.id === id && entry.save === save);
+        const kept = failure === null || !newest ? null : failure;
         const next = $.evolve({
           running: (running) => running.filter((entry) => entry.save !== save),
           failed: (failed) =>
-            failure === null
+            kept === null
               ? failed
               : [
                   ...failed,
@@ -232,15 +247,15 @@ export const AccessSettingSaves = Html.component({
                   },
                 ].slice(-KEPT_FAILURES),
         }).run(PublishAccessSaveEvent.make({ event: { _tag: "Completed", save, id, on, result } }));
-        return failure === null
+        return kept === null
           ? next
           : next.send(
               Toast.Owner,
               Toast.add({
                 id: toastId,
                 variant: "error",
-                title: failure.title,
-                description: failure.message,
+                title: kept.title,
+                description: kept.message,
               }),
             );
       },

@@ -928,6 +928,25 @@ it.effect("a save that failed on one environment offers Try again, which saves i
   }).pipe(Effect.provide(previewTunnelApp(true, true))),
 );
 
+it.effect("a newer change to a switch closes an older save's Try again, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const servers = yield* PlayServers;
+    servers.get(BUILD_BOX).settings.failWrites(1);
+    yield* play.click(previewSwitch(true));
+    const toast = Locator.and(
+      Locator.attr("data-slot", "toast"),
+      Locator.not(Locator.attr("data-ending-style", "")),
+    );
+    yield* play.expect(toast).toHaveText(/Not saved on 1 environment/);
+    // Mixed now, so this tap turns it on everywhere; the old Try again would turn it off again.
+    yield* play.click(previewSwitch(false));
+    yield* play.expect(previewSwitch(true)).toExist();
+    yield* play.expect(toast).toHaveCount(0);
+    assert.isTrue(servers.get(BUILD_BOX).host.serverConfig.settings.enablePreviewTunnel);
+  }).pipe(Effect.provide(previewTunnelApp(true, true))),
+);
+
 it.effect(
   "a failed save's Try again still saves it after the user leaves Settings, as apps/web",
   () =>
