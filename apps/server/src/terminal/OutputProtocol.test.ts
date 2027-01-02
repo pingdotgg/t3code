@@ -588,7 +588,7 @@ describe("terminal output stream", () => {
       const data = "界".repeat(1024);
       for (let index = 0; index < 1024; index++) yield* publisher.publish(output(data));
 
-      // Ten 3 KiB events fill a 32 KiB batch and coalesce into one output event per batch.
+      // Twenty 3 KiB events fill a 64 KiB batch and coalesce into one output event per batch.
       let deliveredChars = 0;
       let batches = 0;
       while (deliveredChars < 1020 * data.length) {
@@ -597,11 +597,11 @@ describe("terminal output stream", () => {
         const event = batch[0]!;
         assert.equal(event.type, "output");
         if (event.type !== "output") throw new Error("Expected output event");
-        assert.isAtMost(Buffer.byteLength(event.data), 32 * 1024);
+        assert.isAtMost(Buffer.byteLength(event.data), 64 * 1024);
         deliveredChars += event.data.length;
         batches += 1;
       }
-      assert.equal(batches, 102);
+      assert.equal(batches, 51);
       assert.equal(deliveredChars, 1020 * data.length);
       const tail = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
       assert.isUndefined(tail.pollUnsafe());
@@ -657,12 +657,14 @@ describe("terminal output stream", () => {
     }),
   );
 
-  it.effect("keeps a history whole when clients would answer a query in it", () =>
-    Effect.gen(function* () {
-      const history = "a".repeat(40 * 1024) + "\u001b]4;1;red;2;?\u0007";
-      const { pull, resync } = yield* resyncAfterOverflow(history);
-      assert.deepEqual(yield* pull, [resync]);
-    }),
+  it.effect.each(["4;1;red;2;?", "21;foreground=?"])(
+    "keeps a history whole when clients would answer the query %s in it",
+    (query) =>
+      Effect.gen(function* () {
+        const history = "a".repeat(40 * 1024) + `\u001b]${query}\u0007`;
+        const { pull, resync } = yield* resyncAfterOverflow(history);
+        assert.deepEqual(yield* pull, [resync]);
+      }),
   );
 
   it.effect("charges snapshot history but never overflows on one snapshot", () =>

@@ -1396,12 +1396,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const answersQuickly = (routeKind: ConnectionRouteKind | undefined) =>
     routeKind === "loopback" || routeKind === "lan";
 
-  // Only loopback and LAN answer within 3 seconds reliably. A tailnet
-  // over DERP, a VPN, or the relay can spike past it on a live socket;
-  // a dead one is still caught early by the silent socket check.
-  const routeProbeTimeout = (routeKind: ConnectionRouteKind | undefined) =>
-    answersQuickly(routeKind) ? QUICK_CONNECTION_PROBE_TIMEOUT : CONNECTION_PROBE_TIMEOUT;
-
   const probeTimeoutFor = (
     next: ConnectedLeaseSignal,
     routeKind: ConnectionRouteKind | undefined,
@@ -1410,8 +1404,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       case "RetryRequested":
         return QUICK_CONNECTION_PROBE_TIMEOUT;
       case "NetworkChanged":
-        if (next.network === "offline") return QUICK_CONNECTION_PROBE_TIMEOUT;
-        return next.network === "online" ? routeProbeTimeout(routeKind) : undefined;
+        return next.network === "offline" ? QUICK_CONNECTION_PROBE_TIMEOUT : undefined;
       case "Wakeup":
         if (next.reason === "application-active") {
           return CONNECTION_PROBE_TIMEOUT;
@@ -1425,7 +1418,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (next.reason !== "application-active-probe" && next.reason !== "network-changed") {
           return undefined;
         }
-        return routeProbeTimeout(routeKind);
+        // Only loopback and LAN answer within 3 seconds reliably. A tailnet
+        // over DERP, a VPN, or the relay can spike past it on a live socket;
+        // a dead one is still caught early by the silent socket check.
+        return answersQuickly(routeKind)
+          ? QUICK_CONNECTION_PROBE_TIMEOUT
+          : CONNECTION_PROBE_TIMEOUT;
       case "RequestUnanswered":
         return CONNECTION_PROBE_TIMEOUT;
       case "ConnectRequested":

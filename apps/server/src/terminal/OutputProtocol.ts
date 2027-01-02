@@ -275,7 +275,7 @@ function coalesceBatch<A extends TerminalEvent | TerminalAttachStreamEvent>(
 // History keeps the colour queries it cannot cut out cleanly. A client replays a snapshot without
 // answering them, but would type its answer into the shell if they came as output.
 const KEPT_COLOR_QUERY =
-  /\x1b\][\0-\x1a\x1c-\x1f]*(?:4|1[\0-\x1a\x1c-\x1f]*[0-2])[\0-\x1a\x1c-\x1f]*;[^\x07\x18\x1a\x1b]*\?/;
+  /\x1b\][\0-\x1a\x1c-\x1f]*(?:4|1[\0-\x1a\x1c-\x1f]*[0-2]|2[\0-\x1a\x1c-\x1f]*1)[\0-\x1a\x1c-\x1f]*;[^\x07\x18\x1a\x1b]*\?/;
 const textEncoder = new TextEncoder();
 
 /**
@@ -370,7 +370,9 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         queued = 0;
         lifecycle = 0;
       };
-      const urgent = () => lifecycle > 0 || queued >= OUTPUT_PIECE_BYTES;
+      // Only a link that fell behind needs small batches; each one costs a message and an Ack.
+      const batchBytes = () => (resynced ? OUTPUT_PIECE_BYTES : MAX_PENDING_BYTES);
+      const urgent = () => lifecycle > 0 || queued >= batchBytes();
       yield* Effect.addFinalizer(() => Effect.sync(release));
 
       const listen = (from: Subscribe<A, E>) =>
@@ -416,7 +418,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
       const takeBatch = (): Arr.NonEmptyReadonlyArray<A> => {
         let bytes = sizes[head]!;
         const batch: [A, ...A[]] = [take()];
-        while (head < pending.length && bytes + sizes[head]! <= OUTPUT_PIECE_BYTES) {
+        while (head < pending.length && bytes + sizes[head]! <= batchBytes()) {
           bytes += sizes[head]!;
           batch.push(take());
         }
