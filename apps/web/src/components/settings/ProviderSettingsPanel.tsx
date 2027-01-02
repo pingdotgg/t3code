@@ -924,7 +924,7 @@ export function EnvironmentProviderSettings({
           description={gt`Include snoozed Claude threads when compacting before the cache expires. They stay snoozed.`}
           status={
             supportsCompactSnoozed === false
-              ? gt`Update T3 Code on ${{ environment: environmentLabel }}`
+              ? gt`This environment does not support this setting. Update T3 Code on it.`
               : null
           }
           control={
