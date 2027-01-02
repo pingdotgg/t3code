@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { EnvironmentId, ProviderSessionId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
+import { OrchestrationV2ProviderThreadJson } from "@t3tools/contracts/orchestrationV2";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { ProviderUserInputAnswers, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
@@ -54,6 +55,7 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import { appendUserInputAttachmentPaths } from "../../provider/userInputAttachments.ts";
 
+const encodeProviderThread = Schema.encodeEffect(OrchestrationV2ProviderThreadJson);
 const decodeRegistrySettings = Schema.decodeUnknownEffect(AcpRegistryDriver.configSchema);
 const layerTest = Layer.mergeAll(
   DocumentText.layer,
@@ -880,6 +882,20 @@ describe("AcpRegistryAdapter", () => {
             configOptions: agentOptions("medium"),
           });
           yield* a.awaitMarker("after autonomy change");
+          assert.deepEqual(shown(a), { autonomy: "medium", effort: "medium" });
+
+          // An empty "Automatic" model is valid ACP, but a thread naming it could not be saved.
+          yield* a.controller().emitSessionUpdate({
+            sessionUpdate: "config_option_update",
+            configOptions: [
+              modelOpt("model", "", false, ["hermes", ""]),
+              ...agentOptions("low").slice(1),
+            ],
+          });
+          yield* a.awaitMarker("after automatic model");
+          for (const event of a.harness.eventsOf("provider_thread.updated")) {
+            yield* encodeProviderThread(event.providerThread);
+          }
           assert.deepEqual(shown(a), { autonomy: "medium", effort: "medium" });
           assert.deepEqual(
             b.harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.nativeMetadata

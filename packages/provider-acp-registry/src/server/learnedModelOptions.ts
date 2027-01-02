@@ -127,7 +127,8 @@ export const makeAcpRegistryLearnedModelOptionsStore = Effect.fn(
     lock.withPermit(
       Ref.modify(state, (current) => {
         const updated = next(current);
-        return [updated === current ? undefined : updated, updated] as const;
+        const savesSame = updated.models === current.models && updated.version === current.version;
+        return [savesSame ? undefined : updated, updated] as const;
       }).pipe(
         Effect.flatMap((updated) => (updated === undefined ? Effect.void : persist(updated))),
       ),

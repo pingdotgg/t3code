@@ -3539,17 +3539,20 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
           if (!clientsShowSessionOptions) return false;
           const configOptions = yield* runtime.getConfigOptions;
           const modelOption = findModelConfigOption(configOptions);
+          // An agent that moved to another model reports that model's options.
+          const model =
+            modelOption?.type === "select" &&
+            (!acceptsUnlistedModel(selection.model) ||
+              flattenSelectChoices(modelOption.options).some(
+                (choice) => choice.value === selection.model,
+              ))
+              ? modelOption.currentValue.trim()
+              : selection.model;
+          // ACP allows an empty choice, such as "Automatic", but a stored selection must name a model.
+          if (model === "") return false;
           const reported: ModelSelection = {
             instanceId: selection.instanceId,
-            // An agent that moved to another model reports that model's options.
-            model:
-              modelOption?.type === "select" &&
-              (!acceptsUnlistedModel(selection.model) ||
-                flattenSelectChoices(modelOption.options).some(
-                  (choice) => choice.value === selection.model,
-                ))
-                ? modelOption.currentValue
-                : selection.model,
+            model,
             options: acpProviderOptionDescriptors({
               configOptions,
               modeState: yield* runtime.getModeState,
