@@ -162,6 +162,13 @@ describe("terminalOutputSpans", () => {
       { color: "rgb(1,2,3)" },
       { color: "rgb(12,34,56)" },
     ]);
+    const [red, bold] = ["\u001b[31m", "\u001b[1m"];
+    expect(styles(`${red}a\u001b[0m${bold}b${red}c\u001b[0m${red}d`)).toEqual([
+      { color: TERMINAL_PALETTES.dark[1] },
+      { fontWeight: "600" },
+      { color: TERMINAL_PALETTES.dark[1], fontWeight: "600" },
+      { color: TERMINAL_PALETTES.dark[1] },
+    ]);
   });
 
   it("collapses the rest into plain text past the span limit", () => {
