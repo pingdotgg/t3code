@@ -682,7 +682,11 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
 
   const canMoveThreads = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
-  const linkedThreads = useAtomValue(linkedRowThreadsAtom(isCaptain ? overview.rows : []));
+  const projectRows = [
+    ...overview.rows,
+    ...[...overview.workflowMemberDescendants.values()].flat(),
+  ];
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(isCaptain ? projectRows : []));
   const sharedModel = isCaptain
     ? sharedCaptainModel(
         overview.rows.map((row) =>
@@ -706,7 +710,7 @@ export function ThreadAgentsScreen(props?: { readonly inspector?: ThreadAgentsIn
     modelNamedOnce: sharedModel !== null,
     rowProjectTitles: parent?.captain
       ? captainRowProjectTitles(
-          { rows: overview.rows, captain: parent, linkedThreads, projects: allProjects },
+          { rows: projectRows, captain: parent, linkedThreads, projects: allProjects },
           {
             sidebarProjectGroupingMode: projectGroupingMode,
             sidebarProjectGroupingOverrides: {},

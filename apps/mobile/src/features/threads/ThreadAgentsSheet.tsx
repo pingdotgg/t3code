@@ -417,7 +417,11 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
 
   const canMoveThreads = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const linkedThreads = useAtomValue(linkedRowThreadsAtom(captain ? overview.rows : []));
+  const projectRows = [
+    ...overview.rows,
+    ...[...overview.workflowMemberDescendants.values()].flat(),
+  ];
+  const linkedThreads = useAtomValue(linkedRowThreadsAtom(captain ? projectRows : []));
   const sharedModel = captain
     ? sharedCaptainModel(
         overview.rows.map((row) =>
@@ -442,7 +446,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     modelNamedOnce: sharedModel !== null,
     rowProjectTitles: captain
       ? captainRowProjectTitles(
-          { rows: overview.rows, captain, linkedThreads, projects: allProjects },
+          { rows: projectRows, captain, linkedThreads, projects: allProjects },
           projectGroupingSettings,
         )
       : null,
