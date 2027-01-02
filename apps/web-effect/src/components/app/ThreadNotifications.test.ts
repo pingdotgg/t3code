@@ -77,6 +77,56 @@ it.effect("threads outside the sidebar's project filter stay quiet, as apps/web 
   }),
 );
 
+it.effect("a removed environment's toasts close, as apps/web", () =>
+  Effect.gen(function* () {
+    const env = { environmentId: LOCAL_ENVIRONMENT_ID };
+    const base = SHELL_STATE.threads[0]!;
+    const thread = { environmentId: LOCAL_ENVIRONMENT_ID, threadId: base.id };
+    const notification = {
+      thread,
+      projectId: base.projectId,
+      title: base.title,
+      kind: "completion" as const,
+    };
+    const s = yield* Story.make(ThreadNotificationsNoDeps, {
+      environments: [env],
+      activeThread: null,
+      scopedProjects: null,
+      inAppNotifications: true,
+      notificationMode: "off",
+    });
+    s.shared(I18n, { locale: "en" })
+      .shared(DesktopWindow, false)
+      .loaded("shells", env, SHELL_STATE);
+    s.loaded("shells", env, {
+      ...SHELL_STATE,
+      threads: [{ ...base, latestRunCompletedAt: "2026-11-25T22:10:00.000Z" }],
+    }).resolve(
+      CheckPageInView,
+      ThreadNotificationsMessage.CheckedPageInView({ notification, inView: true }),
+    );
+    s.sent(
+      Toast.Owner,
+      Toast.add({
+        id: `completion|${threadKey(thread)}`,
+        variant: "success",
+        title: "Thread completed",
+        description: base.title,
+      }),
+    );
+    s.props((props) => ({ ...props, environments: [] }));
+    s.subscription(
+      `removed-environment::${threadKey(thread)}`,
+      ThreadNotificationsMessage.LeftProjectScope({ thread }),
+    );
+    for (const kind of ["completion", "approval", "input", "failed", "limited", "request"]) {
+      s.sent(Toast.Owner, Toast.close(`${kind}|${threadKey(thread)}`));
+    }
+    s.resolve(CloseThreadNotification, Component.noop);
+    assert.deepStrictEqual(s.current.model.toasted, []);
+  }),
+);
+
 it.effect("threads in an environment the sidebar hides stay quiet, as apps/web (#68989)", () =>
   Effect.gen(function* () {
     const env = { environmentId: LOCAL_ENVIRONMENT_ID };

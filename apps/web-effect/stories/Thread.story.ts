@@ -3,6 +3,7 @@ import * as Router from "effect/ui/Router";
 import * as HtmlLocator from "effect/ui/html/testing/HtmlLocator";
 import * as HtmlPlay from "effect/ui/html/testing/HtmlPlay";
 import * as Locator from "effect/ui/testing/Locator";
+import * as TestHost from "effect/ui/testing/TestHost";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -186,4 +187,22 @@ it.effect("a thread left for another keeps its own turns while the other is sent
       ),
     ),
   ),
+);
+
+it.effect(
+  "an open thread the list removes before its own load hears of it closes, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const router = yield* Router.Router;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("I need a key to call it.", { exact: false })).toExist();
+
+      // Archived while the list catches up after a connection was replaced: the list says so
+      // before the thread's own load does.
+      server.shell.removeRow(THREAD);
+      yield* TestHost.settle;
+      // It leaves for a new thread in its project, as a deleted one does.
+      assert.match(router.location().url, /^\/draft\//);
+    }).pipe(Effect.provide(threadApp)),
 );
