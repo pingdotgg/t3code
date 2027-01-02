@@ -3734,9 +3734,15 @@ const make = Effect.gen(function* () {
       const searchTerms = foldSearchText(input.search ?? "")
         .split(/\s+/)
         .filter(Boolean);
+      // Only a captain picks an instance by its servers, and the config files can be large. A linked
+      // caller does not say whether it is one.
+      const agentServerNames =
+        scope.capabilities.has("captain") || scope.client?.linked === true
+          ? yield* agentMcpServers.namesByInstance(cwd)
+          : undefined;
       const agentTools = resolveAgentTools(settings, parent?.thread.projectId ?? null);
-      const agentServerNames = yield* agentMcpServers.namesByInstance(cwd);
       const mcpServersOf = (instanceId: ServerProvider["instanceId"]) => {
+        if (agentServerNames === undefined) return [];
         const own = [...(agentServerNames.get(instanceId) ?? [])].filter(
           (name) => !agentTools.disabledAgentMcpServers?.includes(name),
         );

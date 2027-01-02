@@ -775,11 +775,13 @@ describe("orchestrator MCP toolkit", () => {
 
         const messageReadsBeforeCapabilities = messageReads.length;
         const tableReadsBeforeCapabilities = projectionTableReads.length;
-        const capabilities = yield* invoke("orchestrator_capabilities", {}).pipe(
-          Effect.withTracer(tracer),
-        );
+        const capabilities = yield* invoke(
+          "orchestrator_capabilities",
+          {},
+          { ...invocation, capabilities: new Set(["orchestration", "captain"]) },
+        ).pipe(Effect.withTracer(tracer));
         expect(capabilities.isError).not.toBe(true);
-        // A captain has no MCP servers itself, so it picks the instance to delegate to from this.
+        // A captain leaves MCP work to its threads, so it picks the instance to delegate to from this.
         expect(capabilities.structuredContent).toMatchObject({
           providers: [
             {
