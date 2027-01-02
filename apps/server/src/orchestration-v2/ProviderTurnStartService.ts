@@ -944,6 +944,8 @@ export const layer: Layer.Layer<
         /** Checked right before the write; false leaves the run as it is. */
         readonly beforeWrite?: Effect.Effect<boolean>;
         readonly additionalEvents?: ReadonlyArray<OrchestrationV2DomainEvent>;
+        /** Set when the provider refused the start here, so the launch queue learns its limit. */
+        readonly refusedInCwd?: string | null;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
@@ -1017,6 +1019,18 @@ export const layer: Layer.Layer<
         // A steering restart that cannot start still ends a run whose earlier turns counted.
         if (!written.committed) return "stopped" as const;
         if (status === "starting") return "switched" as const;
+        if (
+          input.refusedInCwd !== undefined &&
+          item.type === "error" &&
+          item.failure.class === "usage_limit"
+        ) {
+          yield* launches.observe(run.providerInstanceId, item, {
+            timedRetries: new Map(),
+            cwd: input.refusedInCwd,
+            isUsageReportCurrent: () => Effect.succeed(true),
+            model: run.modelSelection.model,
+          });
+        }
         yield* launches.finish(attempt.id, false);
         yield* turnAnalytics.runSettled({
           runId,
@@ -1655,8 +1669,10 @@ export const layer: Layer.Layer<
           readonly error: Error;
           readonly message?: string;
           readonly code?: string;
+          readonly refusedInCwd?: string | null;
         }) {
           yield* writeBeforeStart({
+            ...(failed.refusedInCwd === undefined ? {} : { refusedInCwd: failed.refusedInCwd }),
             run,
             rootNode,
             attempt,
@@ -2125,31 +2141,46 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
+      const boundStart = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        isDelegatedAppThread(projection.thread)
+          ? DelegateLaunches.boundDelegatedTurnStart(effect)
+          : effect;
+      // Another try cannot help a spent quota, and would double the deadline.
+      const endsStart = (failure: { readonly _tag: string }) =>
+        failure._tag === "DelegatedTurnStartTimeout" ||
+        makeProviderFailure({ cause: failure }).class === "usage_limit";
+      const abandonStart = providerSessions.detach({
+        providerSessionId,
+        threadId: projection.thread.id,
+        detail: "The provider did not start the delegated turn in time.",
+      });
       const sessionResult = yield* Effect.result(
-        providerSessions.open({
-          threadId: projection.thread.id,
-          initialTurnAllowsPromptSuggestions: canSuggestPrompt({
-            appThread: projection.thread,
-            message,
-            resume: manualResume,
-            restartContinuationOfRunId: run.restartContinuationOfRunId,
-          }),
-          providerSessionId,
-          modelSelection: run.modelSelection,
-          runtimePolicy: resolvedRuntimePolicy,
-          expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
-          ...(existingSessionProjection === undefined
-            ? {}
-            : { resumeFromSession: existingSessionProjection }),
-          ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
-          ...(requireExistingSession ? { requireExistingSession } : {}),
-          ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
-            ? {}
-            : {
-                initialProviderItemIdentityVersion:
-                  providerThread.nativeMetadata.itemIdentityVersion,
-              }),
-        }),
+        providerSessions
+          .open({
+            threadId: projection.thread.id,
+            initialTurnAllowsPromptSuggestions: canSuggestPrompt({
+              appThread: projection.thread,
+              message,
+              resume: manualResume,
+              restartContinuationOfRunId: run.restartContinuationOfRunId,
+            }),
+            providerSessionId,
+            modelSelection: run.modelSelection,
+            runtimePolicy: resolvedRuntimePolicy,
+            expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
+            ...(existingSessionProjection === undefined
+              ? {}
+              : { resumeFromSession: existingSessionProjection }),
+            ...(initialNativeThreadId == null ? {} : { initialNativeThreadId }),
+            ...(requireExistingSession ? { requireExistingSession } : {}),
+            ...(providerThread.nativeMetadata?.itemIdentityVersion === undefined
+              ? {}
+              : {
+                  initialProviderItemIdentityVersion:
+                    providerThread.nativeMetadata.itemIdentityVersion,
+                }),
+          })
+          .pipe(boundStart),
       );
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
@@ -2158,11 +2189,13 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         const workspaceMissing = failure._tag === "ProviderWorkspaceMissingError";
-        if (input.willRetry === true && !requiresSignIn && !workspaceMissing) return yield* failure;
+        if (input.willRetry === true && !requiresSignIn && !workspaceMissing && !endsStart(failure))
+          return yield* failure;
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: failure,
+          refusedInCwd: resolvedRuntimePolicy.cwd,
           ...(workspaceMissing
             ? { code: WORKSPACE_MISSING_ERROR_CODE, message: failure.message }
             : {}),
@@ -2441,17 +2474,38 @@ export const layer: Layer.Layer<
         }
       }
       const loadFromProvider = Effect.fn("ProviderTurnStartService.loadFromProvider")(function* (
-        load: Effect.Effect<OrchestrationV2ProviderThread, ProviderAdapter.ProviderAdapterError>,
+        load: Effect.Effect<
+          OrchestrationV2ProviderThread,
+          ProviderAdapter.ProviderAdapterError | DelegateLaunches.DelegatedTurnStartTimeout
+        >,
       ) {
-        const loaded = yield* Effect.result(load);
+        // A native fork can copy a long session for many minutes, within its adapter's own limit.
+        const loaded = yield* Effect.result(
+          nativeForkTransfer === undefined ? boundStart(load) : load,
+        );
         if (loaded._tag === "Success") return loaded.success;
-        if (input.willRetry === true && !outcomeUnknown(loaded.failure)) {
+        if (
+          input.willRetry === true &&
+          loaded.failure._tag !== "DelegatedTurnStartTimeout" &&
+          !endsStart(loaded.failure) &&
+          !outcomeUnknown(loaded.failure)
+        ) {
           return yield* loaded.failure;
+        }
+        if (loaded.failure._tag === "DelegatedTurnStartTimeout") {
+          yield* abandonStart.pipe(
+            Effect.timeout("1 minute"),
+            Effect.ignoreCause({
+              log: true,
+              message: "Failed to end the session of a delegated start that timed out.",
+            }),
+          );
         }
         yield* settleStartFailure({
           signal: "provider-thread-load-failure",
           title: "Provider turn failed to start",
           error: loaded.failure,
+          refusedInCwd: resolvedRuntimePolicy.cwd,
         });
         return undefined;
       });
@@ -3712,19 +3766,24 @@ export const layer: Layer.Layer<
                       : "Rejected native history",
                 }),
               )
-            : session.resumeThread({
-                providerThread,
-                threadId: projection.thread.id,
-                modelSelection: run.modelSelection,
-                runtimePolicy: resolvedRuntimePolicy,
-                importedNativeSession,
-                hasDeliveredHistory:
-                  keepsDeliveredTurn(projection) || keepsDeliveredTurn(yield* fullTurnRecords),
-                ...(run.restartContinuationOfRunId === undefined
-                  ? {}
-                  : { restartContinuationRunId: run.id }),
-              }),
+            : session
+                .resumeThread({
+                  providerThread,
+                  threadId: projection.thread.id,
+                  modelSelection: run.modelSelection,
+                  runtimePolicy: resolvedRuntimePolicy,
+                  importedNativeSession,
+                  hasDeliveredHistory:
+                    keepsDeliveredTurn(projection) || keepsDeliveredTurn(yield* fullTurnRecords),
+                  ...(run.restartContinuationOfRunId === undefined
+                    ? {}
+                    : { restartContinuationRunId: run.id }),
+                })
+                .pipe(boundStart),
         );
+        if (resumed._tag === "Failure" && resumed.failure._tag === "DelegatedTurnStartTimeout") {
+          return yield* loadFromProvider(Effect.fail(resumed.failure));
+        }
         if (resumed._tag === "Success" && nativeSessionLacksKeptTurns) {
           const {
             handoff,
@@ -4727,6 +4786,7 @@ export const layer: Layer.Layer<
           baseline,
         ),
         recoverLostNativeSession,
+        abandonStart,
         loadInheritedBackgroundTurnItems: runControls.loadInheritedBackgroundTurnItems,
         ...(!pendingBackgroundTasks?.length
           ? {}

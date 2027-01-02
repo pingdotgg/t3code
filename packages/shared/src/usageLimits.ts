@@ -45,11 +45,27 @@ export function claudeScopedWindowId(displayName: string): string {
   return `${SCOPED_WINDOW_PREFIX}${scopeToken(displayName)}`;
 }
 
-/** A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked. */
+/** A saved default is an alias of the model the instance advertises as its default. */
+export function resolveModelAlias(provider: Pick<ServerProvider, "models">, model: string): string {
+  return provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
+}
+
+/** `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets. */
+export function antigravityModelPool(model: string): "gemini" | "3p" | undefined {
+  const family = /^(gemini|claude|gpt)-/.exec(model)?.[1];
+  return family === undefined ? undefined : family === "gemini" ? "gemini" : "3p";
+}
+
+/**
+ * A model-scoped weekly allowance blocks only its own model; an unknown model is not blocked.
+ * An Antigravity pool blocks its own models and those of an unknown family.
+ */
 export function windowLimitsModel(
   window: Pick<ServerProviderUsageWindow, "id">,
   model: string | null,
 ): boolean {
+  const pool = /^(gemini|3p)-/.exec(window.id)?.[1];
+  if (pool !== undefined) return model !== null && (antigravityModelPool(model) ?? pool) === pool;
   if (!window.id.startsWith(SCOPED_WINDOW_PREFIX)) return true;
   return model !== null && scopeToken(model).includes(window.id.slice(SCOPED_WINDOW_PREFIX.length));
 }
@@ -77,13 +93,15 @@ export function exhaustedUsageWindow(
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
   );
+  // Every applicable window must reset, so the last one decides when the model is usable.
+  exhausted.sort(
+    (a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0),
+  );
   if (model === undefined) return exhausted[0];
   // A null model asks when the first usable pool reopens for the account.
   // Within a pool, every exhausted window must reset before it is usable.
   if (model === null) {
-    const limits = exhausted
-      .filter((window) => !window.modelIds && !window.providerIds)
-      .sort((a, b) => (Date.parse(b.resetsAt ?? "") || 0) - (Date.parse(a.resetsAt ?? "") || 0));
+    const limits = exhausted.filter((window) => !window.modelIds && !window.providerIds);
     switch (provider?.driver) {
       case "claudeAgent": {
         // Extra spend is a fallback when the subscription includes rolling allowances.
@@ -131,18 +149,8 @@ export function exhaustedUsageWindow(
       return total ?? (/^(auto|default|grok|composer)/.test(model) ? auto && api : api);
     }
     case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      // A saved default is an alias of the model the instance advertises as its default.
-      const slug = provider.models.find((entry) => entry.aliases?.includes(model))?.slug ?? model;
-      const family = slug.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
+      const slug = resolveModelAlias(provider, model);
+      return exhausted.find((window) => windowLimitsModel(window, slug));
     }
     case "opencode":
       return exhausted.find(

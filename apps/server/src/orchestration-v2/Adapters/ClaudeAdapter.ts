@@ -6688,6 +6688,8 @@ interface ActiveClaudeTurnContext {
   retryBudgetFailure?: OrchestrationV2ProviderFailure;
   // Set when the prompt starts or a request goes out; cleared by the turn's next frame.
   unansweredRequestSince?: DateTime.Utc | undefined;
+  /** Claude sent a root frame for this turn; offering the prompt only queues it. */
+  answered?: true;
   // Interrupted once the silence clears, so the session scope stops holding this context.
   unansweredRequestWatch?: Fiber.Fiber<unknown> | undefined;
   // A background subagent reported and no request has carried that yet. Claude wakes up for it.
@@ -14634,6 +14636,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             return;
           }
           if (message.type === "stream_event") {
+            if (!message.parent_tool_use_id) context.answered = true;
             if (
               !message.parent_tool_use_id &&
               (context.unansweredRequestWatch !== undefined ||
@@ -14700,6 +14703,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.status === "requesting") ||
               (lifecycle?.state === "started" && lifecycle.uuid === context.promptUuid)
             ) {
+              context.answered = true;
               // The first request can take seconds after startup. Show normal turn activity while it runs.
               if (reportedStartupPhase !== undefined) yield* reportStartupPhase(undefined);
               const since = yield* DateTime.now;
@@ -14727,6 +14731,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 !(message.subtype === "task_started" && (message.spawn_depth ?? 1) <= 1)
               )
             ) {
+              context.answered = true;
               context.unansweredRequestSince = undefined;
               if (context.unansweredRequestWatch !== undefined) {
                 yield* clearUnansweredRequestWatch(context);
@@ -20185,6 +20190,13 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           },
           usageLoginForEvent: (event) => eventLogins.get(event),
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
+          hasTurnProgress: (providerTurnId) =>
+            Ref.get(activeTurn).pipe(
+              Effect.map(
+                (context) =>
+                  context?.providerTurnId !== providerTurnId || context.answered === true,
+              ),
+            ),
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
           nativeTurnKept: Effect.fn("ClaudeAdapter.nativeTurnKept")(

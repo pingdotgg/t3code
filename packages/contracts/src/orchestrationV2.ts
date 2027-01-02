@@ -1337,6 +1337,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
+  /** Why a task in a linked environment failed there. A task here has its own error item. */
+  remoteFailure: Schema.optional(Schema.suspend(() => OrchestrationV2ProviderFailure)),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
@@ -4667,6 +4669,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     status: Schema.Literals(["completed", "failed", "cancelled", "interrupted"]),
     result: Schema.String,
     executedModel: Schema.optional(Schema.String),
+    remoteFailure: Schema.optional(OrchestrationV2ProviderFailure),
     remoteResultRunId: Schema.optional(RunId),
     openQuestionRequestIds: OrchestrationV2Subagent.fields.openQuestionRequestIds,
     /**

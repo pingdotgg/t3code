@@ -125,6 +125,27 @@ export const PROVIDER_PROCESS_EXIT_CODES: ReadonlySet<string> = new Set([
   "process_exited",
 ]);
 
+// Neither protocol has an error code for a spent quota, only its wording. A plain HTTP 429 is a
+// rate limit that clears in seconds, so it stays retryable.
+const PROVIDER_REQUEST_QUOTA =
+  /\b(?:usage limit (?:reached|exceeded)|hit your usage limit|quota.{0,32}(?:exhausted|exceeded|reached))\b/iu;
+
+function protocolQuotaFailure(cause: object) {
+  const request = cause as Record<string, unknown>;
+  if (
+    ![stringField(request, "errorMessage"), stringField(request.data, "details")].some(
+      (text) => text !== undefined && PROVIDER_REQUEST_QUOTA.test(text),
+    )
+  )
+    return undefined;
+  return {
+    known: "The provider reached its usage limit.",
+    class: "usage_limit" as const,
+    code: "quota_exhausted",
+    resetAt: stringField(request.data, "resetAt"),
+  };
+}
+
 /**
  * Walks a cause chain for curated text without reading arbitrary provider
  * defect text. `known` is the message of a domain error T3 raised itself;
@@ -171,11 +192,19 @@ function curatedCauseMessages(cause: unknown): {
             category: categoryMessage(),
             code: ORCHESTRATION_V2_BACKGROUND_WORK_RUNNING_CODE,
           };
+        case "DelegatedTurnStartTimeout":
+          return {
+            known: stringField(cause, "message"),
+            category: categoryMessage(),
+            class: "transport_error",
+            code: "provider_start_timeout",
+          };
         case "ClaudeCodeLaunchQuotaError":
           return {
             known: stringField(cause, "message"),
             category: categoryMessage(),
             class: "usage_limit",
+            code: "quota_exhausted",
             resetAt: stringField(cause, "resetAt"),
           };
         case "CursorCompactionKeptModelError":
@@ -200,6 +229,8 @@ function curatedCauseMessages(cause: unknown): {
         case "ProviderCompactionUnsupportedError":
           return { known: stringField(cause, "message"), category: categoryMessage() };
         case "CodexAppServerRequestError": {
+          const quota = protocolQuotaFailure(cause);
+          if (quota !== undefined) return { ...quota, category: categoryMessage() };
           // Only Codex's fixed-shape goal validation and managed-requirements
           // text is actionable and safe to show; other request error text stays hidden.
           const rejection = stringField(cause, "message");
@@ -296,12 +327,16 @@ function curatedCauseMessages(cause: unknown): {
               };
             }
           }
-          if (request.code !== -32000) break;
-          return {
-            known:
-              "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
-            category: categoryMessage(),
-          };
+          if (request.code === -32000) {
+            return {
+              known:
+                "The provider needs you to sign in. Sign in from its provider settings or with its own CLI or app, then retry the turn.",
+              category: categoryMessage(),
+            };
+          }
+          const quota = protocolQuotaFailure(cause);
+          if (quota !== undefined) return { ...quota, category: categoryMessage() };
+          break;
         }
         case "ContextHandoffDeliveryUncertainError":
           return {

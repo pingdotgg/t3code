@@ -629,6 +629,20 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      if (!replaying && linkOrigin !== undefined && input.delegatedFrom !== undefined) {
+        const provider = (yield* (yield* ProviderRegistry.ProviderRegistry).getProviders).find(
+          ({ instanceId }) => instanceId === modelSelection.instanceId,
+        );
+        const resetAt =
+          provider &&
+          (yield* OrchestrationMcp.delegateQuotaRefusals(
+            provider,
+            Effect.succeed(strategy?.type === "worktree" ? undefined : cwd),
+            modelSelection.model,
+          ))?.(modelSelection.model);
+        if (resetAt !== undefined)
+          return yield* OrchestrationMcp.quotaExhausted(modelSelection, resetAt);
+      }
       const launchedFrom = McpInvocationContext.callerThread(scope);
       // Only the link's own session names a parent or a workflow run there. An agent in a thread
       // a link started inherits `linkOrigin`, but no parent or run would own what it claimed.

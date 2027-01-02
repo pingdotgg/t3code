@@ -137,6 +137,7 @@ import { originalTaskId } from "../orchestration-v2/captain.ts";
 import * as ServerConfig from "../config.ts";
 import { withVisibleDel } from "../orchestration-v2/ContextHandoffDelivery.ts";
 import * as ContextHandoffService from "../orchestration-v2/ContextHandoffService.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
@@ -686,6 +687,35 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
     ),
   );
 };
+
+/** When a model's spent quota resets, if a delegated start would be refused until then. */
+export const delegateQuotaRefusals = Effect.fn("delegateQuotaRefusals")(function* (
+  provider: ServerProvider,
+  cwd: Effect.Effect<string | undefined>,
+  recheckModel?: string,
+) {
+  const quotaFor = yield* (yield* DelegateLaunches.DelegateLaunches).quotaFor(
+    provider,
+    cwd,
+    recheckModel,
+  );
+  if (quotaFor === undefined) return undefined;
+  return (model?: string) => {
+    const quota = quotaFor(model);
+    return quota === undefined || quota.queues || quota.reportedOnly ? undefined : quota.resetAt;
+  };
+});
+
+export const quotaExhausted = (
+  selection: { readonly instanceId: ServerProvider["instanceId"]; readonly model: string },
+  resetAt: string,
+) =>
+  failure(
+    "quota_exhausted",
+    `Model ${selection.model} on provider ${selection.instanceId} cannot run a child task. ${quotaConstraintMessage(resetAt)}`,
+  );
+
+const quotaConstraintMessage = (resetAt: string) => `Usage limit reached. Resets at ${resetAt}.`;
 
 function providerConstraints(
   provider: ServerProvider | undefined,
@@ -1749,6 +1779,7 @@ function prepareTimelineItem(input: {
   readonly row: OrchestrationV2ThreadProjection["visibleTurnItems"][number];
   readonly maxChars: number;
   readonly textOffset?: number;
+  readonly includeFailure?: boolean;
   readonly pastedTextSources: string;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
 }) {
@@ -1821,6 +1852,15 @@ function timelineItem(
     ...(command !== undefined && text !== null ? commandPage(command, text, offset, end) : {}),
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),
+    ...(input.includeFailure === true && input.row.item.type === "error"
+      ? {
+          // `text` pages the whole message; here it is cut to leave that page its room.
+          failure: {
+            ...input.row.item.failure,
+            message: input.row.item.failure.message.slice(0, Math.min(maxChars, 1_000)),
+          },
+        }
+      : {}),
     updatedAt: DateTime.formatIso(input.row.item.updatedAt),
   };
 }
@@ -1932,6 +1972,7 @@ const make = Effect.gen(function* () {
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
+  const delegateLaunches = yield* DelegateLaunches.DelegateLaunches;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
   const projects = yield* ProjectService.ProjectService;
   const threadLaunch = yield* ThreadLaunchService.ThreadLaunchService;
@@ -2350,6 +2391,25 @@ const make = Effect.gen(function* () {
     );
   };
 
+  /** The reset a delegated start is queued for, if its quota is spent. */
+  const quotaWaitUntil = Effect.fnUntraced(function* (
+    child: Pick<OrchestrationV2ThreadProjection, "thread">,
+    selection: { readonly instanceId: ServerProvider["instanceId"]; readonly model: string | null },
+  ) {
+    const provider = (yield* providerRegistry.getProviders).find(
+      ({ instanceId }) => instanceId === selection.instanceId,
+    );
+    if (provider === undefined || selection.model === null) return undefined;
+    const quotaFor = yield* delegateLaunches.quotaFor(provider, parentWorkspaceCwd(child));
+    const quota = quotaFor?.(selection.model);
+    return quota?.queues ? quota.resetAt : undefined;
+  });
+
+  const refusedUntil = (provider: ServerProvider, cwd: Effect.Effect<string | undefined>) =>
+    delegateQuotaRefusals(provider, cwd).pipe(
+      Effect.provideService(DelegateLaunches.DelegateLaunches, delegateLaunches),
+    );
+
   /**
    * The user's top starred model on this instance, else their top visible model. With every model
    * hidden it falls back to the provider's first model, as before, rather than refusing the call.
@@ -2381,6 +2441,8 @@ const make = Effect.gen(function* () {
     readonly providers: ReadonlyArray<ServerProvider>;
     /** Receipt replays bypass current settings because they start no work. Dispatch must reuse the checked command ID. */
     readonly skipProjectEnablementFilter?: boolean;
+    /** The folder a delegated child starts in, when known. Set to refuse a spent quota. */
+    readonly delegateQuotaCwd?: Effect.Effect<string | undefined> | undefined;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
     /** The model can leave the catalog after its command was accepted. Only for a retry that starts no run. */
@@ -2389,6 +2451,17 @@ const make = Effect.gen(function* () {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
+    const inheritedSelection = input.parent.thread.modelSelection;
+    const requestedModel = input.target?.model;
+    const resolveModel = Effect.fnUntraced(function* (provider: ServerProvider) {
+      if (requestedModel !== undefined) {
+        return antigravitySuffixedModel(provider, requestedModel)?.model ?? requestedModel;
+      }
+      if (provider.instanceId === inheritedSelection.instanceId) return inheritedSelection.model;
+      return input.skipProjectEnablementFilter === true
+        ? provider.models[0]?.slug
+        : yield* instanceDefaultModel(provider);
+    });
     let instanceId = requestedInstanceId;
 
     if (instanceId === undefined && requestedDriver !== undefined) {
@@ -2402,12 +2475,33 @@ const make = Effect.gen(function* () {
       const healthyCandidates = candidates.filter(
         (candidate) => providerConstraints(candidate, true).length === 0,
       );
+      let exhaustedInstance: ServerProvider["instanceId"] | undefined;
       for (const candidate of healthyCandidates) {
-        if (yield* enabledForProject(input, candidate.instanceId)) {
-          instanceId = candidate.instanceId;
-          break;
+        if (!(yield* enabledForProject(input, candidate.instanceId))) continue;
+        const refused =
+          input.delegateQuotaCwd && (yield* refusedUntil(candidate, input.delegateQuotaCwd));
+        // Nothing held here: a healthy first choice costs no model lookup.
+        if (refused !== undefined || exhaustedInstance !== undefined) {
+          const model = yield* resolveModel(candidate);
+          if (
+            exhaustedInstance !== undefined &&
+            (model === undefined ||
+              (requestedModel !== undefined &&
+                candidate.models.length > 0 &&
+                advertisedModel(candidate, model) === undefined &&
+                modelCatalogSwitchedByOptions(candidate, model, input.target?.options) ===
+                  undefined))
+          )
+            continue;
+          if (model !== undefined && refused?.(model) !== undefined) {
+            exhaustedInstance ??= candidate.instanceId;
+            continue;
+          }
         }
+        instanceId = candidate.instanceId;
+        break;
       }
+      instanceId ??= exhaustedInstance;
       if (instanceId === undefined) {
         return yield* failure(
           "provider_unavailable",
@@ -2443,19 +2537,9 @@ const make = Effect.gen(function* () {
       );
     }
 
-    const inheritedSelection = input.parent.thread.modelSelection;
-    const requestedModel = input.target?.model;
     const antigravityTarget =
       requestedModel === undefined ? undefined : antigravitySuffixedModel(provider, requestedModel);
-    const model =
-      antigravityTarget?.model ??
-      requestedModel ??
-      (instanceId === inheritedSelection.instanceId
-        ? inheritedSelection.model
-        : input.skipProjectEnablementFilter === true
-          ? // A retry only replays its accepted command, so it resolves as before preferences.
-            provider.models[0]?.slug
-          : yield* instanceDefaultModel(provider));
+    const model = yield* resolveModel(provider);
     if (model === undefined) {
       return yield* failure(
         "model_unavailable",
@@ -2472,6 +2556,23 @@ const make = Effect.gen(function* () {
       input.skipAdvertisedModelCheck !== true
     ) {
       yield* requireAdvertisedModel(provider, model);
+    }
+    if (input.delegateQuotaCwd !== undefined) {
+      const limit = (yield* delegateLaunches.quotaFor(provider, input.delegateQuotaCwd, model))?.(
+        model,
+      );
+      if (
+        limit &&
+        !limit.queues &&
+        (!limit.reportedOnly ||
+          (yield* serverSettings.getSettings.pipe(
+            Effect.mapError(() =>
+              failure("orchestration_error", "Unable to read server settings."),
+            ),
+          )).fallbackModelSelection)
+      ) {
+        return yield* quotaExhausted({ instanceId, model }, limit.resetAt);
+      }
     }
     const advertised = advertisedModel(provider, model);
     const descriptors = (advertised ?? optionCatalogModel)?.capabilities?.optionDescriptors;
@@ -2735,41 +2836,6 @@ const make = Effect.gen(function* () {
       terminalRun.id !== summaryRun?.id
         ? terminalRun
         : undefined;
-    const runsNeedingText = [summaryRun, latestSummaryRun].filter(
-      (run): run is OrchestrationV2Run => run !== undefined,
-    );
-    // Only the task's own result looks back for its report, and only among its own runs.
-    const reportRuns =
-      task.result === null &&
-      taskResultRun !== undefined &&
-      runsNeedingText.some((run) => run.id === taskResultRun.id)
-        ? delegatedTaskReportRuns(childControls, taskResultRun)
-        : [];
-    const resultRunIds = [...new Set([...runsNeedingText, ...reportRuns].map((run) => run.id))];
-    const resultRecords =
-      resultRunIds.length === 0
-        ? { messages: [], turnItems: [] }
-        : yield* threadManagement
-            .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
-              messageRoles: ["assistant"],
-              messageRunIds: resultRunIds,
-              turnItemRunIds: resultRunIds,
-              turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
-            })
-            .pipe(Effect.mapError(threadManagementFailure));
-    const resultText = (run: OrchestrationV2Run) =>
-      subagentResultForRun(
-        {
-          providerTurns: childControls.providerTurns,
-          messages: [...childControls.messages, ...resultRecords.messages],
-          turnItems: resultRecords.turnItems,
-          runs: run.id === taskResultRun?.id ? reportRuns : [],
-        },
-        run,
-      ).text;
-    const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
-    const latestTerminalSummary =
-      latestSummaryRun === undefined ? null : resultText(latestSummaryRun);
     const resultTransfers = childControls.contextTransfers.filter(
       (transfer) =>
         transfer.type === "subagent_result" &&
@@ -2793,11 +2859,61 @@ const make = Effect.gen(function* () {
         ? (taskResultRun ?? childRun)
         : (childControls.runs.find((run) => run.id === resultTransfer?.sourcePoint.runId) ??
           childRun);
+    const failedRun = status === "failed" ? executionRun : undefined;
+    const runsNeedingText = [summaryRun, latestSummaryRun].filter(
+      (run): run is OrchestrationV2Run => run !== undefined,
+    );
+    // Only the task's own result looks back for its report, and only among its own runs.
+    const reportRuns =
+      task.result === null &&
+      taskResultRun !== undefined &&
+      runsNeedingText.some((run) => run.id === taskResultRun.id)
+        ? delegatedTaskReportRuns(childControls, taskResultRun)
+        : [];
+    const resultRunIds = [
+      ...new Set(
+        [...runsNeedingText, ...reportRuns, ...(failedRun === undefined ? [] : [failedRun])].map(
+          (run) => run.id,
+        ),
+      ),
+    ];
+    const resultRecords =
+      resultRunIds.length === 0
+        ? { messages: [], turnItems: [] }
+        : yield* threadManagement
+            .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
+              messageRoles: ["assistant"],
+              messageRunIds: resultRunIds,
+              turnItemRunIds: resultRunIds,
+              turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+    const failureItem =
+      failedRun === undefined
+        ? undefined
+        : resultRecords.turnItems
+            .filter((item) => item.type === "error" && item.runId === failedRun.id)
+            .sort((left, right) => right.ordinal - left.ordinal)[0];
+    const resultText = (run: OrchestrationV2Run) =>
+      subagentResultForRun(
+        {
+          providerTurns: childControls.providerTurns,
+          messages: [...childControls.messages, ...resultRecords.messages],
+          turnItems: resultRecords.turnItems,
+          runs: run.id === taskResultRun?.id ? reportRuns : [],
+        },
+        run,
+      ).text;
+    const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
+    const latestTerminalSummary =
+      latestSummaryRun === undefined ? null : resultText(latestSummaryRun);
     const modelSelection = executionRun?.modelSelection ??
       childControls.thread.modelSelection ?? {
         instanceId: task.providerInstanceId,
         model: task.model,
       };
+    const queuedUntil =
+      status === "starting" ? yield* quotaWaitUntil(childControls, modelSelection) : undefined;
     const result = {
       taskId: task.id,
       childThreadId: task.childThreadId,
@@ -2815,6 +2931,8 @@ const make = Effect.gen(function* () {
       executedModel: runExecutedModel(childControls, executionRun),
       options: modelSelection.options ?? [],
       summary: derivedResult,
+      ...(failureItem?.type === "error" ? { failure: failureItem.failure } : {}),
+      ...(queuedUntil === undefined ? {} : { waitingForQuotaUntil: queuedUntil }),
       resultContextTransferId,
       latestTerminalRunId: terminalRun?.id ?? null,
       latestTerminalStatus:
@@ -2934,12 +3052,10 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     source: TaskRead | undefined,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const run = task.result === null ? yield* remoteDelegation.readRun(scope, task) : undefined;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? workingTaskStatus(
-            (yield* remoteDelegation.runStatus(scope, task)) ??
-              (task.status === "pending" ? "queued" : "running"),
-          )
+        ? workingTaskStatus(run?.status ?? (task.status === "pending" ? "queued" : "running"))
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -2980,6 +3096,10 @@ const make = Effect.gen(function* () {
       executedModel: task.executedModel ?? null,
       options: task.modelSelection?.options ?? [],
       summary: task.result,
+      ...(task.remoteFailure === undefined ? {} : { failure: task.remoteFailure }),
+      ...(status !== "starting" || run?.waitingForQuotaUntil === undefined
+        ? {}
+        : { waitingForQuotaUntil: run.waitingForQuotaUntil }),
       resultContextTransferId: null,
       latestTerminalRunId: null,
       latestTerminalStatus: terminal
@@ -3744,32 +3864,47 @@ const make = Effect.gen(function* () {
           ) ?? [],
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
-        providers: providers.map((provider) => {
-          // Snapshots list instances any project enables; delegate_task checks the caller's project.
-          const constraints = providerConstraints(
-            enabledForCaller(provider) ? provider : { ...provider, enabled: false },
-            orchestrationCapableInstanceIds.has(provider.instanceId),
-          );
-          const isFavorite = (model: ServerProviderModel) =>
-            (settings.favorites ?? []).some(
-              (favorite) =>
-                favorite.provider === provider.instanceId &&
-                resolveModelFavoriteSlug([provider], favorite) === model.slug,
-            );
-          const { listed, omitted } = listCapabilityModels({
-            provider,
-            preferences: settings.providerModelPreferences?.[provider.instanceId],
-            searchTerms,
-            isPinned: (model) =>
-              model.isCustom ||
-              (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
-              isFavorite(model),
-          });
-          return {
-            providerInstanceId: provider.instanceId,
-            driverKind: provider.driver,
-            displayName: provider.displayName ?? null,
-            models: listed.map((model) => {
+        providers: yield* Effect.forEach(providers, (provider) =>
+          Effect.gen(function* () {
+            // Snapshots list instances any project enables; delegate_task checks the caller's project.
+            const constraints = [
+              ...providerConstraints(
+                enabledForCaller(provider) ? provider : { ...provider, enabled: false },
+                orchestrationCapableInstanceIds.has(provider.instanceId),
+              ),
+            ];
+            const modelRefusedUntil =
+              constraints.length === 0
+                ? yield* refusedUntil(provider, Effect.succeed(cwd))
+                : undefined;
+            const resets =
+              modelRefusedUntil === undefined
+                ? []
+                : provider.models.map((model) => modelRefusedUntil(model.slug));
+            // The instance is out only when every model is. It is usable again at the first reset.
+            const firstReset =
+              provider.models.length === 0
+                ? modelRefusedUntil?.()
+                : resets.includes(undefined)
+                  ? undefined
+                  : resets.toSorted()[0];
+            if (firstReset !== undefined) constraints.push(quotaConstraintMessage(firstReset));
+            const isFavorite = (model: ServerProviderModel) =>
+              (settings.favorites ?? []).some(
+                (favorite) =>
+                  favorite.provider === provider.instanceId &&
+                  resolveModelFavoriteSlug([provider], favorite) === model.slug,
+              );
+            const { listed, omitted } = listCapabilityModels({
+              provider,
+              preferences: settings.providerModelPreferences?.[provider.instanceId],
+              searchTerms,
+              isPinned: (model) =>
+                model.isCustom ||
+                (inherited?.instanceId === provider.instanceId && inherited.model === model.slug) ||
+                isFavorite(model),
+            });
+            const models = listed.map((model) => {
               const options = model.capabilities?.optionDescriptors ?? [];
               // The tier a child gets when its target names none, as resolveTarget picks it.
               const childOptions =
@@ -3784,6 +3919,8 @@ const make = Effect.gen(function* () {
               const serviceTier = childOptions?.find(
                 ({ id }) => id === STANDARD_SERVICE_TIER.id,
               )?.value;
+              const resetAt =
+                constraints.length === 0 ? modelRefusedUntil?.(model.slug) : undefined;
               return {
                 id: model.slug,
                 ...(model.name.toLowerCase() === model.slug.toLowerCase()
@@ -3795,18 +3932,27 @@ const make = Effect.gen(function* () {
                       options: options.map((option) => capabilityModelOption(option, serviceTier)),
                     }),
                 ...(isFavorite(model) ? { favorite: true as const } : {}),
+                ...(resetAt === undefined
+                  ? {}
+                  : { unavailableReason: quotaConstraintMessage(resetAt) }),
               };
-            }),
-            ...(omitted === 0 ? {} : { omittedModels: omitted }),
-            ...(provider.supportedRuntimeModes === undefined ||
-            provider.supportedRuntimeModes.length === 0
-              ? {}
-              : { runtimeModes: [...provider.supportedRuntimeModes] }),
-            canRunChildTask: constraints.length === 0,
-            canRunCrossProviderChildTask: constraints.length === 0,
-            constraints: [...constraints],
-          };
-        }),
+            });
+            return {
+              providerInstanceId: provider.instanceId,
+              driverKind: provider.driver,
+              displayName: provider.displayName ?? null,
+              models,
+              ...(omitted === 0 ? {} : { omittedModels: omitted }),
+              ...(provider.supportedRuntimeModes === undefined ||
+              provider.supportedRuntimeModes.length === 0
+                ? {}
+                : { runtimeModes: [...provider.supportedRuntimeModes] }),
+              canRunChildTask: constraints.length === 0,
+              canRunCrossProviderChildTask: constraints.length === 0,
+              constraints,
+            };
+          }),
+        ),
         features: {
           appOwnedSubagents: true,
           asyncPolling: true,
@@ -3869,16 +4015,38 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
-      const target = yield* resolveTargetRechecking({
+      const cwd = otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent));
+      const request = {
         parent,
         projectId: otherProject?.id,
         target: input.target,
         providers,
-        cwd: otherProject?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
+        cwd,
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
+        delegateQuotaCwd: isRetryOfAcceptedDelegation
+          ? undefined
+          : // A new checkout can lack the parent's untracked settings, and so its credentials.
+            Effect.succeed(input.isolation === "worktree" ? undefined : cwd),
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
         skipAdvertisedModelCheck: isRetryOfAcceptedDelegation,
-      });
+      };
+      const target = yield* resolveTargetRechecking(request).pipe(
+        Effect.catchIf(
+          (error) => error.code === "quota_exhausted",
+          Effect.fnUntraced(function* (error: OrchestratorMcpFailure) {
+            const { fallbackModelSelection: fallback } = yield* serverSettings.getSettings.pipe(
+              Effect.mapError(() => error),
+            );
+            if (!fallback || !(yield* enabledForProject(request, fallback.instanceId))) {
+              return yield* error;
+            }
+            return yield* resolveTargetRechecking({
+              ...request,
+              target: { providerInstanceId: fallback.instanceId, model: fallback.model },
+            }).pipe(Effect.mapError(() => error));
+          }),
+        ),
+      );
       const runtimeMode = yield* resolveRuntimeMode(
         parent.thread.runtimeMode,
         input.runtimeMode,
@@ -4829,10 +4997,21 @@ const make = Effect.gen(function* () {
       const recentRuns =
         effectiveRunLimit === 0
           ? []
-          : target.runs
-              .toSorted((left, right) => right.ordinal - left.ordinal)
-              .slice(0, effectiveRunLimit)
-              .map((run) => threadRun(target, run));
+          : yield* Effect.forEach(
+              target.runs
+                .toSorted((left, right) => right.ordinal - left.ordinal)
+                .slice(0, effectiveRunLimit),
+              Effect.fnUntraced(function* (run) {
+                const waitingForQuotaUntil =
+                  target.thread.delegatedFrom != null && run.status === "starting"
+                    ? yield* quotaWaitUntil(target, run.modelSelection)
+                    : undefined;
+                return {
+                  ...threadRun(target, run),
+                  ...(waitingForQuotaUntil === undefined ? {} : { waitingForQuotaUntil }),
+                };
+              }),
+            );
       const pageFor = (read: OrchestratorMcpThreadReadResult) =>
         threadReadPageFor(scope, input, read);
       const { items, start } = timelineItemsWithinBudget(
@@ -4848,6 +5027,7 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
+          includeFailure: scope.client?.linked === true,
           pastedTextSources:
             exactActivity && row.item.type === "user_message"
               ? ContextHandoffService.pastedTextSources(row.item, attachmentsDir)
@@ -5301,6 +5481,7 @@ const make = Effect.gen(function* () {
 export const layer: Layer.Layer<
   OrchestratorMcpService,
   never,
+  | DelegateLaunches.DelegateLaunches
   | ServerConfig.ServerConfig
   | SecureRandom.SecureRandom
   | Digest.Digest

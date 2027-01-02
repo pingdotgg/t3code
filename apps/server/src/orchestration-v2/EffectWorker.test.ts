@@ -31,6 +31,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
@@ -40,6 +41,7 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ProviderRegistryMock from "../provider/testUtils/providerRegistryMock.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -348,6 +350,211 @@ it.effect(
         DelegateLaunches.layer.pipe(Layer.provide(ProviderInstanceRegistry.layerEmpty)),
       ),
     ),
+);
+
+it.effect("a spent Antigravity pool blocks its own models and leaves the other pool running", () =>
+  Effect.gen(function* () {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
+    const provider: ServerProvider = {
+      instanceId,
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: DateTime.formatIso(now),
+      models: [
+        { slug: "gemini-4-neon", name: "Neon", isCustom: false, capabilities: null },
+        {
+          slug: "claude-opus-5-5",
+          aliases: ["antigravity-default"],
+          name: "Opus",
+          isCustom: false,
+          capabilities: null,
+        },
+      ],
+      slashCommands: [],
+      skills: [],
+    };
+    yield* Effect.gen(function* () {
+      const launches = yield* DelegateLaunches.DelegateLaunches;
+      const acquire = (model: string) =>
+        launches
+          .acquire(
+            instanceId,
+            threadId,
+            RunAttemptId.make(model),
+            { capacity: 1, release: Effect.void },
+            model,
+          )
+          .pipe(Effect.scoped);
+      // A spent window can still run on extra usage, so only a refusal counts.
+      const spent = {
+        ...provider,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            { id: "3p-5h", kind: "session", label: "5h", usedPercent: 100, resetsAt: resetAt },
+          ],
+        },
+      } as const;
+      assert.isUndefined((yield* launches.quotaFor(spent, Effect.undefined))?.("claude-opus-5-5"));
+      const weekly = {
+        ...provider,
+        usageLimits: {
+          checkedAt: DateTime.formatIso(now),
+          windows: [
+            {
+              id: "3p-weekly",
+              kind: "weekly",
+              label: "Weekly",
+              usedPercent: 100,
+              resetsAt: resetAt,
+            },
+          ],
+        },
+      } as const;
+      const reported = yield* launches.quotaFor(weekly, Effect.undefined, "claude-opus-5-5");
+      assert.deepEqual(reported?.("claude-opus-5-5"), {
+        resetAt,
+        queues: false,
+        reportedOnly: true,
+      });
+      assert.isUndefined(reported?.("gemini-4-neon"));
+      assert.isUndefined(yield* launches.quotaFor(weekly, Effect.undefined));
+      yield* launches.observe(
+        instanceId,
+        {
+          id: TurnItemId.make("3p-limit"),
+          providerThreadId,
+          startedAt: now,
+          updatedAt: now,
+          status: "failed",
+          failure: {
+            class: "usage_limit",
+            code: null,
+            message: "Limit reached",
+            retryable: null,
+            resetAt,
+          },
+        },
+        { model: "claude-opus-5-5", timedRetries: new Map() },
+      );
+      // A refusal still slows the next launch for a moment.
+      yield* TestClock.adjust("2 seconds");
+      assert.deepInclude(yield* Effect.flip(acquire("claude-sonnet-5-5")), {
+        _tag: "DelegateQuotaExceeded",
+        resetAt,
+      });
+      yield* acquire("gemini-4-neon");
+      const quota = yield* launches.quotaFor(provider, Effect.undefined);
+      assert.isUndefined(quota?.("gemini-4-neon"));
+      for (const model of ["claude-sonnet-5-5", "antigravity-default"])
+        assert.deepEqual(quota?.(model), { resetAt, queues: false });
+      yield* TestClock.adjust("4 hours");
+      yield* TestClock.adjust("56 minutes");
+      const nearReset = yield* launches.quotaFor(provider, Effect.undefined);
+      assert.deepEqual(nearReset?.("claude-opus-5-5"), { resetAt, queues: true });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        DelegateLaunches.layer.pipe(
+          Layer.provide(
+            Layer.merge(
+              ProviderInstanceRegistry.layerEmpty,
+              ProviderRegistryMock.layer([provider]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }),
+);
+
+it.effect(
+  "an undated Antigravity refusal is dated by the next usage report, for its pool only",
+  () =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("antigravity");
+      const now = yield* DateTime.now;
+      const resetsAt = DateTime.formatIso(DateTime.add(now, { hours: 2 }));
+      const provider: ServerProvider = {
+        instanceId,
+        driver: ProviderDriverKind.make("antigravity"),
+        enabled: true,
+        installed: true,
+        version: null,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: DateTime.formatIso(now),
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      const snapshots = yield* Ref.make<ReadonlyArray<ServerProvider>>([provider]);
+      const changes = yield* Queue.unbounded<ReadonlyArray<ServerProvider>>();
+      const layerRegistry = Layer.effect(
+        ProviderRegistry.ProviderRegistry,
+        Effect.map(ProviderRegistry.ProviderRegistry, (registry) => ({
+          ...registry,
+          getProviders: Ref.get(snapshots),
+          streamChanges: Stream.fromQueue(changes),
+        })),
+      ).pipe(Layer.provide(ProviderRegistryMock.layer([provider])));
+      yield* Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        yield* launches.observe(
+          instanceId,
+          {
+            id: TurnItemId.make("undated-3p-limit"),
+            providerThreadId,
+            startedAt: now,
+            updatedAt: now,
+            status: "failed",
+            failure: {
+              class: "usage_limit",
+              code: null,
+              message: "Limit reached",
+              retryable: null,
+            },
+          },
+          { model: "claude-opus-5-5", timedRetries: new Map() },
+        );
+        yield* TestClock.adjust("5 seconds");
+        const provisional = yield* launches.quotaFor(provider, Effect.undefined);
+        assert.deepEqual(provisional?.("claude-opus-5-5"), {
+          resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+          queues: true,
+        });
+        assert.isUndefined(provisional?.("gemini-4-neon"));
+        const report: ServerProvider = {
+          ...provider,
+          usageLimits: {
+            checkedAt: DateTime.formatIso(yield* DateTime.now),
+            windows: [
+              { id: "3p-5h", kind: "session", label: "Claude and GPT", usedPercent: 100, resetsAt },
+              { id: "gemini-5h", kind: "session", label: "Gemini", usedPercent: 10, resetsAt },
+            ],
+          },
+        };
+        yield* Ref.set(snapshots, [report]);
+        yield* Queue.offer(changes, [report]);
+        yield* TestClock.adjust("5 seconds");
+        const quota = yield* launches.quotaFor(report, Effect.undefined);
+        assert.deepEqual(quota?.("claude-opus-5-5"), { resetAt: resetsAt, queues: false });
+        assert.isUndefined(quota?.("gemini-4-neon"));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          DelegateLaunches.layer.pipe(
+            Layer.provide(Layer.merge(ProviderInstanceRegistry.layerEmpty, layerRegistry)),
+          ),
+        ),
+      );
+    }),
 );
 
 const lockedIndexMessage =
@@ -1129,6 +1336,8 @@ it.effect("a delegate rereads an old confirmed limit before it is refused", () =
           checkedAt: DateTime.formatIso(yield* DateTime.now),
         })!,
       });
+      const limit = yield* launches.quotaFor(yield* Ref.get(current), Effect.undefined, "gpt-test");
+      assert.isUndefined(limit?.("gpt-test"));
       const grant = yield* acquire("refilled");
       assert.isTrue(yield* grant.valid);
       assert.equal(reads, 2);

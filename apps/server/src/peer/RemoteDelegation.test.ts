@@ -60,6 +60,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as DelegateLaunches from "../orchestration-v2/DelegateLaunches.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import {
   idleThreadProjection,
@@ -269,6 +270,12 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
+  /** What the box's launch queue holds for a model. */
+  readonly quotaFor?: (
+    instanceId: ProviderInstanceId,
+    model: string,
+  ) => DelegateLaunches.DelegateQuotaBlock | undefined;
   /** Receives the box's own orchestration, which holds the claims it lists. */
   readonly core?: Ref.Ref<Orchestrator.OrchestratorV2["Service"] | null>;
 }
@@ -296,16 +303,19 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       : boxProjects.map((project) =>
           project.id === boxProject ? { ...project, workspaceRoot } : project,
         );
+  const providers = options?.providers ?? [boxClaude];
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
     Effect.gen(function* () {
       if ((yield* Ref.get(thread.launched)) !== threadId) return null;
       const linkOrigin = yield* Ref.get(thread.linkOrigin);
+      const delegatedFrom = yield* Ref.get(thread.delegatedFrom);
       return {
         ...liveThreadShell(threadId, { runtimeMode: "full-access" }),
         projectId: boxProject,
         ...(linkOrigin === null ? {} : { linkOrigin }),
+        ...(delegatedFrom == null ? {} : { delegatedFrom }),
       };
     });
   const runOf = (
@@ -884,8 +894,28 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
+    Layer.provide(
+      Layer.effect(
+        DelegateLaunches.DelegateLaunches,
+        Effect.map(DelegateLaunches.DelegateLaunches, (real) => ({
+          ...real,
+          quotaFor: (provider: ServerProvider) =>
+            Effect.succeed((model?: string) =>
+              model === undefined ? undefined : options?.quotaFor?.(provider.instanceId, model),
+            ),
+        })),
+      ),
+    ),
+    Layer.provide(ProviderRegistryMock.layer(providers)),
+    Layer.provide(
+      ProviderAdapterRegistry.layerFromAdapters(
+        providers.map((provider) => ({
+          ...boxClaudeAdapter,
+          instanceId: provider.instanceId,
+          driver: provider.driver,
+        })),
+      ),
+    ),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -939,6 +969,8 @@ const boxClaude: ServerProvider = {
   slashCommands: [],
   skills: [],
 };
+
+const codexModel = { slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null };
 
 const adapter = {
   instanceId,
@@ -1619,6 +1651,69 @@ it.effect("a task naming another driver there runs on it with the options saved 
       });
       expect(result.isError).toBe(false);
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual(saved);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task there avoids an instance whose quota for the model is spent", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const codexA = { ...boxClaude, instanceId, driver, models: [codexModel] };
+      const codexB = { ...codexA, instanceId: ProviderInstanceId.make("codex-b") };
+      const resetAt = "2026-09-13T01:00:00.000Z";
+      const { thread, a } = yield* setupDelegation({
+        box: {
+          providers: [codexA, codexB],
+          quotaFor: (id) => (id === instanceId ? { resetAt, queues: false } : undefined),
+        },
+      });
+      const delegate = (target: object) =>
+        a.call("delegate_task", {
+          task: "Run the suite on the box.",
+          target: { environmentId: box.environmentId, model: codexModel.slug, ...target },
+        });
+      const refused = yield* delegate({ providerInstanceId: instanceId });
+      expect(refused.isError).toBe(true);
+      expect(JSON.stringify(refused.content)).toContain("quota_exhausted");
+      expect(JSON.stringify(refused.content)).toContain(resetAt);
+      expect(yield* Ref.get(thread.launched)).toBeNull();
+
+      expect((yield* delegate({ driverKind: driver })).isError).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection?.instanceId).toBe(
+        codexB.instanceId,
+      );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task there reports its quota wait and then its structured failure", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const resetAt = "2026-09-13T00:04:00.000Z";
+      const { thread, a } = yield* setupDelegation({
+        box: {
+          providers: [{ ...boxClaude, instanceId, driver, models: [codexModel] }],
+          quotaFor: () => ({ resetAt, queues: true }),
+        },
+      });
+      const { taskId } = yield* delegateToBox(a);
+      yield* Ref.set(thread.status, "starting");
+      const waiting = yield* a.call("task_status", { taskId });
+      expect(waiting.structuredContent).toMatchObject({
+        status: "starting",
+        waitingForQuotaUntil: resetAt,
+      });
+
+      yield* Ref.set(thread.error, "Provider usage limit reached.");
+      yield* Ref.set(thread.status, "failed");
+      yield* Deferred.succeed(thread.finished, undefined);
+      yield* taskResult(a, taskId);
+      const failed = yield* a.call("task_status", { taskId });
+      expect(failed.structuredContent).toMatchObject({
+        status: "failed",
+        failure: { class: "provider_error", message: "Provider usage limit reached." },
+      });
+      expect(failed.structuredContent).not.toHaveProperty("waitingForQuotaUntil");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

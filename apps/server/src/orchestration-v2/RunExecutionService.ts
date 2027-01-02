@@ -10,7 +10,7 @@ import {
   type ProviderTurnId,
   type RunAttemptId,
   type ThreadId,
-  type TurnItemId,
+  TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
 import type { ModelSelection } from "@t3tools/contracts/modelSelection";
 import {
@@ -76,9 +76,12 @@ import {
 } from "@t3tools/provider-core/server/failure";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
+import type * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
+
+const isDelegatedTurnStartTimeout = Schema.is(DelegateLaunches.DelegatedTurnStartTimeout);
 
 interface ChildCall {
   readonly id: NodeId;
@@ -944,6 +947,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly readLatestProviderTurnOrdinal?: ProviderAdapter.ProviderAdapterTurnInput["readLatestProviderTurnOrdinal"];
+  /** Ends the thread's session after a delegated start timed out, so a late turn cannot run unseen. */
+  readonly abandonStart?: Effect.Effect<void, ProviderSessionManager.ProviderSessionManagerV2Error>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly hasUnpairedRunInterruptRequest?: () => Effect.Effect<boolean, never>;
@@ -1761,6 +1766,13 @@ export const layer: Layer.Layer<
         const childSnapshotPendingWork = new Set<ProviderThreadId>();
         let rootTurnOwnershipChecked = false;
         const promptAccepted = yield* Deferred.make<boolean>();
+        const compact =
+          input.message.attachments.length === 0 &&
+          input.message.text.trim().toLowerCase() === "/compact";
+        const startTimeout =
+          isDelegatedAppThread(input.appThread) && !compact
+            ? yield* Deferred.make<never, DelegateLaunches.DelegatedTurnStartTimeout>()
+            : undefined;
         const usage = makeTurnUsageCheckpoints();
         // The turn and threshold whose background compaction trigger was last stored at once.
         let compactionTrigger: string | undefined;
@@ -2928,6 +2940,10 @@ export const layer: Layer.Layer<
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
           )
           .pipe(
+            (ingestion) =>
+              startTimeout === undefined
+                ? ingestion
+                : Effect.raceFirst(ingestion, Deferred.await(startTimeout)),
             Effect.ensuring(closeIdleFlush),
             Effect.mapError((cause) => new RunExecutionIngestError({ runId: input.run.id, cause })),
             Effect.flatMap(() =>
@@ -3095,6 +3111,19 @@ export const layer: Layer.Layer<
                             ...(terminal.promptDropped ? { promptDropped: true as const } : {}),
                           }
                         : null;
+                  if (
+                    input.abandonStart !== undefined &&
+                    isRunExecutionIngestError(squashed) &&
+                    isDelegatedTurnStartTimeout(squashed.cause)
+                  )
+                    // Before the run settles: the thread's next run would reuse this session.
+                    yield* input.abandonStart.pipe(
+                      Effect.timeout("1 minute"),
+                      Effect.ignoreCause({
+                        log: true,
+                        message: "Failed to end the session of a delegated start that timed out.",
+                      }),
+                    );
                   const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
                   const openSubagents = yield* Ref.get(openRunOwnedSubagents);
                   const droppedPrompt =
@@ -3395,9 +3424,6 @@ export const layer: Layer.Layer<
             ? {}
             : { readLatestProviderTurnOrdinal: input.readLatestProviderTurnOrdinal }),
         };
-        const compact =
-          input.message.attachments.length === 0 &&
-          input.message.text.trim().toLowerCase() === "/compact";
         const { message: _message, ...resumeInput } = turnInput;
         const startTurn =
           input.resume === true
@@ -3472,7 +3498,64 @@ export const layer: Layer.Layer<
                 Stream.runDrain,
               ),
         ).pipe(Effect.ensuring(toolCallEnds.close), Effect.ignoreCause({ log: true }));
-        yield* Effect.andThen(shouldStart, startTurn).pipe(
+        // A refused send reports no error item for ingestion to observe.
+        const observeStartRefusal = Effect.fnUntraced(function* (
+          failure: ReturnType<typeof makeProviderFailure>,
+        ) {
+          if (failure.class !== "usage_limit") return;
+          const updatedAt = yield* DateTime.now;
+          yield* launches.observe(
+            input.run.providerInstanceId,
+            {
+              id: TurnItemId.make(`start-refusal:${input.attempt.id}`),
+              providerThreadId: input.providerThread.id,
+              startedAt: updatedAt,
+              updatedAt,
+              status: "failed",
+              failure,
+            },
+            {
+              timedRetries,
+              cwd: input.runtimePolicy.cwd,
+              isUsageReportCurrent: () => Effect.succeed(true),
+              isUsageLoginCurrent: input.session.isUsageLoginCurrent,
+              model: input.run.modelSelection.model,
+            },
+          );
+        });
+        if (startTimeout !== undefined) {
+          const expired = DelegateLaunches.boundDelegatedTurnStart(Effect.never).pipe(
+            Effect.catch((error) =>
+              Effect.gen(function* () {
+                const rootTurn = yield* Ref.get(latestRootProviderTurn);
+                if (
+                  (yield* Ref.get(terminalEvent)) !== null ||
+                  (rootTurn !== null &&
+                    (yield* (
+                      input.session.hasTurnProgress?.(rootTurn.id) ??
+                      // An adapter can report the turn before its send is acknowledged.
+                      Effect.zipWith(
+                        Deferred.isDone(promptAccepted),
+                        Ref.get(latestTurnItemOrdinal),
+                        (sent, ordinal) => sent || ordinal > input.providerTurnOrdinal * 100,
+                      )
+                    )))
+                )
+                  return yield* Effect.never;
+                return yield* Deferred.fail(startTimeout, error);
+              }),
+            ),
+          );
+          yield* Effect.raceFirst(Fiber.await(providerEventFiber), expired).pipe(
+            Effect.forkIn(scope),
+          );
+        }
+        yield* Effect.andThen(
+          shouldStart,
+          startTimeout === undefined
+            ? startTurn
+            : Effect.raceFirst(startTurn, Deferred.await(startTimeout)),
+        ).pipe(
           Effect.onExit((exit) =>
             Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)
               ? toolCallEnds.close
@@ -3494,11 +3577,23 @@ export const layer: Layer.Layer<
               Effect.forkDetach,
             ),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
+          Effect.catchCause((cause) => {
+            const error = Cause.squash(cause);
+            // The event consumer settles a start that timed out.
+            if (isDelegatedTurnStartTimeout(error))
+              return Effect.andThen(
+                toolCallEnds.close,
+                Effect.asVoid(Fiber.await(providerEventFiber)),
+              );
+            const startFailure = makeProviderFailure({
+              cause: error,
+              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+            });
+            return Effect.logError("orchestration V2 provider turn start failed", {
               runId: input.run.id,
               cause,
             }).pipe(
+              Effect.andThen(observeStartRefusal(startFailure)),
               Effect.andThen(launches.finish(input.attempt.id, false)),
               Effect.andThen(eventSink.flushProviderEvents([input.run.threadId])),
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
@@ -3522,13 +3617,7 @@ export const layer: Layer.Layer<
                             expectedStatus: "running",
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
+                          terminal: makeFailedTerminalEvent(startFailure, latestItemOrdinal + 1),
                           failureItemPersisted: false,
                           refreshAfterTurn,
                         }),
@@ -3545,8 +3634,8 @@ export const layer: Layer.Layer<
                     cause: { start: cause, write: writeCause },
                   }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

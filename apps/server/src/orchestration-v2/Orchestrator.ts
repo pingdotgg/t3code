@@ -14846,6 +14846,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : {}),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      ...(command.remoteFailure === undefined ? {} : { remoteFailure: command.remoteFailure }),
       completedAt: now,
       updatedAt: now,
     };
