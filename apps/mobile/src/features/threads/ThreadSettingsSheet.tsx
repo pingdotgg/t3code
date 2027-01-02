@@ -23,6 +23,7 @@ import {
   createModelFavoriteWrites,
   favoriteModelPatch,
   shownModelFavorites,
+  soleSelectableModel,
 } from "@t3tools/client-runtime/provider-models";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -561,7 +562,7 @@ function ThreadSettingsSessionProvider(
     });
   };
 
-  const pressModel = (option: ModelOption) => {
+  const pickModel = (option: ModelOption) => {
     const selection = pendingModelAfterPress({
       pressed: option,
       pressedIsApplied: isApplied(option),
@@ -572,7 +573,7 @@ function ThreadSettingsSessionProvider(
         gt`Model unavailable`,
         gt`Set up this provider on web or desktop, or select another model.`,
       );
-      return;
+      return false;
     }
     void Haptics.selectionAsync();
     if (selection) {
@@ -593,7 +594,20 @@ function ThreadSettingsSessionProvider(
         if (mode !== props.runtimeMode) props.onUpdateRuntimeMode?.(mode);
       }
     }
-    props.onClose();
+    return true;
+  };
+
+  const pressModel = (option: ModelOption) => {
+    if (pickModel(option)) props.onClose();
+  };
+
+  const selectRail = (key: string) => {
+    setRailChoice(key);
+    // The options below edit the selected model, so opening a provider with one model selects it.
+    if (!props.runtimeMode) return;
+    const group = providerGroups.find((candidate) => candidate.providerKey === key);
+    const model = soleSelectableModel(group?.models.filter(isCatalogModelVisible) ?? []);
+    if (model && !isApplied(model)) pickModel(model);
   };
 
   const environmentId = props.environmentId;
@@ -633,7 +647,7 @@ function ThreadSettingsSessionProvider(
     isApplied,
     pressModel,
     rail,
-    selectRail: setRailChoice,
+    selectRail,
     setSearchQuery,
     toggleProvider,
     toggleFavorite,

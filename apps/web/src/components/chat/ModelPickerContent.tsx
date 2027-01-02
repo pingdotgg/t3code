@@ -72,6 +72,7 @@ import {
   type ProviderInstanceEntry,
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
+import { soleSelectableModel } from "@t3tools/client-runtime/provider-models";
 import { hasRuntimeModelCatalog } from "../../providerModels";
 
 type ModelPickerItem = {
@@ -643,6 +644,24 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return out;
   })();
 
+  const announceModel = (slug: string, instanceId: ProviderInstanceId) => {
+    const name = flatModels.find(
+      (item) => item.slug === slug && item.instanceId === instanceId,
+    )?.name;
+    announce(gt`Model: ${{ name: name ?? slug }}`, "model-picker");
+  };
+
+  // The effort column edits the selected model, so opening a provider with one model selects it.
+  // The provider shortcuts pass through tabs on the way to another, so they only browse.
+  const handleRailSelect = (instanceId: ProviderInstanceId | "favorites") => {
+    handleSelectInstance(instanceId);
+    if (!props.docked || props.selectedModels !== undefined) return;
+    const model = soleSelectableModel(flatModels.filter((item) => item.instanceId === instanceId));
+    if (!model || modelPickerModelKey(model.instanceId, model.slug) === activeModelKey) return;
+    const selectedSlug = handleModelSelect(model.slug, model.instanceId);
+    if (selectedSlug !== null) announceModel(selectedSlug, model.instanceId);
+  };
+
   const subProvidersByInstance = new Map(
     instanceEntries.flatMap((entry) =>
       entry.snapshot.subProviders?.length
@@ -975,11 +994,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       return;
     }
     const selectedSlug = handleModelSelect(model.slug, model.instanceId);
-    if (selectedSlug === null) return;
-    const name = flatModels.find(
-      (item) => item.slug === selectedSlug && item.instanceId === model.instanceId,
-    )?.name;
-    announce(gt`Model: ${{ name: name ?? selectedSlug }}`, "model-picker");
+    if (selectedSlug !== null) announceModel(selectedSlug, model.instanceId);
   };
 
   return (
@@ -1007,7 +1022,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         {showSidebar && (
           <ModelPickerSidebar
             selectedInstanceId={selectedInstanceId}
-            onSelectInstance={handleSelectInstance}
+            onSelectInstance={handleRailSelect}
             onFocusSearch={focusSearchInput}
             instanceEntries={sidebarInstanceEntries}
             badgeTextByInstanceId={badgeTextByInstanceId}

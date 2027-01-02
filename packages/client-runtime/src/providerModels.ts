@@ -89,6 +89,14 @@ export function providerModelsForDisplay(
   ];
 }
 
+/** The one model a provider offers, or null when it has none or leaves a choice to make. */
+export function soleSelectableModel<Model extends object>(
+  models: ReadonlyArray<Model & { readonly isUnavailable?: boolean | undefined }>,
+): Model | null {
+  const [model] = models;
+  return models.length === 1 && model && !model.isUnavailable ? model : null;
+}
+
 export type ProviderModelGroup = "favorite" | "visible" | "hidden";
 
 export interface ListedModel {

@@ -64,6 +64,65 @@ function Picker({
   );
 }
 
+function DockedPicker() {
+  const [selection, setSelection] = useState({ instanceId, model: "original" });
+  const antigravity = ProviderInstanceId.make("antigravity");
+  const entry = (id: ProviderInstanceId) => ({
+    instanceId: id,
+    driver: ProviderDriverKind.make(id),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  });
+  return (
+    <ProviderModelPicker
+      environmentId={null}
+      activeInstanceId={selection.instanceId}
+      model={selection.model}
+      lockedProvider={null}
+      instanceEntries={deriveProviderInstanceEntries([entry(instanceId), entry(antigravity)])}
+      modelOptionsByInstance={
+        new Map([
+          [
+            instanceId,
+            [
+              { slug: "original", name: "Original model" },
+              { slug: "target", name: "Target model" },
+            ],
+          ],
+          [antigravity, [{ slug: "only", name: "Only model" }]],
+        ])
+      }
+      settingLabel="Model"
+      effortColumn={<output aria-label="Effort for">{selection.model}</output>}
+      onInstanceModelChange={(nextInstanceId, model) =>
+        setSelection({ instanceId: nextInstanceId, model })
+      }
+    />
+  );
+}
+
+it("selects a provider's only model when its tab opens beside the effort column", async () => {
+  await using _screen = await render(<DockedPicker />);
+  await page.getByRole("button", { name: "Model: Original model" }).click();
+  const effort = page.getByRole("status", { name: "Effort for" });
+
+  await page.getByRole("button", { name: "Antigravity" }).click();
+  await expect.element(effort).toHaveTextContent("only");
+  await expect.element(page.getByPlaceholder("Search models...")).toBeVisible();
+
+  // Two models leave a choice, so browsing back changes nothing.
+  await page.getByRole("button", { name: "Codex" }).click();
+  await expect.element(page.getByRole("option", { name: /Target model/ })).toBeVisible();
+  await expect.element(effort).toHaveTextContent("only");
+});
+
 it("keeps composition, modified and repeated keys out of model selection and dismissal", async () => {
   await using screen = await render(<Picker />);
   await page.getByRole("button", { name: "Fallback model: Original model" }).click();
