@@ -45,8 +45,6 @@ export function ComposerInlineControl(props: {
   readonly suffix?: ReactNode;
   /** The suffix truncates before the label, and the label stops growing where both outgrow the row. */
   readonly keepsLabelWhole?: boolean;
-  /** Icons after the suffix. They keep their room when it truncates. */
-  readonly trailing?: ReactNode;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
   readonly maxWidth?: ViewStyle["maxWidth"];
@@ -158,7 +156,6 @@ export function ComposerInlineControl(props: {
             <View className={props.keepsLabelWhole ? "pl-2" : undefined}>{props.suffix}</View>
           </View>
         ) : null}
-        {props.iconOnly ? null : props.trailing}
         {props.showChevron === false ? null : (
           <SymbolView
             name={props.chevronDirection === "right" ? "chevron.right" : "chevron.down"}
