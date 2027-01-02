@@ -969,7 +969,7 @@ export function markdownWithReadOnlyTasks(markdown: string): string {
  * The document split around block & trailing images outside code, the ones apps/mobile draws
  * with its own image renderer (left aligned, at most 480 pt, tappable). One part when none.
  */
-export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPart> => {
+function splitImages(markdown: string): ReadonlyArray<MarkdownPart> {
   if (!markdown.includes("![") && !/<img\b/i.test(markdown)) {
     return [{ kind: "markdown", line: 0, text: markdown }];
   }
@@ -1028,7 +1028,11 @@ export const markdownParts = cached((markdown: string): ReadonlyArray<MarkdownPa
   }
   flush();
   return parts;
-});
+}
+
+export const markdownParts = cached((markdown) =>
+  withReplyDefinitions(markdown, splitImages(markdown)),
+);
 
 /** Collects Markdown link reference definitions outside fenced code blocks without pulling remark into Nitro. */
 export function markdownReferenceDefinitions(markdown: string): string[] {
@@ -1108,9 +1112,19 @@ function splitTemplates(
 }
 
 const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
-  const whole = markdownParts(markdown);
+  const whole = splitImages(markdown);
   const parts = whole.flatMap((part) => (part.kind === "markdown" ? splitTemplates(part) : [part]));
-  if (!parts.some((part) => part.kind === "template")) return whole;
+  return withReplyDefinitions(markdown, parts);
+});
+
+function withReplyDefinitions(markdown: string, parts: ReadonlyArray<MarkdownPart>) {
+  if (
+    parts.length < 3 ||
+    !markdown.includes("]:") ||
+    parts.filter((part) => part.kind === "markdown").length < 2
+  ) {
+    return parts;
+  }
   // Each piece renders as its own document, so it carries the reply's link definitions.
   const definitions = markdownReferenceDefinitions(markdown);
   if (definitions.length === 0) return parts;
@@ -1120,7 +1134,7 @@ const templateParts = cached((markdown): ReadonlyArray<MarkdownPart> => {
       ? { ...part, text: prefix + part.text }
       : part,
   );
-});
+}
 
 /** `markdownParts` of an agent's text, also split around the templates Codex saved. */
 export function markdownPartsWithTemplates(markdown: string): ReadonlyArray<MarkdownPart> {
