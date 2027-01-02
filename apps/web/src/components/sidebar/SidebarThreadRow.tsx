@@ -52,6 +52,7 @@ import {
   GitBranchIcon,
   PinIcon,
   PinOffIcon,
+  ShipWheelIcon,
   SquarePenIcon,
   TerminalIcon,
   Undo2Icon,
@@ -155,6 +156,7 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "../Sidebar.snooze";
+import { captainShowsRoleAtom } from "../../state/captainRole";
 import { useQuietThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -336,6 +338,7 @@ export function SidebarProviderStack(props: {
 
 function SidebarThreadTooltip({
   thread,
+  showsCaptainRole,
   project,
   projectIconFallbacks,
   projectDisplayName,
@@ -351,6 +354,7 @@ function SidebarThreadTooltip({
   terminalProcessCount,
 }: {
   thread: SidebarThreadSummary;
+  showsCaptainRole: boolean;
   project: ProjectFaviconProject | null;
   projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
@@ -396,6 +400,12 @@ function SidebarThreadTooltip({
         {thread.captain?.status ? (
           <div className="text-foreground/75" dir={textDirection(thread.captain.status)}>
             {thread.captain.status}
+          </div>
+        ) : null}
+        {showsCaptainRole ? (
+          <div className="flex min-w-0 items-center gap-2">
+            <ShipWheelIcon aria-hidden className="size-3 shrink-0 stroke-muted-foreground" />
+            <span className="text-foreground/75">{gt`Captain`}</span>
           </div>
         ) : null}
         {projectDisplayName ? (
@@ -1083,6 +1093,7 @@ function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
 }
 
 const NO_REQUEST_THREADS_ATOM = Atom.make<ReadonlyArray<EnvironmentThreadShell>>([]);
+const SHOWS_PROJECT_ATOM = Atom.make(false);
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make<ReadonlyArray<CaptainWorker>>([]);
 const NO_INTENT_PREFETCH = {
   onPointerEnter: undefined,
@@ -1215,6 +1226,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? resolveThreadCurrentPullRequestLink(thread.pullRequests)
     : null;
 
+  const showsCaptainRole = useAtomValue(
+    isCaptain ? captainShowsRoleAtom(threadRef) : SHOWS_PROJECT_ATOM,
+  );
+  const projectLabel = showsCaptainRole ? gt`Captain` : props.projectDisplayName;
   const captainNeeds = useAtomValue(
     isCaptain ? captainRequestThreadsAtom(threadRef) : NO_REQUEST_THREADS_ATOM,
   );
@@ -1285,6 +1300,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
+      showsCaptainRole={showsCaptainRole}
       project={props.project}
       projectIconFallbacks={projectIconFallbacks}
       projectDisplayName={props.projectDisplayName}
@@ -1522,7 +1538,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       [pendingSync ? gt`Pending` : topStatus?.label, captainLine?.text]
         .filter(Boolean)
         .join(", ") || null,
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: projectLabel,
     isActive: props.isActive,
   });
 
@@ -1719,16 +1735,19 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   );
   // Components are created here rather than in itemNode, where the compiler cannot cache them:
   // a fresh element would re-render each one whenever the row does.
-  const projectFavicon = props.project ? (
+  const leadingIconClassName = cn(
+    "size-4 shrink-0",
+    variant === "outline" &&
+      variantAction === "unsettle" &&
+      `transition-opacity ${DIMMED_PROJECT_ICON_CLASS_NAME}`,
+  );
+  const leadingIcon = showsCaptainRole ? (
+    <ShipWheelIcon aria-hidden className={cn(leadingIconClassName, "text-icon-muted")} />
+  ) : props.project ? (
     <ProjectFavicon
       project={props.project}
       fallbackProjects={projectIconFallbacks}
-      className={cn(
-        "size-4 shrink-0",
-        variant === "outline" &&
-          variantAction === "unsettle" &&
-          `transition-opacity ${DIMMED_PROJECT_ICON_CLASS_NAME}`,
-      )}
+      className={leadingIconClassName}
     />
   ) : null;
   const compactEnvironment =
@@ -1841,17 +1860,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const itemNode = (token: SidebarRowToken): ReactNode => {
     switch (token.id) {
       case "projectIcon":
-        return projectFavicon;
+        return leadingIcon;
       case "projectName":
-        return props.projectDisplayName ? (
+        return projectLabel ? (
           <span
             className={cn(
               "truncate font-normal text-secondary-label text-xs",
               sidebarRowItemFlexClassName(token, titleStretches),
             )}
-            dir={textDirection(props.projectDisplayName)}
+            dir={textDirection(projectLabel)}
           >
-            {props.projectDisplayName}
+            {projectLabel}
           </span>
         ) : null;
       case "environment":
@@ -2194,16 +2213,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     DIMMED_PROJECT_ICON_CLASS_NAME,
                 )}
               >
-                {props.project ? (
-                  <ProjectFavicon
-                    project={props.project}
-                    fallbackProjects={projectIconFallbacks}
-                    className="size-4"
-                  />
-                ) : null}
+                {leadingIcon}
               </span>
             )}
-            {outline && shows("projectIcon") ? projectFavicon : null}
+            {outline && shows("projectIcon") ? leadingIcon : null}
             {draftIndicator}
             {title}
             {outline ? (
@@ -2617,13 +2630,16 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   const thread =
     useQuietThreadShell(scopeThreadRef(props.thread.environmentId, props.thread.id)) ??
     props.thread;
+  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
+  const showsCaptainRole = useAtomValue(
+    thread.captain ? captainShowsRoleAtom(threadRef) : SHOWS_PROJECT_ATOM,
+  );
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
     statusLabel: null,
-    projectDisplayName: props.projectDisplayName,
+    projectDisplayName: showsCaptainRole ? messages(msg("Captain")) : props.projectDisplayName,
     isActive: props.isRouteActive,
   });
-  const threadRef = scopeThreadRef(thread.environmentId, thread.id);
   // Results only drag out as chat context; the row keeps its own listbox attributes.
   const { listeners: dragListeners, setNodeRef: setDragNodeRef } = useDraggable({
     id: scopedThreadKey(threadRef),
@@ -2687,6 +2703,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     },
     addFolders: () => {},
   });
+  const iconClassName = cn(
+    "size-4 shrink-0 transition-opacity",
+    props.isSettled &&
+      !props.isRouteActive &&
+      !props.isHighlighted &&
+      "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
+  );
   return (
     <li
       ref={props.scrollIntoView ? scrollHighlightedResultIntoView : undefined}
@@ -2698,6 +2721,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
         card={
           <SidebarThreadTooltip
             thread={checkoutThread}
+            showsCaptainRole={showsCaptainRole}
             project={props.project}
             projectIconFallbacks={projectIconFallbacks}
             projectDisplayName={props.projectDisplayName}
@@ -2757,17 +2781,13 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
           />
         }
       >
-        {props.project ? (
+        {showsCaptainRole ? (
+          <ShipWheelIcon aria-hidden className={cn(iconClassName, "text-icon-muted")} />
+        ) : props.project ? (
           <ProjectFavicon
             project={props.project}
             fallbackProjects={projectIconFallbacks}
-            className={cn(
-              "size-4 shrink-0 transition-opacity",
-              props.isSettled &&
-                !props.isRouteActive &&
-                !props.isHighlighted &&
-                "opacity-40 grayscale group-hover/sidebar-row:opacity-100 group-hover/sidebar-row:grayscale-0",
-            )}
+            className={iconClassName}
           />
         ) : null}
         <span className="flex min-w-0 flex-1 flex-col">

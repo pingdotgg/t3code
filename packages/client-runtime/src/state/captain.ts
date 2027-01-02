@@ -1,5 +1,5 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
-import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   awaitsCaptainReply,
   isListedThreadLineage,
@@ -22,6 +22,7 @@ import type { LinkRequestItem } from "../linkRequest.ts";
 import type { SecretRequestItem } from "../secretRequest.ts";
 import { parseThreadKey, threadKey } from "./entities.ts";
 import {
+  type EnvironmentProject,
   type EnvironmentThreadShell,
   type EnvironmentThreadStructure,
   resolveThreadWorkingStartedAt,
@@ -33,6 +34,10 @@ import type {
 } from "./threadRequests.ts";
 import { type CaptainMove, type CaptainMoveClient, sendCaptainMoves } from "./captainMoves.ts";
 import { isAtomCommandInterrupted, squashAtomCommandFailure } from "./runtime.ts";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  findSameRepositoryFolderProject,
+} from "./projectGrouping.ts";
 import { resolveSubagentMetadata } from "./subagentDisplay.ts";
 import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 import { isAnsweringChildQuestion } from "./threadShell.ts";
@@ -777,6 +782,42 @@ export function createRunningCaptainAtom(input: {
       }
       return null;
     }).pipe(Atom.withLabel(`running-captain:${key}`)),
+  );
+  return (ref: ScopedThreadRef) => family(threadKey(ref));
+}
+
+const projectFolderKey = (project: EnvironmentProject) =>
+  deriveLogicalProjectKeyFromSettings(project, {
+    sidebarProjectGroupingMode: "repository_path",
+    sidebarProjectGroupingOverrides: {},
+  });
+
+/** The same folder of one repository, whichever machine it is on. Windows has no letter case. */
+const isSameProject = (left: EnvironmentProject, right: EnvironmentProject) =>
+  projectFolderKey(left) === projectFolderKey(right) ||
+  findSameRepositoryFolderProject(left, [right]) !== undefined;
+
+/**
+ * Whether a captain's row names its role instead of its project: it has no project, or an
+ * unfinished thread of it is in another one. A project that has not loaded decides nothing.
+ */
+export function createCaptainShowsRoleAtom(input: {
+  readonly captainProjectRefsAtom: (
+    ref: ScopedThreadRef,
+  ) => Atom.Atom<ReadonlyArray<ScopedProjectRef>>;
+  readonly projectAtom: (ref: ScopedProjectRef) => Atom.Atom<EnvironmentProject | null>;
+}) {
+  const family = Atom.family((key: string) =>
+    Atom.make((get) => {
+      const [home, ...others] = get(input.captainProjectRefsAtom(parseThreadKey(key))).map((ref) =>
+        get(input.projectAtom(ref)),
+      );
+      if (!home) return false;
+      if (home.isScratch) return true;
+      return others.some(
+        (project) => project !== null && !project.isScratch && !isSameProject(home, project),
+      );
+    }).pipe(Atom.withLabel(`captain-shows-role:${key}`)),
   );
   return (ref: ScopedThreadRef) => family(threadKey(ref));
 }

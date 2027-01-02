@@ -86,6 +86,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentServerConfigsAtom, useNowAfter } from "../../state/threadList.ts";
 import {
   captainRequestThreadsAtom,
+  captainShowsRoleAtom,
   environmentThreadShells,
   warmThread,
 } from "../../state/threads.ts";
@@ -93,7 +94,7 @@ import { TABULAR_FONT } from "../../ui/fonts.ts";
 import { type MenuEntry, ContextMenu } from "../../ui/ContextMenu.tsx";
 import { Icon, preloadIcons } from "../../ui/Icon.tsx";
 import { MenuOverlay } from "../../ui/MenuButton.tsx";
-import { Pressable } from "../../ui/Pressable.tsx";
+import { AccessibilityTitle, Pressable } from "../../ui/Pressable.tsx";
 import { type SwipeActionSpec, SwipeActions } from "../../ui/SwipeActions.tsx";
 import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { type Theme, useTheme } from "../../ui/theme.ts";
@@ -249,6 +250,14 @@ const TOP_ROW_LAYOUT = {
   gap: 8,
   minHeight: TITLE_LINE_HEIGHT * 2,
 };
+// Smaller than its box: the symbol has no margin of its own and looks larger than an icon tile.
+const CAPTAIN_ICON = { name: "square.stack.3d.up", size: 16 } as const;
+const CAPTAIN_ICON_LAYOUT = {
+  width: PROJECT_ICON_SIZE,
+  height: PROJECT_ICON_SIZE,
+  alignItems: "center",
+  justifyContent: "center",
+} as const;
 const PROJECT_ICON_WRAP_LAYOUT = { height: TITLE_LINE_HEIGHT, justifyContent: "center" as const };
 const FLEX_ONE_LAYOUT = { flex: 1 } as const;
 const CARD_TITLE_LAYOUT = { ...FLEX_ONE_LAYOUT, ...TITLE_TEXT_LAYOUT };
@@ -590,6 +599,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
     { name: "exclamationmark.triangle", size: 11, color: attention },
     { name: "tray.and.arrow.up", size: 12, color: tone.muted },
     { name: "pin", size: 11, color: tone.muted },
+    { ...CAPTAIN_ICON, color: tone.tertiary },
     ...[theme.muted, theme.online, theme.closed, theme.merged].map((color) => ({
       name: "square.3.layers.3d",
       size: 12,
@@ -605,6 +615,7 @@ function preloadRowIcons(theme: Theme, tone: ThreadRowTone) {
 
 const NO_THREADS: ReadonlyArray<EnvironmentThreadShell> = [];
 const NO_REQUEST_THREADS_ATOM = Atom.make(NO_THREADS);
+const SHOWS_PROJECT_ATOM = Atom.make(false);
 const NO_CAPTAIN_WORKERS: ReadonlyArray<CaptainWorker> = [];
 const NO_CAPTAIN_WORKERS_ATOM = Atom.make(NO_CAPTAIN_WORKERS);
 
@@ -819,7 +830,7 @@ interface ThreadCardProps {
   readonly tone?: ThreadRowTone;
   /** Omitted for a sample in the Thread rows preview: its badges and status do nothing. */
   readonly live?: ThreadCardLive;
-  /** Replaces the project icon in place (multi-select checkbox without shifting titles). */
+  /** Stands in for the project icon: a multi-select checkbox, or a captain's symbol. */
   readonly projectIconReplacement?: ReactNode;
 }
 
@@ -1383,6 +1394,11 @@ function ThreadListRowView(props: ThreadRowData) {
   const splitRole = useSplitRole();
   const { item } = props;
   const { thread, variant } = item.item;
+  const showsCaptainRole = useAtomValue(
+    thread.captain
+      ? captainShowsRoleAtom({ environmentId: thread.environmentId, threadId: thread.id })
+      : SHOWS_PROJECT_ATOM,
+  );
   const captainNeeds = useAtomValue(
     thread.captain
       ? captainRequestThreadsAtom({ environmentId: thread.environmentId, threadId: thread.id })
@@ -1397,7 +1413,12 @@ function ThreadListRowView(props: ThreadRowData) {
       : NO_CAPTAIN_WORKERS_ATOM,
   );
   const context = thread.captain
-    ? { ...props.context, captainNeeds, captainWorkers }
+    ? {
+        ...props.context,
+        captainNeeds,
+        captainWorkers,
+        ...(showsCaptainRole ? { projectDisplayName: m(msg("Captain")) } : {}),
+      }
     : props.context;
   const snoozedRow = item.item.snoozed;
   const project = context.project;
@@ -1838,6 +1859,16 @@ function ThreadListRowView(props: ThreadRowData) {
     (token) => token.id === "projectIcon",
   );
   const grouped = outline !== undefined;
+  const captainIcon = showsCaptainRole ? (
+    <View layout={CAPTAIN_ICON_LAYOUT}>
+      <Icon
+        {...CAPTAIN_ICON}
+        color={tone.tertiary}
+        opacity={variant === "slim" && !(context.selected && snoozedRow) ? SLIM_ICON_OPACITY : 1}
+      />
+      <AccessibilityTitle title={m(msg("Captain"))} />
+    </View>
+  ) : undefined;
   const replacesProjectIcon =
     selectionMode &&
     !grouped &&
@@ -1873,6 +1904,7 @@ function ThreadListRowView(props: ThreadRowData) {
               tone,
               live,
               outline,
+              projectIconReplacement: captainIcon,
             },
             theme,
             m,
@@ -1894,7 +1926,7 @@ function ThreadListRowView(props: ThreadRowData) {
             context,
             tone,
             live,
-            ...(replacesProjectIcon ? { projectIconReplacement: selectionCheckbox } : {}),
+            projectIconReplacement: replacesProjectIcon ? selectionCheckbox : captainIcon,
           },
           theme,
           m,
@@ -1918,7 +1950,10 @@ function ThreadListRowView(props: ThreadRowData) {
         ) : (
           <>
             {selectionCheckbox}
-            {inFolder || project === null || !showsSlimProjectIcon ? null : (
+            {inFolder || project === null || !showsSlimProjectIcon ? null : captainIcon !==
+              undefined ? (
+              captainIcon
+            ) : (
               <ProjectFavicon
                 environmentId={thread.environmentId}
                 projectTitle={projectTitle}
