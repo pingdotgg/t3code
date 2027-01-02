@@ -5,6 +5,7 @@
 #import "ENRMBlockSlotSegmentView.h"
 #import "ENRMBlockquoteContainerView.h"
 #import "ENRMCodeBlockContainerView.h"
+#import "ENRMContainerNodeView.h"
 #import "ENRMDynamicBlockProps.h"
 #import "ENRMFeatureFlags.h"
 #import "ENRMImageAttachment.h"
@@ -2021,7 +2022,13 @@ static void T3AppendCitationText(NSArray<UIView *> *views, NSMutableString *text
       UIView *segment = _segmentViews[index];
       CGRect frame = _segmentFrames[index];
       if (!CGRectEqualToRect(segment.frame, frame)) {
+        const BOOL widthChanged = segment.frame.size.width != frame.size.width;
         segment.frame = frame;
+        // updateDrawnSegments below runs before a quote's own layout pass, so its texts would be laid
+        // out at their old width first. EnrichedMarkdown.mm does the same.
+        if (widthChanged && [segment isKindOfClass:[ENRMContainerNodeView class]]) {
+          [(ENRMContainerNodeView *)segment frameChildren];
+        }
       } else if (_needsSegmentViewportSync) {
         [segment setNeedsLayout];
       }
