@@ -50,6 +50,28 @@ describe("projectThreadAwarenessV2", () => {
     ...overrides,
   });
 
+  it("marks a completed turn as waiting while background work holds it open", () => {
+    const waits = (overrides: Parameters<typeof v2Thread>[0]) =>
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          pendingBackgroundTasks: [{ kind: "command", taskId: "test", awaited: true }],
+          ...overrides,
+        }),
+      })?.waitingForBackgroundWork;
+
+    expect(waits({})).toBe(true);
+    expect(waits({ activityRunStatus: "running" })).toBeUndefined();
+    expect(
+      waits({
+        latestRunBackgroundWake: true,
+        pendingBackgroundTasks: [{ kind: "monitor", taskId: "progress" }],
+      }),
+    ).toBeUndefined();
+  });
+
   it.each([
     ["holds a wake run", true, [{ taskId: "watch", kind: "monitor" as const }], "running"],
     [

@@ -139,6 +139,7 @@ export interface AgentAwarenessState {
   readonly projectTitle: string;
   readonly threadTitle: string;
   readonly phase: AgentAwarenessPhase;
+  readonly waitingForBackgroundWork?: true;
   readonly headline: string;
   readonly detail?: string;
   readonly modelTitle: string;
@@ -217,6 +218,11 @@ export function projectThreadAwarenessV2(
   ) {
     return null;
   }
+  // Thread lists show this hold as Waiting. The phase stays running to keep the heartbeat.
+  const waitingForBackgroundWork =
+    phase === "running" &&
+    runStatus === "completed" &&
+    backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []);
   const detail =
     phase === "completed"
       ? "Review the completed task."
@@ -229,6 +235,7 @@ export function projectThreadAwarenessV2(
     projectTitle: project.title,
     threadTitle: thread.title,
     phase,
+    ...(waitingForBackgroundWork ? { waitingForBackgroundWork: true } : {}),
     headline: headlineForPhase(phase),
     ...(detail === undefined ? {} : { detail }),
     modelTitle: thread.modelSelection.model,

@@ -30,15 +30,19 @@ function rowKey(row: RelayAgentActivityAggregateRow): string {
   return JSON.stringify([row.environmentId, row.threadId]);
 }
 
-export function rowPhasesChanged(
+export function rowStatesChanged(
   previousAggregate: RelayAgentActivityAggregateState,
   nextAggregate: RelayAgentActivityAggregateState,
 ): boolean {
   if (previousAggregate.activities.length !== nextAggregate.activities.length) return true;
-  const previousPhases = new Map(
-    previousAggregate.activities.map((row) => [rowKey(row), row.phase]),
-  );
-  return nextAggregate.activities.some((row) => previousPhases.get(rowKey(row)) !== row.phase);
+  const previousRows = new Map(previousAggregate.activities.map((row) => [rowKey(row), row]));
+  return nextAggregate.activities.some((row) => {
+    const previous = previousRows.get(rowKey(row));
+    return (
+      previous?.phase !== row.phase ||
+      previous.waitingForBackgroundWork !== row.waitingForBackgroundWork
+    );
+  });
 }
 
 function isAttentionPhase(phase: string): boolean {

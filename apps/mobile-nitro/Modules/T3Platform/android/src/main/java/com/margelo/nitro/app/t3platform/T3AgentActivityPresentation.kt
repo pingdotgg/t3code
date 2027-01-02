@@ -72,6 +72,7 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     ?: rows.count { ActivityPhase.forStatus(it.status)?.finished != true }
   private val attentionCount = data["activity_attention_count"]?.toIntOrNull()?.coerceAtLeast(0)
     ?: rows.count { ActivityPhase.forStatus(it.status)?.needsUser == true }
+  private val waitingCount = rows.count { it.status == ActivityPhase.STALE.status }
   private val failedCount = rows.count { it.status == ActivityPhase.FAILED.status }
   val threadCount =
     activeCount + rows.count { ActivityPhase.forStatus(it.status)?.finished == true }
@@ -87,7 +88,8 @@ internal class ActivityPresentation(data: Map<String, String>, private val activ
     attentionCount == 1 -> "1 needs you"
     attentionCount > 1 -> "$attentionCount need you"
     activeCount > 0 && failedCount > 0 -> "$failedCount failed"
-    activeCount > 0 -> "$activeCount working"
+    activeCount > waitingCount -> "${activeCount - waitingCount} working"
+    activeCount > 0 -> "$activeCount waiting"
     failedCount > 0 -> "Finished, $failedCount failed"
     else -> "All finished"
   }

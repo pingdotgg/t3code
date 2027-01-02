@@ -1526,9 +1526,10 @@ describe("phone alert hold", () => {
       yield* pass("2 seconds");
       yield* show(finished("run-1", runEndedAt, { ...glanced, updatedAt: yield* DateTime.now }));
       yield* pass("119 seconds");
-      assert.deepEqual(phases(), ["running"]);
+      // The second one tells the cards that the finished turn now waits.
+      assert.deepEqual(phases(), ["running", "running"]);
       yield* pass("1 second");
-      assert.deepEqual(phases(), ["running", "completed"]);
+      assert.deepEqual(phases(), ["running", "running", "completed"]);
     }),
   );
 
@@ -1688,7 +1689,10 @@ describe("phone alert hold", () => {
           if (backgroundMinutes > 0) yield* before.show({ ...result(null), ...inBackground });
           yield* before.show(result(null));
           yield* before.pass("60 seconds");
-          assert.deepEqual(before.phases(), ["running"]);
+          assert.deepEqual(
+            before.phases(),
+            backgroundMinutes > 0 ? ["running", "running"] : ["running"],
+          );
         }),
       );
 

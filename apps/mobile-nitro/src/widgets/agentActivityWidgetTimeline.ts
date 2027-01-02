@@ -21,6 +21,7 @@ export interface AgentActivityRowProps {
   readonly threadTitle: string;
   readonly modelTitle: string;
   readonly phase: AgentActivityPhase;
+  readonly waitingForBackgroundWork?: true | undefined;
   readonly status: string;
   readonly updatedAt: string;
   readonly deepLink: string;

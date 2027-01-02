@@ -42,9 +42,12 @@ export function AgentActivityWidget(
   type Foreground = Parameters<typeof foregroundStyle>[0];
   const primaryForeground = { type: "hierarchical", style: "primary" } as const;
   const secondaryForeground = { type: "hierarchical", style: "secondary" } as const;
-  const phaseTint = (phase: AgentActivityPhase): Foreground => {
+  const isWaiting = (row: AgentActivityRowProps) =>
+    row.phase === "running" && row.waitingForBackgroundWork;
+  const rowTint = (row: AgentActivityRowProps): Foreground => {
     if (monochrome) return primaryForeground;
-    switch (phase) {
+    if (isWaiting(row)) return isLightScheme ? "#6b7280" : secondaryForeground;
+    switch (row.phase) {
       case "waiting_for_approval":
         return isLightScheme ? "#d97706" : "#fcd34d";
       case "waiting_for_input":
@@ -93,7 +96,7 @@ export function AgentActivityWidget(
             : rows.length > 0
               ? (text?.done ?? "Done")
               : "";
-  const summaryTint = rows[0] ? phaseTint(rows[0].phase) : secondaryForeground;
+  const summaryTint = rows[0] ? rowTint(rows[0]) : secondaryForeground;
   const emptyMessage = loaded
     ? (props.subtitle ?? text?.noActiveAgents ?? "No active agents")
     : "Open T3 Code to load agent activity";
@@ -137,7 +140,7 @@ export function AgentActivityWidget(
         <Text
           modifiers={[
             font({ weight: "medium", size: 11 }),
-            foregroundStyle(phaseTint(row.phase)),
+            foregroundStyle(rowTint(row)),
             lineLimit(1),
           ]}
         >
@@ -162,7 +165,7 @@ export function AgentActivityWidget(
         <Text
           modifiers={[
             font({ weight: "semibold", size: 11 }),
-            foregroundStyle(phaseTint(row.phase)),
+            foregroundStyle(rowTint(row)),
             layoutPriority(1),
           ]}
         >

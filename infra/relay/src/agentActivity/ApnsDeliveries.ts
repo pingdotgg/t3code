@@ -52,7 +52,7 @@ import {
   alertForFirstResult,
   alertForNewlyTerminal,
   alertForTerminalAggregate,
-  rowPhasesChanged,
+  rowStatesChanged,
   shouldAlertForActivity,
 } from "./agentActivityAlerts.ts";
 const MIN_LIVE_ACTIVITY_UPDATE_INTERVAL_MS = 15_000;
@@ -179,7 +179,7 @@ function shouldUpdateLiveActivity(input: {
   }
   // Phase and row changes may be the last update until the next transition.
   // Throttling them would leave the card showing a stale state indefinitely.
-  if (rowPhasesChanged(input.previousAggregate, input.nextAggregate)) {
+  if (rowStatesChanged(input.previousAggregate, input.nextAggregate)) {
     return true;
   }
   const lastDeliveryAtMs =
