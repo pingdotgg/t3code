@@ -241,6 +241,20 @@ const move = (here: Machine, direction: "take" | "give_back", byCaptain?: true) 
     move: direction,
   });
 
+/** The moves the captain's chat shows, oldest first. */
+const notices = (here: Machine) =>
+  here.threads
+    .getThreadRecords(captainId, ["turnItems"])
+    .pipe(
+      Effect.map(({ turnItems }) =>
+        turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.captainThread && item.status === "completed"
+            ? [{ taken: item.captainThread.taken, told: item.captainThread.told }]
+            : [],
+        ),
+      ),
+    );
+
 const tasks = (here: Machine) =>
   here.threads
     .getThreadRecords(captainId, ["subagents"])
@@ -320,29 +334,18 @@ live(
   "a thread on another machine is news again only when it worked while it was away",
   Effect.gen(function* () {
     const { here, there } = yield* setup();
-    const notices = here.threads
-      .getThreadRecords(captainId, ["turnItems"])
-      .pipe(
-        Effect.map(({ turnItems }) =>
-          turnItems.flatMap((item) =>
-            item.type === "system_notice" && item.captainThread && item.status === "completed"
-              ? [{ taken: item.captainThread.taken, told: item.captainThread.told }]
-              : [],
-          ),
-        ),
-      );
     yield* there.setRun(loginId, "completed");
     // As its captain took it, the captain knows of it.
     yield* move(here, "take", true);
     yield* move(here, "give_back");
     yield* move(here, "take");
-    assert.deepEqual(yield* notices, [{ taken: true, told: true }]);
+    assert.deepEqual(yield* notices(here), [{ taken: true, told: true }]);
 
     yield* move(here, "give_back");
     yield* there.setRun(loginId, "running", "again");
     yield* there.setRun(loginId, "completed", "again");
     yield* move(here, "take");
-    assert.deepEqual(yield* notices, [
+    assert.deepEqual(yield* notices(here), [
       { taken: true, told: true },
       { taken: false, told: false },
       { taken: true, told: false },
@@ -588,6 +591,39 @@ live(
     // The user's client then asks the thread's machine itself.
     assert.deepEqual(yield* move(here, "give_back"), { settled: false });
     assert.deepEqual((yield* here.read(captainId)).linkedThreads, []);
+  }),
+);
+
+live(
+  "a thread freed without a link is news again only when it worked while it was away",
+  Effect.gen(function* () {
+    const { here, there, served } = yield* setup();
+    const freeWithoutLink = Effect.fn(function* (turn: string) {
+      yield* here.links.unlink(box.environmentId);
+      assert.deepEqual(yield* move(here, "give_back"), { settled: false });
+      yield* there.threads.dispatch({
+        type: "thread.captain.assign",
+        commandId: CommandId.make(`command:take-back-there:${turn}`),
+        threadId: loginId,
+        captainThreadId: null,
+      });
+      yield* linkTo(here.links, served, "full-access");
+    });
+    yield* there.setRun(loginId, "completed");
+    yield* move(here, "take", true);
+    yield* freeWithoutLink("undone");
+    yield* move(here, "take");
+    assert.deepEqual(yield* notices(here), [{ taken: true, told: true }]);
+
+    yield* freeWithoutLink("worked");
+    yield* there.setRun(loginId, "running", "again");
+    yield* there.setRun(loginId, "completed", "again");
+    yield* move(here, "take");
+    assert.deepEqual(yield* notices(here), [
+      { taken: true, told: true },
+      { taken: false, told: false },
+      { taken: true, told: false },
+    ]);
   }),
 );
 

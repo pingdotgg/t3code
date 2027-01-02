@@ -111,7 +111,7 @@ export const captainThreadNotice = (
   thread: Pick<OrchestrationV2AppThread, "id" | "title"> & {
     /** Set for a thread in a linked environment. */
     readonly environmentId?: EnvironmentId;
-    readonly workedUntil?: string | undefined;
+    readonly workedUntil?: string | null | undefined;
   },
   taken: boolean,
   now: DateTime.Utc,

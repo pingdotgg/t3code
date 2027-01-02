@@ -13886,7 +13886,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     now: DateTime.Utc,
   ): OrchestrationV2AppThread => {
     const { delegatedFrom, ...unclaimed } = rest;
-    const thread = delegatedFrom?.claimId === undefined ? rest : unclaimed;
+    const thread =
+      delegatedFrom?.claimId === undefined
+        ? rest
+        : { ...unclaimed, captainReleasedAt: DateTime.formatIso(now) };
     // What settled while the captain had it would come back out of the user's sight.
     const settledSince =
       thread.settledOverride === "settled" &&
@@ -14071,7 +14074,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { readonly type: "thread.captain.assign" | "thread.linked-thread.set" }
     >,
     captainThreadId: ThreadId,
-    thread: Parameters<typeof captainThreadNotice>[2],
+    thread: Parameters<typeof captainThreadNotice>[2] & {
+      readonly releasedAt?: string | undefined;
+    },
     taken: boolean,
     now: DateTime.Utc,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -14098,11 +14103,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (!taken || command.byCaptain) return false;
       // Only times by the clock of the thread's machine compare.
       if (thread.environmentId !== undefined) {
-        // Unknown when the user freed the thread on its own machine: then finished work is news.
+        if (thread.workedUntil == null) return false;
+        // Without a link the user freed the thread on its own machine, which noted when.
         const before = givenBack.captainThread?.workedUntil;
+        const since = before === undefined ? thread.releasedAt : before;
         return (
-          thread.workedUntil !== undefined &&
-          (before === undefined || Date.parse(thread.workedUntil) > Date.parse(before))
+          since !== undefined &&
+          (since === null || Date.parse(thread.workedUntil) > Date.parse(since))
         );
       }
       const workedUntil = yield* withdrawnNoticeEnd(thread.id);
@@ -14253,7 +14260,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       emitCaptainThreadNotice(
         command,
         captain.id,
-        { id: threadId, environmentId, title, workedUntil: command.workedUntil },
+        {
+          id: threadId,
+          environmentId,
+          title,
+          workedUntil: command.workedUntil,
+          releasedAt: command.releasedAt,
+        },
         added !== undefined,
         now,
         events,

@@ -120,8 +120,11 @@ const make = Effect.gen(function* () {
     >["change"],
     {
       byCaptain,
+      releasedAt,
       workedUntil,
-    }: { byCaptain?: boolean | undefined; workedUntil?: string | undefined } = {},
+    }: Pick<OrchestratorMcpCaptainClaimResult, "releasedAt" | "workedUntil"> & {
+      readonly byCaptain?: boolean | undefined;
+    } = {},
   ) {
     yield* threads
       .dispatch({
@@ -131,6 +134,7 @@ const make = Effect.gen(function* () {
         change,
         ...(byCaptain === undefined ? {} : { byCaptain }),
         ...(workedUntil === undefined ? {} : { workedUntil }),
+        ...(releasedAt === undefined ? {} : { releasedAt }),
       })
       .pipe(
         Effect.mapError((cause) =>
@@ -212,7 +216,7 @@ const make = Effect.gen(function* () {
     const { label } = yield* checkLink(environmentId);
     const claimId = yield* random.uuidV4();
     yield* Effect.gen(function* () {
-      const { taken, workedUntil } = yield* forwarding
+      const { releasedAt, taken, workedUntil } = yield* forwarding
         .call(scope, RemoteCaptainClaimTool, environmentId, {
           threadId,
           claimId,
@@ -230,7 +234,7 @@ const make = Effect.gen(function* () {
           linked: { claimId, environmentId, threadId, label, title, modelSelection },
           runs,
         },
-        { byCaptain, workedUntil },
+        { byCaptain, releasedAt, workedUntil },
       );
     }).pipe(Effect.tapError(() => Effect.ignore(release({ claimId, environmentId, threadId }))));
     return { settled: true };
@@ -290,13 +294,11 @@ const make = Effect.gen(function* () {
     yield* assertTargetWithinLimits(caller.limits, shell, caller.scope.client);
     // Read before a release and after a takeover, so a run that ends meanwhile counts as new work.
     const readWorkedUntil = readLastRunEnd(projections, threadId).pipe(
-      Effect.map((endedAt) =>
-        endedAt == null ? {} : { workedUntil: DateTime.formatIso(endedAt) },
-      ),
+      Effect.map((endedAt) => (endedAt == null ? null : DateTime.formatIso(endedAt))),
       Effect.mapError(unavailable),
     );
-    const released = captain === undefined ? yield* readWorkedUntil : undefined;
-    if (released !== undefined && shell.delegatedFrom?.claimId !== claimId) return released;
+    if (captain === undefined && shell.delegatedFrom?.claimId !== claimId) return {};
+    const released = captain === undefined ? { workedUntil: yield* readWorkedUntil } : undefined;
     yield* threads
       .dispatch({
         type: "thread.captain-claim.set",
@@ -310,8 +312,12 @@ const make = Effect.gen(function* () {
     const runs = yield* readRunsForCaptain(projections, threadId).pipe(
       Effect.mapError(unavailable),
     );
+    const { thread } = yield* projections
+      .getThreadRecords(threadId, [])
+      .pipe(Effect.mapError(unavailable));
     return {
-      ...(yield* readWorkedUntil),
+      workedUntil: yield* readWorkedUntil,
+      ...(thread.captainReleasedAt === undefined ? {} : { releasedAt: thread.captainReleasedAt }),
       taken: {
         title: shell.title,
         modelSelection: shell.modelSelection,

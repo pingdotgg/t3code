@@ -74,6 +74,7 @@ export function makeSubagentChildThread(input: {
     linkedThreads: _linkedThreads,
     captainEndedAt: _captainEndedAt,
     takenOver: _takenOver,
+    captainReleasedAt: _captainReleasedAt,
     ...inherited
   } = input.parentThread;
   return {
