@@ -1,4 +1,4 @@
-import "../browserPolyfills";
+import "@t3tools/shared/browserPolyfills";
 import "../i18n/initializeI18n";
 import { isHostedStaticApp } from "../hostedPairing";
 import { startTelemetry } from "../lib/telemetryFleet";
